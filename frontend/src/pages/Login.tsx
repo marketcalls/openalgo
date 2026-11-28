@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { takeDeviceReturn } from '@/lib/deviceReturn'
 import { useAuthStore } from '@/stores/authStore'
 import { showToast } from '@/utils/toast'
 
@@ -139,8 +140,9 @@ export default function Login() {
         // Set login state (broker from response if session was resumed, empty otherwise)
         setLogin(username, data.broker || '')
         showToast.success('Login successful', 'system')
-        // Use redirect from response if provided, otherwise go to broker
-        navigate(data.redirect || '/broker')
+        // Back to the device approval page when a signed-out visit sent us
+        // here; otherwise the redirect from the response, else broker login.
+        navigate(takeDeviceReturn() || data.redirect || '/broker')
       }
     } catch (_err) {
       setError('Login failed. Please try again.')
@@ -191,7 +193,7 @@ export default function Login() {
 
       setLogin(username, data.broker || '')
       showToast.success('Login successful', 'system')
-      navigate(data.redirect || '/broker')
+      navigate(takeDeviceReturn() || data.redirect || '/broker')
     } catch (_err) {
       setError('Failed to verify TOTP. Please try again.')
     } finally {

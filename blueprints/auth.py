@@ -1185,9 +1185,18 @@ def get_session_status():
     """Return current session status for React SPA."""
     if "user" not in session:
         # Return 200 with authenticated: false instead of 401
-        # This prevents unnecessary console errors in the browser
+        # This prevents unnecessary console errors in the browser.
+        # session_needs_https: the session cookie is HTTPS-only on this install,
+        # so a page opened over plain http keeps no sign-in (the device approval
+        # page says to use the domain instead of looping on the login page).
         return jsonify(
-            {"status": "success", "message": "Not authenticated", "authenticated": False, "logged_in": False}
+            {
+                "status": "success",
+                "message": "Not authenticated",
+                "authenticated": False,
+                "logged_in": False,
+                "session_needs_https": bool(current_app.config.get("SESSION_COOKIE_SECURE")),
+            }
         ), 200
 
     # Refresh this device's liveness heartbeat on every poll (throttled).
