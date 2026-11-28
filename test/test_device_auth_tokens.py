@@ -519,3 +519,17 @@ def test_oauth_modules_are_unchanged_by_this_feature():
         text=True,
     )
     assert diff.stdout.strip() == ""
+
+
+def test_the_key_loader_never_uses_remote_mcps_session(oauth_store, monkeypatch):
+    """It reads through a short-lived session, so it holds no connection afterwards."""
+    oauth_keys.ensure_signing_key()
+    oauth_db.db_session.remove()
+
+    def refuse(*a, **k):
+        raise AssertionError("the device key loader must not use oauth_db.db_session")
+
+    monkeypatch.setattr(oauth_db.db_session, "query", refuse)
+    tokens._reset_key_cache_for_tests()
+    assert len(tokens.trusted_public_keys(force=True).keys) == 1
+    assert not oauth_db.db_session.registry.has()

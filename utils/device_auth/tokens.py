@@ -34,6 +34,7 @@ from joserfc import jws, jwt
 from joserfc.errors import BadSignatureError, JoseError
 from joserfc.jwk import KeySet, RSAKey
 from sqlalchemy import or_
+from sqlalchemy.orm import Session
 
 from database import oauth_db
 from utils import oauth_keys, real_threading
@@ -158,7 +159,13 @@ def _load_trusted() -> dict[str, RSAKey]:
     """Read every relevant signing key row and keep the ones the key files back."""
     keys_dir = _keys_dir()
     cutoff = datetime.utcnow() - timedelta(seconds=KEY_OVERLAP_SECONDS)
-    rows = oauth_db.db_session.query(oauth_db.OAuthSigningKey).all()
+    # A short-lived session of its own, closed before returning: the loader
+    # holds no connection afterwards (the WebSocket proxy has no request
+    # teardown) and never touches the state of Remote MCP's scoped session.
+    bind = oauth_db.db_session.session_factory.kw.get("bind") or oauth_db.engine
+    with Session(bind=bind) as session:
+        rows = session.query(oauth_db.OAuthSigningKey).all()
+        session.expunge_all()
     derived: dict[tuple[str, str, int], dict] = {}
     trusted: dict[str, RSAKey] = {}
     for row in rows:
