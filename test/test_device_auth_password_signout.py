@@ -560,3 +560,126 @@ def test_the_daily_logout_never_touches_the_device_tables(devices, frozen_ist, m
     assert revoked == [("trader", True)]
     with client.session_transaction() as cookie:
         assert "logged_in" not in cookie
+
+
+# --- upgrade/reset_admin_password.py ----------------------------------------------------
+
+
+@pytest.fixture
+def admin_reset():
+    sys.path.insert(0, str(REPO_ROOT / "upgrade"))
+    try:
+        import reset_admin_password as module
+    finally:
+        sys.path.remove(str(REPO_ROOT / "upgrade"))
+    return module
+
+
+@pytest.fixture
+def admin_reset_run(admin_reset, users, monkeypatch, tmp_path):
+    """Run the script's main() against the scratch account database, typing THIRD."""
+    # The script checks that the account's secrets decrypt with today's pepper.
+    users.session.query(user_db.User).update(
+        {"totp_secret": auth_db.encrypt_token("JBSWY3DPEHPK3PXP")}
+    )
+    users.session.commit()
+    users.session.remove()
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{(tmp_path / 'openalgo.db').as_posix()}")
+    monkeypatch.setattr(sys, "argv", ["reset_admin_password.py"])
+    monkeypatch.setattr(admin_reset.getpass, "getpass", lambda prompt="": THIRD)
+    return admin_reset.main
+
+
+def test_importing_the_admin_reset_loads_nothing(admin_reset):
+    """Loading .env and changing directory happen only when it is run as a script."""
+    assert os.getcwd() != str(REPO_ROOT / "upgrade")
+    assert callable(admin_reset.sign_out_every_device)
+
+
+def test_the_admin_reset_signs_every_device_out_in_the_database(
+    admin_reset_run, users, devices, published, capsys
+):
+    earlier = signed_in_device()
+    earlier["_client"] = "openalgo-mobile"
+    svc.sign_out(earlier["device_id"], reason="signed_out")
+    published.clear()
+
+    assert admin_reset_run() == 0
+
+    assert _password_is(users, THIRD)
+    svc._reset_caches_for_tests()
+    for device in devices:
+        _signed_out(device)
+    assert _grant(earlier["device_id"]).revoke_reason == "signed_out"
+    assert _live_tokens() == 0
+    # Outside OpenAlgo: nothing is announced on the bus.
+    assert published == []
+    out = capsys.readouterr().out
+    assert "Signed out 2 devices" in out
+
+
+def test_the_admin_reset_with_no_device_signed_in_says_nothing_of_devices(
+    admin_reset_run, users, capsys
+):
+    assert admin_reset_run() == 0
+    assert _password_is(users, THIRD)
+    out = capsys.readouterr().out
+    assert "Signed out" not in out
+    assert "WARNING" not in out
+
+
+def test_the_admin_reset_on_an_install_without_device_tables(
+    admin_reset_run, users, monkeypatch, tmp_path, capsys
+):
+    engine = create_db_engine(f"sqlite:///{tmp_path / 'no-devices.db'}")
+    monkeypatch.setattr(db, "engine", engine)
+    monkeypatch.setattr(
+        db,
+        "db_session",
+        scoped_session(sessionmaker(autocommit=False, autoflush=False, bind=engine)),
+    )
+    assert admin_reset_run() == 0
+    assert _password_is(users, THIRD)
+    out = capsys.readouterr().out
+    assert "WARNING" not in out
+    engine.dispose()
+
+
+def test_a_device_sign_out_that_fails_does_not_undo_the_admin_reset(
+    admin_reset, admin_reset_run, users, devices, monkeypatch, capsys
+):
+    def broken():
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(admin_reset, "sign_out_every_device", broken)
+    assert admin_reset_run() == 0
+    assert _password_is(users, THIRD)
+    out = capsys.readouterr().out
+    assert "Connected devices" in out
+    svc._reset_caches_for_tests()
+    for device in devices:
+        assert svc.live_grant(device["device_id"]) is not None
+
+
+def test_a_running_server_refuses_the_device_within_its_30_second_cache(
+    admin_reset, devices, monkeypatch
+):
+    """The script cannot reach a running server's cache: the cache's 30 s bound it."""
+    now = [1000.0]
+    monkeypatch.setattr(
+        svc,
+        "grant_cache",
+        LockedTTLCache(maxsize=2048, ttl=svc.GRANT_CACHE_SECONDS, timer=lambda: now[0]),
+    )
+    device = devices[0]
+    assert svc.live_grant(device["device_id"]) is not None  # the gate's read, now cached
+
+    assert admin_reset.sign_out_every_device() == 2
+
+    # A refresh reads the database: refused at once.
+    with pytest.raises(svc.DeviceFlowError):
+        _refresh(device)
+    now[0] += svc.GRANT_CACHE_SECONDS - 1
+    assert svc.live_grant(device["device_id"]) is not None
+    now[0] += 1
+    assert svc.live_grant(device["device_id"]) is None
