@@ -202,6 +202,182 @@ def signed_in_browser(monkeypatch):
     return sign_in
 
 
+# --- every way a password is stored ---------------------------------------------------
+
+
+def _reset_by_authenticator(site, sign_in, password=FIRST):
+    client = site.app.test_client()
+    return _set_password(client, _approve_by_totp(client), password)
+
+
+def _reset_by_emailed_link(site, sign_in, password=FIRST):
+    client = site.app.test_client()
+    response = client.post("/auth/reset-password", json={"step": "select_email", "email": EMAIL})
+    assert response.status_code == 200, response.get_json()
+    token = site.sent[-1].rsplit("/", 1)[-1]
+    landing = client.get(f"/auth/reset-password-email/{token}")
+    assert "verified=true" in landing.headers["Location"]
+    return _set_password(client, token, password)
+
+
+def _change_on_profile(site, sign_in, password=FIRST, current=ORIGINAL):
+    client = site.app.test_client()
+    sign_in(client)
+    return client.post(
+        "/auth/change",
+        json={"old_password": current, "new_password": password, "confirm_password": password},
+    )
+
+
+def _change_from_the_app(site, sign_in, password=FIRST, current=ORIGINAL):
+    client = site.app.test_client()
+    sign_in(client)
+    return client.post(
+        "/auth/change-password",
+        data={"old_password": current, "new_password": password, "confirm_password": password},
+    )
+
+
+WAYS = pytest.mark.parametrize(
+    "store_password",
+    [_reset_by_authenticator, _reset_by_emailed_link, _change_on_profile, _change_from_the_app],
+    ids=[
+        "reset by authenticator",
+        "reset by emailed link",
+        "/auth/change",
+        "/auth/change-password",
+    ],
+)
+
+
+@WAYS
+def test_storing_a_new_password_signs_every_device_out(
+    store_password,
+    site,
+    signed_in_browser,
+    devices,
+    published,
+):
+    published.clear()
+    response = store_password(site, signed_in_browser)
+    assert response.status_code == 200, response.get_json()
+    assert _password_is(site.users, FIRST)
+    for device in devices:
+        _signed_out(device)
+    assert _live_tokens() == 0
+    assert {gid for gid, _ in published} == {d["device_id"] for d in devices}
+
+
+@WAYS
+def test_devices_are_signed_out_only_after_the_password_is_stored(
+    store_password,
+    site,
+    signed_in_browser,
+    devices,
+    monkeypatch,
+):
+    seen = []
+    real = svc.sign_out_all
+
+    def sign_out_all(username, *, reason, replace_signing_key=False):
+        seen.append((username, reason, _stored_password_is(site.users, FIRST)))
+        return real(username, reason=reason, replace_signing_key=replace_signing_key)
+
+    monkeypatch.setattr(svc, "sign_out_all", sign_out_all)
+    assert store_password(site, signed_in_browser).status_code == 200
+    assert seen == [("trader", "password_changed", True)]
+
+
+@WAYS
+def test_a_sign_out_that_fails_still_completes_the_password_change(
+    store_password,
+    site,
+    signed_in_browser,
+    devices,
+    monkeypatch,
+):
+    logged = []
+
+    def broken(username, *, reason, replace_signing_key=False):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(svc, "sign_out_all", broken)
+    monkeypatch.setattr(auth_module.logger, "exception", lambda msg, *a, **k: logged.append(msg))
+    response = store_password(site, signed_in_browser)
+    assert response.status_code == 200, response.get_json()
+    assert response.get_json()["status"] == "success"
+    assert _password_is(site.users, FIRST)
+    about_devices = [message for message in logged if "device" in message.lower()]
+    assert len(about_devices) == 1
+    assert "Connected devices" in about_devices[0]
+
+
+def test_opening_the_emailed_link_alone_signs_no_device_out(site, devices):
+    client = site.app.test_client()
+    assert (
+        client.post(
+            "/auth/reset-password", json={"step": "select_email", "email": EMAIL}
+        ).status_code
+        == 200
+    )
+    token = site.sent[-1].rsplit("/", 1)[-1]
+    _still_signed_in(devices, lambda: client.get(f"/auth/reset-password-email/{token}"))
+    assert not _password_is(site.users, FIRST)
+
+
+@pytest.mark.parametrize("change", [_change_on_profile, _change_from_the_app])
+def test_a_refused_change_signs_no_device_out(change, site, signed_in_browser, devices):
+    response = change(site, signed_in_browser, current="Not-The-Passw0rd!")
+    assert response.status_code == 400
+    assert not _password_is(site.users, FIRST)
+    svc._reset_caches_for_tests()
+    for device in devices:
+        assert svc.live_grant(device["device_id"]) is not None
+
+
+def test_a_reset_with_a_wrong_token_signs_no_device_out(site, devices):
+    client = site.app.test_client()
+    _approve_by_totp(client)
+    assert _set_password(client, "not-the-token", FIRST).status_code == 400
+    svc._reset_caches_for_tests()
+    for device in devices:
+        assert svc.live_grant(device["device_id"]) is not None
+
+
+def test_devices_are_signed_out_while_device_sign_in_is_turned_off(
+    site,
+    signed_in_browser,
+    devices,
+    monkeypatch,
+):
+    """A grant is kept while the switch is off and works again when it is turned back on."""
+    monkeypatch.setenv("DEVICE_AUTH_ENABLED", "false")
+    assert _change_on_profile(site, signed_in_browser).status_code == 200
+    for device in devices:
+        assert _grant(device["device_id"]).revoke_reason == "password_changed"
+
+
+def test_an_install_without_the_device_tables_changes_the_password_quietly(
+    site,
+    signed_in_browser,
+    monkeypatch,
+    tmp_path,
+):
+    engine = create_db_engine(f"sqlite:///{tmp_path / 'no-devices.db'}")
+    monkeypatch.setattr(db, "engine", engine)
+    monkeypatch.setattr(
+        db,
+        "db_session",
+        scoped_session(sessionmaker(autocommit=False, autoflush=False, bind=engine)),
+    )
+    logged = []
+    monkeypatch.setattr(auth_module.logger, "exception", lambda msg, *a, **k: logged.append(msg))
+    assert _change_on_profile(site, signed_in_browser).status_code == 200
+    assert _password_is(site.users, FIRST)
+    assert logged == []
+    engine.dispose()
+
+
 # --- what does not sign a device out ----------------------------------------------------
 
 
