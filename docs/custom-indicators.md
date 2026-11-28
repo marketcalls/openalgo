@@ -38,6 +38,7 @@ it running against your live broker session.
 - [Knowing what the chart is doing](#knowing-what-the-chart-is-doing)
 - [Tick size and point value](#tick-size-and-point-value)
 - [Indicators that need external data](#indicators-that-need-external-data)
+- [On a phone or TV](#on-a-phone-or-tv)
 - [Worked example: Open Range Breakout](#worked-example-open-range-breakout)
 - [Porting from other charting scripts](#porting-from-other-charting-scripts)
 - [Troubleshooting](#troubleshooting)
@@ -476,9 +477,78 @@ export default function ({ registerIndicator, createTier2Indicator }) {
 }
 ```
 
+> **Never write your API key into an indicator.** `/api/v1` asks for your API
+> key, and pasting it into the file is the quick way to make `fetch` work. Do
+> not. OpenAlgo never sends a file that holds your key to your phone or TV, so
+> that indicator stops loading there, and every device that reads your charts
+> receives the full text of every other indicator file, so a key written in any
+> form OpenAlgo cannot recognise travels with it. See
+> [On a phone or TV](#on-a-phone-or-tv).
+
 Each bar takes the most recent external point **at or before** its time. Values
 are never interpolated and never forward-looking, and bars before the first point
 are `null`.
+
+---
+
+## On a phone or TV
+
+When a phone or TV app is signed in to your OpenAlgo with Charts allowed, it
+shows the chart setup you made on `/trading`: the studies and their settings,
+the chart type, the drawings, and your own indicators from this folder. The web
+is where the setup is made. Each time the app opens it reads the setup again,
+and anything you changed on the phone in the meantime goes back to what the web
+has. Nothing changes on the web: `/trading` loads your indicators exactly as it
+did before.
+
+**How the app gets your files.** OpenAlgo lists each indicator by a fingerprint
+of its contents. The app downloads a file only when its fingerprint is new, and
+checks that what it received matches the fingerprint it asked for. Saving an
+edit gives the file a new fingerprint, so the app downloads the new version the
+next time it opens. A file you edit while the app is downloading is not sent
+half old and half new: the app fetches it again the next time it opens.
+
+**What is not sent.** OpenAlgo tells the app which files it left out and why,
+so the app can say why one of your indicators is missing:
+
+- A file that holds your API key. OpenAlgo looks for the key exactly as it was
+  issued to you, in every indicator and OpenScript file, before any device may
+  download it. A key split into pieces, reversed or encoded is not recognised,
+  and that file is sent like any other. Generate a new key and every file is
+  checked again for the new one.
+- A file over 256 kB, more than 64 indicator files, or more than 4 MB of
+  indicators and OpenScript files together. Indicators are taken first, then
+  OpenScript files, each in name order, so what is left out is what comes last.
+- A link to another file, even one in the same folder. The web chart follows a
+  link that stays inside the folder; devices follow none. Put the file itself in
+  the folder instead.
+
+**What your indicator can and cannot do on a phone.** The same file runs, but
+the phone's chart gives it much less than the web does:
+
+| It can | It cannot |
+| --- | --- |
+| Compute its plots from the chart's bars, with the same API as on the web | See your API key or the phone's sign-in |
+| Read what the chart itself reads: history, symbol search, the instrument's details | Reach the network: anything it tries to fetch or load from elsewhere is refused, so an indicator that fetches outside data draws nothing there |
+| Change the phone's temporary chart setup, which the next open puts back | Open any page other than the chart |
+| See the order updates of the instrument on screen | Read your funds, holdings or order book |
+| Press the chart's own buttons, which open the same order ticket and confirmations you see | Place an order without you, or change anything on your OpenAlgo |
+
+Whenever the app has given the phone's chart any of your indicators, one-tap
+trading opens the order ticket instead of placing the order, so you see the
+quantity before anything is sent, and links from the chart are not opened. The
+app decides that from the files it sent, never from anything the chart reports,
+so an indicator cannot switch it off.
+
+**Not every phone runs them yet.** Your indicators load on a phone only once
+the app can keep them inside its chart on that kind of phone. Until then the app
+leaves each one out with "not supported on this phone yet"; the built-in
+studies, your OpenScript studies, the settings and the drawings still come
+across.
+
+The rule at the top of this page holds on a phone too: an indicator from a
+stranger is a script you are choosing to run. On the phone it reaches less, and
+it still runs.
 
 ---
 

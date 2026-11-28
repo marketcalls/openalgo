@@ -317,3 +317,19 @@ def test_the_key_never_reaches_a_log_line_or_the_output(account, folders, caplog
         assert KEY not in output
         assert KEY[:16] not in output
     assert len(result.skipped) == 2
+
+
+def test_the_guide_warns_beside_its_api_example():
+    """The guide's /api/v1 example is where a trader learns to paste a key in."""
+    from pathlib import Path
+
+    docs = Path(__file__).resolve().parents[1] / "docs"
+    guide = (docs / "custom-indicators.md").read_text(encoding="utf-8").splitlines()
+    example = next(n for n, line in enumerate(guide) if "fetch(`/api/v1/" in line)
+    following = "\n".join(guide[example : example + 15])
+    assert "Never write your API key into an indicator" in following
+    assert "(#on-a-phone-or-tv)" in following
+    assert "## On a phone or TV" in guide
+
+    openscript = (docs / "openscript.md").read_text(encoding="utf-8")
+    assert "custom-indicators.md#on-a-phone-or-tv" in openscript
