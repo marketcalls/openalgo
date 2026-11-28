@@ -420,8 +420,12 @@ export interface ChartSyncInput {
   context: ChartSyncContext
   /** The grid on screen, captured per pane with fallbacks; called only when the workspace is dirty. */
   workspace: () => WorkspacePayload
-  /** One stored text, or null when it is no longer stored or cannot be read. */
-  entry: (key: EntryKey) => string | null
+  /**
+   * One stored text; null when it is no longer stored; undefined when it
+   * cannot be read now (its context is not on screen, its pane's chart is
+   * gone, storage refused), which leaves it dirty and the server's copy alone.
+   */
+  entry: (key: EntryKey) => string | null | undefined
   timeframes: () => TimeframePreferencesDocument
   customIds: () => Record<string, string>
   /** Named workspaces removed from the catalogue, by context. */
@@ -449,6 +453,8 @@ export interface Settled {
   preferences?: string
   customIds?: string
   entries: Record<EntryKey, SettledEntry>
+  /** Contexts whose prune the summary reported and this browser applied, with its time. */
+  pruned?: Record<string, string>
 }
 
 /** The parts a change signal marked as possibly changed. */
@@ -505,6 +511,8 @@ export interface ChartSyncChanges {
   forget: EntryKey[]
   /** Dirty entries met as 1.9.x arrays before the drawing tier loaded. */
   pendingMigration: EntryKey[]
+  /** Dirty entries that could not be read now: they stay dirty. */
+  unreadable: EntryKey[]
   present: PresentList[]
   deleteContexts: string[]
   /** Sizes of the lead parts as a request carries them. */
@@ -580,6 +588,7 @@ export function buildChanges(
     skips: [],
     forget: [],
     pendingMigration: [],
+    unreadable: [],
     present: [],
     deleteContexts: [],
     sizes: { workspace: 0, preferences: 0, customIds: 0 },
@@ -647,6 +656,10 @@ export function buildChanges(
     const { context, pane, instrument } = parseEntryKey(key)
     const known = settled.entries[key]
     const text = input.entry(key)
+    if (text === undefined) {
+      changes.unreadable.push(key)
+      continue
+    }
     if (text === null) {
       if (!known) continue
       if (compare && known.state === 'taken')
@@ -693,7 +706,13 @@ export function buildChanges(
     ),
   ]
 
-  changes.empty =
+  changes.empty = changesEmpty(changes)
+  return changes
+}
+
+/** Whether `changes` holds nothing to send. */
+export function changesEmpty(changes: ChartSyncChanges): boolean {
+  return (
     changes.workspace === null &&
     changes.workspaceSkip === null &&
     changes.preferences === null &&
@@ -701,7 +720,22 @@ export function buildChanges(
     changes.entries.length === 0 &&
     changes.present.length === 0 &&
     changes.deleteContexts.length === 0
-  return changes
+  )
+}
+
+/**
+ * Add the entries of `from` (a build of other dirty entries, in the same mode
+ * against the same settled map) to `into`, so a large build can run in
+ * chunks. The lead parts of `from` are ignored.
+ */
+export function mergeChanges(into: ChartSyncChanges, from: ChartSyncChanges): ChartSyncChanges {
+  into.entries.push(...from.entries)
+  into.skips.push(...from.skips)
+  into.forget.push(...from.forget)
+  into.pendingMigration.push(...from.pendingMigration)
+  into.unreadable.push(...from.unreadable)
+  into.empty = changesEmpty(into)
+  return into
 }
 
 /* ── requests ────────────────────────────────────────────────────────── */

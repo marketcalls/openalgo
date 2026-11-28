@@ -564,6 +564,21 @@ describe('only what changed in this browser is sent', () => {
     expect(changes.forget).toEqual([nifty])
   })
 
+  it('leaves an entry it cannot read now dirty, and never deletes the copy the server has', () => {
+    const tcs = entryKey(WS, 'p1', 'NSE:TCS')
+    const changes = buildChanges(
+      input(new Map(), { context: WS, entry: () => undefined }),
+      dirty({ entries: new Set([tcs]) }),
+      { entries: { [tcs]: { fp: 'aaaa', state: 'taken' } } },
+      new FingerprintCache(),
+      'replace'
+    )
+    expect(changes.entries).toEqual([])
+    expect(changes.forget).toEqual([])
+    expect(changes.unreadable).toEqual([tcs])
+    expect(changes.empty).toBe(true)
+  })
+
   it('sends no null in a first run: the server keeps what it holds', () => {
     const infy = entryKey('grid', 'p0', 'NSE:INFY')
     const changes = buildChanges(
