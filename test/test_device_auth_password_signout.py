@@ -19,8 +19,10 @@ authenticator path.
 from __future__ import annotations
 
 import ast
+import json
 import os
 import sys
+import threading
 from contextlib import contextmanager
 from datetime import datetime as real_datetime
 from pathlib import Path
@@ -42,7 +44,7 @@ from database.engine_factory import create_db_engine
 from limiter import limiter
 from services import device_auth_service as svc
 from test.test_device_auth_db import bind_device_db
-from test.test_device_auth_grants import signed_in_device
+from test.test_device_auth_grants import approved_request, signed_in_device
 from test.test_device_auth_tokens import oauth_store
 from test.test_password_reset_grants import (
     EMAIL,
@@ -314,6 +316,146 @@ def test_a_sign_out_that_fails_still_completes_the_password_change(
     about_devices = [message for message in logged if "device" in message.lower()]
     assert len(about_devices) == 1
     assert "Connected devices" in about_devices[0]
+
+
+def _request_row(start):
+    db.db_session.expire_all()
+    try:
+        return (
+            db.db_session.query(db.DeviceAuthorization)
+            .filter(
+                db.DeviceAuthorization.device_code_digest == svc.codes.digest(start.device_code)
+            )
+            .one()
+        )
+    finally:
+        db.db_session.rollback()
+
+
+def _poll(start, client_id="openalgo-mobile"):
+    return svc.poll(device_code=start.device_code, client_id=client_id, ip=LAN_DEVICE)
+
+
+def _grant_count():
+    try:
+        return db.db_session.query(db.DeviceGrant).count()
+    finally:
+        db.db_session.rollback()
+
+
+@WAYS
+def test_a_device_approved_but_not_yet_signed_in_is_refused_after_the_change(
+    store_password,
+    site,
+    signed_in_browser,
+):
+    """Approved before the change, its device would otherwise sign in after it."""
+    approved = approved_request()
+    waiting = svc.start_authorization(
+        client_id="openalgo-tv",
+        scope=None,
+        device_name="Living room TV",
+        ip=LAN_DEVICE,
+        host="192.168.1.20:5000",
+        user_agent="test",
+    )
+    assert store_password(site, signed_in_browser).status_code == 200
+
+    with pytest.raises(svc.DeviceFlowError) as refused:
+        _poll(approved)
+    assert refused.value.error == "access_denied"
+    assert _grant_count() == 0
+    row = _request_row(approved)
+    assert (row.status, row.deny_reason) == (db.STATUS_DENIED, "password_changed")
+    # A request nobody approved yet stays: approving it needs a sign-in with
+    # the new password.
+    assert _request_row(waiting).status == db.STATUS_PENDING
+
+
+def test_a_device_signing_in_as_the_password_changes_is_signed_out(published):
+    """The device's sign-in lands at the sign-out's first write: its new device is signed out."""
+    earlier = signed_in_device(client_id="openalgo-tv")
+    earlier["_client"] = "openalgo-tv"
+    approved = approved_request()
+    published.clear()
+    signed_in = []
+    fired = threading.Event()
+    password_change = threading.current_thread()
+
+    def device_signs_in():
+        try:
+            signed_in.append(_poll(approved))
+        finally:
+            db.db_session.remove()
+
+    def device_polls_first(conn, cursor, statement, parameters, context, executemany):
+        if fired.is_set() or threading.current_thread() is not password_change:
+            return
+        if statement.lstrip().upper().startswith(("UPDATE", "INSERT", "DELETE")):
+            fired.set()
+            # A thread of its own, so the device's request has a database
+            # session of its own, as in production.
+            worker = threading.Thread(target=device_signs_in)
+            worker.start()
+            worker.join(10)
+
+    event.listen(db.engine, "before_cursor_execute", device_polls_first)
+    try:
+        auth_module._sign_out_devices("trader")
+    finally:
+        event.remove(db.engine, "before_cursor_execute", device_polls_first)
+
+    assert fired.is_set()
+    assert len(signed_in) == 1
+    device = signed_in[0]
+    device["_client"] = "openalgo-mobile"
+    for each in (earlier, device):
+        _signed_out(each)
+    assert _live_tokens() == 0
+    assert {gid for gid, _ in published} == {earlier["device_id"], device["device_id"]}
+
+
+def test_a_password_change_landing_as_the_device_signs_in_refuses_it(monkeypatch):
+    """The change lands at the device's own claim of its approved request."""
+    approved = approved_request()
+    real_claim = db.claim_in
+    changed = []
+
+    def password_changes_first(session, model, row_id, *, where, values):
+        if model is db.DeviceAuthorization and values.get("status") == db.STATUS_CONSUMED:
+            changed.append(auth_module._sign_out_devices("trader"))
+        return real_claim(session, model, row_id, where=where, values=values)
+
+    monkeypatch.setattr(db, "claim_in", password_changes_first)
+    with pytest.raises(svc.DeviceFlowError) as refused:
+        _poll(approved)
+    assert changed == [None]
+    assert refused.value.error == "invalid_grant"
+    assert _grant_count() == 0
+
+
+def test_signing_out_every_device_refuses_an_approved_request_too(published, tmp_path):
+    """Connected devices' "Sign out all devices" calls the same sign-out."""
+    approved = approved_request()
+    assert svc.sign_out_all("trader", reason="signed_out") == 0
+    with pytest.raises(svc.DeviceFlowError) as refused:
+        _poll(approved)
+    assert refused.value.error == "access_denied"
+    assert _request_row(approved).deny_reason == "signed_out"
+    events = [
+        json.loads(line)
+        for line in (tmp_path / "audit.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    denied = [e for e in events if e["event"] == "request.denied"]
+    assert [(e["request_id"], e["reason"]) for e in denied] == [
+        (_request_row(approved).id, "signed_out")
+    ]
+
+
+def test_another_accounts_approved_request_is_left_alone():
+    approved = approved_request()
+    assert svc.sign_out_all("someone-else", reason="password_changed") == 0
+    assert _poll(approved)["access_token"]
 
 
 def test_opening_the_emailed_link_alone_signs_no_device_out(site, devices):
@@ -620,6 +762,28 @@ def test_the_admin_reset_signs_every_device_out_in_the_database(
     assert published == []
     out = capsys.readouterr().out
     assert "Signed out 2 devices" in out
+
+
+def test_the_admin_reset_refuses_a_request_approved_before_it(admin_reset):
+    approved = approved_request()
+    waiting = svc.start_authorization(
+        client_id="openalgo-tv",
+        scope=None,
+        device_name="Living room TV",
+        ip=LAN_DEVICE,
+        host="192.168.1.20:5000",
+        user_agent="test",
+    )
+
+    assert admin_reset.sign_out_every_device() == 0
+
+    with pytest.raises(svc.DeviceFlowError) as refused:
+        _poll(approved)
+    assert refused.value.error == "access_denied"
+    assert _grant_count() == 0
+    row = _request_row(approved)
+    assert (row.status, row.deny_reason) == (db.STATUS_DENIED, "password_changed")
+    assert _request_row(waiting).status == db.STATUS_PENDING
 
 
 def test_the_admin_reset_with_no_device_signed_in_says_nothing_of_devices(

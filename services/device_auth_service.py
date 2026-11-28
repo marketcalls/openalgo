@@ -833,13 +833,38 @@ def sign_out(public_id: str, *, reason: str) -> bool:
 def sign_out_all(username: str, *, reason: str, replace_signing_key: bool = False) -> int:
     """Sign every device of ``username`` out; optionally replace the signing key now (M-9).
 
+    A request ``username`` approved that its device has not collected yet is
+    refused too (denied with ``reason``), or it would become a device after
+    this sign-out. Those claims come first, so a device that collects its
+    request meanwhile has committed its grant before the grants are read here,
+    and is signed out with the rest.
+
     Returns:
         How many devices were signed out.
     """
     session = _session()
     grant_model, rt_model = db.DeviceGrant, db.DeviceRefreshToken
+    request_model = db.DeviceAuthorization
     now = _utcnow()
     try:
+        approved = [
+            row.id
+            for row in session.query(request_model.id).filter(
+                request_model.approved_by == username,
+                request_model.status == db.STATUS_APPROVED,
+            )
+        ]
+        refused = [
+            row_id
+            for row_id in approved
+            if db.claim_in(
+                session,
+                request_model,
+                row_id,
+                where={"status": db.STATUS_APPROVED},
+                values={"status": db.STATUS_DENIED, "deny_reason": reason[:32]},
+            )
+        ]
         live = (
             session.query(grant_model.id, grant_model.public_id)
             .filter(grant_model.username == username, grant_model.revoked_at.is_(None))
@@ -861,6 +886,8 @@ def sign_out_all(username: str, *, reason: str, replace_signing_key: bool = Fals
         raise
     # Every entry, not only these: a grant created meanwhile is covered too.
     grant_cache.invalidate()
+    for row_id in refused:
+        device_audit.audit("request.denied", request_id=row_id, reason=reason)
     for row in live:
         publish_device_revoked(row.public_id, username)
         device_audit.warn("device.signed_out", device_id=row.public_id, reason=reason)
