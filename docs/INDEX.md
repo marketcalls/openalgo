@@ -66,6 +66,7 @@ need → drill into the specific file. Don't load everything at once.
 | System design (frontend, backend, DB, UI) | [design/README.md](design/README.md) |
 | Product requirements — Flow, Python strategies, Strategy module & RMS, Sandbox, Historify, MCP, event bus, websocket proxy | [prd/README.md](prd/README.md) · [prd/PRD.md](prd/PRD.md) |
 | Device sign-in for the mobile and TV apps (code approval, tokens on `/api/v1` and the WebSocket proxy): design and implementation plan, not shipped yet | [prd/device-auth.md](prd/device-auth.md) · [prd/device-auth-plan.md](prd/device-auth-plan.md) |
+| Chart sync: web `/trading` saves its chart setup to the server, signed-in devices read it with the Charts permission, custom indicators and OpenScript studies served by content hash; server, web and app designs and the server and web plan, not shipped yet | [prd/chart-sync.md](prd/chart-sync.md) · [prd/chart-sync-plan.md](prd/chart-sync-plan.md) · [prd/chart-sync-mobile.md](prd/chart-sync-mobile.md) |
 | BDD feature specs (Gherkin `.feature`) | [bdd/README.md](bdd/README.md) |
 | WebSocket architecture & quote feed | [websocket-architecture.md](websocket-architecture.md) · [websocket-quote-feed.md](websocket-quote-feed.md) |
 | Documentation gap audit and verification limits (2026-11-06) | [audit/2026-11-06-documentation-gap-audit.md](audit/2026-11-06-documentation-gap-audit.md) |

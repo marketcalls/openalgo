@@ -49,6 +49,7 @@ rather than silently choosing one.
 - [Event Bus](./event-bus.md)
 - [Remote MCP](./remote-mcp.md)
 - [Device Sign-in](./device-auth.md) (proposed) and its [implementation plan](./device-auth-plan.md)
+- [Chart Sync](./chart-sync.md) (proposed), its [implementation plan](./chart-sync-plan.md) and the [app-side design](./chart-sync-mobile.md)
 - [Session Lifecycle](./session-lifecycle.md)
 - [Scalping Terminal](./scalping.md)
 - [Analytics Tools](./analytics-tools.md)
