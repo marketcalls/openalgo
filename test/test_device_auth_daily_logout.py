@@ -60,7 +60,7 @@ IST = pytz.timezone("Asia/Kolkata")
 USER = "trader"
 BROKER = "zerodha"
 CRYPTO_BROKER = "deltaexchange"
-API_KEY = "3f6b1c9e2d4a8b7c0e5f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d"
+API_KEY = "ab" * 32  # obviously fake test key
 LAN_DEVICE = "192.168.1.23"
 NO_BROKER = {
     "status": "error",
