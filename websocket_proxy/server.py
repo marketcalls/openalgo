@@ -16,6 +16,8 @@ from sqlalchemy import text
 from database.auth_db import get_broker_name, get_broker_name_for_user, verify_api_key
 from services.market_data_service import get_market_data_service
 from utils.db_sessions import session_cleanup
+from utils.device_auth.revocation_bus import DEVICE_REVOKE_TOPIC
+from utils.device_auth.scopes import READ_ACCOUNT, READ_MARKET
 from utils.logging import get_logger, highlight_url
 
 from . import device_auth
@@ -173,6 +175,10 @@ class WebSocketProxy:
             # read the in-process pools; it falls back to this file (#1301).
             stats_task = aio.create_task(self._stats_file_writer())
 
+            # Device sign-in: close device sockets past their token's expiry,
+            # and those of signed-out devices whose DEVICE_REVOKE was dropped.
+            device_sweep_task = aio.create_task(self._device_sweep())
+
             # Handle graceful shutdown
             # Windows doesn't support add_signal_handler, so we'll use a simpler approach
             # Also, when running in a thread on Unix systems, signal handlers can't be set
@@ -239,6 +245,12 @@ class WebSocketProxy:
                 stats_task.cancel()
                 try:
                     await stats_task
+                except aio.CancelledError:
+                    pass
+
+                device_sweep_task.cancel()
+                try:
+                    await device_sweep_task
                 except aio.CancelledError:
                     pass
 
@@ -1233,10 +1245,16 @@ class WebSocketProxy:
             await self.send_error(client_id, "AUTHENTICATION_ERROR", device_auth.OTHER_WAY)
             return
 
+        # A device socket sending a new token renews its sign-in.
+        current = (
+            self.device_sockets.get(client_id)
+            if self._signed_in_as(client_id) == device_auth.AUTH_KIND_DEVICE
+            else None
+        )
         try:
             device = device_auth.verify_for_socket(data.get("access_token"))
         except device_auth.DeviceSocketError as err:
-            await self._refuse_device_sign_in(client_id, err, address)
+            await self._refuse_device_sign_in(client_id, err, address, current)
             return
         except Exception:
             logger.exception(
@@ -1246,6 +1264,9 @@ class WebSocketProxy:
             await self.send_error(client_id, "AUTHENTICATION_ERROR", device_auth.SERVER_FAULT)
             return
         device.address = address
+        if current is not None:
+            await self._reauthenticate_device(client_id, current, device)
+            return
 
         username = device.username
         self.user_mapping[client_id] = username
@@ -1298,8 +1319,12 @@ class WebSocketProxy:
             },
         )
 
-    async def _refuse_device_sign_in(self, client_id, err, address):
-        """Answer a refused device token; the third failure on a socket closes it."""
+    async def _refuse_device_sign_in(self, client_id, err, address, current=None):
+        """Answer a refused device token; the third failure on a socket closes it.
+
+        A renewal refused because this socket's own device was signed out
+        closes the socket with 4403 at once, as the sign-out message would.
+        """
         failures = self._device_auth_failures.get(client_id, 0) + 1
         self._device_auth_failures[client_id] = failures
         logger.info(
@@ -1307,6 +1332,14 @@ class WebSocketProxy:
             f"{client_id} for device {err.grant_id or 'unknown'} from {address}"
         )
         await self.send_error(client_id, "AUTHENTICATION_ERROR", err.message)
+        if current is not None and err.reason == "signed_out" and err.grant_id == current.grant_id:
+            device_auth.forget_grant(current.grant_id)
+            logger.info(
+                f"[device sign-in] device {current.grant_id} was signed out; closing live feed "
+                f"connection {client_id} from {address}"
+            )
+            self._close_device_socket(client_id, *device_auth.CLOSE_SIGNED_OUT)
+            return
         if failures >= device_auth.MAX_AUTH_FAILURES:
             logger.info(
                 f"[device sign-in] closing live feed connection {client_id} from {address} "
@@ -1342,6 +1375,149 @@ class WebSocketProxy:
             await websocket.close(code=code, reason=reason)
         except Exception:
             logger.exception(f"Error closing live feed connection {client_id}")
+
+    async def _reauthenticate_device(self, client_id, current, device):
+        """
+        Renew an open device socket's sign-in with a new token of the same device.
+
+        The expiry and scopes are updated without touching the adapter or the
+        subscriptions; subscriptions a narrower token no longer allows are
+        dropped and reported.
+        """
+        if device.grant_id != current.grant_id or device.username != current.username:
+            refused = device_auth.DeviceSocketError(
+                device_auth.OTHER_DEVICE, reason="other_device", grant_id=device.grant_id
+            )
+            await self._refuse_device_sign_in(client_id, refused, device.address, current)
+            return
+        # Replaced before any await, so a sign-out arriving meanwhile is not undone.
+        self.device_sockets[client_id] = device
+        self._device_auth_failures.pop(client_id, None)
+        logger.info(
+            f"[device sign-in] device {device.grant_id} renewed its live feed sign-in on "
+            f"connection {client_id} from {device.address} "
+            f"(scopes: {' '.join(device.scope_list())})"
+        )
+        dropped = await self._drop_unallowed_subscriptions(client_id, device.scopes)
+        device_auth.record_use(device)
+        response = {
+            "type": "auth",
+            "status": "success",
+            "message": "Sign-in renewed",
+            "reauthenticated": True,
+            "auth_method": "device",
+            "user_id": device.username,
+            "scopes": device.scope_list(),
+            "expires_at": device.exp,
+        }
+        if dropped:
+            response["dropped"] = dropped
+        await self.send_message(client_id, response)
+
+    async def _drop_unallowed_subscriptions(self, client_id, scopes) -> list[str]:
+        """Drop the socket's subscriptions its scopes no longer allow; return those scopes."""
+        dropped = []
+        user_id = self.user_mapping.get(client_id)
+        if READ_MARKET not in scopes and self.subscriptions.get(client_id):
+            if user_id in self.broker_adapters:
+                # Released through the broker as unsubscribe_all does, and
+                # reported to the socket in that answer.
+                await self.unsubscribe_client(client_id, {"action": "unsubscribe_all"})
+            if self.subscriptions.get(client_id):
+                # What the broker did not release stops reaching this socket;
+                # the shared adapter reclaims it at last-client teardown.
+                self._purge_client_subscription_ownership(client_id)
+                self.subscriptions[client_id] = set()
+            dropped.append(READ_MARKET)
+        order_subscribers = self.order_subscribers.get(user_id)
+        if READ_ACCOUNT not in scopes and order_subscribers and client_id in order_subscribers:
+            order_subscribers.discard(client_id)
+            if not order_subscribers:
+                self.order_subscribers.pop(user_id, None)
+            dropped.append(READ_ACCOUNT)
+        if dropped:
+            logger.info(
+                f"[device sign-in] live feed connection {client_id}: dropped what "
+                f"{' '.join(dropped)} allowed, no longer granted"
+            )
+        return dropped
+
+    async def _device_sweep(self):
+        """Every 15 s, close expired and signed-out device sockets (while running)."""
+        while self.running:
+            await aio.sleep(device_auth.SWEEP_SECONDS)
+            if not self.running:
+                break
+            try:
+                self._sweep_device_sockets()
+            except Exception:
+                logger.exception("[device sign-in] the live feed sweep failed")
+
+    def _sweep_device_sockets(self):
+        """
+        Close device sockets more than 30 s past their token's expiry (4401)
+        and those whose device was signed out (4403).
+
+        The fallback for a DEVICE_REVOKE the bus dropped: one query for every
+        connected device, however many sockets are open. API-key sockets are
+        never touched.
+        """
+        devices = dict(self.device_sockets)
+        if not devices:
+            return
+        try:
+            revoked = device_auth.revoked_among({d.grant_id for d in devices.values()})
+        except Exception:
+            logger.exception(
+                "[device sign-in] could not read which devices are signed out; "
+                "checking token expiry only"
+            )
+            revoked = set()
+        for grant_id in revoked:
+            device_auth.forget_grant(grant_id)
+        at = device_auth.now()
+        for client_id, device in devices.items():
+            if device.grant_id in revoked:
+                logger.info(
+                    f"[device sign-in] device {device.grant_id} is signed out; closing live "
+                    f"feed connection {client_id} from {device.address}"
+                )
+                self._close_device_socket(client_id, *device_auth.CLOSE_SIGNED_OUT)
+            elif device_auth.lapsed(device, at):
+                logger.info(
+                    f"[device sign-in] device {device.grant_id}'s sign-in lapsed; closing live "
+                    f"feed connection {client_id} from {device.address}"
+                )
+                self._close_device_socket(client_id, *device_auth.CLOSE_EXPIRED)
+
+    def _handle_device_revoke(self, data_str: str) -> None:
+        """
+        Close every socket of a device signed out in the web process (DEVICE_REVOKE).
+
+        Published by utils/device_auth/revocation_bus.py after the sign-out
+        commits: {"action": "device_revoked", "grant_id": ..., "user_id": ...}.
+        """
+        try:
+            message = json.loads(data_str)
+        except json.JSONDecodeError:
+            logger.error("[device sign-in] a device sign-out message was not readable; ignored")
+            return
+        grant_id = message.get("grant_id") if isinstance(message, dict) else None
+        if not isinstance(grant_id, str) or not grant_id:
+            logger.warning("[device sign-in] a device sign-out message named no device; ignored")
+            return
+        device_auth.forget_grant(grant_id)
+        closing = [
+            (client_id, device)
+            for client_id, device in self.device_sockets.items()
+            if device.grant_id == grant_id
+        ]
+        for client_id, device in closing:
+            logger.info(
+                f"[device sign-in] device {grant_id} was signed out; closing live feed "
+                f"connection {client_id} from {device.address}"
+            )
+            self._close_device_socket(client_id, *device_auth.CLOSE_SIGNED_OUT)
 
     async def get_supported_brokers(self, client_id):
         """
@@ -2227,6 +2403,15 @@ class WebSocketProxy:
                 # Parse the message
                 topic_str = topic.decode("utf-8")
                 data_str = data.decode("utf-8")
+
+                # A device sign-out (from the Flask process): close that
+                # device's sockets at once. Never parsed as market data.
+                if topic_str == DEVICE_REVOKE_TOPIC:
+                    try:
+                        self._handle_device_revoke(data_str)
+                    except Exception as e:
+                        logger.exception(f"Error handling device sign-out: {e}")
+                    continue
 
                 # Handle cache invalidation messages (from Flask process)
                 # These messages clear stale auth tokens after re-login

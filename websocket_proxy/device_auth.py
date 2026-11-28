@@ -243,6 +243,44 @@ def record_use(device: DeviceSocket) -> None:
         logger.exception(f"Could not record the last use of device {device.grant_id}")
 
 
+def forget_grant(grant_id: str) -> None:
+    """Drop this process's cached copy of a device's grant, after it was signed out.
+
+    The proxy runs in its own process, so the web process's invalidation does
+    not reach its cache: a new socket could otherwise sign in on the cached
+    "live" copy for up to 30 seconds.
+    """
+    try:
+        from services import device_auth_service
+
+        device_auth_service.grant_cache.invalidate(grant_id)
+    except Exception:
+        logger.exception(f"Could not drop the cached sign-in of device {grant_id}")
+
+
+def revoked_among(grant_ids) -> set[str]:
+    """The devices among ``grant_ids`` that are no longer signed in. One query.
+
+    Signed out, or gone from the table (a sign-out older than the retention).
+    Not through the grant cache: this is the fallback for a sign-out whose
+    message the bus dropped. A failed read raises, so the caller never takes
+    it for "all signed out".
+    """
+    ids = {g for g in grant_ids if isinstance(g, str) and g}
+    if not ids:
+        return set()
+    from database import device_auth_db as db
+
+    model = db.DeviceGrant
+    with session_cleanup():
+        rows = (
+            db.db_session.query(model.public_id)
+            .filter(model.public_id.in_(ids), model.revoked_at.is_(None))
+            .all()
+        )
+    return ids - {row.public_id for row in rows}
+
+
 __all__ = [
     "ACTION_SCOPES",
     "AUTH_KIND_API_KEY",
@@ -253,9 +291,11 @@ __all__ = [
     "DeviceSocket",
     "DeviceSocketError",
     "allowed",
+    "forget_grant",
     "lapsed",
     "record_use",
     "refusal",
+    "revoked_among",
     "socket_address",
     "verify_for_socket",
 ]
