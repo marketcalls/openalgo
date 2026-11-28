@@ -31,14 +31,15 @@ from functools import wraps
 from flask import g, has_request_context, jsonify, request
 
 from utils.device_auth import device_auth_ready, device_write_enabled
+
+# ANY_SCOPE: a required scope that any one granted scope satisfies (/api/v1/ping).
+from utils.device_auth.api_scope_map import ANY_SCOPE
 from utils.device_auth.scopes import WRITE_ORDERS, get_scope, is_grantable
 from utils.device_auth.tokens import DeviceTokenError, verify_device_access_token
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
 
-#: A required scope that any one granted scope satisfies (``/api/v1/ping``).
-ANY_SCOPE = "any"
 REALM = "openalgo"
 
 TURNED_OFF = "Device sign-in is turned off on this server."
