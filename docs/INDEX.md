@@ -28,6 +28,7 @@ need → drill into the specific file. Don't load everything at once.
 | Step-by-step user guide (setup → first order → integrations) | [userguide/README.md](userguide/README.md) |
 | MCP tool reference (Claude Desktop / Cursor / Windsurf) | [mcp-tool-reference.md](mcp-tool-reference.md) |
 | Connecting hosted AI clients through Remote MCP | [userguide/remote-mcp.md](userguide/remote-mcp.md) |
+| Signing in the OpenAlgo mobile and TV apps with a code, and Connected devices | [userguide/device-sign-in.md](userguide/device-sign-in.md) |
 | Saving broker keys and connecting a broker | [userguide/06-broker-connection/README.md](userguide/06-broker-connection/README.md) |
 
 ## Install, deploy & operate
@@ -65,7 +66,7 @@ need → drill into the specific file. Don't load everything at once.
 | First-time contributor setup (devsprint prep) | [devsprint/README.md](devsprint/README.md) |
 | System design (frontend, backend, DB, UI) | [design/README.md](design/README.md) |
 | Product requirements — Flow, Python strategies, Strategy module & RMS, Sandbox, Historify, MCP, event bus, websocket proxy | [prd/README.md](prd/README.md) · [prd/PRD.md](prd/PRD.md) |
-| Device sign-in for the mobile and TV apps (code approval, tokens on `/api/v1` and the WebSocket proxy): design and implementation plan, not shipped yet | [prd/device-auth.md](prd/device-auth.md) · [prd/device-auth-plan.md](prd/device-auth-plan.md) |
+| Device sign-in for the mobile and TV apps (code approval, tokens on `/api/v1` and the WebSocket proxy): design and implementation plan | [prd/device-auth.md](prd/device-auth.md) · [prd/device-auth-plan.md](prd/device-auth-plan.md) · [user guide](userguide/device-sign-in.md) |
 | BDD feature specs (Gherkin `.feature`) | [bdd/README.md](bdd/README.md) |
 | WebSocket architecture & quote feed | [websocket-architecture.md](websocket-architecture.md) · [websocket-quote-feed.md](websocket-quote-feed.md) |
 | Documentation gap audit and verification limits (2026-11-06) | [audit/2026-11-06-documentation-gap-audit.md](audit/2026-11-06-documentation-gap-audit.md) |
