@@ -116,8 +116,9 @@ REQUIRED_MIGRATIONS = frozenset(
         "migrate_password_reset_grants.py",
         # Without its funds columns every sandbox order is refused.
         "migrate_sandbox_charges.py",
-        # Without its tables /trading cannot save its chart setup for devices.
-        "migrate_chart_sync.py",
+        # Not migrate_chart_sync.py: the app creates its tables at startup, and
+        # a feature traders without a device never use must not stop an
+        # upgrade or a Docker start when its script fails.
     }
 )
 

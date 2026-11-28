@@ -2,19 +2,25 @@
 """
 Migration: Chart sync
 
-Adds two tables and one index to the main database:
+Adds what the chart setup store needs to the main database:
 
 - chart_sync_state: one row per user with what the web's /trading last saved
-  for devices to read: the on-screen chart grid, the interval favourites, a
-  revision and a store id.
+  for devices to read: the on-screen chart grid, the interval favourites, the
+  custom indicator ids, a revision and a store id.
 - chart_sync_drawings: one row per drawings document, by context (the preset
   grid or a named workspace), chart pane and instrument.
-- ix_chart_sync_drawings_user_changed: finds the oldest documents for pruning.
+- The columns added since the tables were first built (custom_ids,
+  custom_ids_sha, scrub_version, contexts_pruned), to tables an earlier build
+  created. A row written before scrub_version existed records rule 1, so its
+  secrets are checked again with the current rule before a device reads it.
+- ix_chart_sync_drawings_user_changed (eviction and pruning) and
+  ix_chart_sync_drawings_user_empty_bytes (the stored drawings total).
 
 They are new tables, so there is nothing to backfill and no existing value to
 preserve: each browser uploads what it already holds the next time /trading
-opens. The app creates them at startup too; this script is what reaches the
-installs that upgrade with `git pull` and migrate_all.py before restarting.
+opens. The app also creates every part at startup, so this script is not
+required: a failure here never stops an upgrade or a Docker start, and chart
+sync answers "Restart OpenAlgo to finish its update" until the parts exist.
 
 This migration is idempotent - safe to run multiple times.
 
@@ -35,9 +41,6 @@ sys.path.insert(0, PROJECT_ROOT)
 # waits the same 15s for a write lock the running app does instead of the
 # sqlite3 default of 5s (GitHub issue #1726).
 import _pragmas  # noqa: F401,E402
-
-TABLES = ("chart_sync_state", "chart_sync_drawings")
-INDEX = "ix_chart_sync_drawings_user_changed"
 
 
 def resolve_sqlite_path(db_url):
@@ -91,27 +94,6 @@ def sqlite_file(db_url):
     return path if path and path != ":memory:" else None
 
 
-def missing_parts(engine):
-    """Which of the two tables and the index are not in the database yet.
-
-    Read from the database's own catalogue (sqlite_master on SQLite).
-
-    Returns:
-        dict[str, bool]: Each table and the index, True when it is missing.
-    """
-    from sqlalchemy import inspect
-
-    inspector = inspect(engine)
-    tables = set(inspector.get_table_names())
-    missing = {table: table not in tables for table in TABLES}
-    if "chart_sync_drawings" in tables:
-        indexes = {index["name"] for index in inspector.get_indexes("chart_sync_drawings")}
-        missing[INDEX] = INDEX not in indexes
-    else:
-        missing[INDEX] = True
-    return missing
-
-
 def main():
     """Entry point.
 
@@ -138,12 +120,15 @@ def main():
 
     engine = create_db_engine(db_url)
     try:
-        missing = missing_parts(engine)
+        # The schema has one source: the module the app itself uses.
+        from database.chart_sync_db import ensure_schema, schema_parts
+
+        missing = schema_parts(engine)
         if args.status:
             print("Chart sync tables")
             print("-" * 62)
             for name, absent in missing.items():
-                print(f"  {name:<40} {'missing' if absent else 'present'}")
+                print(f"  {name:<48} {'missing' if absent else 'present'}")
             count = sum(missing.values())
             print(f"Would create {count} part(s)." if count else "Nothing to change.")
             return 0
@@ -152,24 +137,17 @@ def main():
         print("Migration: Chart sync")
         print("=" * 62)
         if not any(missing.values()):
-            print("  [SKIP] The tables and their index already exist")
+            print("  [SKIP] The tables, their columns and their indexes already exist")
             return 0
 
-        # The schema has one source: the models the app itself uses.
-        from database.chart_sync_db import ChartSyncDrawing, ChartSyncState
+        created = ensure_schema(engine)
 
-        for model in (ChartSyncState, ChartSyncDrawing):
-            model.__table__.create(engine, checkfirst=True)
-        for index in ChartSyncDrawing.__table__.indexes:
-            index.create(engine, checkfirst=True)
-
-        still_missing = [name for name, absent in missing_parts(engine).items() if absent]
+        still_missing = [name for name, absent in schema_parts(engine).items() if absent]
         if still_missing:
             print(f"  [FAIL] Could not create {', '.join(still_missing)}")
             return 1
-        for name, absent in missing.items():
-            if absent:
-                print(f"  [OK] Created {name}")
+        for name in created:
+            print(f"  [OK] Created {name}")
         print("-" * 62)
         print("Migration complete.")
         return 0

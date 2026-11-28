@@ -259,11 +259,91 @@ class HeadRescrub:
     custom_ids_sha: str | None
 
 
+#: Columns added after the first build of these tables, and how each is added to
+#: a table that already has rows: a row written before ``scrub_version``
+#: existed records rule 1, so it is scrubbed again on its next read.
+ADDED_COLUMNS: dict[str, tuple[tuple[str, str], ...]] = {
+    "chart_sync_state": (
+        ("custom_ids", "TEXT"),
+        ("custom_ids_sha", "VARCHAR(64)"),
+        ("scrub_version", "INTEGER NOT NULL DEFAULT 1"),
+        ("contexts_pruned", "TEXT NOT NULL DEFAULT '{}'"),
+    ),
+    "chart_sync_drawings": (("scrub_version", "INTEGER NOT NULL DEFAULT 1"),),
+}
+
+
+def schema_parts(target_engine=None) -> dict[str, bool]:
+    """Each table, added column and index of the store, True when it is missing.
+
+    Read from the database's own catalogue (``sqlite_master`` and
+    ``PRAGMA table_info`` on SQLite), never from the models.
+    """
+    from sqlalchemy import inspect
+
+    inspector = inspect(target_engine or engine)
+    tables = set(inspector.get_table_names())
+    missing: dict[str, bool] = {}
+    for table in (ChartSyncState.__table__, ChartSyncDrawing.__table__):
+        present = table.name in tables
+        missing[table.name] = not present
+        columns = (
+            {column["name"] for column in inspector.get_columns(table.name)} if present else set()
+        )
+        for name, _ddl in ADDED_COLUMNS[table.name]:
+            missing[f"{table.name}.{name}"] = name not in columns
+        indexes = (
+            {index["name"] for index in inspector.get_indexes(table.name)} if present else set()
+        )
+        for index in sorted(table.indexes, key=lambda item: item.name):
+            missing[index.name] = index.name not in indexes
+    return missing
+
+
+def ensure_schema(target_engine=None) -> list[str]:
+    """Create what is missing: the tables, the columns added since, the indexes.
+
+    Idempotent. Used at startup (:func:`init_db`) and by
+    ``upgrade/migrate_chart_sync.py``, so an install that never runs the
+    migration still gets every part, and one that does gets the same.
+
+    Returns:
+        The names of the parts it created, in :func:`schema_parts` order.
+    """
+    from sqlalchemy import text
+
+    target = target_engine or engine
+    missing = schema_parts(target)
+    created = [name for name, absent in missing.items() if absent]
+    if not created:
+        return []
+    for table in (ChartSyncState.__table__, ChartSyncDrawing.__table__):
+        if missing[table.name]:
+            table.create(target, checkfirst=True)
+            continue
+        with target.begin() as conn:
+            for name, ddl in ADDED_COLUMNS[table.name]:
+                if missing[f"{table.name}.{name}"]:
+                    conn.execute(text(f"ALTER TABLE {table.name} ADD COLUMN {name} {ddl}"))
+        for index in table.indexes:
+            if missing[index.name]:
+                index.create(target, checkfirst=True)
+    return created
+
+
 def init_db() -> None:
-    """Create the two tables and their indexes when they are missing."""
+    """Create the two tables, the columns added since and the indexes when missing.
+
+    Runs at startup from ``app.py``'s ``db_init_functions`` ("Chart Sync DB"),
+    so ``install.sh``, ``install-multi.sh`` and a plain ``git pull`` and
+    restart, none of which runs ``migrate_all.py``, still get them.
+    """
     from database.db_init_helper import init_db_with_logging
 
     init_db_with_logging(Base, engine, "Chart Sync DB", logger)
+    added = ensure_schema(engine)
+    if added:
+        logger.info(f"Chart Sync DB: added {', '.join(added)}")
 
 
 def new_store_id() -> str:
