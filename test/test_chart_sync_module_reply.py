@@ -158,6 +158,52 @@ def test_a_file_edited_between_the_lookup_and_the_read_is_never_served(folders, 
     assert edited not in reply[2]
 
 
+def _plant_stale_hash(path, *, checked):
+    """What the hash cache holds after an edit the file's times did not show.
+
+    A filesystem that keeps coarse times can leave size and times unchanged
+    across an edit, so the cache goes on naming bytes the file no longer holds.
+    """
+    st = os.lstat(path)
+    stale = _sha(b"what the file held before an edit its times did not show")
+    modules._HASH_CACHE[(str(path), st.st_size, st.st_mtime_ns, st.st_ctime_ns)] = (
+        stale,
+        st.st_size,
+    )
+    if checked:
+        fingerprint = hashlib.sha256(KEY.encode()).hexdigest()[:16]
+        modules._KEY_CHECK_CACHE[(stale, fingerprint)] = False
+    return stale
+
+
+def test_a_stale_hash_the_read_disagrees_with_is_dropped(folders):
+    indicators, _ = folders
+    path = (indicators / "vwap_bands.js").resolve()
+    modules.manifest("trader")
+    stale = _plant_stale_hash(path, checked=True)
+    assert modules.manifest("trader").indicators[0].sha256 == stale
+
+    _assert_json_404(modules.module_reply("trader", stale), CHANGED)
+
+    # The next listing names the bytes really there, instead of a hash no read
+    # can satisfy for the rest of the day.
+    assert modules.manifest("trader").indicators[0].sha256 == _sha(INDICATOR)
+    assert modules.module_reply("trader", _sha(INDICATOR))[0] == 200
+
+
+def test_a_stale_hash_the_key_check_disagrees_with_is_dropped(folders):
+    indicators, _ = folders
+    path = (indicators / "vwap_bands.js").resolve()
+    modules.manifest("trader")
+    modules._KEY_CHECK_CACHE.clear()
+    _plant_stale_hash(path, checked=False)
+
+    # The check reads the file, finds other bytes, and leaves it out this once.
+    assert modules.manifest("trader").indicators == ()
+
+    assert [e.sha256 for e in modules.manifest("trader").indicators] == [_sha(INDICATOR)]
+
+
 def test_a_file_that_now_holds_the_key_is_not_served(folders, monkeypatch):
     indicators, _ = folders
     listed = modules.manifest("trader").indicators[0].sha256

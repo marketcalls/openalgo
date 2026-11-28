@@ -239,6 +239,18 @@ def _holds_key(data: bytes, key: bytes) -> bool:
     return key in data
 
 
+def _forget_hash(path: Path) -> None:
+    """Drop the cached hash of ``path``, whatever size and times it was cached under.
+
+    Called when bytes read from the file disagree with its cached hash. An edit
+    normally moves the file's times and so its cache key; on a filesystem that
+    keeps times coarsely it may not, and without this the listing would go on
+    naming bytes no read can return until the entry expires.
+    """
+    target = str(path)
+    _HASH_CACHE.invalidate_where(lambda key: key[0] == target)
+
+
 def _key_check(sha256: str, path: Path, data: bytes | None, account: _AccountKey) -> bool | None:
     """True when the file holds the account's key, False when not, None when unknown.
 
@@ -257,6 +269,7 @@ def _key_check(sha256: str, path: Path, data: bytes | None, account: _AccountKey
         if body is None or len(body) > MAX_FILE_BYTES:
             return None
         if hashlib.sha256(body).hexdigest() != sha256:
+            _forget_hash(path)
             return None
         return _holds_key(body, key)
 
@@ -482,6 +495,7 @@ def read_module(username: str, sha256: str) -> tuple[bytes, str] | None:
     if data is None or len(data) > MAX_FILE_BYTES:
         return None
     if hashlib.sha256(data).hexdigest() != sha256:
+        _forget_hash(path)
         return None
     # The listing checked these bytes already; asking again with them in hand
     # is a cache hit, and holds even if the cache was emptied in between.
