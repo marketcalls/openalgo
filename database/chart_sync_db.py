@@ -520,6 +520,7 @@ def read_entry_meta(
     changed_before: datetime | None = None,
     oldest_first: bool = False,
     limit: int | None = None,
+    offset: int = 0,
     conn: Connection | None = None,
 ) -> list[EntryMeta]:
     """Drawings rows without their documents.
@@ -536,6 +537,7 @@ def read_entry_meta(
         oldest_first: Oldest ``changed_at`` first (then key order), for
             eviction and pruning; otherwise key order.
         limit: At most this many rows (not with ``keys``).
+        offset: Skip this many rows first, to page through candidates.
         conn: Read on this connection; otherwise on one of its own.
     """
     base = select(*_META_COLUMNS).where(ChartSyncDrawing.username == username)
@@ -557,6 +559,8 @@ def read_entry_meta(
             statement = base.order_by(*order)
             if limit is not None:
                 statement = statement.limit(limit)
+            if offset:
+                statement = statement.offset(offset)
             return [_meta(row) for row in c.execute(statement).all()]
         found: list[EntryMeta] = []
         for (context, pane), instruments in _by_pane(keys).items():
