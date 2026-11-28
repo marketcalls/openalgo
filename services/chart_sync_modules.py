@@ -42,6 +42,15 @@ size, modification time or change time moves: the hash cache is keyed by
 nothing. Files are read as bytes, at most one byte past the per-file limit, and
 closed before the listing goes on.
 
+**Serving.** :func:`read_module` answers a hash with bytes only when the current
+listing names it and the file, read once, still hashes to it; a file edited
+after the listing is never sent under the old name. :func:`module_reply` turns
+that into the ``(status, headers, body)`` the route returns, and never raises
+for what a caller sends: a hash that is not 64 lower-case hex is a JSON 404
+"not on OpenAlgo", any other miss a JSON 404 "changed on OpenAlgo". It never
+calls ``abort()``, so a device's 404 never reaches the app's browser 404
+handler and is never counted against the device's address.
+
 **Runtime.** No ``asyncio``, no threads, no executors; local reads of at most
 256 KiB each. The caches are ``LockedTTLCache``\\ s, so the module is correct
 under eventlet, gthread and the development server alike.
@@ -93,6 +102,26 @@ TOO_LARGE = "too_large"
 TOO_MANY = "too_many"
 OUTSIDE_FOLDER = "outside_folder"
 CONTAINS_API_KEY = "contains_api_key"
+
+#: What a module is served as, by kind.
+CONTENT_TYPES = {
+    "indicator": "text/javascript; charset=utf-8",
+    "openscript": "text/plain; charset=utf-8",
+}
+
+#: The sentences a device shows, in the API's error shape.
+CHANGED_MESSAGE = "This indicator changed on OpenAlgo. Open the chart again to fetch it."
+NOT_ON_OPENALGO_MESSAGE = "This indicator is not on OpenAlgo."
+UNAVAILABLE_MESSAGE = "The chart setup could not be saved or read. Try again in a minute."
+
+_MODULE_CACHE_CONTROL = "private, max-age=31536000, immutable"
+_ERROR_HEADERS = {
+    "Content-Type": "application/json",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+}
+
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 _DAY = 24 * 60 * 60
 
@@ -266,7 +295,13 @@ def _read_bytes(path: Path) -> bytes | None:
     """
     try:
         with open(path, "rb", opener=_open_no_follow) as handle:
-            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            opened = os.fstat(handle.fileno())
+            if not stat.S_ISREG(opened.st_mode):
+                return None
+            # Where the open cannot refuse a link (no O_NOFOLLOW), the name must
+            # still be the regular file that was opened.
+            named = os.lstat(path)
+            if stat.S_ISLNK(named.st_mode) or not os.path.samestat(opened, named):
                 return None
             return handle.read(MAX_FILE_BYTES + 1)
     except FileNotFoundError:
@@ -411,16 +446,105 @@ def _require_username(username: object) -> str:
     return username
 
 
+def _is_sha256(value: object) -> bool:
+    return isinstance(value, str) and len(value) == 64 and _SHA256.fullmatch(value) is not None
+
+
+def read_module(username: str, sha256: str) -> tuple[bytes, str] | None:
+    """The bytes of the listed module named by ``sha256``, and their content type.
+
+    Args:
+        username: The signed-in user, whose API key no served module may hold.
+        sha256: Exactly 64 lower-case hex characters, as the manifest lists it.
+
+    Returns:
+        ``(bytes, content type)`` when the current listing names the hash and
+        the file, read once, still hashes to it; None for anything else: a
+        malformed or unknown hash, a skipped or compiled file, or a file edited
+        since it was listed.
+
+    Raises:
+        ValueError: ``username`` is not a non-empty string.
+        ModulesUnavailable: The account's API key could not be read.
+    """
+    if not _is_sha256(sha256):
+        return None
+    account = _AccountKey(_require_username(username))
+    listing = _build(account)
+    entry = next(
+        (e for e in (*listing.indicators, *listing.openscript) if e.sha256 == sha256),
+        None,
+    )
+    if entry is None:
+        return None
+    path = _folder(entry.kind) / entry.file
+    data = _read_bytes(path)
+    if data is None or len(data) > MAX_FILE_BYTES:
+        return None
+    if hashlib.sha256(data).hexdigest() != sha256:
+        return None
+    # The listing checked these bytes already; asking again with them in hand
+    # is a cache hit, and holds even if the cache was emptied in between.
+    if _key_check(sha256, path, data, account) is not False:
+        return None
+    return data, CONTENT_TYPES[entry.kind]
+
+
+def _error_reply(status: int, message: str) -> tuple[int, dict[str, str], bytes]:
+    body = json.dumps({"status": "error", "message": message}).encode("utf-8")
+    return status, dict(_ERROR_HEADERS), body
+
+
+def module_reply(username: str, sha256: str) -> tuple[int, dict[str, str], bytes]:
+    """The reply to a device asking for a module by its content hash.
+
+    Args:
+        username: The signed-in user the device reads charts for.
+        sha256: Whatever the caller sent as the hash; anything is accepted.
+
+    Returns:
+        ``(status, headers, body)``. 200 with the module's bytes, its content
+        type, ``Cache-Control: private, max-age=31536000, immutable``, the ETag
+        ``"<sha256>"`` and ``nosniff``; otherwise a JSON body
+        ``{"status": "error", "message": ...}``: 404 for a malformed hash ("not
+        on OpenAlgo") or one the current listing does not serve ("changed on
+        OpenAlgo"), 500 when something inside failed. Never raises.
+    """
+    if not _is_sha256(sha256):
+        return _error_reply(404, NOT_ON_OPENALGO_MESSAGE)
+    try:
+        found = read_module(username, sha256)
+    except Exception:
+        logger.exception("Could not serve a chart module to a device")
+        return _error_reply(500, UNAVAILABLE_MESSAGE)
+    if found is None:
+        return _error_reply(404, CHANGED_MESSAGE)
+    data, content_type = found
+    headers = {
+        "Content-Type": content_type,
+        "Cache-Control": _MODULE_CACHE_CONTROL,
+        "ETag": f'"{sha256}"',
+        "X-Content-Type-Options": "nosniff",
+    }
+    return 200, headers, data
+
+
 __all__ = [
+    "CHANGED_MESSAGE",
+    "CONTENT_TYPES",
     "INDICATORS_DIR",
     "INDICATOR_NAME",
     "MAX_FILES_PER_KIND",
     "MAX_FILE_BYTES",
     "MAX_TOTAL_BYTES",
+    "NOT_ON_OPENALGO_MESSAGE",
     "OPENSCRIPT_DIR",
     "OPENSCRIPT_NAME",
     "Manifest",
     "ModuleEntry",
     "ModulesUnavailable",
+    "UNAVAILABLE_MESSAGE",
     "manifest",
+    "module_reply",
+    "read_module",
 ]
