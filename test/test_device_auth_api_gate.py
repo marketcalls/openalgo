@@ -493,6 +493,19 @@ def test_an_expired_genuine_token_is_not_counted(client, banned, monkeypatch):
     assert banned == []
 
 
+def test_a_remote_mcp_token_is_refused_on_the_api_and_not_counted(client, banned):
+    from utils import oauth_tokens
+
+    mcp_token, _, _ = oauth_tokens.issue_access_token(
+        user_id=1, client_id="claude", scope="read:market read:account write:orders"
+    )
+    resp = _send(client, "post", "/api/v1/funds", json={}, headers=bearer(mcp_token))
+    _refused(resp, 401, "invalid_token")
+    assert banned == []
+    # It still verifies where /mcp checks it.
+    assert oauth_tokens.verify_access_token(mcp_token)["client_id"] == "claude"
+
+
 def test_an_untrusted_docker_gateway_is_never_counted(client, banned, monkeypatch):
     monkeypatch.setattr(client_ip, "_docker_gateway", lambda: "172.17.0.1")
     resp = _send(
