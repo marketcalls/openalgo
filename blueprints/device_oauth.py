@@ -63,7 +63,9 @@ SERVER_TROUBLE = "The server could not answer the sign-in. Try again in a moment
 device_oauth_bp = Blueprint("device_oauth_bp", __name__, url_prefix="/oauth/device")
 device_wellknown_bp = Blueprint("device_wellknown_bp", __name__)
 
-#: The views app.py exempts from CSRF (task 20): the device holds no cookie.
+#: The endpoints app.py exempts from CSRF (task 20): the device holds no cookie.
+#: Exempt the registered view, ``csrf.exempt(app.view_functions[name])``, as app.py
+#: does for its webhooks; Flask-WTF reads a bare string as ``module.function``.
 MACHINE_VIEWS = (
     "device_oauth_bp.device_code",
     "device_oauth_bp.device_token",

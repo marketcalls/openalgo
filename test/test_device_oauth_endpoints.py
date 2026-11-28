@@ -654,3 +654,46 @@ def test_machine_views_are_named_for_csrf_exemption():
         "device_oauth_bp.device_token",
         "device_oauth_bp.device_revoke",
     )
+
+
+def _csrf_app(*, exempt: bool):
+    from flask_wtf import CSRFProtect
+
+    from limiter import limiter
+
+    flask_app = Flask(__name__)
+    flask_app.config.update(TESTING=True, SECRET_KEY="test", WTF_CSRF_ENABLED=True)
+    flask_app.config["RATELIMIT_ENABLED"] = True
+    limiter.init_app(flask_app)
+    csrf = CSRFProtect(flask_app)
+    flask_app.register_blueprint(device_oauth.device_oauth_bp)
+    flask_app.register_blueprint(device_oauth.device_wellknown_bp)
+    if exempt:
+        # The way app.py exempts views: by the registered view function.
+        for name in device_oauth.MACHINE_VIEWS:
+            csrf.exempt(flask_app.view_functions[name])
+    with flask_app.app_context():
+        limiter.reset()
+    return flask_app
+
+
+def test_the_machine_views_work_with_csrf_on_once_exempted(clock):
+    from limiter import limiter
+
+    enabled = limiter.enabled
+    try:
+        refused = _csrf_app(exempt=False).test_client()
+        # Without the exemption a device's form post is refused: the check is live.
+        assert _code(refused).status_code == 400
+
+        client = _csrf_app(exempt=True).test_client()
+        signed_in = _signed_in(client, clock)
+        assert _refresh(client, signed_in["refresh_token"]).status_code == 200
+        revoke = _post(
+            client,
+            "/oauth/device/revoke",
+            {"token": signed_in["refresh_token"], "client_id": "openalgo-mobile"},
+        )
+        assert revoke.status_code == 200
+    finally:
+        limiter.enabled = enabled
