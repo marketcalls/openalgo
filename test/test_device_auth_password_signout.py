@@ -39,6 +39,7 @@ import extensions
 import utils.session as session_utils
 from database import device_auth_db as db
 from database.engine_factory import create_db_engine
+from limiter import limiter
 from services import device_auth_service as svc
 from test.test_device_auth_db import bind_device_db
 from test.test_device_auth_grants import signed_in_device
@@ -77,6 +78,9 @@ def published(monkeypatch):
 def env(monkeypatch, tmp_path, published, oauth_store):
     for key in ("DEVICE_AUTH_ENABLED", "DEVICE_AUTH_WRITE_ENABLED", "DEVICE_AUTH_TRUSTED_PROXIES"):
         monkeypatch.delenv(key, raising=False)
+    # The limiter is one instance for the process: once any earlier test has
+    # initialised it, these reset requests count toward its 15 an hour.
+    monkeypatch.setattr(limiter, "enabled", False)
     monkeypatch.setattr(client_ip, "_docker_gateway", lambda: None)
     monkeypatch.setattr(svc, "_has_api_key", lambda username: True)
     monkeypatch.setattr(audit, "_log", jsonl_audit.BoundedJsonlLog(tmp_path / "audit.jsonl"))
