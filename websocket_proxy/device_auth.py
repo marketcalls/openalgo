@@ -13,7 +13,10 @@ between the API key and a token.
 
 This module writes no audit file (two processes trimming one file would
 race); the proxy writes INFO lines with the device id and the client address.
-Its database reads go through ``utils.db_sessions.session_cleanup()``.
+Its database reads go through ``utils.db_sessions.session_cleanup()``. Its one
+write, a device's last use, never runs on the event loop: the loop hands it to
+one writer thread (:func:`record_use`), because a write waits for openalgo.db's
+lock and a broker login's master contract download holds it for seconds.
 
 Design: docs/prd/device-auth.md, "WebSocket proxy".
 """
@@ -23,6 +26,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 
+from utils import real_threading
 from utils.db_sessions import session_cleanup
 from utils.device_auth import device_auth_ready
 from utils.device_auth.client_ip import client_address_from_headers
@@ -234,15 +238,86 @@ def socket_address(websocket) -> str:
         return peer
 
 
+# -- last use, written off the loop ------------------------------------------------
+
+#: Devices whose last use waits for the writer, with the newest address. One
+#: entry per device, so a device reconnecting while openalgo.db is locked never
+#: queues more than one write.
+_pending_uses: dict[str, str] = {}
+#: Guards _pending_uses and _writing; held for dict work only, never for I/O,
+#: so the loop thread never waits on it for longer than a dict copy.
+_uses_changed = real_threading.Condition()
+_writing = False
+_writer = None
+_writer_lock = real_threading.Lock()
+
+
 def record_use(device: DeviceSocket) -> None:
-    """Record the device's last use on the live feed (at most once a minute). Never raises."""
+    """Record the device's last use on the live feed (at most once a minute).
+
+    Hands the write to the writer thread and returns at once: the database
+    waits up to 15 s for a locked openalgo.db (``database/__init__.py``),
+    which on the event loop would freeze every socket, API-key ones included.
+    Never raises, never waits.
+    """
+    try:
+        with _uses_changed:
+            _pending_uses[device.grant_id] = device.address
+            _uses_changed.notify_all()
+        _start_writer()
+    except Exception:
+        logger.exception(f"Could not record the last use of device {device.grant_id}")
+
+
+def _start_writer() -> None:
+    """Start the writer thread once (again, if it ever died)."""
+    global _writer
+    with _writer_lock:
+        if _writer is not None and _writer.is_alive():
+            return
+        _writer = real_threading.Thread(target=_write_uses, name="device-last-use", daemon=True)
+        _writer.start()
+
+
+def _write_uses() -> None:
+    """The writer thread: write each handed-over last use, one device at a time."""
+    global _writing
+    while True:
+        with _uses_changed:
+            while not _pending_uses:
+                _uses_changed.wait()
+            batch = dict(_pending_uses)
+            _pending_uses.clear()
+            _writing = True
+        try:
+            for grant_id, address in batch.items():
+                _write_use(grant_id, address)
+        finally:
+            with _uses_changed:
+                _writing = False
+                _uses_changed.notify_all()
+
+
+def _write_use(grant_id: str, address: str) -> None:
     try:
         from services import device_auth_service
 
         with session_cleanup():
-            device_auth_service.touch(device.grant_id, ip=device.address, via="ws")
+            device_auth_service.touch(grant_id, ip=address, via="ws")
     except Exception:
-        logger.exception(f"Could not record the last use of device {device.grant_id}")
+        logger.exception(f"Could not record the last use of device {grant_id}")
+
+
+def _flush_uses_for_tests(timeout: float = 5.0) -> bool:
+    """Wait until every handed-over last use is written. Never call it on the loop."""
+    deadline = time.monotonic() + timeout
+    with _uses_changed:
+        while _pending_uses or _writing:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            _uses_changed.wait(remaining)
+    return True
 
 
 def forget_grant(grant_id: str) -> None:

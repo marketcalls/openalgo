@@ -499,6 +499,8 @@ def test_the_sweep_reads_the_revocation_state_in_one_query(feed):
             for _ in range(2):
                 client_id += 1
                 await _sign_in(proxy, client_id, token)
+        # The sign-ins' last uses are the writer thread's; count the sweep alone.
+        assert ws_device._flush_uses_for_tests()
         event.listen(db.engine, "before_cursor_execute", record)
         try:
             proxy._sweep_device_sockets()

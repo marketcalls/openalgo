@@ -12,13 +12,18 @@ sign-in service against scratch databases.
 """
 
 import asyncio
+import itertools
 import json
+import sqlite3
+import threading
+import time
 from collections import defaultdict
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
+from database import device_auth_db as device_db
 from services import device_auth_service as svc
 from test.test_device_auth_db import bind_device_db
 from test.test_device_auth_grants import signed_in_device
@@ -53,6 +58,8 @@ def env(monkeypatch, tmp_path, oauth_store):  # noqa: F811
     engine, session = bind_device_db(monkeypatch, tmp_path)
     oauth_keys.ensure_signing_key()
     yield
+    # A last use handed to the writer lands in this test's database, not the next one's.
+    ws_device._flush_uses_for_tests()
     svc._reset_caches_for_tests()
     session.remove()
     engine.dispose()
@@ -256,14 +263,20 @@ def test_an_access_token_authenticates_the_socket(broker, action):
 
 def test_the_socket_records_its_last_use(broker, monkeypatch):
     seen = []
-    monkeypatch.setattr(svc, "touch", lambda gid, *, ip, via: seen.append((gid, ip, via)))
+
+    def touch(gid, *, ip, via):
+        seen.append((gid, ip, via, threading.current_thread().name))
+
+    monkeypatch.setattr(svc, "touch", touch)
     token, body = device_token()
     proxy = make_proxy()
     connect(proxy)
 
     run(send(proxy, 1, action="authenticate", access_token=token))
 
-    assert seen == [(body["device_id"], LAN_DEVICE, "ws")]
+    # Written by the proxy's writer thread, never on the loop.
+    assert ws_device._flush_uses_for_tests()
+    assert seen == [(body["device_id"], LAN_DEVICE, "ws", "device-last-use")]
 
 
 def test_scopes_are_the_tokens_and_the_grants(broker):
@@ -404,6 +417,108 @@ def test_a_short_pepper_refuses_tokens(broker, monkeypatch):
         }
     ]
     assert no_state(proxy, 1)
+
+
+# --- the last use is written off the loop ------------------------------------------------
+
+
+def _last_use(grant_id):
+    session = device_db.db_session
+    session.expire_all()
+    grant = session.query(device_db.DeviceGrant).filter_by(public_id=grant_id).one()
+    values = (grant.last_used_at, grant.last_used_ip, grant.last_used_via)
+    session.remove()
+    return values
+
+
+def test_a_locked_database_never_blocks_the_loop(broker, monkeypatch):
+    """A device signs in while openalgo.db's write lock is held.
+
+    A broker login closes every socket with 1012 and downloads the master
+    contract, one commit of about 100k rows that holds the write lock for
+    seconds, while the devices reconnect. The loop must keep serving every
+    socket; the last use lands once the lock is free.
+    """
+    import database
+
+    # The old code waited out this budget on the loop (15 s in production).
+    monkeypatch.setattr(database, "LOCK_RETRY_BUDGET_S", 5.0)
+    token, body = device_token()
+    proxy = make_proxy()
+    ws = connect(proxy)
+    holder = sqlite3.connect(device_db.engine.url.database, isolation_level=None)
+    holder.execute("BEGIN IMMEDIATE")
+    try:
+
+        async def scenario():
+            ticks = []
+
+            async def ticker():
+                while True:
+                    ticks.append(time.monotonic())
+                    await asyncio.sleep(0.01)
+
+            task = asyncio.create_task(ticker())
+            await asyncio.sleep(0.05)
+            started = time.monotonic()
+            await send(proxy, 1, action="authenticate", access_token=token)
+            took = time.monotonic() - started
+            # The writer waits for the lock meanwhile; the loop keeps ticking.
+            await asyncio.sleep(0.3)
+            task.cancel()
+            return took, max(b - a for a, b in itertools.pairwise(ticks))
+
+        took, longest_gap = run(scenario())
+
+        assert ws.sent[-1]["status"] == "success"
+        assert took < 1.0
+        assert longest_gap < 0.5
+        assert _last_use(body["device_id"])[2] is None
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+
+    assert ws_device._flush_uses_for_tests(timeout=10)
+    last_used_at, last_used_ip, via = _last_use(body["device_id"])
+    assert last_used_at is not None
+    assert (last_used_ip, via) == (LAN_DEVICE, "ws")
+
+
+def test_a_device_waiting_for_the_writer_queues_one_write(monkeypatch):
+    """However often a device signs in while the writer waits, one write is queued for it."""
+    busy = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    def slow_touch(grant_id, *, ip, via):
+        calls.append((grant_id, ip, via))
+        busy.set()
+        release.wait(5)
+
+    monkeypatch.setattr(svc, "touch", slow_touch)
+
+    def device(grant_id, address):
+        return ws_device.DeviceSocket(
+            grant_id=grant_id, username=USER, scopes=frozenset(), exp=0, address=address
+        )
+
+    ws_device.record_use(device("grant-a", "192.168.1.1"))
+    assert busy.wait(5)
+    for i in range(2, 50):
+        ws_device.record_use(device("grant-a", f"192.168.1.{i}"))
+    ws_device.record_use(device("grant-b", "192.168.1.200"))
+    assert dict(ws_device._pending_uses) == {
+        "grant-a": "192.168.1.49",
+        "grant-b": "192.168.1.200",
+    }
+    release.set()
+
+    assert ws_device._flush_uses_for_tests()
+    assert calls == [
+        ("grant-a", "192.168.1.1", "ws"),
+        ("grant-a", "192.168.1.49", "ws"),
+        ("grant-b", "192.168.1.200", "ws"),
+    ]
 
 
 # --- the broker step comes after the device state -------------------------------------

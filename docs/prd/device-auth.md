@@ -1106,7 +1106,11 @@ removed in `cleanup_client`; its database reads use
 `utils.db_sessions.session_cleanup()`. It writes no audit file (two processes
 trimming one file would race); it writes INFO lines through `get_logger` for
 every device authentication, refusal and close, with the grant id and the
-client address (M-12), and updates the grant's last use at most once a minute.
+client address (M-12), and updates the grant's last use at most once a minute,
+on a writer thread of its own, never on the loop: the write waits for
+openalgo.db's lock (up to 15 s, `database/__init__.py`), and a broker login's
+master contract download holds that lock for seconds while every device
+reconnects after the 1012 close.
 The address comes from the WebSocket handshake under the same trusted-proxy
 rule as HTTP.
 
@@ -1313,12 +1317,16 @@ Three tables in `db/openalgo.db`, in `database/device_auth_db.py`: engine from
   mandatory single worker.
 - **The proxy** stays unpatched asyncio in its own process; its database reads
   are short indexed queries made on the loop, as API-key verification is
-  today, and the sweep is one query per 15 s.
+  today, and the sweep is one query per 15 s. Its one write, a device's last
+  use, never runs on the loop: the loop hands it to one writer thread
+  (`websocket_proxy/device_auth.py`, from `utils.real_threading`, so it is real
+  in every proxy mode), one pending write per device, and returns.
 - **ZeroMQ:** the revocation topic is published through the existing
   `SharedZmqPublisher` (connects; the proxy's SUB stays the single binder).
   Nothing binds, nothing changes `ZMQ_PORT`.
 - **File descriptors:** one engine (NullPool), sessions released by teardown or
-  `session_cleanup()`, key files read and closed, no new sockets or threads.
+  `session_cleanup()`, key files read and closed, no new sockets, and one new
+  thread, the proxy's last-use writer, started once and never per socket.
   Run `fd-audit` on the change.
 
 ## Backwards compatibility

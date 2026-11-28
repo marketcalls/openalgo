@@ -115,6 +115,8 @@ def device_env(monkeypatch, tmp_path, oauth_store):  # noqa: F811
     engine, session = bind_device_db(monkeypatch, tmp_path)
     oauth_keys.ensure_signing_key()
     yield
+    # A last use handed to the proxy's writer lands in this test's database.
+    ws_device._flush_uses_for_tests()
     svc._reset_caches_for_tests()
     session.remove()
     engine.dispose()
