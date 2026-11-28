@@ -24,6 +24,8 @@ const ResetPassword = lazy(() => import('@/pages/ResetPassword'))
 const Download = lazy(() => import('@/pages/Download'))
 const ServerError = lazy(() => import('@/pages/ServerError'))
 const RateLimited = lazy(() => import('@/pages/RateLimited'))
+// Device sign-in: the approval page a device's link opens (outside Layout, for phones)
+const DeviceApprove = lazy(() => import('@/pages/DeviceApprove'))
 const NotFound = lazy(() => import('@/pages/NotFound'))
 
 // Broker auth
@@ -46,6 +48,7 @@ const AgentConfig = lazy(() => import('@/pages/agent/AgentConfig'))
 const Profile = lazy(() => import('@/pages/Profile'))
 const MasterContract = lazy(() => import('@/pages/MasterContract'))
 const ActionCenter = lazy(() => import('@/pages/ActionCenter'))
+const ConnectedDevices = lazy(() => import('@/pages/ConnectedDevices'))
 
 // Platform pages
 const Platforms = lazy(() => import('@/pages/Platforms'))
@@ -184,6 +187,9 @@ function App() {
               <Route path="/download" element={<Download />} />
               <Route path="/error" element={<ServerError />} />
               <Route path="/rate-limited" element={<RateLimited />} />
+              {/* Device sign-in approval: public, so a signed-out phone keeps its
+                  code through the login and comes back here. */}
+              <Route path="/device" element={<DeviceApprove />} />
 
               {/* Broker auth routes */}
               <Route path="/broker" element={<BrokerSelect />} />
@@ -319,6 +325,8 @@ function App() {
                 <Route path="/profile" element={<Profile />} />
                 <Route path="/master-contract" element={<MasterContract />} />
                 <Route path="/action-center" element={<ActionCenter />} />
+                {/* Device sign-in: phones and TVs signed in with a code */}
+                <Route path="/devices" element={<ConnectedDevices />} />
               </Route>
 
               {/* Full-width protected routes */}

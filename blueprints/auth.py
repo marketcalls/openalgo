@@ -113,6 +113,19 @@ def _clear_pending_totp() -> None:
     session.pop("pending_totp_started_at", None)
 
 
+def _stamp_password_check() -> None:
+    """Device approvals need a password check within 10 minutes; a login is one.
+
+    Best effort: without the stamp the approval page asks for the password.
+    """
+    try:
+        from utils.device_auth.freshness import stamp_password_verified
+
+        stamp_password_verified()
+    except Exception:
+        logger.exception("Could not record the password check for device approvals")
+
+
 @auth_bp.teardown_app_request
 def _drop_staged_broker_keys(exception=None):
     """Every request, app-wide: drop a broker login's staged keys and slot, and any pin.
@@ -480,6 +493,7 @@ def login():
 
             session["user"] = username  # Set the username in the session
             mark_signed_in()
+            _stamp_password_check()
 
             # Try to resume existing broker session (skip OAuth if token still valid)
             resumed = _try_resume_broker_session(username)
@@ -578,6 +592,7 @@ def login_totp():
     session["user"] = pending_username
     session["totp_verified_at"] = _utcnow_iso()
     mark_signed_in()
+    _stamp_password_check()
     _clear_pending_totp()
 
     ip = get_real_ip()
@@ -1170,9 +1185,18 @@ def get_session_status():
     """Return current session status for React SPA."""
     if "user" not in session:
         # Return 200 with authenticated: false instead of 401
-        # This prevents unnecessary console errors in the browser
+        # This prevents unnecessary console errors in the browser.
+        # session_needs_https: the session cookie is HTTPS-only on this install,
+        # so a page opened over plain http keeps no sign-in (the device approval
+        # page says to use the domain instead of looping on the login page).
         return jsonify(
-            {"status": "success", "message": "Not authenticated", "authenticated": False, "logged_in": False}
+            {
+                "status": "success",
+                "message": "Not authenticated",
+                "authenticated": False,
+                "logged_in": False,
+                "session_needs_https": bool(current_app.config.get("SESSION_COOKIE_SECURE")),
+            }
         ), 200
 
     # Refresh this device's liveness heartbeat on every poll (throttled).
