@@ -618,7 +618,9 @@ describe('signed in', () => {
     })
   })
 
-  it('says so when device sign-in is turned off on the server', async () => {
+  it('says so when device sign-in is turned off on the server, without asking the session API', async () => {
+    // While it is off the session API is not registered, and a 404 there
+    // before a broker login counts against the phone's own address.
     serve({
       catalogue: { status: 404, body: {} },
       discovery: {
@@ -628,6 +630,15 @@ describe('signed in', () => {
     open()
     expect(
       await screen.findByText(/Device sign-in is turned off on this server/)
+    ).toBeInTheDocument()
+    expect(calls.some((c) => c.url.startsWith('/devices/api/'))).toBe(false)
+  })
+
+  it('says it is not available when neither discovery nor the session API answers', async () => {
+    serve({ catalogue: { status: 404, body: {} } })
+    open()
+    expect(
+      await screen.findByText('Device sign-in is not available on this server.')
     ).toBeInTheDocument()
   })
 

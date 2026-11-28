@@ -9,6 +9,7 @@ import {
   type PendingRequest,
   type SignInUnavailable,
   signedOutStatus,
+  signInOffReason,
   signInUnavailableReason,
   TRADING_SCOPE,
 } from '@/api/devices'
@@ -137,6 +138,13 @@ export default function DeviceApprove() {
     const start = async () => {
       if (!username) {
         await sendToLogin()
+        return
+      }
+      // Discovery first: while device sign-in is off the session API is not
+      // there, and its 404 would count against this browser's address.
+      const off = await signInOffReason()
+      if (off) {
+        setPhase({ kind: 'notice', message: UNAVAILABLE[off], tone: 'info' })
         return
       }
       let catalogue: Catalogue

@@ -10,6 +10,7 @@ import {
   type EndedDeviceRow,
   networkPhrase,
   type SignInUnavailable,
+  signInOffReason,
   signInUnavailableReason,
   TRADING_SCOPE,
 } from '@/api/devices'
@@ -139,9 +140,18 @@ function EndedDevice({ row }: { row: EndedDeviceRow }) {
 
 export default function ConnectedDevices() {
   const queryClient = useQueryClient()
+  // Discovery first: while device sign-in is off the session API is not
+  // there, and a 404 from it before a broker login counts against the
+  // trader's own address.
+  const off = useQuery({
+    queryKey: ['devices', 'off'],
+    queryFn: () => signInOffReason(),
+    retry: false,
+  })
   const catalogue = useQuery({
     queryKey: ['devices', 'catalogue'],
     queryFn: () => devicesApi.catalogue(),
+    enabled: off.isSuccess && off.data === null,
     retry: false,
   })
   const missing = catalogue.isError && errorStatus(catalogue.error) === 404
@@ -166,10 +176,11 @@ export default function ConnectedDevices() {
   const active = list.data?.active ?? []
   const recent = list.data?.recent ?? []
   const offReason: SignInUnavailable | null = useMemo(() => {
+    if (off.data) return off.data
     if (catalogue.data && !catalogue.data.device_auth_enabled) return 'turned_off'
     if (missing) return (unavailable.data as SignInUnavailable | undefined) ?? null
     return null
-  }, [catalogue.data, missing, unavailable.data])
+  }, [off.data, catalogue.data, missing, unavailable.data])
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['devices', 'list'] })
 

@@ -226,24 +226,45 @@ export const devicesApi = {
   },
 }
 
-/**
- * Why device sign-in is not available, read from the discovery document
- * (registered even when the switch is off). Used when the session API is
- * not there at all.
- */
-export async function signInUnavailableReason(): Promise<SignInUnavailable | null> {
+/** The discovery document (registered even when the switch is off), or null. */
+async function discovery(): Promise<{ device_sign_in?: unknown; reason?: unknown } | null> {
   try {
     const res = await fetch('/.well-known/openalgo-device', {
       credentials: 'omit',
       headers: { Accept: 'application/json' },
     })
     const body = res.ok ? await res.json().catch(() => null) : null
-    if (body?.device_sign_in === true) return null
-    if (body?.reason === 'turned_off' || body?.reason === 'server_not_ready') return body.reason
-    return 'unknown'
+    return body && typeof body === 'object' ? body : null
   } catch {
-    return 'unknown'
+    return null
   }
+}
+
+function offReasonOf(reason: unknown): 'turned_off' | 'server_not_ready' | null {
+  return reason === 'turned_off' || reason === 'server_not_ready' ? reason : null
+}
+
+/**
+ * Why device sign-in is off, when discovery says it is; null otherwise.
+ *
+ * The pages ask this before the session API: while device sign-in is off
+ * that API is not registered, and a 404 there before a broker login counts
+ * against the trader's own address. An unreadable answer is not "off", so
+ * the session API is still tried.
+ */
+export async function signInOffReason(): Promise<'turned_off' | 'server_not_ready' | null> {
+  const body = await discovery()
+  return body?.device_sign_in === false ? offReasonOf(body.reason) : null
+}
+
+/**
+ * Why device sign-in is not available, read from the discovery document.
+ * Used when the session API is not there at all.
+ */
+export async function signInUnavailableReason(): Promise<SignInUnavailable | null> {
+  const body = await discovery()
+  if (body?.device_sign_in === true) return null
+  return offReasonOf(body?.reason) ?? 'unknown'
 }
 
 /** What a browser with no OpenAlgo sign-in learns before it is sent to the login page. */

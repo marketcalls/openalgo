@@ -131,6 +131,11 @@ interface Call {
 let calls: Call[] = []
 let list: DeviceList
 let cat: Catalogue | null
+/** The discovery document, or null for a server that answers it with a 404. */
+let discovery: Record<string, unknown> | null
+
+const DISCOVERY_ON = { device_sign_in: true, device_auth_version: 1 }
+const DISCOVERY_OFF = { device_sign_in: false, device_auth_version: 1, reason: 'turned_off' }
 
 function serve() {
   vi.stubGlobal(
@@ -146,7 +151,7 @@ function serve() {
         return cat ? json({ status: 'success', ...cat }) : json({}, 404)
       }
       if (url === '/.well-known/openalgo-device') {
-        return json({ device_sign_in: false, device_auth_version: 1, reason: 'turned_off' })
+        return discovery ? json(discovery) : json({}, 404)
       }
       if (url === '/devices/api/list') return json({ status: 'success', ...list })
       const one = url.match(/^\/devices\/api\/([^/]+)\/sign-out$/)
@@ -208,6 +213,7 @@ const rowOf = async (name: string) =>
 beforeEach(() => {
   calls = []
   cat = catalogue()
+  discovery = DISCOVERY_ON
   list = { active: [device(), tv()], recent: [] }
 })
 
@@ -342,12 +348,26 @@ describe('Connected devices', () => {
     expect(within(section).queryByRole('button', { name: 'Sign out' })).not.toBeInTheDocument()
   })
 
-  it('says so when device sign-in is turned off', async () => {
+  it('says so when device sign-in is turned off, without asking the session API', async () => {
+    // While it is off the session API is not registered, and a 404 there
+    // before a broker login counts against the trader's own address.
     cat = null
+    discovery = DISCOVERY_OFF
     serve()
     renderPage()
     expect(
       await screen.findByText(/Device sign-in is turned off on this server/)
+    ).toBeInTheDocument()
+    expect(calls.some((c) => c.url.startsWith('/devices/api/'))).toBe(false)
+  })
+
+  it('says it is not available when neither discovery nor the session API answers', async () => {
+    cat = null
+    discovery = null
+    serve()
+    renderPage()
+    expect(
+      await screen.findByText('Device sign-in is not available on this server.')
     ).toBeInTheDocument()
   })
 
