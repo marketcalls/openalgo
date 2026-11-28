@@ -23,6 +23,19 @@ folder's own file, is listed in ``skipped`` as ``outside_folder``.
 limit is ``too_large``; one past the count or past the total is ``too_many``.
 A skipped file never uses up the allowance of the files after it.
 
+**The API key.** Devices that read charts get every listed module's bytes, and
+an indicator that calls ``/api/v1`` usually has the account's API key written
+into it. So each file's bytes are searched for the key
+(``database.auth_db.get_api_key_for_tradingview``), and a file that holds it is
+``contains_api_key``: never listed, never served. The answer is cached by the
+file's hash and a fingerprint of the key (the first 16 hex of its SHA-256), so a
+regenerated key is searched for again and an unchanged file is not. An account
+with no key has nothing to search for; a key that cannot be read lists nothing
+(:class:`ModulesUnavailable`), because the reader answers a failed read the same
+way as "no key". The key never reaches a log line, an exception message or the
+manifest. The search is for the key as written: a key split up or encoded in a
+source is not found, which the custom indicators guide says plainly.
+
 **Hashing.** A file is hashed when it is first seen, and again only when its
 size, modification time or change time moves: the hash cache is keyed by
 ``(path, size, mtime_ns, ctime_ns)``, so a listing of unchanged files reads
@@ -45,6 +58,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from database import auth_db
 from utils.logging import get_logger
 from utils.thread_safe_cache import LockedTTLCache
 
@@ -78,11 +92,15 @@ Kind = Literal["indicator", "openscript"]
 TOO_LARGE = "too_large"
 TOO_MANY = "too_many"
 OUTSIDE_FOLDER = "outside_folder"
+CONTAINS_API_KEY = "contains_api_key"
 
 _DAY = 24 * 60 * 60
 
 #: (resolved path, size, mtime_ns, ctime_ns) -> (sha256 hex, bytes read).
 _HASH_CACHE = LockedTTLCache(maxsize=512, ttl=_DAY)
+
+#: (file sha256, first 16 hex of the key's sha256) -> True when the file holds the key.
+_KEY_CHECK_CACHE = LockedTTLCache(maxsize=512, ttl=_DAY)
 
 # Open without following a link, and without waiting on a FIFO a name may have
 # been swapped for since it was measured. Both are zero where the platform has
@@ -119,7 +137,8 @@ class Manifest:
         indicators: Listed JavaScript indicators, by name.
         openscript: Listed OpenScript sources, by name.
         skipped: ``{"file", "reason"}`` for each module left out, with
-            ``reason`` one of ``too_large``, ``too_many`` or ``outside_folder``.
+            ``reason`` one of ``too_large``, ``too_many``, ``outside_folder``
+            or ``contains_api_key``.
         digest: The SHA-256 of the sorted ``(kind, file, sha256)`` rows, a
             skipped file contributing ``skipped:<reason>`` in place of a hash,
             so it changes whenever :meth:`as_json` would.
@@ -143,6 +162,78 @@ class Manifest:
             ],
             "skipped": [dict(item) for item in self.skipped],
         }
+
+
+class ModulesUnavailable(RuntimeError):
+    """The account's API key could not be read, so no module could be checked.
+
+    Raised rather than listing unchecked bytes. The message never holds the key.
+    """
+
+
+class _AccountKey:
+    """The account's API key, read at most once per call and only when a file needs it."""
+
+    __slots__ = ("_loaded", "_username", "_value")
+
+    def __init__(self, username: str) -> None:
+        self._username = username
+        self._loaded = False
+        self._value: tuple[bytes, str] | None = None
+
+    def __repr__(self) -> str:
+        return "<account API key>"
+
+    def get(self) -> tuple[bytes, str] | None:
+        """``(key bytes, fingerprint)``, or None when the account has no key."""
+        if not self._loaded:
+            self._value = _read_account_key(self._username)
+            self._loaded = True
+        return self._value
+
+
+def _read_account_key(username: str) -> tuple[bytes, str] | None:
+    key = auth_db.get_api_key_for_tradingview(username)
+    if isinstance(key, str) and key:
+        data = key.encode("utf-8")
+        return data, hashlib.sha256(data).hexdigest()[:16]
+    # The reader returns None both for an account with no key and for a read
+    # or a decryption that failed. Only a clear "no key" means nothing to find.
+    if auth_db.get_api_key(username) is False:
+        return None
+    raise ModulesUnavailable(
+        "The account's API key could not be read, so the chart modules were not listed."
+    )
+
+
+def _holds_key(data: bytes, key: bytes) -> bool:
+    return key in data
+
+
+def _key_check(sha256: str, path: Path, data: bytes | None, account: _AccountKey) -> bool | None:
+    """True when the file holds the account's key, False when not, None when unknown.
+
+    ``data`` is the file's bytes when this call has just read them; otherwise
+    the file is read again, and an answer is given only for bytes that still
+    hash to ``sha256``. Bytes that do not (the file changed while it was being
+    listed) give None, which is never cached.
+    """
+    held = account.get()
+    if held is None:
+        return False
+    key, fingerprint = held
+
+    def load() -> bool | None:
+        body = data if data is not None else _read_bytes(path)
+        if body is None or len(body) > MAX_FILE_BYTES:
+            return None
+        if hashlib.sha256(body).hexdigest() != sha256:
+            return None
+        return _holds_key(body, key)
+
+    return _KEY_CHECK_CACHE.get_or_load(
+        (sha256, fingerprint), load, should_cache=lambda value: value is not None
+    )
 
 
 def _folder(kind: Kind) -> Path:
@@ -185,24 +276,31 @@ def _read_bytes(path: Path) -> bytes | None:
         return None
 
 
-def _hash_file(path: Path, st: os.stat_result) -> tuple[str, int] | None:
-    """``(sha256 hex, bytes read)`` for the file ``st`` describes, cached.
+def _hash_file(path: Path, st: os.stat_result) -> tuple[str, int, bytes | None] | None:
+    """``(sha256 hex, bytes read, the bytes)`` for the file ``st`` describes.
 
-    A read whose length is not the measured size means the file changed in
-    between; its hash is returned for this listing and not cached under a key
+    The hash and size are cached; the bytes come back only when this call read
+    them, so the key check can use them instead of reading the file again. A
+    read whose length is not the measured size means the file changed in
+    between: its hash is returned for this listing and not cached under a key
     that describes other bytes.
     """
+    read: list[bytes] = []
 
     def load() -> tuple[str, int] | None:
         data = _read_bytes(path)
         if data is None:
             return None
+        read.append(data)
         return hashlib.sha256(data).hexdigest(), len(data)
 
     key = (str(path), st.st_size, st.st_mtime_ns, st.st_ctime_ns)
-    return _HASH_CACHE.get_or_load(
+    value = _HASH_CACHE.get_or_load(
         key, load, should_cache=lambda value: value is not None and value[1] == st.st_size
     )
+    if value is None:
+        return None
+    return value[0], value[1], read[0] if read else None
 
 
 def _inside(directory: Path, name: str, path: Path) -> bool:
@@ -216,7 +314,7 @@ def _digest(rows: list[list[str]]) -> str:
     return hashlib.sha256(text.encode("ascii")).hexdigest()
 
 
-def _build() -> Manifest:
+def _build(account: _AccountKey) -> Manifest:
     listed: dict[str, list[ModuleEntry]] = {"indicator": [], "openscript": []}
     skipped: list[tuple[str, str, str]] = []
     total = 0
@@ -250,12 +348,21 @@ def _build() -> Manifest:
             hashed = _hash_file(path, st)
             if hashed is None:
                 continue
-            sha256, size = hashed
+            sha256, size, data = hashed
             if size > MAX_FILE_BYTES:
                 skipped.append((kind, name, TOO_LARGE))
                 continue
             if total + size > MAX_TOTAL_BYTES:
                 skipped.append((kind, name, TOO_MANY))
+                continue
+            holds_key = _key_check(sha256, path, data, account)
+            if holds_key is None:
+                logger.info(
+                    "Chart module %s changed while it was listed; it is listed next time", name
+                )
+                continue
+            if holds_key:
+                skipped.append((kind, name, CONTAINS_API_KEY))
                 continue
 
             ident = (
@@ -284,12 +391,24 @@ def manifest(username: str) -> Manifest:
     """The modules a device reading ``username``'s charts may download.
 
     Args:
-        username: The signed-in user the listing is for.
+        username: The signed-in user the listing is for; their API key is
+            what no listed module may hold.
 
     Returns:
         The manifest, computed from the folders now.
+
+    Raises:
+        ValueError: ``username`` is not a non-empty string.
+        ModulesUnavailable: The account's API key could not be read.
     """
-    return _build()
+    return _build(_AccountKey(_require_username(username)))
+
+
+def _require_username(username: object) -> str:
+    # An empty name would read as an account with no key and skip the check.
+    if not isinstance(username, str) or not username:
+        raise ValueError("A chart module listing needs the signed-in username.")
+    return username
 
 
 __all__ = [
@@ -302,5 +421,6 @@ __all__ = [
     "OPENSCRIPT_NAME",
     "Manifest",
     "ModuleEntry",
+    "ModulesUnavailable",
     "manifest",
 ]
