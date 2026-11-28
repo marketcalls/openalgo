@@ -12,8 +12,14 @@ Target: app 0.2.0 with OpenAlgo 2.0.3.7. The review of the first draft
 on the page (finding 1), the navigation lock (2), the module cache out of
 backups (3), order updates filtered to the instrument on screen (4) and the
 widget's write journal cleared at a reset (15); and it changed the fetch (a
-budgeted view, gzip, an idle timeout, findings 21 and 23). See the
-[Review resolution](chart-sync.md#review-resolution) table.
+budgeted view, gzip, an idle timeout, findings 21 and 23). The second review
+(`7d5e0e62a`) changed it in four more: custom JavaScript runs in a `blob:`
+worker, never in the chart page (finding 3); studies a custom module the phone
+did not load had registered are dropped, and a refused restore is retried
+without the failing study (6); the app checks that it can read a setup before
+it resets anything, and asks for the envelope version it knows (7); and a
+pane's flat `settings` are applied (9). See the
+[Review resolution](chart-sync.md#review-resolution) tables.
 
 ## What the trader sees
 
@@ -105,24 +111,29 @@ sync runs at a time.
 
 On every open:
 
-1. **Fetch** `chart_sync.state_endpoint` from discovery with `?budget=1200000`,
-   the device's Bearer token and `If-None-Match: <stored ETag>`. The native
-   HTTP stack sends `Accept-Encoding: gzip` and decompresses on both platforms.
-   The request is abandoned after **15 s with no bytes received** (an idle
-   timeout, not a total one), and after 60 s in all.
-   - `200`: check the envelope (`format`, `version: 1`, `store_id`, the field
-     types; the library checks the chart parts in the chart page), write it to
-     the local copy, store the ETag.
+1. **Fetch** `chart_sync.state_endpoint` from discovery with
+   `?v=1&budget=1200000` (`v` is the highest envelope version this build
+   reads), the device's Bearer token and `If-None-Match: <stored ETag>`. The
+   native HTTP stack sends `Accept-Encoding: gzip` and decompresses on both
+   platforms. The request is abandoned after **15 s with no bytes received** (an
+   idle timeout, not a total one), and after 60 s in all.
+   - `200`: check the envelope (`format`, a `version` this build reads,
+     `store_id`, the field types; fields it does not know are ignored, never
+     refused; the library checks the chart parts in the chart page), write it
+     to the local copy, store the ETag.
    - `304`: keep the local copy.
-   - Anything else: keep the local copy and remember why (see
-     [States](#states)).
+   - `503` `check_unavailable` (the server could not read its own credentials
+     to check the setup) and anything else: keep the local copy and remember
+     why (see [States](#states)).
 2. **Modules:** for each manifest hash not in the module cache, fetch
    `module_endpoint + sha256` (four at a time), hash the bytes with
    `expo-crypto`, keep them only if the hash equals the name. Delete cached
    hashes the manifest no longer lists.
-3. **Apply** (cold start, sign-in, a long background): reset the phone's chart
-   storage to the local copy, below. Applying needs no network, so a phone that
-   is offline still discards its temporary changes from its last copy.
+3. **Apply** (cold start, sign-in, a long background): check that this build
+   can read the copy ([Before the reset](#before-the-reset-can-this-app-read-it)),
+   then reset the phone's chart storage to it, below. Applying needs no
+   network, so a phone that is offline still discards its temporary changes
+   from its last copy.
 
 **A return within two minutes** still checks the server (conditional, so it
 usually costs a 304). A new revision found then is stored but **not applied
@@ -172,7 +183,17 @@ records:
   setup pane, with `chart.drawings` and `chart.alerts` absent (the web already
   removed the view), the phone's own `theme` kept (the app keeps its palette),
   and `rail` the phone's existing rail preferences with the pane's `magnet` and
-  `stay` on top. `settings`, `volume` and `comparisons` are not used.
+  `stay` on top. `volume` and `comparisons` are not used.
+- **Settings:** the setup pane's flat `settings` (the web's chart settings
+  dialog values) travel to the chart page in `ChartInit.setup.settings`. On the
+  first page load of a new epoch, after the widget restored its state, the page
+  applies them with the library's `applyChartSettings`, which writes only keys
+  it knows and ignores the rest (`openalgo-charts@2.7.5
+  src/model/chart-settings.ts:869-874`); the widget then saves its state as
+  usual. A pane the web built from stored preferences (its `chart` holds only
+  `version`, `grid` and `indicators`) therefore still opens with the web's
+  chart settings. Within an epoch they are not applied again, so the trader's
+  temporary changes stay until the next open.
 - **Drawings** (`oac-widget:chart:drawings:<EX>:<SYM>`): the key is rebuilt from
   the decoded exchange and symbol with the symbol in capitals, as the widget
   keys it (`src/widget/widget.ts:767`). For each instrument:
@@ -194,6 +215,24 @@ records:
   written, evicting the oldest written one if needed (done by the chart screen
   before `chart.init`). The note's sheet says how many instruments' drawings
   stayed on the web.
+
+## Before the reset: can this app read it
+
+OpenAlgo updates far more often than a phone takes a new APK, so a web on a
+newer library must never cost the phone its chart. Before step 1 below, native
+checks the local copy against what this build reads:
+
+- each pane's `chart.version` against the bundled library's
+  `CHART_STATE_VERSION` (2 in openalgo-charts 2.7.5; `restoreState` refuses a
+  newer one, `src/core/chart-state.ts:260-262`);
+- the major version of `writer.library` against the bundled library's.
+
+When either is newer, nothing is reset: the phone keeps its current chart setup
+(the last one it could read, or its own), and the line says "Update the app to
+use your chart setup from OpenAlgo web". Drawings documents of a later version
+are not a reason to stop: the library reads them leniently on purpose, keeping
+what it knows (`src/draw/migrate.ts:36-40`). The envelope version is checked at
+the fetch, and the server never sends one the app did not ask for.
 
 ## Resetting the chart's storage
 
@@ -225,21 +264,39 @@ it also waits, within that window, for an open's apply in progress.
 
 ## Studies the phone cannot run
 
-Because the widget refuses a whole layout over one unknown study, the chart
-page checks before it builds the widget (`src/dom/chart/setup.ts`):
+Because the widget refuses a whole layout over one unknown study, or over one
+whose inputs do not match the registered descriptor
+(`src/model/indicator-dependencies.ts:126-141`), and then toasts and keeps its
+defaults (`widget-persist.ts:206-214`), the chart page checks before and while
+it builds the widget (`src/dom/chart/setup.ts`):
 
 1. Register the trader's modules (next two sections) after the built-ins.
-2. Read `state` through the bridged storage; remove each study whose
-   `indicatorId` is not registered, and change an unknown chart type to
-   candlestick; write `state` back if anything changed.
-3. Report what was removed to native in the `ready` event (`dropped: [{id,
+2. Read `state` through the bridged storage and remove:
+   - each study whose `indicatorId` is not registered;
+   - each study whose `indicatorId` is a key of the document's `custom_ids`
+     (an id a custom module registered on the web, possibly replacing a
+     built-in) unless this page loaded that file's module from the manifest.
+     Without this, an overridden `ema` would stay and silently compute the
+     built-in EMA with the custom module's settings;
+   and change an unknown chart type to candlestick.
+3. Take `state` out of storage, build the widget with `createWidget` as today
+   (it opens on the tapped instrument with its defaults and shows no toast),
+   then restore the filtered state, its `symbol` and `exchange` set to the
+   instrument the widget opened on and its `interval` kept, with
+   `widget.restoreState(state)`, which returns `{applied, reason}` instead of
+   toasting. On a refusal, restore again without the study the
+   report names (or, when it names none, without each remaining custom or
+   OpenScript study in turn), at most once per study; the widget saves what it
+   applied as usual.
+4. Report what was removed to native in the `ready` event (`dropped: [{id,
    reason}]`), which the note's sheet lists: "Not available on this phone:
-   vwap_bands (the indicator could not be loaded)", "rsi_div (needs a newer
-   app)", "oi_feed (not supported on this phone yet)". The server's own
-   `skipped` list adds "oi_feed (holds your API key, so OpenAlgo did not send
-   it)". The `dropped` list is shown to the trader; nothing native decides
+   vwap_bands (the indicator could not be loaded)", "ema (comes from your
+   indicator my_ema.js, which this phone does not run)", "rsi_div (needs a newer
+   app)", "supertrend_x (its settings do not match this phone's version)",
+   "oi_feed (not supported on this phone yet)". The server's own `skipped` list
+   adds "oi_feed (holds one of your saved keys or tokens, so OpenAlgo did not
+   send it)". The `dropped` list is shown to the trader; nothing native decides
    rests on it.
-4. Then `createWidget` as today.
 
 ## OpenScript studies on the phone
 
@@ -261,68 +318,108 @@ page checks before it builds the widget (`src/dom/chart/setup.ts`):
 
 ## Loading custom indicators safely
 
-Custom JavaScript indicators load on a platform only when both of these hold:
-the navigation lock below is in the app, and the M2 device test passed on that
-platform with a release build. Otherwise each one is dropped with "not
-supported on this phone yet", and built-ins, OpenScript studies, settings and
-drawings still sync (open point 1 of the server design).
+**Decision (second review, finding 3): a custom module's code never runs in
+the chart page's realm.** The page-level guard of the first revision (a
+navigation lock plus `RTCPeerConnection` removed from the window) cannot be
+proven: an `<iframe>` with no `src` (its initial `about:blank`) or with
+`srcdoc` is not fetched, so `frame-src 'none'` does not stop it, and it brings
+a fresh realm with its own `RTCPeerConnection`, which `window[0]` reaches even
+if `contentWindow` is patched; patching every way to insert a frame is not a
+guard. Code in the page's realm can also press the chart's own buttons, and
+the page cannot tell its code from the indicator's.
 
-### The navigation lock
+Custom JavaScript indicators load on a platform only when the worker loader
+below is in the app and the M2 device test passed on that platform with a
+release build. Otherwise each one is dropped with "not supported on this phone
+yet", and built-ins, OpenScript studies, settings and drawings still sync
+(open point 1 of the server design, which recommends 0.2.0 without them).
 
-A patch to `@expo/dom-webview` (kept with `patch-package` under `patches/`, and
-re-checked by a test on every upgrade of the package):
+### The worker
 
-- **Android:** the `WebViewClient` overrides `shouldOverrideUrlLoading` to
-  cancel every navigation whose URL is not the exported bundle's own file URL
-  (the one the host loaded), `onPageStarted` stops loading and injects nothing
-  for any other URL, `setSupportMultipleWindows(false)` stays, and the bridge
-  interfaces drop calls while the WebView's current URL is not the bundle's.
-- **iOS:** a `WKNavigationDelegate` `decidePolicyFor navigationAction` cancels
-  every navigation of any frame whose URL is not the bundle's file URL,
-  `createWebViewWith` returns nil (no `window.open`), and the script message
-  handler drops a message whose `frameInfo` is not the main frame on the
-  bundle's URL.
-- **Both:** the chart page's prelude removes `RTCPeerConnection`,
-  `webkitRTCPeerConnection` and `RTCDataChannel` from the window as
-  non-configurable, non-writable `undefined` properties before any other
-  module, and the policy's `frame-src 'none'` stays; the device test proves an
-  `about:blank` frame cannot hand them back.
+- Each module runs in its own dedicated `Worker` created from a `blob:` URL.
+  A `blob:` worker inherits the creating page's policy, so `connect-src 'none'`
+  and the page's script rules hold inside it. A worker has no DOM, no frames,
+  no navigation, no `RTCPeerConnection`, no storage of the page and no bridge.
+  Both claims are what the M2 device test proves on each platform with a
+  release build: a platform whose worker does not inherit the policy, or
+  exposes a peer connection, fails the gate and ships without custom
+  JavaScript indicators.
+- The worker's own code (the message loop and the indicator `api`: the core
+  and indicator helpers the web passes, `{...core, ...indicators}`, built from
+  openalgo-charts' tiers) ships with the app as an asset and reaches the page
+  through the same `request` bridge as the module bytes
+  (`GET /native/chart-worker`), because the chart page cannot fetch and a
+  worker from the bundle's file URL is refused on file origins. The page makes
+  one `blob:` from the worker code and one from the module bytes; the worker
+  imports the module's blob, calls its default export with the `api` and a
+  `registerIndicator` that posts each descriptor's declarative parts (id, name,
+  category, inputs, plots, levels, panes) to the page, ported from the web's
+  checks (`frontend/src/lib/trading/customIndicators.ts:118-161, 216-243, 365-418`).
+- The page registers each declared indicator as an asynchronous study with
+  the library's contract for studies whose values come from outside the bars'
+  calculation (`createTier2Indicator`, exported from `openalgo-charts/indicators`,
+  `src/indicators/external.ts`): each calculation posts the bars and settings
+  to the worker and resolves with the values the worker computed; a newer
+  request or the study's removal cancels the older one. The page treats
+  everything the worker posts as data, checks it against the descriptor (plot
+  keys, lengths, finite numbers or null) and never evaluates it.
+- A module that needs what a worker does not have (the DOM, the chart object,
+  a drawing or render hook, a timer-driven fetch) is dropped with "uses
+  something this phone does not allow". One module failing does not stop the
+  others; each failure is a dropped-study reason: "module has no
+  default-exported function", "module never called registerIndicator", a
+  descriptor error, a calculation that throws or times out (2 s per request).
+- At most 64 modules and 4 MiB per page, the server's own limits; one worker
+  per module, terminated when the chart page goes.
+
+### Defence in depth
+
+These no longer gate custom code (no indicator code runs in the page), but stay
+because they also close paths for the page's own code and its dependencies:
+
+- **The navigation lock**, a patch to `@expo/dom-webview` kept with
+  `patch-package` under `patches/` and re-checked by a test on every upgrade
+  of the package. Android: the `WebViewClient` overrides
+  `shouldOverrideUrlLoading` to cancel every navigation whose URL is not the
+  exported bundle's own file URL, `onPageStarted` injects nothing for any other
+  URL, `setSupportMultipleWindows(false)` stays, and the bridge interfaces drop
+  calls while the current URL is not the bundle's. iOS: a
+  `WKNavigationDelegate` `decidePolicyFor navigationAction` cancels every
+  navigation of any frame whose URL is not the bundle's, `createWebViewWith`
+  returns nil, and the script message handler drops a message whose
+  `frameInfo` is not the main frame on the bundle's URL.
+- **The prelude** removes `RTCPeerConnection`, `webkitRTCPeerConnection` and
+  `RTCDataChannel` from the page's window as non-configurable, non-writable
+  `undefined` properties before any other module, and the policy keeps
+  `frame-src 'none'`.
 
 ### The policy
 
-The chart page alone gets a policy with `blob:` added to `script-src`:
+The chart page alone gets a policy with `blob:` added to `script-src` and
+`worker-src`:
 
 ```
 default-src 'none'; script-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:;
 font-src 'self' data:; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none';
-worker-src 'none'; form-action 'none'; base-uri 'none'
+worker-src blob:; form-action 'none'; base-uri 'none'
 ```
 
 `src/dom/web/csp.ts` exports `DOM_CSP_CHART`; the prelude takes the page's
 policy from the page that imports it (`src/dom/chart/ChartDom.tsx` asks for the
-chart policy, every tool page keeps `DOM_CSP`); `scripts/check-dom-export.mjs` checks each exported page holds
-its own policy literal. No `'unsafe-eval'`, no `data:` in `script-src` (markup
-could carry a `data:` script; a `blob:` URL exists only if page code made it),
-no network origin.
+chart policy, every tool page keeps `DOM_CSP`); `scripts/check-dom-export.mjs`
+checks each exported page holds its own policy literal. No `'unsafe-eval'`, no
+`data:` in `script-src` (markup could carry a `data:` script; a `blob:` URL
+exists only if page code made it), no network origin.
 
 ### The bytes
 
 - The page never fetches a module. It asks native through the existing
   `request` bridge kind for `GET /native/chart-module/<sha256>` (a path on the
-  page's placeholder origin), which the gateway
-  answers from the module cache after hashing the file again, and never
-  forwards to the network.
-- The page makes a `Blob` of type `text/javascript` from the bytes,
-  `import()`s its object URL, and revokes the URL right after. When
+  page's placeholder origin), which the gateway answers from the module cache
+  after hashing the file again, and never forwards to the network.
+- The page makes a `Blob` of type `text/javascript` from the bytes for the
+  worker and revokes the URL once the worker has imported it. When
   `crypto.subtle` is available in the page it checks the hash once more.
-- The module's default export is called with `{...core, ...indicators}` and a
-  `registerIndicator` wrapper ported from the web's checks
-  (`frontend/src/lib/trading/customIndicators.ts:118-161, 216-243, 365-418`):
-  descriptor errors, the first result's column lengths, "module has no
-  default-exported function", "module never called registerIndicator". One
-  module failing does not stop the others; each failure is a dropped-study
-  reason.
-- At most 64 modules and 4 MiB per page, the server's own limits.
 
 ### What the code can and cannot reach
 
@@ -331,29 +428,31 @@ is the contract. On the app side that means:
 
 - The key stays native (`__native__` in the page), the access and refresh
   tokens stay in the native secure store and are attached in the gateway, and
-  the page has no cookie.
-- The navigation lock keeps the page on its bundle; `connect-src 'none'`, the
-  image, font and style rules and the removed `RTCPeerConnection` leave no
-  direct network path; the gateway's chart routes are the only requests.
-- **Native decides that custom code is on the page, from what it serves.** It
-  marks the page's epoch "custom code" before posting `chart.init` whenever
-  `ChartInit.setup` lists any indicator module, and again on any
-  `/native/chart-module/` request of that epoch. Nothing the page sends (its
-  `ready` event included) can set or clear the mark; the module runs in the
-  page's own realm before `ready` exists, so a flag from the page would arrive
-  too late and could be forged. While an epoch is marked:
+  neither the page nor a worker has a cookie.
+- A module's code runs only in its worker: no page objects, no buttons, no
+  storage, no frames, no navigation, no bridge; `connect-src 'none'` and no
+  `RTCPeerConnection` in a worker leave no network path.
+- **Native still decides that custom code is on the page, from what it
+  serves.** It marks the page's epoch "custom code" before posting
+  `chart.init` whenever `ChartInit.setup` lists any indicator module, and again
+  on any `/native/chart-module/` request of that epoch. Nothing the page sends
+  (its `ready` event included) can set or clear the mark. While an epoch is
+  marked:
   - a `trade` intent opens the ticket even when one-tap is on; the chart's buy
     and sell buttons still work, through the ticket, where the trader sees the
     quantity;
   - a link from the page is refused, with the toast "Links are off while your
     own indicators are on this chart.";
   - `cancel` and `close` keep their fresh-book checks and native confirmations.
+  With the worker the indicator can no longer reach those buttons; whether to
+  keep the mark once the worker ships is open point 2 of the server design.
 - **Order updates are filtered by native.** The chart host's socket emulation
   passes an order frame to the page only when its symbol and exchange are the
   instrument of the chart's current history request (which native serves), so
   the page sees the order lines it draws and never the rest of the day's order
   flow.
-- Storage it writes is the chart's temporary setup, reset at the next open.
+- Storage the page writes is the chart's temporary setup, reset at the next
+  open.
 
 ## States
 
@@ -370,6 +469,8 @@ is the contract. On the app side that means:
 | Signed in with the API key, server offers chart sync | The phone's own chart, as today | "Sign in with a code to use your chart setup from OpenAlgo web" (tap opens sign-in; hidden for 30 days when dismissed) |
 | Older server (no discovery, or no `chart_sync`) | The phone's own chart, as today | Nothing |
 | Envelope version the app does not know | The last copy it could read, or the phone's own | "Update the app to use your chart setup from OpenAlgo web" |
+| A setup from a newer web (a pane's `chart.version` or the `writer.library` major above this build's) | The current chart setup, not reset | "Update the app to use your chart setup from OpenAlgo web" |
+| The server could not check the setup (503 `check_unavailable`) | The local copy, reset, or the phone's own | "Chart setup comes from OpenAlgo web, as fetched on 28 Nov at 4:42 pm" |
 | Not signed in | No chart | |
 
 While the phone shows its own chart (rows 3, 4, 7, 9, 10), its changes persist
@@ -388,11 +489,11 @@ does today.
   suffixed, groups filtered); keys with capitals and encoded parts
   (`NSE:M%26M`); budget order by `drawings_changed`, the 1,000,000-byte entry
   skipped, the opened instrument always written; empty results write nothing.
-- **Fetch:** the request carries `?budget=1200000`; 200 stores the copy and the
-  ETag; the next request sends `If-None-Match`; 304 keeps the copy; 403 with
+- **Fetch:** the request carries `?v=1&budget=1200000`; 200 stores the copy and the
+  ETag; a 200 with a field the app does not know is accepted; the next request sends `If-None-Match`; 304 keeps the copy; 403 with
   `scope="read:charts"` gives the no-Charts state; a server that stops sending
   for 15 s is abandoned and keeps the copy, one that trickles for 40 s is not;
-  an unknown `version` is refused; a discovery endpoint on another origin turns
+  an unknown `version` is refused; a 503 `check_unavailable` keeps the copy; a discovery endpoint on another origin turns
   chart sync off; no request carries an `apikey`; the token is sent only as
   `Authorization`.
 - **Modules:** a hash mismatch is discarded; a cached file changed on disk is
@@ -403,6 +504,9 @@ does today.
   with a chart on screen is stored, not applied, and the line says so, then
   applies at the next chart open; one sync at a time; sign-in imports; API-key
   mode and an older server send nothing.
+- **Before the reset:** a copy with a pane's `chart.version` 3, or `writer.library`
+  3.0.0, resets nothing, keeps the current setup and shows "Update the app";
+  a drawings document of version 4 does not stop the reset.
 - **Reset:** the epoch drops a stale page's writes (a write sent after the bump
   is not stored); the reset removes drawings and state and keeps `keymap` and
   rail pins; a page given a newer epoch removes `oac-widget-journal:chart`
@@ -410,17 +514,25 @@ does today.
   reset does not reappear; a page given the same epoch keeps its journal; the
   first apply writes `before-sync.json` once.
 - **Chart page:** an unregistered study is removed from `state` before
-  `createWidget` and reported; an unknown chart type becomes candlestick; the
+  `createWidget` and reported; a study whose id is in `custom_ids` is removed
+  unless its file's module was loaded, so a custom `ema` with no module loaded
+  never runs as the built-in; an unknown chart type becomes candlestick; a
+  study whose inputs the descriptor refuses is dropped and the restore retried
+  without it, with no widget toast; the pane's `settings` are applied once per
+  epoch with `applyChartSettings` and an unknown key is ignored; the
   widget then restores the remaining studies and the drawings of `NSE:INFY`
   (extending the persistence round-trip at `chart.test.ts:879-941`, which still
   fails on any unexpected key); OpenScript compiles and registers
-  `openscript:<stem>`, a compile error is reported; the module loader imports a
-  blob and registers its indicator, and refuses a module without a default
-  export, one that throws and one that never registers, each reported without
-  stopping the others; the prelude leaves `RTCPeerConnection`,
+  `openscript:<stem>`, a compile error is reported; the worker loader imports a
+  module blob in a worker, registers its indicator as an asynchronous study
+  whose values come from the worker, and refuses a module without a default
+  export, one that throws, one that never registers, one that touches the DOM
+  and a calculation that runs past 2 s, each reported without stopping the
+  others; values of the wrong length or not finite are refused by the page; the
+  prelude leaves `RTCPeerConnection`,
   `webkitRTCPeerConnection` and `RTCDataChannel` undefined and not
   redefinable.
-- **Policy:** the chart page's policy string exactly; every tool page's string
+- **Policy:** the chart page's policy string exactly (with `worker-src blob:`); every tool page's string
   unchanged; the export check finds each.
 - **Guards:** with an indicator module in `ChartInit.setup`, the epoch is
   marked before `chart.init` is posted; a `/native/chart-module/` request marks
@@ -434,15 +546,19 @@ does today.
 - **Navigation lock:** the patch is applied (a test reads the patched native
   sources for the override and the delegate); the bridge drops a message from a
   non-bundle URL in the native unit test where the platform allows one.
-- **Device test** (release builds, Android and iOS), the M2 gate: a blob module
-  loads under the policy and `probeCsp` reports true; module code calling
-  `fetch` to any host is blocked with a policy violation; `location.href`,
-  `location.assign`, `location.replace`, `window.open`, a link with
-  `target=_top`, a `<meta http-equiv="refresh">` and a form are all cancelled
-  and the page stays on its bundle; a remote page (served from a scratch host)
-  that posts `$$native_action` reaches no native handler; `new
-  RTCPeerConnection()` from the page and from an `about:blank` iframe fails; a
-  custom indicator and an OpenScript study draw; an app open after a web change
+- **Device test** (release builds, Android and iOS), the M2 gate: a `blob:`
+  worker starts under the chart policy and `probeCsp` reports true; module code
+  in the worker calling `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`,
+  `importScripts` or `import()` of a remote URL, and `new Worker` of a remote
+  URL, is blocked with a policy violation; `RTCPeerConnection`,
+  `RTCDataChannel`, `document` and `window` are undefined in the worker; an
+  indicator computed in the worker draws through the asynchronous study; and,
+  for the defence in depth, `location.href`, `location.assign`,
+  `location.replace`, `window.open`, a link with `target=_top`, a
+  `<meta http-equiv="refresh">` and a form from page code are all cancelled and
+  the page stays on its bundle, and a remote page (served from a scratch host)
+  that posts `$$native_action` reaches no native handler; a custom indicator
+  and an OpenScript study draw; an app open after a web change
   shows it, and a phone drawing is gone after the next open.
 
 ## Tasks
@@ -456,16 +572,21 @@ Move to the web's library version so both sides parse the same documents; add
 **Tests:** the existing chart suite passes; the registry count is the 2.7.5
 built-ins'; the export check passes.
 
-### M2: Blob module and navigation spike (gate)
+### M2: Worker loader and navigation spike (gate)
 
 **Files:** a throwaway page and a note in this design.
 Release builds on one Android and one iPhone, with the M9a patch applied: the
-prelude with the chart policy, an `import()` of a blob module that registers an
-indicator, and modules that try `fetch`, an `<img>` to a remote host, a `new
-Function`, `location.href`, `location.assign`, `location.replace`,
-`window.open`, a `target=_top` link, a meta refresh, a form post, and
-`RTCPeerConnection` from the page and from an `about:blank` iframe; a remote
-page posting `$$native_action`.
+prelude with the chart policy, a `blob:` worker made from the worker code
+delivered through the bridge, a module blob imported in it that registers an
+indicator, the indicator drawn on the page through `createTier2Indicator`, and
+module code in the worker that tries `fetch`, `XMLHttpRequest`, `WebSocket`,
+`EventSource`, `importScripts` and `import()` of a remote URL, a nested
+`new Worker`, a `new Function`, `RTCPeerConnection` and `RTCDataChannel`; from
+page code, `location.href`, `location.assign`, `location.replace`,
+`window.open`, a `target=_top` link, a meta refresh and a form post; a remote
+page posting `$$native_action`. Whether the worker code can carry the library's
+indicator helpers (a module worker, or a classic worker with the helpers
+bundled) is settled here.
 **Result recorded here** before M9 starts; a failing platform ships without
 custom JavaScript indicators.
 
@@ -474,8 +595,8 @@ custom JavaScript indicators.
 **Files:** `src/core/http/client.ts` (or a sibling `conditional.ts`),
 `src/core/http/client.test.ts`.
 A GET with `Authorization: Bearer` from the device sign-in client, an optional
-`If-None-Match`, an idle timeout and a total cap, returning `{status: 200,
-body, etag}` or `{status: 304}`; reads `etag` from the response; never adds
+`If-None-Match`, the `v` query, an idle timeout and a total cap, returning
+`{status: 200, body, etag}` or `{status: 304}`; reads `etag` from the response; never adds
 `apikey`; a 401 refreshes once through the sign-in client's single flight; the
 same-origin rule for discovery URLs.
 **Tests:** the fetch cases above.
@@ -483,7 +604,8 @@ same-origin rule for discovery URLs.
 ### M4: The local copy and the module cache
 
 **Files:** `src/features/chartsync/schemas.ts`, `store.ts`, `modules.ts`, tests.
-zod envelope (shape only, `store_id` included), per-profile document file,
+zod envelope (shape only, `store_id` included, unknown keys passed through,
+never `strict()`), per-profile document file,
 hashed module files under the cache directory verified on write and read,
 eviction, deletion on sign-out and profile switch.
 **Tests:** the module cases above.
@@ -500,22 +622,24 @@ report (kept, skipped for budget) out.
 **Files:** `src/features/chartsync/controller.ts`, `src/core/services/services.tsx`,
 `src/dom/gateway/chartStorage.ts` (epoch), `src/features/chart/screens/ChartScreen.tsx`,
 tests.
-Open detection, sign-in import, single flight, the states, the epoch, the reset,
-no apply on a quick return while a chart is on screen, `before-sync.json`, the
-chart screen's wait and remount.
-**Tests:** the "When" and "Reset" cases above.
+Open detection, sign-in import, single flight, the states, the version check
+before the reset, the epoch, the reset, no apply on a quick return while a chart
+is on screen, `before-sync.json`, the chart screen's wait and remount.
+**Tests:** the "When", "Before the reset" and "Reset" cases above.
 
 ### M7: Bridge and gateway
 
 **Files:** `src/dom/bridge/protocol.ts`, `src/dom/bridge/schemas.ts`,
 `src/dom/gateway/chartRoutes.ts`, tests.
-`ChartInit.setup: {revision, epoch, modules: {indicators: [{sha256, file}],
-openscript: [{sha256, file, id}]}} | null`; the local
-`GET /native/chart-module/<sha256>` route (cache only), which marks the epoch;
+`ChartInit.setup: {revision, epoch, settings, customIds, modules: {indicators:
+[{sha256, file}], openscript: [{sha256, file, id}]}} | null`; the local
+`GET /native/chart-module/<sha256>` route (cache only), which marks the epoch,
+and `GET /native/chart-worker` (the worker code from the app's assets);
 the forwarded instrument-facts route; `ready` gains `dropped` (for the sheet
 only; no `customCode` field).
 **Tests:** schema cases (a hash that is not 64 hex characters, an id not
-`openscript:` plus a stem, oversize lists) are refused; the module route never
+`openscript:` plus a stem, oversize lists, more than 512 `customIds`) are
+refused; the module route never
 calls the network and marks the epoch; the facts route sends the token and no
 key.
 
@@ -539,22 +663,30 @@ unchanged.
 (`postinstall: patch-package`), `src/dom/web/prelude.ts` (the WebRTC removal),
 tests.
 **Tests:** the navigation-lock and prelude cases above; M2 on device.
+Defence in depth since the second review: it no longer gates M9.
 
-### M9: Custom indicators on the chart page
+### M9: Custom indicators in a worker
 
 **Files:** `src/dom/web/csp.ts`, `src/dom/web/prelude.ts`,
 `src/dom/chart/ChartDom.tsx`, `scripts/check-dom-export.mjs`,
-`src/dom/chart/customModules.ts`, tests.
-The chart policy, the loader and the `registerIndicator` wrapper, enabled per
-platform only where M2 passed.
+`src/dom/chart/customModules.ts`, `src/dom/chart/indicatorWorker.ts` (the
+worker code, shipped as an asset), `src/dom/gateway/chartRoutes.ts`
+(`GET /native/chart-worker`), tests.
+The chart policy with `worker-src blob:`, the worker loader, the
+`registerIndicator` wrapper inside the worker, each indicator registered in the
+page as an asynchronous study, enabled per platform only where M2 passed.
 **Tests:** the policy and loader cases above.
 
 ### M10: Check the setup before the widget
 
 **Files:** `src/dom/chart/setup.ts`, `src/dom/chart/ChartDom.tsx`, tests.
-Clear the journal on a newer epoch, register, filter, report, then build.
-**Tests:** the unregistered-study and chart-type cases above, the journal
-cases, and the extended persistence round-trip.
+Clear the journal on a newer epoch, register, filter (unregistered studies and
+studies from `custom_ids` whose module this page did not load), build, restore
+through `widget.restoreState` with the retry without a refused study, apply
+`settings` once per epoch, report.
+**Tests:** the unregistered-study, `custom_ids`, refused-restore, settings and
+chart-type cases above, the journal cases, and the extended persistence
+round-trip.
 
 ### M11: Guards while custom code is loaded
 
@@ -600,7 +732,9 @@ scratch instance.
 ## Open points
 
 The owner questions are in [chart-sync.md](chart-sync.md#open-points-for-the-owner)
-(custom JavaScript indicators in 0.2.0, one-tap and links with custom code,
-which web chart, what "opens" means, several browsers). One more for the app:
+(custom JavaScript indicators: the worker loader after 0.2.0, or in-page
+with an accepted WebRTC risk; one-tap and links with custom code; pausing when
+a credential cannot be read; the wider private-name rule; which web chart; what
+"opens" means; several browsers). One more for the app:
 the API-key prompt ("Sign in with a code to use your chart setup from OpenAlgo
 web") is proposed on the chart line; it could live only in Settings instead.
