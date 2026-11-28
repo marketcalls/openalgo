@@ -714,6 +714,35 @@ def broker_login():
         return redirect("/broker")
 
 
+def _sign_out_devices(username):
+    """Sign every device of ``username`` out, because its password changed.
+
+    Called once the new password is stored, by each view that stores one
+    (docs/prd/device-auth.md, "Revocation"). Best effort: a failure is logged
+    and never undoes the change. It runs whether or not device sign-in is
+    turned on, because a device kept while it is off works again when it is
+    turned back on. A logout, the daily logout and a new API key never call
+    this: devices stay signed in through those.
+    """
+    try:
+        from sqlalchemy import inspect
+
+        from database import device_auth_db
+        from services.device_auth_service import sign_out_all
+
+        # An install that never created the device tables has no device.
+        if not inspect(device_auth_db.engine).has_table(device_auth_db.DeviceGrant.__tablename__):
+            return
+        signed_out = sign_out_all(username, reason="password_changed")
+        if signed_out:
+            logger.info(f"Password changed for {username}: signed {signed_out} device(s) out")
+    except Exception:
+        logger.exception(
+            "The password was changed, but the devices signed in to OpenAlgo could not be "
+            "signed out. Sign them out on Connected devices."
+        )
+
+
 @auth_bp.route("/reset-password", methods=["GET", "POST"])
 @limiter.limit(RESET_RATE_LIMIT)  # Password reset rate limit
 def reset_password():
@@ -884,6 +913,10 @@ def reset_password():
             from database.auth_db import clear_user_sessions, revoke_all_sessions
             clear_user_sessions(user.username)
             revoke_all_sessions(user.username)
+            # The phone and TV apps too: the email and authenticator paths
+            # both store the password here (reset_password_email only opens
+            # the form).
+            _sign_out_devices(user.username)
             socketio.emit("force_logout", {
                 "message": "Your password was reset. Please log in again with the new password.",
             })
@@ -999,6 +1032,7 @@ def change_password():
             from database.auth_db import clear_user_sessions, revoke_all_sessions
             clear_user_sessions(username)
             revoke_all_sessions(username)
+            _sign_out_devices(username)
             socketio.emit("force_logout", {
                 "message": "Your password was changed. Please log in again with the new password.",
             })
@@ -1701,6 +1735,7 @@ def change_password_api():
         from database.auth_db import clear_user_sessions, revoke_all_sessions
         clear_user_sessions(username)
         revoke_all_sessions(username)
+        _sign_out_devices(username)
         socketio.emit("force_logout", {
             "message": "Your password was changed. Please log in again with the new password.",
         })
