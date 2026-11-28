@@ -1,0 +1,134 @@
+/**
+ * What a pane holds in its own drawings entries, read from its preference
+ * store rather than from the chart.
+ *
+ * The chart setup a device reads takes each instrument's drawings from where
+ * the terminal keeps them, because a capture of the chart is refused while it
+ * loads and covers only the instrument on screen. A preset pane keeps them in
+ * `localStorage` under its namespace; a named workspace's pane keeps them in
+ * its detached map, which never reaches `localStorage`.
+ */
+import type { WorkspacePane } from 'openalgo-charts/workspace'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { type TerminalCallbacks, type TerminalOptions, TradingTerminal } from './terminal'
+
+const DOC = (price: number) =>
+  JSON.stringify({
+    version: 2,
+    drawings: [
+      {
+        id: `d${price}`,
+        tool: 'horizontal-line',
+        paneIndex: 0,
+        points: [{ time: 60, price }],
+        style: { color: '#2962ff' },
+      },
+    ],
+  })
+
+const terminals: TradingTerminal[] = []
+function terminal(extra: Partial<TerminalOptions> = {}) {
+  const callbacks: TerminalCallbacks = {
+    onReady: vi.fn(),
+    onToast: vi.fn(),
+    onWsState: vi.fn(),
+    onSymbolLoaded: vi.fn(),
+    onLtp: vi.fn(),
+  }
+  const instance = new TradingTerminal({
+    apiKey: 'test',
+    wsUrl: 'ws://test.invalid',
+    container: document.createElement('div'),
+    legendEl: document.createElement('div'),
+    storageKey: 'oa-trading-p0',
+    getTheme: () => ({ mode: 'dark', appMode: 'live' }),
+    callbacks,
+    ...extra,
+  })
+  terminals.push(instance)
+  return { instance, callbacks }
+}
+
+beforeEach(() => localStorage.clear())
+afterEach(() => {
+  for (const instance of terminals.splice(0)) instance.destroy()
+  vi.restoreAllMocks()
+})
+
+describe('a pane lists the drawings it stores', () => {
+  it("lists each instrument of its own namespace with its text, and nothing of another pane's or the page's", () => {
+    localStorage.setItem('oa-trading-p0-draw-scoped', '1')
+    localStorage.setItem('oa-trading-p0-draw:NSE:INFY', DOC(1500))
+    localStorage.setItem('oa-trading-p0-draw:NSE:M%26M', DOC(3000))
+    localStorage.setItem('oa-trading-p0-draw:NSE_INDEX:NIFTY', DOC(26000))
+    // Another pane, a pane whose number starts the same, the pre-instrument
+    // entry, its marker and page-level keys: none of them are this pane's.
+    localStorage.setItem('oa-trading-p1-draw:NSE:TCS', DOC(4100))
+    localStorage.setItem('oa-trading-p01-draw:NSE:TCS', DOC(4100))
+    localStorage.setItem('oa-trading-p0-draw', DOC(1))
+    localStorage.setItem('oa-trading-layout', 'grid4')
+    localStorage.setItem('oa-trading-p0-indicators', '{"version":2,"indicators":[]}')
+    const { instance } = terminal()
+
+    expect(instance.storedDrawingEntries()).toEqual([
+      { instrument: 'NSE:INFY', text: DOC(1500) },
+      { instrument: 'NSE:M%26M', text: DOC(3000) },
+      { instrument: 'NSE_INDEX:NIFTY', text: DOC(26000) },
+    ])
+  })
+
+  it('lists an emptied entry, which records that the trader cleared that instrument', () => {
+    localStorage.setItem('oa-trading-p0-draw-scoped', '1')
+    localStorage.setItem('oa-trading-p0-draw:NSE:SBIN', '{"version":2,"drawings":[]}')
+    const { instance } = terminal()
+    expect(instance.storedDrawingEntries()).toEqual([
+      { instrument: 'NSE:SBIN', text: '{"version":2,"drawings":[]}' },
+    ])
+  })
+
+  it("lists a named workspace pane's own map and writes nothing to localStorage", () => {
+    localStorage.setItem('oa-trading-p0-draw:NSE:INFY', DOC(1500))
+    const before = { ...localStorage }
+    const pane: WorkspacePane = {
+      id: 'p0',
+      symbol: 'BHEL',
+      exchange: 'NSE',
+      interval: '5m',
+      chartType: 'candlestick',
+      chart: { version: 1, drawings: JSON.parse(DOC(250)) },
+      settings: {},
+      volume: true,
+      magnet: 'off',
+      stay: false,
+      comparisons: [],
+      comparisonMode: 'price',
+    }
+    const { instance } = terminal({ initialWorkspacePane: pane })
+
+    const entries = instance.storedDrawingEntries()
+    expect(entries).toEqual([{ instrument: 'NSE:BHEL', text: expect.any(String) }])
+    expect(JSON.parse(entries[0].text)).toEqual(JSON.parse(DOC(250)))
+    expect({ ...localStorage }).toEqual(before)
+  })
+
+  it('lists nothing for a pane whose persistence is switched off', () => {
+    localStorage.setItem('oa-trading-p0-draw:NSE:INFY', DOC(1500))
+    const { instance } = terminal({ preferences: null })
+    expect(instance.storedDrawingEntries()).toEqual([])
+  })
+
+  it('lists nothing when browser storage refuses to be read, and adds no second message', () => {
+    const refuse = () => {
+      throw new DOMException('blocked', 'SecurityError')
+    }
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(refuse)
+    vi.spyOn(Storage.prototype, 'key').mockImplementation(refuse)
+    const { instance, callbacks } = terminal()
+    const shown = vi.mocked(callbacks.onToast).mock.calls.length
+    expect(shown).toBeLessThanOrEqual(1)
+
+    expect(instance.storedDrawingEntries()).toEqual([])
+    expect(instance.storedDrawingEntries()).toEqual([])
+    expect(callbacks.onToast).toHaveBeenCalledTimes(shown)
+  })
+})

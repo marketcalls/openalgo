@@ -138,6 +138,7 @@ import { chartTimeframePreferences } from './timeframePreferences'
 import type { PreparedReplayMember } from './workspaceReplay'
 import {
   createWorkspacePanePreferences,
+  paneFromPreferences,
   parseTerminalWorkspacePane,
   validateWorkspacePaneSupport,
 } from './workspaceState'
@@ -156,6 +157,22 @@ type DrawingControllerInstance = InstanceType<typeof DrawingController>
 
 /** The document a pane holds when it has nothing drawn. A fresh one each time, never shared. */
 const emptyDrawings = (): DrawingsDocument => ({ version: 2, drawings: [] })
+
+/**
+ * Every key a preference store holds: a detached map says so itself, browser
+ * storage is walked by index. A store that can do neither lists nothing.
+ */
+function storageKeys(storage: Pick<Storage, 'getItem' | 'setItem'>): string[] {
+  const listed = storage as Partial<Pick<Storage, 'length' | 'key'>> & { keys?: () => string[] }
+  if (typeof listed.keys === 'function') return listed.keys()
+  if (typeof listed.key !== 'function' || typeof listed.length !== 'number') return []
+  const keys: string[] = []
+  for (let index = 0; index < listed.length; index++) {
+    const key = listed.key(index)
+    if (key !== null) keys.push(key)
+  }
+  return keys
+}
 
 /**
  * Whether a stored value is already the 2.0 document. A 1.9.x save is a bare
@@ -5048,6 +5065,50 @@ export class TradingTerminal {
     this.btMarkersSeen = false
     this.btMarkersCleared = null
     cleared?.()
+  }
+
+  /**
+   * The drawings this pane stores, one entry per instrument (`EX:SYM`, the
+   * library's instrument key, without the `draw:` prefix), read from its own
+   * preference store: `localStorage` for a preset pane, the detached map for a
+   * named workspace's. Unlike a capture this needs no chart, so a pane that is
+   * loading or replaying still lists every instrument it holds. The unscoped
+   * pre-instrument entry and its marker are not entries. Storage that refuses
+   * to be read lists nothing and says nothing: the terminal has already said
+   * once that its preferences are unavailable.
+   */
+  storedDrawingEntries(): Array<{ instrument: string; text: string }> {
+    const prefix = `${this.sk}-draw:`
+    const entries: Array<{ instrument: string; text: string }> = []
+    try {
+      const storage = this.preferences === undefined ? globalThis.localStorage : this.preferences
+      if (!storage) return entries
+      for (const key of storageKeys(storage)) {
+        if (!key.startsWith(prefix) || key.length === prefix.length) continue
+        const text = storage.getItem(key)
+        if (text !== null) entries.push({ instrument: key.slice(prefix.length), text })
+      }
+    } catch {
+      return []
+    }
+    return entries.sort((a, b) =>
+      a.instrument < b.instrument ? -1 : a.instrument > b.instrument ? 1 : 0
+    )
+  }
+
+  /**
+   * This pane as its preference store describes it, for a reader that cannot
+   * capture the chart (see `paneFromPreferences`). Null when nothing names an
+   * instrument yet, or the store cannot be read.
+   */
+  storedWorkspacePane(id: string): WorkspacePane | null {
+    try {
+      const storage = this.preferences === undefined ? globalThis.localStorage : this.preferences
+      if (!storage) return null
+      return paneFromPreferences((key) => storage.getItem(key), this.sk, id)
+    } catch {
+      return null
+    }
   }
 
   captureWorkspacePane(id: string): WorkspacePane {

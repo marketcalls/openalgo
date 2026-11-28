@@ -190,7 +190,18 @@ interface Props {
   transitionLocked?: boolean
   onInitialized?(paneId: string, terminal: TradingTerminal): void
   onInitializationError?(paneId: string, error: unknown): void
+  /**
+   * Anything that may have changed what a named workspace saves, including
+   * the view: the terminal's own change notice, and every pointer-up, wheel and
+   * key-up over the chart.
+   */
   onWorkspaceChange?(): void
+  /**
+   * The chart's setup may have changed: only the terminal's own change notice
+   * (a stored preference, a study pane moved or folded, undo, a history load),
+   * never a pan, a zoom or a click, which change nothing but the view.
+   */
+  onSetupChange?(): void
   /** A page owner replaces the individual replay transport. */
   onReplayStart?(paneId: string): void
   workspaceReplay?: WorkspaceReplaySnapshot
@@ -280,6 +291,7 @@ export function ChartPane({
   onInitialized,
   onInitializationError,
   onWorkspaceChange,
+  onSetupChange,
   onReplayStart,
   workspaceReplay,
   onBeforeSourceChange,
@@ -315,6 +327,8 @@ export function ChartPane({
   const terminalRef = useRef<TradingTerminal | null>(null)
   const workspaceCbRef = useRef(onWorkspaceChange)
   workspaceCbRef.current = onWorkspaceChange
+  const setupCbRef = useRef(onSetupChange)
+  setupCbRef.current = onSetupChange
   const preparedRef = useRef(false)
   const initializedCbRef = useRef(onInitialized)
   initializedCbRef.current = onInitialized
@@ -517,7 +531,9 @@ export function ChartPane({
         })
       },
       onWorkspaceChange: () => {
-        if (current && preparedRef.current) workspaceCbRef.current?.()
+        if (!current || !preparedRef.current) return
+        workspaceCbRef.current?.()
+        setupCbRef.current?.()
       },
       onReady: ({ intervalGroups: g, interval: iv, chartType: ct }) => {
         if (!current) return
