@@ -574,6 +574,15 @@ def test_one_device_code_polled_too_often_is_limited_alone(client):
     assert _poll(client, secrets.token_urlsafe(32)).status_code == 400
 
 
+def test_one_refresh_token_presented_too_often_is_limited_alone(client, clock):
+    signed_in = _signed_in(client, clock)
+    junk = "oadr_" + secrets.token_urlsafe(32)
+    statuses = [_refresh(client, junk).status_code for _ in range(11)]
+    assert statuses[:10] == [400] * 10
+    assert statuses[10] == 429
+    assert _refresh(client, signed_in["refresh_token"]).status_code == 200
+
+
 def test_the_eleventh_code_request_in_a_minute_from_one_address_is_429(client, monkeypatch):
     monkeypatch.setattr(svc, "MAX_PENDING_PER_ADDRESS", 100)
     monkeypatch.setattr(svc, "MAX_PENDING_INSTALL", 100)
