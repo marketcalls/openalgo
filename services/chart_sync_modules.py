@@ -23,18 +23,33 @@ folder's own file, is listed in ``skipped`` as ``outside_folder``.
 limit is ``too_large``; one past the count or past the total is ``too_many``.
 A skipped file never uses up the allowance of the files after it.
 
-**The API key.** Devices that read charts get every listed module's bytes, and
+**Credentials.** Devices that read charts get every listed module's bytes, and
 an indicator that calls ``/api/v1`` usually has the account's API key written
-into it. So each file's bytes are searched for the key
-(``database.auth_db.get_api_key_for_tradingview``), and a file that holds it is
-``contains_api_key``: never listed, never served. The answer is cached by the
-file's hash and a fingerprint of the key (the first 16 hex of its SHA-256), so a
-regenerated key is searched for again and an unchanged file is not. An account
-with no key has nothing to search for; a key that cannot be read lists nothing
-(:class:`ModulesUnavailable`), because the reader answers a failed read the same
-way as "no key". The key never reaches a log line, an exception message or the
-manifest. The search is for the key as written: a key split up or encoded in a
-source is not found, which the custom indicators guide says plainly.
+into it; an input or a comment can hold a broker token, a bot token or a
+webhook address as easily. So each file's bytes are searched for every
+credential the server holds for the account, and a file that holds one is
+skipped as ``contains_credential`` with the kind of the credential found first
+in it: never listed, never served.
+
+This module reads no credential. The caller passes them as ``(kind, value)``
+pairs, read with the chart sync credential reader, which raises rather than
+answering a failed read or a value that does not decrypt as "none"; when it
+raises, the caller asks for no listing at all. Importing no credential source
+here is what keeps a reader that fails open out of reach (a test pins it).
+Pairs that are not ``(kind, value)`` text, with a kind of
+:data:`CREDENTIAL_KINDS`, are refused with ``ValueError`` rather than guessed
+at: a swapped pair would otherwise put a value where the kind goes.
+
+The answer is cached by the file's hash and a fingerprint of the whole set (the
+first 16 hex of the SHA-256 of the sorted values joined by NUL), so a
+regenerated key or a new broker token is searched for again and an unchanged
+file is not. The cache holds the position of the match in the sorted values,
+never a value or a kind. An empty set has nothing to search for and lists
+every file. A file whose *name* holds a credential is left out of the listing
+entirely, not even skipped by name, because its name would carry the value.
+No value reaches a log line, an exception message, a ``repr`` or the manifest.
+The search is for each value as written: one split up or encoded in a source
+is not found, which the custom indicators guide says plainly.
 
 **Hashing.** A file is hashed when it is first seen, and again only when its
 size, modification time or change time moves: the hash cache is keyed by
@@ -63,11 +78,11 @@ import json
 import os
 import re
 import stat
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from database import auth_db
 from utils.logging import get_logger
 from utils.thread_safe_cache import LockedTTLCache
 
@@ -97,11 +112,26 @@ MAX_TOTAL_BYTES = 4 * 1024 * 1024
 
 Kind = Literal["indicator", "openscript"]
 
+#: One credential the server holds: ``(kind, value)``.
+Credential = tuple[str, str]
+
+#: The kinds of credential, as chart-sync.md "Credentials the server holds"
+#: names them and in its order (a test pins both). When one value is passed
+#: under several kinds, the first of these names it.
+CREDENTIAL_KINDS = (
+    "api_key",
+    "broker_key",
+    "broker_token",
+    "telegram",
+    "alert_channel",
+    "server_secret",
+)
+
 # Skip reasons, as the device reads them.
 TOO_LARGE = "too_large"
 TOO_MANY = "too_many"
 OUTSIDE_FOLDER = "outside_folder"
-CONTAINS_API_KEY = "contains_api_key"
+CONTAINS_CREDENTIAL = "contains_credential"
 
 #: What a module is served as, by kind.
 CONTENT_TYPES = {
@@ -128,8 +158,13 @@ _DAY = 24 * 60 * 60
 #: (resolved path, size, mtime_ns, ctime_ns) -> (sha256 hex, bytes read).
 _HASH_CACHE = LockedTTLCache(maxsize=512, ttl=_DAY)
 
-#: (file sha256, first 16 hex of the key's sha256) -> True when the file holds the key.
-_KEY_CHECK_CACHE = LockedTTLCache(maxsize=512, ttl=_DAY)
+#: (file sha256, fingerprint of the credential set) -> the position, in the
+#: set's sorted values, of the credential found first in the file, or
+#: :data:`_CLEAN`. Never a value, never a kind.
+_CHECK_CACHE = LockedTTLCache(maxsize=512, ttl=_DAY)
+
+#: What the check cache holds for a file that holds no credential.
+_CLEAN = -1
 
 # Open without following a link, and without waiting on a FIFO a name may have
 # been swapped for since it was measured. Both are zero where the platform has
@@ -167,10 +202,12 @@ class Manifest:
         openscript: Listed OpenScript sources, by name.
         skipped: ``{"file", "reason"}`` for each module left out, with
             ``reason`` one of ``too_large``, ``too_many``, ``outside_folder``
-            or ``contains_api_key``.
+            or ``contains_credential``; the last also carries ``"credential"``,
+            the kind of the credential found first in the file.
         digest: The SHA-256 of the sorted ``(kind, file, sha256)`` rows, a
-            skipped file contributing ``skipped:<reason>`` in place of a hash,
-            so it changes whenever :meth:`as_json` would.
+            skipped file contributing ``skipped:<reason>`` (and ``:<kind>``
+            for a credential) in place of a hash, so it changes whenever
+            :meth:`as_json` would.
     """
 
     indicators: tuple[ModuleEntry, ...]
@@ -193,50 +230,88 @@ class Manifest:
         }
 
 
-class ModulesUnavailable(RuntimeError):
-    """The account's API key could not be read, so no module could be checked.
+class _Search:
+    """The credentials one call searches for, prepared once. Never shows a value.
 
-    Raised rather than listing unchecked bytes. The message never holds the key.
+    Values are deduplicated and sorted, so the order the pairs come in changes
+    neither the fingerprint nor which credential a match names.
     """
 
+    __slots__ = ("_kinds", "fingerprint", "patterns", "texts")
 
-class _AccountKey:
-    """The account's API key, read at most once per call and only when a file needs it."""
+    def __init__(self, texts: tuple[str, ...], kinds: tuple[str, ...]) -> None:
+        self.texts = texts
+        self._kinds = kinds
+        self.patterns = tuple(text.encode("utf-8", "surrogatepass") for text in texts)
+        joined = "\0".join(texts).encode("utf-8", "surrogatepass")
+        self.fingerprint = hashlib.sha256(joined).hexdigest()[:16]
 
-    __slots__ = ("_loaded", "_username", "_value")
-
-    def __init__(self, username: str) -> None:
-        self._username = username
-        self._loaded = False
-        self._value: tuple[bytes, str] | None = None
+    def __bool__(self) -> bool:
+        return bool(self.texts)
 
     def __repr__(self) -> str:
-        return "<account API key>"
+        counts = {kind: self._kinds.count(kind) for kind in CREDENTIAL_KINDS if kind in self._kinds}
+        return f"<chart module credential search: {counts}>"
 
-    def get(self) -> tuple[bytes, str] | None:
-        """``(key bytes, fingerprint)``, or None when the account has no key."""
-        if not self._loaded:
-            self._value = _read_account_key(self._username)
-            self._loaded = True
-        return self._value
+    def kind(self, position: int) -> str:
+        """The kind of the value at ``position`` in the sorted values."""
+        return self._kinds[position]
 
-
-def _read_account_key(username: str) -> tuple[bytes, str] | None:
-    key = auth_db.get_api_key_for_tradingview(username)
-    if isinstance(key, str) and key:
-        data = key.encode("utf-8")
-        return data, hashlib.sha256(data).hexdigest()[:16]
-    # The reader returns None both for an account with no key and for a read
-    # or a decryption that failed. Only a clear "no key" means nothing to find.
-    if auth_db.get_api_key(username) is False:
-        return None
-    raise ModulesUnavailable(
-        "The account's API key could not be read, so the chart modules were not listed."
-    )
+    def in_name(self, name: str) -> bool:
+        """True when the file name ``name`` holds one of the values."""
+        return any(text in name for text in self.texts)
 
 
-def _holds_key(data: bytes, key: bytes) -> bool:
-    return key in data
+_REFUSED_CREDENTIALS = (
+    "The credentials to check chart modules for must be (kind, value) pairs of text, "
+    "each kind one of the chart sync credential kinds and each value not empty."
+)
+
+
+def _search_for(credentials: object) -> _Search:
+    """``credentials`` checked and prepared for searching.
+
+    Raises:
+        ValueError: ``credentials`` is not a sequence of ``(kind, value)``
+            pairs of text with a known kind and a value that is not empty and
+            holds no NUL. The message never holds a value.
+    """
+    if isinstance(credentials, (str, bytes, bytearray)) or not isinstance(credentials, Sequence):
+        raise ValueError(_REFUSED_CREDENTIALS)
+    rank = {kind: n for n, kind in enumerate(CREDENTIAL_KINDS)}
+    kind_of: dict[str, str] = {}
+    for pair in credentials:
+        if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+            raise ValueError(_REFUSED_CREDENTIALS)
+        kind, value = pair
+        # A NUL would make the fingerprint's join ambiguous; no credential holds one.
+        if (
+            not isinstance(kind, str)
+            or kind not in rank
+            or not isinstance(value, str)
+            or not value
+            or "\0" in value
+        ):
+            raise ValueError(_REFUSED_CREDENTIALS)
+        held = kind_of.get(value)
+        if held is None or rank[kind] < rank[held]:
+            kind_of[value] = kind
+    texts = tuple(sorted(kind_of))
+    return _Search(texts, tuple(kind_of[text] for text in texts))
+
+
+def _first_match(data: bytes, patterns: tuple[bytes, ...]) -> int | None:
+    """The position in ``patterns`` of the one found earliest in ``data``, or None.
+
+    On a tie (one value a prefix of another) the earlier position wins.
+    """
+    best = None
+    best_at = len(data) + 1
+    for position, pattern in enumerate(patterns):
+        at = data.find(pattern, 0, best_at + len(pattern))
+        if 0 <= at < best_at:
+            best, best_at = position, at
+    return best
 
 
 def _forget_hash(path: Path) -> None:
@@ -251,30 +326,29 @@ def _forget_hash(path: Path) -> None:
     _HASH_CACHE.invalidate_where(lambda key: key[0] == target)
 
 
-def _key_check(sha256: str, path: Path, data: bytes | None, account: _AccountKey) -> bool | None:
-    """True when the file holds the account's key, False when not, None when unknown.
+def _credential_check(sha256: str, path: Path, data: bytes | None, search: _Search) -> int | None:
+    """Which credential the file holds: a position in ``search``, :data:`_CLEAN`, or None.
 
     ``data`` is the file's bytes when this call has just read them; otherwise
     the file is read again, and an answer is given only for bytes that still
     hash to ``sha256``. Bytes that do not (the file changed while it was being
     listed) give None, which is never cached.
     """
-    held = account.get()
-    if held is None:
-        return False
-    key, fingerprint = held
+    if not search:
+        return _CLEAN
 
-    def load() -> bool | None:
+    def load() -> int | None:
         body = data if data is not None else _read_bytes(path)
         if body is None or len(body) > MAX_FILE_BYTES:
             return None
         if hashlib.sha256(body).hexdigest() != sha256:
             _forget_hash(path)
             return None
-        return _holds_key(body, key)
+        found = _first_match(body, search.patterns)
+        return _CLEAN if found is None else found
 
-    return _KEY_CHECK_CACHE.get_or_load(
-        (sha256, fingerprint), load, should_cache=lambda value: value is not None
+    return _CHECK_CACHE.get_or_load(
+        (sha256, search.fingerprint), load, should_cache=lambda value: value is not None
     )
 
 
@@ -362,14 +436,19 @@ def _digest(rows: list[list[str]]) -> str:
     return hashlib.sha256(text.encode("ascii")).hexdigest()
 
 
-def _build(account: _AccountKey) -> Manifest:
+def _build(search: _Search) -> Manifest:
     listed: dict[str, list[ModuleEntry]] = {"indicator": [], "openscript": []}
-    skipped: list[tuple[str, str, str]] = []
+    skipped: list[tuple[str, str, str, str | None]] = []
     total = 0
+    unnamed = 0
 
     for kind, pattern in (("indicator", INDICATOR_NAME), ("openscript", OPENSCRIPT_NAME)):
         directory = _folder(kind)
         for name in _names(directory, pattern):
+            # Before anything logs or lists the name: it would carry the value.
+            if search and search.in_name(name):
+                unnamed += 1
+                continue
             path = directory / name
             try:
                 st = os.lstat(path)
@@ -379,18 +458,18 @@ def _build(account: _AccountKey) -> Manifest:
                 logger.exception("Could not read the chart module %s", name)
                 continue
             if stat.S_ISLNK(st.st_mode):
-                skipped.append((kind, name, OUTSIDE_FOLDER))
+                skipped.append((kind, name, OUTSIDE_FOLDER, None))
                 continue
             if not stat.S_ISREG(st.st_mode):
                 continue
             if not _inside(directory, name, path):
-                skipped.append((kind, name, OUTSIDE_FOLDER))
+                skipped.append((kind, name, OUTSIDE_FOLDER, None))
                 continue
             if st.st_size > MAX_FILE_BYTES:
-                skipped.append((kind, name, TOO_LARGE))
+                skipped.append((kind, name, TOO_LARGE, None))
                 continue
             if len(listed[kind]) >= MAX_FILES_PER_KIND or total + st.st_size > MAX_TOTAL_BYTES:
-                skipped.append((kind, name, TOO_MANY))
+                skipped.append((kind, name, TOO_MANY, None))
                 continue
 
             hashed = _hash_file(path, st)
@@ -398,19 +477,19 @@ def _build(account: _AccountKey) -> Manifest:
                 continue
             sha256, size, data = hashed
             if size > MAX_FILE_BYTES:
-                skipped.append((kind, name, TOO_LARGE))
+                skipped.append((kind, name, TOO_LARGE, None))
                 continue
             if total + size > MAX_TOTAL_BYTES:
-                skipped.append((kind, name, TOO_MANY))
+                skipped.append((kind, name, TOO_MANY, None))
                 continue
-            holds_key = _key_check(sha256, path, data, account)
-            if holds_key is None:
+            found = _credential_check(sha256, path, data, search)
+            if found is None:
                 logger.info(
                     "Chart module %s changed while it was listed; it is listed next time", name
                 )
                 continue
-            if holds_key:
-                skipped.append((kind, name, CONTAINS_API_KEY))
+            if found != _CLEAN:
+                skipped.append((kind, name, CONTAINS_CREDENTIAL, search.kind(found)))
                 continue
 
             ident = (
@@ -423,52 +502,72 @@ def _build(account: _AccountKey) -> Manifest:
             )
             total += size
 
+    if unnamed:
+        logger.warning(
+            "%d chart module file name(s) hold one of the saved keys or tokens, so those "
+            "files are not listed for devices. Rename them.",
+            unnamed,
+        )
+
     rows = [
         [entry.kind, entry.file, entry.sha256] for entries in listed.values() for entry in entries
     ]
-    rows.extend([kind, name, f"skipped:{reason}"] for kind, name, reason in skipped)
+    rows.extend(
+        [kind, name, f"skipped:{reason}" + (f":{credential}" if credential else "")]
+        for kind, name, reason, credential in skipped
+    )
     return Manifest(
         indicators=tuple(listed["indicator"]),
         openscript=tuple(listed["openscript"]),
-        skipped=tuple({"file": name, "reason": reason} for _, name, reason in skipped),
+        skipped=tuple(
+            {"file": name, "reason": reason, **({"credential": credential} if credential else {})}
+            for _, name, reason, credential in skipped
+        ),
         digest=_digest(rows),
     )
 
 
-def manifest(username: str) -> Manifest:
+def manifest(username: str, *, credentials: Sequence[Credential]) -> Manifest:
     """The modules a device reading ``username``'s charts may download.
 
     Args:
-        username: The signed-in user the listing is for; their API key is
-            what no listed module may hold.
+        username: The signed-in user the listing is for.
+        credentials: Every credential the server holds for the account, as
+            ``(kind, value)`` pairs; no listed module's bytes hold any of them.
+            Empty when the account holds none, never a stand-in for "could
+            not be read": the caller asks for no listing then.
 
     Returns:
         The manifest, computed from the folders now.
 
     Raises:
-        ValueError: ``username`` is not a non-empty string.
-        ModulesUnavailable: The account's API key could not be read.
+        ValueError: ``username`` is not a non-empty string, or
+            ``credentials`` are not ``(kind, value)`` pairs of text. The
+            message never holds a value.
     """
-    return _build(_AccountKey(_require_username(username)))
+    return _build(_prepare(username, credentials))
 
 
-def _require_username(username: object) -> str:
-    # An empty name would read as an account with no key and skip the check.
+def _prepare(username: object, credentials: object) -> _Search:
     if not isinstance(username, str) or not username:
         raise ValueError("A chart module listing needs the signed-in username.")
-    return username
+    return _search_for(credentials)
 
 
 def _is_sha256(value: object) -> bool:
     return isinstance(value, str) and len(value) == 64 and _SHA256.fullmatch(value) is not None
 
 
-def read_module(username: str, sha256: str) -> tuple[bytes, str] | None:
+def read_module(
+    username: str, sha256: str, *, credentials: Sequence[Credential]
+) -> tuple[bytes, str] | None:
     """The bytes of the listed module named by ``sha256``, and their content type.
 
     Args:
-        username: The signed-in user, whose API key no served module may hold.
+        username: The signed-in user the device reads charts for.
         sha256: Exactly 64 lower-case hex characters, as the manifest lists it.
+        credentials: Every credential the server holds for the account, as
+            ``(kind, value)`` pairs, as :func:`manifest` takes them.
 
     Returns:
         ``(bytes, content type)`` when the current listing names the hash and
@@ -477,13 +576,13 @@ def read_module(username: str, sha256: str) -> tuple[bytes, str] | None:
         since it was listed.
 
     Raises:
-        ValueError: ``username`` is not a non-empty string.
-        ModulesUnavailable: The account's API key could not be read.
+        ValueError: ``username`` is not a non-empty string, or
+            ``credentials`` are not ``(kind, value)`` pairs of text.
     """
     if not _is_sha256(sha256):
         return None
-    account = _AccountKey(_require_username(username))
-    listing = _build(account)
+    search = _prepare(username, credentials)
+    listing = _build(search)
     entry = next(
         (e for e in (*listing.indicators, *listing.openscript) if e.sha256 == sha256),
         None,
@@ -499,7 +598,7 @@ def read_module(username: str, sha256: str) -> tuple[bytes, str] | None:
         return None
     # The listing checked these bytes already; asking again with them in hand
     # is a cache hit, and holds even if the cache was emptied in between.
-    if _key_check(sha256, path, data, account) is not False:
+    if _credential_check(sha256, path, data, search) != _CLEAN:
         return None
     return data, CONTENT_TYPES[entry.kind]
 
@@ -509,12 +608,16 @@ def _error_reply(status: int, message: str) -> tuple[int, dict[str, str], bytes]
     return status, dict(_ERROR_HEADERS), body
 
 
-def module_reply(username: str, sha256: str) -> tuple[int, dict[str, str], bytes]:
+def module_reply(
+    username: str, sha256: str, *, credentials: Sequence[Credential]
+) -> tuple[int, dict[str, str], bytes]:
     """The reply to a device asking for a module by its content hash.
 
     Args:
         username: The signed-in user the device reads charts for.
         sha256: Whatever the caller sent as the hash; anything is accepted.
+        credentials: Every credential the server holds for the account, as
+            ``(kind, value)`` pairs, as :func:`manifest` takes them.
 
     Returns:
         ``(status, headers, body)``. 200 with the module's bytes, its content
@@ -527,7 +630,7 @@ def module_reply(username: str, sha256: str) -> tuple[int, dict[str, str], bytes
     if not _is_sha256(sha256):
         return _error_reply(404, NOT_ON_OPENALGO_MESSAGE)
     try:
-        found = read_module(username, sha256)
+        found = read_module(username, sha256, credentials=credentials)
     except Exception:
         logger.exception("Could not serve a chart module to a device")
         return _error_reply(500, UNAVAILABLE_MESSAGE)
@@ -546,6 +649,8 @@ def module_reply(username: str, sha256: str) -> tuple[int, dict[str, str], bytes
 __all__ = [
     "CHANGED_MESSAGE",
     "CONTENT_TYPES",
+    "CREDENTIAL_KINDS",
+    "Credential",
     "INDICATORS_DIR",
     "INDICATOR_NAME",
     "MAX_FILES_PER_KIND",
@@ -556,7 +661,6 @@ __all__ = [
     "OPENSCRIPT_NAME",
     "Manifest",
     "ModuleEntry",
-    "ModulesUnavailable",
     "UNAVAILABLE_MESSAGE",
     "manifest",
     "module_reply",

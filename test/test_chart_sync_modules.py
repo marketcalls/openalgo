@@ -5,7 +5,7 @@ A signed-in device reads the trader's custom indicators
 (``strategies/openscript/*.oscript``) by content hash, so the listing has to
 name every file it will serve by the SHA-256 of its bytes, follow the name
 rules the web routes already use, refuse links, and stay within the limits a
-device loads. These tests pin that listing; the API-key check and the bytes
+device loads. These tests pin that listing; the credential check and the bytes
 reply have their own files.
 """
 
@@ -21,7 +21,6 @@ from pathlib import Path
 import pytest
 
 import services.chart_sync_modules as modules
-from database import auth_db
 from utils.thread_safe_cache import LockedTTLCache
 
 REPO = Path(__file__).resolve().parents[1]
@@ -29,19 +28,15 @@ SERVICE = REPO / "services" / "chart_sync_modules.py"
 
 KIB = 1024
 
+#: This file is about the listing; the credential check has its own file.
+NONE = ()
+
 
 @pytest.fixture(autouse=True)
 def _fresh_caches():
     modules._HASH_CACHE.clear()
     yield
     modules._HASH_CACHE.clear()
-
-
-@pytest.fixture(autouse=True)
-def _no_api_key(monkeypatch):
-    """This file is about the listing; the account holds no API key here."""
-    monkeypatch.setattr(auth_db, "get_api_key_for_tradingview", lambda user_id: None)
-    monkeypatch.setattr(auth_db, "get_api_key", lambda user_id: False)
 
 
 @pytest.fixture
@@ -90,7 +85,7 @@ def test_three_indicators_and_two_scripts_are_listed_with_their_hashes(folders):
     rsi = _write(openscript, "rsi_div.oscript", b"study('RSI divergence')\n")
     trend = _write(openscript, "my.trend.oscript", b"study('Trend')\n")
 
-    result = modules.manifest("trader")
+    result = modules.manifest("trader", credentials=NONE)
 
     assert [e.file for e in result.indicators] == ["Oi.Feed.js", "ema-ribbon.js", "vwap_bands.js"]
     by_file = {e.file: e for e in result.indicators}
@@ -117,7 +112,7 @@ def test_as_json_is_the_shape_the_design_fixes(folders):
     rsi = _write(openscript, "rsi_div.oscript", b"study('x')\n")
     _write(indicators, "huge.js", b"x" * (256 * KIB + 1))
 
-    assert modules.manifest("trader").as_json() == {
+    assert modules.manifest("trader", credentials=NONE).as_json() == {
         "indicators": [{"file": "vwap_bands.js", "sha256": _sha(vwap), "bytes": len(vwap)}],
         "openscript": [
             {
@@ -130,7 +125,7 @@ def test_as_json_is_the_shape_the_design_fixes(folders):
         "skipped": [{"file": "huge.js", "reason": "too_large"}],
     }
     # Plain JSON all the way down, so the state reply can embed it as is.
-    json.dumps(modules.manifest("trader").as_json())
+    json.dumps(modules.manifest("trader", credentials=NONE).as_json())
 
 
 def test_names_the_rules_refuse_programs_backups_and_directories_are_not_listed(folders):
@@ -148,7 +143,7 @@ def test_names_the_rules_refuse_programs_backups_and_directories_are_not_listed(
     _write(openscript, "rsi.oscript.bak", b"x")
     (openscript / "nested.oscript").mkdir()
 
-    result = modules.manifest("trader")
+    result = modules.manifest("trader", credentials=NONE)
 
     assert [e.file for e in result.indicators] == ["good.js"]
     assert [e.file for e in result.openscript] == ["rsi.oscript"]
@@ -160,7 +155,7 @@ def test_a_name_with_a_trailing_newline_is_not_listed(folders):
         pytest.skip("Windows file names cannot hold a newline")
     indicators, _ = folders
     _write(indicators, "trick.js\n", b"x")
-    assert modules.manifest("trader").indicators == ()
+    assert modules.manifest("trader", credentials=NONE).indicators == ()
 
 
 def test_the_folders_resolve_against_the_working_directory(tmp_path, monkeypatch):
@@ -171,7 +166,7 @@ def test_the_folders_resolve_against_the_working_directory(tmp_path, monkeypatch
     data = _write(tmp_path / "strategies" / "indicators", "cwd.js", b"export default () => {}\n")
     monkeypatch.chdir(tmp_path)
 
-    result = modules.manifest("trader")
+    result = modules.manifest("trader", credentials=NONE)
 
     assert [(e.file, e.sha256) for e in result.indicators] == [("cwd.js", _sha(data))]
 
@@ -180,7 +175,7 @@ def test_a_missing_folder_lists_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(modules, "INDICATORS_DIR", tmp_path / "absent-indicators")
     monkeypatch.setattr(modules, "OPENSCRIPT_DIR", tmp_path / "absent-openscript")
 
-    result = modules.manifest("trader")
+    result = modules.manifest("trader", credentials=NONE)
 
     assert result.indicators == () and result.openscript == () and result.skipped == ()
     assert result.digest == _expected_digest([])
@@ -193,7 +188,7 @@ def test_a_folder_that_is_a_file_lists_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(modules, "INDICATORS_DIR", not_a_folder)
     monkeypatch.setattr(modules, "OPENSCRIPT_DIR", tmp_path / "absent")
 
-    assert modules.manifest("trader").indicators == ()
+    assert modules.manifest("trader", credentials=NONE).indicators == ()
 
 
 # --- Links --------------------------------------------------------------------
@@ -210,7 +205,7 @@ def test_a_link_inside_the_folder_pointing_outside_it_is_skipped(folders, tmp_pa
     outside_script.write_bytes(b"study('outside')\n")
     (openscript / "linked.oscript").symlink_to(outside_script)
 
-    result = modules.manifest("trader")
+    result = modules.manifest("trader", credentials=NONE)
 
     assert result.indicators == () and result.openscript == ()
     assert result.skipped == (
@@ -226,7 +221,7 @@ def test_a_link_to_a_file_in_the_same_folder_is_skipped_too(folders, tmp_path):
     real = _write(indicators, "real.js", b"export default () => {}\n")
     (indicators / "alias.js").symlink_to(indicators / "real.js")
 
-    result = modules.manifest("trader")
+    result = modules.manifest("trader", credentials=NONE)
 
     assert [(e.file, e.sha256) for e in result.indicators] == [("real.js", _sha(real))]
     assert result.skipped == ({"file": "alias.js", "reason": "outside_folder"},)
@@ -245,7 +240,7 @@ def test_a_path_that_resolves_outside_the_folder_is_skipped(folders, monkeypatch
 
     monkeypatch.setattr(modules.os.path, "realpath", resolves_elsewhere)
 
-    result = modules.manifest("trader")
+    result = modules.manifest("trader", credentials=NONE)
 
     assert [e.file for e in result.indicators] == ["inside.js"]
     assert result.skipped == ({"file": "moved.js", "reason": "outside_folder"},)
@@ -260,7 +255,7 @@ def test_a_file_over_256_kib_is_too_large_and_one_at_the_limit_is_listed(folders
     edge = _write(indicators, "edge.js", b"y" * (256 * KIB))
     _write(openscript, "big.oscript", b"z" * (256 * KIB + 1))
 
-    result = modules.manifest("trader")
+    result = modules.manifest("trader", credentials=NONE)
 
     assert [(e.file, e.bytes, e.sha256) for e in result.indicators] == [
         ("edge.js", 256 * KIB, _sha(edge))
@@ -279,7 +274,7 @@ def test_the_65th_file_of_a_kind_is_too_many(folders):
     for n in range(3):
         _write(openscript, f"s{n}.oscript", f"// {n}\n".encode())
 
-    result = modules.manifest("trader")
+    result = modules.manifest("trader", credentials=NONE)
 
     assert len(result.indicators) == 64
     assert [e.file for e in result.indicators] == [f"ind{n:03d}.js" for n in range(64)]
@@ -296,7 +291,7 @@ def test_four_mib_in_all_by_name_order(folders):
     _write(indicators, "zz_small.js", b"// one more\n")
     _write(openscript, "late.oscript", b"study('late')\n")
 
-    result = modules.manifest("trader")
+    result = modules.manifest("trader", credentials=NONE)
 
     assert [e.file for e in result.indicators] == [f"full{n:02d}.js" for n in range(16)]
     assert sum(e.bytes for e in result.indicators) == 4 * 1024 * KIB
@@ -313,7 +308,7 @@ def test_skipped_files_do_not_use_up_the_allowance(folders):
     for n in range(64):
         _write(indicators, f"b{n:02d}.js", f"// {n}\n".encode())
 
-    result = modules.manifest("trader")
+    result = modules.manifest("trader", credentials=NONE)
 
     assert len(result.indicators) == 64
     assert result.skipped == ({"file": "a_big.js", "reason": "too_large"},)
@@ -330,7 +325,7 @@ def test_a_file_that_grows_past_the_limit_after_it_was_measured_is_too_large(fol
 
     monkeypatch.setattr(modules, "_read_bytes", grows_then_reads)
 
-    result = modules.manifest("trader")
+    result = modules.manifest("trader", credentials=NONE)
 
     assert result.indicators == ()
     assert result.skipped == ({"file": "grows.js", "reason": "too_large"},)
@@ -346,7 +341,7 @@ def test_a_second_listing_with_nothing_changed_hashes_nothing(folders, monkeypat
         _write(indicators, "b.js", b"export default () => {} // b\n"),
         _write(openscript, "c.oscript", b"study('c')\n"),
     }
-    modules.manifest("trader")
+    modules.manifest("trader", credentials=NONE)
 
     hashed = []
     real_sha256 = hashlib.sha256
@@ -360,7 +355,7 @@ def test_a_second_listing_with_nothing_changed_hashes_nothing(folders, monkeypat
     real_read = modules._read_bytes
     monkeypatch.setattr(modules, "_read_bytes", lambda path: reads.append(path) or real_read(path))
 
-    again = modules.manifest("trader")
+    again = modules.manifest("trader", credentials=NONE)
 
     assert [e.file for e in again.indicators] == ["a.js", "b.js"]
     assert not contents.intersection(hashed), "a file was hashed again although nothing changed"
@@ -370,7 +365,7 @@ def test_a_second_listing_with_nothing_changed_hashes_nothing(folders, monkeypat
 def test_the_hash_cache_is_keyed_by_path_size_and_both_times(folders):
     indicators, _ = folders
     _write(indicators, "a.js", b"export default () => {}\n")
-    modules.manifest("trader")
+    modules.manifest("trader", credentials=NONE)
 
     path = (indicators / "a.js").resolve()
     st = os.lstat(path)
@@ -381,7 +376,7 @@ def test_an_edit_that_keeps_the_size_changes_the_hash(folders):
     indicators, _ = folders
     path = indicators / "same_size.js"
     first = _write(indicators, "same_size.js", b"export default () => 1\n")
-    before = modules.manifest("trader").indicators[0]
+    before = modules.manifest("trader", credentials=NONE).indicators[0]
     st = os.stat(path)
 
     second = b"export default () => 2\n"
@@ -389,7 +384,7 @@ def test_an_edit_that_keeps_the_size_changes_the_hash(folders):
     path.write_bytes(second)
     os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 2_000_000_000))
 
-    after = modules.manifest("trader").indicators[0]
+    after = modules.manifest("trader", credentials=NONE).indicators[0]
 
     assert before.sha256 == _sha(first)
     assert after.sha256 == _sha(second)
@@ -423,7 +418,7 @@ def test_the_digest_is_the_hash_of_the_sorted_rows(folders):
     s = _write(openscript, "s.oscript", b"study('s')\n")
     _write(indicators, "z_big.js", b"x" * (256 * KIB + 1))
 
-    result = modules.manifest("trader")
+    result = modules.manifest("trader", credentials=NONE)
 
     assert len(result.digest) == 64 and all(c in "0123456789abcdef" for c in result.digest)
     assert result.digest == _expected_digest(
@@ -440,7 +435,7 @@ def test_the_digest_changes_with_content_and_not_with_listing_order(folders, mon
     for name in ("c.js", "a.js", "b.js"):
         _write(indicators, name, f"// {name}\n".encode())
     _write(openscript, "s.oscript", b"study('s')\n")
-    first = modules.manifest("trader").digest
+    first = modules.manifest("trader", credentials=NONE).digest
 
     real_scandir = os.scandir
 
@@ -457,20 +452,20 @@ def test_the_digest_changes_with_content_and_not_with_listing_order(folders, mon
 
     with monkeypatch.context() as patched:
         patched.setattr(modules.os, "scandir", Reversed)
-        assert modules.manifest("trader").digest == first
+        assert modules.manifest("trader", credentials=NONE).digest == first
 
     _write(indicators, "b.js", b"// b, edited\n")
-    assert modules.manifest("trader").digest != first
+    assert modules.manifest("trader", credentials=NONE).digest != first
 
 
 def test_a_new_skipped_file_changes_the_digest(folders):
     indicators, _ = folders
     _write(indicators, "a.js", b"// a\n")
-    first = modules.manifest("trader").digest
+    first = modules.manifest("trader", credentials=NONE).digest
 
     _write(indicators, "huge.js", b"x" * (256 * KIB + 1))
 
-    assert modules.manifest("trader").digest != first
+    assert modules.manifest("trader", credentials=NONE).digest != first
 
 
 # --- Name rules ---------------------------------------------------------------
@@ -515,7 +510,7 @@ def test_every_file_it_opens_is_closed_before_it_returns(folders, monkeypatch):
 
     monkeypatch.setattr(modules, "open", tracking_open, raising=False)
 
-    modules.manifest("trader")
+    modules.manifest("trader", credentials=NONE)
 
     assert len(opened) == 3
     assert all(handle.closed for handle in opened)
@@ -532,11 +527,11 @@ def test_repeated_listings_leave_no_descriptor_open(folders):
     for n in range(5):
         _write(indicators, f"i{n}.js", f"// {n}\n".encode())
         _write(openscript, f"s{n}.oscript", f"// {n}\n".encode())
-    modules.manifest("trader")
+    modules.manifest("trader", credentials=NONE)
     before = _open_fd_count()
 
     for _ in range(100):
         modules._HASH_CACHE.clear()  # every listing reads every file again
-        modules.manifest("trader")
+        modules.manifest("trader", credentials=NONE)
 
     assert _open_fd_count() == before

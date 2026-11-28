@@ -20,9 +20,10 @@ import os
 import pytest
 
 import services.chart_sync_modules as modules
-from database import auth_db
 
 KEY = "9f2c4be1d0a8e7f6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a3928170615f"
+TELEGRAM = "7123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw"
+CREDS = (("api_key", KEY), ("telegram", TELEGRAM))
 CHANGED = "This indicator changed on OpenAlgo. Open the chart again to fetch it."
 NOT_ON = "This indicator is not on OpenAlgo."
 INDICATOR = b"export default function ({ registerIndicator }) { /* vwap */ }\n"
@@ -32,18 +33,10 @@ SCRIPT = b"study('RSI divergence')\nplot(rsi(close, 14))\n"
 @pytest.fixture(autouse=True)
 def _fresh_caches():
     modules._HASH_CACHE.clear()
-    modules._KEY_CHECK_CACHE.clear()
+    modules._CHECK_CACHE.clear()
     yield
     modules._HASH_CACHE.clear()
-    modules._KEY_CHECK_CACHE.clear()
-
-
-@pytest.fixture(autouse=True)
-def account(monkeypatch):
-    state = {"key": KEY, "has_key": True}
-    monkeypatch.setattr(auth_db, "get_api_key_for_tradingview", lambda user_id: state["key"])
-    monkeypatch.setattr(auth_db, "get_api_key", lambda user_id: state["has_key"])
-    return state
+    modules._CHECK_CACHE.clear()
 
 
 @pytest.fixture
@@ -63,6 +56,11 @@ def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _fingerprint(pairs) -> str:
+    joined = "\0".join(sorted({value for _, value in pairs}))
+    return hashlib.sha256(joined.encode("utf-8")).hexdigest()[:16]
+
+
 def _assert_json_404(reply, sentence):
     status, headers, body = reply
     assert status == 404
@@ -76,7 +74,7 @@ def _assert_json_404(reply, sentence):
 
 
 def test_a_listed_indicator_is_served_by_its_hash(folders):
-    status, headers, body = modules.module_reply("trader", _sha(INDICATOR))
+    status, headers, body = modules.module_reply("trader", _sha(INDICATOR), credentials=CREDS)
 
     assert status == 200
     assert body == INDICATOR
@@ -89,7 +87,7 @@ def test_a_listed_indicator_is_served_by_its_hash(folders):
 
 
 def test_an_openscript_source_is_served_as_plain_text(folders):
-    status, headers, body = modules.module_reply("trader", _sha(SCRIPT))
+    status, headers, body = modules.module_reply("trader", _sha(SCRIPT), credentials=CREDS)
 
     assert status == 200
     assert body == SCRIPT
@@ -100,18 +98,24 @@ def test_an_openscript_source_is_served_as_plain_text(folders):
 
 
 def test_the_bytes_hash_to_the_name_asked_for(folders):
-    for entry in (*modules.manifest("trader").indicators, *modules.manifest("trader").openscript):
-        data, _ = modules.read_module("trader", entry.sha256)
+    for entry in (
+        *modules.manifest("trader", credentials=CREDS).indicators,
+        *modules.manifest("trader", credentials=CREDS).openscript,
+    ):
+        data, _ = modules.read_module("trader", entry.sha256, credentials=CREDS)
         assert hashlib.sha256(data).hexdigest() == entry.sha256
         assert len(data) == entry.bytes
 
 
 def test_read_module_returns_the_bytes_and_their_content_type(folders):
-    assert modules.read_module("trader", _sha(INDICATOR)) == (
+    assert modules.read_module("trader", _sha(INDICATOR), credentials=CREDS) == (
         INDICATOR,
         "text/javascript; charset=utf-8",
     )
-    assert modules.read_module("trader", _sha(SCRIPT)) == (SCRIPT, "text/plain; charset=utf-8")
+    assert modules.read_module("trader", _sha(SCRIPT), credentials=CREDS) == (
+        SCRIPT,
+        "text/plain; charset=utf-8",
+    )
 
 
 def test_a_module_at_the_size_limit_is_served_whole(folders):
@@ -119,7 +123,7 @@ def test_a_module_at_the_size_limit_is_served_whole(folders):
     data = b"/" * (256 * 1024)
     (indicators / "edge.js").write_bytes(data)
 
-    status, _, body = modules.module_reply("trader", _sha(data))
+    status, _, body = modules.module_reply("trader", _sha(data), credentials=CREDS)
 
     assert status == 200 and body == data
 
@@ -129,16 +133,16 @@ def test_a_module_at_the_size_limit_is_served_whole(folders):
 
 def test_a_file_edited_after_the_listing_is_the_changed_sentence(folders):
     indicators, _ = folders
-    listed = modules.manifest("trader").indicators[0].sha256
+    listed = modules.manifest("trader", credentials=CREDS).indicators[0].sha256
     (indicators / "vwap_bands.js").write_bytes(b"export default () => {} // edited\n")
 
-    _assert_json_404(modules.module_reply("trader", listed), CHANGED)
+    _assert_json_404(modules.module_reply("trader", listed, credentials=CREDS), CHANGED)
 
 
 def test_a_file_edited_between_the_lookup_and_the_read_is_never_served(folders, monkeypatch):
     """The competing write lands at the read itself, after every check before it."""
     indicators, _ = folders
-    listed = modules.manifest("trader").indicators[0].sha256  # warms both caches
+    listed = modules.manifest("trader", credentials=CREDS).indicators[0].sha256  # warms both caches
     edited = b"export default () => {} // new bytes, same name\n"
     real_read = modules._read_bytes
     reads = []
@@ -151,7 +155,7 @@ def test_a_file_edited_between_the_lookup_and_the_read_is_never_served(folders, 
 
     monkeypatch.setattr(modules, "_read_bytes", edit_then_read)
 
-    reply = modules.module_reply("trader", listed)
+    reply = modules.module_reply("trader", listed, credentials=CREDS)
 
     assert reads == ["vwap_bands.js"], "the file is read exactly once"
     _assert_json_404(reply, CHANGED)
@@ -171,45 +175,46 @@ def _plant_stale_hash(path, *, checked):
         st.st_size,
     )
     if checked:
-        fingerprint = hashlib.sha256(KEY.encode()).hexdigest()[:16]
-        modules._KEY_CHECK_CACHE[(stale, fingerprint)] = False
+        modules._CHECK_CACHE[(stale, _fingerprint(CREDS))] = modules._CLEAN
     return stale
 
 
 def test_a_stale_hash_the_read_disagrees_with_is_dropped(folders):
     indicators, _ = folders
     path = (indicators / "vwap_bands.js").resolve()
-    modules.manifest("trader")
+    modules.manifest("trader", credentials=CREDS)
     stale = _plant_stale_hash(path, checked=True)
-    assert modules.manifest("trader").indicators[0].sha256 == stale
+    assert modules.manifest("trader", credentials=CREDS).indicators[0].sha256 == stale
 
-    _assert_json_404(modules.module_reply("trader", stale), CHANGED)
+    _assert_json_404(modules.module_reply("trader", stale, credentials=CREDS), CHANGED)
 
     # The next listing names the bytes really there, instead of a hash no read
     # can satisfy for the rest of the day.
-    assert modules.manifest("trader").indicators[0].sha256 == _sha(INDICATOR)
-    assert modules.module_reply("trader", _sha(INDICATOR))[0] == 200
+    assert modules.manifest("trader", credentials=CREDS).indicators[0].sha256 == _sha(INDICATOR)
+    assert modules.module_reply("trader", _sha(INDICATOR), credentials=CREDS)[0] == 200
 
 
 def test_a_stale_hash_the_key_check_disagrees_with_is_dropped(folders):
     indicators, _ = folders
     path = (indicators / "vwap_bands.js").resolve()
-    modules.manifest("trader")
-    modules._KEY_CHECK_CACHE.clear()
+    modules.manifest("trader", credentials=CREDS)
+    modules._CHECK_CACHE.clear()
     _plant_stale_hash(path, checked=False)
 
     # The check reads the file, finds other bytes, and leaves it out this once.
-    assert modules.manifest("trader").indicators == ()
+    assert modules.manifest("trader", credentials=CREDS).indicators == ()
 
-    assert [e.sha256 for e in modules.manifest("trader").indicators] == [_sha(INDICATOR)]
+    assert [e.sha256 for e in modules.manifest("trader", credentials=CREDS).indicators] == [
+        _sha(INDICATOR)
+    ]
 
 
 def test_a_file_that_now_holds_the_key_is_not_served(folders, monkeypatch):
     indicators, _ = folders
-    listed = modules.manifest("trader").indicators[0].sha256
+    listed = modules.manifest("trader", credentials=CREDS).indicators[0].sha256
     (indicators / "vwap_bands.js").write_bytes(f"const apikey = '{KEY}'\n".encode())
 
-    reply = modules.module_reply("trader", listed)
+    reply = modules.module_reply("trader", listed, credentials=CREDS)
 
     _assert_json_404(reply, CHANGED)
     assert KEY.encode() not in reply[2]
@@ -219,7 +224,9 @@ def test_a_file_that_now_holds_the_key_is_not_served(folders, monkeypatch):
 
 
 def test_an_unknown_hash_is_the_changed_sentence(folders):
-    _assert_json_404(modules.module_reply("trader", _sha(b"never listed")), CHANGED)
+    _assert_json_404(
+        modules.module_reply("trader", _sha(b"never listed"), credentials=CREDS), CHANGED
+    )
 
 
 @pytest.mark.parametrize(
@@ -245,11 +252,11 @@ def test_an_unknown_hash_is_the_changed_sentence(folders):
     ids=lambda value: type(value).__name__ + ":" + repr(value)[:20],
 )
 def test_a_malformed_hash_is_not_on_openalgo_and_never_raises(folders, bad):
-    reply = modules.module_reply("trader", bad)
+    reply = modules.module_reply("trader", bad, credentials=CREDS)
 
     assert isinstance(reply, tuple) and len(reply) == 3
     _assert_json_404(reply, NOT_ON)
-    assert modules.read_module("trader", bad) is None
+    assert modules.read_module("trader", bad, credentials=CREDS) is None
 
 
 def test_a_file_skipped_for_the_key_is_not_served(folders):
@@ -260,7 +267,7 @@ def test_a_file_skipped_for_the_key_is_not_served(folders):
     (openscript / "leaky.oscript").write_bytes(leaky_script)
 
     for data in (leaky, leaky_script):
-        reply = modules.module_reply("trader", _sha(data))
+        reply = modules.module_reply("trader", _sha(data), credentials=CREDS)
         _assert_json_404(reply, CHANGED)
         assert KEY.encode() not in reply[2]
 
@@ -270,7 +277,7 @@ def test_a_file_skipped_as_too_large_is_not_served(folders):
     big = b"x" * (256 * 1024 + 1)
     (indicators / "huge.js").write_bytes(big)
 
-    _assert_json_404(modules.module_reply("trader", _sha(big)), CHANGED)
+    _assert_json_404(modules.module_reply("trader", _sha(big), credentials=CREDS), CHANGED)
 
 
 def test_a_file_past_the_count_is_not_served(folders):
@@ -280,7 +287,7 @@ def test_a_file_past_the_count_is_not_served(folders):
     late = b"// the 66th indicator, after vwap_bands.js\n"
     (indicators / "zz_late.js").write_bytes(late)
 
-    _assert_json_404(modules.module_reply("trader", _sha(late)), CHANGED)
+    _assert_json_404(modules.module_reply("trader", _sha(late), credentials=CREDS), CHANGED)
 
 
 def test_a_compiled_program_is_never_returned(folders):
@@ -288,8 +295,8 @@ def test_a_compiled_program_is_never_returned(folders):
     program = b'{"version": 1, "code": []}'
     (openscript / "rsi_div.oscript.program.json").write_bytes(program)
 
-    _assert_json_404(modules.module_reply("trader", _sha(program)), CHANGED)
-    assert modules.read_module("trader", _sha(program)) is None
+    _assert_json_404(modules.module_reply("trader", _sha(program), credentials=CREDS), CHANGED)
+    assert modules.read_module("trader", _sha(program), credentials=CREDS) is None
 
 
 def test_a_link_is_never_followed(folders, tmp_path):
@@ -301,13 +308,15 @@ def test_a_link_is_never_followed(folders, tmp_path):
     except (OSError, NotImplementedError):
         pytest.skip("symbolic links are not available here")
 
-    _assert_json_404(modules.module_reply("trader", _sha(outside.read_bytes())), CHANGED)
+    _assert_json_404(
+        modules.module_reply("trader", _sha(outside.read_bytes()), credentials=CREDS), CHANGED
+    )
 
 
 def test_a_file_swapped_for_a_link_after_the_listing_is_not_served(folders, tmp_path, monkeypatch):
     """Same bytes behind a link: the read refuses the link itself."""
     indicators, _ = folders
-    listed = modules.manifest("trader").indicators[0].sha256
+    listed = modules.manifest("trader", credentials=CREDS).indicators[0].sha256
     copy = tmp_path / "copy.js"
     copy.write_bytes(INDICATOR)
     real_read = modules._read_bytes
@@ -323,25 +332,30 @@ def test_a_file_swapped_for_a_link_after_the_listing_is_not_served(folders, tmp_
 
     monkeypatch.setattr(modules, "_read_bytes", swap_then_read)
 
-    _assert_json_404(modules.module_reply("trader", listed), CHANGED)
+    _assert_json_404(modules.module_reply("trader", listed, credentials=CREDS), CHANGED)
 
 
 def test_a_missing_folder_serves_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(modules, "INDICATORS_DIR", tmp_path / "absent")
     monkeypatch.setattr(modules, "OPENSCRIPT_DIR", tmp_path / "absent-too")
 
-    _assert_json_404(modules.module_reply("trader", _sha(INDICATOR)), CHANGED)
+    _assert_json_404(modules.module_reply("trader", _sha(INDICATOR), credentials=CREDS), CHANGED)
 
 
 # --- Failures inside ----------------------------------------------------------
 
 
-def test_a_key_that_cannot_be_read_is_a_json_500_that_holds_no_key(folders, account, caplog):
-    account["key"] = None
-    account["has_key"] = None
+@pytest.mark.parametrize(
+    "credentials",
+    [KEY, [(KEY, "api_key")], [("api_key", "")], None],
+    ids=["a-string", "swapped", "empty-value", "none"],
+)
+def test_credentials_that_are_not_pairs_are_a_json_500_that_holds_no_value(
+    folders, caplog, credentials
+):
     caplog.set_level(logging.DEBUG)
 
-    status, headers, body = modules.module_reply("trader", _sha(INDICATOR))
+    status, headers, body = modules.module_reply("trader", _sha(INDICATOR), credentials=credentials)
 
     assert status == 500
     assert headers["Content-Type"] == "application/json"
@@ -359,7 +373,7 @@ def test_an_unexpected_failure_is_a_json_500(folders, monkeypatch):
 
     monkeypatch.setattr(modules, "_build", broken)
 
-    status, headers, body = modules.module_reply("trader", _sha(INDICATOR))
+    status, headers, body = modules.module_reply("trader", _sha(INDICATOR), credentials=CREDS)
 
     assert status == 500
     assert headers["Content-Type"] == "application/json"
@@ -384,7 +398,9 @@ def test_the_service_source_never_calls_abort():
 
 
 def test_the_file_handle_is_closed_before_it_returns(folders, monkeypatch):
-    modules.manifest("trader")  # warm the caches: only the serving read opens a file
+    modules.manifest(
+        "trader", credentials=CREDS
+    )  # warm the caches: only the serving read opens a file
     opened = []
     real_open = open
 
@@ -395,7 +411,7 @@ def test_the_file_handle_is_closed_before_it_returns(folders, monkeypatch):
 
     monkeypatch.setattr(modules, "open", tracking_open, raising=False)
 
-    status, _, body = modules.module_reply("trader", _sha(INDICATOR))
+    status, _, body = modules.module_reply("trader", _sha(INDICATOR), credentials=CREDS)
 
     assert status == 200 and body == INDICATOR
     assert len(opened) == 1
@@ -405,14 +421,14 @@ def test_the_file_handle_is_closed_before_it_returns(folders, monkeypatch):
 def test_repeated_replies_leave_no_descriptor_open(folders):
     if not os.path.isdir("/dev/fd"):
         pytest.skip("no /dev/fd to count descriptors with")
-    modules.module_reply("trader", _sha(INDICATOR))
+    modules.module_reply("trader", _sha(INDICATOR), credentials=CREDS)
     before = len(os.listdir("/dev/fd"))
 
     for _ in range(100):
         modules._HASH_CACHE.clear()
-        modules._KEY_CHECK_CACHE.clear()
-        modules.module_reply("trader", _sha(INDICATOR))
-        modules.module_reply("trader", _sha(SCRIPT))
-        modules.module_reply("trader", _sha(b"unknown"))
+        modules._CHECK_CACHE.clear()
+        modules.module_reply("trader", _sha(INDICATOR), credentials=CREDS)
+        modules.module_reply("trader", _sha(SCRIPT), credentials=CREDS)
+        modules.module_reply("trader", _sha(b"unknown"), credentials=CREDS)
 
     assert len(os.listdir("/dev/fd")) == before
