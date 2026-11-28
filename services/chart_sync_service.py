@@ -40,7 +40,6 @@ from __future__ import annotations
 import gzip
 import json
 import re
-import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -98,7 +97,15 @@ CONFLICT_MESSAGE = (
 )
 UNAVAILABLE_MESSAGE = "Chart setup cannot be saved yet. Restart OpenAlgo to finish its update."
 
-_unavailable_logged = False
+#: Log-once gates. ``setdefault`` runs under the cache's lock, so of several
+#: callers at once exactly one logs; an entry expires with its period.
+_unavailable_log = LockedTTLCache(maxsize=1, ttl=float("inf"))
+
+
+def _first_time(gate: LockedTTLCache) -> bool:
+    """True for the one caller that marks ``gate`` first in its period."""
+    mark = object()
+    return gate.setdefault("logged", mark) is mark
 
 
 class ChartSyncUnavailable(Exception):
@@ -190,9 +197,7 @@ def _schema_missing(exc: BaseException) -> bool:
 
 
 def _unavailable() -> ChartSyncUnavailable:
-    global _unavailable_logged
-    if not _unavailable_logged:
-        _unavailable_logged = True
+    if _first_time(_unavailable_log):
         logger.warning(
             "Chart setup cannot be saved or read: its tables are missing. "
             "Restart OpenAlgo to create them, or run upgrade/migrate_chart_sync.py."
@@ -610,13 +615,13 @@ def _capped_seen(seen: dict[str, str], on_screen: str | None) -> dict[str, str]:
     """At most the context limit, keeping grid, the one on screen, then the newest."""
     if len(seen) <= LIMITS["contexts"]:
         return seen
-    keep = sorted(
-        seen,
-        key=lambda name: (
-            name not in ("grid", on_screen),
-            -(_parse_iso(seen[name]) or datetime.min).timestamp(),
-        ),
-    )[: LIMITS["contexts"]]
+    kept = [name for name in seen if name in ("grid", on_screen)]
+    newest = sorted(
+        (name for name in seen if name not in kept),
+        key=lambda name: _parse_iso(seen[name]) or datetime.min,
+        reverse=True,
+    )
+    keep = kept + newest[: max(0, LIMITS["contexts"] - len(kept))]
     return {name: seen[name] for name in keep}
 
 
@@ -831,7 +836,7 @@ VERSION_MESSAGE = "The chart setup could not be read. Update the app and try aga
 
 #: One compressed body per (account, ETag): the ETag names the exact content.
 _gzip_cache = LockedTTLCache(maxsize=8, ttl=600)
-_check_failure_logged_at: float | None = None
+_check_failure_log = LockedTTLCache(maxsize=1, ttl=CHECK_LOG_EVERY_S)
 
 _HEADERS = {
     "Cache-Control": "private, no-cache",
@@ -1179,10 +1184,7 @@ _REFUSED_BUSY = (
 
 def _refused(reason: str) -> tuple[int, dict[str, str], bytes]:
     """503 ``check_unavailable``: nothing is served that could not be checked."""
-    global _check_failure_logged_at
-    now = time.monotonic()
-    if _check_failure_logged_at is None or now - _check_failure_logged_at >= CHECK_LOG_EVERY_S:
-        _check_failure_logged_at = now
+    if _first_time(_check_failure_log):
         logger.error(reason)
     body = _text(
         {"status": "error", "message": CHECK_UNAVAILABLE_MESSAGE, "reason": "check_unavailable"}

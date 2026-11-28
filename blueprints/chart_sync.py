@@ -27,8 +27,6 @@ merged; their reply logic is ``services.chart_sync_service.state_reply``.
 
 from __future__ import annotations
 
-import time
-
 from flask import Blueprint, jsonify, request, session
 from flask_limiter.util import get_remote_address
 from flask_wtf.csrf import CSRFError
@@ -47,6 +45,7 @@ from utils.chart_sync.document import (
 )
 from utils.logging import get_logger
 from utils.session import check_session_validity
+from utils.thread_safe_cache import LockedTTLCache
 from utils.version import get_version
 
 logger = get_logger(__name__)
@@ -64,7 +63,9 @@ SERVER_MESSAGE = "The chart setup could not be saved or read. Try again in a min
 NOT_FOUND_MESSAGE = "This chart setup address does not exist. Update OpenAlgo or the app."
 METHOD_MESSAGE = "This chart setup address does not take that kind of request."
 
-_paused_logged_at: float | None = None
+#: Present while a paused save was logged in the last hour. ``setdefault`` runs
+#: under the cache's lock, so of several requests at once exactly one logs.
+_paused_log = LockedTTLCache(maxsize=1, ttl=PAUSED_LOG_EVERY_S)
 
 
 def _rate_key() -> str:
@@ -89,10 +90,8 @@ def _too_large():
 
 
 def _log_paused(message: str) -> None:
-    global _paused_logged_at
-    now = time.monotonic()
-    if _paused_logged_at is None or now - _paused_logged_at >= PAUSED_LOG_EVERY_S:
-        _paused_logged_at = now
+    mark = object()
+    if _paused_log.setdefault("logged", mark) is mark:
         logger.warning(message)
 
 

@@ -47,7 +47,7 @@ def db(tmp_path, monkeypatch):
     session = scoped_session(sessionmaker(autocommit=False, autoflush=False, bind=engine))
     monkeypatch.setattr(chart_sync_db, "engine", engine)
     monkeypatch.setattr(chart_sync_db, "db_session", session)
-    monkeypatch.setattr(chart_sync_service, "_unavailable_logged", False)
+    chart_sync_service._unavailable_log.clear()
     chart_sync_db.init_db()
     yield chart_sync_db
     session.remove()
@@ -907,3 +907,15 @@ def test_saves_of_two_accounts_never_meet(db, service):
     assert other.store_id != db.read_head(USER).store_id
     with db.engine.connect() as conn:
         assert conn.execute(select(func.count()).select_from(db.ChartSyncDrawing)).scalar() == 6
+
+
+def test_the_seen_contexts_are_capped_keeping_grid_the_one_on_screen_and_the_newest(service):
+    seen = {f"ws:{i:016x}": f"2026-11-{i + 1:02d}T00:00:00Z" for i in range(20)}
+    seen["grid"] = "not a time"
+    seen["draft"] = "2020-01-01T00:00:00Z"
+
+    capped = service._capped_seen(seen, "draft")
+
+    assert len(capped) == LIMITS["contexts"]
+    assert "grid" in capped and "draft" in capped
+    assert f"ws:{19:016x}" in capped and f"ws:{0:016x}" not in capped

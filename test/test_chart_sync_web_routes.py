@@ -68,7 +68,7 @@ def store(tmp_path, monkeypatch):
     session = scoped_session(sessionmaker(autocommit=False, autoflush=False, bind=engine))
     monkeypatch.setattr(chart_sync_db, "engine", engine)
     monkeypatch.setattr(chart_sync_db, "db_session", session)
-    monkeypatch.setattr(chart_sync_service, "_unavailable_logged", False)
+    chart_sync_service._unavailable_log.clear()
     chart_sync_db.init_db()
     for module in (auth_db, broker_keys_db, telegram_db, alert_channels_db):
         monkeypatch.setattr(module, "engine", engine)
@@ -347,7 +347,7 @@ def test_credentials_that_cannot_be_read_pause_the_save(store, monkeypatch):
 
     warnings: list[str] = []
     monkeypatch.setattr(chart_sync.logger, "warning", lambda message, *a: warnings.append(message))
-    monkeypatch.setattr(chart_sync, "_paused_logged_at", None)
+    chart_sync._paused_log.clear()
     client = _client()
 
     # A value that does not decrypt (a pepper or salt changed).

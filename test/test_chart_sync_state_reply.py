@@ -54,7 +54,7 @@ def db(tmp_path, monkeypatch):
     session = scoped_session(sessionmaker(autocommit=False, autoflush=False, bind=engine))
     monkeypatch.setattr(chart_sync_db, "engine", engine)
     monkeypatch.setattr(chart_sync_db, "db_session", session)
-    monkeypatch.setattr(chart_sync_service, "_unavailable_logged", False)
+    chart_sync_service._unavailable_log.clear()
     chart_sync_service._gzip_cache.clear()
     chart_sync_db.init_db()
     yield chart_sync_db
@@ -567,7 +567,7 @@ def test_a_credential_that_survives_the_rescrub_is_a_503(db, service, monkeypatc
         canonical_json({"version": 2, "drawings": [{"id": "d1", "text": {"value": API_KEY}}]}),
     )
     monkeypatch.setattr(service, "scrub", lambda value, secrets: (value, 0, 0))
-    monkeypatch.setattr(service, "_check_failure_logged_at", None)
+    service._check_failure_log.clear()
     errors: list[str] = []
     monkeypatch.setattr(service.logger, "error", lambda message, *a: errors.append(message))
 
