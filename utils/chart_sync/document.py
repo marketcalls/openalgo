@@ -613,6 +613,20 @@ def _pane_instrument(pane: dict) -> str | None:
     return key or None
 
 
+def pane_instruments(workspace: dict) -> list[dict]:
+    """``[{"id", "instrument"}]`` of a workspace's panes, as the head stores them.
+
+    So a read can choose each pane's drawings without parsing the workspace.
+    A pane without a symbol has no current instrument (None).
+    """
+    panes = workspace.get("panes") if isinstance(workspace, dict) else None
+    return [
+        {"id": pane.get("id"), "instrument": _pane_instrument(pane)}
+        for pane in panes or ()
+        if isinstance(pane, dict)
+    ]
+
+
 def _read_workspace(body: dict, context: str | None, too_deep: set) -> dict:
     """The workspace's text and fingerprint, or why it was skipped."""
     result = {
@@ -655,9 +669,7 @@ def _read_workspace(body: dict, context: str | None, too_deep: set) -> dict:
     result.update(
         workspace=text,
         workspace_sha=workspace_fingerprint(context, workspace),
-        workspace_panes=[
-            {"id": pane["id"], "instrument": _pane_instrument(pane)} for pane in panes
-        ],
+        workspace_panes=pane_instruments(workspace),
         workspace_status="present",
     )
     return result

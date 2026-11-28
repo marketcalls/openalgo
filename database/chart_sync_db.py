@@ -399,6 +399,33 @@ def save_transaction(username: str) -> Iterator[Connection]:
         conn.close()
 
 
+@contextmanager
+def read_snapshot() -> Iterator[Connection]:
+    """Several reads that see one committed state (a read transaction).
+
+    A device's reply reads the head, the chosen entries' metadata and then
+    their texts; between two plain reads a save could land, and the texts
+    would no longer be the ones the ETag names. On SQLite this is a deferred
+    ``BEGIN`` that only ever reads, so it never asks for the write lock and
+    never holds one. It is always rolled back.
+
+    Yields:
+        The connection to read on.
+    """
+    conn = engine.connect()
+    try:
+        if conn.dialect.name == "sqlite":
+            conn.connection.driver_connection.isolation_level = None
+            conn.exec_driver_sql("BEGIN")
+        yield conn
+    finally:
+        try:
+            if conn.in_transaction():
+                conn.rollback()
+        finally:
+            conn.close()
+
+
 _HEAD_COLUMNS = (
     ChartSyncState.username,
     ChartSyncState.store_id,

@@ -23,12 +23,25 @@ the body names, never from everything stored:
   context on screen are never pruned or dropped.
 - **Nothing changed stores nothing** and keeps the revision.
 
-The design is ``docs/prd/chart-sync.md``, "Store and data model".
+``state_reply`` is a device's view of the store (``GET /chart-sync/api/state``,
+wired in by the device read route once device sign-in is merged): the panes on
+screen and their drawings within the device's budget, a content-addressed
+ETag, a 304 read from metadata alone, rows stored under an older secrets rule
+scrubbed again before anything is computed from them, every assembled reply
+searched for every credential before it leaves, and gzip once per ETag. It
+takes the module manifest and the credentials as arguments and reads neither.
+
+The design is ``docs/prd/chart-sync.md``, "Store and data model" and
+"Device read API".
 """
 
 from __future__ import annotations
 
+import gzip
 import json
+import re
+import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Literal
@@ -36,15 +49,25 @@ from typing import Literal
 from sqlalchemy.exc import OperationalError
 
 from database import chart_sync_db
+from utils.chart_sync.credentials import UNAVAILABLE_MESSAGE as CHECK_UNAVAILABLE_MESSAGE
 from utils.chart_sync.document import (
+    ACCEPTED_VERSIONS,
+    FORMAT,
     LIMITS,
+    MIN_SECRET_LENGTH,
+    SCRUB_VERSION,
     ChartSetupError,
     Entry,
     SaveRequest,
     canonical_json,
+    pane_instruments,
+    scrub,
+    scrub_ids,
+    sha256_hex,
     workspace_fingerprint,
 )
 from utils.logging import get_logger
+from utils.thread_safe_cache import LockedTTLCache
 
 logger = get_logger(__name__)
 
@@ -787,3 +810,454 @@ def summary(username: str, *, now: datetime | None = None) -> dict:
             if (_parse_iso(when) or datetime.min) >= cutoff
         },
     }
+
+
+# ---------------------------------------------------------------------------
+# A device's view: GET /chart-sync/api/state
+# ---------------------------------------------------------------------------
+
+#: The budget a device gets when it names none (the phone's), and the most.
+DEFAULT_BUDGET = 1_200_000
+MAX_BUDGET = 8_388_608
+#: Replies this large or larger are compressed for a device that accepts gzip.
+GZIP_MIN_BYTES = 1_024
+GZIP_LEVEL = 5
+#: Reads of the store before a reply gives up on rows a save keeps rewriting.
+VIEW_ATTEMPTS = 4
+#: How often the outgoing check's refusal is logged.
+CHECK_LOG_EVERY_S = 3_600
+
+VERSION_MESSAGE = "The chart setup could not be read. Update the app and try again."
+
+#: One compressed body per (account, ETag): the ETag names the exact content.
+_gzip_cache = LockedTTLCache(maxsize=8, ttl=600)
+_check_failure_logged_at: float | None = None
+
+_HEADERS = {
+    "Cache-Control": "private, no-cache",
+    "Vary": "Authorization, Cookie, Accept-Encoding",
+    "X-Content-Type-Options": "nosniff",
+}
+
+
+def negotiate_version(value: str | None) -> int:
+    """The envelope version to write for a reader that knows up to ``value``.
+
+    The highest version this server writes that is not above it; 1 when the
+    reader names none.
+
+    Raises:
+        ChartSetupError: 400 when ``value`` is not a positive integer.
+    """
+    written = ACCEPTED_VERSIONS["envelope"]
+    if value is None:
+        return min(written)
+    if not re.fullmatch(r"[0-9]{1,18}", value) or int(value) <= 0:
+        raise ChartSetupError(400, "malformed", VERSION_MESSAGE)
+    known = [version for version in written if version <= int(value)]
+    return max(known) if known else min(written)
+
+
+def parse_budget(value: str | None) -> int:
+    """The drawings budget a device asked for, in bytes (0 to 8 MiB).
+
+    Raises:
+        ChartSetupError: 400 for anything else.
+    """
+    if value is None:
+        return DEFAULT_BUDGET
+    if not re.fullmatch(r"[0-9]{1,8}", value) or int(value) > MAX_BUDGET:
+        raise ChartSetupError(400, "malformed", VERSION_MESSAGE)
+    return int(value)
+
+
+_ETAG_RE = re.compile(r'(?:W/)?"([^"]*)"')
+
+
+def etag_matches(header: str | None, current: str) -> bool:
+    """Whether ``If-None-Match`` names the current entity tag (RFC 9110, GET).
+
+    A list of entity tags compared weakly (``W/`` ignored on both sides), or
+    ``*``, which matches any current representation.
+    """
+    if not header:
+        return False
+    if header.strip() == "*":
+        return True
+    wanted = _ETAG_RE.fullmatch(current.strip())
+    opaque = wanted.group(1) if wanted else current.strip().strip('"')
+    return any(match.group(1) == opaque for match in _ETAG_RE.finditer(header))
+
+
+def _accepts_gzip(header: str | None) -> bool:
+    for item in (header or "").split(","):
+        name, _, params = item.partition(";")
+        if name.strip().lower() not in ("gzip", "*"):
+            continue
+        quality = 1.0
+        for param in params.split(";"):
+            key, _, number = param.partition("=")
+            if key.strip().lower() == "q":
+                try:
+                    quality = float(number)
+                except ValueError:
+                    quality = 0.0
+        if quality > 0:
+            return True
+    return False
+
+
+def _patterns(credentials: Sequence[str]) -> tuple[str, ...]:
+    """Each credential, as it is and as JSON writes it inside a string."""
+    found: dict[str, None] = {}
+    for value in credentials:
+        if isinstance(value, str) and len(value) >= MIN_SECRET_LENGTH:
+            found[value] = None
+            found[json.dumps(value, ensure_ascii=True)[1:-1]] = None
+    return tuple(found)
+
+
+def _holds_credential(body: str, patterns: tuple[str, ...]) -> bool:
+    return any(pattern in body for pattern in patterns)
+
+
+@dataclass(frozen=True)
+class _View:
+    head: chart_sync_db.Head | None
+    candidates: list
+    chosen: list
+    omitted: int
+    stale: bool
+
+
+def _choose(panes: list[dict], context: str, metas: list, budget: int) -> tuple[list, int]:
+    """The entries of a reply, in the design's order, within the budget."""
+    by_key = {meta.key: meta for meta in metas}
+    order: list = []
+    current = [
+        (pane["id"], pane["instrument"]) for pane in panes if pane.get("instrument") is not None
+    ]
+    for pane, instrument in current:
+        order.append((context, pane, instrument))
+    if context != "grid":
+        for pane, instrument in current:
+            order.append(("grid", pane, instrument))
+    first = {key for key in order if key in by_key}
+    rest = sorted((meta for meta in metas if meta.key not in first), key=lambda meta: meta.key)
+    rest.sort(key=lambda meta: meta.changed_at, reverse=True)
+    chosen: list = []
+    seen: set = set()
+    left = budget
+    for meta in [by_key[key] for key in order if key in by_key] + rest:
+        if meta.key in seen:
+            continue
+        seen.add(meta.key)
+        if meta.bytes <= left:
+            chosen.append(meta)
+            left -= meta.bytes
+    return chosen, len(metas) - len(chosen)
+
+
+def _read_view(username: str, budget: int, conn) -> _View:
+    head = chart_sync_db.read_head(username, conn=conn)
+    if head is None:
+        return _View(None, [], [], 0, False)
+    context = head.workspace_context or "grid"
+    panes = [
+        pane
+        for pane in head.workspace_panes
+        if isinstance(pane, dict) and isinstance(pane.get("id"), str)
+    ]
+    pane_ids = list(dict.fromkeys(pane["id"] for pane in panes))
+    metas = []
+    if pane_ids:
+        metas = chart_sync_db.read_entry_meta(
+            username, contexts=list(dict.fromkeys([context, "grid"])), panes=pane_ids, conn=conn
+        )
+    stale = head.scrub_version < SCRUB_VERSION or any(
+        meta.scrub_version < SCRUB_VERSION for meta in metas
+    )
+    chosen, omitted = _choose(panes, context, metas, budget)
+    return _View(head, metas, chosen, omitted, stale)
+
+
+def _etag(version: int, view: _View, budget: int, manifest_digest: str) -> str:
+    head = view.head
+    payload = canonical_json(
+        [
+            version,
+            head.store_id if head else None,
+            head.revision if head else 0,
+            head.workspace_sha if head else None,
+            head.preferences_sha if head else None,
+            head.custom_ids_sha if head else None,
+            head.workspace_context if head else None,
+            budget,
+            manifest_digest,
+            [
+                [meta.context, meta.pane, meta.instrument, meta.sha256, iso(meta.changed_at)]
+                for meta in view.chosen
+            ],
+        ]
+    )
+    return f'"cs1-{sha256_hex(payload)[:32]}"'
+
+
+def _text(value) -> str:
+    return json.dumps(value, ensure_ascii=True, separators=(",", ":"))
+
+
+def _nested(chosen: list, value_of) -> str:
+    """``{context: {pane: {instrument: <value>}}}`` in the order chosen, as text."""
+    tree: dict = {}
+    for meta in chosen:
+        value = value_of(meta)
+        if value is not None:
+            tree.setdefault(meta.context, {}).setdefault(meta.pane, []).append(
+                (meta.instrument, value)
+            )
+    return (
+        "{"
+        + ",".join(
+            _text(context)
+            + ":{"
+            + ",".join(
+                _text(pane)
+                + ":{"
+                + ",".join(_text(key) + ":" + value for key, value in items)
+                + "}"
+                for pane, items in panes.items()
+            )
+            + "}"
+            for context, panes in tree.items()
+        )
+        + "}"
+    )
+
+
+def _assemble(username: str, view: _View, version: int, manifest: dict, conn) -> str:
+    """The reply joined from the stored texts, which are never parsed."""
+    head = view.head
+    modules = canonical_json(manifest)
+    if head is None:
+        fields = [
+            ("format", _text(FORMAT)),
+            ("version", _text(version)),
+            ("store_id", "null"),
+            ("revision", "0"),
+            ("saved_at", "null"),
+            ("writer", "null"),
+            ("workspace_context", "null"),
+            ("workspace", "null"),
+            ("drawings", "{}"),
+            ("drawings_changed", "{}"),
+            ("drawings_omitted", "0"),
+            ("preferences", "{}"),
+            ("custom_ids", "{}"),
+            ("modules", modules),
+        ]
+    else:
+        texts = chart_sync_db.read_head(username, with_texts=True, conn=conn)
+        documents = chart_sync_db.read_entry_texts(
+            username, [meta.key for meta in view.chosen], conn=conn
+        )
+        fields = [
+            ("format", _text(FORMAT)),
+            ("version", _text(version)),
+            ("store_id", _text(head.store_id)),
+            ("revision", _text(head.revision)),
+            ("saved_at", _text(iso(head.saved_at))),
+            (
+                "writer",
+                _text({"library": head.writer_library, "openalgo": head.writer_openalgo}),
+            ),
+            ("workspace_context", _text(head.workspace_context)),
+            ("workspace", texts.workspace or "null"),
+            ("drawings", _nested(view.chosen, lambda meta: documents.get(meta.key))),
+            (
+                "drawings_changed",
+                _nested(
+                    view.chosen,
+                    lambda meta: _text(iso(meta.changed_at)) if meta.key in documents else None,
+                ),
+            ),
+            ("drawings_omitted", _text(view.omitted)),
+            ("preferences", texts.preferences or "{}"),
+            ("custom_ids", texts.custom_ids or "{}"),
+            ("modules", modules),
+        ]
+    data = ",".join(_text(name) + ":" + value for name, value in fields)
+    return '{"status":"success","data":{' + data + "}}"
+
+
+def _scrubbed_text(text: str, secrets: Sequence[str]) -> str:
+    value, _private, _credentials = scrub(json.loads(text), secrets)
+    return canonical_json(value)
+
+
+def _rescrub(username: str, view: _View, secrets: Sequence[str], *, everything: bool) -> None:
+    """Scrub the reply's rows again with the current rule and write them back.
+
+    Only the rows below the current rule, or with ``everything`` (a reply that
+    was found to hold a credential) the head and every chosen row.
+    """
+    head = view.head
+    if head is None:
+        return
+    rows = (
+        view.chosen
+        if everything
+        else [m for m in view.candidates if m.scrub_version < SCRUB_VERSION]
+    )
+    head_write = None
+    if everything or head.scrub_version < SCRUB_VERSION:
+        stored = chart_sync_db.read_head(username, with_texts=True)
+        if stored is None:
+            return
+        workspace = workspace_sha = panes = None
+        if stored.workspace:
+            value, _p, _c = scrub(json.loads(stored.workspace), secrets)
+            workspace = canonical_json(value)
+            workspace_sha = workspace_fingerprint(stored.workspace_context, value)
+            panes = canonical_json(pane_instruments(value))
+        preferences = preferences_sha = None
+        if stored.preferences:
+            preferences = _scrubbed_text(stored.preferences, secrets)
+            preferences_sha = sha256_hex(preferences)
+        custom_ids = custom_ids_sha = None
+        if stored.custom_ids:
+            ids, _removed = scrub_ids(json.loads(stored.custom_ids), secrets)
+            custom_ids = canonical_json(ids)
+            custom_ids_sha = sha256_hex(custom_ids)
+        head_write = chart_sync_db.HeadRescrub(
+            revision=stored.revision,
+            old_workspace_sha=stored.workspace_sha,
+            old_preferences_sha=stored.preferences_sha,
+            old_custom_ids_sha=stored.custom_ids_sha,
+            workspace=workspace,
+            workspace_sha=workspace_sha,
+            workspace_panes=panes,
+            preferences=preferences,
+            preferences_sha=preferences_sha,
+            custom_ids=custom_ids,
+            custom_ids_sha=custom_ids_sha,
+        )
+    writes = []
+    if rows:
+        texts = chart_sync_db.read_entry_texts(username, [meta.key for meta in rows])
+        for meta in rows:
+            text = texts.get(meta.key)
+            if text is None:
+                continue
+            value, _p, _c = scrub(json.loads(text), secrets)
+            document = canonical_json(value)
+            drawings = value.get("drawings") if isinstance(value, dict) else None
+            writes.append(
+                chart_sync_db.RescrubWrite(
+                    context=meta.context,
+                    pane=meta.pane,
+                    instrument=meta.instrument,
+                    old_sha256=meta.sha256,
+                    document=document,
+                    sha256=sha256_hex(document),
+                    bytes=len(document),
+                    empty=isinstance(drawings, list) and len(drawings) == 0,
+                )
+            )
+    chart_sync_db.rescrub_rows(username, writes, head_write)
+
+
+_REFUSED_HELD = (
+    "Chart setup was not sent to a device: a saved key or token is still in it after it "
+    "was checked again. Look for a custom indicator file name or a setting that holds one."
+)
+_REFUSED_BUSY = (
+    "Chart setup was not sent to a device: it changed on every read while its saved keys "
+    "were being checked. The device will ask again when it next opens."
+)
+
+
+def _refused(reason: str) -> tuple[int, dict[str, str], bytes]:
+    """503 ``check_unavailable``: nothing is served that could not be checked."""
+    global _check_failure_logged_at
+    now = time.monotonic()
+    if _check_failure_logged_at is None or now - _check_failure_logged_at >= CHECK_LOG_EVERY_S:
+        _check_failure_logged_at = now
+        logger.error(reason)
+    body = _text(
+        {"status": "error", "message": CHECK_UNAVAILABLE_MESSAGE, "reason": "check_unavailable"}
+    ).encode("ascii")
+    return 503, {"Content-Type": "application/json", **_HEADERS}, body
+
+
+def state_reply(
+    username: str,
+    *,
+    manifest: dict,
+    manifest_digest: str,
+    credentials: Sequence[str],
+    version: int,
+    budget: int | None,
+    if_none_match: str | None,
+    accept_encoding: str | None,
+) -> tuple[int, dict[str, str], bytes]:
+    """A device's view of the chart setup, as (status, headers, body).
+
+    Args:
+        username: The account (the session user or the device token's subject).
+        manifest: The module manifest's JSON, served as ``modules``.
+        manifest_digest: Its digest, part of the ETag.
+        credentials: Every credential the server holds for the account.
+        version: The negotiated envelope version (:func:`negotiate_version`).
+        budget: Bytes of drawings the device takes (None: the phone's default).
+        if_none_match: The request's ``If-None-Match``.
+        accept_encoding: The request's ``Accept-Encoding``.
+
+    Returns:
+        200 with the document, 304 with no body, or 503 ``check_unavailable``
+        when a credential is still in the reply after the rows were scrubbed
+        again.
+
+    Raises:
+        ChartSyncUnavailable: The tables are missing.
+    """
+    version = negotiate_version(str(version)) if version else min(ACCEPTED_VERSIONS["envelope"])
+    budget = DEFAULT_BUDGET if budget is None else max(0, min(int(budget), MAX_BUDGET))
+    patterns = _patterns(credentials)
+    checked_again = False
+    try:
+        for _attempt in range(VIEW_ATTEMPTS):
+            body = None
+            with chart_sync_db.read_snapshot() as conn:
+                view = _read_view(username, budget, conn)
+                if not view.stale:
+                    etag = _etag(version, view, budget, manifest_digest)
+                    if etag_matches(if_none_match, etag):
+                        return 304, {"ETag": etag, **_HEADERS}, b""
+                    body = _assemble(username, view, version, manifest, conn)
+            if body is None:
+                _rescrub(username, view, credentials, everything=False)
+                continue
+            if _holds_credential(body, patterns):
+                if checked_again:
+                    return _refused(_REFUSED_HELD)
+                checked_again = True
+                _rescrub(username, view, credentials, everything=True)
+                continue
+            return _ok(username, etag, body, accept_encoding)
+    except OperationalError as exc:
+        if _schema_missing(exc):
+            raise _unavailable() from None
+        raise
+    return _refused(_REFUSED_BUSY)
+
+
+def _ok(username: str, etag: str, body: str, accept_encoding: str | None):
+    raw = body.encode("ascii")
+    headers = {"Content-Type": "application/json", "ETag": etag, **_HEADERS}
+    if len(raw) >= GZIP_MIN_BYTES and _accepts_gzip(accept_encoding):
+        raw = _gzip_cache.get_or_load(
+            (username, etag), lambda: gzip.compress(raw, compresslevel=GZIP_LEVEL, mtime=0)
+        )
+        headers["Content-Encoding"] = "gzip"
+    return 200, headers, raw
