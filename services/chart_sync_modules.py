@@ -410,7 +410,7 @@ def _hash_file(path: Path, st: os.stat_result) -> tuple[str, int, bytes | None] 
     """``(sha256 hex, bytes read, the bytes)`` for the file ``st`` describes.
 
     The hash and size are cached; the bytes come back only when this call read
-    them, so the key check can use them instead of reading the file again. A
+    them, so the credential check can use them instead of reading the file again. A
     read whose length is not the measured size means the file changed in
     between: its hash is returned for this listing and not cached under a key
     that describes other bytes.
