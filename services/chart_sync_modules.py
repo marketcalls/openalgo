@@ -58,13 +58,17 @@ nothing. Files are read as bytes, at most one byte past the per-file limit, and
 closed before the listing goes on.
 
 **Serving.** :func:`read_module` answers a hash with bytes only when the current
-listing names it and the file, read once, still hashes to it; a file edited
-after the listing is never sent under the old name. :func:`module_reply` turns
-that into the ``(status, headers, body)`` the route returns, and never raises
-for what a caller sends: a hash that is not 64 lower-case hex is a JSON 404
-"not on OpenAlgo", any other miss a JSON 404 "changed on OpenAlgo". It never
-calls ``abort()``, so a device's 404 never reaches the app's browser 404
-handler and is never counted against the device's address.
+listing names it, the file, read once, still hashes to it, and those bytes,
+searched again as they are about to leave, hold none of the credentials; a
+file edited after the listing is never sent under the old name, and bytes
+holding a credential are never sent whatever the check cache said.
+:func:`module_reply` turns that into the ``(status, headers, body)`` the route
+returns, and never raises for what a caller sends: a hash that is not 64
+lower-case hex, a file the listing leaves out (when its hash is known) and a
+credential found while serving are a JSON 404 "not on OpenAlgo"; any other
+miss is a JSON 404 "changed on OpenAlgo". It never calls ``abort()``, so a
+device's 404 never reaches the app's browser 404 handler and is never counted
+against the device's address.
 
 **Runtime.** No ``asyncio``, no threads, no executors; local reads of at most
 256 KiB each. The caches are ``LockedTTLCache``\\ s, so the module is correct
@@ -398,6 +402,10 @@ def _read_bytes(path: Path) -> bytes | None:
         return None
 
 
+def _hash_key(path: Path, st: os.stat_result) -> tuple[str, int, int, int]:
+    return (str(path), st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
 def _hash_file(path: Path, st: os.stat_result) -> tuple[str, int, bytes | None] | None:
     """``(sha256 hex, bytes read, the bytes)`` for the file ``st`` describes.
 
@@ -416,9 +424,10 @@ def _hash_file(path: Path, st: os.stat_result) -> tuple[str, int, bytes | None] 
         read.append(data)
         return hashlib.sha256(data).hexdigest(), len(data)
 
-    key = (str(path), st.st_size, st.st_mtime_ns, st.st_ctime_ns)
     value = _HASH_CACHE.get_or_load(
-        key, load, should_cache=lambda value: value is not None and value[1] == st.st_size
+        _hash_key(path, st),
+        load,
+        should_cache=lambda value: value is not None and value[1] == st.st_size,
     )
     if value is None:
         return None
@@ -436,9 +445,19 @@ def _digest(rows: list[list[str]]) -> str:
     return hashlib.sha256(text.encode("ascii")).hexdigest()
 
 
-def _build(search: _Search) -> Manifest:
+def _build(search: _Search) -> tuple[Manifest, frozenset[str]]:
+    """The manifest, and the hashes of left-out files whose bytes are known.
+
+    The second part is what lets a download of a file the listing leaves out
+    say "not on OpenAlgo" rather than "changed": the hash of a file that holds
+    a credential, and of one past the count whose hash is already cached (it
+    was listed before something pushed it out). A file is never read only to
+    learn that; a file never read (too large, past the count and never
+    listed, a link) gives no hash, and a download naming one is "changed".
+    """
     listed: dict[str, list[ModuleEntry]] = {"indicator": [], "openscript": []}
     skipped: list[tuple[str, str, str, str | None]] = []
+    withheld: set[str] = set()
     total = 0
     unnamed = 0
 
@@ -470,6 +489,9 @@ def _build(search: _Search) -> Manifest:
                 continue
             if len(listed[kind]) >= MAX_FILES_PER_KIND or total + st.st_size > MAX_TOTAL_BYTES:
                 skipped.append((kind, name, TOO_MANY, None))
+                cached = _HASH_CACHE.get(_hash_key(path, st))
+                if cached is not None:
+                    withheld.add(cached[0])
                 continue
 
             hashed = _hash_file(path, st)
@@ -481,6 +503,7 @@ def _build(search: _Search) -> Manifest:
                 continue
             if total + size > MAX_TOTAL_BYTES:
                 skipped.append((kind, name, TOO_MANY, None))
+                withheld.add(sha256)
                 continue
             found = _credential_check(sha256, path, data, search)
             if found is None:
@@ -490,6 +513,7 @@ def _build(search: _Search) -> Manifest:
                 continue
             if found != _CLEAN:
                 skipped.append((kind, name, CONTAINS_CREDENTIAL, search.kind(found)))
+                withheld.add(sha256)
                 continue
 
             ident = (
@@ -516,7 +540,7 @@ def _build(search: _Search) -> Manifest:
         [kind, name, f"skipped:{reason}" + (f":{credential}" if credential else "")]
         for kind, name, reason, credential in skipped
     )
-    return Manifest(
+    listing = Manifest(
         indicators=tuple(listed["indicator"]),
         openscript=tuple(listed["openscript"]),
         skipped=tuple(
@@ -525,6 +549,7 @@ def _build(search: _Search) -> Manifest:
         ),
         digest=_digest(rows),
     )
+    return listing, frozenset(withheld)
 
 
 def manifest(username: str, *, credentials: Sequence[Credential]) -> Manifest:
@@ -545,7 +570,7 @@ def manifest(username: str, *, credentials: Sequence[Credential]) -> Manifest:
             ``credentials`` are not ``(kind, value)`` pairs of text. The
             message never holds a value.
     """
-    return _build(_prepare(username, credentials))
+    return _build(_prepare(username, credentials))[0]
 
 
 def _prepare(username: object, credentials: object) -> _Search:
@@ -570,36 +595,49 @@ def read_module(
             ``(kind, value)`` pairs, as :func:`manifest` takes them.
 
     Returns:
-        ``(bytes, content type)`` when the current listing names the hash and
-        the file, read once, still hashes to it; None for anything else: a
-        malformed or unknown hash, a skipped or compiled file, or a file edited
-        since it was listed.
+        ``(bytes, content type)`` when the current listing names the hash, the
+        file, read once, still hashes to it, and those bytes hold none of the
+        credentials; None for anything else: a malformed or unknown hash, a
+        skipped or compiled file, a file edited since it was listed, or bytes
+        that hold a credential whatever the check cache said.
 
     Raises:
         ValueError: ``username`` is not a non-empty string, or
             ``credentials`` are not ``(kind, value)`` pairs of text.
     """
+    found = _serve(username, sha256, credentials)
+    return None if isinstance(found, str) else found
+
+
+def _serve(username: object, sha256: object, credentials: object) -> tuple[bytes, str] | str:
+    """The module's bytes and content type, or the sentence that says why not."""
     if not _is_sha256(sha256):
-        return None
+        return NOT_ON_OPENALGO_MESSAGE
     search = _prepare(username, credentials)
-    listing = _build(search)
+    listing, withheld = _build(search)
     entry = next(
         (e for e in (*listing.indicators, *listing.openscript) if e.sha256 == sha256),
         None,
     )
     if entry is None:
-        return None
+        return NOT_ON_OPENALGO_MESSAGE if sha256 in withheld else CHANGED_MESSAGE
     path = _folder(entry.kind) / entry.file
     data = _read_bytes(path)
     if data is None or len(data) > MAX_FILE_BYTES:
-        return None
+        return CHANGED_MESSAGE
     if hashlib.sha256(data).hexdigest() != sha256:
         _forget_hash(path)
-        return None
-    # The listing checked these bytes already; asking again with them in hand
-    # is a cache hit, and holds even if the cache was emptied in between.
-    if _credential_check(sha256, path, data, search) != _CLEAN:
-        return None
+        return CHANGED_MESSAGE
+    # These are the bytes that leave, so they are searched here, whatever the
+    # check cache answered for the listing.
+    if search and _first_match(data, search.patterns) is not None:
+        _CHECK_CACHE.invalidate((sha256, search.fingerprint))
+        logger.warning(
+            "The chart module %s holds one of the saved keys or tokens, so it was not sent "
+            "to a device.",
+            entry.file,
+        )
+        return NOT_ON_OPENALGO_MESSAGE
     return data, CONTENT_TYPES[entry.kind]
 
 
@@ -623,19 +661,21 @@ def module_reply(
         ``(status, headers, body)``. 200 with the module's bytes, its content
         type, ``Cache-Control: private, max-age=31536000, immutable``, the ETag
         ``"<sha256>"`` and ``nosniff``; otherwise a JSON body
-        ``{"status": "error", "message": ...}``: 404 for a malformed hash ("not
-        on OpenAlgo") or one the current listing does not serve ("changed on
-        OpenAlgo"), 500 when something inside failed. Never raises.
+        ``{"status": "error", "message": ...}`` with ``no-store``: 404 "not on
+        OpenAlgo" for a malformed hash, a file the listing leaves out, or
+        bytes found to hold a credential as they were about to be sent; 404
+        "changed on OpenAlgo" for a hash the listing does not name or a file
+        edited since; 500 when something inside failed. Never raises.
     """
     if not _is_sha256(sha256):
         return _error_reply(404, NOT_ON_OPENALGO_MESSAGE)
     try:
-        found = read_module(username, sha256, credentials=credentials)
+        found = _serve(username, sha256, credentials)
     except Exception:
         logger.exception("Could not serve a chart module to a device")
         return _error_reply(500, UNAVAILABLE_MESSAGE)
-    if found is None:
-        return _error_reply(404, CHANGED_MESSAGE)
+    if isinstance(found, str):
+        return _error_reply(404, found)
     data, content_type = found
     headers = {
         "Content-Type": content_type,

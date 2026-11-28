@@ -2,12 +2,16 @@
 
 The device asks for a module by the SHA-256 the manifest listed. The server
 finds the current manifest entry with that hash, reads the file once, hashes
-what it read and serves it only when the two still agree, so a file edited
-between the listing and the download is never sent under the old name.
-``module_reply`` turns that into the ``(status, headers, body)`` the route
-returns: the bytes with immutable caching, or a JSON 404 the app can show. It
-never raises for what a caller sends, and never calls ``abort()``, so a device's
-404 never reaches the app's browser 404 handler.
+what it read, searches those bytes for every credential the caller passed, and
+serves them only when the hash still agrees and no credential is in them. So a
+file edited between the listing and the download is never sent under the old
+name, and bytes holding a credential are never sent whatever the check cache
+said. ``module_reply`` turns that into the ``(status, headers, body)`` the
+route returns: the bytes with immutable caching, or a JSON 404 the app can
+show ("changed on OpenAlgo" for a file edited since it was listed, "not on
+OpenAlgo" for a malformed hash, a file left out, or a credential found while
+serving). It never raises for what a caller sends, and never calls
+``abort()``, so a device's 404 never reaches the app's browser 404 handler.
 """
 
 from __future__ import annotations
@@ -212,12 +216,92 @@ def test_a_stale_hash_the_key_check_disagrees_with_is_dropped(folders):
 def test_a_file_that_now_holds_the_key_is_not_served(folders, monkeypatch):
     indicators, _ = folders
     listed = modules.manifest("trader", credentials=CREDS).indicators[0].sha256
-    (indicators / "vwap_bands.js").write_bytes(f"const apikey = '{KEY}'\n".encode())
+    leaky = f"const apikey = '{KEY}'\n".encode()
+    (indicators / "vwap_bands.js").write_bytes(leaky)
 
     reply = modules.module_reply("trader", listed, credentials=CREDS)
 
+    # The old bytes are gone: that hash names nothing now.
     _assert_json_404(reply, CHANGED)
     assert KEY.encode() not in reply[2]
+    # The new bytes are known, and held back.
+    again = modules.module_reply("trader", _sha(leaky), credentials=CREDS)
+    _assert_json_404(again, NOT_ON)
+    assert KEY.encode() not in again[2]
+
+
+# --- Credentials at serving time ----------------------------------------------
+
+
+def test_bytes_listed_under_one_set_and_served_under_a_set_they_match_are_not_sent(folders):
+    """A token that arrived between the listing and the download."""
+    indicators, _ = folders
+    fresh = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ0b2RheSJ9.YnJva2VyLXNlc3Npb24"
+    data = f"// session {fresh}\nexport default () => {{}}\n".encode()
+    (indicators / "orders.js").write_bytes(data)
+    listed = modules.manifest("trader", credentials=CREDS)
+    assert _sha(data) in [e.sha256 for e in listed.indicators]
+
+    later = (*CREDS, ("broker_token", fresh))
+    reply = modules.module_reply("trader", _sha(data), credentials=later)
+
+    _assert_json_404(reply, NOT_ON)
+    assert data not in reply[2] and fresh.encode() not in reply[2]
+    assert modules.read_module("trader", _sha(data), credentials=later) is None
+
+
+def test_bytes_holding_a_credential_are_never_served_whatever_the_check_cache_said(folders, caplog):
+    """The serving read searches the bytes it is about to send, not the cache."""
+    indicators, _ = folders
+    leaky = f"export default () => '{TELEGRAM}'\n".encode()
+    (indicators / "notify.js").write_bytes(leaky)
+    # A check cache that wrongly says these bytes are clean.
+    modules._CHECK_CACHE[(_sha(leaky), _fingerprint(CREDS))] = modules._CLEAN
+    assert _sha(leaky) in [
+        e.sha256 for e in modules.manifest("trader", credentials=CREDS).indicators
+    ]
+    caplog.set_level(logging.DEBUG)
+
+    reply = modules.module_reply("trader", _sha(leaky), credentials=CREDS)
+
+    _assert_json_404(reply, NOT_ON)
+    assert TELEGRAM.encode() not in reply[2]
+    assert modules.read_module("trader", _sha(leaky), credentials=CREDS) is None
+    assert TELEGRAM not in caplog.text
+    # The wrong answer is dropped, so the next listing leaves the file out.
+    after = modules.manifest("trader", credentials=CREDS)
+    assert after.indicators[0].file == "vwap_bands.js" and len(after.indicators) == 1
+    assert after.skipped == (
+        {"file": "notify.js", "reason": "contains_credential", "credential": "telegram"},
+    )
+
+
+def test_the_serving_read_searches_the_bytes_once_more(folders, monkeypatch):
+    modules.manifest("trader", credentials=CREDS)  # warm both caches
+    searched = []
+    real = modules._first_match
+
+    def counting(data, patterns):
+        searched.append(data)
+        return real(data, patterns)
+
+    monkeypatch.setattr(modules, "_first_match", counting)
+
+    status, _, body = modules.module_reply("trader", _sha(INDICATOR), credentials=CREDS)
+
+    assert status == 200 and body == INDICATOR
+    assert searched == [INDICATOR]
+
+
+def test_an_empty_set_serves_and_searches_nothing(folders, monkeypatch):
+    indicators, _ = folders
+    leaky = f"// {KEY}\n".encode()
+    (indicators / "leak.js").write_bytes(leaky)
+    monkeypatch.setattr(modules, "_first_match", lambda *a: pytest.fail("searched"))
+
+    status, _, body = modules.module_reply("trader", _sha(leaky), credentials=())
+
+    assert status == 200 and body == leaky
 
 
 # --- Not found ----------------------------------------------------------------
@@ -259,20 +343,22 @@ def test_a_malformed_hash_is_not_on_openalgo_and_never_raises(folders, bad):
     assert modules.read_module("trader", bad, credentials=CREDS) is None
 
 
-def test_a_file_skipped_for_the_key_is_not_served(folders):
+def test_a_file_skipped_for_a_credential_is_not_on_openalgo(folders):
     indicators, openscript = folders
     leaky = f"export default () => fetch('/api/v1/funds', {{ body: '{KEY}' }})\n".encode()
     (indicators / "oi_feed.js").write_bytes(leaky)
-    leaky_script = f"// {KEY}\n".encode()
+    leaky_script = f"// {TELEGRAM}\n".encode()
     (openscript / "leaky.oscript").write_bytes(leaky_script)
 
-    for data in (leaky, leaky_script):
+    for data, value in ((leaky, KEY), (leaky_script, TELEGRAM)):
         reply = modules.module_reply("trader", _sha(data), credentials=CREDS)
-        _assert_json_404(reply, CHANGED)
-        assert KEY.encode() not in reply[2]
+        _assert_json_404(reply, NOT_ON)
+        assert value.encode() not in reply[2]
+        assert modules.read_module("trader", _sha(data), credentials=CREDS) is None
 
 
 def test_a_file_skipped_as_too_large_is_not_served(folders):
+    """Its bytes are never read, so a hash of them names nothing the server knows."""
     indicators, _ = folders
     big = b"x" * (256 * 1024 + 1)
     (indicators / "huge.js").write_bytes(big)
@@ -280,7 +366,7 @@ def test_a_file_skipped_as_too_large_is_not_served(folders):
     _assert_json_404(modules.module_reply("trader", _sha(big), credentials=CREDS), CHANGED)
 
 
-def test_a_file_past_the_count_is_not_served(folders):
+def test_a_file_past_the_count_that_was_never_listed_is_not_served(folders):
     indicators, _ = folders
     for n in range(64):
         (indicators / f"a{n:02d}.js").write_bytes(f"// {n}\n".encode())
@@ -288,6 +374,43 @@ def test_a_file_past_the_count_is_not_served(folders):
     (indicators / "zz_late.js").write_bytes(late)
 
     _assert_json_404(modules.module_reply("trader", _sha(late), credentials=CREDS), CHANGED)
+
+
+def test_a_listed_file_pushed_past_the_count_is_not_on_openalgo(folders, monkeypatch):
+    """Its bytes did not change; it is left out now, and no file is read to say so."""
+    indicators, _ = folders
+    listed = modules.manifest("trader", credentials=CREDS).indicators[0].sha256
+    assert listed == _sha(INDICATOR)
+    for n in range(64):
+        (indicators / f"a{n:02d}.js").write_bytes(f"// {n}\n".encode())
+    modules.manifest("trader", credentials=CREDS)  # hashes the newcomers
+    reads = []
+    real_read = modules._read_bytes
+    monkeypatch.setattr(
+        modules, "_read_bytes", lambda path: reads.append(path.name) or real_read(path)
+    )
+
+    reply = modules.module_reply("trader", listed, credentials=CREDS)
+
+    _assert_json_404(reply, NOT_ON)
+    assert INDICATOR not in reply[2]
+    assert reads == []
+
+
+def test_bytes_shared_by_a_listed_file_and_a_left_out_one_are_served(folders):
+    """A copy pushed past the count does not hold back the listed file with its bytes."""
+    indicators, _ = folders
+    (indicators / "zz_copy.js").write_bytes(INDICATOR)
+    modules.manifest("trader", credentials=CREDS)  # both listed, both hashed
+    for n in range(63):
+        (indicators / f"a{n:02d}.js").write_bytes(f"// {n}\n".encode())
+    now = modules.manifest("trader", credentials=CREDS)
+    assert {"file": "zz_copy.js", "reason": "too_many"} in now.skipped
+    assert _sha(INDICATOR) in [e.sha256 for e in now.indicators]
+
+    status, _, body = modules.module_reply("trader", _sha(INDICATOR), credentials=CREDS)
+
+    assert status == 200 and body == INDICATOR
 
 
 def test_a_compiled_program_is_never_returned(folders):
