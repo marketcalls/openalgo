@@ -37,6 +37,7 @@ LAN_DEVICE = "192.168.1.23"
 LAPSED = "Your device's sign-in has lapsed. Refresh it and connect again."
 SIGNED_OUT = "This device was signed out. Sign in again from the app."
 TURNED_OFF = "Device sign-in is turned off on this server."
+NOT_VALID = "This device's sign-in is not valid. Sign in again from the app."
 OTHER_WAY = "This connection is already signed in another way. Open a new connection."
 
 
@@ -298,7 +299,7 @@ def _signed_out_token():
     [
         (
             lambda mp: _bad_token(),
-            "This device's sign-in is no longer valid. Sign in again from the app.",
+            NOT_VALID,
         ),
         (_expired_token, LAPSED),
         (lambda mp: _signed_out_token(), SIGNED_OUT),
@@ -395,8 +396,13 @@ def test_a_short_pepper_refuses_tokens(broker, monkeypatch):
 
     run(send(proxy, 1, action="authenticate", access_token=token))
 
-    assert ws.sent[-1]["code"] == "AUTHENTICATION_ERROR"
-    assert "API key" in ws.sent[-1]["message"]
+    assert ws.sent == [
+        {
+            "status": "error",
+            "code": "AUTHENTICATION_ERROR",
+            "message": "Device sign-in is not ready on this server. Use your API key for now.",
+        }
+    ]
     assert no_state(proxy, 1)
 
 

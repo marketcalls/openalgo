@@ -47,11 +47,13 @@ CLOSE_EXPIRED = (4401, "sign-in expired")
 CLOSE_FAILED = (4401, "sign-in failed")
 CLOSE_SIGNED_OUT = (4403, "device signed out")
 
+#: The same sentences as the /api/v1 Bearer check (utils/device_auth/guard.py)
+#: where both say the same thing; LAPSED is the live feed's own (design).
 LAPSED = "Your device's sign-in has lapsed. Refresh it and connect again."
 SIGNED_OUT = "This device was signed out. Sign in again from the app."
-NOT_VALID = "This device's sign-in is no longer valid. Sign in again from the app."
+NOT_VALID = "This device's sign-in is not valid. Sign in again from the app."
 TURNED_OFF = "Device sign-in is turned off on this server."
-NOT_READY = "Device sign-in is not set up on this server yet. Use your API key for now."
+NOT_READY = "Device sign-in is not ready on this server. Use your API key for now."
 OTHER_WAY = "This connection is already signed in another way. Open a new connection."
 OTHER_DEVICE = "This connection is signed in for another device. Open a new connection."
 UNKNOWN_KIND = "This connection's sign-in could not be confirmed. Open a new connection."
