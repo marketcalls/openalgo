@@ -112,17 +112,19 @@ export class PreparedChartGrid {
    * whole grid. A pane whose chart refuses (loading, failed history, replay,
    * studies or drawings still arriving) or is not built yet keeps the pane of
    * the document the grid opened with, and its id is listed in `failed`.
+   * `drawings: false` captures each chart without its drawings.
    */
   captureEach(
     activePaneId: string,
-    sync: WorkspacePayload['sync']
+    sync: WorkspacePayload['sync'],
+    options: { drawings?: boolean } = {}
   ): { payload: WorkspacePayload; failed: string[] } {
     if (this.closed) throw new Error('Workspace grid is closed')
     const failed: string[] = []
     const panes = this.payload.panes.map((pane) => {
       const terminal = this.terminals.get(pane.id)
       try {
-        if (terminal) return terminal.captureWorkspacePane(pane.id)
+        if (terminal) return terminal.captureWorkspacePane(pane.id, options)
       } catch {
         // Refused: the document's pane stands in below.
       }

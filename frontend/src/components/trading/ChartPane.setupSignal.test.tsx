@@ -13,7 +13,7 @@ import type { WorkspacePane } from 'openalgo-charts/workspace'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LAYOUTS } from '@/lib/chart/layouts'
 import { PreparedChartGrid } from '@/lib/trading/preparedGrid'
-import type { TerminalOptions } from '@/lib/trading/terminal'
+import type { SetupChange, TerminalOptions } from '@/lib/trading/terminal'
 import { capturePresetWorkspace } from '@/lib/trading/workspaceGrid'
 import { act, cleanup, fireEvent, render, screen } from '@/test/test-utils'
 import { ChartPane } from './ChartPane'
@@ -101,14 +101,36 @@ describe('a chart pane reports setup changes apart from view changes', () => {
     render(<ChartPane {...props} paneId="p0" onWorkspaceChange={workspace} onSetupChange={setup} />)
     // Before the first load finishes, what the terminal writes is its own
     // restore, not a change the trader made.
-    act(() => fake.owners[0].options.callbacks.onWorkspaceChange?.())
+    act(() =>
+      fake.owners[0].options.callbacks.onWorkspaceChange?.({ kind: 'stored', key: 'indicators' })
+    )
     expect(workspace).not.toHaveBeenCalled()
     expect(setup).not.toHaveBeenCalled()
 
     await act(async () => fake.owners[0].resolve())
-    act(() => fake.owners[0].options.callbacks.onWorkspaceChange?.())
+    act(() =>
+      fake.owners[0].options.callbacks.onWorkspaceChange?.({ kind: 'stored', key: 'draw:NSE:INFY' })
+    )
     expect(workspace).toHaveBeenCalledOnce()
-    expect(setup).toHaveBeenCalledOnce()
+    expect(setup).toHaveBeenCalledExactlyOnceWith('p0', { kind: 'stored', key: 'draw:NSE:INFY' })
+  })
+
+  it('passes on each kind of change as the terminal says it, with the pane it came from', async () => {
+    const workspace = vi.fn()
+    const setup = vi.fn()
+    render(<ChartPane {...props} paneId="p2" onWorkspaceChange={workspace} onSetupChange={setup} />)
+    await act(async () => fake.owners[0].resolve())
+    const changes: SetupChange[] = [
+      { kind: 'stored', key: 'alerts' },
+      { kind: 'layout' },
+      { kind: 'loaded' },
+      { kind: 'loaded', keys: ['symbol'] },
+    ]
+    for (const change of changes)
+      act(() => fake.owners[0].options.callbacks.onWorkspaceChange?.(change))
+    expect(setup.mock.calls).toEqual(changes.map((change) => ['p2', change]))
+    // Named-workspace autosave hears every one of them, as before.
+    expect(workspace).toHaveBeenCalledTimes(changes.length)
   })
 
   it('reports a pointer-up, a wheel and a key-up over the chart as view changes only', async () => {
@@ -160,15 +182,17 @@ describe('a prepared grid forwards setup changes like workspace changes', () => 
 
   it('forwards a pane change while the grid is on screen and unlocked', async () => {
     const { owner, workspace, setup } = await mount(true)
-    act(() => fake.owners[1].options.callbacks.onWorkspaceChange?.())
+    act(() =>
+      fake.owners[1].options.callbacks.onWorkspaceChange?.({ kind: 'stored', key: 'draw:NSE:BHEL' })
+    )
     expect(workspace).toHaveBeenCalledOnce()
-    expect(setup).toHaveBeenCalledOnce()
+    expect(setup).toHaveBeenCalledExactlyOnceWith('right', { kind: 'stored', key: 'draw:NSE:BHEL' })
     owner.destroy()
   })
 
   it('forwards neither from a grid that is hidden or locked', async () => {
     const hidden = await mount(false)
-    act(() => fake.owners[0].options.callbacks.onWorkspaceChange?.())
+    act(() => fake.owners[0].options.callbacks.onWorkspaceChange?.({ kind: 'layout' }))
     expect(hidden.workspace).not.toHaveBeenCalled()
     expect(hidden.setup).not.toHaveBeenCalled()
     hidden.owner.destroy()
@@ -176,7 +200,7 @@ describe('a prepared grid forwards setup changes like workspace changes', () => 
 
     fake.owners.length = 0
     const locked = await mount(true, true)
-    act(() => fake.owners[0].options.callbacks.onWorkspaceChange?.())
+    act(() => fake.owners[0].options.callbacks.onWorkspaceChange?.({ kind: 'layout' }))
     expect(locked.workspace).not.toHaveBeenCalled()
     expect(locked.setup).not.toHaveBeenCalled()
     locked.owner.destroy()
@@ -186,7 +210,7 @@ describe('a prepared grid forwards setup changes like workspace changes', () => 
     const { owner, workspace, setup } = await mount(true)
     fireEvent.doubleClick(screen.getByRole('separator', { name: 'Resize chart columns' }))
     expect(workspace).toHaveBeenCalledOnce()
-    expect(setup).toHaveBeenCalledOnce()
+    expect(setup).toHaveBeenCalledExactlyOnceWith('left', { kind: 'layout' })
     owner.destroy()
   })
 })

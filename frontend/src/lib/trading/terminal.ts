@@ -158,6 +158,12 @@ type DrawingControllerInstance = InstanceType<typeof DrawingController>
 /** The document a pane holds when it has nothing drawn. A fresh one each time, never shared. */
 const emptyDrawings = (): DrawingsDocument => ({ version: 2, drawings: [] })
 
+/** A chart state without the drawing tier's slot, which the engine round-trips untouched. */
+function withoutDrawings<T extends { drawings?: unknown }>(state: T): Omit<T, 'drawings'> {
+  const { drawings: _drawings, ...rest } = state
+  return rest
+}
+
 /**
  * Every key a preference store holds: a detached map says so itself, browser
  * storage is walked by index. A store that can do neither lists nothing.
@@ -433,10 +439,30 @@ export interface ConfirmedOrder {
   trigger_price?: number
 }
 
+/**
+ * What a change notice says changed, so a reader can tell a drawing edit from
+ * a setting and both from a history load.
+ *
+ * - `stored`: a preference value changed; `key` is the name after the pane's
+ *   namespace (`draw:NSE:INFY`, `indicators`, `alerts`...). `product` never
+ *   reports.
+ * - `layout`: a study pane moved or folded, or an undo or redo.
+ * - `loaded`: a history load finished. `keys` lists the values it wrote while
+ *   the history was still pending (a new instrument writes `symbol` then, and
+ *   its drawings are handed over then), which report nothing on their own.
+ */
+export type SetupChange =
+  | { kind: 'stored'; key: string }
+  | { kind: 'layout' }
+  | { kind: 'loaded'; keys?: string[] }
+
 export interface TerminalCallbacks {
   onComparisonsChange?(state: TerminalComparisonState): void
-  /** Chart configuration changed; live price updates do not fire this callback. */
-  onWorkspaceChange?(): void
+  /**
+   * Chart configuration changed; live price updates do not fire this callback.
+   * The argument says what changed.
+   */
+  onWorkspaceChange?(change?: SetupChange): void
   onReady(info: { intervalGroups: IntervalGroup[]; interval: string; chartType: string }): void
   onIntervalChange?(interval: string): void
   /** The chart type changed from inside the terminal, such as an undo or redo. */
@@ -1073,6 +1099,8 @@ export class TradingTerminal {
   })
   private historyPending = false
   private historyFailed = false
+  /** Values a load wrote while its history was pending, reported when it finishes. */
+  private readonly heldSetupKeys = new Set<string>()
   private readonly apiKey: string
   private readonly wsUrl: string
   private readonly container: HTMLElement
@@ -1638,16 +1666,23 @@ export class TradingTerminal {
       )
     }
     if (
-      changed &&
-      !this.destroyed &&
-      !this.preparingWorkspace &&
-      !this.replay &&
-      !this.replayPicking &&
-      !this.replayLoading &&
-      !this.workspaceReplayLocked &&
-      !this.dataUnavailable()
+      !changed ||
+      this.destroyed ||
+      this.preparingWorkspace ||
+      this.replay ||
+      this.replayPicking ||
+      this.replayLoading ||
+      this.workspaceReplayLocked
     )
-      this.cb.onWorkspaceChange?.()
+      return
+    if (this.dataUnavailable()) {
+      // A load in flight writes the instrument (and hands its drawings over)
+      // before its history arrives. Nothing is announced while it is pending,
+      // as before; the load's own notice says which values it wrote.
+      if (this.historyPending) this.heldSetupKeys.add(key)
+      return
+    }
+    this.cb.onWorkspaceChange?.({ kind: 'stored', key })
   }
   private reportPreferenceFailure(message: string): void {
     if (this.preferenceFailure) return
@@ -4085,7 +4120,7 @@ export class TradingTerminal {
       this.storeFoldedPanes()
       if (this.draw) this.afterDrawChange()
       else this.cb.onDrawChange?.(this.drawStats())
-      this.cb.onWorkspaceChange?.()
+      this.cb.onWorkspaceChange?.({ kind: 'layout' })
     }
     return moved
   }
@@ -4142,7 +4177,7 @@ export class TradingTerminal {
     const chart = this.chart
     if (!chart || this.destroyed) return false
     const moved = chart.movePane(paneIndex, direction)
-    if (moved) this.cb.onWorkspaceChange?.()
+    if (moved) this.cb.onWorkspaceChange?.({ kind: 'layout' })
     return moved
   }
 
@@ -4151,7 +4186,7 @@ export class TradingTerminal {
     const chart = this.chart
     if (!chart || this.destroyed || paneIndex === chart.primaryPaneIndex()) return false
     const changed = chart.setPaneCollapsed(paneIndex, collapsed)
-    if (changed) this.cb.onWorkspaceChange?.()
+    if (changed) this.cb.onWorkspaceChange?.({ kind: 'layout' })
     return changed
   }
 
@@ -5097,6 +5132,22 @@ export class TradingTerminal {
   }
 
   /**
+   * One instrument's stored drawings (`instrument` is the library's key, as
+   * `storedDrawingEntries` lists it), read from the pane's own preference
+   * store without listing the rest. Null when there is no entry, or the store
+   * cannot be read.
+   */
+  storedDrawingEntry(instrument: string): string | null {
+    if (!instrument) return null
+    try {
+      const storage = this.preferences === undefined ? globalThis.localStorage : this.preferences
+      return storage ? storage.getItem(`${this.sk}-draw:${instrument}`) : null
+    } catch {
+      return null
+    }
+  }
+
+  /**
    * This pane as its preference store describes it, for a reader that cannot
    * capture the chart (see `paneFromPreferences`). Null when nothing names an
    * instrument yet, or the store cannot be read.
@@ -5111,7 +5162,13 @@ export class TradingTerminal {
     }
   }
 
-  captureWorkspacePane(id: string): WorkspacePane {
+  /**
+   * The pane as a workspace saves it: the engine's state with the drawings on
+   * screen. `drawings: false` leaves the drawings out without serialising
+   * them, for a reader that takes them from storage instead.
+   */
+  captureWorkspacePane(id: string, options: { drawings?: boolean } = {}): WorkspacePane {
+    const withDrawings = options.drawings !== false
     const chart = this.chart
     const symbol = this.sym
     if (this.destroyed || !chart || !symbol) throw new Error('Chart is not available')
@@ -5147,10 +5204,12 @@ export class TradingTerminal {
           exchange: symbol.exchange,
           interval: this.interval,
           chartType: this.ctype,
-          chart: {
-            ...(this.comparisons?.captureBaseState() ?? chart.getState()),
-            drawings: this.draw?.toJSON() ?? this.drawJson,
-          },
+          chart: withDrawings
+            ? {
+                ...(this.comparisons?.captureBaseState() ?? chart.getState()),
+                drawings: this.draw?.toJSON() ?? this.drawJson,
+              }
+            : withoutDrawings(this.comparisons?.captureBaseState() ?? chart.getState()),
           settings: this.chartSettingsSaved,
           volume: this.volumeOn,
           magnet:
@@ -7025,7 +7084,12 @@ export class TradingTerminal {
         this.showTradeButtons(loaded)
         // A silent load that fails says nothing: its caller falls back.
         this.cb.onChartState?.(loaded ? CHART_READY : (this.loadOutcome ?? CHART_READY))
-        if (loaded && !this.preparingWorkspace) this.cb.onWorkspaceChange?.()
+        if (loaded) {
+          const keys = [...this.heldSetupKeys]
+          this.heldSetupKeys.clear()
+          if (!this.preparingWorkspace)
+            this.cb.onWorkspaceChange?.(keys.length ? { kind: 'loaded', keys } : { kind: 'loaded' })
+        }
       }
     }
   }

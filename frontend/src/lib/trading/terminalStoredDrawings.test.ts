@@ -132,3 +132,189 @@ describe('a pane lists the drawings it stores', () => {
     expect(callbacks.onToast).toHaveBeenCalledTimes(shown)
   })
 })
+
+describe('a pane reads one instrument it stores', () => {
+  it("returns one preset pane's entry from localStorage, and null for an instrument it never stored", () => {
+    localStorage.setItem('oa-trading-p0-draw:NSE:INFY', DOC(1500))
+    localStorage.setItem('oa-trading-p1-draw:NSE:TCS', DOC(4100))
+    const { instance } = terminal()
+    const read = vi.spyOn(Storage.prototype, 'key')
+
+    expect(instance.storedDrawingEntry('NSE:INFY')).toBe(DOC(1500))
+    expect(instance.storedDrawingEntry('NSE:TCS')).toBeNull()
+    expect(instance.storedDrawingEntry('')).toBeNull()
+    // One read by name: nothing is listed to find it.
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it("returns a named workspace pane's entry from its own map, never from localStorage", () => {
+    localStorage.setItem('oa-trading-p0-draw:NSE:BHEL', DOC(9))
+    const pane: WorkspacePane = {
+      id: 'p0',
+      symbol: 'BHEL',
+      exchange: 'NSE',
+      interval: '5m',
+      chartType: 'candlestick',
+      chart: { version: 1, drawings: JSON.parse(DOC(250)) },
+      settings: {},
+      volume: true,
+      magnet: 'off',
+      stay: false,
+      comparisons: [],
+      comparisonMode: 'price',
+    }
+    const { instance } = terminal({ initialWorkspacePane: pane })
+    expect(JSON.parse(instance.storedDrawingEntry('NSE:BHEL') ?? 'null')).toEqual(
+      JSON.parse(DOC(250))
+    )
+    expect(instance.storedDrawingEntry('NSE:INFY')).toBeNull()
+  })
+
+  it('returns null when browser storage refuses to be read', () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('blocked', 'SecurityError')
+    })
+    const { instance } = terminal()
+    expect(instance.storedDrawingEntry('NSE:INFY')).toBeNull()
+  })
+})
+
+describe('a capture for the chart setup leaves the drawings out', () => {
+  function ready(instance: TradingTerminal) {
+    const drawings = JSON.parse(DOC(26100))
+    const toJSON = vi.fn(() => drawings)
+    Object.assign(instance, {
+      chart: {
+        getState: () => ({
+          version: 2,
+          viewport: { from: 10, to: 90 },
+          indicators: [],
+          drawings,
+        }),
+        getDataContext: () => ({ symbol: 'INFY', exchange: 'NSE', interval: '5m' }),
+        destroy() {},
+      },
+      sym: { symbol: 'INFY', exchange: 'NSE' },
+      interval: '5m',
+      draw: { toJSON, magnetMode: () => 'off', destroy() {} },
+    })
+    return { toJSON, drawings }
+  }
+
+  it('has no chart.drawings and never serialises the drawing controller', () => {
+    const { instance } = terminal()
+    const { toJSON } = ready(instance)
+    const pane = instance.captureWorkspacePane('p0', { drawings: false })
+    expect(pane.chart).not.toHaveProperty('drawings')
+    expect(pane.chart.version).toBe(2)
+    expect(toJSON).not.toHaveBeenCalled()
+    Object.assign(instance, { chart: null, draw: null })
+  })
+
+  it('keeps the drawings on screen for a named workspace save, as before', () => {
+    const { instance } = terminal()
+    const { toJSON, drawings } = ready(instance)
+    const pane = instance.captureWorkspacePane('p0')
+    expect(pane.chart.drawings).toEqual(drawings)
+    expect(toJSON).toHaveBeenCalledOnce()
+    Object.assign(instance, { chart: null, draw: null })
+  })
+})
+
+describe('the change signal says what changed', () => {
+  type Private = {
+    lsSet(key: string, value: string): void
+    storeDrawings(): void
+    saveAlerts(): void
+  }
+  const inside = (instance: TradingTerminal) => instance as unknown as Private
+
+  it('reports a drawing change with its instrument key, and an indicator change with its own', () => {
+    const { instance, callbacks } = terminal()
+    callbacks.onWorkspaceChange = vi.fn()
+    Object.assign(instance, { drawOwner: 'draw:NSE:INFY', drawJson: JSON.parse(DOC(1500)) })
+    inside(instance).storeDrawings()
+    inside(instance).lsSet('indicators', '{"version":2,"indicators":[]}')
+    expect(callbacks.onWorkspaceChange).toHaveBeenNthCalledWith(1, {
+      kind: 'stored',
+      key: 'draw:NSE:INFY',
+    })
+    expect(callbacks.onWorkspaceChange).toHaveBeenNthCalledWith(2, {
+      kind: 'stored',
+      key: 'indicators',
+    })
+    expect(localStorage.getItem('oa-trading-p0-draw:NSE:INFY')).toBe(DOC(1500))
+  })
+
+  it("reports an alert's save as the alerts key, and a setting through its own setter", () => {
+    const { instance, callbacks } = terminal()
+    callbacks.onWorkspaceChange = vi.fn()
+    Object.assign(instance, {
+      alerts: { toJSON: () => ({ version: 1, alerts: [{ id: 'a1' }] }), destroy() {} },
+    })
+    inside(instance).saveAlerts()
+    instance.setGrid(false, true)
+    expect(callbacks.onWorkspaceChange).toHaveBeenNthCalledWith(1, {
+      kind: 'stored',
+      key: 'alerts',
+    })
+    expect(callbacks.onWorkspaceChange).toHaveBeenNthCalledWith(2, { kind: 'stored', key: 'grid' })
+    Object.assign(instance, { alerts: null })
+  })
+
+  it('reports nothing for an order product, nor for a value written again unchanged', () => {
+    const { instance, callbacks } = terminal()
+    callbacks.onWorkspaceChange = vi.fn()
+    instance.setProduct('MIS')
+    instance.setGrid(false, true)
+    instance.setGrid(false, true)
+    expect(callbacks.onWorkspaceChange).toHaveBeenCalledExactlyOnceWith({
+      kind: 'stored',
+      key: 'grid',
+    })
+  })
+
+  it('reports a study pane moved or folded, and an undo, as a layout change', () => {
+    const { instance, callbacks } = terminal()
+    callbacks.onWorkspaceChange = vi.fn()
+    Object.assign(instance, {
+      chart: {
+        movePane: () => true,
+        setPaneCollapsed: () => true,
+        primaryPaneIndex: () => 0,
+        destroy() {},
+      },
+    })
+    expect(instance.moveStudyPane(1, -1)).toBe(true)
+    expect(instance.setStudyPaneCollapsed(1, true)).toBe(true)
+    expect(callbacks.onWorkspaceChange).toHaveBeenNthCalledWith(1, { kind: 'layout' })
+    expect(callbacks.onWorkspaceChange).toHaveBeenNthCalledWith(2, { kind: 'layout' })
+    Object.assign(instance, { chart: null })
+  })
+
+  it('reports a history load, with what it wrote while the history was pending', async () => {
+    const { instance, callbacks } = terminal()
+    callbacks.onWorkspaceChange = vi.fn()
+    let write = true
+    Object.assign(instance, {
+      rest: {},
+      chartToolsReady: Promise.resolve(),
+      loadSymbolRequest: async () => {
+        // A new instrument is written before its history arrives.
+        if (write) inside(instance).lsSet('symbol', '{"symbol":"TCS","exchange":"NSE"}')
+        return true
+      },
+    })
+    await instance.loadSymbol({ symbol: 'TCS', exchange: 'NSE' })
+    expect(callbacks.onWorkspaceChange).toHaveBeenCalledExactlyOnceWith({
+      kind: 'loaded',
+      keys: ['symbol'],
+    })
+
+    // A reload of the same instrument writes nothing new and says only that it loaded.
+    write = false
+    await instance.loadSymbol({ symbol: 'TCS', exchange: 'NSE' })
+    expect(callbacks.onWorkspaceChange).toHaveBeenLastCalledWith({ kind: 'loaded' })
+    Object.assign(instance, { rest: null })
+  })
+})

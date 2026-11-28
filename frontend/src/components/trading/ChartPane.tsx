@@ -104,6 +104,7 @@ import {
   type IndicatorSettingsRequest,
   type OrderTicketRequest,
   type ReplayState,
+  type SetupChange,
   type SymbolView,
   type TerminalCallbacks,
   type TerminalComparisonState,
@@ -197,11 +198,12 @@ interface Props {
    */
   onWorkspaceChange?(): void
   /**
-   * The chart's setup may have changed: only the terminal's own change notice
-   * (a stored preference, a study pane moved or folded, undo, a history load),
-   * never a pan, a zoom or a click, which change nothing but the view.
+   * The chart's setup may have changed, and what: only the terminal's own
+   * change notice (a stored preference with its key, a study pane moved or
+   * folded, undo, a history load), never a pan, a zoom or a click, which change
+   * nothing but the view.
    */
-  onSetupChange?(): void
+  onSetupChange?(paneId: string, change: SetupChange): void
   /** A page owner replaces the individual replay transport. */
   onReplayStart?(paneId: string): void
   workspaceReplay?: WorkspaceReplaySnapshot
@@ -530,10 +532,10 @@ export function ChartPane({
           ),
         })
       },
-      onWorkspaceChange: () => {
+      onWorkspaceChange: (change) => {
         if (!current || !preparedRef.current) return
         workspaceCbRef.current?.()
-        setupCbRef.current?.()
+        if (change) setupCbRef.current?.(paneId, change)
       },
       onReady: ({ intervalGroups: g, interval: iv, chartType: ct }) => {
         if (!current) return
