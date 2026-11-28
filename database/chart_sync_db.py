@@ -5,22 +5,35 @@ Two tables in ``openalgo.db``:
 
 - ``chart_sync_state``, one row per user (the head): the on-screen workspace as
   canonical JSON with its fingerprint, the on-screen context and its panes, the
-  preferences, the revision and the store id, and the bookkeeping a save needs
-  (which contexts were on screen when, the size of the stored drawings).
+  preferences, the custom indicator ids, the revision and the store id, and
+  the bookkeeping a save needs (which contexts were on screen when, which were
+  pruned, the secrets rule the texts were scrubbed with).
 - ``chart_sync_drawings``, one row per drawings document, keyed by user,
   context, pane and instrument.
 
-A save is one transaction whose first statement is the head's compare-and-set
-(an ``UPDATE ... WHERE revision = :expected``, or the ``INSERT`` that mints the
-store id), so the write lock is taken by the statement that decides whether the
-save may write at all, and a save that lost the race rolls back before any
-drawings row changed. Every reader that needs only hashes selects named
-columns and never a stored text, so a save or a device's 304 costs what it
-names, never the size of the store.
+**A save holds the write lock from its first read to its commit.**
+:func:`save_transaction` turns the driver's own transaction handling off and
+emits ``BEGIN IMMEDIATE`` on SQLite (``SELECT ... FOR UPDATE`` of the head on
+other dialects) before anything is read, so two saves in one process queue
+instead of one losing. The wait goes through the cooperative retry of
+``database/__init__.py``, which yields to eventlet. Taking the lock first also
+avoids the deferred transaction that read and then cannot write
+(``SQLITE_BUSY_SNAPSHOT``), which that retry would spin on for its whole
+budget. The head's compare-and-set (:func:`write_save`) stays as a guard.
 
-Nothing here is secret: private names and the API key are removed before
-storage (``utils/chart_sync/document.py``), so no column is encrypted and the
-pepper rotations do not touch these tables.
+**A save costs what it names.** The entries are written with one Core
+executemany upsert; every reader a save or a device's 304 needs selects named
+columns and never a stored text; ``drawings_bytes`` is copied from a ``SUM``
+taken after the writes, for diagnostics only.
+
+Every function that is not handed a connection opens one of its own and closes
+it before returning (NullPool), so nothing here holds a descriptor past the
+call. ``db_session`` is kept for ``Base.query`` and is registered in
+``utils/db_sessions`` for the app teardown.
+
+Nothing here is secret: private names and every credential the server holds
+are removed before storage (``utils/chart_sync/document.py``), so no column is
+encrypted and the pepper rotations do not touch these tables.
 """
 
 from __future__ import annotations
@@ -29,7 +42,8 @@ import json
 import os
 import secrets
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -41,16 +55,19 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    case,
     delete,
     func,
     insert,
     select,
     update,
 )
+from sqlalchemy.engine import Connection
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import declarative_base, scoped_session, sessionmaker
 
 from database.engine_factory import create_db_engine
+from utils.chart_sync.document import SCRUB_VERSION
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -82,7 +99,12 @@ class ChartSyncState(Base):
     workspace_panes = Column(Text, nullable=True)
     preferences = Column(Text, nullable=True)
     preferences_sha = Column(String(64), nullable=True)
+    custom_ids = Column(Text, nullable=True)
+    custom_ids_sha = Column(String(64), nullable=True)
+    # A row written before the column existed was scrubbed with rule 1.
+    scrub_version = Column(Integer, nullable=False, default=SCRUB_VERSION, server_default="1")
     contexts_seen = Column(Text, nullable=False, default="{}")
+    contexts_pruned = Column(Text, nullable=False, default="{}", server_default="{}")
     drawings_bytes = Column(Integer, nullable=False, default=0)
     writer_id = Column(String(32), nullable=True)
     writer_library = Column(String(16), nullable=True)
@@ -95,7 +117,11 @@ class ChartSyncDrawing(Base):
     """One drawings document of one instrument, in one pane of one context."""
 
     __tablename__ = "chart_sync_drawings"
-    __table_args__ = (Index("ix_chart_sync_drawings_user_changed", "username", "changed_at"),)
+    __table_args__ = (
+        Index("ix_chart_sync_drawings_user_changed", "username", "changed_at"),
+        # Serves SELECT SUM(bytes) ... WHERE username = ? AND NOT empty from the index alone.
+        Index("ix_chart_sync_drawings_user_empty_bytes", "username", "empty", "bytes"),
+    )
 
     username = Column(String(255), primary_key=True)
     context = Column(String(24), primary_key=True)
@@ -105,12 +131,13 @@ class ChartSyncDrawing(Base):
     sha256 = Column(String(64), nullable=False)
     bytes = Column(Integer, nullable=False)
     empty = Column(Boolean, nullable=False)
+    scrub_version = Column(Integer, nullable=False, default=SCRUB_VERSION, server_default="1")
     changed_at = Column(DateTime, nullable=False)
 
 
 @dataclass(frozen=True)
 class Head:
-    """The head row. ``workspace`` and ``preferences`` only when asked for."""
+    """The head row. The texts only when asked for."""
 
     username: str
     store_id: str
@@ -119,7 +146,10 @@ class Head:
     workspace_context: str | None
     workspace_panes: list[dict]
     preferences_sha: str | None
+    custom_ids_sha: str | None
+    scrub_version: int
     contexts_seen: dict[str, str]
+    contexts_pruned: dict[str, str]
     drawings_bytes: int
     writer_id: str | None
     writer_library: str | None
@@ -128,6 +158,7 @@ class Head:
     created_at: datetime | None
     workspace: str | None = None
     preferences: str | None = None
+    custom_ids: str | None = None
 
 
 @dataclass(frozen=True)
@@ -141,6 +172,7 @@ class EntryMeta:
     bytes: int
     empty: bool
     changed_at: datetime
+    scrub_version: int
 
     @property
     def key(self) -> Key:
@@ -159,6 +191,7 @@ class EntryWrite:
     bytes: int
     empty: bool
     changed_at: datetime
+    scrub_version: int = SCRUB_VERSION
 
     @property
     def key(self) -> Key:
@@ -166,40 +199,124 @@ class EntryWrite:
 
 
 @dataclass(frozen=True)
-class WorkspaceWrite:
-    """A new workspace: its text, fingerprint, context and panes (JSON text)."""
+class PartWrite:
+    """A new text for one head part, with its SHA-256."""
 
-    text: str
-    sha: str
-    context: str
-    panes: str
-
-
-@dataclass(frozen=True)
-class PreferencesWrite:
     text: str
     sha: str
 
 
 @dataclass(frozen=True)
 class HeadWrite:
-    """What a stored change writes to the head. A part left None keeps what is stored."""
+    """What a stored change writes to the head. A field left None keeps what is stored.
+
+    ``store_id`` is used only when the head is inserted.
+    """
 
     saved_at: datetime
     contexts_seen: str
-    drawings_bytes: int
+    contexts_pruned: str
     writer_id: str | None
     writer_library: str | None
     writer_openalgo: str | None
-    workspace: WorkspaceWrite | None = None
-    preferences: PreferencesWrite | None = None
+    store_id: str | None = None
+    workspace: str | None = None
+    workspace_panes: str | None = None
+    workspace_sha: str | None = None
+    workspace_context: str | None = None
+    preferences: PartWrite | None = None
+    custom_ids: PartWrite | None = None
+
+
+@dataclass(frozen=True)
+class RescrubWrite:
+    """A drawings row scrubbed again, written only if it still holds ``old_sha256``."""
+
+    context: str
+    pane: str
+    instrument: str
+    old_sha256: str
+    document: str
+    sha256: str
+    bytes: int
+    empty: bool
+
+
+@dataclass(frozen=True)
+class HeadRescrub:
+    """The head's texts scrubbed again, written only if nothing saved since."""
+
+    revision: int
+    old_workspace_sha: str | None
+    old_preferences_sha: str | None
+    old_custom_ids_sha: str | None
+    workspace: str | None
+    workspace_sha: str | None
+    workspace_panes: str | None
+    preferences: str | None
+    preferences_sha: str | None
+    custom_ids: str | None
+    custom_ids_sha: str | None
 
 
 def init_db() -> None:
-    """Create the two tables and their index when they are missing."""
+    """Create the two tables and their indexes when they are missing."""
     from database.db_init_helper import init_db_with_logging
 
     init_db_with_logging(Base, engine, "Chart Sync DB", logger)
+
+
+def new_store_id() -> str:
+    """A fresh store id: 16 random hex characters."""
+    return secrets.token_hex(8)
+
+
+@contextmanager
+def _connection(conn: Connection | None) -> Iterator[Connection]:
+    """The caller's connection, or one of our own closed on the way out."""
+    if conn is not None:
+        yield conn
+        return
+    with engine.connect() as own:
+        yield own
+
+
+@contextmanager
+def save_transaction(username: str) -> Iterator[Connection]:
+    """One save's transaction, holding the write lock from its first read.
+
+    On SQLite the driver's own transaction handling is turned off for this
+    connection and ``BEGIN IMMEDIATE`` is emitted at once, so the reads that
+    follow already hold the write lock; the wait for it goes through the
+    cooperative retry. On another dialect the head row is read ``FOR UPDATE``.
+
+    The transaction commits when the block ends normally (unless the caller
+    rolled it back) and rolls back on an exception. The connection is closed
+    either way.
+
+    Yields:
+        The connection every read and write of the save runs on.
+    """
+    conn = engine.connect()
+    try:
+        if conn.dialect.name == "sqlite":
+            conn.connection.driver_connection.isolation_level = None
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+        else:
+            conn.execute(
+                select(ChartSyncState.username)
+                .where(ChartSyncState.username == username)
+                .with_for_update()
+            )
+        yield conn
+        if conn.in_transaction():
+            conn.commit()
+    except BaseException:
+        if conn.in_transaction():
+            conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 _HEAD_COLUMNS = (
@@ -210,7 +327,10 @@ _HEAD_COLUMNS = (
     ChartSyncState.workspace_context,
     ChartSyncState.workspace_panes,
     ChartSyncState.preferences_sha,
+    ChartSyncState.custom_ids_sha,
+    ChartSyncState.scrub_version,
     ChartSyncState.contexts_seen,
+    ChartSyncState.contexts_pruned,
     ChartSyncState.drawings_bytes,
     ChartSyncState.writer_id,
     ChartSyncState.writer_library,
@@ -218,6 +338,8 @@ _HEAD_COLUMNS = (
     ChartSyncState.saved_at,
     ChartSyncState.created_at,
 )
+
+_TEXT_COLUMNS = (ChartSyncState.workspace, ChartSyncState.preferences, ChartSyncState.custom_ids)
 
 _META_COLUMNS = (
     ChartSyncDrawing.context,
@@ -227,6 +349,7 @@ _META_COLUMNS = (
     ChartSyncDrawing.bytes,
     ChartSyncDrawing.empty,
     ChartSyncDrawing.changed_at,
+    ChartSyncDrawing.scrub_version,
 )
 
 
@@ -240,18 +363,21 @@ def _json_or(text: str | None, default):
         return default
 
 
-def read_head(username: str, *, with_texts: bool = False) -> Head | None:
+def read_head(
+    username: str, *, with_texts: bool = False, conn: Connection | None = None
+) -> Head | None:
     """The head row, or None before the first stored change.
 
     Args:
         username: The account.
-        with_texts: Also read the workspace and preferences texts. Without it
-            the query names hash and bookkeeping columns only.
+        with_texts: Also read the workspace, preferences and custom ids texts.
+            Without it the query names hash and bookkeeping columns only.
+        conn: Read on this connection (a save's transaction); otherwise on a
+            connection of its own.
     """
-    columns = _HEAD_COLUMNS
-    if with_texts:
-        columns = columns + (ChartSyncState.workspace, ChartSyncState.preferences)
-    row = db_session.execute(select(*columns).where(ChartSyncState.username == username)).first()
+    columns = _HEAD_COLUMNS + (_TEXT_COLUMNS if with_texts else ())
+    with _connection(conn) as c:
+        row = c.execute(select(*columns).where(ChartSyncState.username == username)).first()
     if row is None:
         return None
     return Head(
@@ -262,7 +388,10 @@ def read_head(username: str, *, with_texts: bool = False) -> Head | None:
         workspace_context=row.workspace_context,
         workspace_panes=_json_or(row.workspace_panes, []),
         preferences_sha=row.preferences_sha,
+        custom_ids_sha=row.custom_ids_sha,
+        scrub_version=int(row.scrub_version or 1),
         contexts_seen=_json_or(row.contexts_seen, {}),
+        contexts_pruned=_json_or(row.contexts_pruned, {}),
         drawings_bytes=row.drawings_bytes or 0,
         writer_id=row.writer_id,
         writer_library=row.writer_library,
@@ -271,6 +400,7 @@ def read_head(username: str, *, with_texts: bool = False) -> Head | None:
         created_at=row.created_at,
         workspace=row.workspace if with_texts else None,
         preferences=row.preferences if with_texts else None,
+        custom_ids=row.custom_ids if with_texts else None,
     )
 
 
@@ -283,6 +413,7 @@ def _meta(row) -> EntryMeta:
         bytes=row.bytes,
         empty=bool(row.empty),
         changed_at=row.changed_at,
+        scrub_version=int(row.scrub_version or 1),
     )
 
 
@@ -301,20 +432,31 @@ def _chunks(items: list[str]) -> Iterable[list[str]]:
 def read_entry_meta(
     username: str,
     *,
+    keys: Iterable[Key] | None = None,
     contexts: Iterable[str] | None = None,
     panes: Iterable[str] | None = None,
-    keys: Iterable[Key] | None = None,
     non_empty_only: bool = False,
+    empty_only: bool = False,
+    changed_before: datetime | None = None,
+    oldest_first: bool = False,
+    limit: int | None = None,
+    conn: Connection | None = None,
 ) -> list[EntryMeta]:
-    """Drawings rows without their documents, in key order.
+    """Drawings rows without their documents.
 
     Args:
         username: The account.
-        contexts: Only these contexts.
-        panes: Only these pane ids.
         keys: Only these (context, pane, instrument) keys, read with one IN
             query per (context, pane).
+        contexts: Only these contexts.
+        panes: Only these pane ids.
         non_empty_only: Leave out empty documents.
+        empty_only: Only empty documents.
+        changed_before: Only rows whose content last changed before this.
+        oldest_first: Oldest ``changed_at`` first (then key order), for
+            eviction and pruning; otherwise key order.
+        limit: At most this many rows (not with ``keys``).
+        conn: Read on this connection; otherwise on one of its own.
     """
     base = select(*_META_COLUMNS).where(ChartSyncDrawing.username == username)
     if contexts is not None:
@@ -323,43 +465,67 @@ def read_entry_meta(
         base = base.where(ChartSyncDrawing.pane.in_(list(panes)))
     if non_empty_only:
         base = base.where(ChartSyncDrawing.empty.is_(False))
+    if empty_only:
+        base = base.where(ChartSyncDrawing.empty.is_(True))
+    if changed_before is not None:
+        base = base.where(ChartSyncDrawing.changed_at < changed_before)
     order = (ChartSyncDrawing.context, ChartSyncDrawing.pane, ChartSyncDrawing.instrument)
-    if keys is None:
-        return [_meta(row) for row in db_session.execute(base.order_by(*order)).all()]
-    found: list[EntryMeta] = []
-    for (context, pane), instruments in _by_pane(keys).items():
-        for chunk in _chunks(instruments):
-            statement = base.where(
-                ChartSyncDrawing.context == context,
-                ChartSyncDrawing.pane == pane,
-                ChartSyncDrawing.instrument.in_(chunk),
-            )
-            found.extend(_meta(row) for row in db_session.execute(statement).all())
-    return found
+    if oldest_first:
+        order = (ChartSyncDrawing.changed_at, *order)
+    with _connection(conn) as c:
+        if keys is None:
+            statement = base.order_by(*order)
+            if limit is not None:
+                statement = statement.limit(limit)
+            return [_meta(row) for row in c.execute(statement).all()]
+        found: list[EntryMeta] = []
+        for (context, pane), instruments in _by_pane(keys).items():
+            for chunk in _chunks(instruments):
+                statement = base.where(
+                    ChartSyncDrawing.context == context,
+                    ChartSyncDrawing.pane == pane,
+                    ChartSyncDrawing.instrument.in_(chunk),
+                )
+                found.extend(_meta(row) for row in c.execute(statement).all())
+        return found
 
 
-def read_entry_shas(username: str, keys: Iterable[Key]) -> dict[Key, str]:
-    """The stored SHA-256 of each named entry that exists."""
-    return {meta.key: meta.sha256 for meta in read_entry_meta(username, keys=keys)}
-
-
-def read_entry_texts(username: str, keys: Iterable[Key]) -> dict[Key, str]:
+def read_entry_texts(
+    username: str, keys: Iterable[Key], *, conn: Connection | None = None
+) -> dict[Key, str]:
     """The stored documents of the named entries that exist."""
     texts: dict[Key, str] = {}
-    for (context, pane), instruments in _by_pane(keys).items():
-        for chunk in _chunks(instruments):
-            statement = select(ChartSyncDrawing.instrument, ChartSyncDrawing.document).where(
-                ChartSyncDrawing.username == username,
-                ChartSyncDrawing.context == context,
-                ChartSyncDrawing.pane == pane,
-                ChartSyncDrawing.instrument.in_(chunk),
-            )
-            for row in db_session.execute(statement).all():
-                texts[(context, pane, row.instrument)] = row.document
+    with _connection(conn) as c:
+        for (context, pane), instruments in _by_pane(keys).items():
+            for chunk in _chunks(instruments):
+                statement = select(ChartSyncDrawing.instrument, ChartSyncDrawing.document).where(
+                    ChartSyncDrawing.username == username,
+                    ChartSyncDrawing.context == context,
+                    ChartSyncDrawing.pane == pane,
+                    ChartSyncDrawing.instrument.in_(chunk),
+                )
+                for row in c.execute(statement).all():
+                    texts[(context, pane, row.instrument)] = row.document
     return texts
 
 
-def count_non_empty(username: str, context: str, pane: str) -> int:
+def _non_empty_sum(username: str):
+    return (
+        select(func.coalesce(func.sum(ChartSyncDrawing.bytes), 0))
+        .where(ChartSyncDrawing.username == username, ChartSyncDrawing.empty.is_(False))
+        .scalar_subquery()
+    )
+
+
+def non_empty_bytes(conn: Connection, username: str) -> int:
+    """``SUM(bytes)`` of the user's non-empty documents, read on ``conn``.
+
+    Inside a save's transaction this is exact for the decision the save makes.
+    """
+    return int(conn.execute(select(_non_empty_sum(username))).scalar() or 0)
+
+
+def count_non_empty(conn: Connection, username: str, context: str, pane: str) -> int:
     """How many non-empty documents one (context, pane) holds."""
     statement = (
         select(func.count())
@@ -371,157 +537,173 @@ def count_non_empty(username: str, context: str, pane: str) -> int:
             ChartSyncDrawing.empty.is_(False),
         )
     )
-    return int(db_session.execute(statement).scalar() or 0)
+    return int(conn.execute(statement).scalar() or 0)
 
 
-def read_empty_before(username: str, before: datetime) -> list[EntryMeta]:
-    """Empty documents unchanged since before ``before``, through the (username, changed_at) index."""
-    statement = select(*_META_COLUMNS).where(
-        ChartSyncDrawing.username == username,
-        ChartSyncDrawing.changed_at < before,
-        ChartSyncDrawing.empty.is_(True),
+def context_totals(
+    conn: Connection, username: str, contexts: Sequence[str]
+) -> dict[str, tuple[int, int]]:
+    """Per context that has rows: (rows, bytes of its non-empty documents)."""
+    if not contexts:
+        return {}
+    statement = (
+        select(
+            ChartSyncDrawing.context,
+            func.count(),
+            func.coalesce(
+                func.sum(
+                    case((ChartSyncDrawing.empty.is_(False), ChartSyncDrawing.bytes), else_=0)
+                ),
+                0,
+            ),
+        )
+        .where(
+            ChartSyncDrawing.username == username,
+            ChartSyncDrawing.context.in_(list(contexts)),
+        )
+        .group_by(ChartSyncDrawing.context)
     )
-    return [
-        _meta(row)
-        for row in db_session.execute(statement.order_by(ChartSyncDrawing.changed_at)).all()
-    ]
+    return {row[0]: (int(row[1]), int(row[2])) for row in conn.execute(statement).all()}
+
+
+def _upsert_statement(conn: Connection):
+    """One INSERT ... ON CONFLICT DO UPDATE for every row, chosen by dialect."""
+    if conn.dialect.name == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert as dialect_insert
+    else:
+        from sqlalchemy.dialects.sqlite import insert as dialect_insert
+    statement = dialect_insert(ChartSyncDrawing.__table__)
+    replaced = ("document", "sha256", "bytes", "empty", "scrub_version", "changed_at")
+    return statement.on_conflict_do_update(
+        index_elements=["username", "context", "pane", "instrument"],
+        set_={name: statement.excluded[name] for name in replaced},
+    )
 
 
 def _head_values(head: HeadWrite) -> dict:
     values = {
         "contexts_seen": head.contexts_seen,
-        "drawings_bytes": head.drawings_bytes,
+        "contexts_pruned": head.contexts_pruned,
         "writer_id": head.writer_id,
         "writer_library": head.writer_library,
         "writer_openalgo": head.writer_openalgo,
         "saved_at": head.saved_at,
     }
     if head.workspace is not None:
-        values.update(
-            workspace=head.workspace.text,
-            workspace_sha=head.workspace.sha,
-            workspace_context=head.workspace.context,
-            workspace_panes=head.workspace.panes,
-        )
+        values.update(workspace=head.workspace, workspace_panes=head.workspace_panes)
+    if head.workspace_sha is not None:
+        values["workspace_sha"] = head.workspace_sha
+    if head.workspace_context is not None:
+        values["workspace_context"] = head.workspace_context
     if head.preferences is not None:
         values.update(preferences=head.preferences.text, preferences_sha=head.preferences.sha)
+    if head.custom_ids is not None:
+        values.update(custom_ids=head.custom_ids.text, custom_ids_sha=head.custom_ids.sha)
     return values
 
 
-def _drawing_key(username: str, context: str, pane: str):
-    return (
-        ChartSyncDrawing.username == username,
-        ChartSyncDrawing.context == context,
-        ChartSyncDrawing.pane == pane,
+def _delete_keys(conn: Connection, username: str, keys: Iterable[Key]) -> None:
+    for (context, pane), instruments in _by_pane(keys).items():
+        for chunk in _chunks(instruments):
+            conn.execute(
+                delete(ChartSyncDrawing).where(
+                    ChartSyncDrawing.username == username,
+                    ChartSyncDrawing.context == context,
+                    ChartSyncDrawing.pane == pane,
+                    ChartSyncDrawing.instrument.in_(chunk),
+                )
+            )
+
+
+def _refresh_drawings_bytes(conn: Connection, username: str) -> None:
+    conn.execute(
+        update(ChartSyncState)
+        .where(ChartSyncState.username == username)
+        .values(drawings_bytes=_non_empty_sum(username))
     )
 
 
 def write_save(
+    conn: Connection,
     username: str,
     expected_revision: int,
     *,
     head: HeadWrite,
-    upserts: list[EntryWrite],
-    deletes: list[Key],
-    delete_contexts: list[str],
+    upserts: Sequence[EntryWrite],
+    deletes: Sequence[Key],
+    delete_contexts: Sequence[str],
 ) -> bool:
-    """Store one save in one transaction, if the head is still at ``expected_revision``.
+    """Write one save inside :func:`save_transaction`, if the head is still at ``expected_revision``.
 
-    The head's compare-and-set runs first: an ``INSERT`` with a new store id
+    The head's compare-and-set runs first: an ``INSERT`` with ``head.store_id``
     when ``expected_revision`` is 0 (its ``IntegrityError`` is a lost race),
     otherwise ``UPDATE ... SET revision = revision + 1 WHERE revision =
-    :expected``. Then the context deletes, the deletes and the upserts, then
-    the commit. Every writer of these rows passes the same compare-and-set
-    first, so what the caller read before it still holds while it writes.
+    :expected``. Then the context deletes, the key deletes, the upserts as one
+    executemany statement, and ``drawings_bytes`` from a ``SUM`` taken after
+    them. Nothing is committed here; the transaction does that.
 
     Returns:
-        True when the save was stored at ``expected_revision + 1``; False when
-        another save got there first, in which case nothing was changed.
+        True when the save is written at ``expected_revision + 1``; False when
+        the compare-and-set found another revision, in which case nothing was
+        written and the caller rolls back.
     """
-    session = db_session
     values = _head_values(head)
-    no_sync = {"synchronize_session": False}
-    try:
-        if expected_revision == 0:
-            session.execute(
+    if expected_revision == 0:
+        try:
+            conn.execute(
                 insert(ChartSyncState).values(
                     username=username,
-                    store_id=secrets.token_hex(8),
+                    store_id=head.store_id or new_store_id(),
                     revision=1,
+                    scrub_version=SCRUB_VERSION,
+                    drawings_bytes=0,
                     created_at=head.saved_at,
                     **values,
                 )
             )
-        else:
-            result = session.execute(
-                update(ChartSyncState)
-                .where(
-                    ChartSyncState.username == username,
-                    ChartSyncState.revision == expected_revision,
-                )
-                .values(revision=ChartSyncState.revision + 1, **values)
-                .execution_options(**no_sync)
+        except IntegrityError:
+            return False
+    else:
+        result = conn.execute(
+            update(ChartSyncState)
+            .where(
+                ChartSyncState.username == username,
+                ChartSyncState.revision == expected_revision,
             )
-            if result.rowcount != 1:
-                session.rollback()
-                return False
+            .values(revision=ChartSyncState.revision + 1, **values)
+        )
+        if result.rowcount != 1:
+            return False
 
-        contexts = list(dict.fromkeys(delete_contexts))
-        if contexts:
-            session.execute(
-                delete(ChartSyncDrawing)
-                .where(
-                    ChartSyncDrawing.username == username, ChartSyncDrawing.context.in_(contexts)
-                )
-                .execution_options(**no_sync)
+    contexts = list(dict.fromkeys(delete_contexts))
+    if contexts:
+        conn.execute(
+            delete(ChartSyncDrawing).where(
+                ChartSyncDrawing.username == username, ChartSyncDrawing.context.in_(contexts)
             )
-        for (context, pane), instruments in _by_pane(deletes).items():
-            for chunk in _chunks(instruments):
-                session.execute(
-                    delete(ChartSyncDrawing)
-                    .where(
-                        *_drawing_key(username, context, pane),
-                        ChartSyncDrawing.instrument.in_(chunk),
-                    )
-                    .execution_options(**no_sync)
-                )
-        for entry in upserts:
-            columns = {
-                "document": entry.document,
-                "sha256": entry.sha256,
-                "bytes": entry.bytes,
-                "empty": entry.empty,
-                "changed_at": entry.changed_at,
-            }
-            result = session.execute(
-                update(ChartSyncDrawing)
-                .where(
-                    *_drawing_key(username, entry.context, entry.pane),
-                    ChartSyncDrawing.instrument == entry.instrument,
-                )
-                .values(**columns)
-                .execution_options(**no_sync)
-            )
-            if result.rowcount == 0:
-                session.execute(
-                    insert(ChartSyncDrawing).values(
-                        username=username,
-                        context=entry.context,
-                        pane=entry.pane,
-                        instrument=entry.instrument,
-                        **columns,
-                    )
-                )
-        session.commit()
-        return True
-    except IntegrityError:
-        # Another save inserted the head (or a row) first: a lost race, retried
-        # by the caller from a fresh read.
-        session.rollback()
-        return False
-    except Exception:
-        session.rollback()
-        raise
+        )
+    _delete_keys(conn, username, deletes)
+    if upserts:
+        conn.execute(
+            _upsert_statement(conn),
+            [
+                {
+                    "username": username,
+                    "context": entry.context,
+                    "pane": entry.pane,
+                    "instrument": entry.instrument,
+                    "document": entry.document,
+                    "sha256": entry.sha256,
+                    "bytes": entry.bytes,
+                    "empty": entry.empty,
+                    "scrub_version": entry.scrub_version,
+                    "changed_at": entry.changed_at,
+                }
+                for entry in upserts
+            ],
+        )
+    _refresh_drawings_bytes(conn, username)
+    return True
 
 
 def touch_context(username: str, revision: int, contexts_seen: str) -> bool:
@@ -530,19 +712,70 @@ def touch_context(username: str, revision: int, contexts_seen: str) -> bool:
     Returns:
         False when the head moved on (or does not exist) and nothing was written.
     """
-    session = db_session
-    try:
-        result = session.execute(
+    with engine.begin() as conn:
+        result = conn.execute(
             update(ChartSyncState)
             .where(ChartSyncState.username == username, ChartSyncState.revision == revision)
             .values(contexts_seen=contexts_seen)
-            .execution_options(synchronize_session=False)
         )
-        if result.rowcount != 1:
-            session.rollback()
-            return False
-        session.commit()
-        return True
-    except Exception:
-        session.rollback()
-        raise
+        return result.rowcount == 1
+
+
+def rescrub_rows(username: str, rows: Sequence[RescrubWrite], head: HeadRescrub | None) -> bool:
+    """Write texts scrubbed with the current rule, keeping the revision.
+
+    One short transaction of its own, under the write lock like a save. Each
+    row is written only if it still holds the text that was scrubbed
+    (``old_sha256``), and the head only if no save landed since, so a rescrub
+    never overwrites a newer save. Every written row and the head record
+    :data:`SCRUB_VERSION`; ``changed_at`` is unchanged.
+
+    Returns:
+        True when every row and the head were written; False when a save got
+        there first for any of them (those were left as the save wrote them).
+    """
+    complete = True
+    with save_transaction(username) as conn:
+        for row in rows:
+            result = conn.execute(
+                update(ChartSyncDrawing)
+                .where(
+                    ChartSyncDrawing.username == username,
+                    ChartSyncDrawing.context == row.context,
+                    ChartSyncDrawing.pane == row.pane,
+                    ChartSyncDrawing.instrument == row.instrument,
+                    ChartSyncDrawing.sha256 == row.old_sha256,
+                )
+                .values(
+                    document=row.document,
+                    sha256=row.sha256,
+                    bytes=row.bytes,
+                    empty=row.empty,
+                    scrub_version=SCRUB_VERSION,
+                )
+            )
+            complete = complete and result.rowcount == 1
+        if head is not None:
+            result = conn.execute(
+                update(ChartSyncState)
+                .where(
+                    ChartSyncState.username == username,
+                    ChartSyncState.revision == head.revision,
+                    ChartSyncState.workspace_sha.is_not_distinct_from(head.old_workspace_sha),
+                    ChartSyncState.preferences_sha.is_not_distinct_from(head.old_preferences_sha),
+                    ChartSyncState.custom_ids_sha.is_not_distinct_from(head.old_custom_ids_sha),
+                )
+                .values(
+                    workspace=head.workspace,
+                    workspace_sha=head.workspace_sha,
+                    workspace_panes=head.workspace_panes,
+                    preferences=head.preferences,
+                    preferences_sha=head.preferences_sha,
+                    custom_ids=head.custom_ids,
+                    custom_ids_sha=head.custom_ids_sha,
+                    scrub_version=SCRUB_VERSION,
+                )
+            )
+            complete = complete and result.rowcount == 1
+        _refresh_drawings_bytes(conn, username)
+    return complete
