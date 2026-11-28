@@ -23,6 +23,9 @@ MIN_PEPPER_LENGTH = 32
 
 _OFF_VALUES = frozenset({"false", "0", "f", "no", "off"})
 
+#: Set once, at startup, when the tables or the signing key could not be made.
+_startup_failed = False
+
 
 def _switch(name: str) -> bool:
     """A switch that is on unless it is explicitly set to a false value."""
@@ -49,13 +52,34 @@ def device_auth_ready() -> tuple[bool, str | None]:
         ``(True, None)`` when on, else ``(False, "turned_off")`` when the
         switch is off or ``(False, "server_not_ready")`` when
         ``API_KEY_PEPPER`` is shorter than 32 characters (the keyed digests
-        need it).
+        need it) or startup could not prepare the feature
+        (:func:`mark_startup_failed`).
     """
     if not device_auth_enabled():
         return False, "turned_off"
     if len(os.getenv("API_KEY_PEPPER") or "") < MIN_PEPPER_LENGTH:
         return False, "server_not_ready"
+    if _startup_failed:
+        return False, "server_not_ready"
     return True, None
+
+
+def mark_startup_failed() -> None:
+    """Startup could not prepare device sign-in: report it not ready until a restart.
+
+    Called by ``utils/device_auth/startup.py`` when the tables or the signing
+    key could not be made, so discovery and the API gate say so instead of
+    pointing an app at endpoints that were never registered. The WebSocket
+    proxy runs in its own process and never sets it; a token cannot exist
+    there without the key this failed to make.
+    """
+    global _startup_failed
+    _startup_failed = True
+
+
+def _reset_startup_for_tests() -> None:
+    global _startup_failed
+    _startup_failed = False
 
 
 __all__ = [
@@ -63,4 +87,5 @@ __all__ = [
     "device_auth_enabled",
     "device_auth_ready",
     "device_write_enabled",
+    "mark_startup_failed",
 ]
