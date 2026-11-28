@@ -48,6 +48,7 @@ rather than silently choosing one.
 - [WebSocket Proxy](./websocket-proxy.md)
 - [Event Bus](./event-bus.md)
 - [Remote MCP](./remote-mcp.md)
+- [Device Sign-in](./device-auth.md) (proposed) and its [implementation plan](./device-auth-plan.md)
 - [Session Lifecycle](./session-lifecycle.md)
 - [Scalping Terminal](./scalping.md)
 - [Analytics Tools](./analytics-tools.md)
