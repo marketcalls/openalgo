@@ -1139,12 +1139,12 @@ after API Key. Added to `PRE_BROKER_PATHS`, so it opens before a broker login.
 | Trigger | Effect |
 |---|---|
 | Sign out (one device) on the page | Grant and all its refresh tokens revoked (`signed_out`), cache invalidated after the commit, `DEVICE_REVOKE` published |
-| Sign out all devices | The same for every grant, and a request the trader approved that its device has not collected yet is denied, so it never becomes a device afterwards |
+| Sign out all devices | The same for every grant, and every sign-in request not collected yet, approved or still waiting, is denied with the sign-out's reason, so none becomes a device afterwards: each denial is a compare-and-set from pending or approved, so an approval already past its session checks when the sign-out runs either lands first and is denied with the rest, or finds its request gone |
 | Sign out all with "replace the signing key" | The same, plus a new key pair and every previous key demoted with no overlap window, so every outstanding access token (device and MCP) stops verifying at once; MCP and any device refresh tokens are unaffected by the key change itself (the device ones are revoked by the sign-out) |
 | App's own sign-out (`/oauth/device/revoke`) | The same for that device (`device_signed_out`) |
 | Refresh token reuse | The same for that device (`reuse_detected`) |
-| Password change or reset in the web (`change_password`, `change_password_api`, `reset_password`, `reset_password_email`) | Every device (`password_changed`), as Sign out all devices does (an approved request not yet collected is denied too) |
-| `upgrade/reset_admin_password.py` (outside Flask) | Every device, written to the database (`password_changed`), and every approved request not yet collected is denied; the sweep closes sockets within 15 s and the gate's cache refuses REST within 30 s (M-6) |
+| Password change or reset in the web (`change_password`, `change_password_api`, `reset_password`, `reset_password_email`) | Every device (`password_changed`), as Sign out all devices does (every request not collected yet, approved or still waiting, is denied too) |
+| `upgrade/reset_admin_password.py` (outside Flask) | Every device, written to the database (`password_changed`), and every request not collected yet, approved or still waiting, is denied; the sweep closes sockets within 15 s and the gate's cache refuses REST within 30 s (M-6) |
 | Pepper rotation | Every device, because no digest matches any more |
 | Logout, broker logout, the daily 03:00 logout, API key regeneration, MCP kill switch | No effect on devices |
 | `DEVICE_AUTH_ENABLED=False` | Tokens refused while off; grants kept |
@@ -1190,7 +1190,7 @@ resolver's client address.
 | `reauth.ok`, `reauth.failed` | `user`, `failures_in_window` |
 | `request.approved` | `request_id`, `scopes`, `approved_by`, `same_network`, `code_typed` |
 | `request.code_mismatch` | `request_id`, `attempt` |
-| `request.denied` | `request_id`, `reason` (`trader`, `code_mismatch`, or the reason of a sign-out of every device that refused an approved request: `password_changed`, `signed_out`) |
+| `request.denied` | `request_id`, `reason` (`trader`, `code_mismatch`, or the reason of a sign-out of every device that refused a request not collected yet: `password_changed`, `signed_out`) |
 | `token.issued` | `device_id`, `client_id`, `scopes`, `jti` |
 | `token.refreshed` | `device_id`, `jti`, `grace` |
 | `refresh.reuse_detected` | `device_id` |

@@ -129,16 +129,17 @@ def sign_out_every_device() -> int:
 
     Every device grant and every refresh token not already revoked is revoked,
     the grants with ``password_changed`` (what the web's password change
-    writes, and what Connected devices shows). A sign-in request approved
-    whose device has not collected it yet is refused too, first, so it never
-    becomes a device after the reset. No cache is cleared and no WebSocket
-    proxy is told: this runs outside OpenAlgo.
+    writes, and what Connected devices shows). Every sign-in request not
+    collected yet, approved or still waiting, is refused too, first, so none
+    becomes a device after the reset: an approval landing meanwhile finds its
+    request gone. No cache is cleared and no WebSocket proxy is told: this
+    runs outside OpenAlgo.
 
     Returns:
         How many devices were signed out; 0 on an install without the device
         tables.
     """
-    from sqlalchemy import inspect
+    from sqlalchemy import func, inspect
 
     from database import device_auth_db as devices
 
@@ -149,8 +150,14 @@ def sign_out_every_device() -> int:
     request = devices.DeviceAuthorization
     session = devices.db_session
     try:
-        session.query(request).filter(request.status == devices.STATUS_APPROVED).update(
-            {"status": devices.STATUS_DENIED, "deny_reason": "password_changed"},
+        session.query(request).filter(
+            request.status.in_((devices.STATUS_PENDING, devices.STATUS_APPROVED))
+        ).update(
+            {
+                "status": devices.STATUS_DENIED,
+                "deny_reason": "password_changed",
+                "decided_at": func.coalesce(request.decided_at, now),
+            },
             synchronize_session=False,
         )
         signed_out = (

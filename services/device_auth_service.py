@@ -833,11 +833,19 @@ def sign_out(public_id: str, *, reason: str) -> bool:
 def sign_out_all(username: str, *, reason: str, replace_signing_key: bool = False) -> int:
     """Sign every device of ``username`` out; optionally replace the signing key now (M-9).
 
-    A request ``username`` approved that its device has not collected yet is
-    refused too (denied with ``reason``), or it would become a device after
-    this sign-out. Those claims come first, so a device that collects its
-    request meanwhile has committed its grant before the grants are read here,
-    and is signed out with the rest.
+    Every sign-in request not collected yet is refused too (denied with
+    ``reason``): one ``username`` approved, or its device would sign in after
+    this sign-out, and one still waiting, which belongs to no account until it
+    is approved (OpenAlgo has one). Each is a compare-and-set from pending or
+    approved to denied, and an approval is one from pending to approved, so an
+    approval already past its session checks when the password changes either
+    lands first and is denied here, or finds the request gone. A request
+    started after the read below cannot be one of those: its approval is sent
+    after it exists, so its session is checked after this sign-out began.
+
+    The claims come first, so a device that collects its request meanwhile has
+    committed its grant before the grants are read here, and is signed out
+    with the rest.
 
     Returns:
         How many devices were signed out.
@@ -846,25 +854,36 @@ def sign_out_all(username: str, *, reason: str, replace_signing_key: bool = Fals
     grant_model, rt_model = db.DeviceGrant, db.DeviceRefreshToken
     request_model = db.DeviceAuthorization
     now = _utcnow()
+    not_collected = (db.STATUS_PENDING, db.STATUS_APPROVED)
+    of_this_account = request_model.approved_by.is_(None) | (request_model.approved_by == username)
     try:
-        approved = [
+        uncollected = [
             row.id
             for row in session.query(request_model.id).filter(
-                request_model.approved_by == username,
-                request_model.status == db.STATUS_APPROVED,
+                request_model.status.in_(not_collected), of_this_account
             )
         ]
-        refused = [
-            row_id
-            for row_id in approved
-            if db.claim_in(
-                session,
-                request_model,
-                row_id,
-                where={"status": db.STATUS_APPROVED},
-                values={"status": db.STATUS_DENIED, "deny_reason": reason[:32]},
+        refused = []
+        for row_id in uncollected:
+            claimed = (
+                session.query(request_model)
+                .filter(
+                    request_model.id == row_id,
+                    request_model.status.in_(not_collected),
+                    of_this_account,
+                )
+                .update(
+                    {
+                        "status": db.STATUS_DENIED,
+                        "deny_reason": reason[:32],
+                        # A waiting request is decided now; an approved one keeps when.
+                        "decided_at": func.coalesce(request_model.decided_at, now),
+                    },
+                    synchronize_session=False,
+                )
             )
-        ]
+            if claimed == 1:
+                refused.append(row_id)
         live = (
             session.query(grant_model.id, grant_model.public_id)
             .filter(grant_model.username == username, grant_model.revoked_at.is_(None))

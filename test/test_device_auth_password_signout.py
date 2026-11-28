@@ -64,6 +64,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 ORIGINAL = "Original-Passw0rd!"
 THIRD = "Third-Passw0rd!z"
 LAN_DEVICE = "192.168.1.23"
+LAN_BROWSER = "192.168.1.40"
 IST = pytz.timezone("Asia/Kolkata")
 
 
@@ -343,15 +344,9 @@ def _grant_count():
         db.db_session.rollback()
 
 
-@WAYS
-def test_a_device_approved_but_not_yet_signed_in_is_refused_after_the_change(
-    store_password,
-    site,
-    signed_in_browser,
-):
-    """Approved before the change, its device would otherwise sign in after it."""
-    approved = approved_request()
-    waiting = svc.start_authorization(
+def _waiting_request():
+    """A TV's sign-in request nobody has approved yet."""
+    return svc.start_authorization(
         client_id="openalgo-tv",
         scope=None,
         device_name="Living room TV",
@@ -359,17 +354,146 @@ def test_a_device_approved_but_not_yet_signed_in_is_refused_after_the_change(
         host="192.168.1.20:5000",
         user_agent="test",
     )
+
+
+def _approve(start):
+    """The trader approves ``start`` from a browser on the same network."""
+    return svc.approve_request(
+        user_code=start.user_code,
+        scopes=["read:market"],
+        typed_code=None,
+        user="trader",
+        ip=LAN_BROWSER,
+        password_fresh=True,
+    )
+
+
+def _refused_by(start, reason, client_id="openalgo-mobile"):
+    """The request is denied with ``reason`` and its device is told so."""
+    row = _request_row(start)
+    assert (row.status, row.deny_reason) == (db.STATUS_DENIED, reason)
+    with pytest.raises(svc.DeviceFlowError) as refused:
+        _poll(start, client_id)
+    assert refused.value.error == "access_denied"
+
+
+@WAYS
+def test_a_request_not_yet_collected_is_refused_after_the_change(
+    store_password,
+    site,
+    signed_in_browser,
+):
+    """Approved before the change, its device would otherwise sign in after it.
+
+    One still waiting is refused too: an approval already past its session
+    checks when the change lands could otherwise approve it afterwards.
+    """
+    approved = approved_request()
+    waiting = _waiting_request()
     assert store_password(site, signed_in_browser).status_code == 200
 
-    with pytest.raises(svc.DeviceFlowError) as refused:
-        _poll(approved)
-    assert refused.value.error == "access_denied"
+    _refused_by(approved, "password_changed")
+    _refused_by(waiting, "password_changed", client_id="openalgo-tv")
+    assert _request_row(waiting).decided_at is not None
+    assert _approve(waiting) == {"ok": False, "reason": "gone"}
     assert _grant_count() == 0
-    row = _request_row(approved)
-    assert (row.status, row.deny_reason) == (db.STATUS_DENIED, "password_changed")
-    # A request nobody approved yet stays: approving it needs a sign-in with
-    # the new password.
-    assert _request_row(waiting).status == db.STATUS_PENDING
+
+
+def test_an_approval_landing_after_the_sign_out_read_the_requests_is_refused(published):
+    """The approval passed its session checks before the change; its claim lands
+    after the sign-out has read the requests and before it writes."""
+    start = svc.start_authorization(
+        client_id="openalgo-mobile",
+        scope=None,
+        device_name="Pixel 8",
+        ip=LAN_DEVICE,
+        host="192.168.1.20:5000",
+        user_agent="test",
+    )
+    approvals = []
+    fired = threading.Event()
+    password_change = threading.current_thread()
+
+    def trader_approves():
+        try:
+            approvals.append(_approve(start))
+        finally:
+            db.db_session.remove()
+
+    def approval_lands_after_the_read(conn, cursor, statement, parameters, context, executemany):
+        if fired.is_set() or threading.current_thread() is not password_change:
+            return
+        sql = statement.lstrip().upper()
+        if sql.startswith("SELECT") and "DEVICE_AUTHORIZATIONS" in sql:
+            fired.set()
+            # A thread of its own, so the approval has a database session of
+            # its own, as in production.
+            worker = threading.Thread(target=trader_approves)
+            worker.start()
+            worker.join(10)
+
+    event.listen(db.engine, "after_cursor_execute", approval_lands_after_the_read)
+    try:
+        auth_module._sign_out_devices("trader")
+    finally:
+        event.remove(db.engine, "after_cursor_execute", approval_lands_after_the_read)
+
+    assert fired.is_set()
+    # The approval's claim landed, between the sign-out's read and its write.
+    assert approvals == [{"ok": True}]
+    _refused_by(start, "password_changed")
+    assert _grant_count() == 0
+    assert published == []
+
+
+def _change_on_the_web(request):
+    return lambda: auth_module._sign_out_devices("trader")
+
+
+def _reset_by_the_admin_script(request):
+    return request.getfixturevalue("admin_reset").sign_out_every_device
+
+
+@pytest.mark.parametrize(
+    "password_change",
+    [_change_on_the_web, _reset_by_the_admin_script],
+    ids=["on the web", "by reset_admin_password.py"],
+)
+def test_a_password_change_landing_at_the_approval_claim_refuses_it(password_change, request):
+    """The change runs, on a thread of its own, just before the approval's claim writes."""
+    start = _waiting_request()
+    change = password_change(request)
+    changed = []
+    fired = threading.Event()
+    approver = threading.current_thread()
+
+    def password_changes():
+        try:
+            changed.append(change())
+        finally:
+            db.db_session.remove()
+
+    def change_lands_at_the_claim(conn, cursor, statement, parameters, context, executemany):
+        if fired.is_set() or threading.current_thread() is not approver:
+            return
+        sql = statement.lstrip().upper()
+        if sql.startswith("UPDATE") and "DEVICE_AUTHORIZATIONS" in sql:
+            fired.set()
+            worker = threading.Thread(target=password_changes)
+            worker.start()
+            worker.join(10)
+
+    event.listen(db.engine, "before_cursor_execute", change_lands_at_the_claim)
+    try:
+        approved = _approve(start)
+    finally:
+        event.remove(db.engine, "before_cursor_execute", change_lands_at_the_claim)
+
+    assert fired.is_set()
+    assert changed in ([None], [0])
+    assert approved == {"ok": False, "reason": "gone"}
+    _refused_by(start, "password_changed", client_id="openalgo-tv")
+    assert _grant_count() == 0
 
 
 def test_a_device_signing_in_as_the_password_changes_is_signed_out(published):
@@ -434,22 +558,38 @@ def test_a_password_change_landing_as_the_device_signs_in_refuses_it(monkeypatch
     assert _grant_count() == 0
 
 
-def test_signing_out_every_device_refuses_an_approved_request_too(published, tmp_path):
-    """Connected devices' "Sign out all devices" calls the same sign-out."""
+def test_signing_out_every_device_refuses_every_request_not_yet_collected(published, tmp_path):
+    """Connected devices' "Sign out all devices" calls the same sign-out.
+
+    A request already decided keeps its outcome: a collected one stays
+    collected, one the trader denied keeps the trader's reason.
+    """
+    collected = approved_request()
+    _poll(collected)
+    turned_down = _waiting_request()
+    assert svc.deny_request(user_code=turned_down.user_code, username="trader", ip=LAN_BROWSER)
     approved = approved_request()
-    assert svc.sign_out_all("trader", reason="signed_out") == 0
-    with pytest.raises(svc.DeviceFlowError) as refused:
-        _poll(approved)
-    assert refused.value.error == "access_denied"
-    assert _request_row(approved).deny_reason == "signed_out"
+    approved_at = _request_row(approved).decided_at
+    waiting = _waiting_request()
+
+    assert svc.sign_out_all("trader", reason="signed_out") == 1
+
+    _refused_by(approved, "signed_out")
+    _refused_by(waiting, "signed_out", client_id="openalgo-tv")
+    # When it was approved is kept; the waiting one is decided now.
+    assert _request_row(approved).decided_at == approved_at
+    assert isinstance(_request_row(waiting).decided_at, real_datetime)
+    assert _request_row(collected).status == db.STATUS_CONSUMED
+    row = _request_row(turned_down)
+    assert (row.status, row.deny_reason) == (db.STATUS_DENIED, "trader")
     events = [
         json.loads(line)
         for line in (tmp_path / "audit.jsonl").read_text(encoding="utf-8").splitlines()
     ]
-    denied = [e for e in events if e["event"] == "request.denied"]
-    assert [(e["request_id"], e["reason"]) for e in denied] == [
-        (_request_row(approved).id, "signed_out")
-    ]
+    denied = [e for e in events if e["event"] == "request.denied" and e["reason"] == "signed_out"]
+    assert sorted(e["request_id"] for e in denied) == sorted(
+        _request_row(each).id for each in (approved, waiting)
+    )
 
 
 def test_another_accounts_approved_request_is_left_alone():
@@ -764,26 +904,20 @@ def test_the_admin_reset_signs_every_device_out_in_the_database(
     assert "Signed out 2 devices" in out
 
 
-def test_the_admin_reset_refuses_a_request_approved_before_it(admin_reset):
+def test_the_admin_reset_refuses_every_request_not_yet_collected(admin_reset):
+    collected = approved_request()
+    _poll(collected)
     approved = approved_request()
-    waiting = svc.start_authorization(
-        client_id="openalgo-tv",
-        scope=None,
-        device_name="Living room TV",
-        ip=LAN_DEVICE,
-        host="192.168.1.20:5000",
-        user_agent="test",
-    )
+    waiting = _waiting_request()
 
-    assert admin_reset.sign_out_every_device() == 0
+    assert admin_reset.sign_out_every_device() == 1
 
-    with pytest.raises(svc.DeviceFlowError) as refused:
-        _poll(approved)
-    assert refused.value.error == "access_denied"
-    assert _grant_count() == 0
-    row = _request_row(approved)
-    assert (row.status, row.deny_reason) == (db.STATUS_DENIED, "password_changed")
-    assert _request_row(waiting).status == db.STATUS_PENDING
+    _refused_by(approved, "password_changed")
+    _refused_by(waiting, "password_changed", client_id="openalgo-tv")
+    assert _request_row(waiting).decided_at is not None
+    assert _approve(waiting) == {"ok": False, "reason": "gone"}
+    assert _request_row(collected).status == db.STATUS_CONSUMED
+    assert _grant_count() == 1
 
 
 def test_the_admin_reset_with_no_device_signed_in_says_nothing_of_devices(
