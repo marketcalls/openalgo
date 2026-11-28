@@ -683,3 +683,43 @@ def test_a_running_server_refuses_the_device_within_its_30_second_cache(
     assert svc.live_grant(device["device_id"]) is not None
     now[0] += 1
     assert svc.live_grant(device["device_id"]) is None
+
+
+# --- upgrade/rotate_pepper.py -----------------------------------------------------------
+
+
+@pytest.fixture
+def rotate_pepper():
+    sys.path.insert(0, str(REPO_ROOT / "upgrade"))
+    try:
+        import rotate_pepper as module
+    finally:
+        sys.path.remove(str(REPO_ROOT / "upgrade"))
+    return module
+
+
+def test_rotating_the_pepper_says_it_signs_every_device_out(
+    rotate_pepper, monkeypatch, tmp_path, capsys
+):
+    assert "every device" in rotate_pepper.__doc__.lower()
+
+    monkeypatch.setattr(sys, "argv", ["rotate_pepper.py", "--help"])
+    with pytest.raises(SystemExit) as done:
+        rotate_pepper.main()
+    assert done.value.code == 0
+    assert "every device" in " ".join(capsys.readouterr().out.lower().split())
+
+    old = "a" * 64
+    env_file = tmp_path / ".env"
+    env_file.write_text(f"API_KEY_PEPPER = '{old}'\n", encoding="utf-8")
+    db_file = tmp_path / "openalgo.db"
+    db_file.touch()
+    monkeypatch.setenv("API_KEY_PEPPER", old)
+    monkeypatch.setattr(
+        sys, "argv", ["rotate_pepper.py", "--yes", "--db", str(db_file), "--env", str(env_file)]
+    )
+    assert rotate_pepper.main() == 0
+    out = capsys.readouterr().out
+    before, _, after = out.partition("Rotation complete")
+    assert "every device" in before.lower()
+    assert "sign in again" in after.lower()
