@@ -477,13 +477,14 @@ export default function ({ registerIndicator, createTier2Indicator }) {
 }
 ```
 
-> **Never write your API key into an indicator.** `/api/v1` asks for your API
-> key, and pasting it into the file is the quick way to make `fetch` work. Do
-> not. OpenAlgo never sends a file that holds your key to your phone or TV, so
-> that indicator stops loading there, and every device that reads your charts
+> **Never write your API key, a broker token, a bot token or a webhook address
+> into an indicator.** `/api/v1` asks for your API key, and pasting it into the
+> file is the quick way to make `fetch` work. Do not. OpenAlgo never sends a
+> file that holds one of your saved keys or tokens to your phone or TV, so that
+> indicator stops loading there, and every device that reads your charts
 > receives the full text of every other indicator file, so a key written in any
-> form OpenAlgo cannot recognise travels with it. See
-> [On a phone or TV](#on-a-phone-or-tv).
+> form OpenAlgo cannot recognise travels with it. The same goes for an input's
+> default value. See [On a phone or TV](#on-a-phone-or-tv).
 
 Each bar takes the most recent external point **at or before** its time. Values
 are never interpolated and never forward-looking, and bars before the first point
@@ -511,11 +512,15 @@ half old and half new: the app fetches it again the next time it opens.
 **What is not sent.** OpenAlgo tells the app which files it left out and why,
 so the app can say why one of your indicators is missing:
 
-- A file that holds your API key. OpenAlgo looks for the key exactly as it was
-  issued to you, in every indicator and OpenScript file, before any device may
-  download it. A key split into pieces, reversed or encoded is not recognised,
-  and that file is sent like any other. Generate a new key and every file is
-  checked again for the new one.
+- A file that holds one of the keys or tokens your OpenAlgo keeps: your API
+  key, a broker's API key or secret, the tokens from your broker login, the
+  bot token you saved for alerts, an alert channel's webhook address, or the
+  `APP_KEY` and `API_KEY_PEPPER` in your `.env`. OpenAlgo looks for each one
+  exactly as it is saved, in every indicator and OpenScript file, before any
+  device may download it. One split into pieces, reversed or encoded is not recognised,
+  and that file is sent like any other. Generate a new API key or log in to
+  your broker again and every file is checked again for the new one. A file
+  whose name holds one is left out without being named.
 - A file over 256 kB, more than 64 indicator files, or more than 4 MB of
   indicators and OpenScript files together. Indicators are taken first, then
   OpenScript files, each in name order, so what is left out is what comes last.
@@ -523,16 +528,41 @@ so the app can say why one of your indicators is missing:
   link that stays inside the folder; devices follow none. Put the file itself in
   the folder instead.
 
-**What your indicator can and cannot do on a phone.** The same file runs, but
-the phone's chart gives it much less than the web does:
+If OpenAlgo cannot read one of your saved keys or tokens, it cannot check your
+files for it, so devices get neither your chart setup nor any of your files
+until it can. Generate the API key again or log in to your broker again.
+
+**Settings named like a key reach the phone with their default.** Before your
+chart setup is saved for your devices, OpenAlgo removes every setting whose name
+looks like a key or a password, and empties every setting that holds one of
+your saved keys or tokens. A name counts when, ignoring case and anything that
+is not a letter or a digit, it contains `token`, `secret`, `password`,
+`passwd`, `passphrase`, `apikey`, `privatekey`, `credential` or `webhook`, or
+is exactly `pin`, `mpin`, `totp`, `otp`, `jwt` or `bearer`, or is one of the
+few names the chart itself never saves, such as `auth`, `authorization`,
+`account` or `orders`. So an input with the key `botToken`, `api_key` or
+`webhookUrl` runs on the phone with its default value, whatever you typed on
+the web. Nothing changes on `/trading`: the web keeps what you
+typed. Give an input that needs no secret an ordinary name.
+
+**On a phone your indicator runs apart from the chart.** The same file runs,
+with the same API as on the web, but the app runs it on its own, separately
+from the chart: the chart hands it the bars and the settings, it hands back its
+values, and the chart draws them. It has no page, no network and nothing of the
+chart's to touch:
 
 | It can | It cannot |
 | --- | --- |
-| Compute its plots from the chart's bars, with the same API as on the web | See your API key or the phone's sign-in |
-| Read what the chart itself reads: history, symbol search, the instrument's details | Reach the network: anything it tries to fetch or load from elsewhere is refused, so an indicator that fetches outside data draws nothing there |
-| Change the phone's temporary chart setup, which the next open puts back | Open any page other than the chart |
-| See the order updates of the instrument on screen | Read your funds, holdings or order book |
-| Press the chart's own buttons, which open the same order ticket and confirmations you see | Place an order without you, or change anything on your OpenAlgo |
+| Compute its plots from the bars and settings the chart gives it, with the same API as on the web | See your API key, any of your saved keys or tokens, or the phone's sign-in |
+| Register its studies, which the chart draws from the values it hands back | Reach the network: anything it tries to fetch or load is refused, so an indicator that fetches outside data draws nothing there |
+| | Touch the chart: its buttons, drawings, storage or any other page |
+| | Read your funds, holdings, orders or positions, or place an order |
+| | Change anything on your OpenAlgo |
+
+An indicator that needs more than that (the chart object itself, a drawing or
+painting hook, the page, a timer that fetches) is not loaded on the phone; the
+app leaves it out with "uses something this phone does not allow", and the rest
+of the chart still loads.
 
 Whenever the app has given the phone's chart any of your indicators, one-tap
 trading opens the order ticket instead of placing the order, so you see the
@@ -540,9 +570,15 @@ quantity before anything is sent, and links from the chart are not opened. The
 app decides that from the files it sent, never from anything the chart reports,
 so an indicator cannot switch it off.
 
+**An indicator that replaces a built-in study.** A file that registers an id a
+built-in already has (say your `my_ema.js` registers `ema`) takes that study's
+place on the web. A phone that does not run your file leaves that study out,
+with "ema (comes from your indicator my_ema.js, which this phone does not run)",
+rather than drawing the built-in EMA with your indicator's settings.
+
 **Not every phone runs them yet.** Your indicators load on a phone only once
-the app can keep them inside its chart on that kind of phone. Until then the app
-leaves each one out with "not supported on this phone yet"; the built-in
+the app can keep them apart from its chart on that kind of phone. Until then the
+app leaves each one out with "not supported on this phone yet"; the built-in
 studies, your OpenScript studies, the settings and the drawings still come
 across.
 

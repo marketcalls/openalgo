@@ -129,8 +129,13 @@ time it opens, and downloads a source again only after you save a change to it.
 - **The same limits as custom indicators.** At most 64 OpenScript files, each
   up to 256 kB (the size a script can be saved at anyway), and 4 MB together
   with your custom indicators, which are counted first; scripts are taken in
-  name order. A file that holds your API key,
-  or a link to another file, is not sent, and the app is told why. See
+  name order. A file that holds one of your saved keys or tokens (your API
+  key, a broker token, a bot token, a webhook address and the rest the custom
+  indicators guide lists), or a link to another file, is not sent, and the app
+  is told why. Never write one into a script, not even in a comment.
+- **The same rule for settings.** A study setting whose name looks like a key
+  or a password (`token`, `secret`, `webhook` and the rest) is not sent, and
+  the study runs on the phone with that input's default. See
   [On a phone or TV](custom-indicators.md#on-a-phone-or-tv) in the custom
   indicators guide.
 

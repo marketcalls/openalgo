@@ -547,10 +547,35 @@ def test_the_guide_warns_beside_its_api_example():
     docs = REPO / "docs"
     guide = (docs / "custom-indicators.md").read_text(encoding="utf-8").splitlines()
     example = next(n for n, line in enumerate(guide) if "fetch(`/api/v1/" in line)
-    following = "\n".join(guide[example : example + 15])
-    assert "Never write your API key into an indicator" in following
+    following = " ".join(line.removeprefix("> ") for line in guide[example : example + 15])
+    assert (
+        "Never write your API key, a broker token, a bot token or a webhook address "
+        "into an indicator." in following
+    )
     assert "(#on-a-phone-or-tv)" in following
     assert "## On a phone or TV" in guide
 
     openscript = (docs / "openscript.md").read_text(encoding="utf-8")
     assert "custom-indicators.md#on-a-phone-or-tv" in openscript
+
+
+def test_the_guide_names_what_a_phone_does_with_indicators():
+    """Every credential, settings named like one, the worker, and replaced built-ins."""
+    guide = (REPO / "docs" / "custom-indicators.md").read_text(encoding="utf-8")
+    section = " ".join(guide.split("## On a phone or TV", 1)[1].split("\n## ", 1)[0].split())
+
+    for phrase in (
+        "your API key",
+        "broker",
+        "bot token you saved for alerts",
+        "webhook address",
+        "`APP_KEY` and `API_KEY_PEPPER`",
+        "with its default",
+        "no network",
+        "uses something this phone does not allow",
+        "which this phone does not run",
+    ):
+        assert phrase in section, phrase
+    # Written for traders: no status codes and no reason codes.
+    for word in ("404", "503", "contains_credential", "too_many", "Worker(", "blob:"):
+        assert word not in section, word
