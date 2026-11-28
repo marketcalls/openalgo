@@ -19,6 +19,7 @@ def _defaults(monkeypatch):
     monkeypatch.delenv("DEVICE_AUTH_TRUSTED_PROXIES", raising=False)
     monkeypatch.delenv("DEVICE_AUTH_CLIENT_IP_HEADER", raising=False)
     monkeypatch.setattr(client_ip, "_docker_gateway", lambda: None)
+    monkeypatch.setattr(client_ip, "_warned", set())
 
 
 def _in_docker(monkeypatch):
@@ -47,10 +48,10 @@ def _in_docker(monkeypatch):
             "49.36.12.7",
         ),
         ("203.0.113.9", {"X-Real-IP": "192.168.1.23"}, None, None, "203.0.113.9"),
-        ("127.0.0.1", {"CF-Connecting-IP": "192.168.1.23"}, None, None, "127.0.0.1"),
+        ("127.0.0.1", {"CF-Connecting-IP": "192.168.1.23"}, None, None, "unknown"),
         ("127.0.0.1", {"CF-Connecting-IP": "1.2.3.4"}, None, "CF-Connecting-IP", "1.2.3.4"),
         ("::1", {"X-Real-IP": "49.36.12.7"}, None, None, "49.36.12.7"),
-        ("127.0.0.1", {"X-Real-IP": "not-an-ip"}, None, None, "127.0.0.1"),
+        ("127.0.0.1", {"X-Real-IP": "not-an-ip"}, None, None, "unknown"),
         ("127.0.0.1", {"X-Real-IP": "49.36.12.7"}, "none", None, "127.0.0.1"),
         ("10.0.0.2", {"X-Real-IP": "49.36.12.7"}, "local,10.0.0.0/24", None, "49.36.12.7"),
         ("10.0.1.2", {"X-Real-IP": "49.36.12.7"}, "local,10.0.0.0/24", None, "10.0.1.2"),
@@ -141,6 +142,102 @@ def test_forwarded_proto_counts_only_from_a_trusted_peer():
         "/x", base_url="https://localhost", environ_base={"REMOTE_ADDR": "203.0.113.9"}
     )
     assert direct.get_json()["tls"] is True
+
+
+# --- a tunnel or proxy on this machine the install was not set up for -------------------
+#
+# OpenAlgo's own ngrok tunnel (NGROK_ALLOW, ngrok.connect(port)) and cloudflared,
+# Caddy or Traefik on the same host reach the app from loopback, a trusted peer.
+# ngrok appends the client to X-Forwarded-For and sets no X-Real-IP, so a
+# client's own X-Real-IP passes through it. Read as the peer, every client of
+# the tunnel was 127.0.0.1, "your local network".
+
+NGROK = {"X-Forwarded-For": "49.36.12.7", "X-Forwarded-Proto": "https"}
+NGROK_PASSING_X_REAL_IP = {"X-Real-IP": "192.168.1.23", "X-Forwarded-For": "49.36.12.7"}
+CLOUDFLARED = {"CF-Connecting-IP": "49.36.12.7", "X-Forwarded-For": "49.36.12.7"}
+# The official nginx sets both headers from $remote_addr.
+NGINX = {"X-Real-IP": "49.36.12.7", "X-Forwarded-For": "10.0.0.5, 49.36.12.7"}
+TUNNEL_IN_FRONT_OF_NGINX = {"X-Real-IP": "127.0.0.1", "X-Forwarded-For": "49.36.12.7, 127.0.0.1"}
+BROWSER_ON_THE_SERVER_VIA_NGINX = {"X-Real-IP": "127.0.0.1", "X-Forwarded-For": "127.0.0.1"}
+
+
+@pytest.mark.parametrize(
+    "peer, headers, header, expected",
+    [
+        ("127.0.0.1", NGROK, None, "unknown"),
+        ("127.0.0.1", NGROK, "X-Forwarded-For", "49.36.12.7"),
+        ("127.0.0.1", NGROK_PASSING_X_REAL_IP, None, "unknown"),
+        ("127.0.0.1", NGROK_PASSING_X_REAL_IP, "X-Forwarded-For", "49.36.12.7"),
+        ("127.0.0.1", CLOUDFLARED, None, "unknown"),
+        ("127.0.0.1", CLOUDFLARED, "X-Forwarded-For", "49.36.12.7"),
+        ("127.0.0.1", {"Forwarded": "for=49.36.12.7;proto=https"}, None, "unknown"),
+        ("127.0.0.1", {"True-Client-IP": "192.168.1.23"}, None, "unknown"),
+        ("127.0.0.1", {"X-Forwarded-For": ""}, None, "unknown"),
+        ("", NGINX, None, "49.36.12.7"),
+        ("", NGINX, "X-Forwarded-For", "49.36.12.7"),
+        ("", TUNNEL_IN_FRONT_OF_NGINX, None, "unknown"),
+        ("", TUNNEL_IN_FRONT_OF_NGINX, "X-Forwarded-For", "49.36.12.7"),
+        ("", BROWSER_ON_THE_SERVER_VIA_NGINX, None, "127.0.0.1"),
+        ("127.0.0.1", {"X-Forwarded-For": "127.0.0.1, ::1"}, "X-Forwarded-For", "127.0.0.1"),
+        ("127.0.0.1", {"X-Forwarded-For": "49.36.12.7, junk"}, "X-Forwarded-For", "unknown"),
+        ("127.0.0.1", {"Forwarded": "for=49.36.12.7"}, "X-Forwarded-For", "unknown"),
+        # No forwarding header at all: the peer is the client.
+        ("127.0.0.1", {}, None, "127.0.0.1"),
+        ("127.0.0.1", {"X-Forwarded-Proto": "https"}, None, "127.0.0.1"),
+        # An untrusted peer is the client whatever it sends.
+        ("203.0.113.9", NGROK, "X-Forwarded-For", "203.0.113.9"),
+        ("203.0.113.9", NGROK, None, "203.0.113.9"),
+    ],
+)
+def test_a_proxy_that_does_not_name_the_client_makes_it_unknown(
+    monkeypatch, peer, headers, header, expected
+):
+    if header is not None:
+        monkeypatch.setenv("DEVICE_AUTH_CLIENT_IP_HEADER", header)
+    assert client_ip.client_address_from_headers(peer, headers) == expected
+
+
+def test_a_client_through_a_tunnel_is_never_your_local_network():
+    got = client_ip.client_address_from_headers("127.0.0.1", NGROK)
+    assert client_ip.network_class(got) == "unknown"
+    assert client_ip.same_network(got, "192.168.1.40") is False
+    assert client_ip.same_network(got, got) is False
+    assert client_ip.counts_toward_ban(got) is False
+
+
+def test_an_unknown_client_warns_once_per_cause_naming_the_setting(monkeypatch):
+    seen = []
+    monkeypatch.setattr(client_ip.logger, "warning", lambda msg, *a, **k: seen.append(msg))
+    for _ in range(3):
+        client_ip.client_address_from_headers("127.0.0.1", NGROK)
+        client_ip.client_address_from_headers("127.0.0.1", NGROK_PASSING_X_REAL_IP)
+        client_ip.client_address_from_headers("", TUNNEL_IN_FRONT_OF_NGINX)
+    assert len(seen) == 3
+    for message in seen:
+        assert "DEVICE_AUTH_CLIENT_IP_HEADER = 'X-Forwarded-For'" in message
+        # Header values come from the client: never in the log.
+        assert "49.36.12.7" not in message
+        assert "192.168.1.23" not in message
+    client_ip.client_address_from_headers("", NGINX)
+    client_ip.client_address_from_headers("127.0.0.1", {})
+    assert len(seen) == 3
+
+
+def test_a_tunnel_in_a_flask_request():
+    client = _app().test_client()
+    body = client.get("/x", headers=NGROK, environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
+    assert body == {"ip": "unknown", "tls": True}
+
+
+def test_a_websocket_handshake_with_a_repeated_header():
+    from websockets.datastructures import Headers
+
+    headers = Headers()
+    headers["X-Forwarded-For"] = "192.168.1.23"
+    headers["X-Forwarded-For"] = "49.36.12.7"
+    assert client_ip.client_address_from_headers("127.0.0.1", headers) == "unknown"
+    headers["X-Real-IP"] = "49.36.12.7"
+    assert client_ip.client_address_from_headers("127.0.0.1", headers) == "49.36.12.7"
 
 
 @pytest.mark.parametrize(

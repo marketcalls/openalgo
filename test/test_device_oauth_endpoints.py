@@ -598,6 +598,27 @@ def test_the_eleventh_code_request_in_a_minute_from_one_address_is_429(client, m
     assert other.status_code == 200
 
 
+def test_a_tunnel_on_this_machine_never_makes_a_device_your_local_network(client, monkeypatch):
+    """OpenAlgo's own ngrok tunnel reaches the app from loopback and names the
+    device in X-Forwarded-For only: the request is from an unknown network, so
+    the approver on the LAN types the code, until the header is configured."""
+    monkeypatch.setattr(client_ip, "_warned", set())
+    tunnel = {"X-Forwarded-For": INTERNET_DEVICE, "X-Forwarded-Proto": "https"}
+
+    body = _code(client, ip="127.0.0.1", headers=tunnel).get_json()
+    page = svc.lookup_request(user_code=body["user_code"], viewer="trader", viewer_ip=LAN_BROWSER)
+    assert (page["request_ip"], page["request_network"]) == ("unknown", "unknown")
+    assert page["same_network"] is False
+    assert page["show_code"] is False
+    assert "user_code" not in page
+
+    monkeypatch.setenv("DEVICE_AUTH_CLIENT_IP_HEADER", "X-Forwarded-For")
+    body = _code(client, ip="127.0.0.1", headers=tunnel).get_json()
+    page = svc.lookup_request(user_code=body["user_code"], viewer="trader", viewer_ip=LAN_BROWSER)
+    assert (page["request_ip"], page["request_network"]) == (INTERNET_DEVICE, "internet")
+    assert page["same_network"] is False
+
+
 # --- no web session ------------------------------------------------------------------
 
 

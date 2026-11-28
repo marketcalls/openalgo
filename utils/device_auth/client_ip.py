@@ -12,8 +12,21 @@ request from the internet could claim to come from the trader's own network.
 2. A trusted peer (``DEVICE_AUTH_TRUSTED_PROXIES``) may name the client in one
    header (``DEVICE_AUTH_CLIENT_IP_HEADER``, default ``X-Real-IP``, which the
    official nginx sets from ``$remote_addr``); for ``X-Forwarded-For`` the
-   right-most entry. A missing or unparseable value falls back to the peer.
-3. Any other peer is the client, and every forwarded header is ignored.
+   right-most entry that is not itself a trusted proxy (each proxy appends
+   the address it saw, so a tunnel in front of nginx is read through).
+3. From a trusted peer the client is ``unknown`` (fail safe) when that proxy
+   did not name it in a way this can rely on: the configured header is
+   missing or names no address while another forwarding header is present
+   (OpenAlgo's own ngrok tunnel, cloudflared or Caddy on the same machine
+   send ``X-Forwarded-For``, not ``X-Real-IP``); or, for ``X-Real-IP``, the
+   right-most ``X-Forwarded-For`` entry is another address (the official
+   nginx sets both from ``$remote_addr``, so the client's own ``X-Real-IP``
+   came through a proxy that passes it on), or the address named is itself a
+   trusted proxy with an earlier hop listed (a tunnel in front of nginx).
+   Falling back to the peer there would make every client of the tunnel
+   ``127.0.0.1``, "your local network". With no forwarding header at all the
+   peer is the client.
+4. Any other peer is the client, and every forwarded header is ignored.
    ``X-Forwarded-Host`` is never read; ``X-Forwarded-Proto`` only from a
    trusted peer.
 
@@ -43,6 +56,27 @@ DEFAULT_TRUSTED = "local"
 DEFAULT_HEADER = "X-Real-IP"
 _PROC_ROUTE = Path("/proc/net/route")
 
+#: Headers a proxy names its client in. From a trusted peer, one of these
+#: without a usable configured header is a proxy this install was not set up
+#: for, so its client is unknown rather than the proxy's own address.
+FORWARDING_HEADERS = (
+    "X-Real-IP",
+    "X-Forwarded-For",
+    "Forwarded",
+    "CF-Connecting-IP",
+    "True-Client-IP",
+)
+
+#: The operator's next step, in a warning about an unknown client.
+_FIX = (
+    "If that is your own tunnel or reverse proxy (ngrok, cloudflared, Caddy), set "
+    "DEVICE_AUTH_CLIENT_IP_HEADER = 'X-Forwarded-For' in .env and restart."
+)
+_FIX_OTHER_HEADER = (
+    "Set DEVICE_AUTH_CLIENT_IP_HEADER in .env to the header that proxy names the "
+    "device in, and restart."
+)
+
 _LOCAL_NETS = tuple(
     ipaddress.ip_network(n)
     for n in (
@@ -61,6 +95,8 @@ _LOCAL_NETS = tuple(
 #: (raw setting, parsed) for DEVICE_AUTH_TRUSTED_PROXIES. Replaced whole.
 _parsed_trust: tuple[str, tuple[bool, bool, tuple]] | None = None
 _gateway_cache: list = []
+#: Why a client was unknown, for the warnings already logged (at most three).
+_warned: set[str] = set()
 
 
 def _parse_ip(value) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
@@ -160,7 +196,13 @@ def _peer_is_trusted(peer: str) -> bool:
 
 
 def _header(headers: Mapping[str, str], name: str) -> str | None:
-    value = headers.get(name)
+    try:
+        value = headers.get(name)
+    except LookupError:
+        # The WebSocket handshake's Headers refuse get() for a header sent
+        # twice; join the lines as a WSGI server does.
+        get_all = getattr(headers, "get_all", None)
+        value = ", ".join(get_all(name)) if get_all is not None else None
     if value is None and isinstance(headers, dict):
         lowered = name.lower()
         for key, candidate in headers.items():
@@ -175,27 +217,92 @@ def _header_name() -> str:
     return raw or DEFAULT_HEADER
 
 
+def _forwarded_for(headers: Mapping[str, str]) -> list[str]:
+    """The ``X-Forwarded-For`` entries, nearest hop last; empty entries dropped."""
+    value = _header(headers, "X-Forwarded-For")
+    if not isinstance(value, str):
+        return []
+    return [entry.strip() for entry in value.split(",") if entry.strip()]
+
+
+def _client_from_hops(hops: list[str]):
+    """The right-most hop that is not a trusted proxy, or None.
+
+    Every proxy appends the address it saw, so the entries right of the
+    client are the proxies on the way; when all of them are trusted, the
+    left-most is the client. An entry that is no address ends the walk with
+    no client.
+    """
+    client = None
+    for entry in reversed(hops):
+        ip = _parse_ip(entry)
+        if ip is None:
+            return None
+        client = ip
+        if not _peer_is_trusted(str(ip)):
+            break
+    return client
+
+
+def _unknown(reason: str, message: str, fix: str = _FIX) -> str:
+    """The address of a client a trusted proxy did not name reliably; warns once."""
+    if reason not in _warned:
+        _warned.add(reason)
+        logger.warning(f"Device sign-in: {message} {fix}")
+    return UNKNOWN
+
+
 def client_address_from_headers(peer: str | None, headers: Mapping[str, str]) -> str:
     """The client's address from the connection's peer and its headers.
 
     Also used by the WebSocket proxy with its handshake headers.
 
     Returns:
-        The address as a normalised string; the peer (``""`` for a Unix
-        socket) when the peer is not trusted or names nobody parseable.
+        The address as a normalised string: the peer (``""`` for a Unix
+        socket) when the peer is not trusted or the request carries no
+        forwarding header; ``unknown`` when a trusted peer forwarded the
+        request without naming its client reliably (see the module notes).
     """
     peer_ip = _parse_ip(peer or "")
     peer_str = str(peer_ip) if peer_ip is not None else (peer or "").strip()
     if not _peer_is_trusted(peer_str):
         return peer_str
+    headers = headers if headers is not None else {}
     name = _header_name()
-    value = _header(headers, name)
-    if isinstance(value, str) and value:
-        if name.lower() == "x-forwarded-for":
-            value = value.split(",")[-1]
-        ip = _parse_ip(value)
-        if ip is not None:
-            return str(ip)
+    hops = _forwarded_for(headers)
+    if name.lower() == "x-forwarded-for":
+        client = _client_from_hops(hops)
+    else:
+        value = _header(headers, name)
+        client = _parse_ip(value) if isinstance(value, str) else None
+        if client is not None and name.lower() == "x-real-ip" and hops:
+            if _parse_ip(hops[-1]) != client:
+                return _unknown(
+                    "mismatch",
+                    "a request reached OpenAlgo through a proxy on this machine that passed "
+                    "on the X-Real-IP the request came with instead of setting its own, so "
+                    "OpenAlgo cannot tell where requests through it come from and treats "
+                    "every device approval through it as coming from a different network.",
+                )
+            if len(hops) > 1 and _peer_is_trusted(str(client)):
+                return _unknown(
+                    "chained",
+                    "requests reach OpenAlgo through two proxies on this machine (a tunnel "
+                    "in front of nginx, say), so OpenAlgo cannot tell where they come from "
+                    "and treats every device approval through them as coming from a "
+                    "different network.",
+                )
+    if client is not None:
+        return str(client)
+    if any(_header(headers, other) is not None for other in FORWARDING_HEADERS):
+        return _unknown(
+            "unnamed",
+            f"requests reach OpenAlgo through a proxy on this machine that does not "
+            f"name the device in {name}, so OpenAlgo cannot tell where they come from "
+            "and treats every device approval through it as coming from a different "
+            "network.",
+            _FIX_OTHER_HEADER if name.lower() == "x-forwarded-for" else _FIX,
+        )
     return peer_str
 
 

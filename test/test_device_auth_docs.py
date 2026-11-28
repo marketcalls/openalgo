@@ -17,7 +17,7 @@ from flask import Flask
 
 from blueprints import device_oauth
 from services import device_auth_service as svc
-from utils.device_auth import api_scope_map, freshness, tokens
+from utils.device_auth import api_scope_map, client_ip, freshness, tokens
 from utils.device_auth.scopes import READ_ACCOUNT, READ_MARKET, WRITE_ORDERS
 from websocket_proxy import device_auth as ws_device_auth
 
@@ -163,6 +163,17 @@ def test_the_four_switches_are_the_ones_in_sample_env_and_the_guide():
     for name in SWITCHES:
         assert f"`{name}`" in guide, name
     assert "docs/userguide/device-sign-in.md" in sample
+
+
+def test_a_tunnel_is_set_up_with_the_header_the_warning_names():
+    # The resolver's warning and the guide give the same setting for ngrok and cloudflared.
+    setting = "DEVICE_AUTH_CLIENT_IP_HEADER = 'X-Forwarded-For'"
+    assert setting in client_ip._FIX
+    guide = _flat(_read(GUIDE))
+    assert "**A tunnel: ngrok or cloudflared.**" in guide
+    assert setting in guide
+    assert "NGROK_ALLOW" in guide
+    assert "X-Forwarded-For" in _read(SAMPLE_ENV)
 
 
 def test_the_ten_minute_check_and_the_ninety_day_trading_period():

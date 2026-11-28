@@ -107,12 +107,27 @@ address, so OpenAlgo must know which proxy may tell it that address:
 | `.env` setting | Default | Meaning |
 |---|---|---|
 | `DEVICE_AUTH_TRUSTED_PROXIES` | `local` | Who may tell OpenAlgo a device's real address. `local` is a proxy on the same machine (the official nginx setup). `local,docker_gateway` is for Docker behind the host's nginx, and the Docker installers write it for you. Further IP addresses or CIDR ranges may follow, separated by commas. `none` trusts nobody |
-| `DEVICE_AUTH_CLIENT_IP_HEADER` | `X-Real-IP` | The one header that proxy sets with the device's address. The official nginx blocks set `X-Real-IP`. Use `X-Forwarded-For` only if your proxy appends to it, and `CF-Connecting-IP` or `True-Client-IP` only when every request reaches your nginx through that CDN |
+| `DEVICE_AUTH_CLIENT_IP_HEADER` | `X-Real-IP` | The one header that proxy sets with the device's address. The official nginx blocks set `X-Real-IP`. `X-Forwarded-For` for a tunnel or proxy that appends to it (ngrok, cloudflared, Caddy), and `CF-Connecting-IP` or `True-Client-IP` only when every request reaches your nginx through that CDN |
 
 A Docker install without `docker_gateway` cannot tell your network from the
 internet: every approval then counts as coming from a different network (type
 the code), and OpenAlgo logs a warning at startup naming the setting. Add it
 and restart.
+
+**A tunnel: ngrok or cloudflared.** OpenAlgo's own ngrok tunnel (`NGROK_ALLOW`)
+and cloudflared reach OpenAlgo from the same machine and name the device in
+`X-Forwarded-For`, not `X-Real-IP`. Set this in `.env` and restart:
+
+```ini
+DEVICE_AUTH_CLIENT_IP_HEADER = 'X-Forwarded-For'
+```
+
+Until then OpenAlgo cannot tell where a request through the tunnel comes from:
+every approval through it counts as coming from a different network (type the
+code), every device using the tunnel shares one set of sign-in limits, and
+OpenAlgo logs a warning naming the setting. The same applies to Caddy or
+another reverse proxy on the same machine that does not set `X-Real-IP`, and
+to a tunnel in front of your nginx.
 
 ***
 
@@ -188,7 +203,7 @@ OpenAlgo logs an error at startup and the apps keep using the API key.
 | The approval page says it cannot sign you in at this address | You opened it over `http` on an install whose `HOST_SERVER` is `https`. Open OpenAlgo at its `https` domain address, and sign the device in with that address too |
 | "This code has expired or was already used." | Codes last 10 minutes and work once. Start the sign-in again on the device |
 | Approve is disabled: "Create your API key on the API Key page first." | Create the API key, then approve |
-| Every approval asks you to type the code, even at home | On Docker, set `DEVICE_AUTH_TRUSTED_PROXIES = 'local,docker_gateway'`; behind another proxy, list its address there |
+| Every approval asks you to type the code, even at home | On Docker, set `DEVICE_AUTH_TRUSTED_PROXIES = 'local,docker_gateway'`; through ngrok or cloudflared, set `DEVICE_AUTH_CLIENT_IP_HEADER = 'X-Forwarded-For'`; behind another proxy, list its address in `DEVICE_AUTH_TRUSTED_PROXIES` |
 | The live feed does not connect on your local network | Set `WEBSOCKET_HOST = '0.0.0.0'` in `.env` and restart |
 | After 03:00 the app shows its broker message | Log in to your broker on the OpenAlgo web, as every morning |
 
