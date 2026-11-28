@@ -1553,6 +1553,26 @@ def get_broker_name(provided_api_key):
     return None
 
 
+def get_broker_name_for_user(username):
+    """The broker of the user's stored broker session, or None when it is revoked or absent.
+
+    What ``get_broker_name`` answers for the user's API key, for a caller that
+    knows the user and holds no key: the WebSocket proxy for a device signed
+    in with an access token. Not cached; the caller releases the session.
+    """
+    if not username:
+        return None
+    try:
+        auth_obj = Auth.query.filter_by(name=username).first()
+        if auth_obj and not auth_obj.is_revoked:
+            return auth_obj.broker
+        logger.warning(f"No valid broker found for user_id '{username}'.")
+        return None
+    except Exception as e:
+        logger.exception(f"Error while querying the database for broker name: {e}")
+        return None
+
+
 def get_auth_token_broker(provided_api_key, include_feed_token=False):
     """Auth token, feed token (optional) and broker for an API key, its broker's keys pinned.
 

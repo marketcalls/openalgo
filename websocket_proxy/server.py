@@ -13,10 +13,12 @@ import zmq.asyncio
 from dotenv import load_dotenv
 from sqlalchemy import text
 
-from database.auth_db import get_broker_name, verify_api_key
+from database.auth_db import get_broker_name, get_broker_name_for_user, verify_api_key
 from services.market_data_service import get_market_data_service
+from utils.db_sessions import session_cleanup
 from utils.logging import get_logger, highlight_url
 
+from . import device_auth
 from .base_adapter import BaseBrokerWebSocketAdapter
 from .broker_factory import create_broker_adapter
 from .mode_utils import (
@@ -68,6 +70,13 @@ class WebSocketProxy:
         self.subscriptions = {}  # Maps client_id to set of subscriptions
         self.broker_adapters = {}  # Maps user_id to broker adapter
         self.user_mapping = {}  # Maps client_id to user_id
+        # How each signed-in socket signed in, written with user_mapping:
+        # "api_key" or "device" (websocket_proxy/device_auth.py). A socket in
+        # user_mapping with neither is refused every action.
+        self.auth_kind: dict[int, str] = {}
+        # Device sockets' sign-in: grant, user, scopes and token expiry.
+        self.device_sockets: dict[int, device_auth.DeviceSocket] = {}
+        self._device_auth_failures: dict[int, int] = {}  # Failed device sign-ins per socket
         self._invalidated_clients = set()  # Sockets awaiting a credential-change close
         self.user_broker_mapping = {}  # Maps user_id to broker_name
         self.running = False
@@ -763,6 +772,14 @@ class WebSocketProxy:
 
         self._purge_client_subscription_ownership(client_id)
         self.user_mapping.pop(client_id, None)
+        self._forget_sign_in_state(client_id)
+
+    def _forget_sign_in_state(self, client_id):
+        """Drop a socket's auth kind, device state and failure count."""
+        for name in ("auth_kind", "device_sockets", "_device_auth_failures"):
+            state = getattr(self, name, None)
+            if state is not None:
+                state.pop(client_id, None)
 
     async def process_client_message(self, client_id, message):
         """
@@ -782,6 +799,14 @@ class WebSocketProxy:
             # OPTIMIZATION: Only log important actions, not every subscribe/unsubscribe
             if action not in ["subscribe", "unsubscribe"]:
                 logger.info(f"Client {client_id} requested action: {action}")
+
+            # One check, here, on the derived action, so the "type" alias
+            # cannot step around it: a device socket may run only what its
+            # scopes allow, and a signed-in socket of unknown kind nothing.
+            refused = device_auth.refusal(self, client_id, action)
+            if refused is not None:
+                await self._refuse_action(client_id, action, refused, data)
+                return
 
             if action in ["authenticate", "auth"]:
                 await self.authenticate_client(client_id, data)
@@ -875,12 +900,29 @@ class WebSocketProxy:
         """
         Authenticate a client using their API key and determine their broker
 
+        A message with only an ``access_token`` is a signed-in device's
+        (``_authenticate_device``); one with an API key takes this path
+        whatever else it carries.
+
         Args:
             client_id: ID of the client
             data: Authentication data containing API key
         """
         # Accept both 'api_key' and 'apikey' formats for compatibility
         api_key = data.get("api_key") or data.get("apikey")
+
+        if not api_key and "access_token" in data:
+            await self._authenticate_device(client_id, data)
+            return
+
+        if api_key and self._signed_in_as(client_id) == device_auth.AUTH_KIND_DEVICE:
+            # An open socket never switches method (I-6).
+            logger.info(
+                f"[device sign-in] live feed connection {client_id} of device "
+                f"{self.device_sockets[client_id].grant_id} sent an API key; refused"
+            )
+            await self.send_error(client_id, "AUTHENTICATION_ERROR", device_auth.OTHER_WAY)
+            return
 
         if not api_key:
             await self.send_error(client_id, "AUTHENTICATION_ERROR", "API key is required")
@@ -895,6 +937,7 @@ class WebSocketProxy:
 
         # Store the user mapping
         self.user_mapping[client_id] = user_id
+        self.auth_kind[client_id] = device_auth.AUTH_KIND_API_KEY
 
         # Get broker name
         broker_name = get_broker_name(api_key)
@@ -905,6 +948,38 @@ class WebSocketProxy:
             )
             return
 
+        if not await self._attach_adapter(client_id, user_id, broker_name):
+            return
+
+        # Send success response with broker information
+        await self.send_message(
+            client_id,
+            {
+                "type": "auth",
+                "status": "success",
+                "message": "Authentication successful",
+                "broker": broker_name,
+                "user_id": user_id,
+                "supported_features": {"ltp": True, "quote": True, "depth": True},
+            },
+        )
+
+    async def _attach_adapter(self, client_id, user_id, broker_name) -> bool:
+        """
+        Create or reuse the user's broker adapter for an authenticated socket.
+
+        Both sign-in paths call it: the API key and a device token. On a broker
+        failure it answers the socket (BROKER_ERROR, BROKER_INIT_ERROR or
+        BROKER_CONNECTION_ERROR) and returns False.
+
+        Args:
+            client_id: ID of the client
+            user_id: The OpenAlgo user the socket signed in as
+            broker_name: The broker of the user's broker session
+
+        Returns:
+            True when the user's adapter is attached.
+        """
         previous_broker_name = self.user_broker_mapping.get(user_id)
 
         # Store the broker mapping for this user
@@ -957,7 +1032,7 @@ class WebSocketProxy:
                         "BROKER_ERROR",
                         f"Failed to create adapter for broker: {broker_name}",
                     )
-                    return
+                    return False
 
                 # Initialize adapter with broker configuration
                 # The adapter's initialize method should handle broker-specific setup
@@ -978,10 +1053,10 @@ class WebSocketProxy:
                         if initialization_result and initialization_result.get("status") == "error":
                             error_msg = initialization_result.get("message", "Failed to initialize after retry")
                             await self.send_error(client_id, "BROKER_INIT_ERROR", error_msg)
-                            return
+                            return False
                     else:
                         await self.send_error(client_id, "BROKER_INIT_ERROR", error_msg)
-                        return
+                        return False
 
                 # Connect to the broker
                 connect_result = adapter.connect()
@@ -1030,7 +1105,7 @@ class WebSocketProxy:
                             error_msg = init_retry_result.get("message", init_retry_result.get("error", "Failed to re-initialize"))
                             logger.error(f"Re-initialization failed for user {user_id}: {error_msg}")
                             await self.send_error(client_id, "BROKER_INIT_ERROR", error_msg)
-                            return
+                            return False
 
                         # Retry connection
                         logger.info(f"Retrying connection for user {user_id}")
@@ -1044,12 +1119,12 @@ class WebSocketProxy:
                             error_msg = connect_result.get("message", connect_result.get("error", "Failed to connect after retry"))
                             logger.error(f"Retry connection also failed for user {user_id}: {error_msg}")
                             await self.send_error(client_id, "BROKER_CONNECTION_ERROR", error_msg)
-                            return
+                            return False
 
                         logger.info(f"Retry successful for user {user_id}")
                     else:
                         await self.send_error(client_id, "BROKER_CONNECTION_ERROR", error_msg)
-                        return
+                        return False
 
                 # Store the adapter
                 self.broker_adapters[user_id] = adapter
@@ -1096,24 +1171,118 @@ class WebSocketProxy:
                                 else:
                                     error_msg = connect_result.get("message", connect_result.get("error", "Failed to connect after retry"))
                                     await self.send_error(client_id, "BROKER_CONNECTION_ERROR", error_msg)
-                                    return
+                                    return False
                             else:
                                 error_msg = initialization_result.get("message", initialization_result.get("error", "Failed to initialize after retry"))
                                 await self.send_error(client_id, "BROKER_INIT_ERROR", error_msg)
-                                return
+                                return False
                         else:
                             await self.send_error(client_id, "BROKER_ERROR", f"Failed to create adapter for {broker_name}")
-                            return
+                            return False
                     except Exception as retry_error:
                         logger.exception(f"Retry also failed for {broker_name}: {retry_error}")
                         await self.send_error(client_id, "BROKER_ERROR", str(retry_error))
-                        return
+                        return False
                 else:
                     logger.exception(f"Broker error for {broker_name}: {error_str}")
                     await self.send_error(client_id, "BROKER_ERROR", error_str)
-                    return
+                    return False
 
-        # Send success response with broker information
+        return True
+
+    # -- device sign-in (websocket_proxy/device_auth.py, I-6) ----------------------
+
+    def _signed_in_as(self, client_id):
+        """How a signed-in socket signed in ("api_key" or "device"), or None."""
+        if client_id not in self.user_mapping:
+            return None
+        return getattr(self, "auth_kind", {}).get(client_id)
+
+    def _client_address(self, client_id) -> str:
+        return device_auth.socket_address(self.clients.get(client_id))
+
+    async def _refuse_action(self, client_id, action, refused, data):
+        """Answer an action the dispatch check refused."""
+        code, sentence = refused
+        device = getattr(self, "device_sockets", {}).get(client_id)
+        logger.info(
+            f"[device sign-in] live feed action {action!r} refused on connection {client_id} "
+            f"(device {device.grant_id if device else 'unknown'}) from "
+            f"{self._client_address(client_id)}: {sentence}"
+        )
+        request_id = data.get("request_id") if isinstance(data, dict) else None
+        await self.send_error(client_id, code, sentence, request_id=request_id)
+
+    async def _authenticate_device(self, client_id, data):
+        """
+        Sign a socket in with a device access token.
+
+        In this order, so the socket fails closed: verify the token and its
+        grant; record user_mapping, auth_kind and device_sockets together;
+        only then the broker step, whose failure answers as the API-key path
+        does and leaves the device state in place. Any other exception after
+        the record removes all three entries before replying.
+        """
+        address = self._client_address(client_id)
+        if self._signed_in_as(client_id) == device_auth.AUTH_KIND_API_KEY:
+            # An open socket never switches method.
+            logger.info(
+                f"[device sign-in] live feed connection {client_id} signed in with an API key "
+                f"sent an access token from {address}; refused"
+            )
+            await self.send_error(client_id, "AUTHENTICATION_ERROR", device_auth.OTHER_WAY)
+            return
+
+        try:
+            device = device_auth.verify_for_socket(data.get("access_token"))
+        except device_auth.DeviceSocketError as err:
+            await self._refuse_device_sign_in(client_id, err, address)
+            return
+        except Exception:
+            logger.exception(
+                f"[device sign-in] live feed sign-in on connection {client_id} from {address} "
+                "failed on the server"
+            )
+            await self.send_error(client_id, "AUTHENTICATION_ERROR", device_auth.SERVER_FAULT)
+            return
+        device.address = address
+
+        username = device.username
+        self.user_mapping[client_id] = username
+        self.auth_kind[client_id] = device_auth.AUTH_KIND_DEVICE
+        self.device_sockets[client_id] = device
+        self._device_auth_failures.pop(client_id, None)
+        logger.info(
+            f"[device sign-in] device {device.grant_id} signed in to the live feed on "
+            f"connection {client_id} from {address} (scopes: {' '.join(device.scope_list())})"
+        )
+
+        try:
+            with session_cleanup():
+                broker_name = get_broker_name_for_user(username)
+            if not broker_name:
+                # The broker is logged out (after the daily logout, say): the
+                # socket stays signed in to OpenAlgo, as an API-key socket does.
+                logger.info(
+                    f"[device sign-in] device {device.grant_id}: no broker session for the "
+                    "live feed yet"
+                )
+                await self.send_error(
+                    client_id, "BROKER_ERROR", "No broker configuration found for user"
+                )
+                return
+            if not await self._attach_adapter(client_id, username, broker_name):
+                return
+        except Exception:
+            logger.exception(
+                f"[device sign-in] device {device.grant_id}: the live feed could not be "
+                f"attached on connection {client_id}"
+            )
+            self._forget_device_sign_in(client_id)
+            await self.send_error(client_id, "AUTHENTICATION_ERROR", device_auth.SERVER_FAULT)
+            return
+
+        device_auth.record_use(device)
         await self.send_message(
             client_id,
             {
@@ -1121,10 +1290,58 @@ class WebSocketProxy:
                 "status": "success",
                 "message": "Authentication successful",
                 "broker": broker_name,
-                "user_id": user_id,
+                "user_id": username,
+                "auth_method": "device",
+                "scopes": device.scope_list(),
+                "expires_at": device.exp,
                 "supported_features": {"ltp": True, "quote": True, "depth": True},
             },
         )
+
+    async def _refuse_device_sign_in(self, client_id, err, address):
+        """Answer a refused device token; the third failure on a socket closes it."""
+        failures = self._device_auth_failures.get(client_id, 0) + 1
+        self._device_auth_failures[client_id] = failures
+        logger.info(
+            f"[device sign-in] live feed sign-in refused ({err.reason}) on connection "
+            f"{client_id} for device {err.grant_id or 'unknown'} from {address}"
+        )
+        await self.send_error(client_id, "AUTHENTICATION_ERROR", err.message)
+        if failures >= device_auth.MAX_AUTH_FAILURES:
+            logger.info(
+                f"[device sign-in] closing live feed connection {client_id} from {address} "
+                f"after {failures} refused sign-ins"
+            )
+            self._close_device_socket(client_id, *device_auth.CLOSE_FAILED)
+
+    def _forget_device_sign_in(self, client_id):
+        """Undo a device sign-in that failed for a reason other than the broker."""
+        self.user_mapping.pop(client_id, None)
+        self.auth_kind.pop(client_id, None)
+        self.device_sockets.pop(client_id, None)
+
+    def _close_device_socket(self, client_id, code, reason):
+        """Close a socket with a device close code, without waiting for the handshake.
+
+        Its device state goes first, so nothing more passes the dispatch check
+        while the close completes; cleanup_client removes the rest.
+        """
+        getattr(self, "device_sockets", {}).pop(client_id, None)
+        websocket = self.clients.get(client_id)
+        if websocket is None:
+            return
+        tasks = self.__dict__.setdefault("_device_close_tasks", set())
+        task = aio.get_running_loop().create_task(
+            self._close_with(client_id, websocket, code, reason)
+        )
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+
+    async def _close_with(self, client_id, websocket, code, reason):
+        try:
+            await websocket.close(code=code, reason=reason)
+        except Exception:
+            logger.exception(f"Error closing live feed connection {client_id}")
 
     async def get_supported_brokers(self, client_id):
         """
