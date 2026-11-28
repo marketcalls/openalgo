@@ -4,7 +4,6 @@ Design: docs/prd/device-auth.md, "Audit logging".
 """
 
 import json
-import logging
 import threading
 
 import pytest
@@ -149,6 +148,5 @@ def test_audit_never_raises(monkeypatch):
 
 def test_the_default_file_is_device_auth_jsonl_under_log_dir(monkeypatch, tmp_path):
     monkeypatch.setenv("LOG_DIR", str(tmp_path))
-    monkeypatch.setattr(audit, "_log", None)
-    assert audit._get_log().path == tmp_path / "device_auth.jsonl"
-    logging.getLogger(__name__).info("ok")
+    assert audit._default_log().path == tmp_path / "device_auth.jsonl"
+    assert audit._get_log() is audit._log

@@ -35,13 +35,15 @@ FORBIDDEN_KEYS = frozenset(
     }
 )
 
-_log: BoundedJsonlLog | None = None
+def _default_log() -> BoundedJsonlLog:
+    return BoundedJsonlLog(Path(os.getenv("LOG_DIR", "log")) / "device_auth.jsonl")
+
+
+#: Built at import, so no request ever races to create it. Tests replace it.
+_log: BoundedJsonlLog = _default_log()
 
 
 def _get_log() -> BoundedJsonlLog:
-    global _log
-    if _log is None:
-        _log = BoundedJsonlLog(Path(os.getenv("LOG_DIR", "log")) / "device_auth.jsonl")
     return _log
 
 
