@@ -20,14 +20,21 @@ blueprint's 400 handler also answers the CSRF check (``reason: "csrf"``), which
 the web resends once with a fresh token. Views return their own JSON and never
 ``abort()``, so a 404 here never reaches the app's 404 tracker.
 
-The device read routes (``GET /chart-sync/api/state`` and
-``/chart-sync/api/modules/<sha256>``) join this blueprint once device sign-in is
-merged; their reply logic is ``services.chart_sync_service.state_reply``.
+**Devices.** ``GET /chart-sync/api/instrument`` is for devices only: a device
+token with ``read:charts`` (Charts), checked by device sign-in's own guard
+(``utils/device_auth/guard.py``), and nothing else; a session cookie without a
+Bearer header is refused, so the web keeps ``/openscript/instrument``. A device
+never receives a credential: every reply to one is searched for every
+credential the server holds before it leaves, and while they cannot be read
+nothing is served (503 ``check_unavailable``).
 """
 
 from __future__ import annotations
 
-from flask import Blueprint, jsonify, request, session
+import re
+from functools import wraps
+
+from flask import Blueprint, Response, g, jsonify, request, session
 from flask_limiter.util import get_remote_address
 from flask_wtf.csrf import CSRFError
 from werkzeug.exceptions import HTTPException
@@ -35,6 +42,7 @@ from werkzeug.exceptions import HTTPException
 from limiter import limiter
 from services import chart_sync_service
 from services.chart_sync_service import ChartSyncUnavailable
+from services.openscript_instrument_service import get_instrument_facts
 from utils.chart_sync.credentials import CredentialsUnavailable, account_credentials
 from utils.chart_sync.document import (
     LIMITS,
@@ -43,6 +51,15 @@ from utils.chart_sync.document import (
     ChartSetupError,
     parse_save_request,
 )
+from utils.device_auth.guard import (
+    DeviceAuthError,
+    authenticate_device_request,
+    current_username,
+    device_auth_error_response,
+    note_device_use,
+    record_refusal,
+)
+from utils.device_auth.scopes import READ_CHARTS
 from utils.logging import get_logger
 from utils.session import check_session_validity
 from utils.thread_safe_cache import LockedTTLCache
@@ -54,6 +71,7 @@ chart_sync_bp = Blueprint("chart_sync", __name__, url_prefix="/chart-sync")
 
 SAVE_RATE_LIMIT = "60 per minute"
 SUMMARY_RATE_LIMIT = "30 per minute"
+INSTRUMENT_RATE_LIMIT = "120 per minute"
 #: How often a paused save is logged while credentials cannot be read.
 PAUSED_LOG_EVERY_S = 3_600
 
@@ -62,6 +80,13 @@ RATE_LIMITED_MESSAGE = "Too many chart setup requests. Try again in a minute."
 SERVER_MESSAGE = "The chart setup could not be saved or read. Try again in a minute."
 NOT_FOUND_MESSAGE = "This chart setup address does not exist. Update OpenAlgo or the app."
 METHOD_MESSAGE = "This chart setup address does not take that kind of request."
+SYMBOL_MESSAGE = "Pick a symbol from the search to read its details."
+EXCHANGE_MESSAGE = "Pick the symbol again from the search, so its exchange comes with it."
+
+# What the instrument route accepts: blueprints/openscript.py's rules, copied
+# (a blueprint does not import another's privates) and pinned equal by a test.
+EXCHANGE_CODE = re.compile(r"^[A-Z][A-Z0-9_]{0,19}$")
+MAX_SYMBOL_LENGTH = 64
 
 #: Present while a paused save was logged in the last hour. ``setdefault`` runs
 #: under the cache's lock, so of several requests at once exactly one logs.
@@ -72,6 +97,47 @@ def _rate_key() -> str:
     """Limits count per account; a request without one counts per address."""
     user = session.get("user")
     return f"chart-sync:{user}" if user else f"chart-sync-address:{get_remote_address()}"
+
+
+def _read_rate_key() -> str:
+    """A device counts per device (its grant), never reading the session; a browser per account."""
+    identity = g.get("device_identity")
+    if identity is not None:
+        return f"chart-sync-device:{identity.grant_id}"
+    return _rate_key()
+
+
+def _device_only(scope: str):
+    """Admit a device token holding ``scope`` and nothing else, through device sign-in's guard.
+
+    The token path of ``session_or_device`` without its browser path: a request
+    with no Bearer header is the guard's 401, whatever cookie it carries.
+    """
+
+    def decorator(view):
+        @wraps(view)
+        def wrapped(*args, **kwargs):
+            try:
+                identity = authenticate_device_request(scope)
+            except DeviceAuthError as err:
+                record_refusal(err, endpoint=request.path)
+                return device_auth_error_response(err)
+            note_device_use(identity)
+            return view(*args, **kwargs)
+
+        return wrapped
+
+    return decorator
+
+
+def _reply(status: int, headers: dict[str, str], body: bytes) -> Response:
+    """A ``(status, headers, body)`` from the service as the response, bytes as they are."""
+    response = Response(body, status=status)
+    for name, value in headers.items():
+        response.headers[name] = value
+    if status == 304:
+        response.headers.pop("Content-Type", None)
+    return response
 
 
 def _error(status: int, message: str, reason: str | None = None, headers: dict | None = None):
@@ -150,6 +216,37 @@ def get_summary():
         logger.exception("Chart setup summary could not be read")
         return _error(500, SERVER_MESSAGE)
     return jsonify({"status": "success", "data": data})
+
+
+@chart_sync_bp.route("/api/instrument", methods=["GET"])
+@_device_only(READ_CHARTS)
+@limiter.limit(INSTRUMENT_RATE_LIMIT, key_func=_read_rate_key)
+def get_instrument():
+    """The instrument facts an OpenScript study reads, for ``?symbol=&exchange=``, to a device.
+
+    The same ``get_instrument_facts`` and the same answer as the web's
+    ``/openscript/instrument``, searched for every credential before it leaves.
+    """
+    symbol = (request.args.get("symbol") or "").strip()
+    exchange = (request.args.get("exchange") or "").strip().upper()
+    if not symbol or len(symbol) > MAX_SYMBOL_LENGTH or not symbol.isprintable():
+        return _error(400, SYMBOL_MESSAGE, "malformed")
+    if not EXCHANGE_CODE.fullmatch(exchange):
+        return _error(400, EXCHANGE_MESSAGE, "malformed")
+    try:
+        held = account_credentials(current_username())
+    except CredentialsUnavailable as unavailable:
+        _log_paused(unavailable.message)
+        return _error(503, unavailable.message, "check_unavailable")
+    try:
+        facts = get_instrument_facts(symbol, exchange)
+        reply = chart_sync_service.checked_reply({"status": "success", **facts}, held.values())
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Instrument facts could not be read for a device")
+        return _error(500, SERVER_MESSAGE)
+    return _reply(*reply)
 
 
 # ---------------------------------------------------------------------------

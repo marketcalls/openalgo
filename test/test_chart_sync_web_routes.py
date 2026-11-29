@@ -527,7 +527,11 @@ def test_the_routes_are_the_designs(store):
         for rule in app.url_map.iter_rules()
         if rule.endpoint.startswith(f"{chart_sync_bp.name}.")
     }
-    assert rules == {"/chart-sync/api/state": ["PUT"], "/chart-sync/api/summary": ["GET"]}
+    assert rules == {
+        "/chart-sync/api/state": ["PUT"],
+        "/chart-sync/api/summary": ["GET"],
+        "/chart-sync/api/instrument": ["GET"],
+    }
 
 
 def test_app_py_registers_the_blueprint_and_answers_its_404s_in_json():

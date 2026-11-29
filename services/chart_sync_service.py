@@ -1266,6 +1266,30 @@ def state_reply(
     return _refused(_REFUSED_BUSY)
 
 
+_REFUSED_FACTS = (
+    "Instrument details were not sent to a device: a saved key or token was in them. "
+    "Look for a symbol or a setting that holds one."
+)
+
+
+def checked_reply(payload: dict, credentials: Sequence[str]) -> tuple[int, dict[str, str], bytes]:
+    """Any other JSON reply to a device, searched for every credential before it leaves.
+
+    Args:
+        payload: The reply.
+        credentials: Every credential the server holds for the account.
+
+    Returns:
+        200 with the payload as ASCII JSON, or 503 ``check_unavailable`` (logged
+        once an hour at ERROR, never the value) when it holds one, raw or as
+        JSON writes it.
+    """
+    body = _text(payload)
+    if _holds_credential(body, _patterns(credentials)):
+        return _refused(_REFUSED_FACTS)
+    return 200, {"Content-Type": "application/json", **_HEADERS}, body.encode("ascii")
+
+
 def _ok(username: str, etag: str, body: str, accept_encoding: str | None):
     raw = body.encode("ascii")
     headers = {"Content-Type": "application/json", "ETag": etag, **_HEADERS}
