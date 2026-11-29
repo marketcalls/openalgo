@@ -1075,10 +1075,15 @@ function TradingWorkspace({ account }: { account: string | null }) {
     grid: string,
     id: string,
     terminal: TradingTerminal | null | undefined,
-    fallback?: WorkspacePane
+    fallback?: WorkspacePane,
+    captured?: WorkspacePane
   ): WorkspacePane | null => {
     const key = `${grid}|${id}`
-    if (terminal) {
+    if (captured) {
+      lastPaneCaptures.current.set(key, captured)
+      return captured
+    }
+    if (terminal && fallback === undefined) {
       try {
         const pane = terminal.captureWorkspacePane(id, { drawings: false })
         lastPaneCaptures.current.set(key, pane)
@@ -1119,12 +1124,18 @@ function TradingWorkspace({ account }: { account: string | null }) {
       panes,
       workspace: () => {
         if (grid) {
-          const { payload } = grid.captureEach(focusedPane, sync, { drawings: false })
+          // Each chart captured once; one that refuses keeps the document's pane
+          // and is listed in `failed`, for the fallbacks above.
+          const { payload, failed } = grid.captureEach(focusedPane, sync, { drawings: false })
           return {
             ...payload,
-            panes: payload.panes.map(
-              (pane) => syncPane(grid.key, pane.id, grid.terminals.get(pane.id), pane) ?? pane
-            ),
+            panes: payload.panes.map((pane, index) => {
+              const own = grid.payload.panes[index] ?? pane
+              const terminal = grid.terminals.get(pane.id)
+              return failed.includes(pane.id)
+                ? (syncPane(grid.key, pane.id, terminal, own) ?? own)
+                : (syncPane(grid.key, pane.id, terminal, own, pane) ?? pane)
+            }),
           }
         }
         const captured = panes.map((id) => {
