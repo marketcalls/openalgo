@@ -1048,12 +1048,20 @@ function TradingWorkspace({ account }: { account: string | null }) {
   /* ── the chart setup devices read ───────────────────────────────────── */
 
   /**
+   * The named workspace each prepared grid belongs to, recorded before the
+   * grid is published (and on Save As and removal), so the context read with
+   * a grid is always that grid's, even before the active id has re-rendered.
+   */
+  const gridWorkspace = useRef(new WeakMap<PreparedChartGrid, string | null>())
+  /**
    * The context on screen, from the storage the terminals on screen use: the
    * preset grid writes localStorage (also right after Save As), a prepared
    * grid its detached maps, as its named workspace or, once that was removed,
    * as a draft.
    */
-  const chartSyncContext = workspaceContext(visibleGrid.current !== null, activeWorkspaceId)
+  const contextOf = (grid: PreparedChartGrid | null) =>
+    workspaceContext(grid !== null, grid ? (gridWorkspace.current.get(grid) ?? null) : null)
+  const chartSyncContext = contextOf(visibleGrid.current)
   /** This page's last good capture of each pane, by grid and pane. */
   const lastPaneCaptures = useRef(new Map<string, WorkspacePane>())
   /**
@@ -1102,7 +1110,7 @@ function TradingWorkspace({ account }: { account: string | null }) {
     if (!apiKey || !wsUrl || workspacePending.current || workspaceCatalog.loading) return null
     if (workspaceCatalog.catalog && !restoreAttempted.current) return null
     const grid = visibleGrid.current
-    const context = workspaceContext(grid !== null, activeWorkspaceId)
+    const context = contextOf(grid)
     const panes = grid
       ? grid.payload.panes.map((pane) => pane.id)
       : layout.cells.map((_, i) => `p${i}`)
@@ -1205,7 +1213,10 @@ function TradingWorkspace({ account }: { account: string | null }) {
         workspaceCatalog.run((repository) =>
           repository.openWorkspace(document.id, { signal, expectedRevision: revision })
         ),
-      (grid) => bindAlertRuntime(grid.terminals, document.id, 'restore')
+      (grid) => {
+        gridWorkspace.current.set(grid, document.id)
+        bindAlertRuntime(grid.terminals, document.id, 'restore')
+      }
     )
     setActiveWorkspaceId(document.id)
     setWorkspaceMessage('Saved')
@@ -1219,6 +1230,7 @@ function TradingWorkspace({ account }: { account: string | null }) {
       return saved
     })
     savedWorkspaceSnapshot.current = payload
+    if (visibleGrid.current) gridWorkspace.current.set(visibleGrid.current, document.id)
     bindAlertRuntime(Object.entries(terminalsRef.current), document.id, 'seed')
     setActiveWorkspaceId(document.id)
     setWorkspaceMessage('Saved')
@@ -1264,7 +1276,9 @@ function TradingWorkspace({ account }: { account: string | null }) {
           await repository.openWorkspace(saved.id, { signal })
         }),
       (grid) => {
-        if (saved) bindAlertRuntime(grid.terminals, saved.id, 'seed')
+        if (!saved) return
+        gridWorkspace.current.set(grid, saved.id)
+        bindAlertRuntime(grid.terminals, saved.id, 'seed')
       }
     )
     if (!saved) throw new Error('Workspace was not saved')
@@ -1300,7 +1314,10 @@ function TradingWorkspace({ account }: { account: string | null }) {
         .open(
           payload,
           async () => {},
-          (grid) => bindAlertRuntime(grid.terminals, activeWorkspaceId, 'seed')
+          (grid) => {
+            gridWorkspace.current.set(grid, activeWorkspaceId)
+            bindAlertRuntime(grid.terminals, activeWorkspaceId, 'seed')
+          }
         )
         .then(() => {
           setLayoutId(id)
@@ -1383,6 +1400,8 @@ function TradingWorkspace({ account }: { account: string | null }) {
       onRemoved={(id) => {
         // Its drawings on the server go with it, at the next save.
         chartSync.changed({ removed: workspaceContext(true, id) })
+        const grid = visibleGrid.current
+        if (grid && gridWorkspace.current.get(grid) === id) gridWorkspace.current.set(grid, null)
         if (activeWorkspaceId === id) {
           bindAlertRuntime(Object.entries(terminalsRef.current), null, 'seed')
           setActiveWorkspaceId(null)
