@@ -75,7 +75,8 @@ The binding decisions (28 November 2026), in short:
   (see [Revocation](#revocation)) also ends MCP access tokens early.
 - Alerts about device sign-ins (owner decision).
 - Chart-state sync and device access to custom indicators and OpenScript. That
-  is a follow-up; this design reserves what it needs
+  is the follow-up feature, designed in [chart-sync.md](chart-sync.md); this
+  design reserved what it needs and chart sync turned on `read:charts`
   ([Follow-up: chart sync](#follow-up-chart-sync)).
 - Fixing the existing header trust of `utils/ip_helper.get_real_ip()` or the
   TOTP secret shown by `GET /auth/profile-data`. Both are pre-existing; this
@@ -135,8 +136,8 @@ Two first-party public clients, defined in code
 
 | `client_id` | Shown as | Default scopes when the request names none | May request |
 |---|---|---|---|
-| `openalgo-mobile` | OpenAlgo Mobile | `read:market read:account write:orders` | every grantable scope |
-| `openalgo-tv` | OpenAlgo TV | `read:market read:account` | every grantable scope |
+| `openalgo-mobile` | OpenAlgo Mobile | `read:market read:account write:orders read:charts` | every grantable scope |
+| `openalgo-tv` | OpenAlgo TV | `read:market read:account read:charts` | every grantable scope |
 
 - Public clients (`token_endpoint_auth_method: none`). A public client cannot
   prove its identity: anybody can send `client_id=openalgo-mobile`. The page
@@ -154,29 +155,34 @@ Two first-party public clients, defined in code
 ## Scopes
 
 One catalogue (`utils/device_auth/scopes.py`) drives the token endpoint, the
-API gate, the proxy, the approval page and the Connected devices page. The
-three grantable scopes have the same names and meaning as Remote MCP's.
+API gate, the proxy, the approval page and the Connected devices page.
+`read:market`, `read:account` and `write:orders` have the same names and
+meaning as Remote MCP's. `read:charts` is device sign-in's own (chart sync,
+[chart-sync.md](chart-sync.md)); Remote MCP has no such scope and its
+discovery does not list it.
 
 | Scope | Approval page label | Covers | Status |
 |---|---|---|---|
 | `read:market` | Market data | Quotes, depth, history, option chains and Greeks, symbol search, expiries, holidays and timings, research tools; WebSocket market data | Grantable |
 | `read:account` | Account | Orders, trades, positions, holdings, funds, margin, analyzer status, strategy runs; WebSocket order updates | Grantable |
 | `write:orders` | Trading | Place, modify and cancel orders, close positions, GTT orders, strategy start, stop and close | Grantable unless `DEVICE_AUTH_WRITE_ENABLED=False` |
-| `read:charts` | Charts | Reading the trader's chart layouts, indicators and their settings, drawings, custom indicators and OpenScript studies | Reserved |
+| `read:charts` | Charts | Reading the trader's chart layouts, indicators and their settings, drawings, custom indicators and OpenScript studies | Grantable, ticked by default (chart sync's device reads, `/chart-sync/api/*`) |
 | `write:charts` | Change charts | Saving chart layouts, indicator settings and drawings | Reserved |
 
 - Each entry carries `label`, `description`, `grantable` and
   `default_ticked`. `write:orders` has `default_ticked=False`: on the approval
   page Trading is always unticked until the trader ticks it, whatever the
-  device asked for (owner: "an explicit tick").
+  device asked for (owner: "an explicit tick"). Charts is ticked; the trader
+  may untick it, and that device then reads no chart setup.
 - The pages render checkboxes and labels from the server's catalogue, never
-  from a list of their own, so the follow-up turns the chart scopes on by
-  flipping `grantable` with no page change.
+  from a list of their own, so chart sync turned Charts on by flipping
+  `grantable` with no page change.
 - A reserved scope is not advertised in `scopes_supported`, is refused with
   `invalid_scope` by `/oauth/device/code`, and is never placed in a token.
   Discovery lists it under `scopes_reserved` so an app can tell "not yet" from
   "unknown".
-- Refreshing can narrow a grant's scopes, never widen them.
+- Refreshing can narrow a grant's scopes, never widen them: a device approved
+  before Charts was grantable, or with Charts unticked, signs in again to get it.
 
 ## Client address and network
 
@@ -306,13 +312,19 @@ Host`, because every URL in it depends on the address used (M-8).
   "grant_types_supported": ["urn:ietf:params:oauth:grant-type:device_code", "refresh_token"],
   "token_endpoint_auth_methods_supported": ["none"],
   "clients_supported": ["openalgo-mobile", "openalgo-tv"],
-  "scopes_supported": ["read:market", "read:account", "write:orders"],
-  "scopes_reserved": ["read:charts", "write:charts"],
+  "scopes_supported": ["read:market", "read:account", "write:orders", "read:charts"],
+  "scopes_reserved": ["write:charts"],
   "api_bearer": true,
   "websocket": {
     "url": "wss://demo.openalgo.in/ws",
     "auth_field": "access_token",
     "reachable_from_network": true
+  },
+  "chart_sync": {
+    "version": 1,
+    "state_endpoint": "https://demo.openalgo.in/chart-sync/api/state",
+    "module_endpoint": "https://demo.openalgo.in/chart-sync/api/modules/",
+    "instrument_endpoint": "https://demo.openalgo.in/chart-sync/api/instrument"
   }
 }
 ```
@@ -327,6 +339,9 @@ Host`, because every URL in it depends on the address used (M-8).
 - `reachable_from_network` is `false` only when `WEBSOCKET_HOST` is loopback,
   which a connection attempt reveals anyway; it lets the app tell the trader
   what to change.
+- `chart_sync` names where a device with Charts reads the chart setup, its
+  modules and instrument facts ([chart-sync.md](chart-sync.md#device-read-api));
+  the app never builds these paths itself.
 - Every URL is built from the address the device used (see
   [Device-facing links](#device-facing-links-lan-and-domain-installs)).
 
@@ -979,8 +994,8 @@ Not for devices (17), refused whatever the token holds:
 | POST | `/api/v1/whatsapp/notify` | As above |
 | POST | `/api/v1/slack/notify` | As above |
 | POST | `/api/v1/discord/notify` | As above |
-| GET | `/api/v1/chart` | Saved TradingView chart preferences: chart state, reserved for `read:charts` |
-| POST | `/api/v1/chart` | Reserved for `write:charts` |
+| GET | `/api/v1/chart` | Saved TradingView chart preferences behind the API key. Chart sync did not map it: devices read the chart setup from `/chart-sync/api/state` |
+| POST | `/api/v1/chart` | As above; `write:charts` stays reserved |
 
 17 + 17 + 25 + 1 + 17 = 77, plus restx's own two routes.
 
@@ -1016,12 +1031,20 @@ def current_username() -> str | None:
   precedence rule, the scope map and the API-key substitution.
 - A view opts in by replacing `@check_session_validity` with
   `@session_or_device("read:charts")` and reading the user through
-  `current_username()` instead of `session["user"]`. The views of
-  `blueprints/custom_indicators.py` (`/custom-indicators/index.json`,
-  `/custom-indicators/<file>`) and the read views of `blueprints/openscript.py`
-  (`/openscript/index.json`, `/openscript/<file>`, `/openscript/program/<file>`,
-  `/openscript/instrument`) are the first expected users. OpenScript's POST and
-  DELETE stay web-only: a saved script can trade when it runs.
+  `current_username()` instead of `session["user"]`. Its first users are chart
+  sync's device reads ([chart-sync.md](chart-sync.md#endpoints)):
+  `GET /chart-sync/api/state` and `GET /chart-sync/api/modules/<sha256>` take
+  `session_or_device("read:charts")`, and `GET /chart-sync/api/instrument` is
+  device only, calling `authenticate_device_request("read:charts")` with no
+  browser path (a request with no Bearer header is a 401).
+- The web's own views stay session only: `blueprints/custom_indicators.py`
+  (`/custom-indicators/index.json`, `/custom-indicators/<file>`) and
+  `blueprints/openscript.py`, **`/openscript/instrument` included**. A device
+  gets modules by content hash and instrument facts from the device-only route
+  instead, because moving a web route to `session_or_device` would decide a
+  proxied web request's Bearer header by the token alone and turn the web's
+  own call into a 401. OpenScript's POST and DELETE stay web-only: a saved
+  script can trade when it runs.
 - The proxy uses the same verifier and grant check, with its own action table.
 
 ## WebSocket proxy
@@ -1414,6 +1437,16 @@ Three tables in `db/openalgo.db`, in `database/device_auth_db.py`: engine from
 11. Sign-out calls `revocation_endpoint` with the refresh token.
 
 ## Follow-up: chart sync
+
+**Designed in [chart-sync.md](chart-sync.md) and built with OpenAlgo
+2.0.3.7.** The web's `/trading` saves its chart setup to the server (one way:
+the web is the single source of truth) and devices with Charts read it on
+every app open; `read:charts` is grantable and ticked by default, discovery
+carries the `chart_sync` block, and the web learns whether any device reads
+charts from the Connected devices it already lists. In this release devices get
+built-in indicators, OpenScript studies, settings and drawings, and no custom
+JavaScript indicator (chart-sync.md, open point 1). The rest of this section is
+what this design set out for it, kept for the record.
 
 A later feature syncs the `/trading` chart state (indicators and their
 settings, layouts, drawings) across the web, the mobile app and the TV app, and
