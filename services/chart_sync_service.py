@@ -205,13 +205,63 @@ def _unavailable() -> ChartSyncUnavailable:
     return ChartSyncUnavailable()
 
 
+#: How long the list of a user's devices holding Charts is trusted. A sign-out
+#: counts at once all the same: each listed device is checked through device
+#: sign-in's live grant, whose cache every sign-out invalidates.
+DEVICES_READING_SECONDS = 30
+_reading_devices = LockedTTLCache(maxsize=16, ttl=DEVICES_READING_SECONDS)
+_devices_reading_log = LockedTTLCache(maxsize=1, ttl=3_600)
+
+
+def _devices_with_charts(username: str) -> tuple[str, ...]:
+    """The ids of the user's active devices whose grant holds ``read:charts``."""
+    from services import device_auth_service
+    from utils.device_auth.scopes import READ_CHARTS
+
+    listed = device_auth_service.list_devices(username)
+    return tuple(row["device_id"] for row in listed["active"] if READ_CHARTS in row["scopes"])
+
+
 def devices_reading(username: str) -> bool:
     """Whether any live device grant of this user may read charts.
 
-    Hard-wired False until device sign-in is merged (deferred task D3); the web
-    shows nothing about chart sync while it is False.
+    True when a device of the user is signed in now (not signed out, within its
+    lifetime) with ``read:charts``, read through device sign-in's own readers:
+    its Connected devices list, trusted for :data:`DEVICES_READING_SECONDS`,
+    and then each listed device's live grant, so a sign-out or a refresh that
+    drops Charts counts at once while a device approved meanwhile shows within
+    30 seconds. False while device sign-in is off or not ready, while its
+    tables do not exist (no device has signed in), and when the devices cannot
+    be read (logged once an hour); the web shows nothing about chart sync while
+    it is False.
     """
-    return False
+    from utils.device_auth import device_auth_ready
+    from utils.device_auth.scopes import READ_CHARTS, is_grantable
+
+    if not isinstance(username, str) or not username:
+        return False
+    ready, _reason = device_auth_ready()
+    if not ready or not is_grantable(READ_CHARTS):
+        return False
+    try:
+        from services import device_auth_service
+
+        listed = _reading_devices.get_or_load(username, lambda: _devices_with_charts(username))
+        for device_id in listed:
+            grant = device_auth_service.live_grant(device_id)
+            if grant is not None and grant.username == username and READ_CHARTS in grant.scopes:
+                return True
+        return False
+    except OperationalError as exc:
+        if "no such table" in str(exc.orig).lower():
+            return False
+        if _first_time(_devices_reading_log):
+            logger.exception("Could not tell whether a device reads the chart setup")
+        return False
+    except Exception:
+        if _first_time(_devices_reading_log):
+            logger.exception("Could not tell whether a device reads the chart setup")
+        return False
 
 
 # ---------------------------------------------------------------------------
