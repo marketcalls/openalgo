@@ -67,6 +67,24 @@ Content-Type: application/json
 
 An access token lasts 15 minutes (900 s) and is renewed with the refresh token, which rotates on every use and lapses after 30 days without one. A device given Trading must be approved again 90 days after its approval.
 
+### Chart sync for signed-in devices
+
+The chart setup the web saves on `/trading` (studies and their settings, chart settings, drawings, and the OpenScript studies they use) is read by a device given Charts (`read:charts`), with the same Bearer header, from three endpoints outside `/api/v1`. Discovery's `chart_sync` block carries their URLs, built from the address the device used, so an app never builds the paths itself. Saving is the web's alone: nothing a device does is written back. Design: [Device read API](../prd/chart-sync.md#device-read-api).
+
+| Method | Path | Who | Purpose |
+|---|---|---|---|
+| GET | `/chart-sync/api/state?v=1&budget=<bytes>` | The signed-in web session, or a device with Charts | The chart setup and its module manifest, with an ETag. `If-None-Match` answers 304, `Accept-Encoding: gzip` compresses a reply of 1 KiB or more. `v` is the highest version the app reads (1 when absent; anything but a positive integer is a 400). `budget` bounds the drawings sent (default 1,200,000, at most 8,388,608) ([details](../prd/chart-sync.md#get-chart-syncapistate)) |
+| GET | `/chart-sync/api/modules/<sha256>` | The signed-in web session, or a device with Charts | One file by the SHA-256 the manifest listed: an OpenScript source as `text/plain`, cached as immutable. A changed or unknown hash is a JSON 404 ([details](../prd/chart-sync.md#get-chart-syncapimodulessha256)) |
+| GET | `/chart-sync/api/instrument?symbol=<symbol>&exchange=<exchange>` | A device with Charts only (a request without a Bearer header is a 401) | The instrument facts an OpenScript study reads, the same as the web's `/openscript/instrument` ([details](../prd/chart-sync.md#instrument-facts)) |
+| PUT | `/chart-sync/api/state` | The signed-in web session with its CSRF token, never a device | The web's save |
+| GET | `/chart-sync/api/summary` | The signed-in web session, never a device | The web's own bookkeeping, including whether a device reads charts |
+
+- **No custom JavaScript indicator reaches a device in this release** (OpenAlgo 2.0.3.7). A device's manifest lists none: each is under `skipped` with `reason: "not_on_devices"`, and asking for one by its hash is a JSON 404 with the same reason. The web session gets the full listing.
+- **A device never receives a key or a token.** Every reply is searched for each credential the server holds before it leaves, and a file holding one is never listed. While those credentials cannot be read, every read answers 503 with `reason: "check_unavailable"` and serves nothing.
+- **Refusals.** A token without Charts is 403 `insufficient_scope` with `scope="read:charts"` in `WWW-Authenticate`; a signed-out device, a bad token and a Remote MCP access token are 401; a Bearer header is decided by the token alone, even next to a signed-in session. The API key is not accepted on these endpoints, in a query, a body or a header (401).
+- **Rate limits**, per device (per account for the web): state 60, modules 300 and instrument 120 requests a minute, each answered over the limit with a JSON 429.
+- A device approved before Charts could be given, or with Charts unticked, signs in again to get it: a refresh never adds a permission.
+
 ## Registered REST Inventory
 
 The current v1 surface contains **77 method/path pairs**. A resource with both GET and POST counts as two endpoints.
