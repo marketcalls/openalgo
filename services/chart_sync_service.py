@@ -440,18 +440,21 @@ def _decide(tx, username: str, request: SaveRequest, now: datetime, openalgo: st
                         }
                     )
 
-    changed = (
-        "taken" in (workspace_status, preferences_status, custom_ids_status)
-        or context_changed
-        or bool(upserts)
-        or bool(deletes)
-        or bool(removed_contexts)
-    )
     seen_now = {entry.context for entry in request.entries}
     if context is not None:
         seen_now.add(context)
 
-    if not changed:
+    def changed() -> bool:
+        return (
+            "taken" in (workspace_status, preferences_status, custom_ids_status)
+            or context_changed
+            or bool(upserts)
+            or bool(deletes)
+            or bool(removed_contexts)
+        )
+
+    def unchanged() -> _Plan:
+        """Store nothing and keep the revision; at most note the contexts seen."""
         result = SaveResult(
             store_id=head.store_id if head else None,
             revision=stored_revision,
@@ -469,16 +472,21 @@ def _decide(tx, username: str, request: SaveRequest, now: datetime, openalgo: st
         )
         touch = None
         if head is not None:
+            # From the head as read: pruning below changes ``seen`` in place.
+            noted = dict(head.contexts_seen)
             stale = [
                 name
                 for name in seen_now
-                if (_parse_iso(seen.get(name)) or datetime.min) < now - TOUCH_EVERY
+                if (_parse_iso(noted.get(name)) or datetime.min) < now - TOUCH_EVERY
             ]
             if stale:
                 for name in stale:
-                    seen[name] = iso(now)
-                touch = (stored_revision, canonical_json(_capped_seen(seen, context)))
+                    noted[name] = iso(now)
+                touch = (stored_revision, canonical_json(_capped_seen(noted, context)))
         return _Plan(result=result, write=False, touch=touch)
+
+    if not changed():
+        return unchanged()
 
     # -- pruning, alongside a change ---------------------------------------------
     pruned = {
@@ -557,6 +565,10 @@ def _decide(tx, username: str, request: SaveRequest, now: datetime, openalgo: st
     )
     budget.per_pane()
     budget.overall()
+    # The budgets may have skipped every upsert and evicted nothing, leaving
+    # no change at all: that stores nothing and keeps the revision too.
+    if not changed():
+        return unchanged()
 
     # -- the write ----------------------------------------------------------------------
     head_write = chart_sync_db.HeadWrite(

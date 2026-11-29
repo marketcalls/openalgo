@@ -605,6 +605,41 @@ def test_with_nothing_left_to_evict_the_new_entries_are_over_budget(db, service,
     _bytes_hold(db)
 
 
+@pytest.mark.parametrize("budget", ["stored_drawings", "instruments"])
+def test_a_save_whose_every_entry_is_over_budget_stores_nothing_and_keeps_the_revision(
+    db, service, monkeypatch, budget
+):
+    first = _first_run(service)
+    if budget == "stored_drawings":
+        # Bigger than everything stored, so no eviction could make room.
+        key, doc = ("grid", "p3", "NSE:BIG"), _doc("h" * _sum(db))
+        monkeypatch.setitem(LIMITS, budget, _sum(db))
+    else:
+        # p1 holds one document, its current instrument, which is never evicted.
+        key, doc = ("grid", "p1", "NSE:NEW"), _doc("n")
+        monkeypatch.setitem(LIMITS, budget, 1)
+    rows = _rows(db)
+    _no_write(monkeypatch, db)
+
+    result = _save(
+        service,
+        _body(drawings={key[0]: {key[1]: {key[2]: doc}}}),
+        T0 + timedelta(minutes=1),
+    )
+
+    assert result.revision == first.revision == 1
+    assert result.store_id == first.store_id
+    assert result.saved_at == T0
+    assert result.taken == [] and result.kept == [] and result.removed == []
+    assert result.skipped == [
+        {"context": key[0], "pane": key[1], "instrument": key[2], "reason": "over_budget"}
+    ]
+    head = db.read_head(USER)
+    assert (head.revision, head.saved_at) == (1, T0)
+    assert _rows(db) == rows
+    _bytes_hold(db)
+
+
 def test_evictions_are_not_spent_on_an_entry_that_cannot_fit_anyway(db, service, monkeypatch):
     _first_run(service)
     protected = _sum(db)
