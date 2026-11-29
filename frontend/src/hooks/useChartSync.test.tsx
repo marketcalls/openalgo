@@ -698,6 +698,185 @@ describe('the summary at load', () => {
     )
   })
 
+  it('sends what a named workspace off screen during the re-run had settled when it next opens, as first_run with acked_at, also after a reload', async () => {
+    seedAck({ store_id: STORE, revision: 9 })
+    const tcs = entryKey(WS, 'p0', 'NSE:TCS')
+    const sbin = entryKey(WS, 'p1', 'NSE:SBIN')
+    page.maps.set(tcs, doc(4100))
+    page.maps.set(sbin, doc(800))
+    idb.records.set(ACCOUNT, {
+      entries: {
+        [tcs]: { fp: fingerprint(doc(4100)), state: 'taken', at: '2026-11-20T04:01:13Z' },
+        [sbin]: { fp: fingerprint(doc(800)), state: 'kept' },
+      },
+    } satisfies Settled)
+    server.storeId = 'b0b0b0b0b0b0b0b0'
+    server.revision = 2
+    const first = mount()
+    await wait(100)
+    expect(server.bodies.map((body) => body.mode)).toEqual(['first_run'])
+    expect(keysOf(server.bodies[0]).filter((key) => key.startsWith(WS))).toEqual([])
+
+    // The page closes before the workspace is opened.
+    first.unmount()
+    server.bodies.length = 0
+    const { result } = mount()
+    await wait(100)
+    expect(server.bodies).toEqual([])
+    press()
+    page.context = WS
+    act(() => result.current.changed({ page: 'context' }))
+    await wait(2100)
+    expect(server.bodies.map((body) => body.mode)).toEqual(['first_run', 'replace'])
+    expect(keysOf(server.bodies[0]).sort()).toEqual([sbin, tcs].sort())
+    expect(server.bodies[0].acked_at).toEqual({
+      [WS]: { p0: { 'NSE:TCS': '2026-11-20T04:01:13Z' } },
+    })
+    expect(server.bodies[0].workspace).toBeUndefined()
+    expect(server.bodies[1].workspace_context).toBe(WS)
+    expect(keysOf(server.bodies[1])).toEqual([])
+
+    // Settled by that answer: opening it again sends its workspace alone.
+    page.context = 'grid'
+    act(() => result.current.changed({ page: 'context' }))
+    await wait(2100)
+    page.context = WS
+    act(() => result.current.changed({ page: 'context' }))
+    await wait(2100)
+    expect(server.bodies.map((body) => body.mode)).toEqual([
+      'first_run',
+      'replace',
+      'replace',
+      'replace',
+    ])
+    expect(server.bodies.slice(2).flatMap(keysOf)).toEqual([])
+  })
+
+  it('keeps a change waiting for a context off screen through the re-run, and sends it as replace when that context opens, the rest as first_run', async () => {
+    const tcs = entryKey(WS, 'p0', 'NSE:TCS')
+    const sbin = entryKey(WS, 'p1', 'NSE:SBIN')
+    page.context = WS
+    page.maps.set(tcs, doc(4100))
+    page.maps.set(sbin, doc(800))
+    const { result } = await synced()
+    const at = store()!.entries[sbin].at!
+    press()
+    page.maps.set(tcs, doc(4200))
+    act(() => result.current.changed(draw('p0', 'NSE:TCS')))
+    // Back on the grid before the save: the change waits for its workspace,
+    // and that save is answered by another store.
+    page.context = 'grid'
+    act(() => result.current.changed({ page: 'context' }))
+    server.storeId = 'c1c1c1c1c1c1c1c1'
+    await wait(2100)
+    expect(server.bodies.map((body) => body.mode)).toEqual(['replace', 'first_run'])
+    expect(server.bodies.flatMap(keysOf).filter((key) => key.startsWith(WS))).toEqual([])
+
+    page.context = WS
+    act(() => result.current.changed({ page: 'context' }))
+    await wait(2100)
+    expect(server.bodies.map((body) => body.mode)).toEqual([
+      'replace',
+      'first_run',
+      'first_run',
+      'replace',
+    ])
+    expect(keysOf(server.bodies[2])).toEqual([sbin])
+    expect(server.bodies[2].acked_at).toEqual({ [WS]: { p1: { 'NSE:SBIN': at } } })
+    expect(server.bodies[3].workspace_context).toBe(WS)
+    expect(keysOf(server.bodies[3])).toEqual([tcs])
+    expect(server.bodies[3].drawings?.[WS]?.p0?.['NSE:TCS']).toEqual(JSON.parse(doc(4200)))
+  })
+
+  it('keeps a change left pending for a context off screen when the copy was replaced, through a re-run cut short, and sends it as replace when that context opens', async () => {
+    seedAck({ store_id: STORE, revision: 9 })
+    const tcs = entryKey(WS, 'p0', 'NSE:TCS')
+    page.maps.set(tcs, doc(4200))
+    idb.records.set(ACCOUNT, {
+      entries: {
+        [tcs]: { fp: fingerprint(doc(4100)), state: 'taken', at: '2026-11-20T04:01:13Z' },
+      },
+    } satisfies Settled)
+    localStorage.setItem(
+      `oa-chart-sync:${ACCOUNT}:pending`,
+      JSON.stringify({ store_id: STORE, revision: 9, keys: [tcs] })
+    )
+    server.storeId = 'b0b0b0b0b0b0b0b0'
+    server.revision = 2
+    server.answers.push(() => ({
+      status: 503,
+      body: { status: 'error', reason: 'check_unavailable', message: 'Chart sync is paused.' },
+    }))
+    const first = mount()
+    await wait(100)
+    expect(server.bodies.map((body) => body.mode)).toEqual(['first_run'])
+    // Closed before the retry: the change is kept for the next load.
+    first.unmount()
+    expect(JSON.parse(localStorage.getItem(`oa-chart-sync:${ACCOUNT}:pending`)!).keys).toEqual([
+      tcs,
+    ])
+
+    server.bodies.length = 0
+    const { result } = mount()
+    await wait(100)
+    expect(server.bodies.map((body) => body.mode)).toEqual(['first_run'])
+    expect(keysOf(server.bodies[0])).not.toContain(tcs)
+    press()
+    page.context = WS
+    act(() => result.current.changed({ page: 'context' }))
+    await wait(2100)
+    expect(server.bodies.map((body) => body.mode)).toEqual(['first_run', 'replace'])
+    expect(server.bodies[1].drawings?.[WS]?.p0?.['NSE:TCS']).toEqual(JSON.parse(doc(4200)))
+  })
+
+  it.each([
+    ['found at load', false],
+    ['found in a save reply', true],
+  ])('runs a re-run cut short again as one at the next load, with acked_at (%s)', async (_, inReply) => {
+    const infy = entryKey('grid', 'p0', 'NSE:INFY')
+    let at = '2026-11-20T04:01:13Z'
+    if (inReply) {
+      const view = await synced()
+      press()
+      at = store()!.entries[infy].at!
+      server.storeId = 'c1c1c1c1c1c1c1c1'
+      page.workspace = () => workspaceAt('1h')
+      act(() => view.result.current.changed({ page: 'workspace' }))
+      // The save is answered by another store, and the first run over it is refused.
+      server.answers.push(taken, () => ({
+        status: 503,
+        body: { status: 'error', reason: 'check_unavailable', message: 'Chart sync is paused.' },
+      }))
+      await wait(2100)
+      expect(server.bodies.map((body) => body.mode)).toEqual(['replace', 'first_run'])
+      view.unmount()
+    } else {
+      seedAck({ store_id: STORE, revision: 9 })
+      idb.records.set(ACCOUNT, {
+        entries: { [infy]: { fp: fingerprint(doc(1500)), state: 'taken', at } },
+      } satisfies Settled)
+      server.storeId = 'b0b0b0b0b0b0b0b0'
+      server.revision = 2
+      server.answers.push(() => ({ status: 503, body: { status: 'error', reason: 'unavailable' } }))
+      const view = mount()
+      await wait(100)
+      expect(server.bodies.map((body) => body.mode)).toEqual(['first_run'])
+      view.unmount()
+    }
+    expect(localStorage.getItem(`oa-chart-sync:${ACCOUNT}:ack`) ?? '').not.toContain('store_id')
+
+    server.bodies.length = 0
+    mount()
+    await wait(100)
+    expect(server.bodies.map((body) => body.mode)).toEqual(['first_run'])
+    expect(server.bodies[0].store_id).toBeNull()
+    expect(server.bodies[0].acked_at?.grid?.p0?.['NSE:INFY']).toBe(at)
+    expect(JSON.parse(localStorage.getItem(`oa-chart-sync:${ACCOUNT}:ack`)!)).toEqual({
+      store_id: server.storeId,
+      revision: server.revision,
+    })
+  })
+
   it('runs the first run again over a summary revision below the acknowledged one', async () => {
     seedAck({ store_id: STORE, revision: 9 })
     server.revision = 3

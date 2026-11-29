@@ -1040,7 +1040,9 @@ bounded by what changed:
 ### Where the bookkeeping lives
 
 `localStorage` holds only three small keys per account: `:writer` (16
-characters), `:ack` (`{store_id, revision}`) and `:pending` (at most 8 KiB:
+characters), `:ack` (`{store_id, revision}`, or `{replaced: true}` from the
+moment the server's copy is found replaced until the first run over the new
+copy is acknowledged) and `:pending` (at most 8 KiB:
 `{store_id, revision, keys}`, or `keys: "all"` when the list would not fit). The
 settled fingerprints and the local skip records live in IndexedDB (database
 `oa-chart-sync`, store `accounts`, one record per account), which has its own
@@ -1070,9 +1072,9 @@ devicesReading }`.
 - **At load,** once `:ack` exists, one `GET /chart-sync/api/summary`:
   - a `store_id` other than the acknowledged one, or a revision below it,
     means the server's copy was replaced (a database restored from a backup, a
-    reinstall, a fresh volume): `:ack` is cleared and the first run runs again,
-    with `acked_at` for every entry whose text is still the one the old store
-    took;
+    reinstall, a fresh volume): `:ack` becomes `{replaced: true}` and the
+    first run runs again, with `acked_at` for every entry whose text is still
+    the one the old store took (see [First-run upload](#first-run-upload));
   - `pruned_contexts`: the settled entries of those contexts are forgotten,
     so they go up again when that context is next on screen;
   - `:pending` (an unsent change at the last close, with the `{store_id,
@@ -1081,7 +1083,10 @@ devicesReading }`.
     browser has saved since, the pending change is dropped, because the other
     browser's later change wins, and the dropped parts' current fingerprints
     become settled, so a later unrelated save does not carry them.
-- **At close:** an unsent change writes `:pending`.
+- **At close:** an unsent change writes `:pending`, also during a first run
+  over a replaced copy (with no `store_id` or revision): the next load runs
+  that first run again, which reads the grid and the context on screen
+  itself, and keeps the rest (another context's change, a removed workspace).
 
 ### First-run upload
 
@@ -1092,14 +1097,28 @@ falls back as above, so nothing waits for history), reading every `grid` entry
 in `localStorage` and every entry of the context on screen in idle chunks, and
 sends `mode: "first_run"`, split as above, without waiting for input. `:ack`
 (`{store_id, revision}`) is written after the last request; a first run cut
-short by a closed tab runs again in full next time, and the server counts
-entries it already holds as taken. Every part of a first run becomes settled
+short by a closed tab runs again in full next time (over a replaced copy, as
+one: `:ack` holds `{replaced: true}` until the last request is answered, so it
+still sends `acked_at`), and the server counts entries it already holds as
+taken. Every part of a first run becomes settled
 whatever the answer (taken, kept or skipped), so what the server kept from
 another browser is never sent by this one until the trader changes it here.
 Nothing is lost: when the server is empty, this browser's setup becomes the
 setup; when another browser already saved, only what the server lacks is
 added and the rest is listed as kept. Drawings of a named workspace that is not
 on screen go up when it next opens.
+
+Over a replaced copy, the first run also marks the settled entries of every
+other context (`rerun` in the settled map, which outlives the page): the new
+copy holds nothing of them, and opening such a context would otherwise send
+only entries never settled. When that context is next on screen, its marked
+entries go up as this first run would have sent them, `first_run` with
+`acked_at` for those still as the old store took them, without waiting for
+input; any answer for an entry settles it without the mark. A change the
+trader made there that was waiting or pending when the copy was found
+replaced is kept, and goes as `replace` when that context is on screen, as
+any trader change does. A change to the grid or the context on screen at that
+moment is read again by the first run itself.
 
 ### Making the server match one browser
 
@@ -1586,7 +1605,9 @@ change in 3 MiB), the save rules (what counts as a change, no PUT on a wheel
 zoom, a pan, a pane focus, an alert or a history load, debounce, unchanged
 body, hidden tab, no input and then the first input, pending after close and
 dropped pending settled, first run in idle chunks and in parts, kept entries
-settled, a replaced store with `acked_at`, pruned contexts forgotten, evicted
+settled, a replaced store with `acked_at` (a re-run cut short running again
+as one, a workspace off screen during it sent when it next opens, a change
+waiting or pending for it kept), pruned contexts forgotten, evicted
 entries not resent, a 400 not retried, a CSRF resend, capped retries, no
 unhandled rejection, no toast while `devices_reading` is false, bookkeeping in
 IndexedDB with `localStorage` at quota) and the `/trading` wiring (Save As then

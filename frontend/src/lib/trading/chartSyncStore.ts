@@ -8,7 +8,10 @@
  * of its own. `localStorage` holds only three small keys per account:
  *
  * - `oa-chart-sync:<account>:writer`: this browser's random writer id;
- * - `:ack`: `{store_id, revision}` the server last acknowledged;
+ * - `:ack`: `{store_id, revision}` the server last acknowledged, or
+ *   `{replaced: true}` from the moment the server's copy is found replaced
+ *   until the first run over the new copy is acknowledged, so a first run
+ *   cut short runs again as one over a replaced copy;
  * - `:pending`: `{store_id, revision, keys}` of a change still unsent when the
  *   page closed, at most 8 KiB (`keys: "all"` when the list would not fit).
  *
@@ -227,8 +230,26 @@ export class ChartSyncStore {
       : null
   }
 
+  /** Written in place of the replaced mark, which it clears. */
   setAck(ack: ChartSyncAck | null): void {
     this.write('ack', ack && { store_id: ack.store_id, revision: ack.revision })
+  }
+
+  /** The server's copy was found replaced, and no first run over the new copy is acknowledged yet. */
+  replaced(): boolean {
+    const value = this.read('ack') as { replaced?: unknown } | null
+    return !!value && typeof value === 'object' && value.replaced === true
+  }
+
+  /**
+   * The server's copy was replaced: the acknowledgement gives way to a mark
+   * that lasts until the next `setAck`. The old one is removed first, so a
+   * mark the browser refuses to write never leaves it behind, to be found
+   * replaced again by every save.
+   */
+  setReplaced(): void {
+    this.write('ack', null)
+    this.write('ack', { replaced: true })
   }
 
   pending(): ChartSyncPending | null {

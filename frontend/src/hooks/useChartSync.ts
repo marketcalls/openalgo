@@ -23,6 +23,12 @@
  *   the last. Every part answered is settled, whatever the answer. A part it
  *   could not build or read then (a chart with no instrument yet) still goes
  *   as `first_run` later, never as `replace`, unless the trader changes it.
+ * - **Over a replaced copy** the first run also marks what every other
+ *   context had settled: it goes up as `first_run`, with `acked_at`, when
+ *   that context is next on screen, after a reload too. A change waiting or
+ *   pending for another context is kept, and goes as `replace` then. Until
+ *   the run is acknowledged, `:ack` says the copy was replaced, so a run cut
+ *   short (a closed tab, the retries run out) runs again as one.
  * - **A part that cannot be built or read now** waits: it is tried again with
  *   the next save or history load, never on a timer.
  * - **Failures** are kept to `console.debug` and retried a few times; a 400 is
@@ -238,7 +244,10 @@ class ChartSyncOwner {
    * because this browser's first run never replaces another browser's setup.
    * A trader change to one of them sends it as `replace` instead. Kept for the
    * page's life only: at close they are not written as `:pending`, which
-   * would send them as `replace`.
+   * would send them as `replace`. (What another context had settled when a
+   * first run went over a replaced copy is marked `rerun` in the settled map
+   * instead, which outlives the page, and joins these when that context is
+   * on screen: `reopen`.)
    */
   private firstLeft: { dirty: Dirty; replaced: boolean } | null = null
   private readonly deleteQueue = new Set<string>()
@@ -776,8 +785,13 @@ class ChartSyncOwner {
     const ack = this.store.ack()
     const pending = this.store.pending()
     if (!ack) {
-      this.firstRun = { replaced: false }
-      if (pending) this.store.setPending(null)
+      // A first run over a replaced copy that was cut short runs again as one.
+      const replaced = this.store.replaced()
+      this.firstRun = { replaced }
+      if (pending) {
+        this.store.setPending(null)
+        if (replaced) this.markPending(pending.keys)
+      }
       return
     }
     const summary = await getChartSyncSummary()
@@ -791,9 +805,14 @@ class ChartSyncOwner {
     this.noteDevices(data.devices_reading)
     if (data.store_id !== ack.store_id || data.revision < ack.revision) {
       // The server's copy was replaced: a restored backup, a reinstall, a fresh volume.
-      this.store.setAck(null)
+      this.store.setReplaced()
       this.firstRun = { replaced: true }
-      if (pending) this.store.setPending(null)
+      if (pending) {
+        this.store.setPending(null)
+        // What the first run does not cover (another context's change, a
+        // removed workspace) still goes, once its context is on screen.
+        this.markPending(pending.keys)
+      }
       return
     }
     const pruned =
@@ -866,6 +885,27 @@ class ChartSyncOwner {
     })
   }
 
+  /**
+   * The context now on screen was off screen when a first run went over a
+   * replaced copy: what it had settled goes up as that first run would have
+   * sent it, `first_run` with `acked_at`, without waiting for input. A trader
+   * change to one of them still goes as `replace` (`runFirstLeft`).
+   */
+  private reopen(source: ChartSyncSources): void {
+    if (source.context === 'grid') return
+    const prefix = `${source.context}|`
+    const keys: EntryKey[] = []
+    for (const [key, entry] of Object.entries(this.store.settled().entries))
+      if (entry.rerun && key.startsWith(prefix)) keys.push(key)
+    if (!keys.length) return
+    const left = this.firstLeft ?? { dirty: emptyDirty(), replaced: true }
+    for (const key of keys) left.dirty.entries.add(key)
+    // Outside a restore `acked_at` changes nothing on the server, so the
+    // leftovers already there may carry it too.
+    left.replaced = true
+    this.firstLeft = left
+  }
+
   /** The context now on screen: its never-settled entries are dirty, and the workspace. */
   private openContext(source: ChartSyncSources): void {
     this.contextChanged = false
@@ -875,11 +915,18 @@ class ChartSyncOwner {
     for (const key of source.contextKeys()) if (!settled.entries[key]) this.dirty.entries.add(key)
   }
 
-  /** An unsent change at close is kept for the next load. */
+  /**
+   * An unsent change at close is kept for the next load. A first run sends
+   * every part it covers again, so it keeps nothing, except over a replaced
+   * copy: the next load runs that first run again, and a change it does not
+   * cover (another context's) still goes when its context is on screen.
+   */
   private keepPending(): void {
-    if (!this.live || this.firstRun || this.stopped) return
+    if (!this.live || this.stopped) return
+    if (this.firstRun && !this.firstRun.replaced) return
     const ack = this.store.ack()
-    if (!ack || !(this.hasWork() || anyDirty(this.waiting))) return
+    if (!this.firstRun && !ack) return
+    if (!(this.hasWork() || anyDirty(this.waiting))) return
     // What waits to be built is unsent too.
     const unsent = emptyDirty()
     addDirty(unsent, this.dirty)
@@ -890,8 +937,8 @@ class ChartSyncOwner {
     if (unsent.customIds) keys.push('#custom_ids')
     for (const context of this.deleteQueue) keys.push(`#delete:${context}`)
     this.store.setPending({
-      store_id: ack.store_id,
-      revision: ack.revision,
+      store_id: ack?.store_id ?? null,
+      revision: ack?.revision ?? null,
       keys: this.pendingAll ? 'all' : keys,
     })
   }
@@ -914,6 +961,7 @@ class ChartSyncOwner {
         this.dirty.workspace = true
       }
       this.context = source.context
+      this.reopen(source)
     }
     if (this.drop) await this.dropPending(source)
     if (!this.live) return
@@ -979,26 +1027,47 @@ class ChartSyncOwner {
   }
 
   private async runFirst(source: ChartSyncSources, replaced: boolean): Promise<void> {
+    const covered = (key: EntryKey) => {
+      const { context } = parseEntryKey(key)
+      return context === 'grid' || context === source.context
+    }
     const dirty = emptyDirty()
     this.markAll(dirty, source)
-    // Whatever was marked or waiting before belongs to this run now.
+    // What was marked or waiting for the grid or the context on screen belongs
+    // to this run now. Another context's is not covered by it: a trader change
+    // waiting there still goes as `replace`, and a leftover of an earlier first
+    // run as `first_run`, once that context is on screen.
+    const waiting = emptyDirty()
+    for (const from of [this.dirty, this.waiting])
+      for (const key of from.entries) if (!covered(key)) waiting.entries.add(key)
     this.dirty = emptyDirty()
-    this.waiting = emptyDirty()
+    this.waiting = waiting
+    const earlier = emptyDirty()
+    for (const key of this.firstLeft?.dirty.entries ?? [])
+      if (!covered(key)) earlier.entries.add(key)
+    const earlierReplaced = this.firstLeft?.replaced ?? false
     this.firstLeft = null
     this.pendingAll = false
     this.contextChanged = false
+    if (replaced)
+      // The new copy holds nothing of another context: what this browser had
+      // settled there goes up again when that context is next on screen.
+      this.store.update((settled) => {
+        for (const [key, entry] of Object.entries(settled.entries))
+          if (!covered(key)) entry.rerun = true
+      })
     const changes = await this.build(source, dirty, 'first_run', {}, { replaced })
     if (!this.live) return
     this.settleSkips(changes)
     // A part not answered is part of the next attempt, which marks everything again.
     const outcome = await this.send(changes, 'first_run', emptyDirty())
-    if (outcome === 'done') {
-      this.firstRun = null
-      // A workspace no pane could give, or an entry not readable now, still goes
-      // as `first_run`, with the next history load or save.
-      const left = leftOver(changes)
-      if (anyDirty(left)) this.firstLeft = { dirty: left, replaced }
-    }
+    // Until this run is done, another context's leftovers stay with it.
+    const left = outcome === 'done' ? leftOver(changes) : emptyDirty()
+    addDirty(left, earlier)
+    if (outcome === 'done') this.firstRun = null
+    // A workspace no pane could give, or an entry not readable now, still goes
+    // as `first_run`, with the next history load or save.
+    if (anyDirty(left)) this.firstLeft = { dirty: left, replaced: replaced || earlierReplaced }
     return this.finish(outcome)
   }
 
@@ -1074,7 +1143,7 @@ class ChartSyncOwner {
   private finish(outcome: Outcome): void {
     if (!this.live || outcome === 'stopped') return
     if (outcome === 'replaced') {
-      this.store.setAck(null)
+      this.store.setReplaced()
       this.firstRun = { replaced: true }
       this.kick()
       return

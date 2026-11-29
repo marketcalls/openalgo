@@ -445,6 +445,13 @@ export interface SettledEntry {
   at?: string
   state: SettledState
   reason?: SkipReason
+  /**
+   * The server's copy was replaced while this entry's context was off screen,
+   * so the new copy has nothing from it: it goes up again as `first_run`
+   * (with `acked_at` when taken) the next time that context is on screen.
+   * Any answer for the entry settles it afresh, without the flag.
+   */
+  rerun?: true
 }
 
 /** What this browser last had answered, per account, kept by the hook. */

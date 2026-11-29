@@ -891,7 +891,8 @@ devicesReading: boolean }`, where a signal is `{ pane, change: SetupChange }`,
 `chartSyncStore.ts` keeps `Settled` and the local skips per account in
 IndexedDB (`oa-chart-sync`, store `accounts`) with an in-memory copy, and the
 three small `localStorage` keys `oa-chart-sync:<account>:writer`, `:ack`
-(`{store_id, revision}`) and `:pending` (`{store_id, revision, keys}` up to
+(`{store_id, revision}`, or `{replaced: true}` until the first run over a
+replaced copy is acknowledged) and `:pending` (`{store_id, revision, keys}` up to
 8 KiB, else `keys: "all"`). Writes use `fetchCSRFToken()` from `@/api/client`.
 
 Rules ([Web write path](chart-sync.md#web-write-path)): the signal table of

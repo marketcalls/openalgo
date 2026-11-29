@@ -196,6 +196,35 @@ describe('the three small keys', () => {
     expect(store.pending()).toBeNull()
   })
 
+  it('keeps a replaced copy in place of the acknowledgement until the next one, for the next page too', () => {
+    const store = new ChartSyncStore('alice', { indexedDB: null })
+    store.setAck({ store_id: '7f3a9c01b2d4e6f8', revision: 41 })
+    expect(store.replaced()).toBe(false)
+    store.setReplaced()
+    expect(store.ack()).toBeNull()
+    expect(store.replaced()).toBe(true)
+    expect(new ChartSyncStore('alice', { indexedDB: null }).replaced()).toBe(true)
+    expect(new ChartSyncStore('bob', { indexedDB: null }).replaced()).toBe(false)
+    store.setAck({ store_id: 'b0b0b0b0b0b0b0b0', revision: 1 })
+    expect(store.replaced()).toBe(false)
+    expect(store.ack()).toEqual({ store_id: 'b0b0b0b0b0b0b0b0', revision: 1 })
+    store.setReplaced()
+    store.setAck(null)
+    expect(store.replaced()).toBe(false)
+    expect(Object.keys(localStorage)).toEqual([])
+  })
+
+  it('leaves no acknowledgement behind when the replaced mark cannot be written', () => {
+    const store = new ChartSyncStore('alice', { indexedDB: null })
+    store.setAck({ store_id: '7f3a9c01b2d4e6f8', revision: 41 })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('The quota has been exceeded.', 'QuotaExceededError')
+    })
+    expect(() => store.setReplaced()).not.toThrow()
+    expect(store.ack()).toBeNull()
+    expect(store.replaced()).toBe(false)
+  })
+
   it('writes a pending list over 8 KiB as "all"', () => {
     const store = new ChartSyncStore('alice', { indexedDB: null })
     const keys = Array.from({ length: 1000 }, (_, index) => `grid|p0|NSE:SYMBOL${index}`)
