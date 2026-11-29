@@ -23,9 +23,9 @@ import {
   splitRequests,
 } from './chartSync'
 
-/** About 3 MiB of drawings: 80 documents of about 40 KiB over two panes. */
+/** A little over 3 MiB of drawings: 88 documents of about 36 KiB over two panes. */
 const texts = new Map<string, string>()
-for (let index = 0; index < 80; index++)
+for (let index = 0; index < 88; index++)
   texts.set(
     entryKey('grid', index % 2 ? 'p1' : 'p0', `NSE:S${index}`),
     JSON.stringify({
@@ -44,6 +44,11 @@ for (let index = 0; index < 80; index++)
     })
   )
 const all = [...texts.values()].join('')
+// The number this records is the one the design promises: a save with 3 MiB stored.
+if (all.length < 3 * 1048576)
+  throw new Error(
+    `the benchmark stores ${all.length} bytes, under the 3 MiB it is meant to measure`
+  )
 
 const input: ChartSyncInput = {
   context: 'grid',
