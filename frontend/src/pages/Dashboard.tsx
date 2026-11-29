@@ -1,9 +1,10 @@
-import { BarChart3, BookOpen, FileText, GraduationCap, Search, Zap } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { BarChart3, BookOpen, FileText, GraduationCap, RefreshCw, Search, Zap } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
+import { usePageVisibility } from '@/hooks/usePageVisibility'
 import { cn } from '@/lib/utils'
 import { onModeChange } from '@/stores/themeStore'
 
@@ -13,6 +14,20 @@ interface MarginData {
   m2munrealized: string
   m2mrealized: string
   utiliseddebits: string
+}
+
+// How often the funds snapshot is re-requested while the dashboard is visible.
+// Funds are a broker snapshot, not a streaming P&L, so a modest interval keeps
+// the card from going stale without loading the broker's funds endpoint (#2470).
+export const FUNDS_REFRESH_INTERVAL_MS = 30000
+
+function formatSnapshotTime(date: Date): string {
+  return date.toLocaleTimeString('en-IN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  })
 }
 
 interface MasterContractStatus {
@@ -70,11 +85,28 @@ export default function Dashboard() {
   // Broker token revoked/expired while the app session is still valid
   // (daily token rollover). Routes the user to /broker, not /login (#1400).
   const [brokerExpired, setBrokerExpired] = useState(false)
+  // Time of the last successful funds fetch, shown on the P&L card (#2470).
+  const [fetchedAt, setFetchedAt] = useState<Date | null>(null)
+  const [isRefreshing, setIsRefreshing] = useState(false)
+  const { isVisible } = usePageVisibility()
 
-  // Fetch dashboard funds data
+  // One funds request at a time. A refresh asked for while one is in flight
+  // (an order event during a timed refresh) runs once after it finishes, so
+  // its answer is not older than the event that asked for it.
+  const inFlightRef = useRef(false)
+  const pendingRef = useRef(false)
+  const lastFetchRef = useRef(0)
+
+  // Fetch dashboard funds data. Only the first load blanks the cards; later
+  // refreshes keep the previous values on screen until the new ones arrive.
   const fetchFundsData = useCallback(async () => {
+    if (inFlightRef.current) {
+      pendingRef.current = true
+      return
+    }
+    inFlightRef.current = true
+    lastFetchRef.current = Date.now()
     try {
-      setIsLoading(true)
       const response = await fetch('/auth/dashboard-data', {
         credentials: 'include',
       })
@@ -94,6 +126,7 @@ export default function Dashboard() {
 
       if (data.status === 'success' && data.data) {
         setMarginData(data.data)
+        setFetchedAt(new Date())
         setError(null)
       } else {
         setError(data.message || 'Failed to fetch margin data')
@@ -102,12 +135,36 @@ export default function Dashboard() {
       setError('Failed to fetch margin data')
     } finally {
       setIsLoading(false)
+      inFlightRef.current = false
+      if (pendingRef.current) {
+        pendingRef.current = false
+        fetchFundsData()
+      }
     }
   }, [])
 
-  useEffect(() => {
-    fetchFundsData()
+  const refreshNow = useCallback(async () => {
+    setIsRefreshing(true)
+    try {
+      await fetchFundsData()
+    } finally {
+      setIsRefreshing(false)
+    }
   }, [fetchFundsData])
+
+  const sessionUsable = isAuthenticated && !brokerExpired
+
+  // Load on open, then refresh on a timer while the tab is visible. Hidden
+  // tabs make no requests; returning to a tab whose snapshot is older than
+  // one interval refreshes it straight away.
+  useEffect(() => {
+    if (!isVisible || !sessionUsable) return
+    if (Date.now() - lastFetchRef.current >= FUNDS_REFRESH_INTERVAL_MS) {
+      fetchFundsData()
+    }
+    const interval = setInterval(fetchFundsData, FUNDS_REFRESH_INTERVAL_MS)
+    return () => clearInterval(interval)
+  }, [fetchFundsData, isVisible, sessionUsable])
 
   // Refresh funds when an order is placed (via SocketIO event)
   useOrderEventRefresh(fetchFundsData, {
@@ -390,6 +447,23 @@ export default function Dashboard() {
               >
                 Mark to Market
               </Badge>
+              <div className="flex items-center gap-1 pt-1 text-xs text-muted-foreground">
+                <span title="Broker funds snapshot. Positions shows live P&L from quotes.">
+                  {fetchedAt
+                    ? `Funds snapshot as of ${formatSnapshotTime(fetchedAt)}`
+                    : 'Not loaded yet'}
+                </span>
+                <button
+                  type="button"
+                  onClick={refreshNow}
+                  disabled={isRefreshing}
+                  aria-label="Refresh funds"
+                  title="Refresh funds"
+                  className="rounded p-0.5 hover:text-foreground disabled:opacity-50"
+                >
+                  <RefreshCw className={cn('h-3 w-3', isRefreshing && 'animate-spin')} />
+                </button>
+              </div>
             </div>
           </CardContent>
         </Card>

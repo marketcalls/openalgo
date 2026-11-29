@@ -16,7 +16,9 @@ After connecting a broker, open `/dashboard` or choose **Dashboard** in the navi
 
 Values and availability depend on the broker's normalized funds response. In **Analyze** mode these cards use sandbox funds. They are not a statement of your entire portfolio's value.
 
-Funds load when the page opens and refresh after relevant order events and mode changes. The Dashboard does not promise a fixed 30-second funds refresh or a streaming position P&L view. Use [Positions](../14-positions-holdings/README.md) and the [PnL Tracker](../24-pnl-tracker/README.md) for those workflows.
+Funds load when the page opens, refresh after relevant order events and mode changes, and refresh every 30 seconds while the Dashboard tab is visible. A hidden tab makes no funds requests; returning to it refreshes a snapshot older than 30 seconds straight away. The Unrealized P&L card shows the time of the last successful funds fetch (**Funds snapshot as of HH:MM:SS**) and a refresh button that fetches it again on demand.
+
+The cards are the broker's funds snapshot, not a streaming position P&L view, and a broker's funds figure can lag its quotes. Use [Positions](../14-positions-holdings/README.md) and the [PnL Tracker](../24-pnl-tracker/README.md) for quote-driven P&L.
 
 ## Master Contract Status
 
