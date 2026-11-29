@@ -1005,6 +1005,12 @@ the toolbar are unchanged; with it true the entry appears in the layout menu.
 Start these after `feat/device-auth` is merged into `feat/chart-sync` and the
 three tracks are merged. Each only wires finished pieces together.
 
+**Status: built** on `feat/chart-sync-device` and merged into
+`feat/chart-sync` at `e9f32216e`: D1 `ff3e4c6a4`, D2 `22e859a9b` (committed
+first), D3 `e3c387a74`, D4 `91a5e9270`, and `c2ba40454` for what a device's
+manifest says when custom JavaScript indicators are not sent (owner decision:
+none reach a device in 0.2.0).
+
 ### D1: Device read routes
 
 **Files:** `blueprints/chart_sync.py`, `test/test_chart_sync_read_routes.py`.

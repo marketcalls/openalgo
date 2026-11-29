@@ -25,6 +25,17 @@ repository adopts as its own design. The device sign-in this builds on is
 [Follow-up: chart sync](device-auth.md#follow-up-chart-sync) section lists what
 it reserved for this feature).
 
+**Status (29 November 2026): built for OpenAlgo 2.0.3.7, not released yet.**
+The three tracks, device sign-in and the four deferred tasks are merged on
+`feat/chart-sync`: the web saves its chart setup, and a device given Charts
+reads it from the [device read API](#device-read-api). In this release a
+device gets built-in indicators, OpenScript studies, settings and drawings,
+and no custom JavaScript indicator ([open point 1](#open-points-for-the-owner),
+decided). What is left is the plan's
+[After the tracks](chart-sync-plan.md#after-the-tracks): the changelog stanza,
+the trading terminal's user guide paragraph, the `CLAUDE.md` note on bumping
+openalgo-charts, the docs diagrams and the check on a scratch instance.
+
 This revision resolves two independent design reviews: the review of
 `aa66d9ca5` (29 findings) and the review of `7d5e0e62a` (23 findings, on
 secrets, the save rules, version skew, upgrade safety and cost). The
@@ -829,8 +840,10 @@ the server still has it:
   a whole context has no `pane` or `instrument`. At most 1,000 items, with
   `removed_more` counting the rest.
 - `devices_reading` is whether any live device grant of this user holds
-  `read:charts` (hard-wired `false` until the deferred task D3 wires it); the
-  web shows nothing about chart sync while it is false.
+  `read:charts`: device sign-in's Connected devices list, trusted for 30
+  seconds, then each listed device's live grant, so a sign-out counts at once
+  and a device approved meanwhile shows within 30 seconds (task D3); the web
+  shows nothing about chart sync while it is false.
 
 ### The write
 
@@ -1179,16 +1192,17 @@ token reaches it through the device-auth guard, not the `/api/v1` gate):
 |---|---|---|---|---|
 | PUT | `/chart-sync/api/state` | Session, CSRF token | The web's save | Track server-store |
 | GET | `/chart-sync/api/summary` | Session | `{store_id, revision, saved_at, writer_id, devices_reading, pruned_contexts}` for the web's own bookkeeping | Track server-store |
-| GET | `/chart-sync/api/state?v=1&budget=…` | Session, or device with `read:charts` | The document and module manifest, with an ETag | Deferred D1 |
-| GET | `/chart-sync/api/modules/<sha256>` | Session, or device with `read:charts` | One module's bytes by content hash | Deferred D1 |
-| GET | `/chart-sync/api/instrument` | Device with `read:charts` only | Instrument facts an OpenScript study needs, from `get_instrument_facts` | Deferred D2 |
+| GET | `/chart-sync/api/state?v=1&budget=…` | Session, or device with `read:charts` | The document and module manifest, with an ETag | Task D1 |
+| GET | `/chart-sync/api/modules/<sha256>` | Session, or device with `read:charts` | One module's bytes by content hash | Task D1 |
+| GET | `/chart-sync/api/instrument` | Device with `read:charts` only | Instrument facts an OpenScript study needs, from `get_instrument_facts` | Task D2 |
 
 - The read views use `@session_or_device("read:charts")` and
   `current_username()` from `utils/device_auth/guard.py` (device-auth "Token auth
-  outside `/api/v1`"). Their reply logic is built and tested now as plain
-  functions (`state_reply`, `module_reply`, both taking the credentials as an
-  argument); the deferred tasks only add the routes, which read the
-  credentials first and answer 503 `check_unavailable` when they cannot.
+  outside `/api/v1`"); the instrument view takes the guard's token check alone
+  (`authenticate_device_request("read:charts")`). Their reply logic is plain
+  functions (`state_reply`, `module_reply`, `checked_reply`, each taking the
+  credentials as an argument); each route reads the credentials first and
+  answers 503 `check_unavailable` when it cannot.
 - **PUT and summary ignore `Authorization`.** They keep `@check_session_validity`
   and the global CSRF protection, which already gate them; a header added by a
   reverse proxy (oauth2-proxy with `pass-authorization-header`, for example) is
@@ -1289,7 +1303,7 @@ path:
 | Tables missing | 503 `reason: "unavailable"` | "Chart setup cannot be saved yet. Restart OpenAlgo to finish its update." |
 | Anything unexpected | 500 | "The chart setup could not be saved or read. Try again in a minute." |
 
-### Scopes and discovery (deferred D2)
+### Scopes and discovery
 
 - `read:charts` becomes grantable (`utils/device_auth/scopes.py`: `grantable=True`,
   `default_ticked=True`) and joins the default scopes of `openalgo-mobile` and
@@ -1398,7 +1412,7 @@ token into an indicator: devices that read charts get its bytes").
 A study reads its instrument's exchange, time zone, tick, lot size and session
 from `services/openscript_instrument_service.get_instrument_facts`
 (`:295-320`). The web keeps `/openscript/instrument`; devices use
-`/chart-sync/api/instrument` (deferred D2), which reads the master contract and
+`/chart-sync/api/instrument` (task D2), which reads the master contract and
 the market calendar, never the broker session. The phone's native gateway
 forwards the chart page's request with the token.
 
@@ -1582,7 +1596,9 @@ metadata, and accepts no MCP token:
   merge base, as device-auth's `test_device_auth_tokens` does, and one checks
   `/.well-known/oauth-authorization-server`'s `scopes_supported` is exactly
   MCP's set, without `read:charts`;
-- deferred D1 and D2: an MCP access token (same signing keys, `aud`
+- tasks D1 and D2 (`test_chart_sync_read_routes.py`,
+  `test_chart_sync_instrument_route.py`, `test_chart_sync_mcp_unchanged.py`):
+  an MCP access token (same signing keys, `aud`
   `MCP_PUBLIC_URL/mcp`) is refused on `GET /chart-sync/api/state`,
   `/modules/<sha256>` and `/instrument`; a device token with `read:charts` is
   refused on `/mcp`; the existing MCP test files run unchanged in the final
@@ -1642,9 +1658,15 @@ reload, removing the active workspace).
 | Module docs for devices | `docs/custom-indicators.md`, `docs/openscript.md` | server-modules |
 | Web builder and saves | `frontend/src/lib/trading/chartSync.ts`, `frontend/src/lib/trading/chartSyncStore.ts`, `frontend/src/api/chartSync.ts`, `frontend/src/hooks/useChartSync.ts`, `frontend/src/pages/Trading.tsx` | web |
 | Terminal and grid listings, the change signal, custom ids | `frontend/src/lib/trading/terminal.ts`, `workspaceState.ts`, `preparedGrid.ts`, `customIndicators.ts`, `frontend/src/components/trading/ChartPane.tsx`, `WorkspaceGrid.tsx` | web |
-| Device read routes, instrument route, scope, clients, discovery, `devices_reading` | `blueprints/chart_sync.py`, `utils/device_auth/scopes.py`, `utils/device_auth/clients.py`, `blueprints/device_oauth.py`, `services/chart_sync_service.py` | Deferred D1 to D4 |
+| Device read routes, instrument route, scope, clients, discovery, `devices_reading` | `blueprints/chart_sync.py`, `utils/device_auth/scopes.py`, `utils/device_auth/clients.py`, `blueprints/device_oauth.py`, `services/chart_sync_service.py` | Tasks D1 to D4 (track device) |
 
 ## Deferred until device sign-in merges
+
+**Status: built.** Device sign-in was merged into `feat/chart-sync` at
+`fa6e865b1`; the four tasks were built on `feat/chart-sync-device` and merged
+at `e9f32216e`. Beyond the list below, a device's manifest offers no custom
+JavaScript indicator and the module route does not serve one to a device
+(open point 1, [Manifest](#manifest)).
 
 These need `utils/device_auth/guard.py`, the scope catalogue, the clients and
 the grant store, which `feat/device-auth` builds; they start once it is merged
@@ -1672,6 +1694,17 @@ manifest, the web's saves) is built and tested now, so these tasks add routes,
 a catalogue entry and a grant query, and nothing else.
 
 ## Open points for the owner
+
+**Decided 28 November 2026**, by the recommendations below, which the owner
+goes by: 1, 0.2.0 ships without custom JavaScript indicators on phones (the
+worker loader comes after it), built as [Manifest](#manifest) says; 2, one-tap
+stays off while a custom indicator is on the phone's chart until the worker is
+proven; 3, an unreadable credential pauses chart sync with a 503, and a notice
+on the web comes later; 4, the removal rules as written; 5, the entry in the
+layout menu, once a device can read charts; 8, the retention as written. 6 and
+7 follow the design's defaults (the web layout's first chart; a cold start or a
+return after two minutes in the background), announced to the owner and not
+overruled.
 
 1. **Custom JavaScript indicators on phones.** The design now runs them in a
    `blob:` worker, never in the chart page, because the page-level guard (the
