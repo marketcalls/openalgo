@@ -1,6 +1,6 @@
 import { LayoutGrid, Link2 as LinkIcon } from 'lucide-react'
 import { type ChartObjects, createLinkGroup, type LinkGroup } from 'openalgo-charts'
-import type { WorkspaceDocument, WorkspacePayload } from 'openalgo-charts/workspace'
+import type { WorkspaceDocument, WorkspacePane, WorkspacePayload } from 'openalgo-charts/workspace'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { AccountControls } from '@/components/layout/AccountControls'
@@ -79,6 +79,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Switch } from '@/components/ui/switch'
+import { type ChartSyncSources, useChartSync } from '@/hooks/useChartSync'
 import { useChartWorkspaceCatalog } from '@/hooks/useChartWorkspaceCatalog'
 import { useWorkspaceAutosave } from '@/hooks/useWorkspaceAutosave'
 import { useWorkspaceGridTransition } from '@/hooks/useWorkspaceGridTransition'
@@ -88,6 +89,15 @@ import { clearLog, fetchLog, type LoggedFire } from '@/lib/trading/alertLog'
 import { alertRuntimeKey, removeWorkspaceAlertRuntime } from '@/lib/trading/alertRuntime'
 import { historyChord } from '@/lib/trading/chartHistory'
 import { hasChartRequest, readChartRequest, withoutChartRequest } from '@/lib/trading/chartLink'
+import {
+  type EntryKey,
+  entryKey,
+  gridEntryKeys,
+  gridStorageKey,
+  parseEntryKey,
+  workspaceContext,
+} from '@/lib/trading/chartSync'
+import { customIndicatorIds, subscribeCustomIndicatorIds } from '@/lib/trading/customIndicators'
 import { chartMayTakeKey } from '@/lib/trading/drawingKeys'
 import { ChromeIcon, lineStroke24 } from '@/lib/trading/glyphs'
 import {
@@ -105,13 +115,16 @@ import type {
   AlertsView,
   DrawStats,
   SearchRow,
+  SetupChange,
   TradingTerminal,
 } from '@/lib/trading/terminal'
+import { chartTimeframePreferences } from '@/lib/trading/timeframePreferences'
 import { capturePresetWorkspace } from '@/lib/trading/workspaceGrid'
 import {
   WorkspaceReplayCoordinator,
   type WorkspaceReplaySnapshot,
 } from '@/lib/trading/workspaceReplay'
+import { paneFromPreferences } from '@/lib/trading/workspaceState'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { showToast } from '@/utils/toast'
@@ -938,7 +951,7 @@ function TradingWorkspace({ account }: { account: string | null }) {
   const keepGridWeights = (weights: GridWeights) => {
     setLiveWeights({ id: layout.id, weights })
     writeGridWeights(localStorage, layout.id, weights, presetWeights(layout))
-    autosave.changed()
+    noteWorkspaceChanged()
   }
   /** The preset with the dragged split, which is what a save captures. */
   const sizedLayout: LayoutPreset = {
@@ -1031,6 +1044,156 @@ function TradingWorkspace({ account }: { account: string | null }) {
       savedWorkspaceSnapshot.current = undefined
     }
   }, [activeWorkspaceId, saveStamp, autosave.markSaved])
+
+  /* ── the chart setup devices read ───────────────────────────────────── */
+
+  /**
+   * The context on screen, from the storage the terminals on screen use: the
+   * preset grid writes localStorage (also right after Save As), a prepared
+   * grid its detached maps, as its named workspace or, once that was removed,
+   * as a draft.
+   */
+  const chartSyncContext = workspaceContext(visibleGrid.current !== null, activeWorkspaceId)
+  /** This page's last good capture of each pane, by grid and pane. */
+  const lastPaneCaptures = useRef(new Map<string, WorkspacePane>())
+  /**
+   * One pane as the setup devices read holds it: its live capture without
+   * drawings, else this page's last good capture while its instrument,
+   * interval and chart type are unchanged, else its stored preferences, else
+   * the document's own pane. One pane that cannot be captured never holds
+   * back the rest.
+   */
+  const syncPane = (
+    grid: string,
+    id: string,
+    terminal: TradingTerminal | null | undefined,
+    fallback?: WorkspacePane
+  ): WorkspacePane | null => {
+    const key = `${grid}|${id}`
+    if (terminal) {
+      try {
+        const pane = terminal.captureWorkspacePane(id, { drawings: false })
+        lastPaneCaptures.current.set(key, pane)
+        return pane
+      } catch {
+        // Loading, failed history, replay: a fallback below stands in.
+      }
+    }
+    const stored = terminal
+      ? terminal.storedWorkspacePane(id)
+      : grid === 'preset'
+        ? paneFromPreferences((name) => localStorage.getItem(name), `oa-trading-${id}`, id)
+        : null
+    const last = lastPaneCaptures.current.get(key)
+    if (
+      last &&
+      stored &&
+      last.symbol === stored.symbol &&
+      last.exchange === stored.exchange &&
+      last.interval === stored.interval &&
+      last.chartType === stored.chartType
+    )
+      return last
+    return stored ?? fallback ?? null
+  }
+  const chartSyncSources = (): ChartSyncSources | null => {
+    // Nothing until the saved workspace has had its turn to open, so the
+    // first upload describes what this browser shows.
+    if (!apiKey || !wsUrl || workspacePending.current || workspaceCatalog.loading) return null
+    if (workspaceCatalog.catalog && !restoreAttempted.current) return null
+    const grid = visibleGrid.current
+    const context = workspaceContext(grid !== null, activeWorkspaceId)
+    const panes = grid
+      ? grid.payload.panes.map((pane) => pane.id)
+      : layout.cells.map((_, i) => `p${i}`)
+    return {
+      context,
+      panes,
+      workspace: () => {
+        if (grid) {
+          const { payload } = grid.captureEach(focusedPane, sync, { drawings: false })
+          return {
+            ...payload,
+            panes: payload.panes.map(
+              (pane) => syncPane(grid.key, pane.id, grid.terminals.get(pane.id), pane) ?? pane
+            ),
+          }
+        }
+        const captured = panes.map((id) => {
+          const pane = syncPane('preset', id, terminalsRef.current[id])
+          if (!pane) throw new Error('A chart has no instrument yet')
+          return pane
+        })
+        return capturePresetWorkspace(
+          sizedLayout,
+          captured,
+          panes.includes(focusedPane) ? focusedPane : panes[0],
+          sync
+        )
+      },
+      entry: (key: EntryKey) => {
+        const { context: owner, pane, instrument } = parseEntryKey(key)
+        if (owner === 'grid') {
+          try {
+            return localStorage.getItem(gridStorageKey(key))
+          } catch {
+            return undefined
+          }
+        }
+        if (owner !== context || !grid) return undefined
+        const terminal = grid.terminals.get(pane)
+        return terminal ? terminal.storedDrawingEntry(instrument) : undefined
+      },
+      timeframes: () => {
+        const preferences = chartTimeframePreferences()
+        return {
+          version: 1,
+          favorites: [...preferences.favorites()],
+          custom: [...preferences.custom()],
+        }
+      },
+      customIds: customIndicatorIds,
+      gridKeys: () => gridEntryKeys(localStorage),
+      contextKeys: () =>
+        grid && context !== 'grid'
+          ? [...grid.terminals].flatMap(([pane, terminal]) =>
+              terminal
+                .storedDrawingEntries()
+                .map(({ instrument }) => entryKey(context, pane, instrument))
+            )
+          : [],
+    }
+  }
+  const chartSync = useChartSync({
+    account,
+    sources: chartSyncSources,
+    paused: workspace.pending || replaySnapshot.phase !== 'idle',
+  })
+  const changeChartSync = chartSync.changed
+  /** A layout, link or save change made on the page itself, for autosave and devices alike. */
+  const noteWorkspaceChanged = () => {
+    autosave.changed()
+    changeChartSync({ page: 'workspace' })
+  }
+  const noteSetupChange = useCallback(
+    (pane: string, change: SetupChange) => changeChartSync({ pane, change }),
+    [changeChartSync]
+  )
+  useEffect(
+    () => chartTimeframePreferences().subscribe(() => changeChartSync({ page: 'preferences' })),
+    [changeChartSync]
+  )
+  useEffect(
+    () => subscribeCustomIndicatorIds(() => changeChartSync({ page: 'custom_ids' })),
+    [changeChartSync]
+  )
+  const shownChartSyncContext = useRef(chartSyncContext)
+  useEffect(() => {
+    // A workspace opened, saved as or removed: the store on screen changed.
+    if (shownChartSyncContext.current === chartSyncContext) return
+    shownChartSyncContext.current = chartSyncContext
+    changeChartSync({ page: 'context' })
+  }, [chartSyncContext, changeChartSync])
   useEffect(() => {
     if (workspace.pending) setArmed(false)
   }, [workspace.pending])
@@ -1121,7 +1284,7 @@ function TradingWorkspace({ account }: { account: string | null }) {
       }
       setLayoutId(id)
       setWorkspaceMessage('Unsaved')
-      autosave.changed()
+      noteWorkspaceChanged()
       return
     }
     try {
@@ -1142,7 +1305,7 @@ function TradingWorkspace({ account }: { account: string | null }) {
         .then(() => {
           setLayoutId(id)
           setWorkspaceMessage('Unsaved')
-          autosave.changed()
+          noteWorkspaceChanged()
         })
         .catch(() => {})
     } catch (error) {
@@ -1214,10 +1377,12 @@ function TradingWorkspace({ account }: { account: string | null }) {
         if (!activeWorkspaceId) throw new Error('Save this workspace with a name first')
         if (replaySnapshotRef.current.phase !== 'idle')
           throw new Error('Stop replay before saving the workspace')
-        autosave.changed()
+        noteWorkspaceChanged()
         await autosave.flush()
       }}
       onRemoved={(id) => {
+        // Its drawings on the server go with it, at the next save.
+        chartSync.changed({ removed: workspaceContext(true, id) })
         if (activeWorkspaceId === id) {
           bindAlertRuntime(Object.entries(terminalsRef.current), null, 'seed')
           setActiveWorkspaceId(null)
@@ -1307,6 +1472,15 @@ function TradingWorkspace({ account }: { account: string | null }) {
             ))}
           </>
         )}
+        {/* Only once a device reads charts: without one there is nothing to send. */}
+        {chartSync.devicesReading && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem className="text-[13px]" onSelect={() => void chartSync.mirror()}>
+              Send this browser's charts to your devices
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -1378,7 +1552,7 @@ function TradingWorkspace({ account }: { account: string | null }) {
               onChange={(next) => {
                 if (key === 'symbol' || key === 'interval') stopWorkspaceReplay()
                 setSync((p) => ({ ...p, [key]: next }))
-                autosave.changed()
+                noteWorkspaceChanged()
               }}
               label={label}
               className="mt-0.5"
@@ -1593,6 +1767,7 @@ function TradingWorkspace({ account }: { account: string | null }) {
                           sharedStay={stay}
                           sharedLatch={latched}
                           onWorkspaceChange={autosave.changed}
+                          onSetupChange={noteSetupChange}
                           onReplayStart={startWorkspaceReplay}
                           workspaceReplay={replaySnapshot}
                           onBeforeSourceChange={stopWorkspaceReplay}
@@ -1652,6 +1827,7 @@ function TradingWorkspace({ account }: { account: string | null }) {
                       railVisible={showRail}
                       onToggleRail={() => setShowRail((value) => !value)}
                       onWorkspaceChange={autosave.changed}
+                      onSetupChange={noteSetupChange}
                       onReplayStart={startWorkspaceReplay}
                       workspaceReplay={replaySnapshot}
                       onBeforeSourceChange={stopWorkspaceReplay}
