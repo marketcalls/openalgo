@@ -522,14 +522,17 @@ def test_the_routes_are_the_designs(store):
     from blueprints.chart_sync import chart_sync_bp
 
     app = _app()
-    rules = {
-        rule.rule: sorted(rule.methods - {"HEAD", "OPTIONS"})
-        for rule in app.url_map.iter_rules()
-        if rule.endpoint.startswith(f"{chart_sync_bp.name}.")
-    }
+    # The save and the read share a path, each with its own view.
+    rules: dict[str, list[str]] = {}
+    for rule in app.url_map.iter_rules():
+        if rule.endpoint.startswith(f"{chart_sync_bp.name}."):
+            methods = rules.setdefault(rule.rule, [])
+            methods.extend(rule.methods - {"HEAD", "OPTIONS"})
+            methods.sort()
     assert rules == {
-        "/chart-sync/api/state": ["PUT"],
+        "/chart-sync/api/state": ["GET", "PUT"],
         "/chart-sync/api/summary": ["GET"],
+        "/chart-sync/api/modules/<sha256>": ["GET"],
         "/chart-sync/api/instrument": ["GET"],
     }
 

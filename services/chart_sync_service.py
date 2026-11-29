@@ -24,7 +24,7 @@ the body names, never from everything stored:
 - **Nothing changed stores nothing** and keeps the revision.
 
 ``state_reply`` is a device's view of the store (``GET /chart-sync/api/state``,
-wired in by the device read route once device sign-in is merged): the panes on
+for the web session or a device with Charts): the panes on
 screen and their drawings within the device's budget, a content-addressed
 ETag, a 304 read from metadata alone, rows stored under an older secrets rule
 scrubbed again before anything is computed from them, every assembled reply
@@ -1264,6 +1264,47 @@ def state_reply(
             raise _unavailable() from None
         raise
     return _refused(_REFUSED_BUSY)
+
+
+#: The skip reason a device's manifest gives each custom JavaScript indicator.
+NOT_ON_DEVICES = "not_on_devices"
+
+
+def device_manifest(manifest: dict) -> tuple[dict, str]:
+    """The module manifest a device gets, and its digest.
+
+    **No custom JavaScript indicator is offered to a device in this release**
+    (OpenAlgo 2.0.3.7 with app 0.2.0, owner decision): on a phone one must run
+    in a worker the app does not ship yet. So ``indicators`` is empty and each
+    indicator the listing offers moves to ``skipped`` as ``{"file", "reason":
+    "not_on_devices"}``, next to the listing's own skips (``contains_credential``
+    and the rest, kept as they are), sorted by file. The phone drops each study
+    whose id ``custom_ids`` names, says it is not supported on this phone yet,
+    and still gets built-ins, OpenScript studies, settings and drawings.
+    OpenScript entries are as listed.
+
+    The digest is the SHA-256 of this manifest's canonical JSON: it changes
+    whenever what a device reads does, and editing an indicator file leaves a
+    device's ETag as it was.
+
+    Args:
+        manifest: ``Manifest.as_json()`` of the account's listing.
+
+    Returns:
+        ``(manifest for a device, its digest)``.
+    """
+    skipped = [dict(item) for item in manifest.get("skipped", ())]
+    skipped.extend(
+        {"file": entry["file"], "reason": NOT_ON_DEVICES}
+        for entry in manifest.get("indicators", ())
+    )
+    skipped.sort(key=lambda item: item["file"])
+    view = {
+        "indicators": [],
+        "openscript": [dict(entry) for entry in manifest.get("openscript", ())],
+        "skipped": skipped,
+    }
+    return view, sha256_hex(canonical_json(view))
 
 
 _REFUSED_FACTS = (

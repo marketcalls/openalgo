@@ -20,13 +20,27 @@ blueprint's 400 handler also answers the CSRF check (``reason: "csrf"``), which
 the web resends once with a fresh token. Views return their own JSON and never
 ``abort()``, so a 404 here never reaches the app's 404 tracker.
 
-**Devices.** ``GET /chart-sync/api/instrument`` is for devices only: a device
-token with ``read:charts`` (Charts), checked by device sign-in's own guard
-(``utils/device_auth/guard.py``), and nothing else; a session cookie without a
-Bearer header is refused, so the web keeps ``/openscript/instrument``. A device
-never receives a credential: every reply to one is searched for every
-credential the server holds before it leaves, and while they cannot be read
-nothing is served (503 ``check_unavailable``).
+**Reads.** ``GET /chart-sync/api/state`` (the document and the module
+manifest, with an ETag) and ``GET /chart-sync/api/modules/<sha256>`` (one
+module's bytes by content hash) take the signed-in session or a device token
+with ``read:charts`` (Charts), through device sign-in's own guard
+(``utils/device_auth/guard.session_or_device``): a request with a Bearer header
+is decided by the token alone and never reads the web session, one without
+goes through ``check_session_validity`` as today. ``GET
+/chart-sync/api/instrument`` is for devices only (the guard's token check and
+nothing else), so the web keeps ``/openscript/instrument``.
+
+**No custom JavaScript indicator reaches a device in this release** (OpenAlgo
+2.0.3.7 with app 0.2.0, owner decision): a device's manifest lists none (each
+is skipped as ``not_on_devices``, ``chart_sync_service.device_manifest``) and
+the module route answers a device asking for one with a JSON 404. OpenScript
+sources are served to devices; the web session gets the full listing.
+
+**Secrets.** A device never receives a credential. Each read takes every
+credential the server holds first and serves nothing while they cannot be read
+(503 ``check_unavailable``); the state reply is searched for each one before it
+leaves, a module's bytes are searched as they are served, and the instrument
+facts likewise.
 """
 
 from __future__ import annotations
@@ -40,7 +54,7 @@ from flask_wtf.csrf import CSRFError
 from werkzeug.exceptions import HTTPException
 
 from limiter import limiter
-from services import chart_sync_service
+from services import chart_sync_modules, chart_sync_service
 from services.chart_sync_service import ChartSyncUnavailable
 from services.openscript_instrument_service import get_instrument_facts
 from utils.chart_sync.credentials import CredentialsUnavailable, account_credentials
@@ -58,6 +72,7 @@ from utils.device_auth.guard import (
     device_auth_error_response,
     note_device_use,
     record_refusal,
+    session_or_device,
 )
 from utils.device_auth.scopes import READ_CHARTS
 from utils.logging import get_logger
@@ -71,6 +86,8 @@ chart_sync_bp = Blueprint("chart_sync", __name__, url_prefix="/chart-sync")
 
 SAVE_RATE_LIMIT = "60 per minute"
 SUMMARY_RATE_LIMIT = "30 per minute"
+STATE_RATE_LIMIT = "60 per minute"
+MODULE_RATE_LIMIT = "300 per minute"
 INSTRUMENT_RATE_LIMIT = "120 per minute"
 #: How often a paused save is logged while credentials cannot be read.
 PAUSED_LOG_EVERY_S = 3_600
@@ -80,6 +97,9 @@ RATE_LIMITED_MESSAGE = "Too many chart setup requests. Try again in a minute."
 SERVER_MESSAGE = "The chart setup could not be saved or read. Try again in a minute."
 NOT_FOUND_MESSAGE = "This chart setup address does not exist. Update OpenAlgo or the app."
 METHOD_MESSAGE = "This chart setup address does not take that kind of request."
+DEVICE_INDICATOR_MESSAGE = (
+    "Custom JavaScript indicators are not sent to devices yet. They run on the OpenAlgo web."
+)
 SYMBOL_MESSAGE = "Pick a symbol from the search to read its details."
 EXCHANGE_MESSAGE = "Pick the symbol again from the search, so its exchange comes with it."
 
@@ -128,6 +148,55 @@ def _device_only(scope: str):
         return wrapped
 
     return decorator
+
+
+def _is_device() -> bool:
+    """Whether the guard admitted this request on a device token."""
+    return g.get("device_identity") is not None
+
+
+def _held_credentials(username: str):
+    """Every credential the server holds for the account, or the 503 that pauses the read."""
+    try:
+        return account_credentials(username), None
+    except CredentialsUnavailable as unavailable:
+        _log_paused(unavailable.message)
+        return None, _error(503, unavailable.message, "check_unavailable")
+
+
+def _not_on_devices() -> tuple[int, dict[str, str], bytes]:
+    body = jsonify(
+        {"status": "error", "message": DEVICE_INDICATOR_MESSAGE, "reason": "not_on_devices"}
+    ).get_data()
+    headers = {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+    }
+    return 404, headers, body
+
+
+def _device_module(username: str, sha256: str, patterns) -> tuple[int, dict[str, str], bytes]:
+    """A module for a device: OpenScript sources only (no custom JavaScript indicator yet).
+
+    The listing names what a device may have. A hash it lists as OpenScript is
+    served as plain text (an indicator file with the very same bytes would
+    otherwise lend its content type); one it lists as an indicator is the JSON
+    404 that says why. Any other hash goes to the service for its own 404, and
+    if the file it finds is an indicator written since this listing, the device
+    gets the same 404, never the bytes.
+    """
+    listing = chart_sync_modules.manifest(username, credentials=patterns)
+    offered = {entry.sha256 for entry in listing.openscript}
+    script_type = chart_sync_modules.CONTENT_TYPES["openscript"]
+    if sha256 not in offered and sha256 in {entry.sha256 for entry in listing.indicators}:
+        return _not_on_devices()
+    status, headers, body = chart_sync_modules.module_reply(username, sha256, credentials=patterns)
+    if status == 200:
+        if sha256 not in offered and headers.get("Content-Type") != script_type:
+            return _not_on_devices()
+        headers = {**headers, "Content-Type": script_type}
+    return status, headers, body
 
 
 def _reply(status: int, headers: dict[str, str], body: bytes) -> Response:
@@ -218,6 +287,71 @@ def get_summary():
     return jsonify({"status": "success", "data": data})
 
 
+@chart_sync_bp.route("/api/state", methods=["GET"])
+@session_or_device(READ_CHARTS)
+@limiter.limit(STATE_RATE_LIMIT, key_func=_read_rate_key)
+def get_state():
+    """The chart setup and the module manifest, with an ETag, for the session or a device.
+
+    ``?v=<n>`` is the highest envelope version the reader knows (1 when absent)
+    and ``?budget=<bytes>`` bounds the drawings; ``If-None-Match`` and
+    ``Accept-Encoding`` are honoured as ``state_reply`` says.
+    """
+    username = current_username()
+    try:
+        version = chart_sync_service.negotiate_version(request.args.get("v"))
+        budget = chart_sync_service.parse_budget(request.args.get("budget"))
+        held, paused = _held_credentials(username)
+        if paused is not None:
+            return paused
+        listing = chart_sync_modules.manifest(username, credentials=held.patterns)
+        modules, digest = listing.as_json(), listing.digest
+        if _is_device():
+            modules, digest = chart_sync_service.device_manifest(modules)
+        reply = chart_sync_service.state_reply(
+            username,
+            manifest=modules,
+            manifest_digest=digest,
+            credentials=held.values(),
+            version=version,
+            budget=budget,
+            if_none_match=request.headers.get("If-None-Match"),
+            accept_encoding=request.headers.get("Accept-Encoding"),
+        )
+    except ChartSetupError as refused:
+        return _error(refused.status, refused.message, refused.reason)
+    except ChartSyncUnavailable as unavailable:
+        return _error(503, unavailable.message, unavailable.reason)
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Chart setup could not be read")
+        return _error(500, SERVER_MESSAGE)
+    return _reply(*reply)
+
+
+@chart_sync_bp.route("/api/modules/<sha256>", methods=["GET"])
+@session_or_device(READ_CHARTS)
+@limiter.limit(MODULE_RATE_LIMIT, key_func=_read_rate_key)
+def get_module(sha256: str):
+    """One module's bytes by the SHA-256 the manifest listed, for the session or a device."""
+    username = current_username()
+    held, paused = _held_credentials(username)
+    if paused is not None:
+        return paused
+    try:
+        if _is_device():
+            reply = _device_module(username, sha256, held.patterns)
+        else:
+            reply = chart_sync_modules.module_reply(username, sha256, credentials=held.patterns)
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Chart module could not be read")
+        return _error(500, SERVER_MESSAGE)
+    return _reply(*reply)
+
+
 @chart_sync_bp.route("/api/instrument", methods=["GET"])
 @_device_only(READ_CHARTS)
 @limiter.limit(INSTRUMENT_RATE_LIMIT, key_func=_read_rate_key)
@@ -233,11 +367,9 @@ def get_instrument():
         return _error(400, SYMBOL_MESSAGE, "malformed")
     if not EXCHANGE_CODE.fullmatch(exchange):
         return _error(400, EXCHANGE_MESSAGE, "malformed")
-    try:
-        held = account_credentials(current_username())
-    except CredentialsUnavailable as unavailable:
-        _log_paused(unavailable.message)
-        return _error(503, unavailable.message, "check_unavailable")
+    held, paused = _held_credentials(current_username())
+    if paused is not None:
+        return paused
     try:
         facts = get_instrument_facts(symbol, exchange)
         reply = chart_sync_service.checked_reply({"status": "success", **facts}, held.values())
