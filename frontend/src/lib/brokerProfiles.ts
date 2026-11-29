@@ -22,9 +22,11 @@ export function brokerConfigPath(broker?: string): string {
 /**
  * Pages a trader signed in to OpenAlgo can open before connecting a broker.
  * Select Broker and Broker Configuration are full pages of their own; Profile
- * shows the brokers and links to both.
+ * shows the brokers and links to both. Connected devices lists the phones and
+ * TVs signed in with a code, which belong to the OpenAlgo account rather than
+ * to the day's broker session.
  */
-export const PRE_BROKER_PATHS = ['/profile'] as const
+export const PRE_BROKER_PATHS = ['/profile', '/devices'] as const
 
 export function isPreBrokerPath(pathname: string): boolean {
   const p = pathname.replace(/\/+$/, '') || '/'

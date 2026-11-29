@@ -114,7 +114,7 @@ Device                          OpenAlgo (Flask)                    Trader's bro
 | `DEVICE_AUTH_ENABLED` | `True` when absent | Master switch, independent of `MCP_HTTP_ENABLED`. `False` unregisters the device endpoints, makes the API and the proxy refuse device tokens with "Device sign-in is turned off on this server", and keeps existing grants (they work again if it is turned back on and they have not lapsed) |
 | `DEVICE_AUTH_WRITE_ENABLED` | `True` when absent | `False` makes Trading not grantable: it is left out of discovery and the approval page, and the gate and the proxy ignore `write:orders` in any token, so an operator can allow read-only devices (the counterpart of `MCP_OAUTH_WRITE_SCOPE_ENABLED`) |
 | `DEVICE_AUTH_TRUSTED_PROXIES` | `local` | Who may tell the feature the client's real address. `local` means a loopback peer or a Unix-socket peer, which is how the official Ubuntu installers' nginx reaches gunicorn. `docker_gateway` adds the container's default gateway, which is how the host's nginx reaches a container the Docker installers publish on `127.0.0.1` only. Further IP addresses or CIDR ranges may follow, separated by commas. `none` trusts nobody |
-| `DEVICE_AUTH_CLIENT_IP_HEADER` | `X-Real-IP` | The one header a trusted proxy sets with the client's address. The official nginx blocks set `X-Real-IP $remote_addr`, which overwrites anything a client sent. `X-Forwarded-For` means its right-most entry (the hop the trusted proxy appended). `CF-Connecting-IP` or `True-Client-IP` only for an operator who fronts the install with that CDN and lets only its addresses reach nginx |
+| `DEVICE_AUTH_CLIENT_IP_HEADER` | `X-Real-IP` | The one header a trusted proxy sets with the client's address. The official nginx blocks set `X-Real-IP $remote_addr`, which overwrites anything a client sent. `X-Forwarded-For` means its right-most entry that is not itself a trusted proxy (each proxy appends the address it saw); it is the setting for a tunnel or proxy on the same machine that does not set `X-Real-IP`, such as OpenAlgo's own ngrok tunnel, cloudflared or Caddy. `CF-Connecting-IP` or `True-Client-IP` only for an operator who fronts the install with that CDN and lets only its addresses reach nginx |
 
 - All four go into `.sample.env` with comments.
 - An existing `.env` without the keys gets the feature on after the upgrade,
@@ -189,12 +189,27 @@ caps, `last_used_ip`, the audit log) uses one resolver,
 1. The peer is `REMOTE_ADDR`. An empty peer is a Unix socket.
 2. If the peer is a trusted proxy (`DEVICE_AUTH_TRUSTED_PROXIES`), the client
    address is the value of `DEVICE_AUTH_CLIENT_IP_HEADER`, parsed as one IP
-   address (for `X-Forwarded-For`, the right-most entry). A missing or
-   unparseable value falls back to the peer.
-3. Otherwise the client address is the peer, and every forwarded header
+   address. For `X-Forwarded-For` it is the right-most entry that is not
+   itself a trusted proxy: each proxy appends the address it saw, so a tunnel
+   in front of nginx is read through to the tunnel's client. A request with
+   no forwarding header at all is the peer's own (a browser on the server).
+3. From a trusted peer the client is `unknown` (fail safe) when that proxy
+   did not name it in a way the feature can rely on, and one WARNING per
+   process and cause names `DEVICE_AUTH_CLIENT_IP_HEADER`:
+   - the configured header is missing or names no address while another
+     forwarding header (`X-Real-IP`, `X-Forwarded-For`, `Forwarded`,
+     `CF-Connecting-IP`, `True-Client-IP`) is present: a proxy the install
+     was not set up for;
+   - for `X-Real-IP`, the right-most `X-Forwarded-For` entry is another
+     address: the official nginx blocks set both from `$remote_addr`, so this
+     is a client's own `X-Real-IP`, passed on by a proxy that does not set it;
+   - for `X-Real-IP`, the address named is itself a trusted proxy (a loopback
+     address) and `X-Forwarded-For` lists an earlier hop: a tunnel in front of
+     nginx.
+4. Otherwise the client address is the peer, and every forwarded header
    (`X-Real-IP`, `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`,
    `CF-Connecting-IP`, `True-Client-IP`) is ignored.
-4. `X-Forwarded-Host` is never read: the official nginx blocks set `Host
+5. `X-Forwarded-Host` is never read: the official nginx blocks set `Host
    $host` but not `X-Forwarded-Host`, so a client's value would pass through.
    `X-Forwarded-Proto` is read only from a trusted proxy.
 
@@ -210,6 +225,24 @@ classed `unknown`: every approval from it counts as a different network (typed
 code, warning), it is never counted toward the IP ban (that would ban every
 client at once), and the app logs one WARNING at startup naming the setting.
 This fails safe instead of calling the whole internet "your local network".
+
+**Tunnels and other proxies on the same machine.** OpenAlgo's own ngrok tunnel
+(`NGROK_ALLOW`, `utils/ngrok_manager.py`) connects to the app's port from
+loopback, as cloudflared, Caddy or Traefik on the same host do, so the peer is
+a trusted `local` one. ngrok appends the client to `X-Forwarded-For` and sets
+no `X-Real-IP` (its documentation), so a client's own `X-Real-IP` passes
+through it; cloudflared names the client in `CF-Connecting-IP` and
+`X-Forwarded-For`. Falling back to the peer made every client of the tunnel
+`127.0.0.1`, "your local network": the code shown with no warning and no
+typed code, the per-address caps shared by the whole internet so one client
+could block every sign-in, and no junk token ever counted toward a ban,
+loopback being exempt. Under rule 3 those requests are `unknown` instead, with
+the untrusted Docker gateway's consequences (a different network, never
+counted toward the ban, the per-address caps shared by every client of that
+proxy), and the warning tells the operator to set
+`DEVICE_AUTH_CLIENT_IP_HEADER = 'X-Forwarded-For'`, after which each device has
+its own address again. The same setting serves a tunnel in front of nginx,
+since the walk skips nginx's loopback hop.
 
 Network class of an address: `local network` for loopback, RFC 1918, CGNAT
 (100.64.0.0/10), link-local and IPv6 unique-local and link-local addresses;
@@ -1106,7 +1139,11 @@ removed in `cleanup_client`; its database reads use
 `utils.db_sessions.session_cleanup()`. It writes no audit file (two processes
 trimming one file would race); it writes INFO lines through `get_logger` for
 every device authentication, refusal and close, with the grant id and the
-client address (M-12), and updates the grant's last use at most once a minute.
+client address (M-12), and updates the grant's last use at most once a minute,
+on a writer thread of its own, never on the loop: the write waits for
+openalgo.db's lock (up to 15 s, `database/__init__.py`), and a broker login's
+master contract download holds that lock for seconds while every device
+reconnects after the 1012 close.
 The address comes from the WebSocket handshake under the same trusted-proxy
 rule as HTTP.
 
@@ -1139,12 +1176,12 @@ after API Key. Added to `PRE_BROKER_PATHS`, so it opens before a broker login.
 | Trigger | Effect |
 |---|---|
 | Sign out (one device) on the page | Grant and all its refresh tokens revoked (`signed_out`), cache invalidated after the commit, `DEVICE_REVOKE` published |
-| Sign out all devices | The same for every grant |
+| Sign out all devices | The same for every grant, and every sign-in request not collected yet, approved or still waiting, is denied with the sign-out's reason, so none becomes a device afterwards: each denial is a compare-and-set from pending or approved, so an approval already past its session checks when the sign-out runs either lands first and is denied with the rest, or finds its request gone |
 | Sign out all with "replace the signing key" | The same, plus a new key pair and every previous key demoted with no overlap window, so every outstanding access token (device and MCP) stops verifying at once; MCP and any device refresh tokens are unaffected by the key change itself (the device ones are revoked by the sign-out) |
 | App's own sign-out (`/oauth/device/revoke`) | The same for that device (`device_signed_out`) |
 | Refresh token reuse | The same for that device (`reuse_detected`) |
-| Password change or reset in the web (`change_password`, `change_password_api`, `reset_password`, `reset_password_email`) | Every device (`password_changed`) |
-| `upgrade/reset_admin_password.py` (outside Flask) | Every device, written to the database (`password_changed`); the sweep closes sockets within 15 s and the gate's cache refuses REST within 30 s (M-6) |
+| Password change or reset in the web (`change_password`, `change_password_api`, `reset_password`, `reset_password_email`) | Every device (`password_changed`), as Sign out all devices does (every request not collected yet, approved or still waiting, is denied too) |
+| `upgrade/reset_admin_password.py` (outside Flask) | Every device, written to the database (`password_changed`), and every request not collected yet, approved or still waiting, is denied; the sweep closes sockets within 15 s and the gate's cache refuses REST within 30 s (M-6) |
 | Pepper rotation | Every device, because no digest matches any more |
 | Logout, broker logout, the daily 03:00 logout, API key regeneration, MCP kill switch | No effect on devices |
 | `DEVICE_AUTH_ENABLED=False` | Tokens refused while off; grants kept |
@@ -1190,7 +1227,7 @@ resolver's client address.
 | `reauth.ok`, `reauth.failed` | `user`, `failures_in_window` |
 | `request.approved` | `request_id`, `scopes`, `approved_by`, `same_network`, `code_typed` |
 | `request.code_mismatch` | `request_id`, `attempt` |
-| `request.denied` | `request_id`, `reason` (`trader`, `code_mismatch`) |
+| `request.denied` | `request_id`, `reason` (`trader`, `code_mismatch`, or the reason of a sign-out of every device that refused a request not collected yet: `password_changed`, `signed_out`) |
 | `token.issued` | `device_id`, `client_id`, `scopes`, `jti` |
 | `token.refreshed` | `device_id`, `jti`, `grace` |
 | `refresh.reuse_detected` | `device_id` |
@@ -1313,12 +1350,16 @@ Three tables in `db/openalgo.db`, in `database/device_auth_db.py`: engine from
   mandatory single worker.
 - **The proxy** stays unpatched asyncio in its own process; its database reads
   are short indexed queries made on the loop, as API-key verification is
-  today, and the sweep is one query per 15 s.
+  today, and the sweep is one query per 15 s. Its one write, a device's last
+  use, never runs on the loop: the loop hands it to one writer thread
+  (`websocket_proxy/device_auth.py`, from `utils.real_threading`, so it is real
+  in every proxy mode), one pending write per device, and returns.
 - **ZeroMQ:** the revocation topic is published through the existing
   `SharedZmqPublisher` (connects; the proxy's SUB stays the single binder).
   Nothing binds, nothing changes `ZMQ_PORT`.
 - **File descriptors:** one engine (NullPool), sessions released by teardown or
-  `session_cleanup()`, key files read and closed, no new sockets or threads.
+  `session_cleanup()`, key files read and closed, no new sockets, and one new
+  thread, the proxy's last-use writer, started once and never per socket.
   Run `fd-audit` on the change.
 
 ## Backwards compatibility
@@ -1444,7 +1485,7 @@ declined alerts; findings that assumed either were re-evaluated.
 | Finding | Resolution |
 |---|---|
 | I-1 Any session can read the TOTP secret, so the trading gate does not stop a stolen cookie | No TOTP gate any more (owner), so the secret no longer matters to this feature; the `profile-data` exposure is pre-existing and reported separately. What a stolen cookie could do is now limited by the 10-minute fresh-password rule with a failure budget, Trading never pre-ticked, the typed code on a different network, the 90-day Trading limit, listing with the approval address, and sign-out on password change. Threat-model row rewritten with the residual risk stated |
-| I-2 The origin shown to the approver can be forged | New resolver (`client_ip.py`): one configured header from configured proxies only, never `CF-Connecting-IP`/`True-Client-IP` by default, never `X-Forwarded-Host`; unrecognised hosts shown as such. The Ubuntu nginx blocks already overwrite `X-Real-IP`, so they need no change; the Docker installers set `DEVICE_AUTH_TRUSTED_PROXIES`, and an untrusted Docker gateway is classed `unknown` (fail safe) |
+| I-2 The origin shown to the approver can be forged | New resolver (`client_ip.py`): one configured header from configured proxies only, never `CF-Connecting-IP`/`True-Client-IP` by default, never `X-Forwarded-Host`; unrecognised hosts shown as such. The Ubuntu nginx blocks already overwrite `X-Real-IP`, so they need no change; the Docker installers set `DEVICE_AUTH_TRUSTED_PROXIES`, and an untrusted Docker gateway is classed `unknown` (fail safe). Final review: a trusted local proxy that does not name the client in the configured header (OpenAlgo's own ngrok tunnel, cloudflared) made every internet client `127.0.0.1`; such a client is now `unknown` too, and the guide sets `X-Forwarded-For` for them |
 | I-3 Anti-phishing controls beyond warning text | Same-or-different-network rule; on a different network the code is not shown and must be typed; red warning; Trading unticked always; device text labelled and ASCII-only. Alerts declined by the owner; replaced by the audit entry, the Diagnostics WARNING and the "New" listing |
 | I-4 TOTP can be guessed repeatedly | No TOTP at approval (owner). The secret that remains, the password confirmation, has an account-wide budget (5 failures in 15 minutes lock approvals for 15 minutes), audited as `reauth.failed`; typed codes are capped at 3 per request |
 | I-5 Grant cache refilled after sign-out | `get_or_load` with generation, `invalidate` strictly after the commit; race test at the fill; `-w 1` dependency stated |

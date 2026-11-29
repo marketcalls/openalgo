@@ -23,6 +23,50 @@ Most POST endpoints accept the OpenAlgo API key as `apikey` in a JSON object. GE
 
 Never put broker credentials or broker access tokens in these requests. The OpenAlgo API key resolves the active broker session server-side.
 
+### Signed-in devices (Bearer token)
+
+The OpenAlgo mobile and TV apps sign in with a short code instead of the API key ([device sign-in](../userguide/device-sign-in.md); design in [prd/device-auth.md](../prd/device-auth.md)). A signed-in device sends its access token in the `Authorization` header and no API key:
+
+```http
+POST /api/v1/quotes
+Authorization: Bearer <access_token>
+Content-Type: application/json
+
+{"symbol": "SBIN", "exchange": "NSE"}
+```
+
+**Which way a request is read.** A request that carries an API key anywhere (`apikey` in the JSON body, `apikey` as a query parameter, or an `X-API-KEY` header) is handled exactly as before, and a Bearer header next to the key is ignored, never verified. So TradingView, Amibroker, ChartInk, Excel, Python scripts and a Flow HTTP node see no change. Only a request with a Bearer header and no API key is checked as a device's. The token is read from the header only: an `access_token` in a query string or a body is never read.
+
+**What the server does with it.** It verifies the token, checks that the device was given the endpoint's permission and is still signed in, then puts the account's own API key into the request on the server. Every service, order mode, analyzer mode, the sandbox and the order logs behave for a device exactly as for the API key, and the device never sees the key. A body that is not a JSON object is refused with 400 `invalid_request`.
+
+**Errors** keep the API's shape and add the OAuth `error` field, with `WWW-Authenticate: Bearer realm="openalgo", error="..."` (RFC 6750):
+
+```json
+{"status": "error", "message": "This device was signed out. Sign in again from the app.", "error": "invalid_token"}
+```
+
+| Status | `error` | When |
+|---|---|---|
+| 401 | `invalid_request` | The Bearer header is empty or malformed |
+| 401 | `invalid_token` | Device sign-in is turned off or not ready on this server; the token is not valid or has expired (the app refreshes it); the device was signed out |
+| 403 | `insufficient_scope` | The device was not given this endpoint's permission (the `scope` in `WWW-Authenticate` names it); the endpoint is not for devices; Trading from devices is turned off; the account has no API key |
+| 400 | `invalid_request` | A device's body is not a JSON object |
+
+**Permissions (scope map).** Every one of the 77 method/path pairs below is mapped, and anything not mapped is refused: Trading (`write:orders`) 17, Account (`read:account`) 17, Market data (`read:market`) 25, any granted permission 1 (`POST /api/v1/ping`), and 17 not for devices whatever the token holds (`POST /api/v1/analyzer/toggle`, the Telegram bot's own endpoints, the four notify endpoints and `/api/v1/chart`). The full table is in [Scope map](../prd/device-auth.md#scope-map); the code is `utils/device_auth/api_scope_map.py`.
+
+**The daily 03:00 logout never signs a device out.** After it, a device's call answers exactly as the same call with the API key does (for example `403` "Invalid openalgo apikey" while the broker is logged out) until the broker is logged in again on the OpenAlgo web; the device needs no new approval. A password change, Sign out on the Connected devices page and a pepper rotation do sign devices out.
+
+**Signing in** uses four endpoints outside `/api/v1`, all form-encoded (RFC 8628 and RFC 6749) and answered with `Cache-Control: no-store`:
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/.well-known/openalgo-device` | Discovery: whether device sign-in is on, and every URL an app needs, built from the address it used |
+| POST | `/oauth/device/code` | Start a sign-in: a device code to poll with and a user code to show |
+| POST | `/oauth/device/token` | The device-code grant (polled every `interval` seconds) and the refresh grant |
+| POST | `/oauth/device/revoke` | The app's own Sign out (RFC 7009) |
+
+An access token lasts 15 minutes (900 s) and is renewed with the refresh token, which rotates on every use and lapses after 30 days without one. A device given Trading must be approved again 90 days after its approval.
+
 ## Registered REST Inventory
 
 The current v1 surface contains **77 method/path pairs**. A resource with both GET and POST counts as two endpoints.
@@ -158,7 +202,7 @@ The Telegram resource contributes 11 method/path pairs. Its webhook acknowledges
 
 ## WebSocket Protocol
 
-WebSocket streaming is not mounted below `/api/v1`. Clients connect to the proxy on port `8765`, authenticate, and send action messages.
+WebSocket streaming is not mounted below `/api/v1`. Clients connect to the proxy on port `8765`, authenticate, and send action messages. A signed-in device authenticates with `{"action": "authenticate", "access_token": "<token>"}` instead of the API key; see [the WebSocket format](../prompt/websockets-format.md#signed-in-devices).
 
 | Mode | Documentation |
 |---|---|
