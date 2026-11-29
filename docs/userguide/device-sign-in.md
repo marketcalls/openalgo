@@ -48,9 +48,11 @@ when it starts).
    | Market data | Quotes, depth, history, option chains and Greeks, symbol search, the live feed's market data |
    | Account | Orders, trades, positions, holdings, funds, margin, strategy runs, the live feed's order updates |
    | Trading | Place, modify and cancel orders, close positions, GTT orders, start and stop strategies |
+   | Charts | Read the chart setup you save on `/trading` (studies and their settings, chart settings, drawings and OpenScript studies) each time the app opens; custom JavaScript indicators stay on the web for now |
 
    **Trading is never ticked for you.** Tick it only if this device should
-   place orders. At least one permission must stay ticked.
+   place orders. Charts is ticked; untick it and the device reads no chart
+   setup. At least one permission must stay ticked.
 5. Press **Approve**. The device signs in within a few seconds.
 
 **The password check.** Approving needs a password check within the last 10
@@ -160,7 +162,7 @@ trade and offers **Also sign out all devices**.
   use it lapses and must be approved again.
 - **Trading lasts 90 days.** A device given Trading must be approved again 90
   days after its approval, even if it is used every day. Connected devices shows
-  the date. Devices with market data and account only have no such limit.
+  the date. Devices without Trading have no such limit.
 - **The daily 03:00 logout never signs a device out.** At 03:00 your broker
   session ends as usual; the device stays signed in to OpenAlgo. Until you log
   in to your broker again on the OpenAlgo web, the app's requests are answered
