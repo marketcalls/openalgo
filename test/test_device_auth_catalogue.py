@@ -64,14 +64,18 @@ def test_missing_pepper_is_server_not_ready(monkeypatch):
 # --- scope catalogue ----------------------------------------------------------
 
 
-def test_grantable_names_equal_the_mcp_scope_constants():
+def test_the_mcp_scopes_keep_their_names_and_charts_is_device_sign_ins_own():
     from utils import mcp_tool_registry as mcp
 
     assert scopes.grantable_names() == [
         mcp.SCOPE_READ_MARKET,
         mcp.SCOPE_READ_ACCOUNT,
         mcp.SCOPE_WRITE_ORDERS,
+        "read:charts",
     ]
+    # Charts is a device permission only: Remote MCP has no such scope.
+    registry = Path(ROOT / "utils" / "mcp_tool_registry.py").read_text(encoding="utf-8")
+    assert "read:charts" not in registry
 
 
 def test_catalogue_entries_and_default_ticks():
@@ -93,25 +97,36 @@ def test_catalogue_entries_and_default_ticks():
     assert by_name["read:account"].default_ticked is True
     for s in scopes.SCOPES:
         assert s.description
-    assert by_name["read:charts"].grantable is False
+    # Charts is grantable and ticked on the approval page; Change charts stays reserved.
+    assert by_name["read:charts"].grantable is True
+    assert by_name["read:charts"].default_ticked is True
+    assert scopes.is_grantable("read:charts") is True
     assert by_name["write:charts"].grantable is False
+    assert scopes.is_grantable("write:charts") is False
 
 
 def test_reserved_names():
-    assert scopes.reserved_names() == ["read:charts", "write:charts"]
+    assert scopes.reserved_names() == ["write:charts"]
 
 
 def test_writes_off_drops_trading_from_grantable_and_refuses_it(monkeypatch):
     monkeypatch.setenv("DEVICE_AUTH_WRITE_ENABLED", "False")
-    assert scopes.grantable_names() == ["read:market", "read:account"]
+    assert scopes.grantable_names() == ["read:market", "read:account", "read:charts"]
     with pytest.raises(scopes.InvalidScope):
         scopes.parse_requested("read:market write:orders", ["read:market"])
 
 
-@pytest.mark.parametrize("raw", ["read:charts", "write:charts", "read:market read:charts"])
+@pytest.mark.parametrize(
+    "raw", ["write:charts", "read:market write:charts", "read:charts write:charts"]
+)
 def test_reserved_scopes_are_refused(raw):
     with pytest.raises(scopes.InvalidScope):
         scopes.parse_requested(raw, ["read:market"])
+
+
+def test_charts_can_be_asked_for_alone_or_with_others():
+    assert scopes.parse_requested("read:charts", ["read:market"]) == ["read:charts"]
+    assert scopes.parse_requested("read:charts read:market", []) == ["read:market", "read:charts"]
 
 
 @pytest.mark.parametrize(
@@ -148,8 +163,8 @@ def test_first_party_clients():
     tv = clients.get_client("openalgo-tv")
     assert mobile.display_name == "OpenAlgo Mobile"
     assert tv.display_name == "OpenAlgo TV"
-    assert mobile.default_scopes == ("read:market", "read:account", "write:orders")
-    assert tv.default_scopes == ("read:market", "read:account")
+    assert mobile.default_scopes == ("read:market", "read:account", "write:orders", "read:charts")
+    assert tv.default_scopes == ("read:market", "read:account", "read:charts")
     assert clients.get_client("openalgo-desktop") is None
     assert clients.get_client("") is None
     assert clients.get_client(None) is None

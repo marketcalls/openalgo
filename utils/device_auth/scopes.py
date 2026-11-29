@@ -2,11 +2,14 @@
 
 It drives the token endpoint, the /api/v1 gate, the WebSocket proxy, the
 approval page and the Connected devices page. The pages render their checkboxes
-from this list, never from one of their own, so the chart scopes are turned on
-later by flipping ``grantable`` here.
+from this list, never from one of their own, so a scope is turned on by
+flipping ``grantable`` here.
 
-The three grantable names and meanings are Remote MCP's
-(``utils.mcp_tool_registry``).
+``read:market``, ``read:account`` and ``write:orders`` have Remote MCP's names
+and meanings (``utils.mcp_tool_registry``). ``read:charts`` (Charts) is device
+sign-in's own: chart sync's device reads under ``/chart-sync/api/``
+(docs/prd/chart-sync.md); Remote MCP has no such scope. ``write:charts`` stays
+reserved: no device writes the chart setup.
 """
 
 from __future__ import annotations
@@ -76,7 +79,8 @@ SCOPES: tuple[Scope, ...] = (
         "Charts",
         "Reading your chart layouts, indicators and their settings, drawings, "
         "custom indicators and OpenScript studies.",
-        False,
+        # Chart sync: devices read the setup the web saves (one way).
+        True,
         True,
     ),
     Scope(

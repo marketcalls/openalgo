@@ -24,7 +24,7 @@ the body names, never from everything stored:
 - **Nothing changed stores nothing** and keeps the revision.
 
 ``state_reply`` is a device's view of the store (``GET /chart-sync/api/state``,
-wired in by the device read route once device sign-in is merged): the panes on
+for the web session or a device with Charts): the panes on
 screen and their drawings within the device's budget, a content-addressed
 ETag, a 304 read from metadata alone, rows stored under an older secrets rule
 scrubbed again before anything is computed from them, every assembled reply
@@ -205,13 +205,63 @@ def _unavailable() -> ChartSyncUnavailable:
     return ChartSyncUnavailable()
 
 
+#: How long the list of a user's devices holding Charts is trusted. A sign-out
+#: counts at once all the same: each listed device is checked through device
+#: sign-in's live grant, whose cache every sign-out invalidates.
+DEVICES_READING_SECONDS = 30
+_reading_devices = LockedTTLCache(maxsize=16, ttl=DEVICES_READING_SECONDS)
+_devices_reading_log = LockedTTLCache(maxsize=1, ttl=3_600)
+
+
+def _devices_with_charts(username: str) -> tuple[str, ...]:
+    """The ids of the user's active devices whose grant holds ``read:charts``."""
+    from services import device_auth_service
+    from utils.device_auth.scopes import READ_CHARTS
+
+    listed = device_auth_service.list_devices(username)
+    return tuple(row["device_id"] for row in listed["active"] if READ_CHARTS in row["scopes"])
+
+
 def devices_reading(username: str) -> bool:
     """Whether any live device grant of this user may read charts.
 
-    Hard-wired False until device sign-in is merged (deferred task D3); the web
-    shows nothing about chart sync while it is False.
+    True when a device of the user is signed in now (not signed out, within its
+    lifetime) with ``read:charts``, read through device sign-in's own readers:
+    its Connected devices list, trusted for :data:`DEVICES_READING_SECONDS`,
+    and then each listed device's live grant, so a sign-out or a refresh that
+    drops Charts counts at once while a device approved meanwhile shows within
+    30 seconds. False while device sign-in is off or not ready, while its
+    tables do not exist (no device has signed in), and when the devices cannot
+    be read (logged once an hour); the web shows nothing about chart sync while
+    it is False.
     """
-    return False
+    from utils.device_auth import device_auth_ready
+    from utils.device_auth.scopes import READ_CHARTS, is_grantable
+
+    if not isinstance(username, str) or not username:
+        return False
+    ready, _reason = device_auth_ready()
+    if not ready or not is_grantable(READ_CHARTS):
+        return False
+    try:
+        from services import device_auth_service
+
+        listed = _reading_devices.get_or_load(username, lambda: _devices_with_charts(username))
+        for device_id in listed:
+            grant = device_auth_service.live_grant(device_id)
+            if grant is not None and grant.username == username and READ_CHARTS in grant.scopes:
+                return True
+        return False
+    except OperationalError as exc:
+        if "no such table" in str(exc.orig).lower():
+            return False
+        if _first_time(_devices_reading_log):
+            logger.exception("Could not tell whether a device reads the chart setup")
+        return False
+    except Exception:
+        if _first_time(_devices_reading_log):
+            logger.exception("Could not tell whether a device reads the chart setup")
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -1264,6 +1314,71 @@ def state_reply(
             raise _unavailable() from None
         raise
     return _refused(_REFUSED_BUSY)
+
+
+#: The skip reason a device's manifest gives each custom JavaScript indicator.
+NOT_ON_DEVICES = "not_on_devices"
+
+
+def device_manifest(manifest: dict) -> tuple[dict, str]:
+    """The module manifest a device gets, and its digest.
+
+    **No custom JavaScript indicator is offered to a device in this release**
+    (OpenAlgo 2.0.3.7 with app 0.2.0, owner decision): on a phone one must run
+    in a worker the app does not ship yet. So ``indicators`` is empty and each
+    indicator the listing offers moves to ``skipped`` as ``{"file", "reason":
+    "not_on_devices"}``, next to the listing's own skips (``contains_credential``
+    and the rest, kept as they are), sorted by file. The phone drops each study
+    whose id ``custom_ids`` names, says it is not supported on this phone yet,
+    and still gets built-ins, OpenScript studies, settings and drawings.
+    OpenScript entries are as listed.
+
+    The digest is the SHA-256 of this manifest's canonical JSON: it changes
+    whenever what a device reads does, and editing an indicator file leaves a
+    device's ETag as it was.
+
+    Args:
+        manifest: ``Manifest.as_json()`` of the account's listing.
+
+    Returns:
+        ``(manifest for a device, its digest)``.
+    """
+    skipped = [dict(item) for item in manifest.get("skipped", ())]
+    skipped.extend(
+        {"file": entry["file"], "reason": NOT_ON_DEVICES}
+        for entry in manifest.get("indicators", ())
+    )
+    skipped.sort(key=lambda item: item["file"])
+    view = {
+        "indicators": [],
+        "openscript": [dict(entry) for entry in manifest.get("openscript", ())],
+        "skipped": skipped,
+    }
+    return view, sha256_hex(canonical_json(view))
+
+
+_REFUSED_FACTS = (
+    "Instrument details were not sent to a device: a saved key or token was in them. "
+    "Look for a symbol or a setting that holds one."
+)
+
+
+def checked_reply(payload: dict, credentials: Sequence[str]) -> tuple[int, dict[str, str], bytes]:
+    """Any other JSON reply to a device, searched for every credential before it leaves.
+
+    Args:
+        payload: The reply.
+        credentials: Every credential the server holds for the account.
+
+    Returns:
+        200 with the payload as ASCII JSON, or 503 ``check_unavailable`` (logged
+        once an hour at ERROR, never the value) when it holds one, raw or as
+        JSON writes it.
+    """
+    body = _text(payload)
+    if _holds_credential(body, _patterns(credentials)):
+        return _refused(_REFUSED_FACTS)
+    return 200, {"Content-Type": "application/json", **_HEADERS}, body.encode("ascii")
 
 
 def _ok(username: str, etag: str, body: str, accept_encoding: str | None):

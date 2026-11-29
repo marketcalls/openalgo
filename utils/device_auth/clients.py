@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from utils.device_auth.scopes import READ_ACCOUNT, READ_MARKET, WRITE_ORDERS
+from utils.device_auth.scopes import READ_ACCOUNT, READ_CHARTS, READ_MARKET, WRITE_ORDERS
 
 #: Longest device name kept.
 DEVICE_NAME_MAX = 40
@@ -33,9 +33,13 @@ class DeviceClient:
 
 FIRST_PARTY_CLIENTS: dict[str, DeviceClient] = {
     "openalgo-mobile": DeviceClient(
-        "openalgo-mobile", "OpenAlgo Mobile", (READ_MARKET, READ_ACCOUNT, WRITE_ORDERS)
+        "openalgo-mobile",
+        "OpenAlgo Mobile",
+        (READ_MARKET, READ_ACCOUNT, WRITE_ORDERS, READ_CHARTS),
     ),
-    "openalgo-tv": DeviceClient("openalgo-tv", "OpenAlgo TV", (READ_MARKET, READ_ACCOUNT)),
+    "openalgo-tv": DeviceClient(
+        "openalgo-tv", "OpenAlgo TV", (READ_MARKET, READ_ACCOUNT, READ_CHARTS)
+    ),
 }
 
 

@@ -349,7 +349,10 @@ def test_the_catalogue_lists_the_scopes_with_labels_and_default_ticks(client):
     assert by_name["write:orders"]["label"] == "Trading"
     assert by_name["write:orders"]["default_ticked"] is False
     assert by_name["write:orders"]["grantable"] is True
-    assert by_name["read:charts"]["grantable"] is False
+    assert by_name["read:charts"]["label"] == "Charts"
+    assert by_name["read:charts"]["grantable"] is True
+    assert by_name["read:charts"]["default_ticked"] is True
+    assert by_name["write:charts"]["grantable"] is False
     assert all(s["description"] for s in body["scopes"])
     assert body["device_auth_enabled"] is True
     assert body["write_enabled"] is True
@@ -392,7 +395,12 @@ def test_lookup_on_the_same_network_shows_the_code(client, audit_path):
     assert request["same_network"] is True
     assert request["user_code"] == start.user_code
     assert request["client_name"] == "OpenAlgo Mobile"
-    assert [s["name"] for s in request["scopes"]] == ["read:market", "read:account", "write:orders"]
+    assert [s["name"] for s in request["scopes"]] == [
+        "read:market",
+        "read:account",
+        "write:orders",
+        "read:charts",
+    ]
     viewed = _events(audit_path, "request.viewed")
     assert viewed[0]["viewer"] == "trader"
 
@@ -523,7 +531,7 @@ def test_approve_refusals_each_have_their_sentence(app, api_keys):
 
     start = _start()
     _expect(_approve(client, start, scopes=()), 400, "invalid_scope")
-    _expect(_approve(client, start, scopes=("read:charts",)), 400, "invalid_scope")
+    _expect(_approve(client, start, scopes=("write:charts",)), 400, "invalid_scope")
 
     api_keys.users = set()
     _expect(_approve(client, start), 409, "no_api_key")

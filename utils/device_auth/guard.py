@@ -56,6 +56,7 @@ _WHAT = {
     "read:market": "to read market data",
     "read:account": "to see your account",
     "write:orders": "to trade",
+    "read:charts": "to read charts",
 }
 
 #: RFC 6750 section 2.1 b64token.

@@ -50,6 +50,8 @@ DEVICE_CODE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 REFRESH_GRANT = "refresh_token"
 #: What an app compares to decide whether it can sign in here (not a version string).
 DEVICE_AUTH_VERSION = 1
+#: The chart sync read API's version, in discovery's ``chart_sync`` block.
+CHART_SYNC_VERSION = 1
 FORM_TYPE = "application/x-www-form-urlencoded"
 
 HTTPS_REQUIRED = "Use this server's https address to sign in."
@@ -235,8 +237,23 @@ def discovery():
             "scopes_reserved": reserved_names(),
             "api_bearer": True,
             "websocket": websocket_hint(base),
+            "chart_sync": _chart_sync_block(base),
         }
     )
+
+
+def _chart_sync_block(base: str) -> dict:
+    """Where a device with Charts reads the web's chart setup (docs/prd/chart-sync.md).
+
+    Built from the same device-facing base as every other URL here, so an app
+    never builds these paths itself.
+    """
+    return {
+        "version": CHART_SYNC_VERSION,
+        "state_endpoint": f"{base}/chart-sync/api/state",
+        "module_endpoint": f"{base}/chart-sync/api/modules/",
+        "instrument_endpoint": f"{base}/chart-sync/api/instrument",
+    }
 
 
 # -- device authorization (RFC 8628 section 3.1) ---------------------------------------

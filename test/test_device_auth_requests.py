@@ -107,7 +107,7 @@ def test_a_new_request_is_pending_and_stores_digests_only(audit_path):
     assert row.status == "pending"
     assert row.device_code_digest == codes.digest(start.device_code)
     assert row.user_code_digest == codes.digest(codes.normalize_user_code(start.user_code))
-    assert row.requested_scopes == "read:market read:account write:orders"
+    assert row.requested_scopes == "read:market read:account write:orders read:charts"
     assert row.request_ip == LAN_DEVICE
     assert row.request_network == "local network"
     assert row.request_host == "192.168.1.20:5000"
@@ -121,7 +121,12 @@ def test_a_new_request_is_pending_and_stores_digests_only(audit_path):
     entry = created[0]
     assert entry["client_id"] == "openalgo-mobile"
     assert entry["network"] == "local network"
-    assert entry["scopes_requested"] == ["read:market", "read:account", "write:orders"]
+    assert entry["scopes_requested"] == [
+        "read:market",
+        "read:account",
+        "write:orders",
+        "read:charts",
+    ]
     text = audit_path.read_text(encoding="utf-8")
     for secret in plain:
         assert secret not in text
@@ -131,7 +136,7 @@ def test_unknown_client_and_bad_scope_are_refused():
     with pytest.raises(svc.DeviceFlowError) as err:
         _start(client_id="openalgo-desktop")
     assert err.value.error == "invalid_client"
-    for scope in ("read:charts", "admin", "read:market write:charts"):
+    for scope in ("write:charts", "admin", "read:market write:charts"):
         with pytest.raises(svc.DeviceFlowError) as err:
             _start(scope=scope)
         assert err.value.error == "invalid_scope"
@@ -210,9 +215,15 @@ def test_lookup_on_the_same_network(audit_path, clock):
     assert page["show_code"] is True
     assert page["user_code"] == start.user_code
     ticks = {s["name"]: s["ticked"] for s in page["scopes"]}
-    assert ticks == {"read:market": True, "read:account": True, "write:orders": False}
+    assert ticks == {
+        "read:market": True,
+        "read:account": True,
+        "write:orders": False,
+        "read:charts": True,
+    }
     labels = {s["name"]: s["label"] for s in page["scopes"]}
     assert labels["write:orders"] == "Trading"
+    assert labels["read:charts"] == "Charts"
     viewed = [e for e in _events(audit_path) if e["event"] == "request.viewed"]
     assert viewed and viewed[0]["viewer"] == "trader" and viewed[0]["same_network"] is True
 
@@ -272,7 +283,7 @@ def test_writes_off_hides_trading_on_the_page(monkeypatch):
     start = _start()
     monkeypatch.setenv("DEVICE_AUTH_WRITE_ENABLED", "False")
     page = svc.lookup_request(user_code=start.user_code, viewer="trader", viewer_ip=LAN_BROWSER)
-    assert [s["name"] for s in page["scopes"]] == ["read:market", "read:account"]
+    assert [s["name"] for s in page["scopes"]] == ["read:market", "read:account", "read:charts"]
 
 
 # --- approve -------------------------------------------------------------------
@@ -353,7 +364,7 @@ def test_trading_is_granted_only_when_posted():
 
 @pytest.mark.parametrize(
     "scopes",
-    [(), ("read:charts",), ("admin",), ("read:market", "read:charts"), "read:market", None],
+    [(), ("write:charts",), ("admin",), ("read:market", "write:charts"), "read:market", None],
 )
 def test_bad_scope_sets_are_refused(scopes):
     start = _start()

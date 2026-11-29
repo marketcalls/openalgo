@@ -1,9 +1,10 @@
 """Remote MCP stays exactly as it is (device-auth owner decision 11).
 
 Chart sync changes no file of Remote MCP, adds no scope to MCP's
-authorization-server metadata and registers no route where MCP's live. The
-deferred device routes add the token refusals (an MCP access token on the
-chart sync routes, a device token on /mcp); this pins what can be pinned now.
+authorization-server metadata and registers no route where MCP's live. With
+Charts grantable to devices, a device token holding ``read:charts`` is still
+refused on ``/mcp``; an MCP access token on the chart sync routes is refused
+in ``test_chart_sync_read_routes.py`` and ``test_chart_sync_instrument_route.py``.
 """
 
 from __future__ import annotations
@@ -14,6 +15,8 @@ from pathlib import Path
 
 import pytest
 from flask import Flask
+
+from test.test_device_auth_tokens import oauth_store  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -115,3 +118,37 @@ def test_chart_sync_never_imports_remote_mcp():
             "mcp_oauth",
         ):
             assert module not in text, f"{path.name} names {module}"
+
+
+def test_a_device_token_with_charts_is_refused_on_mcp(oauth_store, monkeypatch, tmp_path):  # noqa: F811
+    import blueprints.mcp_http as mcp_http
+    from limiter import limiter
+    from utils import oauth_tokens
+    from utils.device_auth import tokens
+
+    monkeypatch.setattr(mcp_http, "init_http_transport", lambda: None)
+    monkeypatch.setattr(mcp_http, "_AUDIT_PATH", tmp_path / "mcp.jsonl")
+    app = Flask(__name__)
+    app.config["TESTING"] = True
+    app.config["RATELIMIT_ENABLED"] = False
+    limiter.init_app(app)
+    app.register_blueprint(mcp_http.mcp_http_bp)
+    client = app.test_client()
+    ping = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+
+    device_token, _, _ = tokens.issue_device_access_token(
+        username="trader",
+        client_id="openalgo-mobile",
+        grant_public_id="gid-charts",
+        scope="read:market read:charts",
+    )
+    with pytest.raises(oauth_tokens.AccessTokenError):
+        oauth_tokens.verify_access_token(device_token)
+    refused = client.post("/mcp", json=ping, headers={"Authorization": f"Bearer {device_token}"})
+    assert refused.status_code == 401
+
+    mcp_token, _, _ = oauth_tokens.issue_access_token(
+        user_id=1, client_id="claude", scope="read:market"
+    )
+    ok = client.post("/mcp", json=ping, headers={"Authorization": f"Bearer {mcp_token}"})
+    assert ok.status_code == 200

@@ -51,8 +51,15 @@ function catalogue(over: Partial<Catalogue> = {}): Catalogue {
         name: 'read:charts',
         label: 'Charts',
         description: 'Chart layouts.',
-        grantable: false,
+        grantable: true,
         default_ticked: true,
+      },
+      {
+        name: 'write:charts',
+        label: 'Change charts',
+        description: 'Saving chart layouts.',
+        grantable: false,
+        default_ticked: false,
       },
     ],
     device_auth_enabled: true,
@@ -467,6 +474,39 @@ describe('signed in', () => {
     await screen.findByText('Done. Go back to your device; it signs in within a few seconds.')
     const sent = calls.find((c) => c.url.includes('/request/approve'))
     expect(sent?.body?.scopes).toEqual(['read:market', 'read:account', 'write:orders'])
+  })
+
+  it('offers Charts ticked when the device asks for it, and sends it', async () => {
+    const asked = pending()
+    asked.scopes = [
+      ...asked.scopes,
+      { name: 'read:charts', label: 'Charts', description: 'Chart layouts.', ticked: true },
+    ]
+    serve({ lookup: asked })
+    open()
+    const charts = await screen.findByRole('checkbox', { name: 'Charts' })
+    expect(charts).toBeChecked()
+    expect(screen.getByText('Chart layouts.')).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Trading' })).not.toBeChecked()
+    fireEvent.click(await approveButton())
+    await screen.findByText('Done. Go back to your device; it signs in within a few seconds.')
+    const sent = calls.find((c) => c.url.includes('/request/approve'))
+    expect(sent?.body?.scopes).toEqual(['read:market', 'read:account', 'read:charts'])
+  })
+
+  it('lets the trader untick Charts before approving', async () => {
+    const asked = pending()
+    asked.scopes = [
+      ...asked.scopes,
+      { name: 'read:charts', label: 'Charts', description: 'Chart layouts.', ticked: true },
+    ]
+    serve({ lookup: asked })
+    open()
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Charts' }))
+    fireEvent.click(await approveButton())
+    await screen.findByText('Done. Go back to your device; it signs in within a few seconds.')
+    const sent = calls.find((c) => c.url.includes('/request/approve'))
+    expect(sent?.body?.scopes).toEqual(['read:market', 'read:account'])
   })
 
   it('leaves out a scope the catalogue says is not grantable now', async () => {

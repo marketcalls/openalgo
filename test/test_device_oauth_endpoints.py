@@ -181,13 +181,19 @@ def test_discovery_lists_every_field_with_urls_from_the_request_host(client):
         "grant_types_supported": [DEVICE_GRANT, "refresh_token"],
         "token_endpoint_auth_methods_supported": ["none"],
         "clients_supported": ["openalgo-mobile", "openalgo-tv"],
-        "scopes_supported": ["read:market", "read:account", "write:orders"],
-        "scopes_reserved": ["read:charts", "write:charts"],
+        "scopes_supported": ["read:market", "read:account", "write:orders", "read:charts"],
+        "scopes_reserved": ["write:charts"],
         "api_bearer": True,
         "websocket": {
             "url": "ws://192.168.1.20:8765",
             "auth_field": "access_token",
             "reachable_from_network": True,
+        },
+        "chart_sync": {
+            "version": 1,
+            "state_endpoint": f"{LAN_BASE}/chart-sync/api/state",
+            "module_endpoint": f"{LAN_BASE}/chart-sync/api/modules/",
+            "instrument_endpoint": f"{LAN_BASE}/chart-sync/api/instrument",
         },
     }
     assert major_minor.count(".") == 1
@@ -199,6 +205,32 @@ def test_discovery_on_a_domain_install_uses_the_configured_websocket(client, mon
     assert body["token_endpoint"] == "https://demo.openalgo.in/oauth/device/token"
     assert body["verification_uri"] == "https://demo.openalgo.in/device"
     assert body["websocket"]["url"] == "wss://demo.openalgo.in/ws"
+    assert body["chart_sync"] == {
+        "version": 1,
+        "state_endpoint": "https://demo.openalgo.in/chart-sync/api/state",
+        "module_endpoint": "https://demo.openalgo.in/chart-sync/api/modules/",
+        "instrument_endpoint": "https://demo.openalgo.in/chart-sync/api/instrument",
+    }
+
+
+def test_the_chart_sync_block_follows_the_address_the_device_used(client):
+    """A LAN address and a domain each get their own URLs; the reply is never cached."""
+    lan = _discover(client, base="http://192.168.1.20:5000")
+    domain = _discover(client, base="https://demo.openalgo.in", ip=INTERNET_DEVICE)
+
+    assert lan.get_json()["chart_sync"]["state_endpoint"] == (
+        "http://192.168.1.20:5000/chart-sync/api/state"
+    )
+    assert domain.get_json()["chart_sync"]["state_endpoint"] == (
+        "https://demo.openalgo.in/chart-sync/api/state"
+    )
+    for resp in (lan, domain):
+        assert resp.headers["Cache-Control"] == "no-store"
+        assert "Host" in resp.headers["Vary"]
+        block = resp.get_json()["chart_sync"]
+        base = block["state_endpoint"].removesuffix("/chart-sync/api/state")
+        assert block["module_endpoint"] == f"{base}/chart-sync/api/modules/"
+        assert block["instrument_endpoint"] == f"{base}/chart-sync/api/instrument"
 
 
 def test_discovery_says_https_behind_a_trusted_proxy(client):
@@ -220,6 +252,7 @@ def test_discovery_with_the_switch_off_says_turned_off(client, monkeypatch):
         "device_auth_version": 1,
         "reason": "turned_off",
     }
+    assert "chart_sync" not in resp.get_json()
 
 
 def test_discovery_with_a_short_pepper_says_server_not_ready(client, monkeypatch):
@@ -232,7 +265,7 @@ def test_discovery_with_writes_off_leaves_trading_out(client, monkeypatch):
     monkeypatch.setenv("DEVICE_AUTH_WRITE_ENABLED", "False")
     body = _discover(client).get_json()
     assert "write:orders" not in body["scopes_supported"]
-    assert body["scopes_supported"] == ["read:market", "read:account"]
+    assert body["scopes_supported"] == ["read:market", "read:account", "read:charts"]
 
 
 def test_discovery_with_a_bad_host_is_invalid_request_and_echoes_nothing(client):
@@ -283,12 +316,49 @@ def test_code_without_a_client_is_invalid_request(client):
     assert resp.get_json()["error"] == "invalid_request"
 
 
-def test_code_with_a_reserved_scope_is_invalid_scope(client):
-    resp = _post(
-        client, "/oauth/device/code", {"client_id": "openalgo-mobile", "scope": "read:charts"}
-    )
+@pytest.mark.parametrize("scope", ["write:charts", "read:charts write:charts"])
+def test_code_with_a_reserved_scope_is_invalid_scope(client, scope):
+    resp = _post(client, "/oauth/device/code", {"client_id": "openalgo-mobile", "scope": scope})
     assert resp.status_code == 400
     assert resp.get_json()["error"] == "invalid_scope"
+
+
+@pytest.mark.parametrize(
+    "client_id, expected",
+    [
+        ("openalgo-mobile", "read:market read:account write:orders read:charts"),
+        ("openalgo-tv", "read:market read:account read:charts"),
+    ],
+)
+def test_code_with_no_scope_asks_for_the_clients_defaults_with_charts(client, client_id, expected):
+    from database import device_auth_db as db
+    from utils.device_auth import codes
+
+    start = _code(client, client_id=client_id).get_json()
+
+    db.db_session.expire_all()
+    row = (
+        db.db_session.query(db.DeviceAuthorization)
+        .filter_by(device_code_digest=codes.digest(start["device_code"]))
+        .one()
+    )
+    assert row.requested_scopes == expected
+    page = svc.lookup_request(user_code=start["user_code"], viewer="trader", viewer_ip=LAN_BROWSER)
+    charts = next(s for s in page["scopes"] if s["name"] == "read:charts")
+    assert charts == {
+        "name": "read:charts",
+        "label": "Charts",
+        "description": (
+            "Reading your chart layouts, indicators and their settings, drawings, "
+            "custom indicators and OpenScript studies."
+        ),
+        "ticked": True,
+    }
+
+
+def test_code_asking_for_charts_alone_is_accepted(client):
+    resp = _post(client, "/oauth/device/code", {"client_id": "openalgo-tv", "scope": "read:charts"})
+    assert resp.status_code == 200
 
 
 def test_too_many_pending_requests_is_429_with_retry_after(client):
@@ -363,6 +433,22 @@ def test_a_refresh_asking_for_more_is_invalid_scope(client, clock):
     resp = _refresh(client, tokens_["refresh_token"], scope="read:market write:orders")
     assert resp.status_code == 400
     assert resp.get_json()["error"] == "invalid_scope"
+
+
+def test_a_refresh_cannot_add_charts_to_a_device_approved_without_it(client, clock):
+    """Charts was not ticked: the device must sign in again to get it."""
+    tokens_ = _signed_in(client, clock, scopes=("read:market", "read:account"))
+    assert "read:charts" not in tokens_["scope"].split()
+
+    widened = _refresh(client, tokens_["refresh_token"], scope="read:market read:charts")
+    assert widened.status_code == 400
+    assert widened.get_json()["error"] == "invalid_scope"
+
+    kept = _refresh(client, tokens_["refresh_token"])
+    assert kept.status_code == 200
+    assert "read:charts" not in kept.get_json()["scope"].split()
+    claims = tokens.verify_device_access_token(kept.get_json()["access_token"])
+    assert "read:charts" not in claims["scope"].split()
 
 
 def test_missing_parameters_are_invalid_request(client):

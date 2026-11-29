@@ -1339,6 +1339,21 @@ missing. A symbolic link, or a path that resolves outside its folder, is
 skipped (`outside_folder`); `send_from_directory` on the web routes follows
 links inside the folder, the device route does not.
 
+**What a device gets in OpenAlgo 2.0.3.7 (app 0.2.0): no custom JavaScript
+indicator** (owner decision, open point 1). The web session's state reply
+carries the listing as above. A device's carries it with `indicators: []`, and
+each indicator the listing would offer moved to `skipped` as `{"file",
+"reason": "not_on_devices"}` beside the listing's own skips (which keep their
+reasons), sorted by file; OpenScript entries are unchanged
+(`chart_sync_service.device_manifest`). Its digest, part of the ETag, is the
+SHA-256 of that manifest's canonical JSON, so editing an indicator file does
+not change a device's ETag. `custom_ids` is sent as stored, so the phone drops
+each study a custom module registered and says it is not supported on this
+phone yet. `GET /chart-sync/api/modules/<sha256>` answers a device naming an
+indicator's hash with a JSON 404, `reason: "not_on_devices"`, and never its
+bytes; OpenScript sources are served. Devices get custom indicators once the
+worker loader ships ([Indicator code on a device](#indicator-code-on-a-device)).
+
 ### A module never carries a credential to a device
 
 Every file's bytes are checked for every credential the server holds for the
