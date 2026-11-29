@@ -30,6 +30,14 @@ vi.mock('@/utils/toast', () => ({
   showToast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
 }))
 
+/** The drawing tier, fetched only for a 1.9.x array: a fetch can be made to fail. */
+const drawTier = vi.hoisted(() => ({ fail: false, fetches: 0 }))
+vi.mock('openalgo-charts/draw', async (importOriginal) => {
+  drawTier.fetches++
+  if (drawTier.fail) throw new Error('The drawing tier could not be fetched')
+  return importOriginal()
+})
+
 const HERE = dirname(fileURLToPath(import.meta.url))
 const FIRST_RUN = JSON.parse(
   readFileSync(resolve(HERE, '../../../test/fixtures/chart_sync/put_first_run.json'), 'utf-8')
@@ -248,6 +256,8 @@ const page = {
   customIds: {} as Record<string, string>,
   ready: true,
   panes: ['p0', 'p1'],
+  /** Entries the page cannot read now (storage refused). */
+  unreadable: new Set<EntryKey>(),
 }
 
 const sources = (): ChartSyncSources | null =>
@@ -257,6 +267,7 @@ const sources = (): ChartSyncSources | null =>
         workspace: () => page.workspace(),
         entry: (key) => {
           const { context } = parseEntryKey(key)
+          if (page.unreadable.has(key)) return undefined
           if (context === 'grid') return localStorage.getItem(gridStorageKey(key))
           return context === page.context ? (page.maps.get(key) ?? null) : undefined
         },
@@ -344,6 +355,7 @@ beforeEach(() => {
   page.customIds = {}
   page.ready = true
   page.panes = ['p0', 'p1']
+  page.unreadable = new Set()
   visibility = 'visible'
   Object.defineProperty(document, 'visibilityState', {
     configurable: true,
@@ -396,23 +408,75 @@ describe('the first run', () => {
     expect(idle).toHaveBeenCalled()
   })
 
-  it('still sends the drawings when the workspace cannot be captured, and the workspace later', async () => {
+  it('still sends the drawings when the workspace cannot be built, and the workspace after the next load, as first_run', async () => {
+    // A new browser: a pane with no instrument stored yet and none loaded.
     let broken = true
     page.workspace = () => {
-      if (broken) throw new Error('Chart history is loading')
+      if (broken) throw new Error('A chart has no instrument yet')
       return workspaceAt()
     }
-    mount()
+    const { result } = mount()
     await wait(100)
     expect(server.bodies).toHaveLength(1)
     expect(server.bodies[0].workspace).toBeUndefined()
     expect(keysOf(server.bodies[0])).toHaveLength(3)
-    broken = false
+
+    // An unrelated drawing edit goes alone, as replace: never the first run's workspace.
     press()
+    localStorage.setItem('oa-trading-p0-draw:NSE:INFY', doc(1501))
+    act(() => result.current.changed(draw('p0', 'NSE:INFY')))
     await wait(2100)
     expect(server.bodies).toHaveLength(2)
     expect(server.bodies[1].mode).toBe('replace')
-    expect(server.bodies[1].workspace).toBeDefined()
+    expect(server.bodies[1].workspace).toBeUndefined()
+    expect(keysOf(server.bodies[1])).toEqual(['grid|p0|NSE:INFY'])
+    // Nor is it kept for the next load as a pending replace.
+    setVisibility('hidden')
+    expect(localStorage.getItem(`oa-chart-sync:${ACCOUNT}:pending`)).toBeNull()
+    setVisibility('visible')
+
+    // The pane's first load lets it be built: it goes up as the first run would have sent it.
+    broken = false
+    act(() => result.current.changed({ pane: 'p1', change: { kind: 'loaded' } }))
+    await wait(2100)
+    expect(server.bodies).toHaveLength(3)
+    expect(server.bodies[2]).toMatchObject({ mode: 'first_run', store_id: STORE, base_revision: 2 })
+    expect(server.bodies[2].workspace).toBeDefined()
+    expect(keysOf(server.bodies[2])).toEqual([])
+    await wait(60_000)
+    expect(server.bodies).toHaveLength(3)
+  })
+
+  it('sends an entry the first run could not read as first_run once it can be read', async () => {
+    page.unreadable.add('grid|p1|NSE:M%26M')
+    const { result } = mount()
+    await wait(100)
+    expect(keysOf(server.bodies[0]).sort()).toEqual(['grid|p0|NSE:INFY', 'grid|p0|NSE_INDEX:NIFTY'])
+    page.unreadable.clear()
+    act(() => result.current.changed({ pane: 'p1', change: { kind: 'loaded' } }))
+    await wait(2100)
+    expect(server.bodies).toHaveLength(2)
+    expect(server.bodies[1].mode).toBe('first_run')
+    expect(keysOf(server.bodies[1])).toEqual(['grid|p1|NSE:M%26M'])
+  })
+
+  it('gives a leftover of the first run up to a trader change of the same part, which goes as replace', async () => {
+    let broken = true
+    page.workspace = () => {
+      if (broken) throw new Error('A chart has no instrument yet')
+      return workspaceAt('15m')
+    }
+    const { result } = mount()
+    await wait(100)
+    expect(server.bodies).toHaveLength(1)
+    press()
+    broken = false
+    act(() => result.current.changed({ pane: 'p0', change: { kind: 'stored', key: 'interval' } }))
+    await wait(2100)
+    expect(server.bodies.map((body) => body.mode)).toEqual(['first_run', 'replace'])
+    expect(server.bodies[1].workspace?.panes[0].interval).toBe('15m')
+    await wait(60_000)
+    expect(server.bodies).toHaveLength(2)
   })
 
   it('also uploads the entries of a named workspace on screen, under its context', async () => {
@@ -773,6 +837,74 @@ describe('what the server removed', () => {
 })
 
 describe('failures', () => {
+  it('tries a part it cannot build or read again with the next history load, never on a timer', async () => {
+    const { result } = await synced()
+    press()
+    let captures = 0
+    let broken = true
+    page.workspace = () => {
+      captures++
+      if (broken) throw new Error('A chart has no instrument yet')
+      return workspaceAt('1h')
+    }
+    page.unreadable.add('grid|p0|NSE:INFY')
+    localStorage.setItem('oa-trading-p0-draw:NSE:INFY', doc(1511))
+    act(() => result.current.changed({ page: 'workspace' }))
+    act(() => result.current.changed(draw('p0', 'NSE:INFY')))
+    await wait(2100)
+    expect(captures).toBe(1)
+    expect(server.bodies).toEqual([])
+    await wait(600_000)
+    expect(captures).toBe(1)
+    expect(server.bodies).toEqual([])
+    // Both are still unsent changes: kept for the next load if the page closes.
+    setVisibility('hidden')
+    expect(
+      JSON.parse(localStorage.getItem(`oa-chart-sync:${ACCOUNT}:pending`)!).keys.sort()
+    ).toEqual(['#workspace', 'grid|p0|NSE:INFY'].sort())
+    setVisibility('visible')
+
+    broken = false
+    page.unreadable.clear()
+    act(() => result.current.changed({ pane: 'p1', change: { kind: 'loaded' } }))
+    await wait(2100)
+    expect(captures).toBe(2)
+    expect(server.bodies).toHaveLength(1)
+    expect(server.bodies[0].mode).toBe('replace')
+    expect(server.bodies[0].workspace?.panes[0].interval).toBe('1h')
+    expect(keysOf(server.bodies[0])).toEqual(['grid|p0|NSE:INFY'])
+    await wait(600_000)
+    expect(captures).toBe(2)
+    expect(server.bodies).toHaveLength(1)
+  })
+
+  it('fetches the drawing tier again with the next history load, not on a timer, when it could not be fetched', async () => {
+    const { result } = await synced()
+    press()
+    drawTier.fail = true
+    const fetches = drawTier.fetches
+    localStorage.setItem(
+      'oa-trading-p0-draw:NSE:SBIN',
+      JSON.stringify([
+        { id: 'old1', tool: 'horizontal-line', paneIndex: 0, points: [{ time: 60, price: 800 }] },
+      ])
+    )
+    act(() => result.current.changed(draw('p0', 'NSE:SBIN')))
+    await wait(2100)
+    expect(drawTier.fetches).toBe(fetches + 1)
+    await wait(600_000)
+    expect(drawTier.fetches).toBe(fetches + 1)
+    expect(server.bodies).toEqual([])
+    drawTier.fail = false
+    act(() => result.current.changed({ pane: 'p0', change: { kind: 'loaded' } }))
+    await wait(2100)
+    expect(drawTier.fetches).toBe(fetches + 2)
+    // The tier itself loads from disk here, outside the fake clock.
+    await act(() => vi.waitFor(() => expect(server.bodies).toHaveLength(1)))
+    expect(keysOf(server.bodies[0])).toEqual(['grid|p0|NSE:SBIN'])
+    expect(server.bodies[0].drawings?.grid.p0['NSE:SBIN']).toMatchObject({ version: 2 })
+  })
+
   it('halves the request on an HTML 413 and sends again, with no toast', async () => {
     server.devicesReading = true
     for (let index = 0; index < 12; index++)

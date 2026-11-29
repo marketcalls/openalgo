@@ -20,7 +20,11 @@
  * - **First run:** with nothing acknowledged yet, or after the server's copy
  *   was replaced, every grid entry and every entry of the context on screen
  *   goes up as `first_run`, read in idle chunks, in parts, acknowledged after
- *   the last. Every part answered is settled, whatever the answer.
+ *   the last. Every part answered is settled, whatever the answer. A part it
+ *   could not build or read then (a chart with no instrument yet) still goes
+ *   as `first_run` later, never as `replace`, unless the trader changes it.
+ * - **A part that cannot be built or read now** waits: it is tried again with
+ *   the next save or history load, never on a timer.
  * - **Failures** are kept to `console.debug` and retried a few times; a 400 is
  *   final for its body (a CSRF one is resent once with a fresh token), a 413
  *   splits further. Every promise is caught.
@@ -161,6 +165,25 @@ const emptyDirty = (): Dirty => ({
   entries: new Set(),
 })
 
+const anyDirty = (dirty: Dirty): boolean =>
+  dirty.workspace || dirty.preferences || dirty.customIds || dirty.entries.size > 0
+
+/** Add the parts of `from` to `into`. */
+function addDirty(into: Dirty, from: Dirty): void {
+  if (from.workspace) into.workspace = true
+  if (from.preferences) into.preferences = true
+  if (from.customIds) into.customIds = true
+  for (const key of from.entries) into.entries.add(key)
+}
+
+/** What a build could not make or read now: the parts to try again. */
+function leftOver(changes: ChartSyncChanges): Dirty {
+  const left = emptyDirty()
+  left.workspace = changes.workspaceFailed
+  for (const key of changes.unreadable) left.entries.add(key)
+  return left
+}
+
 function forgetContext(settled: Settled, context: string, pane?: string): void {
   const prefix = pane === undefined ? `${context}|` : `${context}|${pane}|`
   for (const key of Object.keys(settled.entries))
@@ -203,6 +226,21 @@ class ChartSyncOwner {
   private readonly host: Host
   private live = true
   private dirty: Dirty = emptyDirty()
+  /**
+   * Parts a save could not build or read now (a chart with no instrument yet,
+   * storage refused, the drawing tier not fetched, an entry of a context off
+   * screen). They go back into the next save or with the next history load,
+   * never on a timer of their own.
+   */
+  private waiting: Dirty = emptyDirty()
+  /**
+   * The same, left by a first run: sent as `first_run` once they can be,
+   * because this browser's first run never replaces another browser's setup.
+   * A trader change to one of them sends it as `replace` instead. Kept for the
+   * page's life only: at close they are not written as `:pending`, which
+   * would send them as `replace`.
+   */
+  private firstLeft: { dirty: Dirty; replaced: boolean } | null = null
   private readonly deleteQueue = new Set<string>()
   /** The context last seen on screen. */
   private context: ChartSyncContext | null = null
@@ -315,8 +353,9 @@ class ChartSyncOwner {
       } else {
         for (const key of change.keys ?? []) marked = mark(signal.pane, key) || marked
         // A load marks nothing by itself. It lets a part that could not be
-        // captured before be tried again, when something is still waiting.
-        if (!marked && this.hasWork() && this.timer === null && !this.queued) this.schedule()
+        // built before (a chart that had no instrument) be tried again.
+        if (!marked && (this.wake() || this.hasWork()) && this.timer === null && !this.queued)
+          this.schedule()
       }
     } else if ('removed' in signal) {
       this.deleteQueue.add(signal.removed)
@@ -334,6 +373,8 @@ class ChartSyncOwner {
       marked = true
     }
     if (marked) {
+      // What waited goes with this save.
+      this.wake()
       this.retries = 0
       this.schedule()
     }
@@ -370,6 +411,7 @@ class ChartSyncOwner {
       .catch((error) => debug('a save failed', error))
   }
 
+  /** Something to send now. Parts waiting to be built are not: nothing polls for them. */
   private hasWork(): boolean {
     const dirty = this.dirty
     return (
@@ -379,6 +421,16 @@ class ChartSyncOwner {
       this.deleteQueue.size > 0 ||
       this.pendingAll
     )
+  }
+
+  /** The waiting parts go back into the next save; true when a part waited. */
+  private wake(): boolean {
+    const waited = anyDirty(this.waiting)
+    if (waited) {
+      addDirty(this.dirty, this.waiting)
+      this.waiting = emptyDirty()
+    }
+    return waited || this.firstLeft !== null
   }
 
   /* ── reading what the page holds ─────────────────────────────────── */
@@ -563,9 +615,19 @@ class ChartSyncOwner {
 
   /* ── sending ─────────────────────────────────────────────────────── */
 
-  /** Send `all` in parts, each chained on the reply to the one before. */
-  private async send(all: ChartSyncChanges, mode: ChartSyncMode): Promise<Outcome> {
-    const ack = mode === 'first_run' ? null : this.store.ack()
+  /**
+   * Send `all` in parts, each chained on the reply to the one before. On a
+   * retry, what was not answered goes back into `unsent` (the dirty parts by
+   * default).
+   */
+  private async send(
+    all: ChartSyncChanges,
+    mode: ChartSyncMode,
+    unsent: Dirty = this.dirty
+  ): Promise<Outcome> {
+    // What this browser last acknowledged: none before its first run was, nor
+    // after a replacement; a first run's leftovers go after it was.
+    const ack = this.store.ack()
     let chain: { store_id: string | null; base_revision: number | null } = ack
       ? { store_id: ack.store_id, base_revision: ack.revision }
       : { store_id: null, base_revision: null }
@@ -579,7 +641,7 @@ class ChartSyncOwner {
     let conflicts = 0
     let last: ChartSyncSaveReply | null = null
     const retry = (delay?: number): Outcome => {
-      this.restore(all, sent, leadSent)
+      this.restore(all, sent, leadSent, unsent)
       this.retryDelay = delay
       return 'retry'
     }
@@ -693,13 +755,18 @@ class ChartSyncOwner {
     return rest
   }
 
-  /** What was not answered goes back as dirty, for the next attempt. */
-  private restore(changes: ChartSyncChanges, sent: Set<string>, leadSent: boolean): void {
-    for (const entry of changes.entries) if (!sent.has(entry.key)) this.dirty.entries.add(entry.key)
+  /** What was not answered goes back into `into`, for the next attempt. */
+  private restore(
+    changes: ChartSyncChanges,
+    sent: Set<string>,
+    leadSent: boolean,
+    into: Dirty
+  ): void {
+    for (const entry of changes.entries) if (!sent.has(entry.key)) into.entries.add(entry.key)
     if (leadSent) return
-    if (changes.workspace || changes.workspaceSkip) this.dirty.workspace = true
-    if (changes.preferences || changes.preferencesSkip) this.dirty.preferences = true
-    if (changes.customIds || changes.customIdsSkip) this.dirty.customIds = true
+    if (changes.workspace || changes.workspaceSkip) into.workspace = true
+    if (changes.preferences || changes.preferencesSkip) into.preferences = true
+    if (changes.customIds || changes.customIdsSkip) into.customIds = true
   }
 
   /* ── the runs ────────────────────────────────────────────────────── */
@@ -812,11 +879,15 @@ class ChartSyncOwner {
   private keepPending(): void {
     if (!this.live || this.firstRun || this.stopped) return
     const ack = this.store.ack()
-    if (!ack || !this.hasWork()) return
-    const keys: string[] = [...this.dirty.entries]
-    if (this.dirty.workspace) keys.push('#workspace')
-    if (this.dirty.preferences) keys.push('#preferences')
-    if (this.dirty.customIds) keys.push('#custom_ids')
+    if (!ack || !(this.hasWork() || anyDirty(this.waiting))) return
+    // What waits to be built is unsent too.
+    const unsent = emptyDirty()
+    addDirty(unsent, this.dirty)
+    addDirty(unsent, this.waiting)
+    const keys: string[] = [...unsent.entries]
+    if (unsent.workspace) keys.push('#workspace')
+    if (unsent.preferences) keys.push('#preferences')
+    if (unsent.customIds) keys.push('#custom_ids')
     for (const context of this.deleteQueue) keys.push(`#delete:${context}`)
     this.store.setPending({
       store_id: ack.store_id,
@@ -838,12 +909,21 @@ class ChartSyncOwner {
     }
     if (this.context !== source.context) {
       // A named workspace already on screen at load counts as opened.
-      if (this.context !== null || source.context !== 'grid') this.contextChanged = true
+      if (this.context !== null || source.context !== 'grid') {
+        this.contextChanged = true
+        this.dirty.workspace = true
+      }
       this.context = source.context
     }
     if (this.drop) await this.dropPending(source)
     if (!this.live) return
     if (this.firstRun) return this.runFirst(source, this.firstRun.replaced)
+    if (this.firstLeft) {
+      // Like the first run, without waiting for input.
+      const outcome = await this.runFirstLeft(source, this.firstLeft)
+      if (!this.live) return
+      if (outcome !== 'done') return this.finish(outcome)
+    }
 
     const sendNow = this.sendWithoutInput
     if (!sendNow && !visible()) {
@@ -872,7 +952,7 @@ class ChartSyncOwner {
       const { context } = parseEntryKey(key)
       if (context !== 'grid' && context !== source.context) {
         dirty.entries.delete(key)
-        this.dirty.entries.add(key)
+        this.waiting.entries.add(key)
       }
     }
     if (!dirty.workspace && !dirty.preferences && !dirty.entries.size && !this.deleteQueue.size) {
@@ -884,8 +964,8 @@ class ChartSyncOwner {
     const changes = await this.build(source, dirty, 'replace')
     if (!this.live) return
     this.settleSkips(changes)
-    for (const key of changes.unreadable) this.dirty.entries.add(key)
-    if (changes.workspaceFailed) this.dirty.workspace = true
+    // Not built or read now: tried again with the next save or history load.
+    addDirty(this.waiting, leftOver(changes))
     // A context the server would refuse to delete (the one on screen) leaves the queue.
     for (const context of [...this.deleteQueue])
       if (!changes.deleteContexts.includes(context)) this.deleteQueue.delete(context)
@@ -901,19 +981,67 @@ class ChartSyncOwner {
   private async runFirst(source: ChartSyncSources, replaced: boolean): Promise<void> {
     const dirty = emptyDirty()
     this.markAll(dirty, source)
-    // Whatever was marked before belongs to this run now.
+    // Whatever was marked or waiting before belongs to this run now.
     this.dirty = emptyDirty()
+    this.waiting = emptyDirty()
+    this.firstLeft = null
     this.pendingAll = false
     this.contextChanged = false
     const changes = await this.build(source, dirty, 'first_run', {}, { replaced })
     if (!this.live) return
     this.settleSkips(changes)
-    // A workspace no pane could give, or an entry not readable now, goes with a later save.
-    if (changes.workspaceFailed) this.dirty.workspace = true
-    for (const key of changes.unreadable) this.dirty.entries.add(key)
-    const outcome = await this.send(changes, 'first_run')
-    if (outcome === 'done') this.firstRun = null
+    // A part not answered is part of the next attempt, which marks everything again.
+    const outcome = await this.send(changes, 'first_run', emptyDirty())
+    if (outcome === 'done') {
+      this.firstRun = null
+      // A workspace no pane could give, or an entry not readable now, still goes
+      // as `first_run`, with the next history load or save.
+      const left = leftOver(changes)
+      if (anyDirty(left)) this.firstLeft = { dirty: left, replaced }
+    }
     return this.finish(outcome)
+  }
+
+  /** What a first run could not build or read, as `first_run`, unless the trader has changed it since. */
+  private async runFirstLeft(
+    source: ChartSyncSources,
+    left: { dirty: Dirty; replaced: boolean }
+  ): Promise<Outcome> {
+    this.firstLeft = null
+    const dirty = left.dirty
+    // A trader change to the same part sends it as `replace`.
+    for (const changed of [this.dirty, this.waiting]) {
+      if (changed.workspace) dirty.workspace = false
+      for (const key of changed.entries) dirty.entries.delete(key)
+    }
+    const later = emptyDirty()
+    // An entry of a context not on screen cannot be read: it waits for it.
+    for (const key of [...dirty.entries]) {
+      const { context } = parseEntryKey(key)
+      if (context !== 'grid' && context !== source.context) {
+        dirty.entries.delete(key)
+        later.entries.add(key)
+      }
+    }
+    let outcome: Outcome = 'done'
+    if (anyDirty(dirty)) {
+      const changes = await this.build(source, dirty, 'first_run', {}, { replaced: left.replaced })
+      if (!this.live) return 'stopped'
+      this.settleSkips(changes)
+      addDirty(later, leftOver(changes))
+      if (!changes.empty) {
+        // A part not answered stays a leftover of the first run.
+        outcome = await this.send(changes, 'first_run', later)
+        if (outcome === 'done') {
+          this.failingSince = null
+          this.retries = 0
+        }
+      }
+    }
+    // A replaced server copy runs the whole first run again.
+    if (outcome !== 'replaced' && anyDirty(later))
+      this.firstLeft = { dirty: later, replaced: left.replaced }
+    return outcome
   }
 
   private async runMirror(): Promise<void> {
