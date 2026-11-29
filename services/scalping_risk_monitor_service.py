@@ -543,6 +543,11 @@ class ScalpingRiskMonitor:
             ok, resp, _code = _reducing_exit(
                 symbol, exchange, product, action, qty, auth_token, broker, exit_api_key
             )
+            if ok and isinstance(resp, dict) and resp.get("mode") == "semi_auto":
+                # Queued for approval in Action Center, not sent: the position is
+                # still open, so keep the stop and retry rather than clear it.
+                ok = False
+                resp = {"message": "exit was queued in Action Center instead of being sent"}
             if ok:
                 self._clear_state(key, symbol, exchange, product, mode)
                 logger.info(
