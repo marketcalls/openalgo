@@ -600,6 +600,7 @@ class ChartSyncOwner {
         const part = parts[index]
         const lead = index === 0 && !leadSent
         for (;;) {
+          if (!this.live) return 'stopped'
           if (!token) return retry()
           const answer = await putChartSyncState(part.json(chain), token)
           if (!this.live) return 'stopped'
