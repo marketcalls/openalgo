@@ -166,7 +166,7 @@ discovery does not list it.
 | `read:market` | Market data | Quotes, depth, history, option chains and Greeks, symbol search, expiries, holidays and timings, research tools; WebSocket market data | Grantable |
 | `read:account` | Account | Orders, trades, positions, holdings, funds, margin, analyzer status, strategy runs; WebSocket order updates | Grantable |
 | `write:orders` | Trading | Place, modify and cancel orders, close positions, GTT orders, strategy start, stop and close | Grantable unless `DEVICE_AUTH_WRITE_ENABLED=False` |
-| `read:charts` | Charts | Reading the trader's chart layouts, indicators and their settings, drawings, custom indicators and OpenScript studies | Grantable, ticked by default (chart sync's device reads, `/chart-sync/api/*`) |
+| `read:charts` | Charts | Reading the trader's chart layouts, indicators and their settings, drawings and OpenScript studies (custom JavaScript indicators stay on the web in 2.0.3.7) | Grantable, ticked by default (chart sync's device reads, `/chart-sync/api/*`) |
 | `write:charts` | Change charts | Saving chart layouts, indicator settings and drawings | Reserved |
 
 - Each entry carries `label`, `description`, `grantable` and

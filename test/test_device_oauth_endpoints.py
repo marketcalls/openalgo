@@ -349,8 +349,8 @@ def test_code_with_no_scope_asks_for_the_clients_defaults_with_charts(client, cl
         "name": "read:charts",
         "label": "Charts",
         "description": (
-            "Reading your chart layouts, indicators and their settings, drawings, "
-            "custom indicators and OpenScript studies."
+            "Reading your chart layouts, indicators and their settings, drawings "
+            "and OpenScript studies. Custom JavaScript indicators stay on the web."
         ),
         "ticked": True,
     }

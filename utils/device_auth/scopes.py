@@ -77,8 +77,8 @@ SCOPES: tuple[Scope, ...] = (
     Scope(
         READ_CHARTS,
         "Charts",
-        "Reading your chart layouts, indicators and their settings, drawings, "
-        "custom indicators and OpenScript studies.",
+        "Reading your chart layouts, indicators and their settings, drawings "
+        "and OpenScript studies. Custom JavaScript indicators stay on the web.",
         # Chart sync: devices read the setup the web saves (one way).
         True,
         True,
