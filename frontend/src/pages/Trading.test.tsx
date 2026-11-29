@@ -50,7 +50,7 @@ const fake = vi.hoisted(() => ({
     // A preset pane's chart, from the test's pane table.
     captureWorkspacePane: (id: string) => {
       const pane = fake.panes[id]
-      if (!pane) throw new Error('Chart is not available')
+      if (!pane || fake.uncapturable.has(id)) throw new Error('Chart is not available')
       return structuredClone(pane)
     },
     storedWorkspacePane: (id: string) => (fake.panes[id] ? structuredClone(fake.panes[id]) : null),
@@ -65,6 +65,8 @@ const fake = vi.hoisted(() => ({
   missingPane: '',
   /** Each pane's chart, by pane id, as its terminal would capture it. */
   panes: {} as Record<string, WorkspacePane>,
+  /** Panes whose chart refuses a capture (loading, failed history): their stored preferences remain. */
+  uncapturable: new Set<string>(),
   /** The props each mocked pane was last rendered with. */
   paneProps: {} as Record<string, ComponentProps<typeof ChartPane>>,
   /** The mocked panes render the toolbar's workspace controls (the first pane only). */
@@ -220,6 +222,7 @@ beforeEach(() => {
   fake.snapshot = { phase: 'idle', scope: 'focused', ownerId: null, state: null }
   fake.missingPane = ''
   fake.panes = {}
+  fake.uncapturable = new Set()
   fake.paneProps = {}
   fake.showToolbar = false
   fake.prepared = {}
@@ -617,6 +620,23 @@ describe('chart setup saves follow configuration changes only', () => {
     expect(body.drawings).toBeUndefined()
     // Named-workspace autosave heard it too.
     expect(fake.changed).toHaveBeenCalled()
+  })
+
+  it('uploads every pane in the first run when one chart cannot be captured, from its stored preferences', async () => {
+    fake.uncapturable.add('p2')
+    render(<Trading />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Replay p0' })).toBeVisible())
+    await later(500)
+    await waitFor(() => expect(server.bodies).toHaveLength(1))
+    const [body] = server.bodies
+    expect(body.mode).toBe('first_run')
+    expect(body.workspace?.panes.map((item) => item.symbol)).toEqual([
+      'INFY',
+      'TCS',
+      'SBIN',
+      'HDFCBANK',
+    ])
+    expect(keysOf(body)).toEqual(['grid|p1|NSE:TCS'])
   })
 
   it('sends nothing for a wheel zoom, a pan or a click that only focuses another pane', async () => {
