@@ -226,6 +226,7 @@ describe('the change signal says what changed', () => {
     lsSet(key: string, value: string): void
     storeDrawings(): void
     saveAlerts(): void
+    loadRememberedInstrument(): Promise<void>
   }
   const inside = (instance: TradingTerminal) => instance as unknown as Private
 
@@ -316,5 +317,86 @@ describe('the change signal says what changed', () => {
     await instance.loadSymbol({ symbol: 'TCS', exchange: 'NSE' })
     expect(callbacks.onWorkspaceChange).toHaveBeenLastCalledWith({ kind: 'loaded' })
     Object.assign(instance, { rest: null })
+  })
+
+  describe('a load the pane starts by itself reports none of what it wrote', () => {
+    const BHEL = { symbol: 'BHEL', exchange: 'NSE', name: 'BHARAT HEAVY ELECTRICALS' }
+    const BAR = { time: 60, open: 1, high: 2, low: 1, close: 2, volume: 10 }
+
+    /**
+     * A pane whose loads run for real against a feed that knows every
+     * instrument but an expired one. The chart itself is not drawn: building
+     * it is where the drawings are handed over to the instrument, so it
+     * writes that instrument's entry here.
+     */
+    function booting(bars: () => Promise<unknown[]> = async () => [BAR]) {
+      const { instance, callbacks } = terminal()
+      const onWorkspaceChange = vi.fn()
+      callbacks.onWorkspaceChange = onWorkspaceChange
+      Object.assign(instance, {
+        rest: { getBars: () => bars() },
+        chartToolsReady: Promise.resolve(),
+        api: async (_path: string, body: { symbol: string; exchange: string }) => ({
+          data: { ...body, lotsize: 1, tick_size: 0.05 },
+        }),
+        search: async (symbol: string, exchange?: string) =>
+          symbol === BHEL.symbol && exchange === BHEL.exchange ? [BHEL] : [],
+        buildChart: () => inside(instance).lsSet('draw:NSE:BHEL', DOC(250)),
+        connectLive: () => {},
+        pollBook: () => {},
+      })
+      return { instance, onWorkspaceChange }
+    }
+    afterEach(() => {
+      for (const instance of terminals) Object.assign(instance, { rest: null })
+    })
+
+    it('falls back to the default when the remembered contract is gone, and says only that it loaded', async () => {
+      localStorage.setItem(
+        'oa-trading-p0-symbol',
+        JSON.stringify({ symbol: 'NIFTY27NOV25FUT', exchange: 'NFO' })
+      )
+      const { instance, onWorkspaceChange } = booting()
+      await inside(instance).loadRememberedInstrument()
+      expect(localStorage.getItem('oa-trading-p0-symbol')).toBe(
+        JSON.stringify({ symbol: 'BHEL', exchange: 'NSE' })
+      )
+      expect(localStorage.getItem('oa-trading-p0-draw:NSE:BHEL')).toBe(DOC(250))
+      expect(onWorkspaceChange).toHaveBeenCalledExactlyOnceWith({ kind: 'loaded' })
+    })
+
+    it("loads a new pane's first instrument without reporting it", async () => {
+      const { instance, onWorkspaceChange } = booting()
+      await inside(instance).loadRememberedInstrument()
+      expect(localStorage.getItem('oa-trading-p0-symbol')).toBe(
+        JSON.stringify({ symbol: 'BHEL', exchange: 'NSE' })
+      )
+      expect(onWorkspaceChange).toHaveBeenCalledExactlyOnceWith({ kind: 'loaded' })
+    })
+
+    it('still reports a value the trader set while that load was pending', async () => {
+      let arrive!: (bars: unknown[]) => void
+      const { instance, onWorkspaceChange } = booting(
+        () =>
+          new Promise((resolve) => {
+            arrive = resolve
+          })
+      )
+      const loading = inside(instance).loadRememberedInstrument()
+      await vi.waitFor(() => expect(arrive).toBeTypeOf('function'))
+      instance.setGrid(false, true)
+      arrive([BAR])
+      await loading
+      expect(onWorkspaceChange).toHaveBeenCalledExactlyOnceWith({ kind: 'loaded', keys: ['grid'] })
+    })
+
+    it('still reports the instrument of a load the trader asked for, and what its chart wrote', async () => {
+      const { instance, onWorkspaceChange } = booting()
+      await instance.loadSymbol(BHEL)
+      expect(onWorkspaceChange).toHaveBeenCalledExactlyOnceWith({
+        kind: 'loaded',
+        keys: ['symbol', 'draw:NSE:BHEL'],
+      })
+    })
   })
 })

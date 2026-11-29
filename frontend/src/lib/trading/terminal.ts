@@ -447,14 +447,30 @@ export interface ConfirmedOrder {
  *   namespace (`draw:NSE:INFY`, `indicators`, `alerts`...). `product` never
  *   reports.
  * - `layout`: a study pane moved or folded, or an undo or redo.
- * - `loaded`: a history load finished. `keys` lists the values it wrote while
+ * - `loaded`: a history load finished. `keys` lists the values written while
  *   the history was still pending (a new instrument writes `symbol` then, and
- *   its drawings are handed over then), which report nothing on their own.
+ *   its drawings are handed over then), which report nothing on their own. A
+ *   load the pane starts by itself (its remembered instrument at boot, or the
+ *   default when that is gone) lists none of its own writes: they are not a
+ *   change the trader made. A value the trader set meanwhile is still listed.
  */
 export type SetupChange =
   | { kind: 'stored'; key: string }
   | { kind: 'layout' }
   | { kind: 'loaded'; keys?: string[] }
+
+/** How a load was asked for. */
+export interface LoadOptions {
+  /** A failure shows nothing: the caller falls back. */
+  silent?: boolean
+  /** The instrument and its history must resolve exactly (a workspace opening). */
+  strict?: boolean
+  /**
+   * The pane started it by itself, not for a trader's choice: the values the
+   * load writes are never reported as a change.
+   */
+  background?: boolean
+}
 
 export interface TerminalCallbacks {
   onComparisonsChange?(state: TerminalComparisonState): void
@@ -1101,6 +1117,8 @@ export class TradingTerminal {
   private historyFailed = false
   /** Values a load wrote while its history was pending, reported when it finishes. */
   private readonly heldSetupKeys = new Set<string>()
+  /** Above zero while a load the pane started by itself writes: nothing it writes is reported. */
+  private unreportedWrites = 0
   private readonly apiKey: string
   private readonly wsUrl: string
   private readonly container: HTMLElement
@@ -1668,6 +1686,7 @@ export class TradingTerminal {
     if (
       !changed ||
       this.destroyed ||
+      this.unreportedWrites > 0 ||
       this.preparingWorkspace ||
       this.replay ||
       this.replayPicking ||
@@ -1683,6 +1702,21 @@ export class TradingTerminal {
       return
     }
     this.cb.onWorkspaceChange?.({ kind: 'stored', key })
+  }
+  /**
+   * Run `write`, a load's own synchronous write, so that what it stores is not
+   * reported when the load was not the trader's (`background`). Only the
+   * load's own code runs inside, so a value the trader sets while that load
+   * waits for its history is still held and reported.
+   */
+  private unreported<T>(opts: LoadOptions, write: () => T): T {
+    if (!opts.background) return write()
+    this.unreportedWrites++
+    try {
+      return write()
+    } finally {
+      this.unreportedWrites--
+    }
   }
   private reportPreferenceFailure(message: string): void {
     if (this.preferenceFailure) return
@@ -6974,7 +7008,7 @@ export class TradingTerminal {
   private async loadExpression(
     source: string,
     ticket: number,
-    opts: { silent?: boolean }
+    opts: LoadOptions
   ): Promise<boolean> {
     let expr: SymbolExpression
     try {
@@ -7045,21 +7079,18 @@ export class TradingTerminal {
     this.liveBucket = null
     this.noMoreHistory = false // the feed pages every leg
     this.expr = expr
-    this.buildChart()
+    this.unreported(opts, () => this.buildChart())
     this.connectExpressionLive(expr)
     return true
   }
 
-  loadSymbol(pick: SearchRow, opts: { silent?: boolean; strict?: boolean } = {}): Promise<boolean> {
+  loadSymbol(pick: SearchRow, opts: LoadOptions = {}): Promise<boolean> {
     const run = this.runLoadSymbol(pick, opts)
     this.loading = run
     return run
   }
 
-  private async runLoadSymbol(
-    pick: SearchRow,
-    opts: { silent?: boolean; strict?: boolean }
-  ): Promise<boolean> {
+  private async runLoadSymbol(pick: SearchRow, opts: LoadOptions): Promise<boolean> {
     if (this.destroyed || !this.rest) return false
     const ticket = ++this.loadTicket
     this.lastPick = pick
@@ -7100,7 +7131,7 @@ export class TradingTerminal {
 
   private async loadSymbolRequest(
     pick: SearchRow,
-    opts: { silent?: boolean; strict?: boolean },
+    opts: LoadOptions,
     ticket: number
   ): Promise<boolean> {
     const feed = this.timeframes?.feed ?? this.cachedBars ?? this.rest
@@ -7209,7 +7240,8 @@ export class TradingTerminal {
       product: this.product,
     }
     this.qty = 1
-    this.lsSet('symbol', JSON.stringify({ symbol: this.sym.symbol, exchange: this.sym.exchange }))
+    const symbol = JSON.stringify({ symbol: this.sym.symbol, exchange: this.sym.exchange })
+    this.unreported(opts, () => this.lsSet('symbol', symbol))
     // Tell the group before the history fetch below, so a linked grid starts
     // loading together rather than one pane at a time. The group's own echo
     // guard stops this coming straight back at us.
@@ -7258,7 +7290,8 @@ export class TradingTerminal {
     })
     if (!this.chart || !this.price || !this.volume || this.chartDataKey !== key) {
       this.chartDataKey = key
-      this.buildChart()
+      // Building the chart hands the drawings over to the instrument.
+      this.unreported(opts, () => this.buildChart())
     } else {
       this.setPriceData()
       this.installComparisons()
@@ -8148,8 +8181,11 @@ export class TradingTerminal {
       this.followHistory()
       return
     }
+    await this.loadRememberedInstrument()
+  }
 
-    // restore the last symbol; fall back to BHEL/NSE if it's gone or has no data.
+  /** Restore the last symbol; fall back to BHEL/NSE if it's gone or has no data. */
+  private async loadRememberedInstrument(): Promise<void> {
     let loaded = false
     try {
       const saved = JSON.parse(this.lsGet('symbol') || 'null') as {
@@ -8159,7 +8195,7 @@ export class TradingTerminal {
       if (saved?.symbol) {
         const rows = await this.search(saved.symbol, saved.exchange)
         const row = rows.find((r) => r.symbol === saved.symbol && r.exchange === saved.exchange)
-        if (row) loaded = await this.loadSymbol(row, { silent: true })
+        if (row) loaded = await this.loadSymbol(row, { silent: true, background: true })
       }
     } catch {
       /* fall through to the default */
@@ -8168,7 +8204,7 @@ export class TradingTerminal {
       try {
         const rows = await this.search('BHEL', 'NSE')
         const bhel = rows.find((r) => r.symbol === 'BHEL' && r.exchange === 'NSE')
-        if (bhel) await this.loadSymbol(bhel)
+        if (bhel) await this.loadSymbol(bhel, { background: true })
       } catch {
         /* leave the chart empty; the user can search */
       }
