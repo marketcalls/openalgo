@@ -366,17 +366,23 @@ def _prepared(secrets: tuple[str, ...]) -> _Secrets:
 def _secrets_to_scan(source: str, secrets: tuple[str, ...]) -> tuple[str, ...]:
     """The secrets that could be in some string or name of the parsed body.
 
-    A browser writes a letter or a digit as itself, so a key made of them that
-    is absent from the JSON source is in no value, unless the source spells
-    characters as \\u escapes, which then needs the full scan. Skipping the
-    scan is what keeps the usual save, which holds no key, cheap.
+    A browser writes a letter or a digit in a string or a name as itself, so
+    a key made of them that is absent from the JSON source is in no string or
+    name, unless the source spells characters as \\u escapes, which then needs
+    the full scan. A number is not stored as it was written: ``1.2345678e7``
+    and ``12345677.99999999999`` are both stored as ``12345678.0``, so a key a
+    number can spell is always looked for, as the outgoing check does.
+    Skipping the scan is what keeps the usual save, which holds no key, cheap.
     """
     if "\\u" in source:
         return secrets
     return tuple(
         secret
         for secret in secrets
-        if secret in source or not secret.isascii() or not secret.isalnum()
+        if secret in source
+        or not secret.isascii()
+        or not secret.isalnum()
+        or _NUMERIC_RE.fullmatch(secret)
     )
 
 
@@ -392,7 +398,9 @@ def _scalar_holds(value, secrets: _Secrets) -> bool:
     if kind is str:
         return _holds(value, secrets.all)
     if secrets.numeric and (kind is int or kind is float):
-        return _holds(json.dumps(value), secrets.numeric)
+        # The text canonical JSON stores: for an int and a finite float (no
+        # other number is parsed) ``repr`` is what ``json.dumps`` writes.
+        return _holds(repr(value), secrets.numeric)
     return False
 
 

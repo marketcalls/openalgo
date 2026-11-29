@@ -766,6 +766,24 @@ def test_a_numeric_credential_is_removed_from_numbers_too():
     assert request.removed_credentials == 1
 
 
+@pytest.mark.parametrize(
+    "written",
+    # Each is read as 12345678.0 and stored as that text, but none spells the
+    # key in the request: an exponent, a capital one, and a rounding.
+    [b"1.2345678e7", b"1234567.8E1", b"12345677.99999999999"],
+)
+def test_a_numeric_credential_is_removed_however_the_number_is_written(written):
+    body = _with_drawing({"version": 2, "drawings": [{"id": "d1", "price": 0}]})
+    raw = _raw(body).replace(b'"price": 0', b'"price": ' + written, 1)
+    assert b"12345678" not in raw
+
+    request = parse_save_request(raw, secrets=["12345678"])
+
+    assert request.removed_credentials == 1
+    assert "12345678" not in request.entries[0].text
+    assert json.loads(request.entries[0].text)["drawings"][0] == {"id": "d1", "price": ""}
+
+
 def test_an_escaped_credential_is_found_too():
     secret = "Zq9wLm3Xc8Vb"
     raw = _raw(_first_run()).replace(
