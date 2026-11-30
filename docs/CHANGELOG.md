@@ -6,6 +6,66 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
+## [2.0.3.9] - 2026-11-30
+
+### Device Watchlists and INDmoney Release
+
+4 commits since 2.0.3.8, excluding automated frontend build commits and
+including this release. Full notes:
+[version-2.0.3.9-released.md](releases/version-2.0.3.9-released.md).
+Nothing to migrate. Upgrade if you use OpenAlgo TV or OpenAlgo Mobile with
+device sign-in, or trade through INDmoney.
+
+### Highlights
+
+- A signed-in device can read your web watchlists, read-only, through
+  `GET /watchlist/api/device/lists` with the Charts permission; OpenAlgo TV
+  shows them (#2531).
+- INDmoney gains MCX, GTT orders, order updates and a live option chain from
+  the quote feed (#2529).
+
+### Added
+
+- `GET /watchlist/api/device/lists`: the signed-in account's lists and their
+  symbols in display order, with an ETag. Device bearer token with
+  `read:charts` only; a web session, an API key or a token without Charts is
+  refused as chart sync refuses it. Every other watchlist route stays web-only
+  (#2531).
+- Device discovery (`/.well-known/openalgo-device`) names the route in a
+  `watchlists` block with `version` and `lists_endpoint` (#2531).
+- INDmoney: the `COMMODITY` segment for MCX orders, positions, trades and
+  master contracts; GTT orders as INDstocks smart orders, including an entry
+  order's stop-loss and target legs (a standalone OCO is refused with a
+  message); the option chain streamed from the quote feed; multiquotes with
+  real bid and ask; the documented order-update status codes (#2529).
+
+### Changed
+
+- The Charts permission on the approval page and Connected devices now names
+  watchlists. Devices approved before this release keep Charts and can read
+  watchlists from this release; untick Charts when approving, or sign a device
+  out on Connected devices, to withhold them (#2531).
+
+### Fixed
+
+- INDmoney quote ticks carry the right LTP, so quotes are no longer refused
+  for "Invalid LTP value: 0"; history includes its end date; TOTP tokens come
+  from `api.indmoney.com`; master contracts keep NSE cash symbols unique where
+  a share and a debt row share a name, and map index rows to `NSE_INDEX` and
+  `BSE_INDEX` (#2529).
+- Unused chart tarballs dropped from the docs, which now use partial clones.
+
+### Dependencies
+
+- No dependencies changed.
+
+### Contributors
+
+- **@marketcalls** - device watchlists and the Charts wording (#2531), the
+  documentation clean-up, and the release.
+- **@Kalaiviswa** - INDmoney MCX, GTT orders, order updates and the live
+  option chain (#2529).
+
 ## [2.0.3.8] - 2026-11-30
 
 ### Device Sign-in HTTPS and Diagnostics Release
