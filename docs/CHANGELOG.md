@@ -6,6 +6,62 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
+## [2.0.3.8] - 2026-11-30
+
+### Device Sign-in HTTPS and Diagnostics Release
+
+3 commits since 2.0.3.7, excluding automated frontend build commits and
+including this release. Full notes:
+[version-2.0.3.8-released.md](releases/version-2.0.3.8-released.md).
+Nothing to migrate. Upgrade if device sign-in is on, especially in Docker or
+behind a tunnel.
+
+### Highlights
+
+- A device whose network OpenAlgo cannot tell now needs `https` to sign in or
+  renew its sign-in (#2527).
+- Device sign-in's approvals, sign-outs and settings changes show on Admin,
+  Diagnostics (#2527).
+
+### Fixed
+
+- Device sign-in: plain `http` on `/oauth/device/code` and `/oauth/device/token`
+  is allowed only from the local network. A device classed unknown (Docker's
+  gateway before it is trusted, or a proxy that does not name the device) was
+  allowed too and is now refused with "This server cannot tell which network
+  this device connects from, so it needs its https address. An admin can set
+  Trusted proxies in Admin, Device sign-in." `https`, direct or confirmed by a
+  trusted proxy, works for everyone (#2527).
+- Device sign-in's warnings (approvals, reused sign-in tokens, sign-outs, key
+  replacements, locked confirmations, settings changes) never reached Admin,
+  Diagnostics, which reads `log/errors.jsonl` and took errors only. They now
+  do; other warnings still stay out (#2527).
+- `docs/prd/remote-mcp.md` said device sign-in is on by default; it is off
+  until an admin turns it on.
+
+### Unchanged on purpose
+
+- A device's own sign-out (`/oauth/device/revoke`) stays accepted over plain
+  `http`: by then the token has crossed the network, so refusing would keep it
+  working, and accepting ends the device, including a token someone renewed
+  first (#2527).
+
+### Upgrade notes
+
+- Docker behind the host's nginx: until Trusted proxies is
+  `local,docker_gateway`, phones sign in and renew at the `https` address. A
+  phone that used plain `http` through the gateway is not signed out; it works
+  again once the gateway is trusted or it uses `https`.
+
+### Dependencies
+
+- No dependencies changed.
+
+### Contributors
+
+- **@marketcalls** - the device sign-in HTTPS rule and Diagnostics fixes
+  (#2527), the Remote MCP notes, and the release.
+
 ## [2.0.3.7] - 2026-11-30
 
 ### Device Sign-in and Chart Sync Release
