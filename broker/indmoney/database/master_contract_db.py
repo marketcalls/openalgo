@@ -226,6 +226,40 @@ def download_csv_indmoney_data(output_path):
 # (first file wins), so the order only matters for a duplicate across files.
 SEGMENTS = ["equity", "fno", "index", "mcx"]
 
+# NSE series in which a company's own shares (or a trust's units) trade. See
+# .claude/skills/broker-integration/references/master-contract.md, "series
+# suffixes".
+NSE_EQUITY_SERIES = ("EQ", "BE", "BZ", "RR", "IV", "SM", "ST")
+
+
+def suffix_shared_nse_series(df):
+    """Keep NSE cash symbols unique where a share and a debt row share a name.
+
+    INDstocks lists a company's debentures and warrants under the share's own
+    TRADING_SYMBOL, with only SERIES telling them apart: MOTHERSON is the share
+    (EQ, token 4204) and a debenture (D1, token 25510); ELECTCAST the share and
+    a warrant (W1); IMC1 three strips (N1, N2, N3). Left as they were, the
+    symbol resolved to whichever row the lookup met first - MOTHERSON quoted
+    and ordered the debenture.
+
+    Where a symbol is shared, the row in an equity series keeps it and every
+    other row becomes SYMBOL-SERIES (MOTHERSON-D1). brsymbol and token are
+    unchanged, and the books map back by token, so only the OpenAlgo symbol
+    changes. A symbol no other row shares is left alone, whatever its series.
+
+    Returns the number of rows renamed.
+    """
+    cash = (df["exchange"] == "NSE") & (df["instrumenttype"] == "EQ")
+    # One instrument listed twice (same token) is not a clash.
+    distinct = df[cash].drop_duplicates(subset=["token"])
+    tokens_per_symbol = distinct.groupby("symbol")["token"].nunique()
+    shared = tokens_per_symbol[tokens_per_symbol > 1].index
+
+    series = df["SERIES"].fillna("").astype(str).str.strip().str.upper()
+    rename = cash & df["symbol"].isin(shared) & (series != "") & ~series.isin(NSE_EQUITY_SERIES)
+    df.loc[rename, "symbol"] = df.loc[rename, "symbol"] + "-" + series[rename]
+    return int(rename.sum())
+
 
 def base_symbol(row):
     """
@@ -507,6 +541,11 @@ def process_indmoney_csv(path):
         # Derive `name` last: it needs the final symbol (after the index
         # special-cases above) and instrumenttype. See derive_name().
         df["name"] = df.apply(derive_name, axis=1)
+
+        # After derive_name, so `name` keeps the bare company symbol.
+        renamed = suffix_shared_nse_series(df)
+        if renamed:
+            logger.info(f"NSE series suffix added to {renamed} rows sharing a share's symbol")
 
         # Keep only required columns for the database
         db_columns = [
