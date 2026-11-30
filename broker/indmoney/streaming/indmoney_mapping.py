@@ -60,6 +60,11 @@ class IndmoneyModeMapper:
     MODE_MAP = {
         1: "ltp",  # LTP (Last Traded Price)
         2: "quote",  # Quote (Full quote data)
+        # Depth: INDmoney documents no depth stream, so a Depth subscriber is
+        # served from the quote feed (LTP, OHLC, volume - no bid/ask book).
+        # The option chain subscribes every strike in Depth; refusing it left
+        # the whole page on its 30 s REST refresh.
+        3: "quote",
     }
 
     # Reverse mapping for mode validation
@@ -105,7 +110,7 @@ class IndmoneyCapabilityRegistry:
 
     # INDmoney supports only 2 modes: ltp and quote
     # Mode 1: LTP, Mode 2: Quote
-    subscription_modes = [1, 2]
+    subscription_modes = [1, 2, 3]  # 3 (Depth) is served from the quote feed
 
     # INDmoney does not provide explicit market depth data
     # The quote mode provides best bid/ask but not full depth
