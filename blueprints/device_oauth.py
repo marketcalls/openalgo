@@ -40,7 +40,13 @@ from flask import Blueprint, jsonify, request
 from limiter import limiter
 from services import device_auth_service as svc
 from utils.device_auth import codes, device_auth_ready
-from utils.device_auth.client_ip import INTERNET, client_address, network_class, request_is_tls
+from utils.device_auth.client_ip import (
+    INTERNET,
+    UNKNOWN,
+    client_address,
+    network_class,
+    request_is_tls,
+)
 from utils.device_auth.clients import FIRST_PARTY_CLIENTS, get_client
 from utils.device_auth.guard import NOT_READY, TURNED_OFF
 from utils.device_auth.public_base import InvalidHost, device_facing_base, websocket_hint
@@ -59,6 +65,10 @@ CHART_SYNC_VERSION = 1
 FORM_TYPE = "application/x-www-form-urlencoded"
 
 HTTPS_REQUIRED = "Use this server's https address to sign in."
+UNPLACED_HTTPS = (
+    "This server cannot tell which network this device connects from, so it needs its "
+    "https address. An admin can set Trusted proxies in Admin, Device sign-in."
+)
 UNREADABLE = "The app sent a request this server cannot read. Update the app and try again."
 INCOMPLETE = "The app's sign-in request is incomplete. Update the app and try again."
 UNKNOWN_CLIENT = "This app is not one that can sign in here."
@@ -221,9 +231,22 @@ def _read_form():
     return request.form, None
 
 
-def _plain_http_from_internet(ip: str) -> bool:
-    """M-7: a token over plain HTTP from the internet is refused; the LAN stays allowed."""
-    return network_class(ip) == INTERNET and not request_is_tls()
+def _plain_http_refusal(ip: str) -> str | None:
+    """M-7: why a token may not cross plain HTTP from ``ip``, or None when it may.
+
+    Only the local network may use plain HTTP. A client the server cannot place
+    (``unknown``: a trusted proxy that did not name it, or the Docker gateway) is
+    refused too, since it may be on the internet; TLS, directly or confirmed by a
+    trusted proxy, is enough for anyone.
+    """
+    if request_is_tls():
+        return None
+    network = network_class(ip)
+    if network == INTERNET:
+        return HTTPS_REQUIRED
+    if network == UNKNOWN:
+        return UNPLACED_HTTPS
+    return None
 
 
 # -- discovery -----------------------------------------------------------------------
@@ -293,8 +316,9 @@ def device_code():
     if refused is not None:
         return refused
     ip = client_address()
-    if _plain_http_from_internet(ip):
-        return _error("invalid_request", HTTPS_REQUIRED)
+    refusal = _plain_http_refusal(ip)
+    if refusal is not None:
+        return _error("invalid_request", refusal)
     try:
         base = device_facing_base()
     except InvalidHost:
@@ -338,8 +362,9 @@ def device_token():
     if refused is not None:
         return refused
     ip = client_address()
-    if _plain_http_from_internet(ip):
-        return _error("invalid_request", HTTPS_REQUIRED)
+    refusal = _plain_http_refusal(ip)
+    if refusal is not None:
+        return _error("invalid_request", refusal)
     grant_type = form.get("grant_type")
     if not grant_type:
         return _error("invalid_request", INCOMPLETE)
@@ -378,6 +403,11 @@ def device_revoke():
 
     Always 200 for a form request (RFC 7009 section 2.2), whether or not the
     token was known, so the answer says nothing about it.
+
+    Unlike /code and /token, plain HTTP is not refused here: the request has
+    already carried the token by the time it is read, so refusing would leave
+    that exposed token working. A token already rotated by someone who replayed
+    it first still finds the device, so the sign-out ends their tokens too.
     """
     form, refused = _read_form()
     if refused is not None:
