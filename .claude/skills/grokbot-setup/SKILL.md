@@ -90,7 +90,7 @@ Full commands and the reasons behind them: [references/install-and-run.md](refer
 
 ```bash
 mkdir -p /workspace/repos && cd /workspace/repos
-git clone https://github.com/marketcalls/openalgo.git && cd openalgo
+git clone --filter=blob:none https://github.com/marketcalls/openalgo.git && cd openalgo
 uv sync --locked                       # requires-python >=3.12; 3.13 used on the box
 cp .sample.env .env && chmod 600 .env
 ```
