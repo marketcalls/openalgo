@@ -1095,7 +1095,9 @@ class BrokerData:
         chunks = []
 
         current = start
-        while current < end:
+        # Inclusive of the end date: `<` returned no chunk for a one-day
+        # request and dropped a trailing single-day chunk.
+        while current <= end:
             chunk_end = min(current + timedelta(days=max_days - 1), end)
             chunks.append((current.strftime("%Y-%m-%d"), chunk_end.strftime("%Y-%m-%d")))
             current = chunk_end + timedelta(days=1)
