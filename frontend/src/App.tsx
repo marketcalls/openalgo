@@ -143,6 +143,7 @@ const Holidays = lazy(() => import('@/pages/admin/Holidays'))
 const MarketTimings = lazy(() => import('@/pages/admin/MarketTimings'))
 const Diagnostics = lazy(() => import('@/pages/admin/Diagnostics'))
 const RemoteMcp = lazy(() => import('@/pages/admin/RemoteMcp'))
+const DeviceSignIn = lazy(() => import('@/pages/admin/DeviceSignIn'))
 
 // Telegram pages
 const TelegramIndex = lazy(() => import('@/pages/telegram/TelegramIndex'))
@@ -304,6 +305,7 @@ function App() {
                 <Route path="/admin/timings" element={<MarketTimings />} />
                 <Route path="/admin/diagnostics" element={<Diagnostics />} />
                 <Route path="/admin/remote-mcp" element={<RemoteMcp />} />
+                <Route path="/admin/device-sign-in" element={<DeviceSignIn />} />
                 {/* Phase 7: Telegram */}
                 <Route path="/telegram" element={<TelegramIndex />} />
                 <Route path="/telegram/config" element={<TelegramConfig />} />
