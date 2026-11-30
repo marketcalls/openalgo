@@ -6,6 +6,50 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
+## [2.0.3.7] - Unreleased
+
+### Device Sign-in and Chart Sync Release
+
+For the OpenAlgo mobile app 0.2.0 and the planned TV app. Run
+`cd upgrade && uv run migrate_all.py`: it adds the device sign-in and chart
+sync tables (OpenAlgo also creates them when it starts). Device sign-in is off
+after the upgrade until an admin turns it on in **Admin → Device sign-in**.
+Nothing is added to `.env`.
+
+### Added
+
+- **Device sign-in.** The mobile and TV apps sign in with a short code and a
+  QR code instead of the API key (an OAuth 2.0 device authorization grant).
+  The trader approves on the web at `/device`, with a password check within
+  the last 10 minutes, and ticks what the device may do: Market data, Account,
+  Trading (never ticked for you) and Charts. The device never sees the API
+  key. Its 15-minute access tokens work on `/api/v1` and on the WebSocket
+  proxy, with rotating refresh tokens kept only as digests keyed to
+  `API_KEY_PEPPER`. Every `/api/v1` endpoint has a permission, and anything
+  unlisted is refused.
+- **Admin → Device sign-in** (`/admin/device-sign-in`): turn device sign-in on
+  or off, allow or stop devices trading, and set trusted proxies and the
+  client IP header. The settings are kept in the database and apply without a
+  restart. Turning it off closes every device's live feed but signs no device
+  out, so they work again when it is turned back on.
+- **Connected devices** (`/devices`): every signed-in device with its
+  permissions and last use, and sign-out for one or all.
+- **Chart sync.** `/trading` saves its chart setup to the server (studies and
+  their settings, chart settings, drawings and OpenScript studies), and a
+  device given Charts reads it each time its app opens. Custom JavaScript
+  indicators stay on the web in this release. Saved setups are checked for
+  credentials before a device can read them.
+- Discovery at `/.well-known/openalgo-device` tells an app whether device
+  sign-in is on, off or not ready, and where to sign in.
+
+### Changed
+
+- A password change or reset, on the web or with
+  `upgrade/reset_admin_password.py`, signs out every device.
+  `upgrade/rotate_pepper.py` does too, because device sign-ins are keyed to the
+  pepper.
+- The order logs never store an API key.
+
 ## [2.0.3.6] - 2026-11-26
 
 ### OpenScript Timeframes and Sandbox Charges Release
