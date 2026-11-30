@@ -55,11 +55,14 @@ delete them.
    | Market data | Quotes, depth, history, option chains and Greeks, symbol search, the live feed's market data |
    | Account | Orders, trades, positions, holdings, funds, margin, strategy runs, the live feed's order updates |
    | Trading | Place, modify and cancel orders, close positions, GTT orders, start and stop strategies |
-   | Charts | Read the chart setup you save on `/trading` (studies and their settings, chart settings, drawings and OpenScript studies) each time the app opens; custom JavaScript indicators stay on the web for now |
+   | Charts | Read the chart setup you save on `/trading` (studies and their settings, chart settings, drawings and OpenScript studies) and your watchlists each time the app opens; custom JavaScript indicators stay on the web for now |
 
    **Trading is never ticked for you.** Tick it only if this device should
    place orders. Charts is ticked; untick it and the device reads no chart
-   setup. At least one permission must stay ticked.
+   setup and no watchlist. At least one permission must stay ticked.
+
+   **Charts now covers your watchlists** (OpenAlgo 2.0.3.9 and later):
+   OpenAlgo TV shows the watchlists you keep on the OpenAlgo web, read only.
 5. Press **Approve**. The device signs in within a few seconds.
 
 **The password check.** Approving needs a password check within the last 10

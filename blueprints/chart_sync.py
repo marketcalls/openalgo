@@ -27,8 +27,8 @@ with ``read:charts`` (Charts), through device sign-in's own guard
 (``utils/device_auth/guard.session_or_device``): a request with a Bearer header
 is decided by the token alone and never reads the web session, one without
 goes through ``check_session_validity`` as today. ``GET
-/chart-sync/api/instrument`` is for devices only (the guard's token check and
-nothing else), so the web keeps ``/openscript/instrument``.
+/chart-sync/api/instrument`` is for devices only (the guard's ``device_only``:
+its token check and nothing else), so the web keeps ``/openscript/instrument``.
 
 **No custom JavaScript indicator reaches a device in this release** (OpenAlgo
 2.0.3.7 with app 0.2.0, owner decision): a device's manifest lists none (each
@@ -46,7 +46,6 @@ facts likewise.
 from __future__ import annotations
 
 import re
-from functools import wraps
 
 from flask import Blueprint, Response, g, jsonify, request, session
 from flask_limiter.util import get_remote_address
@@ -65,15 +64,7 @@ from utils.chart_sync.document import (
     ChartSetupError,
     parse_save_request,
 )
-from utils.device_auth.guard import (
-    DeviceAuthError,
-    authenticate_device_request,
-    current_username,
-    device_auth_error_response,
-    note_device_use,
-    record_refusal,
-    session_or_device,
-)
+from utils.device_auth.guard import current_username, device_only, session_or_device
 from utils.device_auth.scopes import READ_CHARTS
 from utils.logging import get_logger
 from utils.session import check_session_validity
@@ -125,29 +116,6 @@ def _read_rate_key() -> str:
     if identity is not None:
         return f"chart-sync-device:{identity.grant_id}"
     return _rate_key()
-
-
-def _device_only(scope: str):
-    """Admit a device token holding ``scope`` and nothing else, through device sign-in's guard.
-
-    The token path of ``session_or_device`` without its browser path: a request
-    with no Bearer header is the guard's 401, whatever cookie it carries.
-    """
-
-    def decorator(view):
-        @wraps(view)
-        def wrapped(*args, **kwargs):
-            try:
-                identity = authenticate_device_request(scope)
-            except DeviceAuthError as err:
-                record_refusal(err, endpoint=request.path)
-                return device_auth_error_response(err)
-            note_device_use(identity)
-            return view(*args, **kwargs)
-
-        return wrapped
-
-    return decorator
 
 
 def _is_device() -> bool:
@@ -353,7 +321,7 @@ def get_module(sha256: str):
 
 
 @chart_sync_bp.route("/api/instrument", methods=["GET"])
-@_device_only(READ_CHARTS)
+@device_only(READ_CHARTS)
 @limiter.limit(INSTRUMENT_RATE_LIMIT, key_func=_read_rate_key)
 def get_instrument():
     """The instrument facts an OpenScript study reads, for ``?symbol=&exchange=``, to a device.

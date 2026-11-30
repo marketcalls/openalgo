@@ -1416,6 +1416,114 @@ from `services/openscript_instrument_service.get_instrument_facts`
 the market calendar, never the broker session. The phone's native gateway
 forwards the chart page's request with the token.
 
+## Watchlists for devices
+
+**OpenAlgo 2.0.3.9.** OpenAlgo TV shows the trader's OpenAlgo web
+watchlists (the `/trading` watchlist panel's lists, `database/watchlist_db.py`),
+read only, next to the chart setup it already reads. Until this release
+`/watchlist/api/*` took the web session only. One route is added for devices;
+nothing else under `/watchlist/api/` changes.
+
+### Route and auth
+
+`GET /watchlist/api/device/lists`, on its own blueprint `watchlist_device_bp`
+in `blueprints/watchlist.py`.
+
+- **A device token with `read:charts` and nothing else.** The view takes
+  `@device_only("read:charts")` from `utils/device_auth/guard.py`, the guard
+  that `/chart-sync/api/instrument` uses (it was chart sync's private
+  `_device_only`, moved unchanged so both share one). The account is the
+  token's subject; the session is never read.
+- **Refusals are chart sync's.** No Bearer header is a 401 `invalid_request`
+  whatever session cookie or API key comes with it; a token without Charts is
+  a 403 `insufficient_scope` with `scope="read:charts"` and "This device was
+  not allowed to read charts. Sign it out and sign it in again with Charts
+  ticked."; a Remote MCP token, an expired or signed-out device, and device
+  sign-in turned off are the guard's own 401s. A refusal of a genuine token is
+  audited as `api.refused` with this path.
+- **The web's routes stay session only.** Every view on `watchlist_bp` keeps
+  `@check_session_validity` alone, so a device token reaches none of them: on
+  `GET /watchlist/api/lists` it gets the session's 401 `session_expired`, as
+  any request without a session does. A test sends a token holding every scope
+  to each of the eight web routes and pins their decorators.
+- **Its own blueprint** so that its JSON 429 and 500 (a device must never be
+  redirected to `/rate-limited` or `/error`, which `app.py` does for a browser)
+  leave the web routes' error handling as it was.
+- **Rate limit:** 60 per minute per device (its grant), the rate and the key
+  of `GET /chart-sync/api/state`; the 61st is a JSON 429 with `reason:
+  "rate_limited"`, "Too many watchlist requests. Try again in a minute." and
+  `Retry-After: 60`.
+
+### Reply
+
+```json
+{
+  "version": 1,
+  "lists": [
+    {"id": 7, "name": "Banks", "items": [
+      {"symbol": "HDFCBANK", "exchange": "NSE"},
+      {"symbol": "BANKNIFTY", "exchange": "NSE_INDEX"}
+    ]},
+    {"id": 3, "name": "Nifty 50", "items": []}
+  ]
+}
+```
+
+- The account's lists in their display order (`position`, then `id`), each
+  with its instruments in their order (`position`, then `id`), from
+  `watchlist_db.device_watchlists`: one query, so a change made while it runs
+  is either all in or all out. Another account's lists never appear.
+- Bounded by the store's limits, 50 lists and 250 instruments a list, even if
+  rows beyond them were ever written. An account with no lists gets
+  `"lists": []`.
+- **A failed read is never an empty account.** `get_watchlists` answers `[]`
+  when the database fails, which a TV would show as "no watchlists";
+  `device_watchlists` raises instead, and the route answers a JSON 500, "Your
+  watchlists could not be read. Try again in a minute.", logged with
+  `logger.exception`.
+- **ETag** `"wl1-<32 hex>"`: strong, the first 32 hex characters of the
+  SHA-256 of the exact reply bytes, so any change to a list, its name, its
+  instruments or their order changes it, and another account's change does
+  not. `If-None-Match` is compared as chart sync compares it (weakly, a list
+  of tags, `*` matching): a match is a 304 with the ETag and no body.
+- Headers: chart sync's read headers, `Cache-Control: private, no-cache`,
+  `Vary: Authorization, Cookie, Accept-Encoding`,
+  `X-Content-Type-Options: nosniff` (pinned equal by a test).
+- Unlike the chart setup, the reply is not searched for the server's
+  credentials: it holds list names the trader typed and symbol and exchange
+  codes, and no setting where a key is kept.
+
+### Discovery
+
+`/.well-known/openalgo-device` carries, beside `chart_sync` and built from the
+same device-facing base:
+
+```json
+"watchlists": {
+  "version": 1,
+  "lists_endpoint": "https://demo.openalgo.in/watchlist/api/device/lists"
+}
+```
+
+The block is how an app knows the server has the route. A server older than
+2.0.3.9 has no block, and the TV then shows its default list ("Update OpenAlgo
+to 2.0.3.9 to see your web watchlists"); it never probes the path, which an
+older server answers with a 404 that counts toward the address's 404 tracker.
+
+### Why `read:charts`
+
+The watchlists are part of the web workspace a device mirrors with the chart
+setup, read on the same app open, and the TV already holds Charts. A new scope
+would add a checkbox for reading the trader's own lists of symbols, and every
+device signed in today would have to sign in again to get it (a refresh never
+widens a grant). So Charts covers them, and its description in
+`utils/device_auth/scopes.py`, which the approval page and Connected devices
+show, now names them: "Reading your chart layouts, indicators and their
+settings, drawings, OpenScript studies and watchlists. Custom JavaScript
+indicators stay on the web." That holds for the phone too: a phone with Charts
+may read the lists, whether or not its app does yet. No device writes a list;
+`write:charts` stays reserved.
+
 ## Security
 
 ### Who can do what
