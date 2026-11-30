@@ -6,16 +6,17 @@ class IndmoneyExchangeMapper:
 
     # Exchange segment mapping for INDmoney broker.
     # Format: SEGMENT:TOKEN (e.g., NSE:2885, BSE:500325).
-    # These six prefixes are the complete set the INDstocks WebSocket defines
-    # (docs 08-websockets / 16-glossary). MCX is tradable over REST (orders,
-    # quotes, positions) but the price feed documents no MCX prefix, and NCDEX
-    # and currency are not offered at all - mapping them to invented prefixes
-    # only defers the failure to the server.
+    # The docs (08-websockets / 16-glossary) list six prefixes. MCX is not
+    # among them, but "MCX:<token>" streams: verified live on 2026-11-30 in
+    # ltp and quote mode on CRUDEOIL futures and options. NCDEX and currency are
+    # not offered at all - mapping them to invented prefixes only defers the
+    # failure to the server.
     EXCHANGE_SEGMENTS = {
         "NSE": "NSE",  # NSE Cash Market
         "NFO": "NFO",  # NSE Futures & Options
         "BSE": "BSE",  # BSE Cash Market
         "BFO": "BFO",  # BSE F&O
+        "MCX": "MCX",  # MCX commodity futures and options (undocumented, verified live)
         "NSE_INDEX": "NIDX",  # NSE Index
         "BSE_INDEX": "BIDX",  # BSE Index
     }
@@ -98,9 +99,9 @@ class IndmoneyCapabilityRegistry:
     """
 
     # INDmoney streaming capabilities: the six WebSocket prefixes the INDstocks
-    # docs define. plugin.json also lists MCX, which trades over REST only - the
-    # price feed documents no MCX prefix (docs 08-websockets, 2026-11-30).
-    exchanges = ["NSE", "BSE", "NFO", "BFO", "NSE_INDEX", "BSE_INDEX"]
+    # docs define, plus MCX, which the docs omit but the feed serves (verified
+    # live 2026-11-30). Matches plugin.json.
+    exchanges = ["NSE", "BSE", "NFO", "BFO", "MCX", "NSE_INDEX", "BSE_INDEX"]
 
     # INDmoney supports only 2 modes: ltp and quote
     # Mode 1: LTP, Mode 2: Quote
@@ -113,6 +114,7 @@ class IndmoneyCapabilityRegistry:
         "BSE": [1],
         "NFO": [1],
         "BFO": [1],
+        "MCX": [1],
         "NSE_INDEX": [1],
         "BSE_INDEX": [1],
     }
