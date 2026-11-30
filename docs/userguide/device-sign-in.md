@@ -100,6 +100,13 @@ API and the live feed are all built from it.
   this server's https address to sign in."). A token the device received
   through one address also works through the other, so a phone signed in at
   home keeps working on the domain.
+- **When OpenAlgo cannot tell where a device is.** Behind a proxy it does not
+  trust (Docker's gateway before you trust it on Admin, Device sign-in, or a
+  proxy that does not name the device), OpenAlgo cannot tell your local network
+  from the internet, so it asks for `https` there too: "This server cannot tell
+  which network this device connects from, so it needs its https address. An
+  admin can set Trusted proxies in Admin, Device sign-in." Set Trusted proxies
+  (below), or sign in at the `https` address.
 - **The HTTPS cookie trap.** When your `HOST_SERVER` is an `https` address,
   OpenAlgo keeps your web sign-in only over `https`. Opening the approval page
   at `http://<LAN address>:5000` then cannot keep you signed in, and the page
@@ -123,7 +130,8 @@ once:
 **Docker behind the host's nginx.** Inside the container every connection
 comes from the Docker gateway. Until you set **Trusted proxies** to
 `local,docker_gateway`, OpenAlgo cannot tell your network from the internet:
-every approval counts as coming from a different network (type the code). When
+every approval counts as coming from a different network (type the code), and
+a device must sign in at the `https` address. When
 OpenAlgo runs in a container that does not trust its gateway, the Admin page
 says so and offers the value with one button, and OpenAlgo logs a warning
 naming it when device sign-in is turned on.

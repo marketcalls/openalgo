@@ -4,8 +4,9 @@ Written only by the Flask process. Never written here or to any OpenAlgo log:
 access tokens, refresh tokens, device codes, user codes, passwords, the API key,
 request bodies. :data:`FORBIDDEN_KEYS` are dropped whatever a caller passes.
 Approvals, reuse detections, sign-outs, key replacements and locked
-confirmations go through :func:`warn`, which also writes one WARNING line so
-they show on Diagnostics.
+confirmations go through :func:`warn`, which also writes one WARNING line marked
+for Diagnostics (``utils.logging.DIAGNOSTICS``), so they reach log/errors.jsonl
+and show on Admin, Diagnostics.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ import os
 from pathlib import Path
 
 from utils.jsonl_audit import BoundedJsonlLog
-from utils.logging import get_logger
+from utils.logging import DIAGNOSTICS, get_logger
 
 logger = get_logger(__name__)
 
@@ -34,6 +35,7 @@ FORBIDDEN_KEYS = frozenset(
         "request_body",
     }
 )
+
 
 def _default_log() -> BoundedJsonlLog:
     return BoundedJsonlLog(Path(os.getenv("LOG_DIR", "log")) / "device_auth.jsonl")
@@ -82,7 +84,10 @@ def warn(event: str, *, ip: str | None = None, **fields) -> None:
     audit(event, ip=resolved, **fields)
     try:
         detail = " ".join(f"{k}={v}" for k, v in _clean(fields).items())
-        logger.warning(f"[device sign-in] {event} ip={resolved} {detail}".rstrip())
+        logger.warning(
+            f"[device sign-in] {event} ip={resolved} {detail}".rstrip(),
+            extra={DIAGNOSTICS: True},
+        )
     except Exception:
         logger.exception(f"Could not log the device sign-in event {event}")
 
