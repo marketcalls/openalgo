@@ -66,6 +66,25 @@ _broker_keys._STARTUP_VALUES = dict.fromkeys(_broker_keys.ENV_VARS.values())
 
 
 @pytest.fixture(autouse=True)
+def _device_settings_read_afresh():
+    """No test reads the device sign-in settings another test stored or cached.
+
+    They are cached per process (utils/device_auth/settings.py), and a test's
+    database is a file of its own, so a copy left by one test would answer the
+    next one's read. Only when a test has imported the module.
+    """
+    import sys
+
+    module = sys.modules.get("utils.device_auth.settings")
+    if module is not None:
+        module._reset_for_tests()
+    yield
+    module = sys.modules.get("utils.device_auth.settings")
+    if module is not None:
+        module._reset_for_tests()
+
+
+@pytest.fixture(autouse=True)
 def _free_the_broker_login_slot():
     """A test that stops while a login holds the broker slot must not refuse the next one's.
 

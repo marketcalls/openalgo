@@ -18,6 +18,7 @@ import {
   Layers,
   LayoutDashboard,
   type LucideIcon,
+  MonitorSmartphone,
   Search,
   Settings,
   TrendingUp,
@@ -75,6 +76,8 @@ export const profileMenuItems: NavItem[] = [
   // main navbar on that understanding and a test pins the adjacency, so a new
   // entry goes after it rather than between the two.
   { href: '/action-center', label: 'Action Center', icon: Bell },
+  // Phones and TVs signed in with a code; opens before a broker login.
+  { href: '/devices', label: 'Connected devices', icon: MonitorSmartphone },
   // Agent Config is NOT here. It lives under /admin with the other
   // configuration surfaces. The chat header carries its own settings control,
   // so a configured /agent still has a route back to its settings without this
