@@ -30,6 +30,7 @@ import database.telegram_db as telegram_db
 import utils.session as session_utils
 from database.engine_factory import create_db_engine
 from services import device_auth_service as svc
+from test.test_device_auth_db import store_device_settings
 from test.test_device_auth_guard import device_env, device_token  # noqa: F401
 from test.test_device_auth_tokens import oauth_store  # noqa: F401
 
@@ -149,7 +150,7 @@ def test_a_lapsed_device_is_false(service, monkeypatch):
 
 def test_device_sign_in_off_is_false_without_a_read(service, monkeypatch):
     _signed_in(("read:charts",))
-    monkeypatch.setenv("DEVICE_AUTH_ENABLED", "False")
+    store_device_settings(enabled=False)
     monkeypatch.setattr(
         svc, "list_devices", lambda *a, **k: pytest.fail("devices were read with sign-in off")
     )

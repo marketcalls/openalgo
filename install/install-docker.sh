@@ -419,15 +419,6 @@ else
     # proxy's X-Forwarded-For / X-Real-IP so IP-based features see the real client.
     $SUDO sed -i "s|TRUST_PROXY_HEADERS = 'FALSE'|TRUST_PROXY_HEADERS = 'TRUE'|g" .env
 
-    # Device sign-in: inside the container every connection comes from the
-    # Docker gateway, which here is the host's nginx. Trust it to name the
-    # device's real address (only when the value is still the default).
-    if grep -qE "^DEVICE_AUTH_TRUSTED_PROXIES\s*=\s*'local'\s*$" .env 2>/dev/null; then
-        $SUDO sed -i "s|^DEVICE_AUTH_TRUSTED_PROXIES *=.*|DEVICE_AUTH_TRUSTED_PROXIES = 'local,docker_gateway'|" .env
-    elif ! grep -qE "^DEVICE_AUTH_TRUSTED_PROXIES\s*=" .env 2>/dev/null; then
-        echo "DEVICE_AUTH_TRUSTED_PROXIES = 'local,docker_gateway'" | $SUDO tee -a .env > /dev/null
-    fi
-
     # .env is bind-mounted read+write into the container at /app/.env so the
     # auto-rotation in utils/env_check.py can replace publicly-known APP_KEY /
     # API_KEY_PEPPER values on first run (see issue #1039 follow-up). The

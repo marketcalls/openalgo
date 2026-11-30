@@ -120,12 +120,13 @@ way. Open a new connection." and keeps its current sign-in.
 | Code | Reason | What the app does |
 |---|---|---|
 | 4401 | `sign-in expired`, `sign-in failed`, or `auth timeout` (no authentication within the grace window, for every client) | Refresh the token, reconnect and authenticate |
-| 4403 | `device signed out` | Back to sign-in; do not retry |
+| 4403 | `device signed out`, or `device sign-in turned off` (the admin turned it off on Admin, Device sign-in; nobody is signed out) | Do not retry the socket. One refresh tells which: `invalid_grant` is a sign-out, back to sign-in; a 404 means device sign-in is off, which discovery confirms |
 | 1012 | Broker credentials changed (a broker login, logout or the daily 03:00 logout) | Reconnect and authenticate, as an API-key client does |
 
 The proxy closes a device connection with 4401 once its token is more than 30
 seconds past `expires_at` (checked every 15 seconds), and with 4403 within a
-second of a sign-out on the Connected devices page (15 seconds at worst). The
+second of a sign-out on the Connected devices page, or of the admin turning
+device sign-in off (15 seconds at worst). The
 daily 03:00 logout treats device connections exactly like API-key ones: 1012,
 then `BROKER_ERROR` "No broker configuration found for user" on reconnect while
 the broker is logged out, and streaming again after the broker logs in.

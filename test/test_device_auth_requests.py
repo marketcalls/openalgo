@@ -12,7 +12,7 @@ from flask import Flask
 
 from database import device_auth_db as db
 from services import device_auth_service as svc
-from test.test_device_auth_db import bind_device_db
+from test.test_device_auth_db import bind_device_db, store_device_settings
 from utils import jsonl_audit
 from utils.device_auth import audit, client_ip, codes
 
@@ -48,11 +48,10 @@ def audit_path(monkeypatch, tmp_path):
 
 @pytest.fixture(autouse=True)
 def env(monkeypatch, tmp_path, clock, audit_path):
-    for key in ("DEVICE_AUTH_ENABLED", "DEVICE_AUTH_WRITE_ENABLED", "DEVICE_AUTH_TRUSTED_PROXIES"):
-        monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(client_ip, "_docker_gateway", lambda: None)
     monkeypatch.setattr(svc, "_has_api_key", lambda username: True)
     engine, session = bind_device_db(monkeypatch, tmp_path)
+    store_device_settings(enabled=True)
     yield
     session.remove()
     engine.dispose()
@@ -281,7 +280,7 @@ def test_lookup_returns_none_for_unknown_expired_and_decided_codes(clock):
 
 def test_writes_off_hides_trading_on_the_page(monkeypatch):
     start = _start()
-    monkeypatch.setenv("DEVICE_AUTH_WRITE_ENABLED", "False")
+    store_device_settings(write_enabled=False)
     page = svc.lookup_request(user_code=start.user_code, viewer="trader", viewer_ip=LAN_BROWSER)
     assert [s["name"] for s in page["scopes"]] == ["read:market", "read:account", "read:charts"]
 
@@ -387,7 +386,7 @@ def test_a_scope_the_device_did_not_ask_for_is_refused():
 
 def test_trading_with_writes_off_is_refused(monkeypatch):
     start = _start()
-    monkeypatch.setenv("DEVICE_AUTH_WRITE_ENABLED", "False")
+    store_device_settings(write_enabled=False)
     assert _approve(start, scopes=("read:market", "write:orders"))["reason"] == "invalid_scope"
     assert _approve(start, scopes=("read:market",))["ok"] is True
 

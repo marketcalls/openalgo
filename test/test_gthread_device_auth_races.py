@@ -16,7 +16,7 @@ import pytest
 
 from database import device_auth_db as db
 from services import device_auth_service as svc
-from test.test_device_auth_db import bind_device_db
+from test.test_device_auth_db import bind_device_db, store_device_settings
 from test.test_device_auth_grants import approved_request, signed_in_device
 from test.test_device_auth_tokens import oauth_store  # noqa: F401
 from utils import jsonl_audit, oauth_keys
@@ -38,14 +38,13 @@ def _unguarded_claim_in(session, model, row_id, *, where, values):
 
 @pytest.fixture(autouse=True)
 def env(monkeypatch, tmp_path, oauth_store):  # noqa: F811
-    for key in ("DEVICE_AUTH_ENABLED", "DEVICE_AUTH_WRITE_ENABLED", "DEVICE_AUTH_TRUSTED_PROXIES"):
-        monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(client_ip, "_docker_gateway", lambda: None)
     monkeypatch.setattr(svc, "_has_api_key", lambda username: True)
     monkeypatch.setattr(svc, "publish_device_revoked", lambda gid, user: True)
     monkeypatch.setattr(audit, "_log", jsonl_audit.BoundedJsonlLog(tmp_path / "audit.jsonl"))
     svc._reset_caches_for_tests()
     engine, session = bind_device_db(monkeypatch, tmp_path)
+    store_device_settings(enabled=True)
     oauth_keys.ensure_signing_key()
     yield
     svc._reset_caches_for_tests()

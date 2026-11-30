@@ -18,7 +18,7 @@ import database.auth_db as auth_db
 import utils.session as session_utils
 from database import device_auth_db as db
 from services import device_auth_service as svc
-from test.test_device_auth_db import bind_device_db
+from test.test_device_auth_db import bind_device_db, store_device_settings
 from test.test_device_auth_tokens import oauth_store  # noqa: F401
 from utils import jsonl_audit, oauth_keys
 from utils.device_auth import audit, client_ip, freshness, tokens
@@ -108,8 +108,6 @@ def users(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def env(monkeypatch, tmp_path, audit_path, published, api_keys, users, oauth_store):  # noqa: F811
-    for key in ("DEVICE_AUTH_ENABLED", "DEVICE_AUTH_WRITE_ENABLED", "DEVICE_AUTH_TRUSTED_PROXIES"):
-        monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(client_ip, "_docker_gateway", lambda: None)
     monkeypatch.setattr(session_utils, "is_session_expiry_disabled", lambda: True)
     monkeypatch.setattr(auth_db, "get_sessions_revoked_at", lambda username: None)
@@ -117,6 +115,7 @@ def env(monkeypatch, tmp_path, audit_path, published, api_keys, users, oauth_sto
     svc._reset_caches_for_tests()
     freshness._reset_for_tests()
     engine, session = bind_device_db(monkeypatch, tmp_path)
+    store_device_settings(enabled=True)
     oauth_keys.ensure_signing_key()
     yield
     svc._reset_caches_for_tests()
@@ -363,8 +362,8 @@ def test_the_catalogue_lists_the_scopes_with_labels_and_default_ticks(client):
 
 
 def test_the_catalogue_reports_both_switches_off(client, monkeypatch):
-    monkeypatch.setenv("DEVICE_AUTH_ENABLED", "False")
-    monkeypatch.setenv("DEVICE_AUTH_WRITE_ENABLED", "False")
+    store_device_settings(enabled=False)
+    store_device_settings(write_enabled=False)
     body = _send(client, "GET", "/devices/api/catalogue").get_json()
     assert body["device_auth_enabled"] is False
     assert body["write_enabled"] is False
@@ -521,6 +520,45 @@ def _expect(response, status, reason):
     assert body["message"] == freshness_sentence(reason)
     for word in ("JWT", "40", "50", "Error", "invalid_"):
         assert word not in body["message"]
+
+
+def test_while_off_no_request_is_looked_up_or_approved(client):
+    start = _start()
+    store_device_settings(enabled=False)
+
+    _expect(
+        _send(client, "POST", "/devices/api/request/lookup", {"user_code": start.user_code}),
+        403,
+        "turned_off",
+    )
+    _expect(_approve(client, start), 403, "turned_off")
+    assert _status(start) == "pending"
+    assert "Admin, Device sign-in" in freshness_sentence("turned_off")
+    assert ".env" not in freshness_sentence("turned_off")
+
+    # Turned back on, without a restart.
+    store_device_settings(enabled=True)
+    assert _approve(client, start).status_code == 200
+
+
+def test_not_ready_refuses_an_approval_too(client, monkeypatch):
+    start = _start()
+    monkeypatch.setenv("API_KEY_PEPPER", "short")
+    _expect(_approve(client, start), 503, "server_not_ready")
+
+
+def test_while_off_the_devices_are_listed_and_signed_out(client):
+    device_id, _ = _signed_in_device()
+    other, _ = _signed_in_device()
+    store_device_settings(enabled=False)
+
+    listed = _send(client, "GET", "/devices/api/list").get_json()
+    assert {d["device_id"] for d in listed["active"]} == {device_id, other}
+    assert _send(client, "POST", f"/devices/api/{device_id}/sign-out").status_code == 200
+    assert svc.live_grant(device_id) is None
+    everyone = _send(client, "POST", "/devices/api/sign-out-all")
+    assert everyone.get_json()["signed_out"] == 1
+    assert svc.live_grant(other) is None
 
 
 def test_approve_refusals_each_have_their_sentence(app, api_keys):

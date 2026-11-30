@@ -14,7 +14,7 @@ import pytest
 
 from database import device_auth_db as db
 from services import device_auth_service as svc
-from test.test_device_auth_db import bind_device_db
+from test.test_device_auth_db import bind_device_db, store_device_settings
 from test.test_device_auth_requests import Clock
 from test.test_device_auth_tokens import oauth_store  # noqa: F401
 from utils import jsonl_audit
@@ -50,12 +50,11 @@ def audit_path(monkeypatch, tmp_path):
 
 @pytest.fixture(autouse=True)
 def env(monkeypatch, tmp_path, clock, audit_path, published, oauth_store):  # noqa: F811
-    for key in ("DEVICE_AUTH_ENABLED", "DEVICE_AUTH_WRITE_ENABLED", "DEVICE_AUTH_TRUSTED_PROXIES"):
-        monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(client_ip, "_docker_gateway", lambda: None)
     monkeypatch.setattr(svc, "_has_api_key", lambda username: True)
     svc._reset_caches_for_tests()
     engine, session = bind_device_db(monkeypatch, tmp_path)
+    store_device_settings(enabled=True)
     yield
     svc._reset_caches_for_tests()
     session.remove()

@@ -3,8 +3,8 @@
 Plan task 27. Each changed page is read with ``encoding="utf-8"`` and checked
 for the facts that must not drift from the code: the discovery path and the
 endpoint paths, the 77 /api/v1 pairs and the five counts of the scope map, the
-three close codes, the four switch names, the 10-minute password check and the
-90-day Trading period. Every link in docs/INDEX.md and on the changed pages
+close codes, the admin page that holds the switches (and that no .env key does
+any more), the 10-minute password check and the 90-day Trading period. Every link in docs/INDEX.md and on the changed pages
 resolves, anchors included.
 """
 
@@ -31,12 +31,14 @@ GUIDE = DOCS / "userguide" / "device-sign-in.md"
 INDEX = DOCS / "INDEX.md"
 GUIDE_INDEX = DOCS / "userguide" / "README.md"
 SAMPLE_ENV = ROOT / ".sample.env"
-SWITCHES = (
+#: The .env keys of the first builds, gone since the admin page holds the settings.
+RETIRED_KEYS = (
     "DEVICE_AUTH_ENABLED",
     "DEVICE_AUTH_WRITE_ENABLED",
     "DEVICE_AUTH_TRUSTED_PROXIES",
     "DEVICE_AUTH_CLIENT_IP_HEADER",
 )
+ADMIN_PAGE = "Admin → Device sign-in"
 CHANGED = (API, WS_FORMAT, WS_PRD, MCP_PRD, GUIDE, INDEX, GUIDE_INDEX)
 
 
@@ -120,6 +122,7 @@ def test_the_close_codes_are_documented_with_their_reasons():
         ws_device_auth.CLOSE_EXPIRED,
         ws_device_auth.CLOSE_FAILED,
         ws_device_auth.CLOSE_SIGNED_OUT,
+        ws_device_auth.CLOSE_TURNED_OFF,
     }
     assert {code for code, _ in codes} == {4401, 4403}
     server = _read(ROOT / "websocket_proxy" / "server.py")
@@ -155,25 +158,34 @@ def test_the_action_table_matches_the_proxy():
 # --- switches and figures -----------------------------------------------------
 
 
-def test_the_four_switches_are_the_ones_in_sample_env_and_the_guide():
-    sample = _read(SAMPLE_ENV)
-    in_sample = set(re.findall(r"^(DEVICE_AUTH_[A-Z_]+)\s*=", sample, flags=re.MULTILINE))
-    assert in_sample == set(SWITCHES)
-    guide = _read(GUIDE)
-    for name in SWITCHES:
-        assert f"`{name}`" in guide, name
-    assert "docs/userguide/device-sign-in.md" in sample
+def test_the_switches_are_on_the_admin_page_and_in_no_env_file():
+    assert "DEVICE_AUTH_" not in _read(SAMPLE_ENV)
+    guide = _flat(_read(GUIDE))
+    assert "### Turning it on and off" in _read(GUIDE)
+    assert f"**{ADMIN_PAGE}** (`/admin/device-sign-in`)" in guide
+    for label in ("**Device sign-in**", "**Allow devices to trade**", "**Trusted proxies**"):
+        assert label in guide, label
+    assert "**Client IP header**" in guide
+    assert "nothing needs a restart" in guide
+    # The retired keys appear once, in the sentence that says they are ignored.
+    assert "OpenAlgo ignores them and copies nothing from them; you may delete them." in guide
+    for name in RETIRED_KEYS:
+        assert guide.count(f"`{name}`") == 1, name
+    design = _flat(_read(DOCS / "prd" / "device-auth.md"))
+    assert "an old `.env` that still has them is ignored (nothing is imported from it)" in design
+    assert "Devices get no API-key fallback" in design
+    assert "offer the API key" not in design
 
 
 def test_a_tunnel_is_set_up_with_the_header_the_warning_names():
     # The resolver's warning and the guide give the same setting for ngrok and cloudflared.
-    setting = "DEVICE_AUTH_CLIENT_IP_HEADER = 'X-Forwarded-For'"
-    assert setting in client_ip._FIX
+    assert "set Client IP header to X-Forwarded-For in Admin, Device sign-in, Advanced" in (
+        client_ip._FIX
+    )
     guide = _flat(_read(GUIDE))
     assert "**A tunnel: ngrok or cloudflared.**" in guide
-    assert setting in guide
+    assert f"Set **Client IP header** to `X-Forwarded-For` in **{ADMIN_PAGE}**" in guide
     assert "NGROK_ALLOW" in guide
-    assert "X-Forwarded-For" in _read(SAMPLE_ENV)
 
 
 def test_the_ten_minute_check_and_the_ninety_day_trading_period():

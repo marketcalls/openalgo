@@ -19,7 +19,7 @@ from flask.sessions import SessionInterface, SessionMixin
 
 from blueprints import device_oauth
 from services import device_auth_service as svc
-from test.test_device_auth_db import bind_device_db
+from test.test_device_auth_db import bind_device_db, store_device_settings
 from test.test_device_auth_requests import Clock
 from test.test_device_auth_tokens import oauth_store  # noqa: F401
 from utils import jsonl_audit, oauth_keys
@@ -44,14 +44,7 @@ def clock(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def env(monkeypatch, tmp_path, clock, oauth_store):  # noqa: F811
-    for key in (
-        "DEVICE_AUTH_ENABLED",
-        "DEVICE_AUTH_WRITE_ENABLED",
-        "DEVICE_AUTH_TRUSTED_PROXIES",
-        "DEVICE_AUTH_CLIENT_IP_HEADER",
-        "WEBSOCKET_URL",
-    ):
-        monkeypatch.delenv(key, raising=False)
+    monkeypatch.delenv("WEBSOCKET_URL", raising=False)
     monkeypatch.setenv("HOST_SERVER", "http://127.0.0.1:5000")
     monkeypatch.setenv("WEBSOCKET_HOST", "0.0.0.0")
     monkeypatch.setenv("WEBSOCKET_PORT", "8765")
@@ -61,6 +54,7 @@ def env(monkeypatch, tmp_path, clock, oauth_store):  # noqa: F811
     monkeypatch.setattr(audit, "_log", jsonl_audit.BoundedJsonlLog(tmp_path / "audit.jsonl"))
     svc._reset_caches_for_tests()
     engine, session = bind_device_db(monkeypatch, tmp_path)
+    store_device_settings(enabled=True)
     oauth_keys.ensure_signing_key()
     yield
     svc._reset_caches_for_tests()
@@ -244,7 +238,7 @@ def test_discovery_says_https_behind_a_trusted_proxy(client):
 
 
 def test_discovery_with_the_switch_off_says_turned_off(client, monkeypatch):
-    monkeypatch.setenv("DEVICE_AUTH_ENABLED", "False")
+    store_device_settings(enabled=False)
     resp = _discover(client)
     assert resp.status_code == 200
     assert resp.get_json() == {
@@ -262,7 +256,7 @@ def test_discovery_with_a_short_pepper_says_server_not_ready(client, monkeypatch
 
 
 def test_discovery_with_writes_off_leaves_trading_out(client, monkeypatch):
-    monkeypatch.setenv("DEVICE_AUTH_WRITE_ENABLED", "False")
+    store_device_settings(write_enabled=False)
     body = _discover(client).get_json()
     assert "write:orders" not in body["scopes_supported"]
     assert body["scopes_supported"] == ["read:market", "read:account", "read:charts"]
@@ -546,6 +540,61 @@ def test_code_approve_token_refresh_and_revoke(client, clock):
     assert after.get_json()["error"] == "invalid_grant"
 
 
+# --- while the admin has device sign-in off -----------------------------------------
+
+TURNED_OFF = "Device sign-in is turned off on this server."
+
+
+def test_while_off_no_sign_in_starts_or_finishes_and_none_is_refreshed(client, clock):
+    signed_in = _signed_in(client, clock)
+    pending = _code(client).get_json()
+    _approve(pending["user_code"])
+
+    store_device_settings(enabled=False)
+
+    # Each answers 404, as an install without the feature does: the app reads
+    # discovery, which says turned_off. Never invalid_grant, which signs a phone out.
+    for resp in (
+        _code(client),
+        _poll(client, pending["device_code"]),
+        _refresh(client, signed_in["refresh_token"]),
+    ):
+        assert resp.status_code == 404
+        assert resp.get_json() == {"error": "turned_off", "error_description": TURNED_OFF}
+        assert resp.headers["Cache-Control"] == "no-store"
+    assert svc.live_grant(signed_in["device_id"]) is not None
+
+    # Turned back on, without a restart: the device refreshes and the approved
+    # request is collected.
+    store_device_settings(enabled=True)
+    assert _refresh(client, signed_in["refresh_token"]).status_code == 200
+    clock.advance(seconds=6)
+    assert _poll(client, pending["device_code"]).status_code == 200
+
+
+def test_while_off_a_device_still_signs_itself_out(client, clock):
+    signed_in = _signed_in(client, clock)
+    store_device_settings(enabled=False)
+
+    resp = _post(
+        client,
+        "/oauth/device/revoke",
+        {"token": signed_in["refresh_token"], "client_id": "openalgo-mobile"},
+    )
+
+    assert resp.status_code == 200
+    assert svc.live_grant(signed_in["device_id"]) is None
+
+
+def test_not_ready_refuses_the_sign_out_too(client, monkeypatch):
+    monkeypatch.setenv("API_KEY_PEPPER", "short")
+    resp = _post(
+        client, "/oauth/device/revoke", {"token": "oadr_x", "client_id": "openalgo-mobile"}
+    )
+    assert resp.status_code == 404
+    assert resp.get_json()["error"] == "server_not_ready"
+
+
 def test_revoke_with_an_unknown_token_is_200(client):
     resp = _post(
         client,
@@ -698,7 +747,7 @@ def test_a_tunnel_on_this_machine_never_makes_a_device_your_local_network(client
     assert page["show_code"] is False
     assert "user_code" not in page
 
-    monkeypatch.setenv("DEVICE_AUTH_CLIENT_IP_HEADER", "X-Forwarded-For")
+    store_device_settings(client_ip_header="X-Forwarded-For")
     body = _code(client, ip="127.0.0.1", headers=tunnel).get_json()
     page = svc.lookup_request(user_code=body["user_code"], viewer="trader", viewer_ip=LAN_BROWSER)
     assert (page["request_ip"], page["request_network"]) == (INTERNET_DEVICE, "internet")

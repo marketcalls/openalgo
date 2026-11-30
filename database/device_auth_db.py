@@ -1,10 +1,17 @@
-"""Persistence for device sign-in: pending requests, devices and refresh tokens.
+"""Persistence for device sign-in: pending requests, devices, refresh tokens, settings.
 
-Three tables in ``db/openalgo.db``. Codes and tokens are stored only as keyed
+Four tables in ``db/openalgo.db``. Codes and tokens are stored only as keyed
 digests (``utils.device_auth.codes.digest``), never in the clear. Remote MCP's
 tables (``database/oauth_db.py``) are separate and untouched: a device refresh
 is one indexed lookup instead of MCP's Argon2 walk, and MCP's kill switch does
 not sign phones out.
+
+``device_auth_settings`` holds the switches the admin sets on Admin, Device
+sign-in (one row, ``id`` 1). No row means the defaults: device sign-in off,
+Trading allowed, ``local`` proxies, ``X-Real-IP``. It is read and written
+through a connection of its own (:func:`read_settings_row`,
+:func:`write_settings_row`), never this module's scoped session, because the
+WebSocket proxy reads it too.
 
 Claims are compare-and-set ``UPDATE``s (:func:`claim`, :func:`claim_in`), so two
 threads polling or refreshing at once cannot both win under the gthread worker.
@@ -15,14 +22,19 @@ Design: docs/prd/device-auth.md, "Data model and migration".
 from __future__ import annotations
 
 from sqlalchemy import (
+    Boolean,
     Column,
     DateTime,
     ForeignKey,
     Index,
     Integer,
     String,
+    insert,
+    select,
     text,
+    update,
 )
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import scoped_session, sessionmaker
 
@@ -132,16 +144,85 @@ class DeviceRefreshToken(Base):
     revoke_reason = Column(String(32), nullable=True)
 
 
+#: The one row of ``device_auth_settings``.
+SETTINGS_ROW_ID = 1
+
+#: Stored setting -> its value when nothing is stored (owner decision 2026-11-29:
+#: off on a fresh install and after an upgrade, until the admin turns it on).
+SETTINGS_DEFAULTS = {
+    "enabled": False,
+    "write_enabled": True,
+    "trusted_proxies": "local",
+    "client_ip_header": "X-Real-IP",
+}
+
+
+class DeviceAuthSettings(Base):
+    """The switches of Admin, Device sign-in. One row; none means the defaults."""
+
+    __tablename__ = "device_auth_settings"
+
+    id = Column(Integer, primary_key=True)
+    enabled = Column(Boolean, nullable=False, default=False)
+    write_enabled = Column(Boolean, nullable=False, default=True)
+    trusted_proxies = Column(String(512), nullable=False, default="local")
+    client_ip_header = Column(String(64), nullable=False, default="X-Real-IP")
+    updated_at = Column(DateTime, nullable=True)
+    updated_by = Column(String(255), nullable=True)
+
+
 TABLES = (
     DeviceGrant.__table__,
     DeviceAuthorization.__table__,
     DeviceRefreshToken.__table__,
+    DeviceAuthSettings.__table__,
 )
 
 
 def init_db() -> None:
-    """Create the three device sign-in tables and their indexes. Idempotent."""
+    """Create the four device sign-in tables and their indexes. Idempotent."""
     Base.metadata.create_all(bind=engine, tables=list(TABLES), checkfirst=True)
+
+
+_SETTINGS = DeviceAuthSettings.__table__
+_SETTINGS_COLUMNS = (*SETTINGS_DEFAULTS, "updated_at", "updated_by")
+
+
+def read_settings_row() -> dict | None:
+    """The stored settings row as a dict, or None when nothing is stored.
+
+    Through a connection of its own, closed on return (NullPool), so neither
+    the web process nor the WebSocket proxy keeps a session open for it.
+
+    Raises:
+        sqlalchemy.exc.SQLAlchemyError: The database could not be read, the
+            table missing included; the caller decides what that means.
+    """
+    columns = [_SETTINGS.c[name] for name in _SETTINGS_COLUMNS]
+    with engine.connect() as conn:
+        row = conn.execute(select(*columns).where(_SETTINGS.c.id == SETTINGS_ROW_ID)).first()
+    return dict(row._mapping) if row is not None else None
+
+
+def write_settings_row(values: dict) -> None:
+    """Store the whole settings row (every key of :data:`SETTINGS_DEFAULTS`), in one commit.
+
+    An update of row 1, or its insert when there is none; an insert that lost
+    a race to another writer's insert is retried as the update.
+    """
+    row = {name: values[name] for name in _SETTINGS_COLUMNS if name in values}
+    for _attempt in range(2):
+        try:
+            with engine.begin() as conn:
+                changed = conn.execute(
+                    update(_SETTINGS).where(_SETTINGS.c.id == SETTINGS_ROW_ID).values(**row)
+                ).rowcount
+                if not changed:
+                    conn.execute(insert(_SETTINGS).values(id=SETTINGS_ROW_ID, **row))
+            return
+        except IntegrityError:
+            continue
+    raise RuntimeError("The device sign-in settings could not be stored")
 
 
 def claim_in(session, model, row_id: int, *, where: dict, values: dict) -> bool:
@@ -182,7 +263,10 @@ __all__ = [
     "STATUS_DENIED",
     "STATUS_EXPIRED",
     "STATUS_PENDING",
+    "SETTINGS_DEFAULTS",
+    "SETTINGS_ROW_ID",
     "TABLES",
+    "DeviceAuthSettings",
     "DeviceAuthorization",
     "DeviceGrant",
     "DeviceRefreshToken",
@@ -191,4 +275,6 @@ __all__ = [
     "db_session",
     "engine",
     "init_db",
+    "read_settings_row",
+    "write_settings_row",
 ]

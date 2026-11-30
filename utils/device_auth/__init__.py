@@ -9,9 +9,10 @@ Design: docs/prd/device-auth.md. This package holds the pure building blocks;
 the service is services/device_auth_service.py and persistence is
 database/device_auth_db.py.
 
-The switches are read when called, so tests can flip them; the app and the
-WebSocket proxy read them from the environment they loaded from ``.env`` at
-startup, so a change needs a restart.
+The switches are the admin's, on Admin, Device sign-in, stored in the
+database (``utils/device_auth/settings.py``) and read when called, so a change
+takes effect without a restart, in the app and in the WebSocket proxy.
+Nothing here reads ``.env`` except ``API_KEY_PEPPER``.
 """
 
 from __future__ import annotations
@@ -21,65 +22,87 @@ import os
 #: Shortest API_KEY_PEPPER the feature accepts, as Remote MCP requires.
 MIN_PEPPER_LENGTH = 32
 
-_OFF_VALUES = frozenset({"false", "0", "f", "no", "off"})
-
-#: Set once, at startup, when the tables or the signing key could not be made.
-_startup_failed = False
-
-
-def _switch(name: str) -> bool:
-    """A switch that is on unless it is explicitly set to a false value."""
-    raw = os.getenv(name)
-    if raw is None:
-        return True
-    return raw.strip().strip("'\"").lower() not in _OFF_VALUES
+#: Set when this process could not prepare device sign-in (its tables or its
+#: signing key), cleared when a later preparation succeeds.
+_preparation_failed = False
 
 
-def device_auth_enabled() -> bool:
-    """``DEVICE_AUTH_ENABLED``: on when absent (owner decision)."""
-    return _switch("DEVICE_AUTH_ENABLED")
+def _settings(fresh: bool = False):
+    from utils.device_auth import settings
+
+    return settings.current(fresh=fresh)
+
+
+def device_auth_enabled(*, fresh: bool = False) -> bool:
+    """The admin's master switch: off until it is turned on (owner decision 2026-11-29).
+
+    Args:
+        fresh: Read the database rather than this process's copy.
+    """
+    return _settings(fresh).enabled
 
 
 def device_write_enabled() -> bool:
-    """``DEVICE_AUTH_WRITE_ENABLED``: on when absent; off makes Trading not grantable."""
-    return _switch("DEVICE_AUTH_WRITE_ENABLED")
+    """The admin's "Allow devices to trade": on unless turned off; off makes Trading not grantable."""
+    return _settings().write_enabled
 
 
-def device_auth_ready() -> tuple[bool, str | None]:
+def pepper_long_enough() -> bool:
+    """Whether ``API_KEY_PEPPER`` has the 32 characters the keyed digests need."""
+    return len(os.getenv("API_KEY_PEPPER") or "") >= MIN_PEPPER_LENGTH
+
+
+def device_auth_ready(*, fresh: bool = False) -> tuple[bool, str | None]:
     """Whether device sign-in can run, and why not.
+
+    Args:
+        fresh: Read the switch from the database rather than this process's
+            copy (the WebSocket proxy does, when a device authenticates).
 
     Returns:
         ``(True, None)`` when on, else ``(False, "turned_off")`` when the
         switch is off or ``(False, "server_not_ready")`` when
         ``API_KEY_PEPPER`` is shorter than 32 characters (the keyed digests
-        need it) or startup could not prepare the feature
-        (:func:`mark_startup_failed`).
+        need it) or this process could not prepare the feature
+        (:func:`mark_not_prepared`).
     """
-    if not device_auth_enabled():
+    if not device_auth_enabled(fresh=fresh):
         return False, "turned_off"
-    if len(os.getenv("API_KEY_PEPPER") or "") < MIN_PEPPER_LENGTH:
+    if not pepper_long_enough():
         return False, "server_not_ready"
-    if _startup_failed:
+    if _preparation_failed:
         return False, "server_not_ready"
     return True, None
 
 
-def mark_startup_failed() -> None:
-    """Startup could not prepare device sign-in: report it not ready until a restart.
+def mark_not_prepared() -> None:
+    """This process could not prepare device sign-in: report it not ready.
 
-    Called by ``utils/device_auth/startup.py`` when the tables or the signing
+    Set by ``utils/device_auth/startup.py`` when the tables or the signing
     key could not be made, so discovery and the API gate say so instead of
-    pointing an app at endpoints that were never registered. The WebSocket
-    proxy runs in its own process and never sets it; a token cannot exist
-    there without the key this failed to make.
+    pointing an app at a sign-in that cannot finish. Cleared by the next
+    preparation that succeeds (the admin saving device sign-in on again, or
+    a restart). The WebSocket proxy runs in its own process and never sets
+    it; a token cannot exist there without the key this failed to make.
     """
-    global _startup_failed
-    _startup_failed = True
+    global _preparation_failed
+    _preparation_failed = True
 
 
-def _reset_startup_for_tests() -> None:
-    global _startup_failed
-    _startup_failed = False
+def mark_prepared() -> None:
+    """A preparation succeeded: device sign-in is ready again when it is on."""
+    global _preparation_failed
+    _preparation_failed = False
+
+
+def preparation_failed() -> bool:
+    """Whether this process's last preparation of device sign-in failed."""
+    return _preparation_failed
+
+
+def _reset_preparation_for_tests() -> None:
+    global _preparation_failed
+    _preparation_failed = False
 
 
 __all__ = [
@@ -87,5 +110,8 @@ __all__ = [
     "device_auth_enabled",
     "device_auth_ready",
     "device_write_enabled",
-    "mark_startup_failed",
+    "mark_not_prepared",
+    "mark_prepared",
+    "pepper_long_enough",
+    "preparation_failed",
 ]

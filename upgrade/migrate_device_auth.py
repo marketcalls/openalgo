@@ -2,7 +2,7 @@
 """
 Migration: Device sign-in
 
-Adds three tables to the main database, for the OpenAlgo mobile and TV apps
+Adds four tables to the main database, for the OpenAlgo mobile and TV apps
 signing in with a short code instead of the API key:
 
 - device_authorizations: sign-ins a device started and the trader has not
@@ -12,6 +12,13 @@ signing in with a short code instead of the API key:
   was approved, used and signed out.
 - device_refresh_tokens: each device's refresh tokens, as keyed digests, with
   the rotated ones kept for reuse detection.
+- device_auth_settings: the switches of Admin, Device sign-in (on or off,
+  trading allowed, trusted proxies, client IP header). It is created empty:
+  no row means device sign-in is off, on a fresh install and after an upgrade
+  alike, until the admin turns it on. Nothing is read from .env: an old .env
+  that still sets DEVICE_AUTH_ENABLED, DEVICE_AUTH_WRITE_ENABLED,
+  DEVICE_AUTH_TRUSTED_PROXIES or DEVICE_AUTH_CLIENT_IP_HEADER is ignored, and
+  those lines may be deleted.
 
 It also creates oauth_signing_keys when this install never turned on Remote
 MCP, because device tokens are signed with the same key pair. The private key
@@ -20,9 +27,10 @@ run as a different user than the app, and the key file must belong to the app.
 An existing signing key, and every other Remote MCP table and row, is left
 exactly as it is.
 
-New tables only, so there is nothing to backfill. The app creates them at
-startup too; this script is what reaches the installs that upgrade with
-`git pull` and migrate_all.py before restarting.
+New tables only, so there is nothing to backfill. A table added since an
+earlier run of this script (device_auth_settings) is created on the next run.
+The app creates them at startup too; this script is what reaches the installs
+that upgrade with `git pull` and migrate_all.py before restarting.
 
 This migration is idempotent - safe to run multiple times.
 

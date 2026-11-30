@@ -1,12 +1,15 @@
 """Device sign-in: the switches, the first-party clients and the scope catalogue.
 
-Design: docs/prd/device-auth.md, "Configuration", "Clients" and "Scopes".
+Design: docs/prd/device-auth.md, "Configuration", "Clients" and "Scopes". The
+switches are the admin's (Admin, Device sign-in), stored in the database; the
+storage itself is tested in test_device_auth_settings.py.
 """
 
 from pathlib import Path
 
 import pytest
 
+from test.test_device_auth_db import bind_device_db, store_device_settings
 from utils import device_auth
 from utils.device_auth import clients, scopes
 
@@ -14,51 +17,67 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 @pytest.fixture(autouse=True)
-def _clean_switches(monkeypatch):
-    for key in ("DEVICE_AUTH_ENABLED", "DEVICE_AUTH_WRITE_ENABLED"):
-        monkeypatch.delenv(key, raising=False)
+def _nothing_stored(monkeypatch, tmp_path):
     monkeypatch.setenv("API_KEY_PEPPER", "p" * 64)
+    engine, session = bind_device_db(monkeypatch, tmp_path)
+    device_auth._reset_preparation_for_tests()
+    yield
+    device_auth._reset_preparation_for_tests()
+    session.remove()
+    engine.dispose()
 
 
 # --- switches -----------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "fn, key",
-    [
-        (device_auth.device_auth_enabled, "DEVICE_AUTH_ENABLED"),
-        (device_auth.device_write_enabled, "DEVICE_AUTH_WRITE_ENABLED"),
-    ],
-)
-def test_switch_is_on_when_absent_or_true_and_off_when_false(monkeypatch, fn, key):
-    assert fn() is True
-    for value in ("True", "true", "1", "TRUE"):
-        monkeypatch.setenv(key, value)
-        assert fn() is True, value
-    for value in ("False", "false", "0", "FALSE", " false "):
-        monkeypatch.setenv(key, value)
-        assert fn() is False, value
+def test_nothing_stored_is_off_with_trading_allowed():
+    assert device_auth.device_auth_enabled() is False
+    assert device_auth.device_write_enabled() is True
+    assert device_auth.device_auth_ready() == (False, "turned_off")
+
+
+def test_the_switches_are_the_stored_settings():
+    store_device_settings(enabled=True)
+    assert device_auth.device_auth_enabled() is True
+    assert device_auth.device_write_enabled() is True
+    store_device_settings(write_enabled=False)
+    assert device_auth.device_write_enabled() is False
+    store_device_settings(enabled=False, write_enabled=True)
+    assert device_auth.device_auth_enabled() is False
+    assert device_auth.device_write_enabled() is True
 
 
 def test_ready_when_on_with_a_long_pepper():
+    store_device_settings(enabled=True)
     assert device_auth.device_auth_ready() == (True, None)
 
 
 def test_turned_off_wins_over_everything(monkeypatch):
-    monkeypatch.setenv("DEVICE_AUTH_ENABLED", "False")
     monkeypatch.setenv("API_KEY_PEPPER", "short")
+    device_auth.mark_not_prepared()
     assert device_auth.device_auth_ready() == (False, "turned_off")
 
 
 @pytest.mark.parametrize("pepper", ["", "x" * 31])
 def test_short_pepper_is_server_not_ready(monkeypatch, pepper):
+    store_device_settings(enabled=True)
     monkeypatch.setenv("API_KEY_PEPPER", pepper)
     assert device_auth.device_auth_ready() == (False, "server_not_ready")
 
 
 def test_missing_pepper_is_server_not_ready(monkeypatch):
+    store_device_settings(enabled=True)
     monkeypatch.delenv("API_KEY_PEPPER", raising=False)
     assert device_auth.device_auth_ready() == (False, "server_not_ready")
+
+
+def test_a_failed_preparation_is_not_ready_until_one_succeeds():
+    store_device_settings(enabled=True)
+    device_auth.mark_not_prepared()
+    assert device_auth.preparation_failed() is True
+    assert device_auth.device_auth_ready() == (False, "server_not_ready")
+    device_auth.mark_prepared()
+    assert device_auth.device_auth_ready() == (True, None)
 
 
 # --- scope catalogue ----------------------------------------------------------
@@ -109,8 +128,8 @@ def test_reserved_names():
     assert scopes.reserved_names() == ["write:charts"]
 
 
-def test_writes_off_drops_trading_from_grantable_and_refuses_it(monkeypatch):
-    monkeypatch.setenv("DEVICE_AUTH_WRITE_ENABLED", "False")
+def test_writes_off_drops_trading_from_grantable_and_refuses_it():
+    store_device_settings(write_enabled=False)
     assert scopes.grantable_names() == ["read:market", "read:account", "read:charts"]
     with pytest.raises(scopes.InvalidScope):
         scopes.parse_requested("read:market write:orders", ["read:market"])
@@ -143,8 +162,8 @@ def test_empty_request_gets_the_defaults(raw):
     assert scopes.parse_requested(raw, default) == default
 
 
-def test_defaults_drop_trading_when_writes_are_off(monkeypatch):
-    monkeypatch.setenv("DEVICE_AUTH_WRITE_ENABLED", "False")
+def test_defaults_drop_trading_when_writes_are_off():
+    store_device_settings(write_enabled=False)
     default = ["read:market", "read:account", "write:orders"]
     assert scopes.parse_requested(None, default) == ["read:market", "read:account"]
 
@@ -202,9 +221,7 @@ def test_clean_device_name_never_ends_in_a_space_after_the_cap():
 # --- .sample.env --------------------------------------------------------------
 
 
-def test_sample_env_carries_the_four_switches_with_their_defaults():
+def test_sample_env_carries_no_device_sign_in_setting():
+    # The admin sets them on Admin, Device sign-in (owner decision 2026-11-29).
     text = (ROOT / ".sample.env").read_text(encoding="utf-8")
-    assert "DEVICE_AUTH_ENABLED = 'True'" in text
-    assert "DEVICE_AUTH_WRITE_ENABLED = 'True'" in text
-    assert "DEVICE_AUTH_TRUSTED_PROXIES = 'local'" in text
-    assert "DEVICE_AUTH_CLIENT_IP_HEADER = 'X-Real-IP'" in text
+    assert "DEVICE_AUTH_" not in text

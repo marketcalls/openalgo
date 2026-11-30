@@ -2686,3 +2686,112 @@ def api_mcp_settings_put():
             "settings_pending": _mcp_settings_payload(),  # what's in .env now
         }
     )
+
+
+# ============================================================================
+# Device sign-in settings (the OpenAlgo mobile and TV apps)
+# ============================================================================
+# /admin/device-sign-in turns device sign-in on and off, allows or stops
+# trading from devices, and sets who may name a device's address. The values
+# live in the database (utils/device_auth/settings.py), never in .env, and take
+# effect at once: no restart, in this process and in the WebSocket proxy.
+#
+# Security:
+#   - Admin session required (@check_session_validity), CSRF-checked PUT
+#   - Every change is written to the device sign-in audit log
+#     (settings.changed) with a WARNING line for Diagnostics
+
+
+def _device_sign_in_payload(stored) -> dict:
+    """The settings, what is in force, and what the page needs to explain it."""
+    from flask import session
+
+    from database import device_auth_db
+    from utils.device_auth import device_auth_ready, pepper_long_enough, preparation_failed
+    from utils.device_auth.client_ip import DOCKER_TRUSTED, docker_gateway_untrusted
+
+    ready, reason = device_auth_ready()
+    active = None
+    try:
+        from services import device_auth_service
+
+        username = session.get("user")
+        if username:
+            active = len(device_auth_service.list_devices(username)["active"])
+    except Exception:
+        logger.exception("[device sign-in admin] could not count the signed-in devices")
+    defaults = dict(device_auth_db.SETTINGS_DEFAULTS)
+    return {
+        "settings": stored.values(),
+        "defaults": defaults,
+        "state": {
+            "ready": ready,
+            "reason": reason,
+            # Why it is not ready when it is on: the pepper, or a failed preparation.
+            "pepper_ok": pepper_long_enough(),
+            "preparation_failed": preparation_failed(),
+            "active_devices": active,
+            "docker_gateway_untrusted": docker_gateway_untrusted(),
+            "docker_trusted": DOCKER_TRUSTED,
+        },
+        "updated_at": stored.updated_at.isoformat() if stored.updated_at else None,
+        "updated_by": stored.updated_by,
+    }
+
+
+@admin_bp.route("/api/device-sign-in", methods=["GET"])
+@check_session_validity
+@limiter.limit(API_RATE_LIMIT)
+def api_device_sign_in_get():
+    """The device sign-in settings as stored, and whether it is on and ready now."""
+    from utils.device_auth import settings as device_settings
+
+    try:
+        stored = device_settings.read()
+        if stored is None:
+            return jsonify(
+                {"status": "error", "message": "The device sign-in settings could not be read."}
+            ), 500
+        resp = jsonify({"status": "success", **_device_sign_in_payload(stored)})
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+    except Exception as e:
+        logger.exception(f"[device sign-in admin] could not read the settings: {e}")
+        return jsonify(
+            {"status": "error", "message": "The device sign-in settings could not be read."}
+        ), 500
+
+
+@admin_bp.route("/api/device-sign-in", methods=["PUT"])
+@check_session_validity
+@limiter.limit("30/minute")
+def api_device_sign_in_put():
+    """Save any of the four settings; they take effect at once, without a restart.
+
+    Body: ``enabled`` and ``write_enabled`` (booleans), ``trusted_proxies``
+    and ``client_ip_header`` (text). Turning device sign-in on prepares it
+    first and refuses when that fails; turning it off closes every device's
+    live feed and signs no device out.
+    """
+    from flask import session
+
+    from utils.device_auth import settings as device_settings
+    from utils.device_auth.startup import NotPrepared
+
+    data = request.get_json(silent=True)
+    try:
+        before, after = device_settings.change(data, by=session.get("user"))
+    except device_settings.SettingsError as e:
+        return jsonify({"status": "error", "field": e.field, "message": e.message}), 400
+    except NotPrepared as e:
+        return jsonify({"status": "error", "message": e.message}), 500
+    except Exception as e:
+        logger.exception(f"[device sign-in admin] could not save the settings: {e}")
+        return jsonify(
+            {"status": "error", "message": "The device sign-in settings could not be saved."}
+        ), 500
+
+    changed = [name for name in device_settings.FIELDS if getattr(before, name) != getattr(after, name)]
+    resp = jsonify({"status": "success", "changed": changed, **_device_sign_in_payload(after)})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp

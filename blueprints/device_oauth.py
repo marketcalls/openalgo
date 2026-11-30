@@ -21,9 +21,12 @@ device code's digest or the refresh token's digest, never on the address of the
 proxy in front of gunicorn (I-8): anonymous traffic can never cause a 429 for a
 valid refresh.
 
-Registration (startup, task 20): :data:`device_wellknown_bp` always, and
-:data:`device_oauth_bp` only when ``device_auth_ready()``; exempt
-:data:`MACHINE_VIEWS` from CSRF.
+Both blueprints are always registered (``utils/device_auth/startup.py``), and
+:data:`MACHINE_VIEWS` exempted from CSRF. Whether device sign-in is on is the
+admin's switch (Admin, Device sign-in), read on every request: while it is off
+or not ready, discovery says so, and the machine endpoints answer 404 as an
+install without the feature does (an app reads discovery to tell why), except
+that a device's own sign-out still works while it is merely turned off.
 
 Design: docs/prd/device-auth.md, "Endpoints" and "Rate limits".
 """
@@ -39,6 +42,7 @@ from services import device_auth_service as svc
 from utils.device_auth import codes, device_auth_ready
 from utils.device_auth.client_ip import INTERNET, client_address, network_class, request_is_tls
 from utils.device_auth.clients import FIRST_PARTY_CLIENTS, get_client
+from utils.device_auth.guard import NOT_READY, TURNED_OFF
 from utils.device_auth.public_base import InvalidHost, device_facing_base, websocket_hint
 from utils.device_auth.scopes import grantable_names, reserved_names
 from utils.logging import get_logger
@@ -95,8 +99,8 @@ def _keyed_digest(value: str) -> str:
     try:
         return codes.digest(value)
     except RuntimeError:
-        # A pepper too short for the feature: the blueprint is not registered
-        # then, so this only keeps the limiter from failing.
+        # A pepper too short for the feature: every endpoint answers "not
+        # ready" then, so this only keeps the limiter from failing.
         return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
@@ -155,6 +159,27 @@ def _no_store(response):
     response.headers["Cache-Control"] = "no-store"
     response.headers["Pragma"] = "no-cache"
     return response
+
+
+#: The view a device signs itself out with: it only ever takes access away, so it
+#: works while device sign-in is turned off.
+REVOKE_VIEW = "device_oauth_bp.device_revoke"
+
+
+@device_oauth_bp.before_request
+def _only_while_on():
+    """While device sign-in is off or not ready: 404, as an install without it answers.
+
+    The app then reads discovery, which says why (``turned_off``,
+    ``server_not_ready``). Nothing is signed out: a device whose refresh is
+    refused now refreshes again once the admin turns device sign-in back on.
+    """
+    ok, reason = device_auth_ready()
+    if ok:
+        return None
+    if reason == "turned_off" and request.endpoint == REVOKE_VIEW:
+        return None
+    return _error(reason, TURNED_OFF if reason == "turned_off" else NOT_READY, 404)
 
 
 @device_oauth_bp.after_request

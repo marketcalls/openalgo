@@ -25,7 +25,7 @@ Never put broker credentials or broker access tokens in these requests. The Open
 
 ### Signed-in devices (Bearer token)
 
-The OpenAlgo mobile and TV apps sign in with a short code instead of the API key ([device sign-in](../userguide/device-sign-in.md); design in [prd/device-auth.md](../prd/device-auth.md)). A signed-in device sends its access token in the `Authorization` header and no API key:
+The OpenAlgo mobile and TV apps sign in with a short code instead of the API key ([device sign-in](../userguide/device-sign-in.md); design in [prd/device-auth.md](../prd/device-auth.md)). Device sign-in is off until the admin turns it on in Admin, Device sign-in (`/admin/device-sign-in`); the change applies at once, with no restart and nothing in `.env`. A signed-in device sends its access token in the `Authorization` header and no API key:
 
 ```http
 POST /api/v1/quotes

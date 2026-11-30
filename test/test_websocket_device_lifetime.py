@@ -461,6 +461,99 @@ def test_a_device_revoke_topic_never_reaches_the_market_data_parser(monkeypatch)
     assert parsed == ["SBIN"]
 
 
+# --- the admin turns device sign-in off -------------------------------------------------
+
+TURNED_OFF = "Device sign-in is turned off on this server."
+
+
+def _store_switch_elsewhere(enabled):
+    """The admin saved in the web process: the row changes, this process's copy does not."""
+    from utils.device_auth import settings
+
+    settings.current()  # this process holds a copy, as a running proxy does
+    row = {**settings.current().values(), "enabled": enabled}
+    db.write_settings_row(row)
+
+
+def test_turned_off_on_the_bus_closes_every_device_socket_and_no_api_key_socket(feed):
+    token_a, body_a = device_token()
+    token_b, _ = device_token()
+    proxy = make_proxy()
+
+    async def scenario():
+        await _sign_in(proxy, 1, token_a)
+        await _sign_in(proxy, 2, token_b)
+        await _sign_in_api_key(proxy, 3)
+        proxy._handle_device_revoke(json.dumps({"action": "device_sign_in_off"}))
+        await _settle()
+
+    run(scenario())
+
+    assert proxy.clients[1].closed == (4403, "device sign-in turned off")
+    assert proxy.clients[2].closed == (4403, "device sign-in turned off")
+    assert proxy.clients[3].closed is None
+    assert proxy.device_sockets == {}
+    # Nobody was signed out: the device works again once it is turned back on.
+    assert svc.live_grant(body_a["device_id"]) is not None
+
+
+def test_the_sweep_closes_every_device_socket_while_it_is_turned_off(feed):
+    token, _ = device_token()
+    proxy = make_proxy()
+
+    async def scenario():
+        await _sign_in(proxy, 1, token)
+        await _sign_in_api_key(proxy, 2)
+        proxy._sweep_device_sockets()
+        await _settle()
+        assert proxy.clients[1].closed is None
+        # The bus message was dropped: the sweep reads the switch itself.
+        _store_switch_elsewhere(False)
+        proxy._sweep_device_sockets()
+        await _settle()
+
+    run(scenario())
+
+    assert proxy.clients[1].closed == (4403, "device sign-in turned off")
+    assert proxy.clients[2].closed is None
+
+
+def test_an_unreadable_switch_closes_nothing(feed, monkeypatch):
+    token, _ = device_token()
+    proxy = make_proxy()
+    from utils.device_auth import settings
+
+    async def scenario():
+        await _sign_in(proxy, 1, token)
+        monkeypatch.setattr(settings, "read", lambda: None)
+        proxy._sweep_device_sockets()
+        await _settle()
+
+    run(scenario())
+
+    assert proxy.clients[1].closed is None
+
+
+def test_a_device_authenticating_reads_the_switch_afresh(feed):
+    token, _ = device_token()
+    proxy = make_proxy()
+
+    async def scenario():
+        _store_switch_elsewhere(False)
+        connect(proxy, 1)
+        await send(proxy, 1, action="authenticate", access_token=token)
+        _store_switch_elsewhere(True)
+        connect(proxy, 2)
+        await send(proxy, 2, action="authenticate", access_token=token)
+
+    run(scenario())
+
+    assert proxy.clients[1].sent[-1]["message"] == TURNED_OFF
+    assert 1 not in proxy.user_mapping
+    assert proxy.clients[2].sent[-1]["status"] == "success"
+    assert 2 in proxy.device_sockets
+
+
 # --- revocation: the sweep when the message was dropped -----------------------------------
 
 
@@ -485,7 +578,7 @@ def test_the_sweep_closes_a_signed_out_device_whose_message_was_dropped(feed):
     assert proxy.clients[3].closed is None
 
 
-def test_the_sweep_reads_the_revocation_state_in_one_query(feed):
+def test_the_sweep_reads_the_switch_and_the_revocation_state_in_one_query_each(feed):
     devices = [device_token() for _ in range(3)]
     proxy = make_proxy()
     statements = []
@@ -512,13 +605,18 @@ def test_the_sweep_reads_the_revocation_state_in_one_query(feed):
 
     assert len(proxy.device_sockets) == 6
     grants = [s for s in statements if "device_grants" in s]
+    switch = [s for s in statements if "device_auth_settings" in s]
     assert len(grants) == 1
-    assert len(statements) == 1
+    assert len(switch) == 1
+    assert len(statements) == 2
 
 
 def test_no_device_sockets_no_query(monkeypatch):
     proxy = make_proxy()
     monkeypatch.setattr(ws_device, "revoked_among", Mock(side_effect=AssertionError("queried")))
+    monkeypatch.setattr(
+        ws_device, "sign_in_turned_off", Mock(side_effect=AssertionError("queried"))
+    )
 
     proxy._sweep_device_sockets()
 

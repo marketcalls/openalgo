@@ -50,6 +50,10 @@ MAX_AUTH_FAILURES = 3
 CLOSE_EXPIRED = (4401, "sign-in expired")
 CLOSE_FAILED = (4401, "sign-in failed")
 CLOSE_SIGNED_OUT = (4403, "device signed out")
+#: The admin turned device sign-in off. 4403, so the app refreshes once: the
+#: token endpoint's 404 sends it to discovery, which says turned off, and
+#: nothing signs it out.
+CLOSE_TURNED_OFF = (4403, "device sign-in turned off")
 
 #: The same sentences as the /api/v1 Bearer check (utils/device_auth/guard.py)
 #: where both say the same thing; LAPSED is the live feed's own (design).
@@ -57,7 +61,7 @@ LAPSED = "Your device's sign-in has lapsed. Refresh it and connect again."
 SIGNED_OUT = "This device was signed out. Sign in again from the app."
 NOT_VALID = "This device's sign-in is not valid. Sign in again from the app."
 TURNED_OFF = "Device sign-in is turned off on this server."
-NOT_READY = "Device sign-in is not ready on this server. Use your API key for now."
+NOT_READY = "Device sign-in is not ready on this server. Admin, Device sign-in says why."
 OTHER_WAY = "This connection is already signed in another way. Open a new connection."
 OTHER_DEVICE = "This connection is signed in for another device. Open a new connection."
 UNKNOWN_KIND = "This connection's sign-in could not be confirmed. Open a new connection."
@@ -141,14 +145,16 @@ def lapsed(device: DeviceSocket, at: float | None = None) -> bool:
 def verify_for_socket(token) -> DeviceSocket:
     """Verify a device access token and its grant for a socket.
 
-    The signature is checked first, before any database read; then the grant
-    must be live and belong to the token's user and app.
+    The switch is read from the database, not this process's copy: the
+    admin changes it in the web process. The signature is checked next,
+    before any other database read; then the grant must be live and belong
+    to the token's user and app.
 
     Raises:
         DeviceSocketError: The token is refused; the message is for the app.
         Exception: Anything else is a fault of the server, never a refusal.
     """
-    ready, why = device_auth_ready()
+    ready, why = device_auth_ready(fresh=True)
     if not ready:
         if why == "server_not_ready":
             raise DeviceSocketError(NOT_READY, reason="server_not_ready")
@@ -335,6 +341,19 @@ def forget_grant(grant_id: str) -> None:
         logger.exception(f"Could not drop the cached sign-in of device {grant_id}")
 
 
+def sign_in_turned_off() -> bool:
+    """Whether the admin turned device sign-in off, read from the database (the sweep's check).
+
+    False when the database cannot be read: an unreadable switch never
+    closes sockets that a working one would keep, and every new sign-in is
+    refused meanwhile (it reads the switch as off).
+    """
+    from utils.device_auth import settings
+
+    stored = settings.read()
+    return stored is not None and not stored.enabled
+
+
 def revoked_among(grant_ids) -> set[str]:
     """The devices among ``grant_ids`` that are no longer signed in. One query.
 
@@ -365,6 +384,7 @@ __all__ = [
     "CLOSE_EXPIRED",
     "CLOSE_FAILED",
     "CLOSE_SIGNED_OUT",
+    "CLOSE_TURNED_OFF",
     "DeviceSocket",
     "DeviceSocketError",
     "allowed",
@@ -373,6 +393,7 @@ __all__ = [
     "record_use",
     "refusal",
     "revoked_among",
+    "sign_in_turned_off",
     "socket_address",
     "verify_for_socket",
 ]

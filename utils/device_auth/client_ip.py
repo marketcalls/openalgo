@@ -9,9 +9,10 @@ which the official nginx blocks pass through from the client untouched, so a
 request from the internet could claim to come from the trader's own network.
 
 1. The peer is ``REMOTE_ADDR``; an empty peer is a Unix socket.
-2. A trusted peer (``DEVICE_AUTH_TRUSTED_PROXIES``) may name the client in one
-   header (``DEVICE_AUTH_CLIENT_IP_HEADER``, default ``X-Real-IP``, which the
-   official nginx sets from ``$remote_addr``); for ``X-Forwarded-For`` the
+2. A trusted peer (the admin's "Trusted proxies", default ``local``) may name
+   the client in one header (the admin's "Client IP header", default
+   ``X-Real-IP``, which the official nginx sets from ``$remote_addr``; both on
+   Admin, Device sign-in, Advanced, read when used); for ``X-Forwarded-For`` the
    right-most entry that is not itself a trusted proxy (each proxy appends
    the address it saw, so a tunnel in front of nginx is read through).
 3. From a trusted peer the client is ``unknown`` (fail safe) when that proxy
@@ -54,6 +55,8 @@ UNKNOWN = "unknown"
 
 DEFAULT_TRUSTED = "local"
 DEFAULT_HEADER = "X-Real-IP"
+#: What a Docker install behind the host's nginx trusts.
+DOCKER_TRUSTED = "local,docker_gateway"
 _PROC_ROUTE = Path("/proc/net/route")
 
 #: Headers a proxy names its client in. From a trusted peer, one of these
@@ -67,15 +70,15 @@ FORWARDING_HEADERS = (
     "True-Client-IP",
 )
 
+#: Where the admin changes the two settings this module reads.
+WHERE = "Admin, Device sign-in, Advanced"
+
 #: The operator's next step, in a warning about an unknown client.
 _FIX = (
     "If that is your own tunnel or reverse proxy (ngrok, cloudflared, Caddy), set "
-    "DEVICE_AUTH_CLIENT_IP_HEADER = 'X-Forwarded-For' in .env and restart."
+    f"Client IP header to X-Forwarded-For in {WHERE}."
 )
-_FIX_OTHER_HEADER = (
-    "Set DEVICE_AUTH_CLIENT_IP_HEADER in .env to the header that proxy names the "
-    "device in, and restart."
-)
+_FIX_OTHER_HEADER = f"Set Client IP header in {WHERE} to the header that proxy names the device in."
 
 _LOCAL_NETS = tuple(
     ipaddress.ip_network(n)
@@ -92,7 +95,7 @@ _LOCAL_NETS = tuple(
     )
 )
 
-#: (raw setting, parsed) for DEVICE_AUTH_TRUSTED_PROXIES. Replaced whole.
+#: (raw setting, parsed) for the trusted proxies. Replaced whole.
 _parsed_trust: tuple[str, tuple[bool, bool, tuple]] | None = None
 _gateway_cache: list = []
 #: Why a client was unknown, for the warnings already logged (at most three).
@@ -146,34 +149,57 @@ def _docker_gateway() -> str | None:
     return _gateway_cache[0]
 
 
+def _settings():
+    """The admin's settings in force now (cached for a few seconds, see settings.py)."""
+    from utils.device_auth import settings
+
+    return settings.current()
+
+
+def parse_trusted_proxies(raw: str) -> tuple[tuple[bool, bool, tuple], list[str]]:
+    """Parse the trusted-proxies setting.
+
+    Comma-separated: ``local`` (a loopback or Unix-socket peer),
+    ``docker_gateway`` (the container's gateway), IP addresses and CIDR
+    ranges; ``none`` anywhere trusts nobody.
+
+    Returns:
+        ((trust local peers, trust the docker gateway, extra networks),
+        the entries that are none of those, which are skipped).
+    """
+    local = docker = False
+    nets = []
+    bad: list[str] = []
+    parts = [p.strip() for p in (raw or "").split(",") if p.strip()]
+    for part in parts:
+        lowered = part.lower()
+        if lowered == "none":
+            continue
+        if lowered == "local":
+            local = True
+        elif lowered == "docker_gateway":
+            docker = True
+        else:
+            try:
+                nets.append(ipaddress.ip_network(part, strict=False))
+            except ValueError:
+                bad.append(part)
+    if "none" in (p.lower() for p in parts):
+        return (False, False, ()), bad
+    return (local, docker, tuple(nets)), bad
+
+
 def _trust() -> tuple[bool, bool, tuple]:
     """(trust local peers, trust the docker gateway, extra networks)."""
     global _parsed_trust
-    raw = os.getenv("DEVICE_AUTH_TRUSTED_PROXIES")
-    raw = DEFAULT_TRUSTED if raw is None else raw.strip().strip("'\"")
+    raw = (_settings().trusted_proxies or DEFAULT_TRUSTED).strip().strip("'\"")
     cached = _parsed_trust
     if cached is not None and cached[0] == raw:
         return cached[1]
-    local = docker = False
-    nets = []
-    parts = [p.strip() for p in raw.split(",") if p.strip()]
-    if "none" in (p.lower() for p in parts):
-        parsed = (False, False, ())
-    else:
-        for part in parts:
-            lowered = part.lower()
-            if lowered == "local":
-                local = True
-            elif lowered == "docker_gateway":
-                docker = True
-            else:
-                try:
-                    nets.append(ipaddress.ip_network(part, strict=False))
-                except ValueError:
-                    logger.warning(
-                        f"DEVICE_AUTH_TRUSTED_PROXIES has an entry that is not an address: {part!r}"
-                    )
-        parsed = (local, docker, tuple(nets))
+    parsed, bad = parse_trusted_proxies(raw)
+    for part in bad:
+        # The admin page refuses these; only a hand-edited row can hold one.
+        logger.warning(f"Device sign-in: a trusted proxy entry is not an address: {part!r}")
     _parsed_trust = (raw, parsed)
     return parsed
 
@@ -212,8 +238,7 @@ def _header(headers: Mapping[str, str], name: str) -> str | None:
 
 
 def _header_name() -> str:
-    raw = os.getenv("DEVICE_AUTH_CLIENT_IP_HEADER")
-    raw = (raw or "").strip().strip("'\"")
+    raw = (_settings().client_ip_header or "").strip().strip("'\"")
     return raw or DEFAULT_HEADER
 
 
@@ -378,10 +403,22 @@ def check_docker_gateway_trust() -> bool:
         "Device sign-in: OpenAlgo runs in a container and every connection arrives from "
         f"its gateway {gateway}, so it cannot tell your own network from the internet and "
         "treats every device approval as coming from a different network. If the host's "
-        "nginx is in front of this container, set DEVICE_AUTH_TRUSTED_PROXIES = "
-        "'local,docker_gateway' in .env and restart."
+        f"nginx is in front of this container, set Trusted proxies to {DOCKER_TRUSTED} in "
+        f"{WHERE}."
     )
     return True
+
+
+def docker_gateway_untrusted() -> str | None:
+    """The container's gateway when OpenAlgo runs in one that does not trust it, else None.
+
+    For the admin page's hint; logs nothing.
+    """
+    gateway = _docker_gateway()
+    if gateway is None:
+        return None
+    _local, docker, _nets = _trust()
+    return None if docker else gateway
 
 
 __all__ = [
@@ -392,7 +429,9 @@ __all__ = [
     "client_address",
     "client_address_from_headers",
     "counts_toward_ban",
+    "docker_gateway_untrusted",
     "network_class",
+    "parse_trusted_proxies",
     "request_is_tls",
     "same_network",
 ]

@@ -38,8 +38,15 @@ The binding decisions (28 November 2026), in short:
 - **No new-device alerts** (Telegram or any other channel). The Connected
   devices list on the web is where devices are seen and removed; removal stops
   REST at once and closes the device's live WebSocket.
-- On by default with an `.env` switch, independent of `MCP_HTTP_ENABLED`.
-- The API key keeps working exactly as today.
+- ~~On by default with an `.env` switch~~, superseded on 29 November 2026: **no
+  new configuration in `.env`**. The switches live in the web GUI's admin
+  section, **Admin, Device sign-in** (`/admin/device-sign-in`), stored in the
+  database; device sign-in is **off** on a fresh install and after an upgrade
+  until the admin turns it on there, Trading from devices is allowed by default
+  (each device still needs Trading ticked at approval), and a change takes
+  effect without a restart. Independent of `MCP_HTTP_ENABLED`.
+- The API key keeps working exactly as today for every other client; a device
+  has no API-key fallback (it signs in with a code only).
 - Chart sync is a later feature that syncs on app open, with no live push.
 
 ## Goals
@@ -110,24 +117,51 @@ Device                          OpenAlgo (Flask)                    Trader's bro
 
 ## Configuration
 
-| Key | Default | Meaning |
-|---|---|---|
-| `DEVICE_AUTH_ENABLED` | `True` when absent | Master switch, independent of `MCP_HTTP_ENABLED`. `False` unregisters the device endpoints, makes the API and the proxy refuse device tokens with "Device sign-in is turned off on this server", and keeps existing grants (they work again if it is turned back on and they have not lapsed) |
-| `DEVICE_AUTH_WRITE_ENABLED` | `True` when absent | `False` makes Trading not grantable: it is left out of discovery and the approval page, and the gate and the proxy ignore `write:orders` in any token, so an operator can allow read-only devices (the counterpart of `MCP_OAUTH_WRITE_SCOPE_ENABLED`) |
-| `DEVICE_AUTH_TRUSTED_PROXIES` | `local` | Who may tell the feature the client's real address. `local` means a loopback peer or a Unix-socket peer, which is how the official Ubuntu installers' nginx reaches gunicorn. `docker_gateway` adds the container's default gateway, which is how the host's nginx reaches a container the Docker installers publish on `127.0.0.1` only. Further IP addresses or CIDR ranges may follow, separated by commas. `none` trusts nobody |
-| `DEVICE_AUTH_CLIENT_IP_HEADER` | `X-Real-IP` | The one header a trusted proxy sets with the client's address. The official nginx blocks set `X-Real-IP $remote_addr`, which overwrites anything a client sent. `X-Forwarded-For` means its right-most entry that is not itself a trusted proxy (each proxy appends the address it saw); it is the setting for a tunnel or proxy on the same machine that does not set `X-Real-IP`, such as OpenAlgo's own ngrok tunnel, cloudflared or Caddy. `CF-Connecting-IP` or `True-Client-IP` only for an operator who fronts the install with that CDN and lets only its addresses reach nginx |
+Four settings, set by the admin on **Admin, Device sign-in**
+(`/admin/device-sign-in`, `frontend/src/pages/admin/DeviceSignIn.tsx`) and
+stored in the `device_auth_settings` table (one row; no row means the
+defaults). Nothing is read from `.env`: the four `.env` keys of the first
+builds (`DEVICE_AUTH_ENABLED`, `DEVICE_AUTH_WRITE_ENABLED`,
+`DEVICE_AUTH_TRUSTED_PROXIES`, `DEVICE_AUTH_CLIENT_IP_HEADER`) are gone from
+`.sample.env`, the installers and the code, and an old `.env` that still has
+them is ignored (nothing is imported from it).
 
-- All four go into `.sample.env` with comments.
-- An existing `.env` without the keys gets the feature on after the upgrade,
-  per the owner's decision.
+| Setting (page label) | Default | Meaning |
+|---|---|---|
+| `enabled` (Device sign-in) | Off | Master switch, independent of `MCP_HTTP_ENABLED`. Off: discovery says `turned_off`, the machine endpoints answer 404 (below), the approval page refuses, and the API and the proxy refuse device tokens with "Device sign-in is turned off on this server". Existing grants are kept: they work again when it is turned back on, if they have not lapsed |
+| `write_enabled` (Allow devices to trade) | On | Off makes Trading not grantable: it is left out of discovery and the approval page, and the gate and the proxy ignore `write:orders` in any token, so an operator can allow read-only devices (the counterpart of `MCP_OAUTH_WRITE_SCOPE_ENABLED`). On still needs Trading ticked for each device at approval |
+| `trusted_proxies` (Advanced, Trusted proxies) | `local` | Who may tell the feature the client's real address. `local` means a loopback peer or a Unix-socket peer, which is how the official Ubuntu installers' nginx reaches gunicorn. `docker_gateway` adds the container's default gateway, which is how the host's nginx reaches a container the Docker installers publish on `127.0.0.1` only. Further IP addresses or CIDR ranges may follow, separated by commas. `none` trusts nobody. A save that names anything else is refused |
+| `client_ip_header` (Advanced, Client IP header) | `X-Real-IP` | The one header a trusted proxy sets with the client's address. The official nginx blocks set `X-Real-IP $remote_addr`, which overwrites anything a client sent. `X-Forwarded-For` means its right-most entry that is not itself a trusted proxy (each proxy appends the address it saw); it is the setting for a tunnel or proxy on the same machine that does not set `X-Real-IP`, such as OpenAlgo's own ngrok tunnel, cloudflared or Caddy. `CF-Connecting-IP` or `True-Client-IP` only for an operator who fronts the install with that CDN and lets only its addresses reach nginx |
+
+- **Off by default** (owner decision, 29 November 2026), on a fresh install
+  and after an upgrade alike: the migration creates the table empty.
+- **Read when used, no restart.** Every reader goes through
+  `utils/device_auth/settings.py` `current()`, which keeps the row for 30 s
+  (`LockedTTLCache`); a save invalidates this process's copy after its commit.
+  The routes are always registered, and each part checks the switch on every
+  request. The WebSocket proxy is a separate process: it reads the row afresh
+  whenever a device authenticates, its 15 s sweep reads it while any device
+  socket is open, and a save that turns device sign-in off publishes
+  `device_sign_in_off` on the `DEVICE_REVOKE` topic, so every device socket
+  closes at once (4403 "device sign-in turned off"; the sweep is the fallback).
+- **The admin routes**, `GET` and `PUT /admin/api/device-sign-in`
+  (`blueprints/admin.py`), need the admin's web session
+  (`check_session_validity`, as every admin route) and the `PUT` the CSRF
+  token. Every change is written to the audit log (`settings.changed`, with a
+  WARNING line for Diagnostics). Turning it on first prepares it in the web
+  process (the signing key, retention, the container check:
+  `utils/device_auth/startup.py` `prepare()`); a preparation that fails, or an
+  `API_KEY_PEPPER` shorter than 32 characters, refuses the save and leaves it
+  off. Saving it on again retries a preparation that failed at startup.
+- A database that cannot be read answers the defaults (off), uncached, and is
+  logged once a minute: the feature fails closed.
 - Lifetimes are fixed, not configurable: access 900 s, refresh 30 days
   rolling, an absolute 90 days for a grant that includes Trading (M-5), device
   code 600 s, polling interval 5 s, approval freshness 10 minutes. The MCP TTL
   variables do not apply.
-- The feature refuses to start (one error line, discovery reports it off) when
-  `API_KEY_PEPPER` is shorter than 32 characters, as Remote MCP does.
-- The switches are read at startup by the app and by the WebSocket proxy
-  process (which loads `.env` itself); a change needs a restart.
+- The feature is not ready (one error line, discovery reports
+  `server_not_ready`) when `API_KEY_PEPPER` is shorter than 32 characters, as
+  Remote MCP does.
 
 ## Clients
 
@@ -165,7 +199,7 @@ discovery does not list it.
 |---|---|---|---|
 | `read:market` | Market data | Quotes, depth, history, option chains and Greeks, symbol search, expiries, holidays and timings, research tools; WebSocket market data | Grantable |
 | `read:account` | Account | Orders, trades, positions, holdings, funds, margin, analyzer status, strategy runs; WebSocket order updates | Grantable |
-| `write:orders` | Trading | Place, modify and cancel orders, close positions, GTT orders, strategy start, stop and close | Grantable unless `DEVICE_AUTH_WRITE_ENABLED=False` |
+| `write:orders` | Trading | Place, modify and cancel orders, close positions, GTT orders, strategy start, stop and close | Grantable unless the admin turned off Allow devices to trade |
 | `read:charts` | Charts | Reading the trader's chart layouts, indicators and their settings, drawings and OpenScript studies (custom JavaScript indicators stay on the web in 2.0.3.7) | Grantable, ticked by default (chart sync's device reads, `/chart-sync/api/*`) |
 | `write:charts` | Change charts | Saving chart layouts, indicator settings and drawings | Reserved |
 
@@ -193,15 +227,16 @@ caps, `last_used_ip`, the audit log) uses one resolver,
 `request.remote_addr` directly (I-2, I-8).
 
 1. The peer is `REMOTE_ADDR`. An empty peer is a Unix socket.
-2. If the peer is a trusted proxy (`DEVICE_AUTH_TRUSTED_PROXIES`), the client
-   address is the value of `DEVICE_AUTH_CLIENT_IP_HEADER`, parsed as one IP
+2. If the peer is a trusted proxy (the Trusted proxies setting), the client
+   address is the value of the Client IP header setting, parsed as one IP
    address. For `X-Forwarded-For` it is the right-most entry that is not
    itself a trusted proxy: each proxy appends the address it saw, so a tunnel
    in front of nginx is read through to the tunnel's client. A request with
    no forwarding header at all is the peer's own (a browser on the server).
 3. From a trusted peer the client is `unknown` (fail safe) when that proxy
    did not name it in a way the feature can rely on, and one WARNING per
-   process and cause names `DEVICE_AUTH_CLIENT_IP_HEADER`:
+   process and cause names the Client IP header setting on Admin, Device
+   sign-in, Advanced:
    - the configured header is missing or names no address while another
      forwarding header (`X-Real-IP`, `X-Forwarded-For`, `Forwarded`,
      `CF-Connecting-IP`, `True-Client-IP`) is present: a proxy the install
@@ -223,14 +258,16 @@ caps, `last_used_ip`, the audit log) uses one resolver,
 gateway (172.17.0.1 or the compose network's gateway), whoever the client is.
 The Docker installers (`install-docker.sh`, `install-docker-multi-custom-ssl.sh`)
 publish the container on the host's `127.0.0.1` behind the host's nginx, so for
-them the gateway is the proxy, and they write `DEVICE_AUTH_TRUSTED_PROXIES =
-'local,docker_gateway'` into `.env`. Without that setting (an older Docker
-install, or a plain `docker compose up` that publishes on every interface) the
-gateway is not trusted, and an address equal to the container's gateway is
-classed `unknown`: every approval from it counts as a different network (typed
-code, warning), it is never counted toward the IP ban (that would ban every
-client at once), and the app logs one WARNING at startup naming the setting.
-This fails safe instead of calling the whole internet "your local network".
+them the gateway is the proxy, and the admin sets Trusted proxies to
+`local,docker_gateway` (the installers write nothing to `.env` for it; the
+admin page names the untrusted gateway and offers the value with one button).
+Until then (and for a plain `docker compose up` that publishes on every
+interface) the gateway is not trusted, and an address equal to the container's
+gateway is classed `unknown`: every approval from it counts as a different
+network (typed code, warning), it is never counted toward the IP ban (that
+would ban every client at once), and the app logs one WARNING naming the
+setting when device sign-in is prepared. This fails safe instead of calling
+the whole internet "your local network".
 
 **Tunnels and other proxies on the same machine.** OpenAlgo's own ngrok tunnel
 (`NGROK_ALLOW`, `utils/ngrok_manager.py`) connects to the app's port from
@@ -245,9 +282,9 @@ could block every sign-in, and no junk token ever counted toward a ban,
 loopback being exempt. Under rule 3 those requests are `unknown` instead, with
 the untrusted Docker gateway's consequences (a different network, never
 counted toward the ban, the per-address caps shared by every client of that
-proxy), and the warning tells the operator to set
-`DEVICE_AUTH_CLIENT_IP_HEADER = 'X-Forwarded-For'`, after which each device has
-its own address again. The same setting serves a tunnel in front of nginx,
+proxy), and the warning tells the operator to set Client IP header to
+`X-Forwarded-For` on the admin page, after which each device has its own
+address again, with no restart. The same setting serves a tunnel in front of nginx,
 since the walk skips nginx's loopback hop.
 
 Network class of an address: `local network` for loopback, RFC 1918, CGNAT
@@ -273,12 +310,21 @@ so they never collide with Remote MCP's `/oauth/authorize`, `/oauth/token`,
 `/oauth/revoke`, `/oauth/register` and `/oauth/jwks.json`, which exist only
 when `MCP_HTTP_ENABLED` is on.
 
-| Method | Path | Registered | Purpose |
+| Method | Path | While device sign-in is off | Purpose |
 |---|---|---|---|
-| GET | `/.well-known/openalgo-device` | Always | Discovery; says whether device sign-in is on |
-| POST | `/oauth/device/code` | When enabled | RFC 8628 device authorization request |
-| POST | `/oauth/device/token` | When enabled | Device-code grant and refresh grant |
-| POST | `/oauth/device/revoke` | When enabled | RFC 7009; signs this device out |
+| GET | `/.well-known/openalgo-device` | Says `turned_off` | Discovery; says whether device sign-in is on |
+| POST | `/oauth/device/code` | 404 | RFC 8628 device authorization request |
+| POST | `/oauth/device/token` | 404 | Device-code grant and refresh grant |
+| POST | `/oauth/device/revoke` | Works | RFC 7009; signs this device out |
+
+All four are always registered, so the admin's switch takes effect without a
+restart. While it is off (or not ready) `code` and `token` answer 404 with
+`{"error": "turned_off", "error_description": "Device sign-in is turned off on
+this server."}` (or `server_not_ready`), as an install without the feature
+does: an app reads discovery to tell why, and a refresh refused this way is
+never `invalid_grant`, so no phone signs itself out and every device refreshes
+again once the admin turns it back on. A device's own sign-out works while
+device sign-in is merely turned off, since it only takes access away.
 
 Why separate endpoints rather than adding the device grant to `/oauth/token`:
 that route exists only when Remote MCP is on, and device sign-in must work with
@@ -294,10 +340,10 @@ LAN installs.
 
 ### Discovery: `GET /.well-known/openalgo-device`
 
-Unauthenticated, cheap, always registered (also when the switch is off).
-`/.well-known/*` is in the 404 tracker's safe list, so an app probing an older
-server that lacks the route is never counted toward an IP ban; it gets a 404
-and keeps the API key path. Sent with `Cache-Control: no-store` and `Vary:
+Unauthenticated, cheap, always registered, and answering the switch as it is
+at that request. `/.well-known/*` is in the 404 tracker's safe list, so an app
+probing an older server that lacks the route is never counted toward an IP
+ban; it gets a 404, and the app says that server has no device sign-in. Sent with `Cache-Control: no-store` and `Vary:
 Host`, because every URL in it depends on the address used (M-8).
 
 ```json
@@ -334,8 +380,10 @@ Host`, because every URL in it depends on the address used (M-8).
   exact version is already public at `/auth/app-info`; that pre-existing route
   is not changed here.)
 - When the switch is off the body is `{"device_sign_in": false,
-  "device_auth_version": 1, "reason": "turned_off"}`; when the pepper is too
-  short, `"reason": "server_not_ready"`.
+  "device_auth_version": 1, "reason": "turned_off"}` (the app shows its
+  "turned off" screen, which points to Admin, Device sign-in); when the pepper
+  is too short or the web process could not prepare the feature,
+  `"reason": "server_not_ready"`.
 - `reachable_from_network` is `false` only when `WEBSOCKET_HOST` is loopback,
   which a connection attempt reveals anyway; it lets the app tell the trader
   what to change.
@@ -812,8 +860,8 @@ never read.
 4. Look up the endpoint in the scope map by `(request.url_rule.rule,
    request.method)`. `HEAD` and any unmapped pair: 403 `insufficient_scope`,
    "Signed-in devices cannot use this part of the API. Use your API key for
-   it." Mapped scope not in the token (or `write:orders` while
-   `DEVICE_AUTH_WRITE_ENABLED=False`): 403 `insufficient_scope` with
+   it." Mapped scope not in the token (or `write:orders` while the admin has
+   Allow devices to trade off): 403 `insufficient_scope` with
    `scope="<needed>"`, for example "This device was not allowed to trade. Sign
    it out and sign it in again with Trading ticked."
 5. The grant must be live: `device_grants` row by `did`, not revoked, within
@@ -1148,13 +1196,20 @@ refused for device sockets.
   connected, a proxy restarting), so the sweep also reads the revocation state
   of every connected grant in one query and closes the revoked ones: under a
   second normally, within 15 s at worst.
+- **Turned off:** the admin turning device sign-in off publishes
+  `{"action": "device_sign_in_off"}` on the same topic, and the proxy closes
+  every device socket with 4403 "device sign-in turned off"; API-key sockets
+  stay. Nobody is signed out. The sweep reads the switch too (one query, only
+  while a device socket is open), and every `authenticate` with a device token
+  reads it afresh from the database rather than the process's 30 s copy. A
+  switch that cannot be read closes nothing; new sign-ins read it as off.
 - A broker re-login or the daily logout closes device sockets with 1012 as it
   closes every socket today (see the 03:00 section).
 
 | Close code | Meaning for the app |
 |---|---|
 | 4401 | Authenticate again: no auth within the grace window (today's use) or the token lapsed. Refresh, reconnect |
-| 4403 | This device was signed out. Back to sign-in; do not retry |
+| 4403 | This device was signed out ("device signed out"), or the admin turned device sign-in off ("device sign-in turned off"). One refresh tells which: `invalid_grant` is a sign-out, back to sign-in; a 404 sends the app to discovery, which says `turned_off`. Do not retry the socket |
 | 1012 | Broker credentials changed (today's use, including the daily logout). Reconnect and authenticate |
 
 The proxy keeps `auth_kind` and `device_sockets` beside `user_mapping`, all
@@ -1190,8 +1245,9 @@ after API Key. Added to `PRE_BROKER_PATHS`, so it opens before a broker login.
   Remote MCP clients', which sign in again by themselves." (M-9).
 - Devices signed out in the last 30 days are listed below, greyed, with why:
   by you, password changed, used from two places, lapsed, Trading period ended.
-- Banners when the switch is off, when Trading is turned off by
-  `DEVICE_AUTH_WRITE_ENABLED`, and when no API key exists.
+- Banners when the switch is off and when Trading from devices is turned off,
+  each with a link to Admin, Device sign-in, and when no API key exists. While
+  device sign-in is off the devices are still listed and can be signed out.
 - No pending requests are shown.
 
 ## Revocation
@@ -1207,7 +1263,7 @@ after API Key. Added to `PRE_BROKER_PATHS`, so it opens before a broker login.
 | `upgrade/reset_admin_password.py` (outside Flask) | Every device, written to the database (`password_changed`), and every request not collected yet, approved or still waiting, is denied; the sweep closes sockets within 15 s and the gate's cache refuses REST within 30 s (M-6) |
 | Pepper rotation | Every device, because no digest matches any more |
 | Logout, broker logout, the daily 03:00 logout, API key regeneration, MCP kill switch | No effect on devices |
-| `DEVICE_AUTH_ENABLED=False` | Tokens refused while off; grants kept |
+| The admin turns device sign-in off (Admin, Device sign-in) | Tokens refused while off, every device's live feed closed (4403 "device sign-in turned off"); grants kept, so devices work again when it is turned back on |
 | 30 days without a refresh | The device lapses |
 | 90 days after approving a grant with Trading | The grant ends (`trading_period_ended`) |
 
@@ -1256,6 +1312,7 @@ resolver's client address.
 | `refresh.reuse_detected` | `device_id` |
 | `device.signed_out` | `device_id`, `reason` |
 | `signing_key.replaced` | `by` |
+| `settings.changed` | `by` (the admin's session user), `changes` (each setting that changed, as `[before, after]`) |
 | `api.write` | `device_id`, `jti`, `endpoint`, `status`, `params_hash` (SHA-256 prefix of the body without `apikey`), `duration_ms` |
 | `api.refused` | `device_id` (when known), `endpoint`, `reason` (`scope`, `not_for_devices`, `signed_out`, `no_api_key`) |
 
@@ -1271,10 +1328,24 @@ show on Diagnostics.
 
 ## Data model and migration
 
-Three tables in `db/openalgo.db`, in `database/device_auth_db.py`: engine from
+Four tables in `db/openalgo.db`, in `database/device_auth_db.py`: engine from
 `database.engine_factory.create_db_engine()` (NullPool), the module's
 `db_session` added to `utils/db_sessions` so `app.py`'s teardown and
-`session_cleanup()` release it.
+`session_cleanup()` release it. The settings row is read and written through a
+connection of its own (`read_settings_row`, `write_settings_row`), closed on
+return, because the WebSocket proxy reads it too.
+
+`device_auth_settings` (Admin, Device sign-in; one row, `id` 1, none means the
+defaults):
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | Integer PK | Always 1 |
+| `enabled` | Boolean | Default false: off until the admin turns it on |
+| `write_enabled` | Boolean | Default true |
+| `trusted_proxies` | String(512) | Default `local` |
+| `client_ip_header` | String(64) | Default `X-Real-IP` |
+| `updated_at`, `updated_by` | DateTime, String(255), null | The last save |
 
 `device_authorizations` (pending sign-ins):
 
@@ -1321,8 +1392,10 @@ Three tables in `db/openalgo.db`, in `database/device_auth_db.py`: engine from
 | `created_at`, `expires_at`, `used_at`, `grace_used_at` | DateTime | |
 | `revoked_at`, `revoke_reason` | DateTime, String(32), null | `rotated`, `superseded`, `grant_revoked` |
 
-- **Migration:** `upgrade/migrate_device_auth.py` creates the three tables and
-  their indexes, and `oauth_signing_keys` when an install never enabled Remote
+- **Migration:** `upgrade/migrate_device_auth.py` creates the four tables and
+  their indexes (a table added since an earlier run, `device_auth_settings`,
+  on the next run; the settings table is created empty, so device sign-in is
+  off after an upgrade and nothing is imported from `.env`), and `oauth_signing_keys` when an install never enabled Remote
   MCP (the private key is generated at first startup, not by the migration,
   because the migration may run as another user than the app). Idempotent
   (checks `sqlite_master` and `PRAGMA index_list`), `--status`, nothing to
@@ -1399,18 +1472,22 @@ Three tables in `db/openalgo.db`, in `database/device_auth_db.py`: engine from
   tokens early.
 - Daily logout and crypto installs: unchanged; devices are independent of
   both.
-- Database: three new tables (and `oauth_signing_keys` where missing). An older
-  OpenAlgo ignores them; a downgrade leaves devices unable to sign in and the
-  app falls back to the API key.
-- Discovery 404 on an older server: the app keeps the API key path. The app's
-  minimum server stays 2.0.3.0.
+- Database: four new tables (and `oauth_signing_keys` where missing). An older
+  OpenAlgo ignores them; a downgrade leaves devices unable to sign in.
+- Configuration: none in `.env`. Device sign-in is off after the upgrade until
+  the admin turns it on; an `.env` still holding the first builds'
+  `DEVICE_AUTH_*` keys is ignored.
+- Discovery 404 on an older server: that server has no device sign-in, which
+  the app needs (it has no API-key path any more).
 
 ## What the mobile app needs from the server
 
 1. `GET /.well-known/openalgo-device` at the address the trader entered.
    200 with `device_sign_in: true`: offer "Sign in with a code". 200 with
-   `false`: say why (`turned_off`, `server_not_ready`) and offer the API key.
-   404 or HTML: an older server; offer the API key.
+   `false`: say why (`turned_off`: the admin turns it on in Admin, Device
+   sign-in, with no restart; `server_not_ready`). Devices get no API-key
+   fallback: they sign in with a code only. 404 or HTML: an older server
+   without device sign-in, which the app cannot use.
 2. `device_authorization_endpoint`, `token_endpoint`, `revocation_endpoint`
    and `verification_uri` from discovery, never built by the app.
 3. `client_id=openalgo-mobile` (the TV app `openalgo-tv`), `scope`, and an
@@ -1488,7 +1565,8 @@ What it will need from this feature, all provided or reserved here:
 
 | Area | Source |
 |---|---|
-| Switches, readiness | `utils/device_auth/__init__.py` |
+| Switches, readiness | `utils/device_auth/__init__.py`, the stored settings in `utils/device_auth/settings.py` |
+| Admin page and its routes | `frontend/src/pages/admin/DeviceSignIn.tsx`, `/admin/api/device-sign-in` in `blueprints/admin.py` |
 | Clients and scope catalogue | `utils/device_auth/clients.py`, `utils/device_auth/scopes.py` |
 | Codes, keyed digests | `utils/device_auth/codes.py` |
 | Client address and network | `utils/device_auth/client_ip.py` |
@@ -1505,7 +1583,7 @@ What it will need from this feature, all provided or reserved here:
 | Session API, password confirmation | `blueprints/devices.py`, the login stamp in `blueprints/auth.py` |
 | WebSocket | `websocket_proxy/device_auth.py`, `websocket_proxy/server.py` |
 | Startup, registration | `app.py`, `utils/device_auth/startup.py` |
-| Migration, scripts | `upgrade/migrate_device_auth.py`, `upgrade/reset_admin_password.py`, `upgrade/rotate_pepper.py`, `install/install-docker.sh`, `install/install-docker-multi-custom-ssl.sh` |
+| Migration, scripts | `upgrade/migrate_device_auth.py`, `upgrade/reset_admin_password.py`, `upgrade/rotate_pepper.py` |
 | Pages | `frontend/src/pages/DeviceApprove.tsx`, `frontend/src/pages/ConnectedDevices.tsx`, `frontend/src/pages/ApiKey.tsx` |
 
 ## Review resolution
@@ -1518,7 +1596,7 @@ declined alerts; findings that assumed either were re-evaluated.
 | Finding | Resolution |
 |---|---|
 | I-1 Any session can read the TOTP secret, so the trading gate does not stop a stolen cookie | No TOTP gate any more (owner), so the secret no longer matters to this feature; the `profile-data` exposure is pre-existing and reported separately. What a stolen cookie could do is now limited by the 10-minute fresh-password rule with a failure budget, Trading never pre-ticked, the typed code on a different network, the 90-day Trading limit, listing with the approval address, and sign-out on password change. Threat-model row rewritten with the residual risk stated |
-| I-2 The origin shown to the approver can be forged | New resolver (`client_ip.py`): one configured header from configured proxies only, never `CF-Connecting-IP`/`True-Client-IP` by default, never `X-Forwarded-Host`; unrecognised hosts shown as such. The Ubuntu nginx blocks already overwrite `X-Real-IP`, so they need no change; the Docker installers set `DEVICE_AUTH_TRUSTED_PROXIES`, and an untrusted Docker gateway is classed `unknown` (fail safe). Final review: a trusted local proxy that does not name the client in the configured header (OpenAlgo's own ngrok tunnel, cloudflared) made every internet client `127.0.0.1`; such a client is now `unknown` too, and the guide sets `X-Forwarded-For` for them |
+| I-2 The origin shown to the approver can be forged | New resolver (`client_ip.py`): one configured header from configured proxies only, never `CF-Connecting-IP`/`True-Client-IP` by default, never `X-Forwarded-Host`; unrecognised hosts shown as such. The Ubuntu nginx blocks already overwrite `X-Real-IP`, so they need no change; the admin sets Trusted proxies to `local,docker_gateway` on Docker (originally the Docker installers wrote it to `.env`; the setting moved to Admin, Device sign-in on 29 November 2026), and an untrusted Docker gateway is classed `unknown` (fail safe). Final review: a trusted local proxy that does not name the client in the configured header (OpenAlgo's own ngrok tunnel, cloudflared) made every internet client `127.0.0.1`; such a client is now `unknown` too, and the guide sets `X-Forwarded-For` for them |
 | I-3 Anti-phishing controls beyond warning text | Same-or-different-network rule; on a different network the code is not shown and must be typed; red warning; Trading unticked always; device text labelled and ASCII-only. Alerts declined by the owner; replaced by the audit entry, the Diagnostics WARNING and the "New" listing |
 | I-4 TOTP can be guessed repeatedly | No TOTP at approval (owner). The secret that remains, the password confirmation, has an account-wide budget (5 failures in 15 minutes lock approvals for 15 minutes), audited as `reauth.failed`; typed codes are capped at 3 per request |
 | I-5 Grant cache refilled after sign-out | `get_or_load` with generation, `invalidate` strictly after the commit; race test at the fill; `-w 1` dependency stated |
@@ -1535,7 +1613,7 @@ declined alerts; findings that assumed either were re-evaluated.
 | M-7 TLS not enforced from the internet | Code and token endpoints refuse plain HTTP from internet addresses |
 | M-8 Discovery reveals too much, cacheable | `no-store` and `Vary: Host`; version reduced to major and minor plus `device_auth_version` |
 | M-9 No immediate key rotation | "Also replace the signing key" with no overlap, on Sign out all |
-| M-10 No read-only switch | `DEVICE_AUTH_WRITE_ENABLED` |
+| M-10 No read-only switch | Allow devices to trade, on Admin, Device sign-in (first an `.env` switch) |
 | M-11 Confusable device names | ASCII letters, digits, space and `-_.()'`; shown in quotes as the device's own words |
 | M-12 Audit gaps | `request.viewed`, `reauth.ok`, `reauth.failed`, `request.code_mismatch`; proxy INFO lines with grant id and address |
 | M-13 User codes appear in logs | Sentence corrected (reverse-proxy logs and browser history can hold them, harmlessly); lookup is a POST; code validated before `sessionStorage` |

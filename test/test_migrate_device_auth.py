@@ -11,7 +11,12 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DEVICE_TABLES = {"device_authorizations", "device_grants", "device_refresh_tokens"}
+DEVICE_TABLES = {
+    "device_authorizations",
+    "device_grants",
+    "device_refresh_tokens",
+    "device_auth_settings",
+}
 
 
 def _migration():
@@ -168,3 +173,82 @@ def test_registered_and_required_in_migrate_all():
     names = [name for name, _ in migrate_all.MIGRATIONS]
     assert names.count("migrate_device_auth.py") == 1
     assert "migrate_device_auth.py" in migrate_all.REQUIRED_MIGRATIONS
+
+
+def _stored_settings(monkeypatch, db_file: Path):
+    """What the app reads from this database, through its own reader."""
+    from database import device_auth_db
+    from database.engine_factory import create_db_engine
+    from utils.device_auth import settings
+
+    engine = create_db_engine(f"sqlite:///{db_file.as_posix()}")
+    monkeypatch.setattr(device_auth_db, "engine", engine)
+    settings._reset_for_tests()
+    try:
+        return settings.current(fresh=True)
+    finally:
+        engine.dispose()
+
+
+def test_a_migrated_database_has_device_sign_in_off_with_trading_allowed(tmp_path, monkeypatch):
+    db_file = tmp_path / "old.db"
+    _old_database(db_file, with_mcp=False)
+    # An old .env that still sets the retired keys: nothing is imported from it.
+    monkeypatch.setenv("DEVICE_AUTH_ENABLED", "True")
+    monkeypatch.setenv("DEVICE_AUTH_WRITE_ENABLED", "False")
+    monkeypatch.setenv("DEVICE_AUTH_TRUSTED_PROXIES", "local,docker_gateway")
+
+    assert _run(monkeypatch, db_file) == 0
+
+    assert _counts(db_file, ["device_auth_settings"]) == {"device_auth_settings": 0}
+    stored = _stored_settings(monkeypatch, db_file)
+    assert stored.values() == {
+        "enabled": False,
+        "write_enabled": True,
+        "trusted_proxies": "local",
+        "client_ip_header": "X-Real-IP",
+    }
+
+
+def test_an_install_that_ran_the_earlier_migration_gets_the_settings_table(
+    tmp_path, monkeypatch, capsys
+):
+    from sqlalchemy import create_engine
+
+    from database import device_auth_db
+
+    db_file = tmp_path / "old.db"
+    _old_database(db_file, with_mcp=False)
+    # The device tables an earlier build of this migration made, without the settings.
+    engine = create_engine(f"sqlite:///{db_file.as_posix()}")
+    for table in device_auth_db.TABLES:
+        if table.name != "device_auth_settings":
+            table.create(engine, checkfirst=True)
+    engine.dispose()
+    assert "device_auth_settings" not in _tables(db_file)
+
+    assert _run(monkeypatch, db_file) == 0
+
+    assert "[OK] Created device_auth_settings" in capsys.readouterr().out
+    assert DEVICE_TABLES <= _tables(db_file)
+    assert _stored_settings(monkeypatch, db_file).enabled is False
+    # A second run has nothing left to do.
+    assert _run(monkeypatch, db_file) == 0
+    assert "[SKIP]" in capsys.readouterr().out
+
+
+def test_a_setting_the_admin_saved_survives_a_second_run(tmp_path, monkeypatch):
+    db_file = tmp_path / "old.db"
+    _old_database(db_file, with_mcp=False)
+    assert _run(monkeypatch, db_file) == 0
+    with sqlite3.connect(db_file) as db:
+        db.execute(
+            "INSERT INTO device_auth_settings (id, enabled, write_enabled, trusted_proxies, "
+            "client_ip_header) VALUES (1, 1, 0, 'local,docker_gateway', 'X-Forwarded-For')"
+        )
+
+    assert _run(monkeypatch, db_file) == 0
+
+    stored = _stored_settings(monkeypatch, db_file)
+    assert (stored.enabled, stored.write_enabled) == (True, False)
+    assert stored.trusted_proxies == "local,docker_gateway"

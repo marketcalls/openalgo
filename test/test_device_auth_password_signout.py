@@ -43,7 +43,7 @@ from database import device_auth_db as db
 from database.engine_factory import create_db_engine
 from limiter import limiter
 from services import device_auth_service as svc
-from test.test_device_auth_db import bind_device_db
+from test.test_device_auth_db import bind_device_db, store_device_settings
 from test.test_device_auth_grants import approved_request, signed_in_device
 from test.test_device_auth_tokens import oauth_store
 from test.test_password_reset_grants import (
@@ -79,8 +79,6 @@ def published(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def env(monkeypatch, tmp_path, published, oauth_store):
-    for key in ("DEVICE_AUTH_ENABLED", "DEVICE_AUTH_WRITE_ENABLED", "DEVICE_AUTH_TRUSTED_PROXIES"):
-        monkeypatch.delenv(key, raising=False)
     # The limiter is one instance for the process: once any earlier test has
     # initialised it, these reset requests count toward its 15 an hour.
     monkeypatch.setattr(limiter, "enabled", False)
@@ -89,6 +87,7 @@ def env(monkeypatch, tmp_path, published, oauth_store):
     monkeypatch.setattr(audit, "_log", jsonl_audit.BoundedJsonlLog(tmp_path / "audit.jsonl"))
     svc._reset_caches_for_tests()
     engine, session = bind_device_db(monkeypatch, tmp_path)
+    store_device_settings(enabled=True)
     oauth_keys.ensure_signing_key()
     yield
     svc._reset_caches_for_tests()
@@ -637,7 +636,7 @@ def test_devices_are_signed_out_while_device_sign_in_is_turned_off(
     monkeypatch,
 ):
     """A grant is kept while the switch is off and works again when it is turned back on."""
-    monkeypatch.setenv("DEVICE_AUTH_ENABLED", "false")
+    store_device_settings(enabled=False)
     assert _change_on_profile(site, signed_in_browser).status_code == 200
     for device in devices:
         assert _grant(device["device_id"]).revoke_reason == "password_changed"

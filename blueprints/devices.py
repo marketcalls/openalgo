@@ -13,7 +13,12 @@ Answers are ``{"status": "success", ...}`` or ``{"status": "error", "reason":
 <code>, "message": <sentence>}``; the page shows the sentence and branches on
 the reason. Nothing here is cached by the browser.
 
-Registered by ``utils/device_auth/startup.py`` when device sign-in is ready.
+Always registered by ``utils/device_auth/startup.py``. While device sign-in is
+off or not ready (the admin's switch, Admin, Device sign-in, read on every
+request) a new approval is refused: looking a request up and approving one
+answer ``turned_off`` or ``server_not_ready``. Listing devices and signing them
+out only ever take access away, so they work whatever the switch says, and the
+catalogue reports the switch for the pages.
 
 Design: docs/prd/device-auth.md, "Session JSON API", "Rate limits",
 "Approval page" and "Connected devices page".
@@ -28,7 +33,7 @@ from werkzeug.exceptions import HTTPException
 
 from limiter import limiter
 from services import device_auth_service as svc
-from utils.device_auth import device_auth_enabled, device_write_enabled
+from utils.device_auth import device_auth_enabled, device_auth_ready, device_write_enabled
 from utils.device_auth.client_ip import client_address
 from utils.device_auth.freshness import approvals_locked, confirm_password, password_is_fresh
 from utils.device_auth.scopes import SCOPES, is_grantable
@@ -71,6 +76,13 @@ SENTENCES = {
     "unknown_device": "This device is not signed in any more.",
     "busy": "Too many requests in a short time. Wait a minute and try again.",
     "failed": "That did not work. Try again in a moment.",
+    "turned_off": (
+        "Device sign-in is turned off on this server. An admin can turn it on in Admin, "
+        "Device sign-in."
+    ),
+    "server_not_ready": (
+        "Device sign-in is not ready on this server. Admin, Device sign-in says why."
+    ),
 }
 #: The same refusal when the confirmation also asked for the authenticator code.
 WRONG_WITH_CODE = "That password or authenticator code is not right. Try again."
@@ -89,6 +101,8 @@ _STATUS = {
     "unknown_device": 404,
     "busy": 429,
     "failed": 500,
+    "turned_off": 403,
+    "server_not_ready": 503,
 }
 
 APPROVED = "Done. Go back to your device; it signs in within a few seconds."
@@ -156,6 +170,19 @@ def _needs_code(username: str) -> bool:
     return bool(user is not None and user.is_totp_required_for("login"))
 
 
+def _while_on(view):
+    """Refuse a step toward a new sign-in while device sign-in is off or not ready."""
+
+    @wraps(view)
+    def wrapper(*args, **kwargs):
+        ok, reason = device_auth_ready()
+        if not ok:
+            return _refuse(reason)
+        return view(*args, **kwargs)
+
+    return wrapper
+
+
 @devices_bp.errorhandler(429)
 def _too_many(_error):
     return _refuse("busy")
@@ -196,6 +223,7 @@ def catalogue():
 @limiter.limit(LOOKUP_LIMIT_MINUTE, key_func=_user_key)
 @limiter.limit(LOOKUP_LIMIT_HOUR, key_func=_user_key)
 @_answers
+@_while_on
 def lookup():
     """A pending request by its code; a POST, so the code is not in a logged query string."""
     page = svc.lookup_request(
@@ -230,6 +258,7 @@ def confirm():
 @check_signed_in
 @_decide_limit
 @_answers
+@_while_on
 def approve():
     """Approve a request for the ticked scopes, with the typed code on another network."""
     username = session["user"]

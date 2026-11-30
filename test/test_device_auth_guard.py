@@ -20,7 +20,7 @@ from joserfc import jwt
 
 import utils.session as session_utils
 from services import device_auth_service as svc
-from test.test_device_auth_db import bind_device_db
+from test.test_device_auth_db import bind_device_db, store_device_settings
 from test.test_device_auth_grants import signed_in_device
 from test.test_device_auth_tokens import (
     _attacker_key,
@@ -37,13 +37,6 @@ TURNED_OFF = "Device sign-in is turned off on this server."
 @pytest.fixture
 def device_env(monkeypatch, tmp_path, oauth_store):  # noqa: F811
     """Device sign-in on, its tables and keys in scratch places, the bus stubbed."""
-    for key in (
-        "DEVICE_AUTH_ENABLED",
-        "DEVICE_AUTH_WRITE_ENABLED",
-        "DEVICE_AUTH_TRUSTED_PROXIES",
-        "DEVICE_AUTH_CLIENT_IP_HEADER",
-    ):
-        monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(client_ip, "_docker_gateway", lambda: None)
     monkeypatch.setattr(svc, "_has_api_key", lambda username: True)
     monkeypatch.setattr(svc, "publish_device_revoked", lambda gid, user: True)
@@ -51,6 +44,7 @@ def device_env(monkeypatch, tmp_path, oauth_store):  # noqa: F811
     monkeypatch.setattr(audit, "_log", jsonl_audit.BoundedJsonlLog(path))
     svc._reset_caches_for_tests()
     engine, db_session = bind_device_db(monkeypatch, tmp_path)
+    store_device_settings(enabled=True)
     oauth_keys.ensure_signing_key()
     yield path
     svc._reset_caches_for_tests()
@@ -277,7 +271,7 @@ def test_a_missing_scope_is_403_with_the_scope_named(app):
 
 def test_trading_with_writes_off_is_403(app, monkeypatch):
     token, _ = device_token(("read:market", "write:orders"))
-    monkeypatch.setenv("DEVICE_AUTH_WRITE_ENABLED", "False")
+    store_device_settings(write_enabled=False)
     resp = app.test_client().post(
         "/charts/trade", headers=bearer(token), environ_base={"REMOTE_ADDR": LAN_DEVICE}
     )
@@ -318,7 +312,7 @@ def test_a_grant_narrowed_by_a_refresh_refuses_the_old_token_scope(app):
 
 def test_the_switch_off_is_401_with_the_sentence(app, monkeypatch):
     token, _ = device_token()
-    monkeypatch.setenv("DEVICE_AUTH_ENABLED", "False")
+    store_device_settings(enabled=False)
     resp = _get(app.test_client(), headers=bearer(token))
     assert resp.status_code == 401
     assert resp.get_json() == {"status": "error", "message": TURNED_OFF, "error": "invalid_token"}
@@ -327,7 +321,7 @@ def test_the_switch_off_is_401_with_the_sentence(app, monkeypatch):
 def test_any_scope_needs_one_granted_scope(app, monkeypatch):
     token, _ = device_token(("write:orders",))
     assert _get(app.test_client(), "/charts/any", headers=bearer(token)).status_code == 200
-    monkeypatch.setenv("DEVICE_AUTH_WRITE_ENABLED", "False")
+    store_device_settings(write_enabled=False)
     assert _get(app.test_client(), "/charts/any", headers=bearer(token)).status_code == 403
 
 
@@ -413,7 +407,7 @@ def test_no_message_names_a_status_code_an_exception_or_jwt(app, monkeypatch):
                     guard.authenticate_device_request(scope)
                 except guard.DeviceAuthError as err:
                     messages.append(err.message)
-    monkeypatch.setenv("DEVICE_AUTH_WRITE_ENABLED", "False")
+    store_device_settings(write_enabled=False)
     with app.test_request_context("/", headers=bearer(token)):
         with pytest.raises(guard.DeviceAuthError) as caught:
             guard.authenticate_device_request("write:orders")
@@ -423,7 +417,7 @@ def test_no_message_names_a_status_code_an_exception_or_jwt(app, monkeypatch):
         with pytest.raises(guard.DeviceAuthError) as caught:
             guard.authenticate_device_request("read:account")
         messages.append(caught.value.message)
-    monkeypatch.setenv("DEVICE_AUTH_ENABLED", "False")
+    store_device_settings(enabled=False)
     with app.test_request_context("/", headers=bearer(token)):
         with pytest.raises(guard.DeviceAuthError) as caught:
             guard.authenticate_device_request("read:account")

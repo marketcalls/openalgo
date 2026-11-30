@@ -17,7 +17,7 @@ from flask import Flask, session
 import blueprints.auth as auth_bp_module
 import database.auth_db as auth_db
 from services import device_auth_service as svc
-from test.test_device_auth_db import bind_device_db
+from test.test_device_auth_db import bind_device_db, store_device_settings
 from utils import jsonl_audit
 from utils.device_auth import audit, client_ip, freshness
 
@@ -330,10 +330,9 @@ def test_the_lock_is_per_account(request_context, passwords):
 def test_new_device_requests_do_not_reset_the_lock(
     request_context, passwords, monkeypatch, tmp_path
 ):
-    for key in ("DEVICE_AUTH_ENABLED", "DEVICE_AUTH_WRITE_ENABLED", "DEVICE_AUTH_TRUSTED_PROXIES"):
-        monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(client_ip, "_docker_gateway", lambda: None)
     engine, db_session = bind_device_db(monkeypatch, tmp_path)
+    store_device_settings(enabled=True)
     try:
         for _ in range(5):
             freshness.confirm_password(_user(), "nope", None)

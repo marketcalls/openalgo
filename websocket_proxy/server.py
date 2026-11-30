@@ -16,7 +16,7 @@ from sqlalchemy import text
 from database.auth_db import get_broker_name, get_broker_name_for_user, verify_api_key
 from services.market_data_service import get_market_data_service
 from utils.db_sessions import session_cleanup
-from utils.device_auth.revocation_bus import DEVICE_REVOKE_TOPIC
+from utils.device_auth.revocation_bus import DEVICE_REVOKE_TOPIC, DEVICE_SIGN_IN_OFF
 from utils.device_auth.scopes import READ_ACCOUNT, READ_MARKET
 from utils.logging import get_logger, highlight_url
 
@@ -176,7 +176,8 @@ class WebSocketProxy:
             stats_task = aio.create_task(self._stats_file_writer())
 
             # Device sign-in: close device sockets past their token's expiry,
-            # and those of signed-out devices whose DEVICE_REVOKE was dropped.
+            # those of signed-out devices whose DEVICE_REVOKE was dropped, and
+            # every one while the admin has device sign-in turned off.
             device_sweep_task = aio.create_task(self._device_sweep())
 
             # Handle graceful shutdown
@@ -1456,14 +1457,24 @@ class WebSocketProxy:
     def _sweep_device_sockets(self):
         """
         Close device sockets more than 30 s past their token's expiry (4401)
-        and those whose device was signed out (4403).
+        and those whose device was signed out (4403); every device socket
+        while the admin has device sign-in turned off (4403).
 
-        The fallback for a DEVICE_REVOKE the bus dropped: one query for every
-        connected device, however many sockets are open. API-key sockets are
+        The fallback for a DEVICE_REVOKE the bus dropped: one query for the
+        switch and one for every connected device, however many sockets are
+        open, and none while no device is connected. API-key sockets are
         never touched.
         """
         devices = dict(self.device_sockets)
         if not devices:
+            return
+        try:
+            turned_off = device_auth.sign_in_turned_off()
+        except Exception:
+            logger.exception("[device sign-in] could not read whether device sign-in is on")
+            turned_off = False
+        if turned_off:
+            self._close_every_device_socket("device sign-in is turned off")
             return
         try:
             revoked = device_auth.revoked_among({d.grant_id for d in devices.values()})
@@ -1490,17 +1501,32 @@ class WebSocketProxy:
                 )
                 self._close_device_socket(client_id, *device_auth.CLOSE_EXPIRED)
 
+    def _close_every_device_socket(self, why: str) -> None:
+        """Close every device socket with 4403 "device sign-in turned off"; sign nobody out."""
+        for client_id, device in list(self.device_sockets.items()):
+            logger.info(
+                f"[device sign-in] {why}; closing live feed connection {client_id} of "
+                f"device {device.grant_id} from {device.address}"
+            )
+            self._close_device_socket(client_id, *device_auth.CLOSE_TURNED_OFF)
+
     def _handle_device_revoke(self, data_str: str) -> None:
         """
-        Close every socket of a device signed out in the web process (DEVICE_REVOKE).
+        Close the sockets the web process took the live feed from (DEVICE_REVOKE).
 
-        Published by utils/device_auth/revocation_bus.py after the sign-out
-        commits: {"action": "device_revoked", "grant_id": ..., "user_id": ...}.
+        Published by utils/device_auth/revocation_bus.py after the change
+        commits: {"action": "device_revoked", "grant_id": ..., "user_id": ...}
+        for a device signed out, every socket of that device;
+        {"action": "device_sign_in_off"} when the admin turned device sign-in
+        off, every device socket.
         """
         try:
             message = json.loads(data_str)
         except json.JSONDecodeError:
             logger.error("[device sign-in] a device sign-out message was not readable; ignored")
+            return
+        if isinstance(message, dict) and message.get("action") == DEVICE_SIGN_IN_OFF:
+            self._close_every_device_socket("the admin turned device sign-in off")
             return
         grant_id = message.get("grant_id") if isinstance(message, dict) else None
         if not isinstance(grant_id, str) or not grant_id:

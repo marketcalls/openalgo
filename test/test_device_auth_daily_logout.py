@@ -46,7 +46,7 @@ import extensions
 import utils.session as session_utils
 from database import device_auth_db as db
 from services import device_auth_service as svc
-from test.test_device_auth_db import bind_device_db
+from test.test_device_auth_db import bind_device_db, store_device_settings
 from test.test_device_auth_grants import signed_in_device
 from test.test_device_auth_tokens import oauth_store  # noqa: F401
 from utils import broker_keys, jsonl_audit, oauth_keys
@@ -103,8 +103,6 @@ AFTER = ist(2026, 11, 28, 3, 5)
 
 @pytest.fixture(autouse=True)
 def device_env(monkeypatch, tmp_path, oauth_store):  # noqa: F811
-    for key in ("DEVICE_AUTH_ENABLED", "DEVICE_AUTH_WRITE_ENABLED", "DEVICE_AUTH_TRUSTED_PROXIES"):
-        monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("DISABLE_SESSION_EXPIRY", "false")
     monkeypatch.delenv("SESSION_EXPIRY_TIME", raising=False)
     monkeypatch.setattr(client_ip, "_docker_gateway", lambda: None)
@@ -113,6 +111,7 @@ def device_env(monkeypatch, tmp_path, oauth_store):  # noqa: F811
     monkeypatch.setattr(audit, "_log", jsonl_audit.BoundedJsonlLog(tmp_path / "audit.jsonl"))
     svc._reset_caches_for_tests()
     engine, session = bind_device_db(monkeypatch, tmp_path)
+    store_device_settings(enabled=True)
     oauth_keys.ensure_signing_key()
     yield
     # A last use handed to the proxy's writer lands in this test's database.

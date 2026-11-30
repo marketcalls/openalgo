@@ -1352,14 +1352,6 @@ for i in "${!CONF_DOMAINS[@]}"; do
         # Each instance is published only on 127.0.0.1 with nginx in front;
         # trust the proxy's X-Forwarded-For / X-Real-IP.
         sed -i "s|TRUST_PROXY_HEADERS = 'FALSE'|TRUST_PROXY_HEADERS = 'TRUE'|g" "$ENV_FILE"
-        # Device sign-in: inside the container every connection comes from
-        # the Docker gateway, which here is the host's nginx. Trust it to name
-        # the device's real address (only when the value is still the default).
-        if grep -qE "^DEVICE_AUTH_TRUSTED_PROXIES\s*=\s*'local'\s*$" "$ENV_FILE"; then
-            sed -i "s|^DEVICE_AUTH_TRUSTED_PROXIES *=.*|DEVICE_AUTH_TRUSTED_PROXIES = 'local,docker_gateway'|" "$ENV_FILE"
-        elif ! grep -qE "^DEVICE_AUTH_TRUSTED_PROXIES\s*=" "$ENV_FILE"; then
-            echo "DEVICE_AUTH_TRUSTED_PROXIES = 'local,docker_gateway'" >> "$ENV_FILE"
-        fi
         # .env is bind-mounted read+write into the container so auto-rotation
         # of compromised APP_KEY/API_KEY_PEPPER (utils/env_check.py) can run.
         # Container runs as appuser (UID 1000); chown to UID 1000 + chmod 600

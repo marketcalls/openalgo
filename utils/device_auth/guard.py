@@ -43,7 +43,7 @@ logger = get_logger(__name__)
 REALM = "openalgo"
 
 TURNED_OFF = "Device sign-in is turned off on this server."
-NOT_READY = "Device sign-in is not ready on this server. Use your API key for now."
+NOT_READY = "Device sign-in is not ready on this server. Admin, Device sign-in says why."
 NO_SIGN_IN = "This request did not carry a valid sign-in. Sign in again from the app."
 NOT_VALID = "This device's sign-in is not valid. Sign in again from the app."
 EXPIRED = "This device's sign-in has expired. The app renews it on its own; try again."

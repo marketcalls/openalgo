@@ -8,24 +8,23 @@ import types
 import pytest
 from flask import Flask, jsonify
 
+from test.test_device_auth_db import bind_device_db
 from utils.device_auth import client_ip, public_base
 
 
 @pytest.fixture(autouse=True)
-def _env(monkeypatch):
-    for key in (
-        "DEVICE_AUTH_TRUSTED_PROXIES",
-        "DEVICE_AUTH_CLIENT_IP_HEADER",
-        "WEBSOCKET_URL",
-        "WEBSOCKET_HOST",
-        "WEBSOCKET_PORT",
-    ):
+def _env(monkeypatch, tmp_path):
+    for key in ("WEBSOCKET_URL", "WEBSOCKET_HOST", "WEBSOCKET_PORT"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("HOST_SERVER", "http://127.0.0.1:5000")
     monkeypatch.setattr(client_ip, "_docker_gateway", lambda: None)
+    # The default proxy settings, as nothing is stored.
+    engine, session = bind_device_db(monkeypatch, tmp_path)
     public_base._reset_for_tests()
     yield
     public_base._reset_for_tests()
+    session.remove()
+    engine.dispose()
 
 
 def _app():

@@ -680,6 +680,12 @@ def react_admin_remote_mcp():
     return serve_react_app()
 
 
+# Admin - Device sign-in (the OpenAlgo mobile and TV apps)
+@react_bp.route("/admin/device-sign-in", strict_slashes=False)
+def react_admin_device_sign_in():
+    return serve_react_app()
+
+
 # Leverage Configuration (Crypto)
 @react_bp.route("/leverage", strict_slashes=False)
 def react_leverage():

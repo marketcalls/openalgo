@@ -1,5 +1,14 @@
 # Device Sign-in Implementation Plan
 
+> **Superseded in part (29 November 2026).** The four `.env` switches this plan
+> names (`DEVICE_AUTH_ENABLED`, `DEVICE_AUTH_WRITE_ENABLED`,
+> `DEVICE_AUTH_TRUSTED_PROXIES`, `DEVICE_AUTH_CLIENT_IP_HEADER`) no longer
+> exist. The settings live on Admin, Device sign-in, stored in the database,
+> off until the admin turns them on, and applied without a restart; the Docker
+> installers write nothing for them. The design's
+> [Configuration](device-auth.md#configuration) is current; this plan is kept
+> as it was built.
+
 The design is [device-auth.md](device-auth.md); read it first, including its
 [Review resolution](device-auth.md#review-resolution) and the
 [03:00 section](device-auth.md#independence-from-the-daily-0300-logout). This

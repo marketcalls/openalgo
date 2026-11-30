@@ -25,7 +25,7 @@ import pytest
 
 from database import device_auth_db as device_db
 from services import device_auth_service as svc
-from test.test_device_auth_db import bind_device_db
+from test.test_device_auth_db import bind_device_db, store_device_settings
 from test.test_device_auth_grants import signed_in_device
 from test.test_device_auth_tokens import oauth_store  # noqa: F401
 from utils import jsonl_audit, oauth_keys, oauth_tokens
@@ -48,14 +48,13 @@ OTHER_WAY = "This connection is already signed in another way. Open a new connec
 
 @pytest.fixture(autouse=True)
 def env(monkeypatch, tmp_path, oauth_store):  # noqa: F811
-    for key in ("DEVICE_AUTH_ENABLED", "DEVICE_AUTH_WRITE_ENABLED", "DEVICE_AUTH_TRUSTED_PROXIES"):
-        monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(client_ip, "_docker_gateway", lambda: None)
     monkeypatch.setattr(svc, "_has_api_key", lambda username: True)
     monkeypatch.setattr(svc, "publish_device_revoked", lambda gid, user: True)
     monkeypatch.setattr(audit, "_log", jsonl_audit.BoundedJsonlLog(tmp_path / "audit.jsonl"))
     svc._reset_caches_for_tests()
     engine, session = bind_device_db(monkeypatch, tmp_path)
+    store_device_settings(enabled=True)
     oauth_keys.ensure_signing_key()
     yield
     # A last use handed to the writer lands in this test's database, not the next one's.
@@ -391,7 +390,7 @@ def test_the_third_failure_closes_the_socket(broker):
 
 def test_the_switch_off_refuses_tokens(broker, monkeypatch):
     token, _ = device_token()
-    monkeypatch.setenv("DEVICE_AUTH_ENABLED", "false")
+    store_device_settings(enabled=False)
     proxy = make_proxy()
     ws = connect(proxy)
 
@@ -413,7 +412,7 @@ def test_a_short_pepper_refuses_tokens(broker, monkeypatch):
         {
             "status": "error",
             "code": "AUTHENTICATION_ERROR",
-            "message": "Device sign-in is not ready on this server. Use your API key for now.",
+            "message": "Device sign-in is not ready on this server. Admin, Device sign-in says why.",
         }
     ]
     assert no_state(proxy, 1)

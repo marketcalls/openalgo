@@ -296,8 +296,9 @@ def create_app():
     # Exempt API endpoints from CSRF protection (they use API key authentication)
     csrf.exempt(api_v1_bp)
 
-    # Device sign-in (mobile and TV apps): on unless DEVICE_AUTH_ENABLED is False,
-    # independent of MCP_HTTP_ENABLED. See docs/prd/device-auth.md.
+    # Device sign-in (mobile and TV apps): always registered, on or off by the
+    # admin's switch on Admin, Device sign-in (stored in the database, read when
+    # used), independent of MCP_HTTP_ENABLED. See docs/prd/device-auth.md.
     from utils.device_auth.startup import init_device_auth
     init_device_auth(app, csrf, api_v1_bp)
 

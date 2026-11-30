@@ -22,6 +22,7 @@ import database.auth_db as auth_db
 from database import apilog_db, traffic_db
 from database.engine_factory import create_db_engine
 from services import device_auth_service as svc
+from test.test_device_auth_db import store_device_settings
 from test.test_device_auth_guard import (  # noqa: F401
     TrapSession,
     TrapSessionInterface,
@@ -422,7 +423,7 @@ def test_an_unparseable_body_is_invalid_request(client):
 
 def test_the_switch_off_is_401(client, monkeypatch):
     token, _ = device_token()
-    monkeypatch.setenv("DEVICE_AUTH_ENABLED", "False")
+    store_device_settings(enabled=False)
     resp = _send(client, "post", "/api/v1/funds", json={}, headers=bearer(token))
     body = _refused(resp, 401, "invalid_token")
     assert body["message"] == "Device sign-in is turned off on this server."
@@ -430,7 +431,7 @@ def test_the_switch_off_is_401(client, monkeypatch):
 
 def test_writes_off_refuses_an_order(client, monkeypatch, placed):
     token, _ = device_token(("read:market", "write:orders"))
-    monkeypatch.setenv("DEVICE_AUTH_WRITE_ENABLED", "False")
+    store_device_settings(write_enabled=False)
     resp = _send(client, "post", "/api/v1/placeorder", json=ORDER, headers=bearer(token))
     _refused(resp, 403, "insufficient_scope", "write:orders")
     assert placed == []

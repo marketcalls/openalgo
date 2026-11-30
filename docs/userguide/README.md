@@ -55,7 +55,7 @@ This guide takes you from zero to automated trading, covering everything from ba
 - [28 - Two-Factor Authentication](./28-two-factor-auth/README.md)
 - [29 - Troubleshooting](./29-troubleshooting/README.md)
 - [30 - FAQs](./30-faqs/README.md)
-- [Device sign-in: the mobile and TV apps](./device-sign-in.md) - approve a phone or TV with a code, Connected devices
+- [Device sign-in: the mobile and TV apps](./device-sign-in.md) - turn it on in Admin, approve a phone or TV with a code, Connected devices
 
 ### Analytics Tools (Module 31)
 - [31 - Tools (Options & Portfolio Analytics Suite)](./31-tools/README.md)

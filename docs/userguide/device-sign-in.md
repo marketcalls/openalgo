@@ -14,9 +14,10 @@ not a replacement.
 
 ### What you need
 
-1. **OpenAlgo with device sign-in.** It is on by default in the release that
-   brings it. An app that finds no device sign-in on your server (an older
-   OpenAlgo) keeps asking for the API key.
+1. **Device sign-in turned on.** It is off on a new install and after an
+   upgrade, until you turn it on in **Admin → Device sign-in**
+   (`/admin/device-sign-in`, below). It applies at once: no restart, and
+   nothing to change in `.env`. An app that finds it off says so.
 2. **An API key on your account.** Create it on **API Key**. Devices use it on
    the server and never see it; without one, Approve is disabled and the page
    says so.
@@ -24,8 +25,14 @@ not a replacement.
    approve from do not have to be the same machine.
 
 After upgrading an existing install, run `cd upgrade && uv run migrate_all.py`
-as for every release; it adds the device tables (OpenAlgo also creates them
-when it starts).
+as for every release; it adds the device tables, among them the one that keeps
+the Admin page's settings (OpenAlgo also creates them when it starts). Device
+sign-in stays off until you turn it on.
+
+If your `.env` still has `DEVICE_AUTH_ENABLED`, `DEVICE_AUTH_WRITE_ENABLED`,
+`DEVICE_AUTH_TRUSTED_PROXIES` or `DEVICE_AUTH_CLIENT_IP_HEADER` lines from a
+pre-release build, OpenAlgo ignores them and copies nothing from them; you may
+delete them.
 
 ***
 
@@ -104,25 +111,27 @@ API and the live feed are all built from it.
 ### Behind nginx, Docker or another proxy
 
 The approval page decides "same network or not" from the device's real
-address, so OpenAlgo must know which proxy may tell it that address:
+address, so OpenAlgo must know which proxy may tell it that address. Both
+settings are under **Advanced** on **Admin → Device sign-in**, and apply at
+once:
 
-| `.env` setting | Default | Meaning |
+| Setting | Default | Meaning |
 |---|---|---|
-| `DEVICE_AUTH_TRUSTED_PROXIES` | `local` | Who may tell OpenAlgo a device's real address. `local` is a proxy on the same machine (the official nginx setup). `local,docker_gateway` is for Docker behind the host's nginx, and the Docker installers write it for you. Further IP addresses or CIDR ranges may follow, separated by commas. `none` trusts nobody |
-| `DEVICE_AUTH_CLIENT_IP_HEADER` | `X-Real-IP` | The one header that proxy sets with the device's address. The official nginx blocks set `X-Real-IP`. `X-Forwarded-For` for a tunnel or proxy that appends to it (ngrok, cloudflared, Caddy), and `CF-Connecting-IP` or `True-Client-IP` only when every request reaches your nginx through that CDN |
+| **Trusted proxies** | `local` | Who may tell OpenAlgo a device's real address. `local` is a proxy on the same machine (the official nginx setup). `local,docker_gateway` is for Docker behind the host's nginx. Further IP addresses or CIDR ranges may follow, separated by commas. `none` trusts nobody. Anything else is refused when you save |
+| **Client IP header** | `X-Real-IP` | The one header that proxy sets with the device's address. The official nginx blocks set `X-Real-IP`. `X-Forwarded-For` for a tunnel or proxy that appends to it (ngrok, cloudflared, Caddy), and `CF-Connecting-IP` or `True-Client-IP` only when every request reaches your nginx through that CDN |
 
-A Docker install without `docker_gateway` cannot tell your network from the
-internet: every approval then counts as coming from a different network (type
-the code), and OpenAlgo logs a warning at startup naming the setting. Add it
-and restart.
+**Docker behind the host's nginx.** Inside the container every connection
+comes from the Docker gateway. Until you set **Trusted proxies** to
+`local,docker_gateway`, OpenAlgo cannot tell your network from the internet:
+every approval counts as coming from a different network (type the code). When
+OpenAlgo runs in a container that does not trust its gateway, the Admin page
+says so and offers the value with one button, and OpenAlgo logs a warning
+naming it when device sign-in is turned on.
 
 **A tunnel: ngrok or cloudflared.** OpenAlgo's own ngrok tunnel (`NGROK_ALLOW`)
 and cloudflared reach OpenAlgo from the same machine and name the device in
-`X-Forwarded-For`, not `X-Real-IP`. Set this in `.env` and restart:
-
-```ini
-DEVICE_AUTH_CLIENT_IP_HEADER = 'X-Forwarded-For'
-```
+`X-Forwarded-For`, not `X-Real-IP`. Set **Client IP header** to
+`X-Forwarded-For` in **Admin → Device sign-in**, **Advanced**, and save.
 
 Until then OpenAlgo cannot tell where a request through the tunnel comes from:
 every approval through it counts as coming from a different network (type the
@@ -183,17 +192,27 @@ sign-in is used from two places at once (a copied refresh token).
 
 ***
 
-### Turning it off
+### Turning it on and off
 
-| `.env` setting | Default | Effect |
+**Admin → Device sign-in** (`/admin/device-sign-in`) holds the switches. They
+are kept in OpenAlgo's database, never in `.env`, and a change applies at once,
+on the web and on the live feed: nothing needs a restart. Each change is
+written to the device sign-in audit log, `log/device_auth.jsonl`, and shows on
+Diagnostics.
+
+| Switch | New install and after an upgrade | Effect |
 |---|---|---|
-| `DEVICE_AUTH_ENABLED` | `True` (also when the line is missing) | `False` stops new sign-ins and makes the API and the live feed refuse device tokens. Devices already signed in work again when it is turned back on, if they have not lapsed |
-| `DEVICE_AUTH_WRITE_ENABLED` | `True` | `False` allows read-only devices only: Trading is not offered on the approval page, and no device can place orders |
+| **Device sign-in** | Off | On lets the apps sign in with a code. Off stops new sign-ins, makes the API and the live feed refuse device tokens, and closes every device's live feed at once. No device is signed out: devices already signed in work again when you turn it back on, if they have not lapsed |
+| **Allow devices to trade** | On | Each device still needs **Trading** ticked when you approve it. Off allows read-only devices only: Trading is not offered on the approval page, and no device can place orders |
 
-A change needs a restart. Device sign-in is independent of Remote MCP
-(`MCP_HTTP_ENABLED`). It also needs an `API_KEY_PEPPER` of at least 32
-characters, which every official installer generates; with a shorter one,
-OpenAlgo logs an error at startup and the apps keep using the API key.
+While device sign-in is off, **Connected devices** still lists your devices,
+and **Sign out** and **Sign out all devices** still work. A device can also
+still sign itself out from the app.
+
+Device sign-in is independent of Remote MCP (`MCP_HTTP_ENABLED`). It also
+needs an `API_KEY_PEPPER` of at least 32 characters, which every official
+installer generates; with a shorter one the Admin page says device sign-in is
+not ready and why, and refuses to turn it on.
 
 ***
 
@@ -201,11 +220,13 @@ OpenAlgo logs an error at startup and the apps keep using the API key.
 
 | What you see | What to do |
 |---|---|
-| The app says this server has no device sign-in | Update OpenAlgo, or check `DEVICE_AUTH_ENABLED` in `.env` and restart |
+| The app says device sign-in is turned off | Turn it on in **Admin → Device sign-in**; no restart is needed |
+| The app says this server has no device sign-in | Update OpenAlgo |
+| The Admin page says device sign-in is not ready | It names the cause: an `API_KEY_PEPPER` shorter than 32 characters, or a signing key that could not be made (the OpenAlgo log has the details). Fix it, then turn device sign-in on again |
 | The approval page says it cannot sign you in at this address | You opened it over `http` on an install whose `HOST_SERVER` is `https`. Open OpenAlgo at its `https` domain address, and sign the device in with that address too |
 | "This code has expired or was already used." | Codes last 10 minutes and work once. Start the sign-in again on the device |
 | Approve is disabled: "Create your API key on the API Key page first." | Create the API key, then approve |
-| Every approval asks you to type the code, even at home | On Docker, set `DEVICE_AUTH_TRUSTED_PROXIES = 'local,docker_gateway'`; through ngrok or cloudflared, set `DEVICE_AUTH_CLIENT_IP_HEADER = 'X-Forwarded-For'`; behind another proxy, list its address in `DEVICE_AUTH_TRUSTED_PROXIES` |
+| Every approval asks you to type the code, even at home | In **Admin → Device sign-in**, **Advanced**: on Docker, set **Trusted proxies** to `local,docker_gateway`; through ngrok or cloudflared, set **Client IP header** to `X-Forwarded-For`; behind another proxy, add its address to **Trusted proxies** |
 | The live feed does not connect on your local network | Set `WEBSOCKET_HOST = '0.0.0.0'` in `.env` and restart |
 | After 03:00 the app shows its broker message | Log in to your broker on the OpenAlgo web, as every morning |
 

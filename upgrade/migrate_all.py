@@ -98,7 +98,7 @@ MIGRATIONS = [
     ("migrate_alert_channels.py", "Alert Channels (/alerts, Slack and Discord webhooks)"),
     ("migrate_password_reset_grants.py", "Password Reset Grants (single-use, expiring resets)"),
     ("migrate_sandbox_charges.py", "Sandbox Brokerage and Statutory Charges"),
-    ("migrate_device_auth.py", "Device Sign-in (mobile and TV apps sign in with a code)"),
+    ("migrate_device_auth.py", "Device Sign-in (mobile and TV apps; off until Admin turns it on)"),
     ("migrate_chart_sync.py", "Chart Sync (web chart setup for devices)"),
 ]
 

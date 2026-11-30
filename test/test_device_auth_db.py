@@ -1,4 +1,4 @@
-"""Device sign-in: the three tables, the claim helper and session hygiene.
+"""Device sign-in: the four tables, the claim helper and session hygiene.
 
 Design: docs/prd/device-auth.md, "Data model and migration".
 
@@ -20,14 +20,35 @@ from database.engine_factory import create_db_engine
 
 
 def bind_device_db(monkeypatch, tmp_path, name="device.db"):
-    """Point database.device_auth_db at a fresh SQLite file and create its tables."""
+    """Point database.device_auth_db at a fresh SQLite file and create its tables.
+
+    Device sign-in is off there, as on a fresh install: a test that needs it on
+    stores the setting (:func:`store_device_settings`).
+    """
     url = f"sqlite:///{tmp_path / name}"
     engine = create_db_engine(url)
     session = scoped_session(sessionmaker(autocommit=False, autoflush=False, bind=engine))
     monkeypatch.setattr(db, "engine", engine)
     monkeypatch.setattr(db, "db_session", session)
     db.init_db()
+    from utils.device_auth import settings
+
+    settings._reset_for_tests()
     return engine, session
+
+
+def store_device_settings(**values):
+    """Store the admin's device sign-in settings, as Save on Admin, Device sign-in does.
+
+    Only the settings named change; the others keep what is stored. Needs a
+    bound device database (:func:`bind_device_db`).
+    """
+    from utils.device_auth import settings
+
+    unknown = set(values) - set(settings.FIELDS)
+    assert not unknown, unknown
+    stored = settings.current(fresh=True).values()
+    return settings.store({**stored, **values}, by="test")
 
 
 @pytest.fixture
@@ -61,11 +82,16 @@ def _request(session, **overrides):
     return row
 
 
-def test_init_db_creates_the_three_tables(device_db):
+def test_init_db_creates_the_four_tables(device_db):
     engine, _ = device_db
     names = set(inspect(engine).get_table_names())
-    assert {"device_authorizations", "device_grants", "device_refresh_tokens"} <= names
-    # Only these three: Remote MCP's tables are not created by this module.
+    assert {
+        "device_authorizations",
+        "device_grants",
+        "device_refresh_tokens",
+        "device_auth_settings",
+    } <= names
+    # Only these four: Remote MCP's tables are not created by this module.
     assert "oauth_signing_keys" not in names
     assert "users" not in names
 

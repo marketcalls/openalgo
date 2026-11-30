@@ -1,6 +1,8 @@
 """Device sign-in: the one resolver for the client's address and its network.
 
-Design: docs/prd/device-auth.md, "Client address and network" (I-2).
+Design: docs/prd/device-auth.md, "Client address and network" (I-2). The
+trusted proxies and the header are the admin's (Admin, Device sign-in,
+Advanced), stored in the database: each test stores what it needs.
 """
 
 from pathlib import Path
@@ -8,6 +10,7 @@ from pathlib import Path
 import pytest
 from flask import Flask
 
+from test.test_device_auth_db import bind_device_db, store_device_settings
 from utils.device_auth import client_ip
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -15,11 +18,14 @@ GATEWAY = "172.17.0.1"
 
 
 @pytest.fixture(autouse=True)
-def _defaults(monkeypatch):
-    monkeypatch.delenv("DEVICE_AUTH_TRUSTED_PROXIES", raising=False)
-    monkeypatch.delenv("DEVICE_AUTH_CLIENT_IP_HEADER", raising=False)
+def _defaults(monkeypatch, tmp_path):
+    """Nothing stored: trusted proxies ``local``, header ``X-Real-IP``."""
+    engine, session = bind_device_db(monkeypatch, tmp_path)
     monkeypatch.setattr(client_ip, "_docker_gateway", lambda: None)
     monkeypatch.setattr(client_ip, "_warned", set())
+    yield
+    session.remove()
+    engine.dispose()
 
 
 def _in_docker(monkeypatch):
@@ -60,17 +66,17 @@ def _in_docker(monkeypatch):
         ("::ffff:49.36.12.7", {}, None, None, "49.36.12.7"),
     ],
 )
-def test_resolver_table(monkeypatch, peer, headers, proxies, header, expected):
+def test_resolver_table(peer, headers, proxies, header, expected):
     if proxies is not None:
-        monkeypatch.setenv("DEVICE_AUTH_TRUSTED_PROXIES", proxies)
+        store_device_settings(trusted_proxies=proxies)
     if header is not None:
-        monkeypatch.setenv("DEVICE_AUTH_CLIENT_IP_HEADER", header)
+        store_device_settings(client_ip_header=header)
     assert client_ip.client_address_from_headers(peer, headers) == expected
 
 
 def test_docker_gateway_trusted_reads_the_header(monkeypatch):
     _in_docker(monkeypatch)
-    monkeypatch.setenv("DEVICE_AUTH_TRUSTED_PROXIES", "local,docker_gateway")
+    store_device_settings(trusted_proxies="local,docker_gateway")
     assert (
         client_ip.client_address_from_headers(GATEWAY, {"X-Real-IP": "49.36.12.7"}) == "49.36.12.7"
     )
@@ -84,8 +90,8 @@ def test_docker_gateway_untrusted_is_the_peer_and_unknown(monkeypatch):
     assert client_ip.counts_toward_ban(got) is False
 
 
-def test_docker_gateway_outside_a_container_is_ignored(monkeypatch):
-    monkeypatch.setenv("DEVICE_AUTH_TRUSTED_PROXIES", "local,docker_gateway")
+def test_docker_gateway_outside_a_container_is_ignored():
+    store_device_settings(trusted_proxies="local,docker_gateway")
     assert client_ip.client_address_from_headers(GATEWAY, {"X-Real-IP": "49.36.12.7"}) == GATEWAY
     assert client_ip.network_class(GATEWAY) == "local network"
 
@@ -189,11 +195,9 @@ BROWSER_ON_THE_SERVER_VIA_NGINX = {"X-Real-IP": "127.0.0.1", "X-Forwarded-For": 
         ("203.0.113.9", NGROK, None, "203.0.113.9"),
     ],
 )
-def test_a_proxy_that_does_not_name_the_client_makes_it_unknown(
-    monkeypatch, peer, headers, header, expected
-):
+def test_a_proxy_that_does_not_name_the_client_makes_it_unknown(peer, headers, header, expected):
     if header is not None:
-        monkeypatch.setenv("DEVICE_AUTH_CLIENT_IP_HEADER", header)
+        store_device_settings(client_ip_header=header)
     assert client_ip.client_address_from_headers(peer, headers) == expected
 
 
@@ -214,7 +218,10 @@ def test_an_unknown_client_warns_once_per_cause_naming_the_setting(monkeypatch):
         client_ip.client_address_from_headers("", TUNNEL_IN_FRONT_OF_NGINX)
     assert len(seen) == 3
     for message in seen:
-        assert "DEVICE_AUTH_CLIENT_IP_HEADER = 'X-Forwarded-For'" in message
+        assert "set Client IP header to X-Forwarded-For in Admin, Device sign-in, Advanced" in (
+            message
+        )
+        assert ".env" not in message
         # Header values come from the client: never in the log.
         assert "49.36.12.7" not in message
         assert "192.168.1.23" not in message
@@ -309,9 +316,14 @@ def test_startup_check_warns_once_in_a_container_without_trust(monkeypatch):
     _in_docker(monkeypatch)
     assert client_ip.check_docker_gateway_trust() is True
     assert len(seen) == 1
-    assert "DEVICE_AUTH_TRUSTED_PROXIES" in seen[0]
-    monkeypatch.setenv("DEVICE_AUTH_TRUSTED_PROXIES", "local,docker_gateway")
+    assert (
+        "set Trusted proxies to local,docker_gateway in Admin, Device sign-in, Advanced" in seen[0]
+    )
+    assert ".env" not in seen[0]
+    assert client_ip.docker_gateway_untrusted() == GATEWAY
+    store_device_settings(trusted_proxies="local,docker_gateway")
     assert client_ip.check_docker_gateway_trust() is False
+    assert client_ip.docker_gateway_untrusted() is None
     assert len(seen) == 1
 
 
@@ -334,7 +346,40 @@ def test_default_gateway_is_read_from_proc_net_route(tmp_path, monkeypatch):
     assert client_ip._read_default_gateway(tmp_path / "missing") is None
 
 
+def test_a_changed_setting_applies_to_the_next_request_without_a_restart():
+    # A tunnel's client, read with the default header and then with the one saved.
+    tunnel = {"X-Forwarded-For": "49.36.12.7"}
+    assert client_ip.client_address_from_headers("127.0.0.1", tunnel) == "unknown"
+    store_device_settings(client_ip_header="X-Forwarded-For")
+    assert client_ip.client_address_from_headers("127.0.0.1", tunnel) == "49.36.12.7"
+    store_device_settings(trusted_proxies="none")
+    assert client_ip.client_address_from_headers("127.0.0.1", tunnel) == "127.0.0.1"
+
+
+@pytest.mark.parametrize(
+    "raw, parsed, bad",
+    [
+        ("local", (True, False, ()), []),
+        ("local,docker_gateway", (True, True, ()), []),
+        (" LOCAL , Docker_Gateway ", (True, True, ()), []),
+        ("none", (False, False, ()), []),
+        ("local,none,10.0.0.0/24", (False, False, ()), []),
+        ("", (False, False, ()), []),
+        ("local,nginx-box", (True, False, ()), ["nginx-box"]),
+    ],
+)
+def test_trusted_proxies_parse_as_they_always_have(raw, parsed, bad):
+    assert client_ip.parse_trusted_proxies(raw) == (parsed, bad)
+
+
+def test_trusted_proxies_take_addresses_and_ranges():
+    (local, docker, nets), bad = client_ip.parse_trusted_proxies("10.0.0.9, 10.0.1.0/24, ::1")
+    assert (local, docker, bad) == (False, False, [])
+    assert [str(n) for n in nets] == ["10.0.0.9/32", "10.0.1.0/24", "::1/128"]
+
+
 @pytest.mark.parametrize("installer", ["install-docker.sh", "install-docker-multi-custom-ssl.sh"])
-def test_docker_installers_trust_the_gateway(installer):
+def test_docker_installers_write_no_device_sign_in_setting(installer):
+    # The setting is the admin's now; .env carries none of it.
     text = (ROOT / "install" / installer).read_text(encoding="utf-8")
-    assert "DEVICE_AUTH_TRUSTED_PROXIES = 'local,docker_gateway'" in text
+    assert "DEVICE_AUTH_" not in text
