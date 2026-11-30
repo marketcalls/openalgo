@@ -6,15 +6,29 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
-## [2.0.3.7] - Unreleased
+## [2.0.3.7] - 2026-11-30
 
 ### Device Sign-in and Chart Sync Release
 
-For the OpenAlgo mobile app 0.2.0 and the planned TV app. Run
-`cd upgrade && uv run migrate_all.py`: it adds the device sign-in and chart
-sync tables (OpenAlgo also creates them when it starts). Device sign-in is off
-after the upgrade until an admin turns it on in **Admin → Device sign-in**.
-Nothing is added to `.env`.
+7 commits since 2.0.3.6, excluding automated frontend build commits and
+including this release; device sign-in and chart sync landed as one squashed
+commit (#2526). Full notes:
+[version-2.0.3.7-released.md](releases/version-2.0.3.7-released.md).
+Run `cd upgrade && uv run migrate_all.py`: it adds the device sign-in and chart
+sync tables (see Upgrade notes below). Device sign-in is off after the upgrade
+until an admin turns it on in **Admin → Device sign-in**. Nothing is added to
+`.env`.
+
+### Highlights
+
+- The OpenAlgo mobile and TV apps sign in with a short code you approve on the
+  web instead of your API key (#2526).
+- Admin → Device sign-in turns it on and off without a restart, and Connected
+  devices signs devices out (#2526).
+- `/trading` syncs its chart setup to signed-in devices (#2526).
+- Master contract refreshes that fail keep the existing symbols for Angel,
+  Zerodha and Fyers (#2515, #2516); Flattrade tick sizes (#2508); the Dhan feed
+  no longer freezes (#2509).
 
 ### Added
 
@@ -22,11 +36,12 @@ Nothing is added to `.env`.
   QR code instead of the API key (an OAuth 2.0 device authorization grant).
   The trader approves on the web at `/device`, with a password check within
   the last 10 minutes, and ticks what the device may do: Market data, Account,
-  Trading (never ticked for you) and Charts. The device never sees the API
-  key. Its 15-minute access tokens work on `/api/v1` and on the WebSocket
-  proxy, with rotating refresh tokens kept only as digests keyed to
+  Trading (never ticked for you) and Charts. A request from a different network
+  than the approving browser must have its code typed in. The device never sees
+  the API key. Its 15-minute access tokens work on `/api/v1` and on the
+  WebSocket proxy, with rotating refresh tokens kept only as digests keyed to
   `API_KEY_PEPPER`. Every `/api/v1` endpoint has a permission, and anything
-  unlisted is refused.
+  unlisted is refused. The API key keeps working as before everywhere else.
 - **Admin → Device sign-in** (`/admin/device-sign-in`): turn device sign-in on
   or off, allow or stop devices trading, and set trusted proxies and the
   client IP header. The settings are kept in the database and apply without a
@@ -42,6 +57,18 @@ Nothing is added to `.env`.
 - Discovery at `/.well-known/openalgo-device` tells an app whether device
   sign-in is on, off or not ready, and where to sign in.
 
+### Upgrade notes
+
+- Run `cd upgrade && uv run migrate_all.py`. `migrate_device_auth.py` is
+  required and the upgrade stops if it fails; `migrate_chart_sync.py` is not,
+  because OpenAlgo creates its tables at startup. Both only add tables.
+- Inside Docker behind the installer's nginx, Admin → Device sign-in offers to
+  trust the Docker gateway with one button; until then every device appears
+  to come from the gateway's address.
+- `.env` lines `DEVICE_AUTH_ENABLED`, `DEVICE_AUTH_WRITE_ENABLED`,
+  `DEVICE_AUTH_TRUSTED_PROXIES` and `DEVICE_AUTH_CLIENT_IP_HEADER` from a
+  pre-release build are ignored and may be deleted.
+
 ### Changed
 
 - A password change or reset, on the web or with
@@ -49,6 +76,36 @@ Nothing is added to `.env`.
   `upgrade/rotate_pepper.py` does too, because device sign-ins are keyed to the
   pepper.
 - The order logs never store an API key.
+- The installers write `http2 on;` on nginx 1.25.1 and later, so `nginx -t`
+  no longer prints a deprecation warning for each site (#2519).
+
+### Fixed
+
+- Angel: a failed master contract download keeps the existing symbols and
+  reports error; CDS, MCX and BFO option strikes keep their decimals, and CDS
+  tick sizes are right (USDINR 0.0025 read as 250) (#2515).
+- Zerodha and Fyers: a failed master contract refresh keeps the existing
+  symbols and reports error; Fyers no longer stores a blank expiry for 46
+  older indices (#2516).
+- Flattrade: tick sizes come from Shoonya's symbol files, so a contract that
+  ticks in 0.10 is no longer offered prices Flattrade rejects (#2508).
+- Dhan: a padding packet shorter than its header no longer freezes the feed
+  (#2509, issue #2502).
+
+### Dependencies
+
+- No dependencies changed.
+
+### Contributors
+
+- **@marketcalls** - device sign-in, Admin → Device sign-in, Connected devices
+  and chart sync (#2526), and the release.
+- **@Kalaiviswa** - Flattrade tick sizes (#2508), Angel (#2515), and Zerodha
+  and Fyers (#2516) master contracts.
+- **@santhiprakash (Santhi Prakash)** - the Dhan feed parser (#2509, issue
+  #2502).
+- **@aravindgandavadi (Aravind Gandavadi)** - the nginx HTTP/2 directive
+  (#2519).
 
 ## [2.0.3.6] - 2026-11-26
 
