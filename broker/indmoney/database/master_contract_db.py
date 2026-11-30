@@ -227,6 +227,24 @@ def download_csv_indmoney_data(output_path):
 SEGMENTS = ["equity", "fno", "index", "mcx"]
 
 
+def base_symbol(row):
+    """
+    The underlying root of a derivative row, e.g. "NIFTY" or "CRUDEOIL".
+
+    The fno file hyphenates TRADING_SYMBOL ("NIFTY-Dec2026-FUT"), so the root
+    is the part before the first hyphen. The mcx file spaces it instead
+    ("CRUDEOIL 15 Jan 11850 PE", "CRUDEOIL 18 Dec Fut") and fills SYMBOL_NAME
+    with the root, so MCX reads SYMBOL_NAME, else the first word.
+    """
+    trading_symbol = str(row.get("TRADING_SYMBOL", "") or "").strip()
+    if str(row.get("EXCH", "") or "").strip().upper() == "MCX":
+        symbol_name = row.get("SYMBOL_NAME")
+        if pd.notna(symbol_name) and str(symbol_name).strip():
+            return str(symbol_name).strip().upper()
+        return trading_symbol.split()[0].upper() if trading_symbol else ""
+    return trading_symbol.split("-")[0].strip() if "-" in trading_symbol else trading_symbol
+
+
 def reformat_symbol(row, file_segment=None):
     """
     Reformat symbols according to OpenAlgo standards based on Indmoney data structure
@@ -265,15 +283,11 @@ def reformat_symbol(row, file_segment=None):
         instrument_name.startswith("FUT") and not option_type
     ):
         # Futures - Format: [Base Symbol][Expiration Date]FUT
-        # Examples: POONAWALLA28AUG25FUT, MANAPPURAM31JUL25FUT
-        # Extract base symbol from trading_symbol (everything before first hyphen)
-        base_symbol = trading_symbol.split("-")[0] if "-" in trading_symbol else trading_symbol
-        return f"{base_symbol}{expiry_formatted}FUT"
+        # Examples: POONAWALLA28AUG25FUT, CRUDEOIL18DEC26FUT
+        return f"{base_symbol(row)}{expiry_formatted}FUT"
     elif instrument_name in ["OPTSTK", "OPTIDX", "OPTFUT"] or option_type in ["CE", "PE"]:
         # Options - Format: [Base Symbol][Expiration Date][Strike Price][Option Type]
-        # Examples: NIFTY28MAR2420800CE, VEDL25APR24292.5CE, USDINR19APR2482CE
-        # Extract base symbol from trading_symbol (everything before first hyphen)
-        base_symbol = trading_symbol.split("-")[0] if "-" in trading_symbol else trading_symbol
+        # Examples: NIFTY28MAR2420800CE, VEDL25APR24292.5CE, CRUDEOIL15JAN2711850PE
 
         # Format strike price properly - preserve decimals if needed
         if pd.notna(strike_price) and strike_price > 0:
@@ -287,7 +301,7 @@ def reformat_symbol(row, file_segment=None):
             strike = ""
 
         opt_type = option_type if option_type else ""
-        return f"{base_symbol}{expiry_formatted}{strike}{opt_type}"
+        return f"{base_symbol(row)}{expiry_formatted}{strike}{opt_type}"
     else:
         # Default to trading symbol
         return trading_symbol
@@ -312,8 +326,7 @@ def derive_name(row):
     """
     instrumenttype = str(row.get("instrumenttype", "") or "")
     if instrumenttype in ("CE", "PE", "FUT"):
-        trading_symbol = str(row.get("TRADING_SYMBOL", "") or "")
-        base = trading_symbol.split("-")[0].strip()
+        base = base_symbol(row)
         if base:
             return base
     return str(row.get("symbol", "") or "")
@@ -458,7 +471,12 @@ def process_indmoney_csv(path):
         df["expiry"] = df["EXPIRY_DATE"].str.upper()
         df["strike"] = pd.to_numeric(df["STRIKE_PRICE"], errors="coerce").fillna(0.0)
         df["lotsize"] = pd.to_numeric(df["LOT_UNITS"], errors="coerce").fillna(1).astype(int)
-        df["tick_size"] = pd.to_numeric(df["TICK_SIZE"], errors="coerce").fillna(0.05)
+        # TICK_SIZE is in paise in every file: SBIN 5, NIFTY futures 10,
+        # CRUDEOIL 100 (docs 16-glossary: CRUDEOIL ticks in Rs 1). OpenAlgo
+        # stores rupees, the unit order prices are sent in.
+        df["tick_size"] = (
+            pd.to_numeric(df["TICK_SIZE"], errors="coerce") / 100.0
+        ).fillna(0.05)
         # Set brsymbol - use SEGMENT for index records, TRADING_SYMBOL for others
         if segment == "index":
             df["brsymbol"] = df["SEGMENT"].fillna("")
