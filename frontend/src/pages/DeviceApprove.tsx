@@ -13,6 +13,7 @@ import {
   signInUnavailableReason,
   TRADING_SCOPE,
 } from '@/api/devices'
+import { SignInUnavailableText } from '@/components/devices/SignInOff'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -47,13 +48,6 @@ const LOCKED =
 const HTTPS_ONLY =
   'This OpenAlgo keeps your sign-in only over https, so this page cannot sign you in at this address. Open OpenAlgo at its https domain address, and sign the device in with that address too.'
 const FAILED = 'That did not work. Try again in a moment.'
-const UNAVAILABLE: Record<SignInUnavailable, string> = {
-  turned_off:
-    'Device sign-in is turned off on this server. To use it, set DEVICE_AUTH_ENABLED to True in .env and restart OpenAlgo.',
-  server_not_ready:
-    'Device sign-in cannot start on this server because API_KEY_PEPPER in .env is shorter than 32 characters.',
-  unknown: 'Device sign-in is not available on this server.',
-}
 
 /** Where the code that found the request came from. */
 type CodeSource = 'link' | 'typed'
@@ -61,6 +55,7 @@ type CodeSource = 'link' | 'typed'
 type Phase =
   | { kind: 'loading' }
   | { kind: 'notice'; message: string; tone: 'error' | 'info' }
+  | { kind: 'unavailable'; reason: SignInUnavailable }
   | { kind: 'enter'; catalogue: Catalogue; error: string | null }
   | {
       kind: 'request'
@@ -140,11 +135,12 @@ export default function DeviceApprove() {
         await sendToLogin()
         return
       }
-      // Discovery first: while device sign-in is off the session API is not
-      // there, and its 404 would count against this browser's address.
+      // Discovery first: while device sign-in is off there is nothing to
+      // approve, and an older server has no session API (its 404 would count
+      // against this browser's address).
       const off = await signInOffReason()
       if (off) {
-        setPhase({ kind: 'notice', message: UNAVAILABLE[off], tone: 'info' })
+        setPhase({ kind: 'unavailable', reason: off })
         return
       }
       let catalogue: Catalogue
@@ -156,14 +152,14 @@ export default function DeviceApprove() {
           await sendToLogin()
         } else if (error.status === 404) {
           const reason = (await signInUnavailableReason()) ?? 'unknown'
-          setPhase({ kind: 'notice', message: UNAVAILABLE[reason], tone: 'info' })
+          setPhase({ kind: 'unavailable', reason })
         } else {
           setPhase({ kind: 'notice', message: error.message, tone: 'error' })
         }
         return
       }
       if (!catalogue.device_auth_enabled) {
-        setPhase({ kind: 'notice', message: UNAVAILABLE.turned_off, tone: 'info' })
+        setPhase({ kind: 'unavailable', reason: 'turned_off' })
         return
       }
       const code = normalizeUserCode(linkCode)
@@ -187,7 +183,7 @@ export default function DeviceApprove() {
     )
   }
 
-  if (phase.kind === 'notice') {
+  if (phase.kind === 'notice' || phase.kind === 'unavailable') {
     return (
       <Shell>
         <CardHeader>
@@ -197,8 +193,18 @@ export default function DeviceApprove() {
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <Alert variant={phase.tone === 'error' ? 'destructive' : 'default'}>
-            <AlertDescription>{phase.message}</AlertDescription>
+          <Alert
+            variant={phase.kind === 'notice' && phase.tone === 'error' ? 'destructive' : 'default'}
+          >
+            <AlertDescription>
+              {phase.kind === 'notice' ? (
+                phase.message
+              ) : (
+                <span>
+                  <SignInUnavailableText reason={phase.reason} />
+                </span>
+              )}
+            </AlertDescription>
           </Alert>
         </CardContent>
       </Shell>

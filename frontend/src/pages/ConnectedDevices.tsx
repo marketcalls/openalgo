@@ -14,6 +14,7 @@ import {
   signInUnavailableReason,
   TRADING_SCOPE,
 } from '@/api/devices'
+import { SignInUnavailableText, TradingOffText } from '@/components/devices/SignInOff'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
   AlertDialog,
@@ -44,18 +45,12 @@ import { showToast } from '@/utils/toast'
  * not to today's broker session. Permission labels come from the server's
  * catalogue.
  *
+ * While device sign-in is turned off (Admin, Device sign-in) the devices are
+ * still listed and can be signed out: turning it off signs nobody out, so
+ * they work again when it is turned back on.
+ *
  * Design: docs/prd/device-auth.md, "Connected devices page".
  */
-
-const UNAVAILABLE: Record<SignInUnavailable, string> = {
-  turned_off:
-    'Device sign-in is turned off on this server. To use it, set DEVICE_AUTH_ENABLED to True in .env and restart OpenAlgo.',
-  server_not_ready:
-    'Device sign-in cannot start on this server because API_KEY_PEPPER in .env is shorter than 32 characters.',
-  unknown: 'Device sign-in is not available on this server.',
-}
-const WRITES_OFF =
-  'Trading is turned off for devices on this server (DEVICE_AUTH_WRITE_ENABLED is False). Devices can read market data and your account, but cannot place orders.'
 
 function errorStatus(error: unknown): number {
   return error instanceof DevicesApiError ? error.status : 0
@@ -140,9 +135,9 @@ function EndedDevice({ row }: { row: EndedDeviceRow }) {
 
 export default function ConnectedDevices() {
   const queryClient = useQueryClient()
-  // Discovery first: while device sign-in is off the session API is not
-  // there, and a 404 from it before a broker login counts against the
-  // trader's own address.
+  // Discovery says whether device sign-in is on; the session API answers
+  // either way, so the devices are listed and can be signed out while it is
+  // off. A server without the session API (a 404) says why through discovery.
   const off = useQuery({
     queryKey: ['devices', 'off'],
     queryFn: () => signInOffReason(),
@@ -151,7 +146,7 @@ export default function ConnectedDevices() {
   const catalogue = useQuery({
     queryKey: ['devices', 'catalogue'],
     queryFn: () => devicesApi.catalogue(),
-    enabled: off.isSuccess && off.data === null,
+    enabled: off.isSuccess,
     retry: false,
   })
   const missing = catalogue.isError && errorStatus(catalogue.error) === 404
@@ -254,12 +249,20 @@ export default function ConnectedDevices() {
 
       {offReason && (
         <Alert>
-          <AlertDescription>{UNAVAILABLE[offReason]}</AlertDescription>
+          <AlertDescription>
+            <span>
+              <SignInUnavailableText reason={offReason} />
+            </span>
+          </AlertDescription>
         </Alert>
       )}
-      {catalogue.data && !catalogue.data.write_enabled && (
+      {!offReason && catalogue.data && !catalogue.data.write_enabled && (
         <Alert>
-          <AlertDescription>{WRITES_OFF}</AlertDescription>
+          <AlertDescription>
+            <span>
+              <TradingOffText />
+            </span>
+          </AlertDescription>
         </Alert>
       )}
       {catalogue.data && !catalogue.data.has_api_key && (

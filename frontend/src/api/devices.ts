@@ -26,9 +26,9 @@ export interface CatalogueScope {
 
 export interface Catalogue {
   scopes: CatalogueScope[]
-  /** DEVICE_AUTH_ENABLED */
+  /** Device sign-in is on (Admin, Device sign-in). */
   device_auth_enabled: boolean
-  /** DEVICE_AUTH_WRITE_ENABLED */
+  /** "Allow devices to trade" is on (Admin, Device sign-in). */
   write_enabled: boolean
   /** The account has an API key the devices can use on the server. */
   has_api_key: boolean
@@ -247,10 +247,10 @@ function offReasonOf(reason: unknown): 'turned_off' | 'server_not_ready' | null 
 /**
  * Why device sign-in is off, when discovery says it is; null otherwise.
  *
- * The pages ask this before the session API: while device sign-in is off
- * that API is not registered, and a 404 there before a broker login counts
- * against the trader's own address. An unreadable answer is not "off", so
- * the session API is still tried.
+ * The pages ask this first: while device sign-in is off there is nothing to
+ * approve, and an older server has no session API, where a 404 before a
+ * broker login counts against the trader's own address. An unreadable answer
+ * is not "off", so the session API is still tried.
  */
 export async function signInOffReason(): Promise<'turned_off' | 'server_not_ready' | null> {
   const body = await discovery()

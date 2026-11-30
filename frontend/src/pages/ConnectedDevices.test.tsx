@@ -348,17 +348,50 @@ describe('Connected devices', () => {
     expect(within(section).queryByRole('button', { name: 'Sign out' })).not.toBeInTheDocument()
   })
 
-  it('says so when device sign-in is turned off, without asking the session API', async () => {
-    // While it is off the session API is not registered, and a 404 there
-    // before a broker login counts against the trader's own address.
-    cat = null
+  it('says so when device sign-in is turned off, with the way to turn it on', async () => {
+    cat = catalogue({ device_auth_enabled: false })
     discovery = DISCOVERY_OFF
     serve()
     renderPage()
-    expect(
-      await screen.findByText(/Device sign-in is turned off on this server/)
-    ).toBeInTheDocument()
-    expect(calls.some((c) => c.url.startsWith('/devices/api/'))).toBe(false)
+    const notice = await screen.findByText(/Device sign-in is turned off on this server/)
+    expect(notice.textContent).toBe(
+      'Device sign-in is turned off on this server. An admin can turn it on in Admin → Device sign-in.'
+    )
+    expect(notice.closest('[role="alert"]')?.textContent).not.toContain('.env')
+    expect(screen.getByRole('link', { name: 'Admin → Device sign-in' })).toHaveAttribute(
+      'href',
+      '/admin/device-sign-in'
+    )
+  })
+
+  it('still lists the devices while it is off, and signs them out', async () => {
+    // Turning it off signs nobody out: they work again when it is turned back on.
+    cat = catalogue({ device_auth_enabled: false })
+    discovery = DISCOVERY_OFF
+    serve()
+    renderPage()
+    const phone = await rowOf('Pixel 8')
+    fireEvent.click(within(phone).getByRole('button', { name: 'Sign out' }))
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Sign out' }))
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === '/devices/api/gid-phone/sign-out')).toBe(true)
+    )
+  })
+
+  it('says why when device sign-in is not ready', async () => {
+    cat = catalogue({ device_auth_enabled: true })
+    discovery = { device_sign_in: false, device_auth_version: 1, reason: 'server_not_ready' }
+    serve()
+    renderPage()
+    const notice = await screen.findByText(/Device sign-in is not ready on this server/)
+    expect(notice.textContent).toBe(
+      'Device sign-in is not ready on this server. Admin → Device sign-in says why.'
+    )
+    expect(screen.getByRole('link', { name: 'Admin → Device sign-in' })).toHaveAttribute(
+      'href',
+      '/admin/device-sign-in'
+    )
   })
 
   it('says it is not available when neither discovery nor the session API answers', async () => {
@@ -380,13 +413,16 @@ describe('Connected devices', () => {
     ).toBeInTheDocument()
   })
 
-  it('says so when Trading is turned off for devices', async () => {
+  it('says so when Trading is turned off for devices, with the way to allow it', async () => {
     cat = catalogue({ write_enabled: false })
     serve()
     renderPage()
-    expect(
-      await screen.findByText(/Trading is turned off for devices on this server/)
-    ).toBeInTheDocument()
+    const notice = await screen.findByText(/Trading from devices is turned off on this server/)
+    expect(notice.textContent).not.toContain('DEVICE_AUTH')
+    expect(screen.getByRole('link', { name: 'Admin → Device sign-in' })).toHaveAttribute(
+      'href',
+      '/admin/device-sign-in'
+    )
   })
 
   it('says so when there is no API key', async () => {

@@ -659,8 +659,7 @@ describe('signed in', () => {
   })
 
   it('says so when device sign-in is turned off on the server, without asking the session API', async () => {
-    // While it is off the session API is not registered, and a 404 there
-    // before a broker login counts against the phone's own address.
+    // While it is off there is nothing to approve.
     serve({
       catalogue: { status: 404, body: {} },
       discovery: {
@@ -668,10 +667,28 @@ describe('signed in', () => {
       },
     })
     open()
-    expect(
-      await screen.findByText(/Device sign-in is turned off on this server/)
-    ).toBeInTheDocument()
+    const notice = await screen.findByText(/Device sign-in is turned off on this server/)
+    expect(notice.textContent).toBe(
+      'Device sign-in is turned off on this server. An admin can turn it on in Admin → Device sign-in.'
+    )
+    expect(screen.getByRole('link', { name: 'Admin → Device sign-in' })).toHaveAttribute(
+      'href',
+      '/admin/device-sign-in'
+    )
     expect(calls.some((c) => c.url.startsWith('/devices/api/'))).toBe(false)
+  })
+
+  it('says why when device sign-in is not ready, without naming .env', async () => {
+    serve({
+      catalogue: { status: 404, body: {} },
+      discovery: {
+        body: { device_sign_in: false, device_auth_version: 1, reason: 'server_not_ready' },
+      },
+    })
+    open()
+    const notice = await screen.findByText(/Device sign-in is not ready on this server/)
+    expect(notice.textContent).not.toContain('.env')
+    expect(screen.getByRole('link', { name: 'Admin → Device sign-in' })).toBeInTheDocument()
   })
 
   it('says it is not available when neither discovery nor the session API answers', async () => {
