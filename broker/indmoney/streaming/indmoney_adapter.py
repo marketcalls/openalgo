@@ -571,8 +571,7 @@ class IndmoneyWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 self.logger.debug(f"Parsing JSON string: {message[:100]}...")
                 message = json.loads(message)
 
-            # Log all incoming messages for debugging
-            self.logger.info(f">> RAW INDMONEY DATA: {message}")
+            self.logger.debug(f"INDmoney tick: {message}")
 
             # INDmoney sends data in JSON format
             # Expected format from API doc:
@@ -592,9 +591,6 @@ class IndmoneyWebSocketAdapter(BaseBrokerWebSocketAdapter):
             # Extract instrument token and mode
             instrument = message.get("instrument")
             mode = message.get("mode")
-            data = message.get("data", {})
-
-            self.logger.info(f"[DATA] Instrument={instrument}, Mode={mode}, Data={data}")
 
             if not instrument or not mode:
                 self.logger.warning(f"[WARN] Message missing instrument or mode: {message}")

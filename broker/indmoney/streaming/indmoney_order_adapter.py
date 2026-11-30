@@ -143,11 +143,9 @@ class IndmoneyOrderUpdateAdapter(BaseOrderUpdateAdapter):
         return {"Authorization": self.access_token}
 
     def _handle_message(self, raw_message):
-        # Log every inbound frame before normalization. The base adapter drops a
-        # frame silently when normalize() returns None, so without this an
-        # unexpected payload shape is invisible - exactly the failure mode that
-        # made this stream look connected-but-dead.
-        self.logger.info(f">> RAW INDMONEY ORDER FRAME: {str(raw_message)[:500]}")
+        # Every inbound frame, at debug: normalize() already logs at info each
+        # update it publishes and each frame it cannot turn into one.
+        self.logger.debug(f"Raw IndMoney order frame: {str(raw_message)[:500]}")
         return super()._handle_message(raw_message)
 
     def on_open_extra(self, ws) -> None:
