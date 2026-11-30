@@ -336,7 +336,14 @@ refuse a request that did not arrive over TLS (directly, or through a trusted
 proxy that says `X-Forwarded-Proto: https`) when the client address is on the
 `internet`, with `invalid_request` and "Use this server's https address to sign
 in." Plain HTTP from a `local network` address stays allowed, as decided for
-LAN installs.
+LAN installs. A client classed `unknown` (an untrusted Docker gateway, or a
+trusted proxy that did not name the client) may be on the internet, so it is
+refused too, with "This server cannot tell which network this device connects
+from, so it needs its https address. An admin can set Trusted proxies in Admin,
+Device sign-in." (Codex review of #2526, fail closed.) `/oauth/device/revoke`
+is deliberately exempt: the request has already carried the refresh token when
+it is read, so refusing it would leave that exposed token working, and a token
+someone rotated first still finds the device, so the sign-out ends theirs too.
 
 ### Discovery: `GET /.well-known/openalgo-device`
 
@@ -472,7 +479,7 @@ Errors are RFC 6749 section 5.2 JSON with status 400 unless noted:
 | `invalid_grant` | Unknown or already used device code, client mismatch, unknown, expired or revoked refresh token, a grant past its absolute lifetime, or a reused refresh token (which also signs the device out) |
 | `invalid_client` | Unknown `client_id` |
 | `invalid_scope` | A refresh asked for a scope outside the grant |
-| `invalid_request` | A missing parameter, or plain HTTP from the internet |
+| `invalid_request` | A missing parameter, or plain HTTP from the internet or from a client the server cannot place (`unknown`) |
 | `unsupported_grant_type` | Any other `grant_type` |
 
 The device-code grant is claimed once: an `UPDATE ... SET status='consumed'
@@ -1422,7 +1429,7 @@ defaults):
 | **Stolen access token** | 15-minute life; scope-limited; refused on REST at the next request after a sign-out and closed on the WebSocket within a second (15 s at worst); emergency key replacement ends all of them at once |
 | **Stolen refresh token** | Rotation with reuse detection; the 60 s grace answers once; the app keeps the token in Android Keystore-backed storage |
 | **Database written without the `.env`** | Keyed digests under the pepper and key trust anchored on the key files: a planted digest, request or public key is refused |
-| **Tokens on plain HTTP** | Refused from the internet on the code and token endpoints; on the LAN, the same exposure as the API key today, bounded by lifetime, scope and revocation |
+| **Tokens on plain HTTP** | Refused from the internet and from `unknown` clients on the code and token endpoints; on the LAN, the same exposure as the API key today, bounded by lifetime, scope and revocation |
 | **Host header manipulation** | Device links go back only to the requester; the approver sees an unrecognised host as such |
 | **MCP token on the API, or a device token on `/mcp`** | Different `typ`, `iss` and `aud`; each verifier requires its own; tested both ways |
 | **Session cookie on an HTTPS install over LAN HTTP** | Detected; the page tells the trader to use the domain address |
@@ -1610,7 +1617,7 @@ declined alerts; findings that assumed either were re-evaluated.
 | M-4 Retry grace should answer once | `grace_used_at` claimed once; same `client_id` required; second presentation is reuse |
 | M-5 Rolling refresh means unattended trading with no end | 90-day absolute lifetime for grants with Trading, shown on Connected devices; the rationale sentence corrected (re-approval needs no authenticator, per the owner) |
 | M-6 Revocation misses two paths | `reset_admin_password.py` revokes every device; the API key regenerate confirmation lists Trading devices and offers to sign them all out |
-| M-7 TLS not enforced from the internet | Code and token endpoints refuse plain HTTP from internet addresses |
+| M-7 TLS not enforced from the internet | Code and token endpoints refuse plain HTTP from internet and `unknown` addresses; revoke accepts it, since refusing would keep an exposed token working |
 | M-8 Discovery reveals too much, cacheable | `no-store` and `Vary: Host`; version reduced to major and minor plus `device_auth_version` |
 | M-9 No immediate key rotation | "Also replace the signing key" with no overlap, on Sign out all |
 | M-10 No read-only switch | Allow devices to trade, on Admin, Device sign-in (first an `.env` switch) |

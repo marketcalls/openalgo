@@ -125,15 +125,22 @@ def test_forbidden_keys_cover_the_design_list():
     } <= audit.FORBIDDEN_KEYS
 
 
-def test_warn_writes_the_line_and_logs_a_warning(device_log, caplog, monkeypatch):
+def test_warn_writes_the_line_and_logs_a_warning_marked_for_diagnostics(
+    device_log, caplog, monkeypatch
+):
+    from utils.logging import DIAGNOSTICS
+
     seen = []
-    monkeypatch.setattr(audit.logger, "warning", lambda msg, *a, **k: seen.append(msg))
+    monkeypatch.setattr(audit.logger, "warning", lambda msg, *a, **k: seen.append((msg, k)))
     audit.warn("device.signed_out", ip="1.2.3.4", device_id="d1", reason="signed_out", password="x")
     assert json.loads(_lines(device_log)[0])["event"] == "device.signed_out"
     assert len(seen) == 1
-    assert "device.signed_out" in seen[0]
-    assert "d1" in seen[0]
-    assert "password" not in seen[0]
+    message, kwargs = seen[0]
+    assert "device.signed_out" in message
+    assert "d1" in message
+    assert "password" not in message
+    # errors.jsonl takes ERROR and up only; the mark lets this WARNING reach Diagnostics
+    assert kwargs.get("extra") == {DIAGNOSTICS: True}
 
 
 def test_audit_never_raises(monkeypatch):

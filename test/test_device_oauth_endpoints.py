@@ -677,6 +677,78 @@ def test_an_untrusted_peer_cannot_claim_https(client):
     assert resp.get_json()["error_description"] == HTTPS_SENTENCE
 
 
+UNPLACED_SENTENCE = (
+    "This server cannot tell which network this device connects from, so it needs its "
+    "https address. An admin can set Trusted proxies in Admin, Device sign-in."
+)
+# A trusted proxy on this machine that does not name the client in X-Real-IP: unknown.
+UNNAMED = {"X-Forwarded-For": "49.36.12.8"}
+
+
+def test_a_client_the_server_cannot_place_needs_tls_on_code_and_token(client, clock):
+    # Codex review of #2526 (P1): unknown is not the local network, so plain HTTP is
+    # refused for it as for the internet; an observer could otherwise take the token.
+    signed_in = _signed_in(client, clock)
+    plain = {"ip": "127.0.0.1", "base": "http://demo.openalgo.in", "headers": UNNAMED}
+    for resp in (
+        _code(client, **plain),
+        _poll(client, "x" * 43, **plain),
+        _refresh(client, signed_in["refresh_token"], **plain),
+    ):
+        assert resp.status_code == 400
+        assert resp.get_json() == {
+            "error": "invalid_request",
+            "error_description": UNPLACED_SENTENCE,
+        }
+    # refused, not signed out
+    assert svc.live_grant(signed_in["device_id"]) is not None
+    # the same proxy saying https is enough: the token never crosses a network in clear
+    tls = {**plain, "headers": {**UNNAMED, "X-Forwarded-Proto": "https"}}
+    assert _code(client, **tls).status_code == 200
+    assert _refresh(client, signed_in["refresh_token"], **tls).status_code == 200
+
+
+def test_an_untrusted_docker_gateway_needs_tls(client, monkeypatch):
+    # Every device behind the host's nginx arrives from the gateway, which is never a
+    # real client: plain HTTP from it is refused until the admin trusts the gateway.
+    monkeypatch.setattr(client_ip, "_docker_gateway", lambda: "172.17.0.1")
+    resp = _code(client, ip="172.17.0.1", base="http://192.168.1.20:5000")
+    assert resp.status_code == 400
+    assert resp.get_json()["error_description"] == UNPLACED_SENTENCE
+
+
+def test_a_sign_out_over_plain_http_from_the_internet_still_signs_the_device_out(client, clock):
+    # Codex review of #2526 (P2) asked to refuse it. The request has already carried the
+    # token by the time it is read, so refusing would leave that exposed token working;
+    # accepting ends the device, which is the safe answer (RFC 7009 revocation).
+    signed_in = _signed_in(client, clock)
+    resp = _post(
+        client,
+        "/oauth/device/revoke",
+        {"token": signed_in["refresh_token"], "client_id": "openalgo-mobile"},
+        ip=INTERNET_DEVICE,
+        base="http://demo.openalgo.in",
+    )
+    assert resp.status_code == 200
+    assert svc.live_grant(signed_in["device_id"]) is None
+
+
+def test_a_sign_out_with_a_token_an_observer_already_refreshed_still_ends_the_device(client, clock):
+    # The race Codex described: an observer replays the token at /token before the
+    # sign-out lands. The rotated token is kept, so the sign-out still finds the device
+    # and ends it, and the observer's new token dies with it.
+    signed_in = _signed_in(client, clock)
+    stolen = _refresh(client, signed_in["refresh_token"]).get_json()
+    resp = _post(
+        client,
+        "/oauth/device/revoke",
+        {"token": signed_in["refresh_token"], "client_id": "openalgo-mobile"},
+    )
+    assert resp.status_code == 200
+    assert svc.live_grant(signed_in["device_id"]) is None
+    assert _refresh(client, stolen["refresh_token"]).get_json()["error"] == "invalid_grant"
+
+
 # --- rate limits (I-8) -----------------------------------------------------------------
 
 
