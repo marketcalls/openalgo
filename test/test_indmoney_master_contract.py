@@ -57,3 +57,16 @@ def test_index_rows_are_eq_on_the_index_exchanges():
     assert assign_values(nifty, "index") == ("NSE_INDEX", "NSE", "EQ")
     assert assign_values(sensex, "index") == ("BSE_INDEX", "BSE", "EQ")
 
+
+def test_index_display_names_become_openalgo_symbols():
+    from broker.indmoney.database.master_contract_db import canonical_index_symbol as c
+
+    assert c("NIFTY 50") == "NIFTY"
+    assert c("Nifty Auto") == "NIFTYAUTO"  # folded
+    assert c("Nifty Midcap 150") == "NIFTYMIDCAP150"
+    assert c("Nifty Private Bank") == "NIFTYPVTBANK"  # renamed
+    assert c("S&P BSE 500") == "BSE500"
+    assert c("BSE Mid-Cap") == "BSEMIDCAP"
+    assert c("S&P BSE OIL & GAS") == "BSEOIL&GAS"
+    assert c("S&P BSE SENSEX 50") == "SENSEX50"
+    assert c("SENSEX") == "SENSEX"

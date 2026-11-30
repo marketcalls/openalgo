@@ -5,6 +5,7 @@ import http.client
 import io
 import json
 import os
+import re
 import shutil
 import time
 
@@ -225,6 +226,69 @@ def download_csv_indmoney_data(output_path):
 # Instrument files downloaded and processed, in this order. A token is kept once
 # (first file wins), so the order only matters for a duplicate across files.
 SEGMENTS = ["equity", "fno", "index", "mcx"]
+
+# INDstocks index display names that do not fold to the OpenAlgo symbol
+# (docs/prompt/symbol-format.md). Every other index name is folded by
+# canonical_index_symbol(): "Nifty Auto" -> NIFTYAUTO, "S&P BSE 500" -> BSE500.
+INDEX_RENAMES = {
+    # NSE_INDEX
+    "NIFTY 50": "NIFTY",
+    "Nifty Next 50": "NIFTYNXT50",
+    "Nifty Financial": "FINNIFTY",
+    "BANK NIFTY": "BANKNIFTY",
+    "Nifty Midcap Sel": "MIDCPNIFTY",
+    "India VIX": "INDIAVIX",
+    "Nifty 100 Liquid 15": "NIFTY100LIQ15",
+    "Nifty Consumer Durables": "NIFTYCONSRDURBL",
+    "Nifty India Consumption": "NIFTYCONSUMPTION",
+    "Nifty LargeMidcap 250": "NIFTYLARGEMID250",
+    "Nifty MidSmallcap 400": "NIFTYMIDSML400",
+    "Nifty Midcap Liquid 15": "NIFTYMIDLIQ15",
+    "Nifty Private Bank": "NIFTYPVTBANK",
+    "Nifty Services Sector": "NIFTYSERVSECTOR",
+    "Nifty Small 100": "NIFTYSMLCAP100",
+    "Nifty Smallcap 250": "NIFTYSMLCAP250",
+    "Nifty Smallcap 50": "NIFTYSMLCAP50",
+    "Nifty100 Eq Weig": "NIFTY100EQLWGT",
+    "Nifty100 Low Volatility 30": "NIFTY100LOWVOL30",
+    "Nifty100 Quality": "NIFTY100QUALTY30",
+    # BSE_INDEX
+    "S&P BSE SENSEX 50": "SENSEX50",
+    "S&P BSE SEN. N50": "BSESENSEXNEXT50",
+    "S&P BSE 100 LargeCap TMC": "BSE100LARGECAPTMCINDEX",
+    "S&P BSE 150 MidCap": "BSE150MIDCAPINDEX",
+    "S&P BSE 250 LargeMidCap": "BSE250LARGEMIDCAPINDEX",
+    "S&P BSE 250 SmallCap": "BSE250SMALLCAPINDEX",
+    "S&P BSE 400 MidSmallCap": "BSE400MIDSMALLCAPINDEX",
+    "S&P BSE Bharat 22": "BSEBHARAT22INDEX",
+    "S&P BSE MidCap Select": "BSEMIDCAPSELECTINDEX",
+    "S&P BSE SmallCap Select": "BSESMALLCAPSELECTINDEX",
+    "S&P BSE Fin. Ser": "BSEFINANCIALSERVICES",
+    "S&P BSE Indus.": "BSEINDUSTRIALS",
+    "S&P BSE Infra.": "BSEINDIAINFRASTRUCTUREINDEX",
+    "BSE FMCG Sector": "BSEFASTMOVINGCONSUMERGOODS",
+    "BSE IT Sector": "BSEINFORMATIONTECHNOLOGY",
+    "BSE MFG": "BSEINDIAMANUFACTURING",
+    "BSE Tech": "BSETECK",
+    "DFRGRI Indices": "BSEDIVERSIFIEDFINANCIALSREVENUEGROWTHINDEX",
+}
+
+
+def canonical_index_symbol(display_name):
+    """OpenAlgo symbol for an INDstocks index display name.
+
+    A name in INDEX_RENAMES takes its entry; any other is folded the way
+    OpenAlgo spells indices: no "S&P " prefix, upper case, only letters,
+    digits and "&" ("Nifty Auto" -> NIFTYAUTO, "S&P BSE OIL & GAS" ->
+    BSEOIL&GAS).
+    """
+    name = str(display_name or "").strip()
+    if name in INDEX_RENAMES:
+        return INDEX_RENAMES[name]
+    if name.upper().startswith("S&P "):
+        name = name[4:]
+    return re.sub(r"[^A-Z0-9&]", "", name.upper())
+
 
 # NSE series in which a company's own shares (or a trust's units) trade. See
 # .claude/skills/broker-integration/references/master-contract.md, "series
@@ -527,18 +591,10 @@ def process_indmoney_csv(path):
         # Generate OpenAlgo formatted symbol
         df["symbol"] = df.apply(lambda row: reformat_symbol(row, segment), axis=1)
 
-        # Handle special cases
-        df["symbol"] = df["symbol"].replace(
-            {
-                "NIFTY 50": "NIFTY",
-                "Nifty Next 50": "NIFTYNXT50",
-                "Nifty Financial": "FINNIFTY",
-                "BANK NIFTY": "BANKNIFTY",
-                "Nifty Midcap Sel": "MIDCPNIFTY",
-                "India VIX": "INDIAVIX",
-                "S&P BSE SENSEX 50": "SENSEX50",
-            }
-        )
+        # Index rows: INDstocks' display name -> the OpenAlgo index symbol.
+        # brsymbol keeps the display name.
+        is_index = df["exchange"].isin(["NSE_INDEX", "BSE_INDEX"])
+        df.loc[is_index, "symbol"] = df.loc[is_index, "symbol"].map(canonical_index_symbol)
 
         # Derive `name` last: it needs the final symbol (after the index
         # special-cases above) and instrumenttype. See derive_name().
