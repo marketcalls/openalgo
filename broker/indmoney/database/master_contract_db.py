@@ -380,12 +380,14 @@ def assign_values(row, file_segment=None):
         option_type = "FUT"
 
     # Handle Indices first (prioritize over segment-based identification)
-    # Check for INDEX instrument name or if processing index.csv file
+    # Check for INDEX instrument name or if processing index.csv file.
+    # OpenAlgo has no INDEX instrument type: an index is EQ on NSE_INDEX /
+    # BSE_INDEX (docs/prompt/symbol-format.md), like every other broker.
     if exch == "NSE" and (instrument_name == "INDEX" or file_segment == "index"):
-        return "NSE_INDEX", "NSE", "INDEX"
+        return "NSE_INDEX", "NSE", "EQ"
 
     elif exch == "BSE" and (instrument_name == "INDEX" or file_segment == "index"):
-        return "BSE_INDEX", "BSE", "INDEX"
+        return "BSE_INDEX", "BSE", "EQ"
 
     # Handle NSE Equity
     elif exch == "NSE" and segment == "E":

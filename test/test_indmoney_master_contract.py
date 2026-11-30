@@ -1,4 +1,4 @@
-"""IndMoney master contract: unique NSE symbols."""
+"""IndMoney master contract: unique NSE symbols and OpenAlgo instrument types."""
 
 import pandas as pd
 
@@ -47,4 +47,13 @@ def test_unshared_symbols_and_twice_listed_tokens_are_left_alone():
     )
     assert suffix_shared_nse_series(df) == 0
     assert list(df.symbol) == ["79TS44", "703RJ36", "703RJ36", "HFCL", "MOTHERSON", "MOTHERSON"]
+
+
+def test_index_rows_are_eq_on_the_index_exchanges():
+    from broker.indmoney.database.master_contract_db import assign_values
+
+    nifty = {"EXCH": "NSE", "SEGMENT": "NIFTY 50", "INSTRUMENT_NAME": "INDEX"}
+    sensex = {"EXCH": "BSE", "SEGMENT": "SENSEX", "INSTRUMENT_NAME": "INDEX"}
+    assert assign_values(nifty, "index") == ("NSE_INDEX", "NSE", "EQ")
+    assert assign_values(sensex, "index") == ("BSE_INDEX", "BSE", "EQ")
 
