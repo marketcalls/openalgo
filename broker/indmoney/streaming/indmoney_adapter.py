@@ -593,7 +593,14 @@ class IndmoneyWebSocketAdapter(BaseBrokerWebSocketAdapter):
 
             if subscription is None:
                 token_matches = [s for s in subs if s["token"] == instrument]
-                if len(token_matches) == 1:
+                # One symbol subscribed in both ltp and quote mode is two
+                # subscriptions with the same token on the same exchange. That
+                # is not ambiguous: the frame's own mode picks the right one.
+                # Only matches on DIFFERENT exchanges are.
+                same_mode = [s for s in token_matches if s.get("indmoney_mode") == mode]
+                if same_mode:
+                    token_matches = same_mode
+                if len({s["exchange"] for s in token_matches}) == 1:
                     subscription = token_matches[0]
                 elif len(token_matches) > 1:
                     # Same token number subscribed on more than one segment;
@@ -670,22 +677,29 @@ class IndmoneyWebSocketAdapter(BaseBrokerWebSocketAdapter):
         if mode == "ltp":
             result = {"ltp": get_value("ltp"), "ltt": timestamp}
         elif mode == "quote":
+            # The quote frame carries open, high, low, close, prev_close and
+            # volume only (observed live 2026-11-30, NSE and MCX). Its `close`
+            # is the LAST PRICE - it moves tick by tick with the ltp frames -
+            # and prev_close is the previous session's close. OpenAlgo's stream
+            # `close` is the previous close (docs/prompt/websockets-format.md),
+            # so map close -> ltp and prev_close -> close. No ltp key arrives,
+            # and publishing ltp 0 got every quote refused downstream
+            # ("Invalid LTP value: 0").
+            last = data.get("ltp") or data.get("close") or cached.get("ltp", 0)
             result = {
-                "ltp": get_value("ltp"),
+                "ltp": last,
                 "ltt": timestamp,
                 "open": get_value("open"),
                 "high": get_value("high"),
                 "low": get_value("low"),
-                "close": get_value("close"),
+                "close": data.get("prev_close") or cached.get("close", 0),
                 "volume": get_value("volume"),
-                "bid_price": get_value("bid_price"),
-                "bid_qty": get_value("bid_qty"),
-                "ask_price": get_value("ask_price"),
-                "ask_qty": get_value("ask_qty"),
-                "average_price": get_value("average_price"),
-                "oi": get_value("oi"),
-                "oi_change": get_value("oi_change"),
             }
+            # Fields the feed does not send are left out rather than published
+            # as invented zeros (bid/ask, OI): kept only if a frame has them.
+            for key in ("bid_price", "bid_qty", "ask_price", "ask_qty", "average_price", "oi"):
+                if data.get(key):
+                    result[key] = data[key]
         else:
             result = {}
 
