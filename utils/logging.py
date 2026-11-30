@@ -436,6 +436,32 @@ class JSONErrorFormatter(logging.Formatter):
         return json.dumps(entry, default=str)
 
 
+#: ``extra={DIAGNOSTICS: True}`` on a WARNING record sends it to log/errors.jsonl, which
+#: Admin, Diagnostics reads; every other record needs ERROR to get there. Device sign-in
+#: marks its approvals, reuse detections and sign-outs this way: its design relies on them
+#: showing on Diagnostics in place of alerts.
+DIAGNOSTICS = "openalgo_diagnostics"
+
+
+class DiagnosticsLevelFilter(logging.Filter):
+    """ERROR and above, plus WARNING records marked with :data:`DIAGNOSTICS`."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.levelno >= logging.ERROR:
+            return True
+        return record.levelno >= logging.WARNING and getattr(record, DIAGNOSTICS, False) is True
+
+
+def errors_jsonl_handler(path, sensitive_filter=None) -> logging.Handler:
+    """The handler that writes log/errors.jsonl: JSON lines, redacted, ERROR+ and marked WARNING."""
+    handler = logging.FileHandler(filename=str(path), encoding="utf-8")
+    handler.setLevel(logging.WARNING)
+    handler.addFilter(DiagnosticsLevelFilter())
+    handler.setFormatter(JSONErrorFormatter())
+    handler.addFilter(sensitive_filter if sensitive_filter is not None else SensitiveDataFilter())
+    return handler
+
+
 def cleanup_old_logs(log_dir: Path, retention_days: int):
     """Remove log files older than retention_days."""
     if not log_dir.exists():
@@ -507,7 +533,8 @@ def setup_logging():
         file_handler.addFilter(sensitive_filter)
         root_logger.addHandler(file_handler)
 
-    # JSON error log — always active, captures ERROR+ to log/errors.jsonl
+    # JSON error log — always active, captures ERROR+ (and WARNING lines marked for
+    # Diagnostics) to log/errors.jsonl
     # Truncate to last 1000 entries on startup to prevent unbounded growth
     errors_dir = Path(log_dir)
     errors_dir.mkdir(exist_ok=True)
@@ -519,13 +546,7 @@ def setup_logging():
                 errors_file.write_text("\n".join(lines[-1000:]) + "\n", encoding="utf-8")
     except Exception:
         pass
-    json_handler = logging.FileHandler(
-        filename=str(errors_file),
-        encoding="utf-8",
-    )
-    json_handler.setLevel(logging.ERROR)
-    json_handler.setFormatter(JSONErrorFormatter())
-    json_handler.addFilter(sensitive_filter)
+    json_handler = errors_jsonl_handler(errors_file, sensitive_filter)
     root_logger.addHandler(json_handler)
 
     # Suppress noisy third-party loggers
