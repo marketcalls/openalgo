@@ -1090,7 +1090,8 @@ def test_indmoney_derivative_order_refuses_on_a_failed_derivative_query(harness)
 
 def test_indmoney_book_with_a_failed_derivative_query_is_cached(harness):
     """An account without F&O reads its book once per second, as before, instead of
-    paying for all four queries on every equity smart order."""
+    paying for all six queries (equity, derivative and commodity) on every
+    equity smart order."""
     h = harness("indmoney", "held")
     h.serve(_indmoney_derivative_queries_fail)
 
@@ -1099,7 +1100,7 @@ def test_indmoney_book_with_a_failed_derivative_query_is_cached(harness):
         assert data["status"] == "success"
 
     assert h.orders == []
-    assert len(h.position_reads()) == 4, "one read of the four queries, then the cached book"
+    assert len(h.position_reads()) == 6, "one read of the six queries, then the cached book"
 
     # A derivative order in the same second is still refused from that book.
     h.spec = replace(SPECS["indmoney"], exchange="NFO")

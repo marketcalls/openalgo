@@ -7,9 +7,10 @@ class IndmoneyExchangeMapper:
     # Exchange segment mapping for INDmoney broker.
     # Format: SEGMENT:TOKEN (e.g., NSE:2885, BSE:500325).
     # These six prefixes are the complete set the INDstocks WebSocket defines
-    # (docs 08-websockets / 16-glossary). MCX, NCDEX and currency are NOT
-    # supported by this broker - mapping them to invented prefixes only defers
-    # the failure to the server.
+    # (docs 08-websockets / 16-glossary). MCX is tradable over REST (orders,
+    # quotes, positions) but the price feed documents no MCX prefix, and NCDEX
+    # and currency are not offered at all - mapping them to invented prefixes
+    # only defers the failure to the server.
     EXCHANGE_SEGMENTS = {
         "NSE": "NSE",  # NSE Cash Market
         "NFO": "NFO",  # NSE Futures & Options
@@ -96,9 +97,9 @@ class IndmoneyCapabilityRegistry:
     subscription modes, and market depth levels
     """
 
-    # INDmoney broker capabilities. Matches plugin.json and the six WebSocket
-    # prefixes the INDstocks docs define - the broker trades NSE/BSE cash and
-    # F&O only, with no commodity or currency segment.
+    # INDmoney streaming capabilities: the six WebSocket prefixes the INDstocks
+    # docs define. plugin.json also lists MCX, which trades over REST only - the
+    # price feed documents no MCX prefix (docs 08-websockets, 2026-11-30).
     exchanges = ["NSE", "BSE", "NFO", "BFO", "NSE_INDEX", "BSE_INDEX"]
 
     # INDmoney supports only 2 modes: ltp and quote

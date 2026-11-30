@@ -180,8 +180,9 @@ def download_csv_indmoney_data(output_path):
         logger.error("No authentication token available for Indmoney broker")
         return
 
-    # Indmoney API endpoints for different segments
-    segments = ["equity", "fno", "index"]
+    # Indmoney instrument files (docs 05-instruments): equity, fno, index and
+    # mcx (MCX commodity futures and options).
+    segments = SEGMENTS
     headers = {"Authorization": auth_token}
 
     # Download CSV files for each segment
@@ -221,6 +222,11 @@ def download_csv_indmoney_data(output_path):
             logger.error(f"Error downloading {segment} instruments: {e}")
 
 
+# Instrument files downloaded and processed, in this order. A token is kept once
+# (first file wins), so the order only matters for a duplicate across files.
+SEGMENTS = ["equity", "fno", "index", "mcx"]
+
+
 def reformat_symbol(row, file_segment=None):
     """
     Reformat symbols according to OpenAlgo standards based on Indmoney data structure
@@ -255,7 +261,7 @@ def reformat_symbol(row, file_segment=None):
             return trading_symbol
         else:
             return row.get("name", "")
-    elif instrument_name in ["FUTSTK", "FUTIDX"] or (
+    elif instrument_name in ["FUTSTK", "FUTIDX", "FUTCOM"] or (
         instrument_name.startswith("FUT") and not option_type
     ):
         # Futures - Format: [Base Symbol][Expiration Date]FUT
@@ -263,7 +269,7 @@ def reformat_symbol(row, file_segment=None):
         # Extract base symbol from trading_symbol (everything before first hyphen)
         base_symbol = trading_symbol.split("-")[0] if "-" in trading_symbol else trading_symbol
         return f"{base_symbol}{expiry_formatted}FUT"
-    elif instrument_name in ["OPTSTK", "OPTIDX"] or option_type in ["CE", "PE"]:
+    elif instrument_name in ["OPTSTK", "OPTIDX", "OPTFUT"] or option_type in ["CE", "PE"]:
         # Options - Format: [Base Symbol][Expiration Date][Strike Price][Option Type]
         # Examples: NIFTY28MAR2420800CE, VEDL25APR24292.5CE, USDINR19APR2482CE
         # Extract base symbol from trading_symbol (everything before first hyphen)
@@ -358,6 +364,12 @@ def assign_values(row, file_segment=None):
     elif exch == "BSE" and segment == "FNO":
         return "BFO", "BSE", option_type if option_type else "FUT"
 
+    # MCX commodity futures and options (the mcx instrument file). Every row
+    # there is an MCX contract, so the file is enough when the SEGMENT code is
+    # one this mapping has not seen.
+    elif exch == "MCX" or file_segment == "mcx":
+        return "MCX", "MCX", option_type if option_type else "FUT"
+
     # Default case
     else:
         return "Unknown", "Unknown", "Unknown"
@@ -373,7 +385,7 @@ def process_indmoney_csv(path):
 
     # List to hold all dataframes
     all_dfs = []
-    segments = ["equity", "fno", "index"]
+    segments = SEGMENTS
 
     # Process each segment CSV file
     for segment in segments:
