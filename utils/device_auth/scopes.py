@@ -7,9 +7,10 @@ flipping ``grantable`` here.
 
 ``read:market``, ``read:account`` and ``write:orders`` have Remote MCP's names
 and meanings (``utils.mcp_tool_registry``). ``read:charts`` (Charts) is device
-sign-in's own: chart sync's device reads under ``/chart-sync/api/``
-(docs/prd/chart-sync.md); Remote MCP has no such scope. ``write:charts`` stays
-reserved: no device writes the chart setup.
+sign-in's own: chart sync's device reads under ``/chart-sync/api/`` and the
+web's watchlists at ``/watchlist/api/device/lists`` (docs/prd/chart-sync.md);
+Remote MCP has no such scope. ``write:charts`` stays reserved: no device writes
+the chart setup or a watchlist.
 """
 
 from __future__ import annotations
@@ -77,9 +78,10 @@ SCOPES: tuple[Scope, ...] = (
     Scope(
         READ_CHARTS,
         "Charts",
-        "Reading your chart layouts, indicators and their settings, drawings "
-        "and OpenScript studies. Custom JavaScript indicators stay on the web.",
-        # Chart sync: devices read the setup the web saves (one way).
+        "Reading your chart layouts, indicators and their settings, drawings, "
+        "OpenScript studies and watchlists. Custom JavaScript indicators stay on the web.",
+        # Chart sync: devices read the setup the web saves (one way), and the
+        # web's watchlists (/watchlist/api/device/lists).
         True,
         True,
     ),

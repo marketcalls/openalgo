@@ -200,7 +200,7 @@ discovery does not list it.
 | `read:market` | Market data | Quotes, depth, history, option chains and Greeks, symbol search, expiries, holidays and timings, research tools; WebSocket market data | Grantable |
 | `read:account` | Account | Orders, trades, positions, holdings, funds, margin, analyzer status, strategy runs; WebSocket order updates | Grantable |
 | `write:orders` | Trading | Place, modify and cancel orders, close positions, GTT orders, strategy start, stop and close | Grantable unless the admin turned off Allow devices to trade |
-| `read:charts` | Charts | Reading the trader's chart layouts, indicators and their settings, drawings and OpenScript studies (custom JavaScript indicators stay on the web in 2.0.3.7) | Grantable, ticked by default (chart sync's device reads, `/chart-sync/api/*`) |
+| `read:charts` | Charts | Reading the trader's chart layouts, indicators and their settings, drawings, OpenScript studies and, from 2.0.3.9, watchlists (custom JavaScript indicators stay on the web in 2.0.3.7) | Grantable, ticked by default (chart sync's device reads, `/chart-sync/api/*`, and the watchlists, `/watchlist/api/device/lists`) |
 | `write:charts` | Change charts | Saving chart layouts, indicator settings and drawings | Reserved |
 
 - Each entry carries `label`, `description`, `grantable` and
@@ -378,6 +378,10 @@ Host`, because every URL in it depends on the address used (M-8).
     "state_endpoint": "https://demo.openalgo.in/chart-sync/api/state",
     "module_endpoint": "https://demo.openalgo.in/chart-sync/api/modules/",
     "instrument_endpoint": "https://demo.openalgo.in/chart-sync/api/instrument"
+  },
+  "watchlists": {
+    "version": 1,
+    "lists_endpoint": "https://demo.openalgo.in/watchlist/api/device/lists"
   }
 }
 ```
@@ -397,6 +401,9 @@ Host`, because every URL in it depends on the address used (M-8).
 - `chart_sync` names where a device with Charts reads the chart setup, its
   modules and instrument facts ([chart-sync.md](chart-sync.md#device-read-api));
   the app never builds these paths itself.
+- `watchlists` (OpenAlgo 2.0.3.9) names where a device with Charts reads the
+  web's watchlists ([chart-sync.md](chart-sync.md#watchlists-for-devices)); a
+  server without the block does not have the route.
 - Every URL is built from the address the device used (see
   [Device-facing links](#device-facing-links-lan-and-domain-installs)).
 

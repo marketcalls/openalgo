@@ -189,6 +189,10 @@ def test_discovery_lists_every_field_with_urls_from_the_request_host(client):
             "module_endpoint": f"{LAN_BASE}/chart-sync/api/modules/",
             "instrument_endpoint": f"{LAN_BASE}/chart-sync/api/instrument",
         },
+        "watchlists": {
+            "version": 1,
+            "lists_endpoint": f"{LAN_BASE}/watchlist/api/device/lists",
+        },
     }
     assert major_minor.count(".") == 1
 
@@ -343,8 +347,8 @@ def test_code_with_no_scope_asks_for_the_clients_defaults_with_charts(client, cl
         "name": "read:charts",
         "label": "Charts",
         "description": (
-            "Reading your chart layouts, indicators and their settings, drawings "
-            "and OpenScript studies. Custom JavaScript indicators stay on the web."
+            "Reading your chart layouts, indicators and their settings, drawings, "
+            "OpenScript studies and watchlists. Custom JavaScript indicators stay on the web."
         ),
         "ticked": True,
     }

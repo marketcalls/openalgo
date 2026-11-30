@@ -8,7 +8,9 @@ proxy uses the same verifier and grant check with its own action table.
 
 A view that devices may also call opts in by replacing
 ``@check_session_validity`` with ``@session_or_device("<scope>")`` and reading
-the user through :func:`current_username` instead of ``session["user"]``.
+the user through :func:`current_username` instead of ``session["user"]``. A
+view only devices may call takes ``@device_only("<scope>")``: the token path
+alone, so the web session and the API key never reach it.
 
 **Independence from the web session.** A request with a Bearer header is
 decided by the token alone, a session cookie next to it is ignored, and nothing
@@ -331,6 +333,32 @@ def session_or_device(scope: str):
     return decorator
 
 
+def device_only(scope: str):
+    """Decorator for a view only a device may call: a token holding ``scope``, nothing else.
+
+    The token path of :func:`session_or_device` without its browser path: a
+    request with no Bearer header is refused as one with no sign-in (401
+    ``invalid_request``), whatever session cookie or API key it carries, and
+    the session is never read. Chart sync's ``/chart-sync/api/instrument`` and
+    the watchlists a device reads (``/watchlist/api/device/lists``) use it.
+    """
+
+    def decorator(view):
+        @wraps(view)
+        def wrapped(*args, **kwargs):
+            try:
+                identity = authenticate_device_request(scope)
+            except DeviceAuthError as err:
+                record_refusal(err, endpoint=request.path)
+                return device_auth_error_response(err)
+            note_device_use(identity)
+            return view(*args, **kwargs)
+
+        return wrapped
+
+    return decorator
+
+
 def current_username() -> str | None:
     """``session["user"]`` for a browser, the token's ``sub`` for a device."""
     if not has_request_context():
@@ -351,6 +379,7 @@ __all__ = [
     "bearer_token",
     "current_username",
     "device_auth_error_response",
+    "device_only",
     "note_device_use",
     "record_refusal",
     "session_or_device",
