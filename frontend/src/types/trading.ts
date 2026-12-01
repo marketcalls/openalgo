@@ -72,6 +72,8 @@ export interface OrderStats {
   total_completed_orders: number
   total_open_orders: number
   total_rejected_orders: number
+  /** Sandbox only: SL and SL-M orders not yet triggered, counted apart from open. */
+  total_trigger_pending_orders?: number
 }
 
 // -----------------------------------------------------------------------------
