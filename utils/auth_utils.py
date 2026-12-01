@@ -13,6 +13,7 @@ from database.auth_db import get_feed_token as db_get_feed_token
 from utils.ip_helper import get_real_ip
 from database.auth_db import upsert_auth
 from database.master_contract_status_db import (
+    check_if_ready,
     get_exchange_stats_from_db,
     get_last_download_time,
     get_last_downloaded_broker,
@@ -23,6 +24,7 @@ from database.master_contract_status_db import (
 )
 from utils import real_threading
 from utils.constants import CRYPTO_BROKERS
+from utils.db_sessions import releases_scoped_sessions
 from utils.logging import get_logger
 from utils.session import get_session_expiry_time, mark_signed_in, set_session_login_time
 
@@ -381,6 +383,210 @@ def _run_claimed_cached_load(broker: str):
         _release_master_contract_download(broker)
 
 
+def symbols_already_loaded(broker: str) -> bool:
+    """True when the symbol cache already holds ``broker``'s current contract.
+
+    The cache holds this broker's symbols and is inside its session (until the
+    daily reset), the status row says the contract is ready, and no download
+    for the broker is rewriting the table. A cached load would then rebuild the
+    same cache from the same table, which takes seconds of a single worker.
+    """
+    if is_master_contract_download_running(broker):
+        return False
+    try:
+        from database.token_db_enhanced import get_cache
+
+        snap = get_cache().valid_snapshot()
+    except Exception:
+        logger.exception("Could not read the symbol cache")
+        return False
+    return snap is not None and snap.active_broker == broker and check_if_ready(broker)
+
+
+@releases_scoped_sessions
+def _run_catch_up_tasks_quietly():
+    try:
+        from sandbox.catch_up_processor import run_catch_up_tasks
+
+        run_catch_up_tasks()
+    except Exception:
+        logger.exception("Failed to run catch-up tasks")
+
+
+def start_master_contract_for_login(broker: str) -> str:
+    """Bring the master contract up to date for a login that has committed.
+
+    Downloads when the smart download rule says so. Otherwise loads today's
+    saved contract into the symbol cache, unless the cache already holds it:
+    a second device resuming the session, or any later login the same day,
+    used to rebuild the whole cache (about 170,000 symbols, seconds of the one
+    worker) to end up with what it already had (issue #2533). The sandbox
+    catch-up that the cached load runs still runs.
+
+    Returns:
+        "download", "cached" or "loaded": the path taken.
+    """
+    # The check reads only the last download time and broker, which
+    # resetting the status row does not touch, so it can come first.
+    should_download, reason = should_download_master_contract(broker)
+    logger.info(f"Smart download check for {broker}: should_download={should_download}, reason={reason}")
+
+    if should_download:
+        # Initialize the status row and start the download in a background
+        # thread, unless one for this broker is already running. That one
+        # owns the row, so it is reset only once this download's claim is
+        # won: resetting it first would leave it pending after the running
+        # download had already reported success.
+        try_start_master_contract_download(broker, reset_status=True)
+        return "download"
+
+    if symbols_already_loaded(broker):
+        logger.info(f"Skipping download for {broker}: {reason}; its symbols are already loaded")
+        Thread(target=_run_catch_up_tasks_quietly, daemon=True, name="login-catch-up").start()
+        return "loaded"
+
+    # Use cached data - load the existing master contract - unless a
+    # download for this broker is running, for the same reason as above.
+    logger.info(f"Skipping download for {broker}: {reason}")
+    try_start_cached_master_contract_load(broker)
+    return "cached"
+
+
+# --- The refresh at the cutoff ----------------------------------------------
+#
+# A contract downloaded before the cutoff (08:00 IST by default) may predate the
+# day's list, so the smart download rule fetches it again at the next login.
+# When that login is a second device resuming the session in market hours, the
+# download and cache rebuild take the single worker for close to a minute
+# (issue #2533). So a contract downloaded before the cutoff is refreshed at the
+# cutoff itself, before the market opens, and a later login finds it fresh.
+# A login still downloads when it finds a contract from before the cutoff (the
+# app restarted after the cutoff, or the refresh failed): a stale contract all
+# day costs more than one slow minute.
+
+#: Seconds between attempts while another download for the broker runs.
+_CUTOFF_REFRESH_RETRY_SECONDS = 60
+#: Attempts before a refresh that keeps finding a download running gives up.
+_CUTOFF_REFRESH_ATTEMPTS = 15
+
+_cutoff_refresh_lock = real_threading.Lock()
+#: broker -> the cutoff its waiting refresh fires at. One waiter per broker.
+_cutoff_refresh_pending: dict[str, datetime] = {}
+
+
+def cutoff_refresh_due_at(broker: str, now: datetime | None = None) -> datetime | None:
+    """The cutoff at which today's contract needs refreshing, or None.
+
+    Due when the broker's last download was today, before the cutoff, and the
+    cutoff has not yet passed. Times are read in the broker's reference
+    timezone, as should_download_master_contract reads them.
+    """
+    last_download = get_last_download_time(broker)
+    if last_download is None:
+        return None
+
+    cutoff_hour, cutoff_minute, tz = get_master_contract_cutoff(broker)
+    now_tz = now.astimezone(tz) if now is not None else datetime.now(tz)
+    if last_download.tzinfo is None:
+        last_download_tz = IST.localize(last_download).astimezone(tz)
+    else:
+        last_download_tz = last_download.astimezone(tz)
+
+    cutoff_at = now_tz.replace(hour=cutoff_hour, minute=cutoff_minute, second=0, microsecond=0)
+    if last_download_tz.date() != now_tz.date():
+        return None
+    if last_download_tz >= cutoff_at or now_tz >= cutoff_at:
+        return None
+    return cutoff_at
+
+
+def run_cutoff_refresh(broker: str) -> str:
+    """Refresh ``broker``'s contract if it is still logged in and still stale.
+
+    Returns:
+        "started", "fresh" (a login refreshed it already), "not logged in"
+        (signed out, or another broker since), or "busy" (a download for the
+        broker is running; the caller tries again).
+    """
+    from utils.broker_keys import live_broker
+
+    if live_broker() != broker:
+        logger.info(f"Master contract refresh at the cutoff skipped: {broker} is not logged in")
+        return "not logged in"
+    should_download, reason = should_download_master_contract(broker)
+    if not should_download:
+        logger.info(f"Master contract refresh at the cutoff not needed for {broker}: {reason}")
+        return "fresh"
+    if not try_start_master_contract_download(broker, reset_status=True):
+        return "busy"
+    logger.info(f"Master contract refresh at the cutoff started for {broker}: {reason}")
+    return "started"
+
+
+@releases_scoped_sessions
+def _await_cutoff_refresh(broker: str, due_at: datetime) -> None:
+    try:
+        while True:
+            remaining = (due_at - datetime.now(due_at.tzinfo)).total_seconds()
+            if remaining <= 0:
+                break
+            # In steps, so a clock change or a suspended host is noticed.
+            time.sleep(min(remaining, 60))
+        for attempt in range(_CUTOFF_REFRESH_ATTEMPTS):
+            if attempt:
+                time.sleep(_CUTOFF_REFRESH_RETRY_SECONDS)
+            if run_cutoff_refresh(broker) != "busy":
+                break
+        else:
+            logger.warning(
+                f"Master contract refresh at the cutoff for {broker} gave up: "
+                "a download kept running. The next login will download it."
+            )
+    except Exception:
+        logger.exception(f"Master contract refresh at the cutoff failed for {broker}")
+    finally:
+        with _cutoff_refresh_lock:
+            if _cutoff_refresh_pending.get(broker) == due_at:
+                del _cutoff_refresh_pending[broker]
+
+
+def schedule_cutoff_refresh(broker: str, now: datetime | None = None) -> datetime | None:
+    """Refresh ``broker``'s contract at the cutoff if it was downloaded before it.
+
+    Called when a download finishes and when the app starts. Idempotent: one
+    waiting refresh per broker and cutoff.
+
+    Returns:
+        The cutoff the refresh fires at, or None when none is due.
+    """
+    if not broker:
+        return None
+    due_at = cutoff_refresh_due_at(broker, now)
+    if due_at is None:
+        return None
+    with _cutoff_refresh_lock:
+        if _cutoff_refresh_pending.get(broker) == due_at:
+            return due_at
+        _cutoff_refresh_pending[broker] = due_at
+    try:
+        Thread(
+            target=_await_cutoff_refresh,
+            args=(broker, due_at),
+            daemon=True,
+            name=f"master-contract-cutoff-refresh-{broker}",
+        ).start()
+    except BaseException:
+        with _cutoff_refresh_lock:
+            if _cutoff_refresh_pending.get(broker) == due_at:
+                del _cutoff_refresh_pending[broker]
+        raise
+    logger.info(
+        f"Master contract for {broker} was downloaded before the cutoff; "
+        f"refreshing it at {due_at.strftime('%H:%M %Z')}"
+    )
+    return due_at
+
+
 def async_master_contract_download(broker):
     """
     Asynchronously download the master contract and emit a WebSocket event upon completion,
@@ -475,6 +681,13 @@ def _download_master_contract(broker):
         except Exception as catch_up_error:
             logger.exception(f"Failed to run catch-up tasks: {catch_up_error}")
             # Don't fail the whole process if catch-up fails
+
+        # Downloaded before the cutoff: refresh at the cutoff, before the
+        # market opens, rather than at the next login (issue #2533).
+        try:
+            schedule_cutoff_refresh(broker)
+        except Exception:
+            logger.exception(f"Could not schedule the cutoff refresh for {broker}")
 
     except Exception as e:
         logger.exception(f"Error during master contract download for {broker}: {str(e)}")
@@ -771,24 +984,9 @@ def handle_auth_success(auth_token, user_session_key, broker, feed_token=None, u
     # published above.
     g.broker_login_completed = True
 
-    # Smart download: Check if we need to download or can use cached data.
-    # The check reads only the last download time and broker, which
-    # resetting the status row does not touch, so it can come first.
-    should_download, reason = should_download_master_contract(broker)
-    logger.info(f"Smart download check for {broker}: should_download={should_download}, reason={reason}")
-
-    if should_download:
-        # Initialize the status row and start the download in a background
-        # thread, unless one for this broker is already running. That one
-        # owns the row, so it is reset only once this download's claim is
-        # won: resetting it first would leave it pending after the running
-        # download had already reported success.
-        try_start_master_contract_download(broker, reset_status=True)
-    else:
-        # Use cached data - load the existing master contract - unless a
-        # download for this broker is running, for the same reason as above.
-        logger.info(f"Skipping download for {broker}: {reason}")
-        try_start_cached_master_contract_load(broker)
+    # Smart download: download, load today's saved contract, or keep the one
+    # the symbol cache already holds.
+    start_master_contract_for_login(broker)
 
     # Return JSON for AJAX requests (React), redirect for OAuth callbacks
     if is_ajax_request():

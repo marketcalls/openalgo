@@ -618,8 +618,13 @@ def test_a_forced_download_while_one_runs_is_refused_and_says_so(
     assert status_row.resets == ["zerodha", "zerodha"]
 
 
-def _log_in(monkeypatch, should_download):
-    """Run handle_auth_success for a JSON login with its side effects stubbed."""
+def _log_in(monkeypatch, should_download, symbols_loaded=False):
+    """Run handle_auth_success for a JSON login with its side effects stubbed.
+
+    ``symbols_loaded`` is whether the symbol cache already holds the broker's
+    contract. Stated, not read from the process: an earlier test in the same
+    interpreter may have left the cache loaded.
+    """
     from datetime import timedelta
 
     from flask import Flask
@@ -631,6 +636,7 @@ def _log_in(monkeypatch, should_download):
     monkeypatch.setattr(
         auth_utils, "should_download_master_contract", lambda broker: (should_download, "test")
     )
+    monkeypatch.setattr(auth_utils, "symbols_already_loaded", lambda broker: symbols_loaded)
     monkeypatch.setattr(auth_utils, "set_session_login_time", lambda: None)
     monkeypatch.setattr(
         auth_utils, "get_session_expiry_time", lambda broker=None: timedelta(hours=1)
@@ -681,6 +687,30 @@ def test_a_login_on_a_fresh_cache_resets_the_row_and_loads_it_as_before(monkeypa
     assert status == 200
     assert loaded.wait(5)
     assert status_row.resets == ["zerodha"]
+
+
+def test_a_login_with_the_symbols_already_loaded_keeps_them(monkeypatch, status_row):
+    """A second device, or any later login that day, rebuilt the whole cache.
+
+    About 170,000 symbols, seconds of the one worker, to end up with the cache
+    it already had (issue #2533). The row stays ready and nothing is loaded.
+    """
+    loads = []
+    downloads = []
+    monkeypatch.setattr(auth_utils, "load_existing_master_contract", loads.append)
+    monkeypatch.setattr(auth_utils, "_download_master_contract", downloads.append)
+    monkeypatch.setattr(auth_utils, "_master_contract_running", set())
+    catch_up = threading.Event()
+    monkeypatch.setattr(auth_utils, "_run_catch_up_tasks_quietly", catch_up.set)
+
+    status, body = _log_in(monkeypatch, should_download=False, symbols_loaded=True)
+    assert status == 200 and body["status"] == "success"
+    # The work, if started, runs on threads: give them their time first.
+    caught_up = catch_up.wait(5)
+    assert loads == [] and downloads == [], "the login rebuilt the cache it already had"
+    assert caught_up, "the sandbox catch-up a login runs did not run"
+    assert status_row.resets == []
+    assert status_row.row == {"status": "success", "is_ready": True}
 
 
 def test_a_login_on_a_fresh_cache_during_a_download_leaves_it_alone(

@@ -1088,6 +1088,16 @@ def _restore_caches_background():
 
             cache_result = restore_all_caches()
 
+            # A contract downloaded today before the cutoff, by a run that
+            # stopped before the cutoff: refresh it then, as that run would
+            # have (issue #2533).
+            try:
+                from utils.auth_utils import schedule_cutoff_refresh
+
+                schedule_cutoff_refresh((cache_result.get("symbol_cache") or {}).get("broker"))
+            except Exception:
+                logger.exception("Could not schedule the master contract cutoff refresh")
+
             if cache_result["success"]:
                 symbol_count = cache_result["symbol_cache"].get("symbols_loaded", 0)
                 auth_count = cache_result["auth_cache"].get("tokens_loaded", 0)
