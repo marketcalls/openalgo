@@ -602,6 +602,18 @@ print(response)
 }
 ```
 
+`order_status` is `open`, `complete`, `rejected` or `cancelled`. An SL or
+SL-M order waiting for its trigger price is `open` in analyzer mode and with
+brokers such as Zerodha; some brokers report it as `trigger pending`. Treat
+both as still working:
+
+```python
+WORKING = ("open", "trigger pending")
+status = response["data"]["order_status"]
+if status in WORKING:
+    print("Order still working")
+```
+
 ### OpenPosition Example
 
 To Get the Current OpenPosition

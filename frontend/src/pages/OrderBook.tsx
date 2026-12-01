@@ -432,10 +432,6 @@ export default function OrderBook() {
   }
 
   const openOrders = orders.filter((o) => isWorkingOrder(o.order_status))
-  // The sandbox counts its untriggered stop-loss orders apart from its open
-  // ones; a broker that folds them into total_open_orders sends no such field.
-  const openOrderCount =
-    (stats?.total_open_orders ?? 0) + (stats?.total_trigger_pending_orders ?? 0)
 
   const FilterChip = ({ status, label }: { status: string; label: string }) => (
     <Button
@@ -605,7 +601,9 @@ export default function OrderBook() {
             <Card>
               <CardHeader className="pb-2">
                 <CardDescription>Open</CardDescription>
-                <CardTitle className="text-2xl text-blue-600">{openOrderCount}</CardTitle>
+                <CardTitle className="text-2xl text-blue-600">
+                  {stats?.total_open_orders ?? 0}
+                </CardTitle>
               </CardHeader>
             </Card>
             <Card>

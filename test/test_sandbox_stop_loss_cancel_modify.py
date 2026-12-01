@@ -1,10 +1,15 @@
-"""Stop-loss orders resting in the sandbox can be modified and cancelled.
+"""Stop-loss orders resting in the sandbox: what the API reports, and that
+they can be modified and cancelled.
 
-An SL or SL-M order whose trigger has not been touched rests in the Stop-Loss
-book with order_status "trigger pending", not "open". The single cancel and
-modify paths already accepted it, but Cancel All matched the status spelt with
-an underscore, which the sandbox never stores, so it reported success and left
-every stop-loss order working.
+An SL or SL-M order whose trigger has not been touched is held in the
+Stop-Loss book as "trigger pending", and the order-update stream reports it
+so. The order book and order status endpoints report it as "open", as they
+did before 2.0.1.6 and as Zerodha's order book does: strategies built on the
+API treat "open" as the working state, and test in analyzer mode first.
+
+The single cancel and modify paths already accepted it, but Cancel All matched
+the status spelt with an underscore, which the sandbox never stores, so it
+reported success and left every stop-loss order working.
 """
 
 from __future__ import annotations
@@ -81,6 +86,43 @@ def test_an_untriggered_stop_rests_as_trigger_pending():
     assert _order(sl_m)["status"] == "trigger pending"
     assert _order(sl)["status"] == "trigger pending"
     assert _order(limit)["status"] == "open"
+
+
+def test_the_api_reports_an_untriggered_stop_as_open():
+    from sandbox.order_manager import OrderManager
+
+    sl_m = _place("SL-M", trigger_price=2700)
+    sl = _place("SL", price=2710, trigger_price=2700)
+    limit = _place("LIMIT", price=2500)
+    release_sessions()
+
+    ok, book, _ = OrderManager(USER).get_orderbook()
+    assert ok, book
+    reported = {o["orderid"]: o["order_status"] for o in book["data"]["orders"]}
+    assert reported == {sl_m: "open", sl: "open", limit: "open"}
+    # The statistics count what the book shows, with no separate field.
+    statistics = book["data"]["statistics"]
+    assert statistics["total_open_orders"] == 3
+    assert "total_trigger_pending_orders" not in statistics
+
+    for orderid in (sl_m, sl):
+        ok, status, _ = OrderManager(USER).get_order_status(orderid)
+        assert ok and status["data"]["order_status"] == "open"
+        # Held as trigger pending all the same: the engine fills it on its trigger.
+        assert _order(orderid)["status"] == "trigger pending"
+
+
+def test_the_order_update_stream_still_reports_trigger_pending(monkeypatch):
+    from sandbox.order_manager import OrderManager
+
+    published = []
+    monkeypatch.setattr(
+        OrderManager,
+        "_publish_order_update_event",
+        lambda self, order, order_status, rejection_reason="": published.append(order_status),
+    )
+    _place("SL-M", trigger_price=2700)
+    assert published == ["trigger pending"]
 
 
 def test_a_trigger_pending_sl_m_order_can_be_modified():

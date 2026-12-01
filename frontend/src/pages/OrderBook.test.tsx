@@ -2,11 +2,12 @@
  * Stop-loss orders waiting for their trigger can be modified and cancelled.
  *
  * An SL or SL-M order rests in the exchange's Stop-Loss book until its
- * trigger price is touched, reported as "trigger pending" (the sandbox and
- * several brokers; one spells it "trigger_pending"). The table offered Cancel
- * and Modify on "open" alone, so only LIMIT orders could be changed, and it
- * painted the unknown status as "open", which hid why the buttons were gone.
- * Cancel All and the Open card skipped those orders the same way.
+ * trigger price is touched. Several brokers report it as "trigger pending"
+ * (one spells it "trigger_pending"); the sandbox and Zerodha report it as
+ * "open". The table offered Cancel and Modify on "open" alone, so on those
+ * brokers only LIMIT orders could be changed, and it painted the status it
+ * did not know as "open", which hid why the buttons were gone. Cancel All
+ * skipped those orders the same way.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -100,9 +101,8 @@ const STATS: OrderStats = {
   total_buy_orders: 0,
   total_sell_orders: 4,
   total_completed_orders: 1,
-  total_open_orders: 1,
+  total_open_orders: 3,
   total_rejected_orders: 0,
-  total_trigger_pending_orders: 2,
 }
 
 async function renderOrderBook(orders: Order[], statistics: OrderStats = STATS) {
@@ -115,13 +115,6 @@ function rowOf(symbol: string) {
   const row = screen.getByText(symbol).closest('tr')
   if (!row) throw new Error(`no row for ${symbol}`)
   return within(row)
-}
-
-function openCardFigure() {
-  const label = screen.getByText('Open', { selector: '[data-slot="card-description"]' })
-  const header = label.closest('[data-slot="card-header"]')
-  if (!header) throw new Error('no Open card')
-  return header.querySelector('[data-slot="card-title"]')
 }
 
 describe('OrderBook stop-loss orders', () => {
@@ -197,19 +190,23 @@ describe('OrderBook stop-loss orders', () => {
     expect(mocks.cancelOrder).toHaveBeenCalledWith(SL_M.orderid)
   })
 
-  it('counts stop-loss orders in Cancel All and the Open card', async () => {
+  it('counts stop-loss orders in Cancel All', async () => {
     await renderOrderBook([SL_M, SL, LIMIT, DONE])
-
-    expect(openCardFigure()).toHaveTextContent('3')
 
     await userEvent.click(screen.getByRole('button', { name: 'Cancel All' }))
     expect(await screen.findByText(/This will cancel all 3 open orders/)).toBeInTheDocument()
   })
 
-  it('keeps a broker that already counts them as open at its own figure', async () => {
-    const { total_trigger_pending_orders: _, ...brokerStats } = STATS
-    await renderOrderBook([SL_M, LIMIT], { ...brokerStats, total_open_orders: 2 })
+  it('offers both on a stop-loss order the book reports as open', async () => {
+    // The sandbox and Zerodha report an untriggered SL-M order as "open".
+    const asOpen = { ...SL_M, order_status: 'open' as Order['order_status'] }
+    await renderOrderBook([asOpen])
 
-    expect(openCardFigure()).toHaveTextContent('2')
+    const row = rowOf(asOpen.symbol)
+    expect(row.getByText('open')).toBeInTheDocument()
+    expect(row.getByRole('button', { name: `Cancel order ${asOpen.orderid}` })).toBeInTheDocument()
+    expect(
+      row.getByRole('button', { name: `Modify order for ${asOpen.symbol}` })
+    ).toBeInTheDocument()
   })
 })

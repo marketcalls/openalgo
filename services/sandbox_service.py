@@ -566,11 +566,11 @@ def sandbox_cancel_all_orders(
             return False, orderbook_response, status_code
 
         orders = orderbook_response.get("data", {}).get("orders", [])
-        # An order rests either in the regular book ("open") or, for SL and
-        # SL-M orders not yet triggered, in the Stop-Loss book ("trigger
-        # pending", with a space, as the sandbox stores it). Both can be
-        # cancelled. The underscore spelling once listed here matched no
-        # sandbox order, so Cancel All left every stop-loss order resting.
+        # Every working order, including an SL or SL-M order waiting for its
+        # trigger. The order book reports that one as "open"; "trigger
+        # pending" (with a space) is how the sandbox holds it, listed in case
+        # the book ever reports it. The underscore spelling once listed here
+        # matched no sandbox order, so Cancel All left stop-loss orders working.
         open_orders = [
             order for order in orders if order.get("order_status") in ("open", "trigger pending")
         ]
