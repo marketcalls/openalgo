@@ -6,6 +6,97 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
+## [2.0.4.0] - 2026-12-02
+
+### Frontend Hardening Release
+
+7 commits since 2.0.3.9, excluding automated frontend build commits and
+including this release. Full notes:
+[version-2.0.4.0-released.md](releases/version-2.0.4.0-released.md).
+Nothing to migrate. Everyone gets the React Router and ws security fixes; read
+Changed before upgrading if a strategy reads sandbox order statuses over the
+REST API, or if you consume `ltt` from the Zerodha feed.
+
+### Highlights
+
+- Every bug and security finding React Doctor reported in the frontend is
+  fixed or documented, and a new `frontend-react-doctor` CI job keeps new ones
+  out (`d65432608`).
+- React Router 8.5.3 and ws 8.23.1 close seven Dependabot advisories
+  (`4ea7139a3`).
+- Stop-loss orders waiting for their trigger can be modified and cancelled on
+  the Order Book page, and the sandbox's Cancel All cancels them (`1573abdb0`).
+- A second-device login no longer downloads the master contract again during
+  market hours (#2533).
+
+### Changed
+
+- The sandbox's order book and order status endpoints report an SL or SL-M
+  order waiting for its trigger as `open`, as Zerodha does, instead of
+  `trigger pending` (returned since 2.0.1.6). The order book statistics count
+  it in `total_open_orders` and no longer carry `total_trigger_pending_orders`.
+  The order-update stream still reports `trigger pending`; no live broker
+  changes (`37a0b0cdc`).
+- Zerodha: OpenAlgo Quote subscribes Kite full mode. `ltt` is the last trade
+  time in epoch milliseconds (an index's is the exchange time of its value),
+  `exchange_timestamp` is in epoch milliseconds, and a packet without a time
+  leaves both out instead of using the server clock. Depth is published only
+  when Depth is subscribed (#2143, #2534).
+- A login keeps a master contract cache that is already loaded and ready, and
+  a download finished before the cutoff schedules one refresh at the cutoff,
+  before the market opens. A login that finds a contract from before the
+  cutoff still downloads (#2533).
+- `npm run doctor` in `frontend/` runs React Doctor 0.9.23; CI fails on any
+  error or Bugs or Security finding, and Performance, Accessibility and
+  Maintainability findings stay advisory (`d65432608`).
+
+### Fixed
+
+- Order, modify, basket, stop-loss, save-strategy and add-model dialogs no
+  longer show the previous values for a frame when they open (`d65432608`).
+- A failed server reply can no longer read as success: the broker TOTP login
+  requires `status: success`, webhook addresses no longer start with
+  "undefined" after a failed host-config reply, and a request is no longer
+  sent without its security token (`d65432608`).
+- A late reply no longer overwrites a newer one on token search, Historify,
+  holidays, the analyzer, Python strategy logs, login and Edit Python
+  Strategy, which could save one strategy's code over another's
+  (`d65432608`).
+- Removing a row in the Portfolio Backtester or Flow's custom legs no longer
+  moves typed values onto the wrong row; order, trade and position tables key
+  rows by their own ids (`d65432608`).
+- The WebSocket test pages no longer leave a connection open or reconnect
+  after you leave them, and a double click no longer sends two password
+  changes (`d65432608`).
+- The Order Book page treats `trigger pending` and `trigger_pending` as
+  working orders and shows an unstyled status in its own words; the sandbox's
+  Cancel All no longer reports success while leaving stop-loss orders working
+  (`1573abdb0`).
+
+### Security
+
+- React Router 8.3.0 to 8.5.3: a ReDoS in `matchPath` and `matchRoutes`,
+  prototype pollution in the vendored turbo-stream deserializer, a
+  route-manifest denial of service during server rendering, a cross-scheme
+  CSRF bypass, an open redirect through a tab character in `redirect()`
+  paths, and cross-site scripting through meta refresh attributes (`4ea7139a3`).
+- ws 8.21.0 to 8.23.1: memory exhaustion through unbounded automatic pong
+  replies (`4ea7139a3`).
+
+### Dependencies
+
+- Frontend: `react-router` 8.5.3 (floor `^8.5.1`), `ws` 8.23.1 (override floor
+  `>=8.23.0`), and `@remix-run/route-pattern` 0.22.1, which React Router 8.5
+  depends on. No Python dependency changed.
+
+### Contributors
+
+- **@marketcalls** - the React Doctor cleanup and its CI gate, the React
+  Router and ws update, stop-loss orders in the order book and the sandbox,
+  the master contract cutoff refresh (#2533), and the release.
+- **@Kalaiviswa** - Zerodha quotes with the exchange's trade time and Quote in
+  full mode (#2143, #2534).
+
 ## [2.0.3.9] - 2026-11-30
 
 ### Device Watchlists and INDmoney Release
