@@ -36,7 +36,7 @@
  *   splits further. Every promise is caught.
  */
 import type { WorkspacePayload } from 'openalgo-charts/workspace'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useInsertionEffect, useRef, useState } from 'react'
 import {
   type ChartSyncSaveReply,
   chartSyncToken,
@@ -1182,7 +1182,11 @@ function visible(): boolean {
  */
 export function useChartSync({ account, sources, paused = false, store }: Options) {
   const latest = useRef({ sources, paused, store })
-  latest.current = { sources, paused, store }
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    latest.current = { sources, paused, store }
+  })
   const ownerRef = useRef<ChartSyncOwner | null>(null)
   const [reading, setReading] = useState<{ account: string | null; value: boolean }>({
     account,

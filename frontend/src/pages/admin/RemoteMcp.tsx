@@ -180,7 +180,8 @@ export default function RemoteMcp() {
   const [revokeTarget, setRevokeTarget] = useState<OAuthClient | null>(null)
   const [killSwitchOpen, setKillSwitchOpen] = useState(false)
   const [killSwitchBusy, setKillSwitchBusy] = useState(false)
-  const [expandedAudit, setExpandedAudit] = useState<number | null>(null)
+  /** The open audit row, by its key: an index would open another call after a refresh. */
+  const [expandedAudit, setExpandedAudit] = useState<string | null>(null)
 
   // Settings card state — runtime values, the user's pending edits, and a
   // "restart required" tracker that survives page reloads. We persist the
@@ -341,6 +342,19 @@ export default function RemoteMcp() {
 
   const pending = useMemo(() => clients.filter((c) => !c.approved && !c.revoked_at), [clients])
   const approved = useMemo(() => clients.filter((c) => c.approved && !c.revoked_at), [clients])
+  // Each audit row's identity: the call it records, and which of several
+  // identical calls it is, counted from the oldest so that newer calls joining
+  // the window do not move it. Shown newest first.
+  const auditRows = useMemo(() => {
+    const seen = new Map<string, number>()
+    const rows = audit.map((entry) => {
+      const call = [entry.ts, entry.jti, entry.tool, entry.params_hash].join('|')
+      const nth = seen.get(call) ?? 0
+      seen.set(call, nth + 1)
+      return { entry, key: `${call}|${nth}` }
+    })
+    return rows.reverse()
+  }, [audit])
   const revoked = useMemo(() => clients.filter((c) => c.revoked_at), [clients])
 
   if (loading) {
@@ -725,71 +739,67 @@ export default function RemoteMcp() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {audit
-                      .slice()
-                      .reverse()
-                      .map((entry, idx) => {
-                        const isOpen = expandedAudit === idx
-                        return (
-                          <Fragment key={`${entry.ts}-${entry.jti}-${idx}`}>
-                            <TableRow
-                              key={`${entry.ts}-${entry.jti}-${idx}`}
-                              className="cursor-pointer hover:bg-muted/50"
-                              onClick={() => setExpandedAudit(isOpen ? null : idx)}
-                            >
-                              <TableCell>
-                                {isOpen ? (
-                                  <ChevronDown className="h-4 w-4" />
-                                ) : (
-                                  <ChevronRight className="h-4 w-4" />
-                                )}
-                              </TableCell>
-                              <TableCell className="font-mono text-xs">{entry.ts}</TableCell>
-                              <TableCell className="font-mono text-xs">{entry.tool}</TableCell>
-                              <TableCell>
-                                <Badge variant="outline" className="text-xs">
-                                  {entry.scope}
-                                </Badge>
-                              </TableCell>
-                              <TableCell>
-                                <Badge
-                                  variant={entry.outcome === 'success' ? 'default' : 'destructive'}
-                                  className="text-xs"
-                                >
-                                  {entry.outcome}
-                                </Badge>
-                              </TableCell>
-                              <TableCell className="text-xs">
-                                {entry.duration_ms != null ? `${entry.duration_ms} ms` : '—'}
+                    {auditRows.map(({ entry, key }) => {
+                      const isOpen = expandedAudit === key
+                      return (
+                        <Fragment key={key}>
+                          <TableRow
+                            className="cursor-pointer hover:bg-muted/50"
+                            onClick={() => setExpandedAudit(isOpen ? null : key)}
+                          >
+                            <TableCell>
+                              {isOpen ? (
+                                <ChevronDown className="h-4 w-4" />
+                              ) : (
+                                <ChevronRight className="h-4 w-4" />
+                              )}
+                            </TableCell>
+                            <TableCell className="font-mono text-xs">{entry.ts}</TableCell>
+                            <TableCell className="font-mono text-xs">{entry.tool}</TableCell>
+                            <TableCell>
+                              <Badge variant="outline" className="text-xs">
+                                {entry.scope}
+                              </Badge>
+                            </TableCell>
+                            <TableCell>
+                              <Badge
+                                variant={entry.outcome === 'success' ? 'default' : 'destructive'}
+                                className="text-xs"
+                              >
+                                {entry.outcome}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="text-xs">
+                              {entry.duration_ms != null ? `${entry.duration_ms} ms` : '—'}
+                            </TableCell>
+                          </TableRow>
+                          {isOpen ? (
+                            <TableRow>
+                              <TableCell colSpan={6} className="bg-muted/30 text-xs">
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-2 py-2">
+                                  <div>
+                                    <span className="text-muted-foreground">Client:</span>{' '}
+                                    <span className="font-mono">{entry.client_id ?? '—'}</span>
+                                  </div>
+                                  <div>
+                                    <span className="text-muted-foreground">JTI:</span>{' '}
+                                    <span className="font-mono">{entry.jti ?? '—'}</span>
+                                  </div>
+                                  <div>
+                                    <span className="text-muted-foreground">IP:</span>{' '}
+                                    <span className="font-mono">{entry.request_ip ?? '—'}</span>
+                                  </div>
+                                  <div className="md:col-span-3">
+                                    <span className="text-muted-foreground">Params hash:</span>{' '}
+                                    <span className="font-mono">{entry.params_hash ?? '—'}</span>
+                                  </div>
+                                </div>
                               </TableCell>
                             </TableRow>
-                            {isOpen ? (
-                              <TableRow>
-                                <TableCell colSpan={6} className="bg-muted/30 text-xs">
-                                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2 py-2">
-                                    <div>
-                                      <span className="text-muted-foreground">Client:</span>{' '}
-                                      <span className="font-mono">{entry.client_id ?? '—'}</span>
-                                    </div>
-                                    <div>
-                                      <span className="text-muted-foreground">JTI:</span>{' '}
-                                      <span className="font-mono">{entry.jti ?? '—'}</span>
-                                    </div>
-                                    <div>
-                                      <span className="text-muted-foreground">IP:</span>{' '}
-                                      <span className="font-mono">{entry.request_ip ?? '—'}</span>
-                                    </div>
-                                    <div className="md:col-span-3">
-                                      <span className="text-muted-foreground">Params hash:</span>{' '}
-                                      <span className="font-mono">{entry.params_hash ?? '—'}</span>
-                                    </div>
-                                  </div>
-                                </TableCell>
-                              </TableRow>
-                            ) : null}
-                          </Fragment>
-                        )
-                      })}
+                          ) : null}
+                        </Fragment>
+                      )
+                    })}
                   </TableBody>
                 </Table>
               )}

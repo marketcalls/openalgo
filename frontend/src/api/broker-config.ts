@@ -106,6 +106,7 @@ export async function csrfToken(): Promise<string> {
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   let res: Response
   try {
+    // react-doctor-disable-next-line react-doctor/no-fetch-response-used-without-status-check -- the body is read only to carry the server message: !res.ok below throws BrokerConfigError before it is returned
     res = await fetch(url, { credentials: 'include', ...init })
   } catch {
     throw new BrokerConfigError(UNREACHABLE, 0)

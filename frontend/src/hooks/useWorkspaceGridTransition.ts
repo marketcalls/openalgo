@@ -1,5 +1,5 @@
 import type { WorkspacePayload } from 'openalgo-charts/workspace'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useInsertionEffect, useRef, useState } from 'react'
 import { PreparedChartGrid } from '@/lib/trading/preparedGrid'
 import { WorkspaceTransition } from '@/lib/trading/workspaceTransition'
 
@@ -33,7 +33,11 @@ export function useWorkspaceGridTransition(
   lock: (pending: boolean) => void
 ) {
   const callbacks = useRef({ publish, lock })
-  callbacks.current = { publish, lock }
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    callbacks.current = { publish, lock }
+  })
   const ownerRef = useRef<Owner | null>(null)
   const [view, setView] = useState<View>(() => empty(account))
 

@@ -1,5 +1,5 @@
 import { Briefcase, FlaskConical } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { Watchlist } from '@/api/strategy-portfolio'
 import { Button } from '@/components/ui/button'
 import {
@@ -61,13 +61,22 @@ export function SaveStrategyDialog({
   const [watchlist, setWatchlist] = useState<Watchlist>(defaultWatchlist)
   const [error, setError] = useState<string | null>(null)
 
-  useEffect(() => {
+  // Opening the dialog (or new defaults while it is open) starts the form from
+  // the defaults. Done during render rather than in an effect, so the dialog
+  // never shows the previous name for a frame.
+  const [seen, setSeen] = useState({ open, defaultName, defaultWatchlist })
+  if (
+    seen.open !== open ||
+    seen.defaultName !== defaultName ||
+    seen.defaultWatchlist !== defaultWatchlist
+  ) {
+    setSeen({ open, defaultName, defaultWatchlist })
     if (open) {
       setName(defaultName)
       setWatchlist(defaultWatchlist)
       setError(null)
     }
-  }, [open, defaultName, defaultWatchlist])
+  }
 
   const submit = async () => {
     const trimmed = name.trim()

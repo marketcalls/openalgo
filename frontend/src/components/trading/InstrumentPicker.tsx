@@ -65,8 +65,14 @@ export function InstrumentPicker({ symbol, exchange, interval, product, onChange
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
 
-  // Follow the parent when it fills the form from the chart.
-  useEffect(() => setQuery(symbol), [symbol])
+  // Follow the parent when it fills the form from the chart. Done while
+  // rendering, so the box never shows the previous symbol for a frame; typing
+  // still edits the draft until the parent's symbol changes again.
+  const [followed, setFollowed] = useState(symbol)
+  if (symbol !== followed) {
+    setFollowed(symbol)
+    setQuery(symbol)
+  }
 
   useEffect(() => {
     if (!open) return

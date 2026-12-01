@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useEffectEvent, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { formatBarStamp } from '@/lib/trading/replayClock'
@@ -65,6 +65,9 @@ export function WorkspaceReplayBar({
    * The section says it is open while choosing, so the page's own Escape
    * leaves the side panel alone for this press.
    */
+  // The listener calls the latest onStop without being added again whenever
+  // the parent passes a new one.
+  const stopChoosing = useEffectEvent(onStop)
   useEffect(() => {
     if (!choosing) return
     const onKey = (event: KeyboardEvent) => {
@@ -73,11 +76,11 @@ export function WorkspaceReplayBar({
       if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)))
         return
       event.preventDefault()
-      onStop()
+      stopChoosing()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [choosing, onStop])
+  }, [choosing])
   if (phase === 'idle' && !error) return null
   const focused = state?.members.find((member) => member.id === state.focusedId)?.state
   const clock = formatBarStamp(focused?.bar?.time ?? null, interval)

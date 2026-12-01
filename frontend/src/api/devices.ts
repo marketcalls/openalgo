@@ -147,6 +147,7 @@ async function csrfToken(): Promise<string> {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response
   try {
+    // react-doctor-disable-next-line react-doctor/no-fetch-response-used-without-status-check -- a failed status throws below: the check is `!res.ok || body?.status !== 'success'`, and the body is read first only for its message
     res = await fetch(`${BASE}${path}`, {
       credentials: 'include',
       ...init,

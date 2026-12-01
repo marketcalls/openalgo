@@ -230,7 +230,8 @@ export function ProviderCatalogPanel() {
     staleTime: 30_000,
   })
 
-  const catalog = providers.data?.data ?? []
+  // Memoised so the empty fallback keeps one identity while the list loads.
+  const catalog = useMemo(() => providers.data?.data ?? [], [providers.data])
   const registeredModels = registered.data ?? []
   const catalogAvailable = providers.data?.available !== false
 
@@ -465,7 +466,8 @@ function ProviderDetail({ provider, registered, onBack, onAdd }: ProviderDetailP
     staleTime: 10 * 60_000,
   })
 
-  const all = models.data?.data ?? []
+  // Memoised so the empty fallback keeps one identity while the list loads.
+  const all = useMemo(() => models.data?.data ?? [], [models.data])
 
   const owned = useMemo(
     () =>

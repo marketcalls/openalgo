@@ -16,7 +16,7 @@
  * offering a button that can only ever answer with a refusal.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react'
 import { type PriceableItem, useLivePrice } from '@/hooks/useLivePrice'
 import { cn } from '@/lib/utils'
 import {
@@ -228,7 +228,11 @@ export function BacktestPanel({
   // Closing the panel takes its marks off the chart: they are this panel's
   // report, and with the panel gone nothing on screen would explain them.
   const markChart = useRef(onMarkChart)
-  markChart.current = onMarkChart
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    markChart.current = onMarkChart
+  })
   useEffect(() => () => void markChart.current?.([]), [])
 
   const clearMarks = () => {
@@ -383,6 +387,7 @@ export function BacktestPanel({
     // nothing because the name matched reads as the button being broken.
     ranAutomatically.current = ''
     onRan?.()
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- runFile is the request; onRan is rebuilt by its owner and listing it would re-select the handed-over strategy over the trader's later choice
   }, [runFile])
 
   // Read off the last run's program: what this script takes as inputs, and what
@@ -562,12 +567,12 @@ export function BacktestPanel({
   const automatic =
     file && target ? `${file}|${target.symbol}|${target.exchange}|${target.interval}` : ''
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the key is the trigger; runNamed is read through a ref on purpose
   useEffect(() => {
     if (!automatic || ranAutomatically.current === automatic) return
     ranAutomatically.current = automatic
     void latestRun.current(file)
-  }, [automatic])
+    // `file` is part of `automatic`, so listing it adds no trigger of its own.
+  }, [automatic, file])
 
   const summary = outcome?.summary
   const ready = Boolean(file && target) && !running

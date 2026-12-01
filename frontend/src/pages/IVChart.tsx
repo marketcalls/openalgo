@@ -243,6 +243,7 @@ export default function IVChart() {
       // second canvas on the first.
       for (const host of hosts) host.innerHTML = ''
     }
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- the theme is read for the first paint only; the re-theme effect below restyles the built charts in place, where rebuilding them would drop their data
   }, [updateAllCharts])
 
   // ── Theme ───────────────────────────────────────────────────────
@@ -258,7 +259,9 @@ export default function IVChart() {
 
   // ── Data fetching ───────────────────────────────────────────────
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: run-once on mount to load the available interval list; selectedInterval is read only to seed a default and must not re-trigger this fetch on user interval changes
+  // Run once on mount to load the available interval list. The selection is
+  // checked against it as it stands when the list arrives, not as it was at
+  // mount, so a choice the trader made meanwhile is kept if the list offers it.
   useEffect(() => {
     const fetchIntervals = async () => {
       try {
@@ -270,8 +273,10 @@ export default function IVChart() {
             ...(res.data.hours || []),
           ]
           setIntervals(all.length > 0 ? all : ['1m', '3m', '5m', '10m', '15m', '30m', '1h'])
-          if (all.length > 0 && !all.includes(selectedInterval)) {
-            setSelectedInterval(all.includes('5m') ? '5m' : all[0])
+          if (all.length > 0) {
+            setSelectedInterval((current) =>
+              all.includes(current) ? current : all.includes('5m') ? '5m' : all[0]
+            )
           }
         }
       } catch {

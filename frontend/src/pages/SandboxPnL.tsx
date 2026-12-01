@@ -109,7 +109,7 @@ export default function SandboxPnL() {
   const [isLoading, setIsLoading] = useState(true)
   const [activeTab, setActiveTab] = useState('daily')
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: one-time data load on mount; fetchData has no reactive inputs
+  // biome-ignore lint/correctness/useExhaustiveDependencies: one-time data load on mount; fetchData has no reactive inputs // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- runs once on mount with no inputs, so no reply can be superseded, and a reply after unmount only sets state React ignores
   useEffect(() => {
     fetchData()
   }, [])
@@ -351,8 +351,9 @@ export default function SandboxPnL() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {data.daily_pnl.map((day, index) => (
-                        <TableRow key={index}>
+                      {data.daily_pnl.map((day) => (
+                        // One row per date: the table is unique on user and date.
+                        <TableRow key={day.date}>
                           <TableCell className="font-semibold">{day.date}</TableCell>
                           <TableCell className={cn('text-right', getPnLColor(day.realized_pnl))}>
                             {formatCurrency(day.realized_pnl)}
@@ -438,8 +439,9 @@ export default function SandboxPnL() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {data.positions.map((pos, index) => (
-                        <TableRow key={index}>
+                      {data.positions.map((pos) => (
+                        // Unique on symbol, exchange and product (unique_position).
+                        <TableRow key={`${pos.symbol}:${pos.exchange}:${pos.product}`}>
                           <TableCell className="font-semibold">{pos.symbol}</TableCell>
                           <TableCell>
                             <Badge variant="outline">{pos.exchange}</Badge>
@@ -524,8 +526,9 @@ export default function SandboxPnL() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {data.holdings.map((holding, index) => (
-                        <TableRow key={index}>
+                      {data.holdings.map((holding) => (
+                        // Unique on symbol and exchange (unique_holding).
+                        <TableRow key={`${holding.symbol}:${holding.exchange}`}>
                           <TableCell className="font-semibold">{holding.symbol}</TableCell>
                           <TableCell>
                             <Badge variant="outline">{holding.exchange}</Badge>
@@ -593,8 +596,8 @@ export default function SandboxPnL() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {data.trades.map((trade, index) => (
-                        <TableRow key={index}>
+                      {data.trades.map((trade) => (
+                        <TableRow key={trade.tradeid}>
                           <TableCell className="font-mono text-xs">
                             {trade.tradeid.slice(0, 12)}...
                           </TableCell>

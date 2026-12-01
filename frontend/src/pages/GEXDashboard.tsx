@@ -170,6 +170,7 @@ export default function GEXDashboard() {
     if (selectedExpiry) {
       fetchGEXData()
     }
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- fires on a new expiry only: fetchGEXData changes with the exchange and underlying first, and firing then would request a stale expiry for the new pair
   }, [selectedExpiry])
 
   // Auto-refresh

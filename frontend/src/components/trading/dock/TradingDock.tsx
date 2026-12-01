@@ -7,7 +7,16 @@
  * rendered once under the grid rather than once per pane.
  */
 
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useInsertionEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { tradingApi } from '@/api/trading'
 import { useLivePrice } from '@/hooks/useLivePrice'
 import type { SearchRow } from '@/lib/trading/terminal'
@@ -119,7 +128,11 @@ export function TradingDock({
   // The chart menus read the books at the moment they open, never a copy
   // taken when the bridge was filled.
   const bookRef = useRef({ orders, positions })
-  bookRef.current = { orders, positions }
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    bookRef.current = { orders, positions }
+  })
   useEffect(() => {
     if (!bridge) return
     bridge.current = {

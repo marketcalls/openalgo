@@ -81,9 +81,12 @@ export default function GammaDensity() {
     )
   }, [defaultFnoExchange, fnoExchanges])
 
-  // Fetch underlyings when exchange changes
+  // Fetch underlyings when exchange changes. The defaults are module constants
+  // per exchange, so this reference changes only with the exchange or the
+  // broker's capabilities.
+  const exchangeDefaults = defaultUnderlyings[selectedExchange]
   useEffect(() => {
-    const defaults = defaultUnderlyings[selectedExchange] || []
+    const defaults = exchangeDefaults || []
     setUnderlyings(defaults)
     setSelectedUnderlying(defaults[0] || '')
     setExpiries([])
@@ -109,7 +112,7 @@ export default function GammaDensity() {
     return () => {
       cancelled = true
     }
-  }, [selectedExchange, defaultUnderlyings[selectedExchange]])
+  }, [selectedExchange, exchangeDefaults])
 
   // Fetch expiries when underlying changes
   useEffect(() => {
@@ -170,6 +173,7 @@ export default function GammaDensity() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: fire only on expiry change to avoid stale mixed-param requests during exchange/underlying switches
   useEffect(() => {
     if (selectedExpiry) fetchData()
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- fires only on an expiry change: fetchData also changes on an exchange or underlying switch, and running it then would send a request mixing the new and the old selection
   }, [selectedExpiry])
 
   useEffect(() => {

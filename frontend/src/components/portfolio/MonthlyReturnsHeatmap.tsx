@@ -36,11 +36,9 @@ export function MonthlyReturnsHeatmap({ years, columns, values }: Props) {
         style={{ gridTemplateColumns: `3rem repeat(${columns.length}, minmax(2.5rem, 1fr))` }}
       >
         <div />
-        {columns.map((c, i) => (
-          <div
-            key={`${c}-${i}`}
-            className="pb-1 text-center text-xs font-medium text-muted-foreground"
-          >
+        {/* One column per month of the returns grid, so a month's label is unique. */}
+        {columns.map((c) => (
+          <div key={c} className="pb-1 text-center text-xs font-medium text-muted-foreground">
             {c.charAt(0)}
           </div>
         ))}

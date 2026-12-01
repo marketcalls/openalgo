@@ -314,6 +314,32 @@ jobs:
       - run: npm ci
       - run: npm run lint
 
+  # React patterns that compile and pass the tests but misbehave at runtime: a
+  # ref written during render, an effect that leaves a socket or timer behind, a
+  # failed reply read as a success, a list keyed so rows swap their state. Fails
+  # on any error and on any Bugs or Security warning; the Performance,
+  # Accessibility and Maintainability findings stay advisory
+  # (frontend/doctor.config.json). The version is pinned in the `doctor` script,
+  # so a new release cannot turn this red on a day nothing changed. No score
+  # upload and no dependency lookup: the scan runs entirely on the runner. A
+  # false positive is marked in the code with its reason; see the react-audit
+  # skill.
+  frontend-react-doctor:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          check-latest: true
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run doctor -- --blocking warning --verbose
+
   # The chart-indicator skill documents the openalgo-charts build that /trading
   # actually pins, so a version bump that leaves the skill behind fails here.
   # Both checks existed and nothing ran them: the export index sat on 1.8.1 while

@@ -1,5 +1,5 @@
 import type { ComponentProps } from 'react'
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useInsertionEffect, useMemo, useRef, useState } from 'react'
 import { LAYOUTS, layoutById } from '@/lib/chart/layouts'
 import { type GridWeights, parseAreas, parseTracks, tracksTemplate } from '@/lib/trading/gridSizes'
 import type { PreparedChartGrid } from '@/lib/trading/preparedGrid'
@@ -44,7 +44,11 @@ export function WorkspaceGrid({
   ...props
 }: Props) {
   const latest = useRef({ active, props })
-  latest.current = { active, props }
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    latest.current = { active, props }
+  })
   const visible = () => latest.current.active && !owner.disposed
   const register = useCallback<NonNullable<PaneProps['onTerminalChange']>>(
     (id, terminal) => {

@@ -19,7 +19,7 @@
  * clicked. Both degrade to empty if storage is unavailable rather than throwing
  * on the way into a dialog.
  */
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { fileForScriptId } from '@/lib/trading/openscriptFiles'
 import { cn } from '@/lib/utils'
 
@@ -87,23 +87,33 @@ export function IndicatorPickerDialog({
   const searchRef = useRef<HTMLInputElement>(null)
 
   // Read storage on open, not on mount: another pane may have starred something
-  // since this dialog was last closed.
+  // since this dialog was last closed. Done while rendering, as the dialog
+  // opens, so it never paints the previous opening's query or stars for a
+  // frame; only the focus, which needs the element, waits for the effect.
+  const [shownOpen, setShownOpen] = useState(false)
+  if (open !== shownOpen) {
+    setShownOpen(open)
+    if (open) {
+      setFavourites(readIds(FAV_KEY))
+      setRecent(readIds(RECENT_KEY))
+      setQuery('')
+    }
+  }
   useEffect(() => {
-    if (!open) return
-    setFavourites(readIds(FAV_KEY))
-    setRecent(readIds(RECENT_KEY))
-    setQuery('')
-    searchRef.current?.focus()
+    if (open) searchRef.current?.focus()
   }, [open])
 
+  // Escape calls the newest `onClose` without the listener being added again
+  // each time a parent passes a new one.
+  const close = useEffectEvent(onClose)
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') close()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open, onClose])
+  }, [open])
 
   /**
    * The studies this trader wrote, told apart from the shipped library.

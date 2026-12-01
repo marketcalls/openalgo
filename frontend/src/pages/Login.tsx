@@ -17,6 +17,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { takeDeviceReturn } from '@/lib/deviceReturn'
+import { readJsonReply } from '@/lib/jsonReply'
 import { useAuthStore } from '@/stores/authStore'
 import { showToast } from '@/utils/toast'
 
@@ -33,14 +34,19 @@ export default function Login() {
   const [error, setError] = useState<string | null>(null)
 
   // Check if setup is required or already logged in on page load
+  // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- a re-run cancels the earlier check (cancelled below), so a stale reply can neither navigate nor set state
   useEffect(() => {
+    // Set when this run is superseded or the page goes, so a stale check
+    // neither navigates nor touches state.
+    let cancelled = false
     const checkSetup = async () => {
       try {
         // First check if setup is needed
         const setupResponse = await fetch('/auth/check-setup', {
           credentials: 'include',
         })
-        const setupData = await setupResponse.json()
+        const setupData = await readJsonReply(setupResponse)
+        if (cancelled) return
         if (setupData.needs_setup) {
           navigate('/setup', { replace: true })
           return
@@ -54,6 +60,7 @@ export default function Login() {
         // Only process if response is successful (not 401 etc.)
         if (sessionResponse.ok) {
           const sessionData = await sessionResponse.json()
+          if (cancelled) return
 
           if (sessionData.status === 'success' && sessionData.logged_in && sessionData.broker) {
             // Already fully logged in with broker, go to dashboard
@@ -72,10 +79,13 @@ export default function Login() {
         // If session check fails (401, etc.), just stay on login page
       } catch (_err) {
       } finally {
-        setIsCheckingSetup(false)
+        if (!cancelled) setIsCheckingSetup(false)
       }
     }
     checkSetup()
+    return () => {
+      cancelled = true
+    }
   }, [navigate])
 
   const handleSubmit = async (e: React.FormEvent) => {

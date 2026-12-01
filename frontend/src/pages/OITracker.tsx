@@ -77,8 +77,9 @@ export default function OITracker() {
   }, [defaultFnoExchange, fnoExchanges])
 
   // Fetch underlyings when exchange changes
+  const exchangeDefaults = defaultUnderlyings[selectedExchange]
   useEffect(() => {
-    const defaults = defaultUnderlyings[selectedExchange] || []
+    const defaults = exchangeDefaults || []
     setUnderlyings(defaults)
     setSelectedUnderlying(defaults[0] || '')
     setExpiries([])
@@ -104,7 +105,7 @@ export default function OITracker() {
     return () => {
       cancelled = true
     }
-  }, [selectedExchange, defaultUnderlyings[selectedExchange]])
+  }, [selectedExchange, exchangeDefaults])
 
   // Fetch expiries when underlying changes
   useEffect(() => {
@@ -170,6 +171,7 @@ export default function OITracker() {
     if (selectedExpiry) {
       fetchOIData()
     }
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- fires on a new expiry only: fetchOIData changes with the exchange and underlying first, and firing then would request a stale expiry for the new pair
   }, [selectedExpiry])
 
   // Theme colors for Plotly

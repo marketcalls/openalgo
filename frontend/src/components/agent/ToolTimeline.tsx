@@ -154,6 +154,7 @@ function ResultTable({ rows }: { rows: readonly ResultRow[] }) {
         </TableHeader>
         <TableBody>
           {shown.map((row, index) => (
+            // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- a finished tool result is never reordered, filtered or edited and its rows hold no state, so a row's position is its identity
             <TableRow key={`${index}-${cellText(row[columns[0]])}`}>
               {columns.map((column) => (
                 <TableCell key={column} className="px-2 py-1 text-[11px]">

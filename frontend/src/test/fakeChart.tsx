@@ -12,7 +12,7 @@
  */
 
 import type { Bar, LiveBarMeta } from 'openalgo-charts'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useInsertionEffect, useRef, useState } from 'react'
 import type { OpenAlgoChartProps } from '@/components/chart/OpenAlgoChart'
 
 /** Series a host created, so a test can read back what it asked for. */
@@ -193,10 +193,13 @@ export function fakeOpenAlgoChart(state: FakeWidgetState) {
   return function FakeOpenAlgoChart(props: OpenAlgoChartProps) {
     const [, bump] = useState(0)
     const latest = useRef(props)
-    latest.current = props
+    // Updated after each commit, ahead of every effect, rather than during render,
+    // which React may throw away before it reaches the screen.
+    useInsertionEffect(() => {
+      latest.current = props
+    })
 
-    const load = useRef<() => Promise<void>>(async () => {})
-    load.current = async () => {
+    const runLoad = async () => {
       const p = latest.current
       try {
         const bars = await p.feed.getBars({
@@ -220,6 +223,10 @@ export function fakeOpenAlgoChart(state: FakeWidgetState) {
       }
       bump((n) => n + 1)
     }
+    const load = useRef(runLoad)
+    useInsertionEffect(() => {
+      load.current = runLoad
+    })
 
     // What the engine does when the reader scrolls past the left edge: ask the
     // same feed for the window before what is already held. `before` is what

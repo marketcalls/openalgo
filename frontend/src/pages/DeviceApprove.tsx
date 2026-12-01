@@ -127,6 +127,7 @@ export default function DeviceApprove() {
     [sendToLogin]
   )
 
+  // react-doctor-disable-next-line react-doctor/no-set-state-after-await-in-effect -- started.current lets the async body run once per mount, so no second run can overlap it and land out of order
   useEffect(() => {
     if (started.current) return
     started.current = true
@@ -265,8 +266,11 @@ function EnterCode({
     e.preventDefault()
     if (!code) return
     setBusy(true)
-    await onSubmit(code)
-    setBusy(false)
+    try {
+      await onSubmit(code)
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -349,9 +353,17 @@ function RequestView({
   const [ticked, setTicked] = useState<Set<string>>(
     () => new Set(offered.filter((s) => s.ticked).map((s) => s.name))
   )
+  // These start from the catalogue and then follow the server's answers to this
+  // request (a stale password, a lock, a missing key). The catalogue is read
+  // once per page and RequestView is keyed by the request code, so no newer
+  // catalogue can arrive while they are mounted.
+  // react-doctor-disable-next-line react-doctor/no-derived-useState -- seeded once from the catalogue, see above
   const [fresh, setFresh] = useState(catalogue.password_fresh)
+  // react-doctor-disable-next-line react-doctor/no-derived-useState -- seeded once from the catalogue, see above
   const [locked, setLocked] = useState(catalogue.approvals_locked)
+  // react-doctor-disable-next-line react-doctor/no-derived-useState -- seeded once from the catalogue, see above
   const [hasApiKey, setHasApiKey] = useState(catalogue.has_api_key)
+  // react-doctor-disable-next-line react-doctor/no-derived-useState -- seeded once from the catalogue, see above
   const [needsTotp, setNeedsTotp] = useState(catalogue.password_needs_totp)
   const [typed, setTyped] = useState('')
   const [password, setPassword] = useState('')

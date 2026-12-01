@@ -19,7 +19,14 @@ beforeEach(() => {
   // webClient fetches a CSRF token before every POST.
   vi.stubGlobal(
     'fetch',
-    vi.fn(async () => ({ json: async () => ({ csrf_token: 'test-csrf' }) }) as unknown as Response)
+    vi.fn(
+      async () =>
+        ({
+          ok: true,
+          status: 200,
+          json: async () => ({ csrf_token: 'test-csrf' }),
+        }) as unknown as Response
+    )
   )
 })
 

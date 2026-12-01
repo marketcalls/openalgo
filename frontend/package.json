@@ -12,6 +12,7 @@
     "lint": "biome lint ./src",
     "format": "biome format --write ./src",
     "check": "biome check --write ./src",
+    "doctor": "npx -y react-doctor@0.9.23 --yes --no-score --no-supply-chain",
     "preview": "vite preview",
     "test": "vitest",
     "test:run": "vitest run",

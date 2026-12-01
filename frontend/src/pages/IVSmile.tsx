@@ -161,6 +161,7 @@ export default function IVSmile() {
     if (selectedExpiry) {
       fetchIVSmileData()
     }
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- fires only on an expiry change; following fetchIVSmileData would refetch mid exchange switch with a mixed exchange and underlying, and its replies are ordered by requestIdRef
   }, [selectedExpiry])
 
   // Auto-refresh

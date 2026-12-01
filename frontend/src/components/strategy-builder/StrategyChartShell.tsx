@@ -16,7 +16,15 @@ import { BarChart3, Maximize2, Minimize2, RefreshCw, Settings2 } from 'lucide-re
 import type { CrosshairMoveEvent, DataFeed } from 'openalgo-charts'
 import { registeredIndicators } from 'openalgo-charts'
 import type { Widget } from 'openalgo-charts/widget'
-import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  type ReactNode,
+  useEffect,
+  useInsertionEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { ChartContextMenu, type ChartMenuAnchor } from '@/components/chart/ChartContextMenu'
 import {
   type ChartDataEvent,
@@ -233,6 +241,7 @@ export function StrategyChartShell({
    * slot and the widget's own status line already holds it, so subscribing
    * that way would silently replace the OHLC readout at the bottom.
    */
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup -- chart.on returns its unsubscribe, which is the returned cleanup
   useEffect(() => {
     if (!widget) return
     return widget.chart.on('crosshair:move', (payload) => {
@@ -340,8 +349,7 @@ export function StrategyChartShell({
    * The interval is not in here: it is a prop on the chart, so the widget
    * reloads on its own when it changes.
    */
-  const reload = useRef<() => void>(() => {})
-  reload.current = () => {
+  const reloadChart = () => {
     if (!widget || widget.isDestroyed) return
     onBusyChange(true)
     void widget.reload().catch(() => {
@@ -350,6 +358,12 @@ export function StrategyChartShell({
       // veil has to come down either way.
     })
   }
+  const reload = useRef(reloadChart)
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    reload.current = reloadChart
+  })
 
   /**
    * Show or hide the engine's drawing rail.

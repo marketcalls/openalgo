@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useInsertionEffect, useRef, useState } from 'react'
 import type { Socket } from 'socket.io-client'
 import { useSocketContext } from '@/components/socket/SocketProvider'
 
@@ -61,7 +61,11 @@ export function useOrderEventRefresh(
 
   const refreshFnRef = useRef(refreshFn)
   const eventsRef = useRef(events)
-  eventsRef.current = events
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    eventsRef.current = events
+  })
 
   // Reuse the ONE app-wide Socket.IO connection (SocketProvider) instead of opening
   // our own. Each Socket.IO long-poll holds an HTTP connection, and the browser's
@@ -74,6 +78,18 @@ export function useOrderEventRefresh(
     refreshFnRef.current = refreshFn
   }, [refreshFn])
 
+  // Refreshes waiting out `delay`. They belong to the hook rather than to one
+  // subscription, so a socket change does not drop a refresh already due, but
+  // none of them runs after the component that asked for it has gone.
+  const pendingRef = useRef(new Set<ReturnType<typeof setTimeout>>())
+  useEffect(() => {
+    const pending = pendingRef.current
+    return () => {
+      for (const timer of pending) clearTimeout(timer)
+      pending.clear()
+    }
+  }, [])
+
   // Key the effect on the event CONTENTS (callers pass inline arrays), and on the
   // shared socket — re-attach listeners only when the socket or the set changes.
   const eventsKey = events.join('|')
@@ -82,9 +98,14 @@ export function useOrderEventRefresh(
   useEffect(() => {
     if (!enabled || !socket) return
 
+    const pending = pendingRef.current
     const handleEvent = () => {
       // Delay slightly to allow server to process the event
-      setTimeout(() => refreshFnRef.current(), delay)
+      const timer = setTimeout(() => {
+        pending.delete(timer)
+        refreshFnRef.current()
+      }, delay)
+      pending.add(timer)
     }
 
     const subscribed = eventsRef.current

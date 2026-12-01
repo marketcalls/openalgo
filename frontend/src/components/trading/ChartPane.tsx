@@ -11,6 +11,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useInsertionEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -327,39 +328,45 @@ export function ChartPane({
    */
   const paneRef = useRef<HTMLElement>(null)
   const terminalRef = useRef<TradingTerminal | null>(null)
-  const workspaceCbRef = useRef(onWorkspaceChange)
-  workspaceCbRef.current = onWorkspaceChange
-  const setupCbRef = useRef(onSetupChange)
-  setupCbRef.current = onSetupChange
   const preparedRef = useRef(false)
+  const workspaceCbRef = useRef(onWorkspaceChange)
+  const setupCbRef = useRef(onSetupChange)
   const initializedCbRef = useRef(onInitialized)
-  initializedCbRef.current = onInitialized
   const initializationErrorCbRef = useRef(onInitializationError)
-  initializationErrorCbRef.current = onInitializationError
   const lockedRef = useRef(transitionLocked)
-  lockedRef.current = transitionLocked
   const statsCbRef = useRef(onDrawStats)
-  statsCbRef.current = onDrawStats
   // Held in a ref for the same reason as statsCbRef: the terminal's callbacks
   // are captured once when it boots, so reading the prop directly would pin
   // the first render's closure for the life of the pane.
   const symbolCbRef = useRef(onSymbolChange)
-  symbolCbRef.current = onSymbolChange
   const intervalCbRef = useRef(onIntervalChange)
-  intervalCbRef.current = onIntervalChange
   const terminalCbRef = useRef(onTerminalChange)
-  terminalCbRef.current = onTerminalChange
   const objectsCbRef = useRef(onObjectsChange)
-  objectsCbRef.current = onObjectsChange
   const scriptSourceCbRef = useRef(onOpenScriptSource)
-  scriptSourceCbRef.current = onOpenScriptSource
   const alertsCbRef = useRef({ onAlertsReady, onAlertFired, onAlertsChanged })
-  alertsCbRef.current = { onAlertsReady, onAlertFired, onAlertsChanged }
   // The flag as it stands when the terminal boots; the effect below tracks it
   // from then on. Read through a ref so the boot effect does not re-run and
   // rebuild the terminal on every toggle.
   const armedRef = useRef(armed)
-  armedRef.current = armed
+  // Kept current after each commit rather than during render, where a render
+  // React throws away would leave a callback that never reached the screen.
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    workspaceCbRef.current = onWorkspaceChange
+    setupCbRef.current = onSetupChange
+    initializedCbRef.current = onInitialized
+    initializationErrorCbRef.current = onInitializationError
+    lockedRef.current = transitionLocked
+    statsCbRef.current = onDrawStats
+    symbolCbRef.current = onSymbolChange
+    intervalCbRef.current = onIntervalChange
+    terminalCbRef.current = onTerminalChange
+    objectsCbRef.current = onObjectsChange
+    scriptSourceCbRef.current = onOpenScriptSource
+    alertsCbRef.current = { onAlertsReady, onAlertFired, onAlertsChanged }
+    armedRef.current = armed
+  })
   const { mode, appMode } = useThemeStore()
 
   const [ready, setReady] = useState(false)
@@ -393,7 +400,9 @@ export function ChartPane({
   const [chartType, setChartTypeState] = useState('candlestick')
   // The type on screen now, for a reply that lands after the type has moved on.
   const chartTypeRef = useRef(chartType)
-  chartTypeRef.current = chartType
+  useInsertionEffect(() => {
+    chartTypeRef.current = chartType
+  })
   const [sym, setSym] = useState<SymbolView | null>(null)
   const [branding, setBranding] = useState<BrandingLink | null>(null)
   const [qty, setQty] = useState(1)
@@ -447,9 +456,9 @@ export function ChartPane({
    * scrolling strip can hang below it.
    */
   const [snapOpen, setSnapOpen] = useState(false)
-  useEffect(() => {
-    if (!focused) setSnapOpen(false)
-  }, [focused])
+  // Shut with the pane's focus. Adjusted while rendering, only when it is
+  // open, so it settles in one pass rather than painting open for a frame.
+  if (!focused && snapOpen) setSnapOpen(false)
   const [snapAt, setSnapAt] = useState<{ top: number; right: number } | null>(null)
   const snapBtnRef = useRef<HTMLButtonElement>(null)
 
@@ -1225,6 +1234,11 @@ export function ChartPane({
                     .then((cs) => {
                       if (cs && chartTypeRef.current === type) setBoxSettings({ type, req: cs })
                     })
+                    .catch(() =>
+                      showToast.error(
+                        `The ${chartTypeDef.label} settings could not open. Refresh the page and try again.`
+                      )
+                    )
                 }}
               >
                 <ChromeIcon id="settings" />

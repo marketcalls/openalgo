@@ -18,6 +18,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useMemo,
@@ -119,14 +120,17 @@ export function BoxChartSettingsDialog({ type, req, onApply, onClose }: Props) {
     setLengthText(asText(next['transform.atrPeriod'] ?? 14))
   }, [req])
 
+  // The latest onClose, without listening again each time the host passes a
+  // new one.
+  const close = useEffectEvent(onClose)
   useLayoutEffect(() => {
     if (!req) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') close()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [req, onClose])
+  }, [req])
 
   // A modal takes the keyboard while it is open and hands it back when it
   // closes, so Tab cannot wander into the chart controls it covers.

@@ -19,7 +19,7 @@
  * fading out under them. The stylesheet is `.oa-rail` in index.css.
  */
 import type { MagnetMode } from 'openalgo-charts/draw'
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useInsertionEffect, useRef, useState } from 'react'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -187,28 +187,39 @@ export function DrawingRail({
 
   // An armed tool becomes its group's last one, wherever it was armed from
   // (a flyout row, a keyboard chord), so the button shows what it will pick.
+  // This effect is the only writer of `last`, so the committed value read
+  // through the ref is the one to extend, and the save stays out of the
+  // state updater, which React may run twice.
+  const lastRef = useRef(last)
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    lastRef.current = last
+  })
   useEffect(() => {
     if (!stats.tool || !activeGroup) return
-    setLast((prev) => {
-      if (prev[activeGroup] === stats.tool) return prev
-      const next = { ...prev, [activeGroup]: stats.tool as string }
-      try {
-        localStorage.setItem(RAIL_LAST_KEY, JSON.stringify(next))
-      } catch {
-        // Storage refused: the choice holds for this visit.
-      }
-      return next
-    })
+    const prev = lastRef.current
+    if (prev[activeGroup] === stats.tool) return
+    const next = { ...prev, [activeGroup]: stats.tool }
+    try {
+      localStorage.setItem(RAIL_LAST_KEY, JSON.stringify(next))
+    } catch {
+      // Storage refused: the choice holds for this visit.
+    }
+    setLast(next)
   }, [stats.tool, activeGroup])
 
-  useEffect(() => {
-    if (stats.magnetMode !== 'off') setMagnetOn(stats.magnetMode)
-  }, [stats.magnetMode])
+  // Remember each mode that is switched on, during render rather than in an
+  // effect, so the button never draws the previous one first.
+  if (stats.magnetMode !== 'off' && stats.magnetMode !== magnetOn) setMagnetOn(stats.magnetMode)
 
-  // A folded rail has no flyout to show.
-  useEffect(() => {
+  // A folded rail has no flyout to show. Closed as the rail folds, during
+  // render, so the flyout is never drawn over a folded rail.
+  const [wasFolded, setWasFolded] = useState(folded)
+  if (folded !== wasFolded) {
+    setWasFolded(folded)
     if (folded) setOpen(null)
-  }, [folded])
+  }
 
   // Esc returns to the cursor; Alt+<key> arms a tool; Ctrl+C, X and V move
   // drawings. The chord tables live in the draw tier, so `onShortcut` forwards

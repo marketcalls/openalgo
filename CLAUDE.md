@@ -44,6 +44,7 @@ the source file in `docs/` and every reader sees the change.
 Detailed procedures live in `.claude/skills/` and load on demand:
 
 - **`fd-audit`** — run after any change touching DB, WebSockets/streaming, threads/executors, subprocesses, files, or sockets
+- **`react-audit`**: run after any change under `frontend/src`. React Doctor (`npm run doctor` in `frontend/`, version pinned there) finds React code that compiles and passes its tests but misbehaves at runtime, and the `frontend-react-doctor` CI job fails on any error and any Bugs or Security finding. The skill holds the fixes this codebase uses (refs updated in `useInsertionEffect`, server replies through `readJsonReply`) and how to mark a false positive with its reason.
 - **`version-bump`** — releasing the platform, or bumping the pinned `openalgo` SDK (two unrelated version numbers)
 - **`broker-integration`** — adding or modifying a broker plugin
 - **`chart-indicator`** — building a custom indicator for the `/trading` chart. These are plain JavaScript descriptors on `openalgo-charts`, unrelated to the Python `openalgo.ta` indicators used from strategies and scanners.

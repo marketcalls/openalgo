@@ -1746,6 +1746,7 @@ export class TradingTerminal {
     path: string,
     body: Record<string, unknown> = {}
   ): Promise<T> {
+    // react-doctor-disable-next-line react-doctor/no-fetch-response-used-without-status-check -- a failed status throws on the next line (!res.ok || j.status === 'error'); the body is read first only for the server's message
     const res = await fetch(`/api/v1/${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

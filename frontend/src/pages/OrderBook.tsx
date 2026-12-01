@@ -55,6 +55,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { type OrderEventType, useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 // Note: AlertDialog still used for Cancel All Orders
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
+import { keyedRows } from '@/lib/rowKeys'
 import { cn, makeFormatCurrency, sanitizeCSV } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { onModeChange } from '@/stores/themeStore'
@@ -146,6 +147,32 @@ function normaliseOrderStatus(status: unknown): string {
 function isWorkingOrder(status: unknown): boolean {
   const s = normaliseOrderStatus(status)
   return s === 'open' || s === 'trigger pending'
+}
+
+/**
+ * One filter toggle. Defined at module scope so it keeps its identity across
+ * renders: a component declared inside the page is a new type on each render,
+ * and the button would be remounted, losing keyboard focus, on every toggle.
+ */
+function FilterChip({
+  label,
+  active,
+  onToggle,
+}: {
+  label: string
+  active: boolean
+  onToggle: () => void
+}) {
+  return (
+    <Button
+      variant={active ? 'default' : 'outline'}
+      size="sm"
+      className={cn('rounded-full', active && 'bg-pink-500 hover:bg-pink-600')}
+      onClick={onToggle}
+    >
+      {label}
+    </Button>
+  )
 }
 
 export default function OrderBook() {
@@ -433,18 +460,12 @@ export default function OrderBook() {
 
   const openOrders = orders.filter((o) => isWorkingOrder(o.order_status))
 
-  const FilterChip = ({ status, label }: { status: string; label: string }) => (
-    <Button
-      variant={statusFilter.includes(status) ? 'default' : 'outline'}
-      size="sm"
-      className={cn(
-        'rounded-full',
-        statusFilter.includes(status) && 'bg-pink-500 hover:bg-pink-600'
-      )}
-      onClick={() => toggleStatusFilter(status)}
-    >
-      {label}
-    </Button>
+  const statusChip = (status: string, label: string) => (
+    <FilterChip
+      label={label}
+      active={statusFilter.includes(status)}
+      onToggle={() => toggleStatusFilter(status)}
+    />
   )
 
   return (
@@ -496,11 +517,11 @@ export default function OrderBook() {
                       Order Status
                     </Label>
                     <div className="flex flex-wrap gap-2">
-                      <FilterChip status="complete" label="Complete" />
-                      <FilterChip status="open" label="Open" />
-                      <FilterChip status="trigger pending" label="Trigger Pending" />
-                      <FilterChip status="rejected" label="Rejected" />
-                      <FilterChip status="cancelled" label="Cancelled" />
+                      {statusChip('complete', 'Complete')}
+                      {statusChip('open', 'Open')}
+                      {statusChip('trigger pending', 'Trigger Pending')}
+                      {statusChip('rejected', 'Rejected')}
+                      {statusChip('cancelled', 'Cancelled')}
                     </div>
                   </div>
                 </div>
@@ -730,86 +751,90 @@ export default function OrderBook() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {sortedAndFilteredOrders.map((order, index) => {
-                        // A status this page has no style for keeps its own
-                        // words; it is never shown as "open" when it is not.
-                        const status = statusConfig[normaliseOrderStatus(order.order_status)] ?? {
-                          ...statusConfig.open,
-                          label: String(order.order_status ?? ''),
-                        }
-                        const StatusIcon = status.icon
-                        const canCancel = isWorkingOrder(order.order_status)
+                      {keyedRows(sortedAndFilteredOrders, (o) => o.orderid).map(
+                        ({ key, row: order }) => {
+                          // A status this page has no style for keeps its own
+                          // words; it is never shown as "open" when it is not.
+                          const status = statusConfig[normaliseOrderStatus(order.order_status)] ?? {
+                            ...statusConfig.open,
+                            label: String(order.order_status ?? ''),
+                          }
+                          const StatusIcon = status.icon
+                          const canCancel = isWorkingOrder(order.order_status)
 
-                        return (
-                          <TableRow key={`${order.orderid}-${index}`}>
-                            <TableCell className="font-medium">
-                              <ChartSymbolLink symbol={order.symbol} exchange={order.exchange} />
-                            </TableCell>
-                            <TableCell>
-                              <Badge variant="outline">{order.exchange}</Badge>
-                            </TableCell>
-                            <TableCell>
-                              <Badge
-                                variant={order.action === 'BUY' ? 'default' : 'destructive'}
-                                className={order.action === 'BUY' ? 'bg-green-500' : ''}
-                              >
-                                {order.action}
-                              </Badge>
-                            </TableCell>
-                            <TableCell className="text-right font-mono">{order.quantity}</TableCell>
-                            <TableCell className="text-right font-mono">
-                              {formatCurrency(order.price)}
-                            </TableCell>
-                            <TableCell className="text-right font-mono">
-                              {formatCurrency(order.trigger_price)}
-                            </TableCell>
-                            <TableCell>
-                              <Badge variant="secondary">{order.pricetype}</Badge>
-                            </TableCell>
-                            {!isCrypto && (
-                              <TableCell>
-                                <Badge variant="outline">{order.product}</Badge>
+                          return (
+                            <TableRow key={key}>
+                              <TableCell className="font-medium">
+                                <ChartSymbolLink symbol={order.symbol} exchange={order.exchange} />
                               </TableCell>
-                            )}
-                            <TableCell className="font-mono text-xs">{order.orderid}</TableCell>
-                            <TableCell>
-                              <div className={cn('flex items-center gap-1', status.color)}>
-                                <StatusIcon className="h-4 w-4" />
-                                <span className="text-sm">{status.label}</span>
-                              </div>
-                            </TableCell>
-                            <TableCell className="text-sm text-muted-foreground">
-                              {formatTime(order.timestamp)}
-                            </TableCell>
-                            <TableCell>
-                              {canCancel && (
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  className="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10"
-                                  onClick={() => handleCancelOrder(order.orderid)}
-                                  aria-label={`Cancel order ${order.orderid}`}
+                              <TableCell>
+                                <Badge variant="outline">{order.exchange}</Badge>
+                              </TableCell>
+                              <TableCell>
+                                <Badge
+                                  variant={order.action === 'BUY' ? 'default' : 'destructive'}
+                                  className={order.action === 'BUY' ? 'bg-green-500' : ''}
                                 >
-                                  <X className="h-4 w-4" />
-                                </Button>
+                                  {order.action}
+                                </Badge>
+                              </TableCell>
+                              <TableCell className="text-right font-mono">
+                                {order.quantity}
+                              </TableCell>
+                              <TableCell className="text-right font-mono">
+                                {formatCurrency(order.price)}
+                              </TableCell>
+                              <TableCell className="text-right font-mono">
+                                {formatCurrency(order.trigger_price)}
+                              </TableCell>
+                              <TableCell>
+                                <Badge variant="secondary">{order.pricetype}</Badge>
+                              </TableCell>
+                              {!isCrypto && (
+                                <TableCell>
+                                  <Badge variant="outline">{order.product}</Badge>
+                                </TableCell>
                               )}
-                            </TableCell>
-                            <TableCell>
-                              {canCancel && (
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  className="h-8 w-8 text-blue-500 hover:text-blue-600"
-                                  onClick={() => openModifyDialog(order)}
-                                  aria-label={`Modify order for ${order.symbol}`}
-                                >
-                                  <Pencil className="h-4 w-4" />
-                                </Button>
-                              )}
-                            </TableCell>
-                          </TableRow>
-                        )
-                      })}
+                              <TableCell className="font-mono text-xs">{order.orderid}</TableCell>
+                              <TableCell>
+                                <div className={cn('flex items-center gap-1', status.color)}>
+                                  <StatusIcon className="h-4 w-4" />
+                                  <span className="text-sm">{status.label}</span>
+                                </div>
+                              </TableCell>
+                              <TableCell className="text-sm text-muted-foreground">
+                                {formatTime(order.timestamp)}
+                              </TableCell>
+                              <TableCell>
+                                {canCancel && (
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10"
+                                    onClick={() => handleCancelOrder(order.orderid)}
+                                    aria-label={`Cancel order ${order.orderid}`}
+                                  >
+                                    <X className="h-4 w-4" />
+                                  </Button>
+                                )}
+                              </TableCell>
+                              <TableCell>
+                                {canCancel && (
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-8 w-8 text-blue-500 hover:text-blue-600"
+                                    onClick={() => openModifyDialog(order)}
+                                    aria-label={`Modify order for ${order.symbol}`}
+                                  >
+                                    <Pencil className="h-4 w-4" />
+                                  </Button>
+                                )}
+                              </TableCell>
+                            </TableRow>
+                          )
+                        }
+                      )}
                     </TableBody>
                   </Table>
                 </div>

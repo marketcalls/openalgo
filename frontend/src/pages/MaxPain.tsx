@@ -159,6 +159,7 @@ export default function MaxPain() {
     if (selectedExpiry) {
       fetchMaxPain()
     }
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- fires only on an expiry change: fetchMaxPain also changes on an exchange switch, and running it then would send a request with the new exchange and the old underlying
   }, [selectedExpiry])
 
   // Theme colors

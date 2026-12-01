@@ -159,13 +159,16 @@ export default function LatencyDashboard() {
 
   const handleRefresh = async () => {
     setIsRefreshing(true)
-    await queryClient.invalidateQueries({ queryKey: latencyKeys.all })
-    setIsRefreshing(false)
+    try {
+      await queryClient.invalidateQueries({ queryKey: latencyKeys.all })
+    } finally {
+      setIsRefreshing(false)
+    }
     showToast.success('Data refreshed', 'monitoring')
   }
 
   const handleExport = () => {
-    window.open(latencyApi.exportUrl(group), '_blank')
+    window.open(latencyApi.exportUrl(group), '_blank', 'noopener,noreferrer')
   }
 
   if (!stats) {

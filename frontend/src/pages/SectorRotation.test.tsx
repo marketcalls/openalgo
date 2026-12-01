@@ -103,6 +103,8 @@ beforeEach(() => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => ({
+      ok: true,
+      status: 200,
       json: async () => ({
         results: [{ symbol: 'RELIANCE', name: 'RELIANCE INDUSTRIES', exchange: 'NSE', token: '1' }],
       }),

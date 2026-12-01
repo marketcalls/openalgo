@@ -42,7 +42,7 @@
 
 import { useQuery } from '@tanstack/react-query'
 import { AlertCircle, Bot, SlidersHorizontal } from 'lucide-react'
-import { Fragment, useCallback, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useInsertionEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import {
   agentErrorMessage,
@@ -217,8 +217,12 @@ export default function AgentChat() {
     [setConversation]
   )
 
-  const conversationIdRef = useRef<number | null>(null)
-  conversationIdRef.current = conversationId ?? null
+  const conversationIdRef = useRef<number | null>(conversationId ?? null)
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    conversationIdRef.current = conversationId ?? null
+  })
 
   /**
    * Run one spoken question as an ordinary turn and return what to say.

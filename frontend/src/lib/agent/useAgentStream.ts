@@ -31,7 +31,7 @@
  * a fourth renderer is a `kind` and a branch in `VizBlock`, and nothing here.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useInsertionEffect, useRef, useState } from 'react'
 import {
   type AgentSurface,
   type ConfirmRequirement,
@@ -264,11 +264,15 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
   // Everything the callbacks read goes through a ref, so they stay stable for
   // the lifetime of the hook and a re-render never tears down a live run.
   const optionsRef = useRef(options)
-  optionsRef.current = options
   const messagesRef = useRef(messages)
-  messagesRef.current = messages
   const conversationIdRef = useRef(conversationId)
-  conversationIdRef.current = conversationId
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    optionsRef.current = options
+    messagesRef.current = messages
+    conversationIdRef.current = conversationId
+  })
 
   const runningRef = useRef(false)
   const abortRef = useRef<AbortController | null>(null)

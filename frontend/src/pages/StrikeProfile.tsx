@@ -144,8 +144,10 @@ function ProfilePane({
   const [range, setRange] = useState<StrikeRange>(2)
   const [scale, setScale] = useState<Scale>('global')
 
-  const strikes = data.strikes ?? []
-  const expiries = data.expiries ?? []
+  // Memoised so a reply without them does not hand every memo below a new
+  // empty array on each render.
+  const strikes = useMemo(() => data.strikes ?? [], [data.strikes])
+  const expiries = useMemo(() => data.expiries ?? [], [data.expiries])
   const spot = data.spot_price ?? 0
   const colors = metricColors(metric, isDark)
   const label = METRIC_LABEL[metric]
@@ -661,6 +663,7 @@ export default function StrikeProfile() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: must fire only when the expiry selection or the loaded range changes; keying on fetchProfile would fire a stale request with mixed exchange/underlying params during an exchange switch
   useEffect(() => {
     if (selectionKey) fetchProfile()
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- each run calls this render's fetchProfile, which already holds the current underlying and exchange; re-running on its identity would fetch mid-switch with mixed exchange and underlying
   }, [selectionKey, loadedRange])
 
   useEffect(() => {

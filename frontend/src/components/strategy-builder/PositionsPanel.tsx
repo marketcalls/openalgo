@@ -443,9 +443,10 @@ export function PositionsPanel({
             <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
               Breakevens
             </span>
-            {breakevens.map((b, i) => (
+            {/* Breakevens are distinct prices (uniqueSorted roots), so each is its own key. */}
+            {breakevens.map((b) => (
               <span
-                key={i}
+                key={b}
                 className="rounded-md border bg-background px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-foreground"
               >
                 {formatCurrency(b)}

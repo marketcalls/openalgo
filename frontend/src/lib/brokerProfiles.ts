@@ -10,6 +10,7 @@
  */
 
 import { brokerConfigApi, csrfToken } from '@/api/broker-config'
+import { readJsonReply } from '@/lib/jsonReply'
 
 /** The Broker Configuration page. */
 export const BROKER_SETUP_PATH = '/broker/config'
@@ -68,7 +69,7 @@ async function postJson(url: string, payload: unknown) {
       headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf },
       body: JSON.stringify(payload),
     })
-    const body = await res.json().catch(() => null)
+    const body = await readJsonReply(res).catch(() => null)
     return { ok: res.ok && body?.status === 'success', body }
   } catch {
     return { ok: false as const, body: { message: 'Could not reach OpenAlgo. Try again.' } }
