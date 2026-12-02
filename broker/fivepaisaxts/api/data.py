@@ -1,7 +1,7 @@
 import json
 import os
 import urllib.parse
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 import pandas as pd
 import pytz
@@ -499,6 +499,58 @@ class BrokerData:
         # Include skipped symbols in results
         return skipped_symbols + results
 
+    # XTS exchange segment ids for the quotes API.
+    XTS_SEGMENT_IDS = {"NSECM": 1, "NSEFO": 2, "NSECD": 3, "BSECM": 11, "BSEFO": 12, "MCXFO": 51}
+    # 1980-01-01 00:00 IST as Unix time: XTS times count from there.
+    XTS_EPOCH = 315513000
+
+    def _with_todays_candle(self, df, exchange_segment, token, to_date):
+        """Add today's daily candle from the live quote.
+
+        XTS daily history holds finished days only, so a daily chart had no
+        candle for today and live ticks had nowhere to go. The candle is added
+        only when today's quote shows a trade made today, so a closed day
+        (weekend, holiday, mock session) gets none.
+        """
+        ist = timezone(timedelta(hours=5, minutes=30))
+        today = datetime.now(ist).date()
+        if to_date.date() < today:
+            return df
+        midnight = int(datetime(today.year, today.month, today.day, tzinfo=UTC).timestamp())
+        if len(df) and int(df["timestamp"].iloc[-1]) >= midnight:
+            return df
+        segment = self.XTS_SEGMENT_IDS.get(exchange_segment)
+        if segment is None:
+            return df
+        try:
+            response = get_api_response(
+                "/instruments/quotes",
+                self.auth_token,
+                method="POST",
+                payload={
+                    "instruments": [{"exchangeSegment": segment, "exchangeInstrumentID": token}],
+                    "xtsMessageCode": 1502,
+                    "publishFormat": "JSON",
+                },
+                feed_token=self.feed_token,
+            )
+            touchline = json.loads(response["result"]["listQuotes"][0])["Touchline"]
+            traded = datetime.fromtimestamp(touchline["LastTradedTime"] + self.XTS_EPOCH, ist)
+        except Exception as e:
+            logger.warning(f"No quote for today's daily candle: {e}")
+            return df
+        if traded.date() != today or not touchline.get("Open"):
+            return df
+        candle = {
+            "timestamp": midnight,
+            "open": touchline["Open"],
+            "high": touchline["High"],
+            "low": touchline["Low"],
+            "close": touchline["LastTradedPrice"],
+            "volume": touchline.get("TotalTradedQuantity", 0),
+        }
+        return pd.concat([df, pd.DataFrame([candle])], ignore_index=True)
+
     def get_history(self, symbol, exchange, timeframe, from_date, to_date):
         """Get historical data for a symbol"""
         try:
@@ -764,6 +816,9 @@ class BrokerData:
             # Ensure numeric columns are properly typed
             numeric_columns = ["open", "high", "low", "close", "volume"]
             final_df[numeric_columns] = final_df[numeric_columns].apply(pd.to_numeric)
+
+            if compression_value == "D":
+                final_df = self._with_todays_candle(final_df, exchange_segment, token, to_date)
 
             # Log sample timestamps for verification
             sample_time = pd.to_datetime(final_df["timestamp"].iloc[0], unit="s")
