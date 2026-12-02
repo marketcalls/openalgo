@@ -168,7 +168,8 @@ class FivepaisaXTSWebSocketClient:
 
         # Register event handlers
         self.sio.on("connect", self._on_connect)
-        self.sio.on("disconnect", self._on_disconnect)
+        sio = self.sio
+        self.sio.on("disconnect", lambda *args: self._on_disconnect_of(sio))
         self.sio.on("message", self._on_message_handler)
 
         # Register XTS specific message handlers. Each goes through
@@ -754,6 +755,20 @@ class FivepaisaXTSWebSocketClient:
         # Call external callback
         if self.on_open:
             self.on_open(self)
+
+    def _on_disconnect_of(self, sio):
+        """Socket.IO disconnect event of `sio`.
+
+        A client still closing can be replaced by a new one (see
+        _wait_until_disconnected), and its disconnect event can arrive after
+        the new one connected. That event is ignored: it would mark the new
+        connection down and report it closed. disconnect() releases the client
+        (self.sio is None) before closing it, so its close is still reported.
+        """
+        if self.sio is not None and sio is not self.sio:
+            self.logger.info("Ignored the disconnect of a replaced Socket.IO client")
+            return
+        self._on_disconnect()
 
     def _on_disconnect(self):
         """Socket.IO disconnect event handler"""

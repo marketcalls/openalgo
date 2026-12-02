@@ -8,6 +8,7 @@ the feed 60 s after every connect (a 60 s pingTimeout).
 
 import threading
 import time
+from itertools import pairwise
 
 import pytest
 from engineio import packet as eio_packet
@@ -30,6 +31,7 @@ class _FakeEio:
         self.ping_timeout = timeout
         self.state = "connected"
         self.sent = []
+        self.ping_times = []
         self.received = []
         self.handlers = {"connect": lambda: None}
         self.lock = threading.Lock()
@@ -42,6 +44,8 @@ class _FakeEio:
     def _send_packet(self, pkt):
         with self.lock:
             self.sent.append(pkt.packet_type)
+            if pkt.packet_type == eio_packet.PING:
+                self.ping_times.append(time.monotonic())
             if self.sent.count(eio_packet.PING) == 1:
                 self.first_ping.set()
             if self.sent.count(eio_packet.PING) == 3:
@@ -64,10 +68,11 @@ def test_the_client_pings_the_server_every_ping_interval(client):
     eio.handlers["connect"]()
 
     # Pings come at the server's 0.05 s interval, not at the raised idle
-    # timeout, and not faster: three take at least three intervals. Waiting
-    # on an event keeps the test steady on a slow machine.
+    # timeout, and not faster: each one at least an interval after the one
+    # before. Waiting on an event keeps the test steady on a slow machine.
     assert eio.third_ping.wait(timeout=5)
-    assert time.monotonic() - started >= 3 * 0.05 * 0.9
+    times = [started, *eio.ping_times[:3]]
+    assert all(later - earlier >= 0.05 * 0.9 for earlier, later in pairwise(times))
 
 
 def test_pings_stop_when_the_connection_closes(client):
@@ -110,3 +115,32 @@ def test_a_late_disconnect_from_the_old_connection_keeps_the_new_one_pinging(cli
     client._on_disconnect()  # the old connection's event, late
 
     assert new.third_ping.wait(timeout=5)
+
+
+def test_a_late_disconnect_from_a_replaced_client_leaves_the_new_connection_up(client):
+    """A client still closing is replaced; its disconnect event can come later."""
+    closed = []
+    client.on_close = lambda _client: closed.append(True)
+    client.sio = None
+    client._setup_socketio()
+    old = client.sio
+    client._setup_socketio()
+    client.connected = True
+
+    old.handlers["/"]["disconnect"]()
+
+    assert client.connected is True
+    assert closed == []
+
+
+def test_an_explicit_disconnect_still_reports_the_close(client):
+    closed = []
+    client.on_close = lambda _client: closed.append(True)
+    client.sio = None
+    client._setup_socketio()
+    sio = client.sio
+    client.sio = None  # disconnect() releases the client before closing it
+
+    sio.handlers["/"]["disconnect"]()
+
+    assert closed == [True]
