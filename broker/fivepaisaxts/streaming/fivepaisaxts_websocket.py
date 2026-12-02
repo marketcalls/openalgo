@@ -518,7 +518,7 @@ class FivepaisaXTSWebSocketClient:
 
         xts_message_code = self.MODE_TO_XTS_CODE.get(mode, 1501)
 
-        outcome = self._send_subscription(xts_message_code, instruments)
+        outcome = self._send_subscription(xts_message_code, instruments, mode)
         if outcome == "ok" or (outcome == "duplicate" and len(instruments) == 1):
             subscribed = list(instruments)
         elif len(instruments) == 1:
@@ -532,7 +532,10 @@ class FivepaisaXTSWebSocketClient:
             for instrument in instruments:
                 if not self.connected:
                     raise RuntimeError("Socket.IO not connected")
-                if self._send_subscription(xts_message_code, [instrument]) in ("ok", "duplicate"):
+                if self._send_subscription(xts_message_code, [instrument], mode) in (
+                    "ok",
+                    "duplicate",
+                ):
                     subscribed.append(instrument)
 
         self._remember(mode, xts_message_code, subscribed)
@@ -542,8 +545,13 @@ class FivepaisaXTSWebSocketClient:
         )
         return subscribed
 
-    def _send_subscription(self, xts_message_code: int, instruments: list[dict]) -> str:
+    def _send_subscription(
+        self, xts_message_code: int, instruments: list[dict], mode: int | None = None
+    ) -> str:
         """POST one subscription request.
+
+        XTS answers with the current quote of each instrument, which is passed
+        on for `mode`: as 1512 for LTP, which subscribes to 1501 here.
 
         Returns:
             str: "ok", "duplicate" (already subscribed) or "refused".
@@ -576,6 +584,11 @@ class FivepaisaXTSWebSocketClient:
                     try:
                         quote_data = json.loads(quote_str)
                         self.logger.info(f"[INITIAL QUOTE] Processing initial quote: {quote_data}")
+                        if (
+                            mode == self.LTP_MODE
+                            and quote_data.get("MessageCode") == fivepaisaxts_binary.TOUCHLINE
+                        ):
+                            quote_data = {**quote_data, "MessageCode": 1512}
                         if self.on_data:
                             self.on_data(self, quote_data)
                     except json.JSONDecodeError as e:

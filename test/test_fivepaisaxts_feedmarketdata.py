@@ -8,6 +8,8 @@ around 12:41 IST; the expected values come from XTS's JSON quote API (1502)
 taken within 0.2 s of each packet, an independent source.
 """
 
+import json
+import struct
 import zlib
 
 import pytest
@@ -43,6 +45,11 @@ MIXED_PACKET = bytes.fromhex(
 
 NIFTY = {"exchangeSegment": 1, "exchangeInstrumentID": "26000"}
 
+# How far a last, bid or ask price may move between a packet and the JSON
+# quote taken up to 0.2 s later: a few ticks of 0.05, far less than a wrong
+# offset or scale would give.
+PRICE_MOVE = 1.0
+
 
 def _by_key(messages):
     return {(m["MessageCode"], m["ExchangeInstrumentID"]): m for m in messages}
@@ -58,7 +65,9 @@ def test_a_packet_decodes_into_touchline_and_depth_for_nifty():
     touchline = messages[(1501, 26000)]
     assert touchline["ExchangeSegment"] == 1
     # JSON quote: LTP 25491.8, open 25929.15, high 25992.6, close 25800.6.
-    assert touchline["LastTradedPrice"] == pytest.approx(25491.8, rel=1e-4)
+    # The quote came up to 0.2 s after the packet, so the last price may have
+    # moved a few ticks; open, high and close cannot have.
+    assert touchline["LastTradedPrice"] == pytest.approx(25491.8, abs=PRICE_MOVE)
     assert (touchline["Open"], touchline["High"], touchline["Close"]) == (
         25929.15,
         25992.6,
@@ -87,9 +96,28 @@ def test_frames_for_several_instruments_in_one_packet_are_all_decoded():
         25500.0,
         25775.3,
     )
-    assert touchline["LastTradedPrice"] == pytest.approx(25504, rel=1e-3)
-    assert future["Bids"][0]["Price"] == pytest.approx(25501.8, rel=1e-3)
-    assert future["Asks"][0]["Price"] == pytest.approx(25503.1, rel=1e-3)
+    assert touchline["LastTradedPrice"] == pytest.approx(25504, abs=PRICE_MOVE)
+    assert future["Bids"][0]["Price"] == pytest.approx(25501.8, abs=PRICE_MOVE)
+    assert future["Asks"][0]["Price"] == pytest.approx(25503.1, abs=PRICE_MOVE)
+
+
+def _uncompressed_touchline_packet(segment, instrument, last_price):
+    """A packet with one uncompressed 1501 frame: NIFTY 50's recorded data
+    with another instrument and last price."""
+    [(_code, _seg, _id, data)] = [
+        f for f in fivepaisaxts_binary.frames(NIFTY_PACKET) if f[0] == fivepaisaxts_binary.TOUCHLINE
+    ]
+    data = bytearray(data)
+    struct.pack_into("<d", data, 92, last_price)  # LastTradedPrice
+    head = struct.pack("<BHhihhH", 0, 1501, segment, instrument, 1, 1, len(data))
+    return b"\x04" + head + bytes(data)
+
+
+def test_a_price_with_four_decimals_keeps_them():
+    """Currency derivatives (NSECD) tick in 0.0025."""
+    [message] = fivepaisaxts_binary.decode(_uncompressed_touchline_packet(3, 1234, 84.1225))
+
+    assert message["LastTradedPrice"] == 84.1225
 
 
 def test_a_cut_off_packet_is_refused():
@@ -251,3 +279,31 @@ def test_binary_packets_feed_the_stall_watchdog(client):
     client.sio.handlers["/"]["xts-binary-packet"](b"\x04")
 
     assert client.last_message_time is not None
+
+
+def _snapshot_reply(code):
+    quote = {
+        "MessageCode": code,
+        "ExchangeSegment": 1,
+        "ExchangeInstrumentID": 26000,
+        "Touchline": {"LastTradedPrice": 25491.8},
+    }
+    return _Response({"type": "success", "result": {"listQuotes": [json.dumps(quote)]}})
+
+
+@pytest.mark.parametrize("mode_name, expected_code", [("LTP_MODE", 1512), ("QUOTE_MODE", 1501)])
+def test_the_subscription_snapshot_reaches_the_mode_that_asked(
+    monkeypatch, client, mode_name, expected_code
+):
+    """XTS answers a subscription with the current touchline (1501 for LTP too)."""
+    from broker.fivepaisaxts.streaming import fivepaisaxts_websocket as ws
+
+    monkeypatch.setattr(ws.requests, "post", lambda url, json=None, **kw: _snapshot_reply(1501))
+    client.connected = True
+    client.market_data_token = "T"
+    received = []
+    client.on_data = lambda _client, message: received.append(message["MessageCode"])
+
+    client.subscribe("s1", getattr(client, mode_name), [NIFTY])
+
+    assert received == [expected_code]

@@ -78,12 +78,13 @@ def frames(packet: bytes):
 
 def _level(data: bytes, offset: int) -> dict:
     size, price, orders = struct.unpack_from("<qdi", data, offset)
-    return {"Size": size, "Price": round(price, 2), "TotalOrders": orders}
+    return {"Size": size, "Price": price, "TotalOrders": orders}
 
 
 def _touchline(data: bytes, shift: int = 0) -> dict:
+    # Prices are passed on unrounded: currency derivatives tick in 0.0025.
     def d(offset):
-        return round(struct.unpack_from("<d", data, offset + shift)[0], 2)
+        return struct.unpack_from("<d", data, offset + shift)[0]
 
     def q(offset):
         return struct.unpack_from("<q", data, offset + shift)[0]
