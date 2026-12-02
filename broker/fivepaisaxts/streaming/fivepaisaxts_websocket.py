@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 
 import requests
 import socketio
+from engineio import packet as engineio_packet
 
 from broker.fivepaisaxts.baseurl import BASE_URL, INTERACTIVE_URL, MARKET_DATA_URL
 from utils.logging import get_logger
@@ -87,6 +88,13 @@ class FivepaisaXTSWebSocketClient:
     # watchdog below still catches a connection that goes silent in session.
     MIN_ENGINEIO_ACTIVITY_TIMEOUT = 300
 
+    # The XTS server speaks Engine.IO 3, where the client pings the server
+    # every pingInterval and the server closes a client silent for
+    # pingTimeout. python-engineio 4 waits for server pings instead, so
+    # without these the server dropped the feed every 60 s. Used when the
+    # server announces no interval.
+    DEFAULT_ENGINEIO_PING_INTERVAL = 25.0
+
     def __init__(
         self,
         api_key: str,
@@ -144,6 +152,9 @@ class FivepaisaXTSWebSocketClient:
         self._health_thread: threading.Thread | None = None
         self._health_stop = threading.Event()
 
+        # Engine.IO 3 ping state
+        self._ping_stop = threading.Event()
+
         # Create Socket.IO client
         self._setup_socketio()
 
@@ -200,7 +211,9 @@ class FivepaisaXTSWebSocketClient:
         socketio_handler = handlers.get("connect")
 
         def on_engineio_connect():
+            server_interval = float(getattr(eio, "ping_interval", 0) or 0)
             self._apply_engineio_timeout_floor(eio)
+            self._start_engineio_pings(eio, server_interval or self.DEFAULT_ENGINEIO_PING_INTERVAL)
             if socketio_handler is not None:
                 return socketio_handler()
             return None
@@ -229,6 +242,35 @@ class FivepaisaXTSWebSocketClient:
             )
         except Exception as e:
             self.logger.warning(f"Could not raise the Engine.IO idle timeout: {e}")
+
+    def _start_engineio_pings(self, eio, interval: float) -> None:
+        """Ping the Engine.IO 3 server every `interval` seconds while connected.
+
+        The server answers each ping with a pong, which python-engineio 4 does
+        not expect and would log as an error, so pongs are taken here.
+        """
+        receive = getattr(eio, "_receive_packet", None)
+        if receive is not None and not getattr(receive, "_takes_pongs", False):
+
+            def receive_packet(pkt):
+                if pkt.packet_type == engineio_packet.PONG:
+                    return None
+                return receive(pkt)
+
+            receive_packet._takes_pongs = True
+            eio._receive_packet = receive_packet
+
+        self._ping_stop.set()
+        stop = self._ping_stop = threading.Event()
+
+        def ping_loop():
+            while not stop.wait(interval) and getattr(eio, "state", None) == "connected":
+                eio._send_packet(engineio_packet.Packet(engineio_packet.PING))
+
+        threading.Thread(target=ping_loop, daemon=True, name="fivepaisaxts-engineio-ping").start()
+
+    def _stop_engineio_pings(self) -> None:
+        self._ping_stop.set()
 
     def _close_socketio(self, sio) -> None:
         """Close a socketio.Client and its Engine.IO transport.
@@ -421,6 +463,7 @@ class FivepaisaXTSWebSocketClient:
         self.running = False
         self.connected = False
         self._stop_health_check()
+        self._stop_engineio_pings()
 
         # Close the transport even when it is not marked connected (mid-connect
         # or still closing), then release the client.
@@ -715,6 +758,7 @@ class FivepaisaXTSWebSocketClient:
         """Socket.IO disconnect event handler"""
         self.connected = False
         self._stop_health_check()
+        self._stop_engineio_pings()
         self.logger.info("Disconnected from Fivepaisa XTS Socket.IO")
 
         # Call external callback
