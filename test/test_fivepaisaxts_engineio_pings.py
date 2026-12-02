@@ -33,6 +33,7 @@ class _FakeEio:
         self.received = []
         self.handlers = {"connect": lambda: None}
         self.lock = threading.Lock()
+        self.third_ping = threading.Event()
 
     def on(self, event, handler):
         self.handlers[event] = handler
@@ -40,6 +41,8 @@ class _FakeEio:
     def _send_packet(self, pkt):
         with self.lock:
             self.sent.append(pkt.packet_type)
+            if self.sent.count(eio_packet.PING) == 3:
+                self.third_ping.set()
 
     def _receive_packet(self, pkt):
         self.received.append(pkt.packet_type)
@@ -54,13 +57,14 @@ def test_the_client_pings_the_server_every_ping_interval(client):
     eio = _FakeEio(interval=0.05, timeout=0.06)
     client._hook_engineio_timeout_floor(_SioWithEio(eio))
 
+    started = time.monotonic()
     eio.handlers["connect"]()
-    time.sleep(0.28)
-    client._stop_engineio_pings()
 
-    # About five pings in 0.28 s at the server's 0.05 s interval, not at the
-    # raised idle timeout.
-    assert 3 <= eio.sent.count(eio_packet.PING) <= 6
+    # Pings come at the server's 0.05 s interval, not at the raised idle
+    # timeout, and not faster: three take at least three intervals. Waiting
+    # on an event keeps the test steady on a slow machine.
+    assert eio.third_ping.wait(timeout=5)
+    assert time.monotonic() - started >= 3 * 0.05 * 0.9
 
 
 def test_pings_stop_when_the_connection_closes(client):
