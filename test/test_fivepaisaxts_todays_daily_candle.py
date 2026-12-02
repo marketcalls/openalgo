@@ -159,3 +159,11 @@ def test_no_history_and_a_trade_today_gives_todays_candle_only(xts):
 
     assert list(df["timestamp"]) == [TODAY]
     assert df.iloc[0]["close"] == 1342.2
+
+
+def test_a_range_that_starts_after_today_gets_no_candle(xts):
+    xts["history"] = ""
+
+    df = _daily("2026-12-03", "2026-12-04")
+
+    assert len(df) == 0

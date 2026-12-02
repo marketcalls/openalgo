@@ -507,17 +507,18 @@ class BrokerData:
     XTS_EPOCH = 315513000
     XTS_EPOCH_BY_SEGMENT = {11: XTS_EPOCH + 86400, 12: XTS_EPOCH + 86400}
 
-    def _with_todays_candle(self, df, exchange_segment, token, to_date):
+    def _with_todays_candle(self, df, exchange_segment, token, from_date, to_date):
         """Add today's daily candle from the live quote.
 
         XTS daily history holds finished days only, so a daily chart had no
         candle for today and live ticks had nowhere to go. The candle is added
         only when today's quote shows a trade made today, so a closed day
-        (weekend, holiday, mock session) gets none.
+        (weekend, holiday, mock session) gets none, and only when today is in
+        the requested range.
         """
         ist = timezone(timedelta(hours=5, minutes=30))
         today = datetime.now(ist).date()
-        if to_date.date() < today:
+        if not from_date.date() <= today <= to_date.date():
             return df
         midnight = int(datetime(today.year, today.month, today.day, tzinfo=UTC).timestamp())
         if len(df) and int(df["timestamp"].iloc[-1]) >= midnight:
@@ -722,7 +723,7 @@ class BrokerData:
                 empty = pd.DataFrame(
                     columns=["timestamp", "open", "high", "low", "close", "volume"]
                 )
-                return self._with_todays_candle(empty, exchange_segment, token, to_date)
+                return self._with_todays_candle(empty, exchange_segment, token, from_date, to_date)
             final_df = pd.concat(dfs, ignore_index=True)
 
             # Sort by timestamp and remove duplicates
@@ -757,7 +758,9 @@ class BrokerData:
             final_df[numeric_columns] = final_df[numeric_columns].apply(pd.to_numeric)
 
             if compression_value == "D":
-                final_df = self._with_todays_candle(final_df, exchange_segment, token, to_date)
+                final_df = self._with_todays_candle(
+                    final_df, exchange_segment, token, from_date, to_date
+                )
 
             # Log sample timestamps for verification
             sample_time = pd.to_datetime(final_df["timestamp"].iloc[0], unit="s")
