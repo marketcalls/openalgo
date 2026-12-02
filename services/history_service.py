@@ -30,6 +30,30 @@ _next_history_slot: float = 0.0
 _history_slot_lock = real_threading.Lock()
 
 
+def _sanitize_ohlcv_dataframe(df: pd.DataFrame) -> pd.DataFrame:
+    """Normalize candle OHLCV invariants so malformed broker bars do not break charts."""
+    if df.empty:
+        return df
+    df = df.copy()
+    for col in ("open", "high", "low", "close"):
+        if col in df.columns:
+            df[col] = pd.to_numeric(df[col], errors="coerce")
+    required = [c for c in ("timestamp", "open", "high", "low", "close") if c in df.columns]
+    if required:
+        df = df.dropna(subset=required)
+    if df.empty:
+        return df
+    if all(c in df.columns for c in ("open", "high", "low", "close")):
+        ohlc = df[["open", "high", "low", "close"]]
+        df["high"] = ohlc.max(axis=1)
+        df["low"] = ohlc.min(axis=1)
+    if "volume" in df.columns:
+        df["volume"] = pd.to_numeric(df["volume"], errors="coerce").fillna(0).clip(lower=0)
+    if "oi" not in df.columns:
+        df["oi"] = 0
+    return df
+
+
 def _enforce_rate_limit(*, background: bool = False):
     """Wait for this request's turn (~3 per second).
 
@@ -156,9 +180,7 @@ def get_history_with_auth(
         if not isinstance(df, pd.DataFrame):
             raise ValueError("Invalid data format returned from broker")
 
-        # Ensure all responses include 'oi' field, set to 0 if not present
-        if "oi" not in df.columns:
-            df["oi"] = 0
+        df = _sanitize_ohlcv_dataframe(df)
 
         return True, {"status": "success", "data": df.to_dict(orient="records")}, 200
     except BrokerBusyError as e:
@@ -228,9 +250,7 @@ def get_history_from_db(
                 404,
             )
 
-        # Ensure 'oi' column exists
-        if "oi" not in df.columns:
-            df["oi"] = 0
+        df = _sanitize_ohlcv_dataframe(df)
 
         # Reorder columns to match API response format
         columns = ["timestamp", "open", "high", "low", "close", "volume", "oi"]

@@ -92,3 +92,43 @@ def test_non_dataframe_from_broker_is_reported_as_an_error(broker, malformed):
         "status": "error",
         "message": "Invalid data format returned from broker",
     }
+
+
+def test_malformed_ohlcv_candles_are_sanitized(broker):
+    malformed = [
+        {
+            "timestamp": 1_796_182_200,
+            "open": 326.7,
+            "high": 330.0,
+            "low": 328.4,
+            "close": 329.3,
+            "volume": -5,
+        },
+        {
+            "timestamp": 1_796_182_260,
+            "open": 331.0,
+            "high": 329.0,
+            "low": 328.0,
+            "close": 330.0,
+            "volume": 100,
+        },
+        {
+            "timestamp": 1_796_182_320,
+            "open": None,
+            "high": 332.0,
+            "low": 330.0,
+            "close": 331.0,
+            "volume": 50,
+        },
+    ]
+
+    success, response, status = broker(pd.DataFrame(malformed))
+
+    assert (success, status) == (True, 200)
+    assert len(response["data"]) == 2
+    first, second = response["data"]
+    assert first["low"] == 326.7
+    assert first["high"] == 330.0
+    assert first["volume"] == 0
+    assert second["high"] == 331.0
+    assert second["low"] == 328.0
