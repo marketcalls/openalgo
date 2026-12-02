@@ -11,6 +11,7 @@ import socketio
 from engineio import packet as engineio_packet
 
 from broker.fivepaisaxts.baseurl import BASE_URL, INTERACTIVE_URL, MARKET_DATA_URL
+from broker.fivepaisaxts.streaming import fivepaisaxts_binary
 from utils.logging import get_logger
 
 
@@ -25,11 +26,13 @@ class FivepaisaXTSWebSocketClient:
 
     # Socket.IO endpoints - Updated based on XTS API documentation
 
-    SOCKET_PATH = "/apimarketdata/socket.io"
-    API_BASE_URL = f"{MARKET_DATA_URL}/instruments/subscription"
-    API_UNSUBSCRIBE_URL = (
-        f"{MARKET_DATA_URL}/instruments/subscription"  # Same endpoint, different method
-    )
+    # 5paisa streams ticks only on /feedmarketdata, as binary packets. On
+    # /apimarketdata/socket.io a subscription is accepted but no tick ever
+    # arrives. Quotes, history and login stay on /apimarketdata.
+    FEED_URL = f"{BASE_URL.rstrip('/')}/feedmarketdata"
+    SOCKET_PATH = "/feedmarketdata/socket.io"
+    API_BASE_URL = f"{FEED_URL}/instruments/subscription"
+    API_UNSUBSCRIBE_URL = f"{FEED_URL}/instruments/subscription"  # Same endpoint, PUT
 
     # Available Actions
     SUBSCRIBE_ACTION = 1
@@ -49,8 +52,13 @@ class FivepaisaXTSWebSocketClient:
     # entry and silently fall back to 1501, which unsubscribed the wrong feed
     # for LTP and depth as soon as subscriptions were batched under ids of
     # their own.
+    #
+    # /feedmarketdata sends no 1512 (LTP) frames, so LTP subscribes to 1501
+    # too and each touchline frame is also delivered as LTP (see
+    # _on_xts_binary_packet). unsubscribe() keeps 1501 while either mode
+    # still holds the instrument.
     MODE_TO_XTS_CODE = {
-        1: 1512,  # LTP
+        1: 1501,  # LTP, taken from the touchline
         2: 1501,  # Quote
         3: 1502,  # Market depth
     }
@@ -189,6 +197,8 @@ class FivepaisaXTSWebSocketClient:
             # 1105 events (binary market data)
             ("1105-json-partial", self._on_message_1105_json_partial),
             ("1105-json-full", self._on_message_1105_json_full),
+            # Ticks on /feedmarketdata
+            ("xts-binary-packet", self._on_xts_binary_packet),
         ):
             self.sio.on(event, self._stamped(handler))
 
@@ -585,9 +595,12 @@ class FivepaisaXTSWebSocketClient:
         return "refused"
 
     def _remember(self, mode: int, xts_message_code: int, instruments: list[dict]) -> None:
-        """Record confirmed instruments, one entry each."""
+        """Record confirmed instruments, one entry per mode and instrument.
+
+        Keyed by mode, not XTS code: LTP and Quote share 1501.
+        """
         for instrument in instruments:
-            self.subscriptions[(xts_message_code, *self._instrument_key(instrument))] = {
+            self.subscriptions[(mode, *self._instrument_key(instrument))] = {
                 "mode": mode,
                 "instruments": [instrument],
                 "xts_message_code": xts_message_code,
@@ -606,10 +619,10 @@ class FivepaisaXTSWebSocketClient:
             str(instrument.get("exchangeInstrumentID")),
         )
 
-    def _forget_instruments(self, xts_message_code: int, instruments: list[dict]) -> None:
-        """Remove `instruments` from the book for this code."""
+    def _forget_instruments(self, mode: int, instruments: list[dict]) -> None:
+        """Remove `instruments` from the book for this mode."""
         for instrument in instruments:
-            self.subscriptions.pop((xts_message_code, *self._instrument_key(instrument)), None)
+            self.subscriptions.pop((mode, *self._instrument_key(instrument)), None)
 
     def unsubscribe(self, correlation_id: str, mode: int, instruments: list[dict]):
         """
@@ -629,14 +642,25 @@ class FivepaisaXTSWebSocketClient:
         # the lookup missed and every unsubscribe fell back to 1501.
         xts_message_code = self.MODE_TO_XTS_CODE.get(mode, 1501)
 
-        # Prepare unsubscription request
-        unsubscription_request = {"instruments": instruments, "xtsMessageCode": xts_message_code}
-
         # Drop these instruments from whichever stored entries hold them,
         # deleting an entry once it is empty. `self.subscriptions` is also the
         # tick filter (see _process_1105_data), so an instrument left behind
         # here keeps being accepted after it was unsubscribed.
-        self._forget_instruments(xts_message_code, instruments)
+        self._forget_instruments(mode, instruments)
+
+        # LTP and Quote share 1501: keep it at XTS while the other mode holds
+        # the instrument.
+        held = {
+            self._instrument_key(i)
+            for entry in list(self.subscriptions.values())
+            if entry.get("xts_message_code") == xts_message_code
+            for i in entry.get("instruments", [])
+        }
+        instruments = [i for i in instruments if self._instrument_key(i) not in held]
+        if not instruments:
+            self.logger.info("Unsubscribe skipped: another mode still uses these instruments")
+            return
+        unsubscription_request = {"instruments": instruments, "xtsMessageCode": xts_message_code}
 
         # Send unsubscription via HTTP PUT (different from subscription POST)
         try:
@@ -661,6 +685,36 @@ class FivepaisaXTSWebSocketClient:
             self.logger.error(f"[UNSUBSCRIPTION EXCEPTION] Error: {e}")
 
         self.logger.info(f"Unsubscribed from {len(instruments)} instruments")
+
+    def _modes_for(self, segment: int, instrument_id: int) -> set[int]:
+        """Modes currently subscribed for one instrument."""
+        key = (str(segment), str(instrument_id))
+        return {
+            entry.get("mode")
+            for entry in list(self.subscriptions.values())
+            if any(self._instrument_key(i) == key for i in entry.get("instruments", []))
+        }
+
+    def _on_xts_binary_packet(self, data):
+        """Decode a /feedmarketdata binary packet and pass each message on in
+        the shape of the JSON events: 1501 as Quote and, for LTP subscribers,
+        as 1512; 1502 as Depth."""
+        if not self.on_data:
+            return
+        try:
+            messages = fivepaisaxts_binary.decode(bytes(data))
+        except Exception as e:
+            self.logger.error(f"[XTS-BINARY] Could not decode a packet: {e}")
+            return
+        for message in messages:
+            modes = self._modes_for(message["ExchangeSegment"], message["ExchangeInstrumentID"])
+            if message["MessageCode"] == fivepaisaxts_binary.TOUCHLINE:
+                if self.QUOTE_MODE in modes:
+                    self.on_data(self, message)
+                if self.LTP_MODE in modes:
+                    self.on_data(self, {**message, "MessageCode": 1512})
+            elif message["MessageCode"] == fivepaisaxts_binary.DEPTH and self.DEPTH_MODE in modes:
+                self.on_data(self, message)
 
     def _stamped(self, handler):
         """Wrap a market-data handler so it records when data last arrived."""
