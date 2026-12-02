@@ -26,6 +26,9 @@ import zlib
 
 # 1980-01-01 00:00 IST as Unix time: add to an XTS time to get Unix time.
 XTS_EPOCH = 315513000
+# BSE segments (11 cash, 12 F&O) count from 1980-01-02 IST: live BSE quotes
+# read exactly one day behind with the NSE epoch (measured 2026-12-02).
+XTS_EPOCH_BY_SEGMENT = {11: XTS_EPOCH + 86400, 12: XTS_EPOCH + 86400}
 
 TOUCHLINE = 1501
 DEPTH = 1502
@@ -81,7 +84,7 @@ def _level(data: bytes, offset: int) -> dict:
     return {"Size": size, "Price": price, "TotalOrders": orders}
 
 
-def _touchline(data: bytes, shift: int = 0) -> dict:
+def _touchline(data: bytes, shift: int = 0, epoch: int = XTS_EPOCH) -> dict:
     # Prices are passed on unrounded: currency derivatives tick in 0.0025.
     def d(offset):
         return struct.unpack_from("<d", data, offset + shift)[0]
@@ -101,8 +104,8 @@ def _touchline(data: bytes, shift: int = 0) -> dict:
         "TotalSellQuantity": q(_TOTAL_SELL_QUANTITY),
         "TotalTradedQuantity": q(_TOTAL_TRADED_QUANTITY),
         "AverageTradedPrice": d(_AVERAGE_TRADED_PRICE),
-        "LastTradedTime": i(_LAST_TRADED_TIME) + XTS_EPOCH,
-        "LastUpdateTime": struct.unpack_from("<i", data, _EXCHANGE_TIME)[0] + XTS_EPOCH,
+        "LastTradedTime": i(_LAST_TRADED_TIME) + epoch,
+        "LastUpdateTime": struct.unpack_from("<i", data, _EXCHANGE_TIME)[0] + epoch,
         "PercentChange": round(struct.unpack_from("<d", data, _PERCENT_CHANGE + shift)[0], 4),
         "Open": d(_OPEN),
         "High": d(_HIGH),
@@ -117,15 +120,16 @@ def decode(packet: bytes) -> list[dict]:
     messages = []
     for code, segment, instrument, data in frames(packet):
         head = {"MessageCode": code, "ExchangeSegment": segment, "ExchangeInstrumentID": instrument}
+        epoch = XTS_EPOCH_BY_SEGMENT.get(segment, XTS_EPOCH)
         if code == TOUCHLINE and len(data) >= _CLOSE + 8:
-            messages.append({**head, **_touchline(data)})
+            messages.append({**head, **_touchline(data, epoch=epoch)})
         elif code == DEPTH and len(data) >= _CLOSE + DEPTH_TOUCHLINE_SHIFT + 8:
             messages.append(
                 {
                     **head,
                     "Bids": [_level(data, _DEPTH_BIDS + 4 + n * _LEVEL) for n in range(_LEVELS)],
                     "Asks": [_level(data, _DEPTH_ASKS + 4 + n * _LEVEL) for n in range(_LEVELS)],
-                    "Touchline": _touchline(data, DEPTH_TOUCHLINE_SHIFT),
+                    "Touchline": _touchline(data, DEPTH_TOUCHLINE_SHIFT, epoch),
                 }
             )
     return messages

@@ -101,7 +101,7 @@ def test_frames_for_several_instruments_in_one_packet_are_all_decoded():
     assert future["Asks"][0]["Price"] == pytest.approx(25503.1, abs=PRICE_MOVE)
 
 
-def _uncompressed_touchline_packet(segment, instrument, last_price):
+def _uncompressed_touchline_packet(segment, instrument, last_price, last_traded_time=None):
     """A packet with one uncompressed 1501 frame: NIFTY 50's recorded data
     with another instrument and last price."""
     [(_code, _seg, _id, data)] = [
@@ -109,6 +109,8 @@ def _uncompressed_touchline_packet(segment, instrument, last_price):
     ]
     data = bytearray(data)
     struct.pack_into("<d", data, 92, last_price)  # LastTradedPrice
+    if last_traded_time is not None:
+        struct.pack_into("<i", data, 140, last_traded_time)  # LastTradedTime
     head = struct.pack("<BHhihhH", 0, 1501, segment, instrument, 1, 1, len(data))
     return b"\x04" + head + bytes(data)
 
@@ -118,6 +120,23 @@ def test_a_price_with_four_decimals_keeps_them():
     [message] = fivepaisaxts_binary.decode(_uncompressed_touchline_packet(3, 1234, 84.1225))
 
     assert message["LastTradedPrice"] == 84.1225
+
+
+@pytest.mark.parametrize(
+    "segment, xts_time",
+    [
+        (1, 1479904896),  # NSE cash: seconds since 1980-01-01 IST
+        (11, 1479904896 - 86400),  # BSE cash: seconds since 1980-01-02 IST
+        (12, 1479904896 - 86400),  # BSE F&O
+    ],
+)
+def test_trade_times_become_unix_seconds_on_nse_and_bse(segment, xts_time):
+    """Measured on 2 Dec 2026: live BSE quotes read one day behind with NSE's epoch."""
+    packet = _uncompressed_touchline_packet(segment, 1234, 100.0, xts_time)
+
+    [message] = fivepaisaxts_binary.decode(packet)
+
+    assert message["LastTradedTime"] == 1795417896  # 2026-11-23 12:41:36 IST
 
 
 def test_a_cut_off_packet_is_refused():
