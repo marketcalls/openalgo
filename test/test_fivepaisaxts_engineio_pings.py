@@ -33,6 +33,7 @@ class _FakeEio:
         self.received = []
         self.handlers = {"connect": lambda: None}
         self.lock = threading.Lock()
+        self.first_ping = threading.Event()
         self.third_ping = threading.Event()
 
     def on(self, event, handler):
@@ -41,6 +42,8 @@ class _FakeEio:
     def _send_packet(self, pkt):
         with self.lock:
             self.sent.append(pkt.packet_type)
+            if self.sent.count(eio_packet.PING) == 1:
+                self.first_ping.set()
             if self.sent.count(eio_packet.PING) == 3:
                 self.third_ping.set()
 
@@ -71,6 +74,7 @@ def test_pings_stop_when_the_connection_closes(client):
     eio = _FakeEio(interval=0.05, timeout=0.06)
     client._hook_engineio_timeout_floor(_SioWithEio(eio))
     eio.handlers["connect"]()
+    assert eio.first_ping.wait(timeout=5)  # pinging works before the close
 
     eio.state = "disconnected"
     time.sleep(0.15)
@@ -91,3 +95,18 @@ def test_the_servers_pong_is_taken_quietly(client):
     eio._receive_packet(eio_packet.Packet(eio_packet.MESSAGE, "x"))
 
     assert eio.received == [eio_packet.MESSAGE]
+
+
+def test_a_late_disconnect_from_the_old_connection_keeps_the_new_one_pinging(client):
+    """The old transport's disconnect event can arrive after the new one connected."""
+    old = _FakeEio(interval=0.05, timeout=0.06)
+    client._hook_engineio_timeout_floor(_SioWithEio(old))
+    old.handlers["connect"]()
+    old.state = "disconnected"
+    new = _FakeEio(interval=0.05, timeout=0.06)
+    client._hook_engineio_timeout_floor(_SioWithEio(new))
+    new.handlers["connect"]()
+
+    client._on_disconnect()  # the old connection's event, late
+
+    assert new.third_ping.wait(timeout=5)

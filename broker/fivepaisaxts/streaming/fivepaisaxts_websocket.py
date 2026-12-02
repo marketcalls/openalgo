@@ -270,6 +270,7 @@ class FivepaisaXTSWebSocketClient:
         threading.Thread(target=ping_loop, daemon=True, name="fivepaisaxts-engineio-ping").start()
 
     def _stop_engineio_pings(self) -> None:
+        """Stop the current ping loop at once (an explicit disconnect)."""
         self._ping_stop.set()
 
     def _close_socketio(self, sio) -> None:
@@ -758,7 +759,9 @@ class FivepaisaXTSWebSocketClient:
         """Socket.IO disconnect event handler"""
         self.connected = False
         self._stop_health_check()
-        self._stop_engineio_pings()
+        # The ping loop ends by itself once its own transport is no longer
+        # connected. Stopping it here could stop a newer connection's pings:
+        # the old transport's disconnect event can arrive after it connected.
         self.logger.info("Disconnected from Fivepaisa XTS Socket.IO")
 
         # Call external callback
