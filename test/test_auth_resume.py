@@ -640,3 +640,112 @@ def test_resume_non_json_401_revokes_across_adapters(monkeypatch, app_context, b
     assert auth_bp_module._try_resume_broker_session("rajandran") is None
     assert len(revoked_calls) == 1
     assert revoked_calls[0][3]["revoke"] is True
+
+
+def test_resume_flattrade_non_json_positionbook_refuses_without_revoking(monkeypatch, app_context):
+    """Non-JSON PositionBook failure must abort resume without revoking or resuming."""
+    import broker.flattrade.api.funds as flattrade_funds
+
+    session["user"] = "rajandran"
+    monkeypatch.setenv("BROKER_API_KEY", "USER123:::APIKEY123")
+    monkeypatch.setattr(
+        auth_db, "get_auth_token_dbquery", lambda username: _auth_record("flattrade")
+    )
+    monkeypatch.setattr(auth_db, "decrypt_token", lambda token: "flattrade-token")
+    monkeypatch.setattr(flattrade_funds.DATA_LIMITER, "acquire", lambda: None)
+
+    revoked_calls = []
+    monkeypatch.setattr(
+        auth_db,
+        "upsert_auth",
+        lambda name, token, broker, **kwargs: revoked_calls.append((name, token, broker, kwargs)),
+    )
+    monkeypatch.setattr(
+        auth_utils,
+        "handle_auth_success",
+        lambda **kwargs: pytest.fail("malformed PositionBook response must not resume session"),
+    )
+
+    class _FakeHttpClient:
+        def post(self, url, *args, **kwargs):
+            if "Limits" in url:
+                return httpx.Response(200, json={"stat": "Ok", "cash": "100.00"})
+            return httpx.Response(502, text="<html>502 Bad Gateway</html>")
+
+    monkeypatch.setattr(flattrade_funds, "get_httpx_client", lambda: _FakeHttpClient())
+    assert auth_bp_module._try_resume_broker_session("rajandran") is None
+    assert revoked_calls == []
+
+
+@pytest.mark.parametrize("broker_name", ["dhan", "dhan_sandbox"])
+def test_resume_dhan_adapters_reject_non_dict_200_responses_without_revoking(
+    monkeypatch, app_context, broker_name
+):
+    """Dhan adapters must treat non-dict 200 JSON payloads as inconclusive failures."""
+    funds_mod = importlib.import_module(f"broker.{broker_name}.api.funds")
+
+    session["user"] = "rajandran"
+    monkeypatch.setenv("BROKER_API_KEY", "110011:::dhan-secret")
+    monkeypatch.setattr(
+        auth_db, "get_auth_token_dbquery", lambda username: _auth_record(broker_name)
+    )
+    monkeypatch.setattr(auth_db, "decrypt_token", lambda token: "dhan-token")
+
+    revoked_calls = []
+    monkeypatch.setattr(
+        auth_db,
+        "upsert_auth",
+        lambda name, token, broker, **kwargs: revoked_calls.append((name, token, broker, kwargs)),
+    )
+    monkeypatch.setattr(
+        auth_utils,
+        "handle_auth_success",
+        lambda **kwargs: pytest.fail("non-dict 200 response must not resume session"),
+    )
+
+    class _FakeHttpClient:
+        def __init__(self, text):
+            self._text = text
+
+        def get(self, url, headers=None, timeout=None):
+            return SimpleNamespace(status_code=200, text=self._text)
+
+    for raw_body in ("[]", "true", '"ok"'):
+        monkeypatch.setattr(funds_mod, "get_httpx_client", lambda b=raw_body: _FakeHttpClient(b))
+        assert auth_bp_module._try_resume_broker_session("rajandran") is None
+        assert revoked_calls == []
+
+
+@pytest.mark.parametrize("broker_name", ["dhan", "dhan_sandbox"])
+def test_dhan_adapters_get_margin_data_returns_empty_on_malformed_or_non_dict_payload(
+    monkeypatch, broker_name
+):
+    """Dhan get_margin_data returns {} on parse/non-dict errors and marks only confirmed 401s."""
+    funds_mod = importlib.import_module(f"broker.{broker_name}.api.funds")
+    monkeypatch.setenv("BROKER_API_KEY", "110011:::dhan-secret")
+
+    class _FakeHttpClient:
+        def __init__(self, status_code, text):
+            self._status_code = status_code
+            self._text = text
+
+        def get(self, url, headers=None, timeout=None):
+            return SimpleNamespace(status_code=self._status_code, text=self._text)
+
+    for status_code, raw_body, expect_rejected in (
+        (200, "<html>unexpected</html>", False),
+        (200, "[]", False),
+        (401, "<html>401 Unauthorized</html>", True),
+    ):
+        auth_utils.begin_broker_auth_check()
+        try:
+            monkeypatch.setattr(
+                funds_mod,
+                "get_httpx_client",
+                lambda sc=status_code, b=raw_body: _FakeHttpClient(sc, b),
+            )
+            assert funds_mod.get_margin_data("dhan-token") == {}
+            reason = auth_utils.consume_broker_auth_rejection(end=True)
+            assert bool(reason) is expect_rejected
+        finally:
+            auth_utils.consume_broker_auth_rejection(end=True)

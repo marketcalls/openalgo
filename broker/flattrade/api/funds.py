@@ -51,7 +51,7 @@ def fetch_data(endpoint, payload, headers, client, retry_count=0):
         logger.error(
             f"Non-JSON Flattrade response (HTTP {response.status_code}): {response.text[:200]!r}"
         )
-        return {}
+        raise
 
     # A funds call can be the first request to meet a lower ceiling. Without
     # this it returns a rejection that get_margin_data reads as empty funds and

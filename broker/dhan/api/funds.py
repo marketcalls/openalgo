@@ -53,7 +53,8 @@ def test_auth_token(auth_token):
             return False, str(error_msg)
         response_data = json.loads(res.text)
         if not isinstance(response_data, dict):
-            response_data = {}
+            maybe_mark_http_auth_rejection(res, response_data, broker_label="Dhan")
+            return False, f"Unexpected auth response type: {type(response_data).__name__}"
 
         # Check for authentication errors
         if response_data.get("errorType") == "Invalid_Authentication":
@@ -123,22 +124,10 @@ def get_margin_data(auth_token):
         margin_data = json.loads(res.text)
     except Exception:
         maybe_mark_http_auth_rejection(res, broker_label="Dhan")
-        return {
-            "availablecash": "0.00",
-            "collateral": "0.00",
-            "m2munrealized": "0.00",
-            "m2mrealized": "0.00",
-            "utiliseddebits": "0.00",
-        }
+        return {}
     if not isinstance(margin_data, dict):
         maybe_mark_http_auth_rejection(res, margin_data, broker_label="Dhan")
-        return {
-            "availablecash": "0.00",
-            "collateral": "0.00",
-            "m2munrealized": "0.00",
-            "m2mrealized": "0.00",
-            "utiliseddebits": "0.00",
-        }
+        return {}
 
     logger.info(f"Funds Details: {margin_data}")
 
