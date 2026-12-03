@@ -101,7 +101,10 @@ curl -X POST http://127.0.0.1:5000/api/v1/orderbook \
 | symbol | string | Trading symbol |
 | exchange | string | Exchange code |
 | action | string | BUY or SELL |
-| quantity | string | Order quantity |
+| quantity | string or number | Original order quantity |
+| filled_quantity | number | Executed quantity, when confirmed by the broker |
+| cancelled_quantity | number | Cancelled quantity, when confirmed by the broker |
+| average_price | number | Broker-reported cumulative execution average, when available |
 | price | number | Order price |
 | trigger_price | number | Trigger price for SL orders |
 | pricetype | string | MARKET, LIMIT, SL, SL-M |

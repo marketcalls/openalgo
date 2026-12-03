@@ -210,3 +210,36 @@ describe('OrderBook stop-loss orders', () => {
     ).toBeInTheDocument()
   })
 })
+
+describe('OrderBook executions', () => {
+  it('shows a partial fill, confirmed cancellation and average alongside the original limit price', async () => {
+    const partial = order({
+      quantity: 100,
+      filled_quantity: 40,
+      cancelled_quantity: 60,
+      average_price: 251.5,
+      price: 252,
+      order_status: 'cancelled',
+    })
+    await renderOrderBook([partial])
+
+    const row = rowOf(partial.symbol)
+    expect(row.getByText('40 / 100 filled')).toBeVisible()
+    expect(row.getByText('60 cancelled')).toBeVisible()
+    expect(row.getByText(/Avg.*251\.50/)).toBeVisible()
+    expect(row.getByText(/252\.00/)).toBeVisible()
+    expect(row.getByText('cancelled')).toBeVisible()
+    expect(row.queryByRole('button', { name: /Cancel order/ })).not.toBeInTheDocument()
+  })
+
+  it('distinguishes a confirmed zero fill from an omitted fill count', async () => {
+    const zero = order({ quantity: 100, filled_quantity: 0 })
+    const unknown = order({ symbol: 'TCS', orderid: '2', quantity: 100, order_status: 'cancelled' })
+    await renderOrderBook([zero, unknown])
+
+    expect(rowOf(zero.symbol).getByText('0 / 100 filled')).toBeVisible()
+    const row = rowOf(unknown.symbol)
+    expect(row.getByText('100')).toBeVisible()
+    expect(row.queryByText(/filled|\d+ cancelled|Avg/)).not.toBeInTheDocument()
+  })
+})

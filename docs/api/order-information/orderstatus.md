@@ -77,13 +77,15 @@ curl -X POST http://127.0.0.1:5000/api/v1/orderstatus \
 | symbol | string | Trading symbol |
 | exchange | string | Exchange code |
 | action | string | BUY or SELL |
-| quantity | string | Order quantity |
+| quantity | string or number | Original order quantity |
+| filled_quantity | number | Executed quantity, when confirmed by the broker |
+| cancelled_quantity | number | Cancelled quantity, when confirmed by the broker |
 | price | number | Order price (0 for MARKET orders) |
 | trigger_price | number | Trigger price for SL orders |
 | pricetype | string | MARKET, LIMIT, SL, SL-M |
 | product | string | MIS, CNC, NRML |
 | order_status | string | Current order status |
-| average_price | number | Average execution price |
+| average_price | number or null | On Kite and Groww, the cumulative execution average, zero for a confirmed zero fill, or null when the price cannot be verified |
 | timestamp | string | Order timestamp |
 
 ## Order Status Values

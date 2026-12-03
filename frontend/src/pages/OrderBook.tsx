@@ -699,7 +699,7 @@ export default function OrderBook() {
                               ))}
                           </div>
                         </TableHead>
-                        <TableHead className="w-[70px] text-right">Qty</TableHead>
+                        <TableHead className="w-[100px] text-right">Qty</TableHead>
                         <TableHead
                           className="w-[100px] text-right cursor-pointer hover:bg-muted/50 transition-colors"
                           onClick={() => requestSort('price')}
@@ -779,10 +779,23 @@ export default function OrderBook() {
                                 </Badge>
                               </TableCell>
                               <TableCell className="text-right font-mono">
-                                {order.quantity}
+                                {order.filled_quantity == null
+                                  ? order.quantity
+                                  : `${order.filled_quantity} / ${order.quantity} filled`}
+                                {order.cancelled_quantity != null &&
+                                  order.cancelled_quantity > 0 && (
+                                    <div className="text-xs text-muted-foreground">
+                                      {order.cancelled_quantity} cancelled
+                                    </div>
+                                  )}
                               </TableCell>
                               <TableCell className="text-right font-mono">
                                 {formatCurrency(order.price)}
+                                {order.average_price != null && order.average_price > 0 && (
+                                  <div className="text-xs text-muted-foreground">
+                                    Avg {formatCurrency(order.average_price)}
+                                  </div>
+                                )}
                               </TableCell>
                               <TableCell className="text-right font-mono">
                                 {formatCurrency(order.trigger_price)}

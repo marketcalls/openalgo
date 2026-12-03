@@ -108,6 +108,10 @@ def test_order_status_reports_cancelled_partial_fill_without_guessing_from_posit
         patch("database.settings_db.get_analyze_mode", return_value=False),
         patch("broker.zerodha.api.order_api.get_order_book", return_value={"data": rows}),
         patch("broker.zerodha.mapping.order_data.get_oa_symbol", return_value="SBIN"),
+        patch(
+            "services.orderstatus_service.get_tradebook",
+            return_value=(True, {"status": "success", "data": []}, 200),
+        ),
         patch("services.orderstatus_service.log_executor.submit"),
     ):
         success, response, code = get_order_status_with_auth(

@@ -16,7 +16,7 @@ def format_decimal(value):
     return value
 
 
-def format_order_data(order_data):
+def format_order_data(order_data, *, preserve_average=False):
     """Format all numeric values in order data to 2 decimal places and adjust price for market orders, except quantity fields"""
     # Fields that should remain as integers
     quantity_fields = {
@@ -24,6 +24,7 @@ def format_order_data(order_data):
         "qty",
         "filledqty",
         "filled_quantity",
+        "cancelled_quantity",
         "tradedqty",
         "traded_quantity",
         "pendingqty",
@@ -39,7 +40,9 @@ def format_order_data(order_data):
             for key, value in item.items():
                 if isinstance(value, (int, float)):
                     # Keep quantity fields as integers when whole, preserve float for fractional (crypto spot)
-                    if key.lower() in quantity_fields:
+                    if preserve_average and key == "average_price":
+                        formatted_item[key] = value
+                    elif key.lower() in quantity_fields:
                         formatted_item[key] = int(value) if value == int(value) else value
                     else:
                         formatted_item[key] = format_decimal(value)
@@ -164,7 +167,9 @@ def get_orderbook_with_auth(
         order_data = broker_funcs["transform_order_data"](order_data)
 
         # Format numeric values to 2 decimal places
-        formatted_orders = format_order_data(order_data)
+        formatted_orders = format_order_data(
+            order_data, preserve_average=broker in ("zerodha", "groww")
+        )
         formatted_stats = format_statistics(order_stats)
 
         return (
