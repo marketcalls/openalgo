@@ -10,6 +10,7 @@ import httpx
 
 from broker.fyers.api.order_api import get_positions
 from broker.fyers.mapping.order_data import map_position_data
+from utils.auth_utils import is_confirmed_auth_error, mark_broker_auth_rejected
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 
@@ -86,7 +87,12 @@ def get_margin_data(auth_token: str) -> dict[str, str]:
         logger.debug(f"Fyers funds API response: {json.dumps(funds_data, indent=2)}")
 
         if funds_data.get("code") != 200:
+            code = funds_data.get("code")
             error_msg = funds_data.get("message", "Unknown error")
+            if response.status_code in (401, 403) or is_confirmed_auth_error(
+                error_msg, status_code=response.status_code, error_code=code
+            ):
+                mark_broker_auth_rejected(error_msg)
             logger.error(f"Error in Fyers funds API: {error_msg}")
             # API-level error (e.g. expired token) — return {} (no real data), never
             # fabricate zeros. Serve cache only for transient 429 (handled below).
@@ -196,6 +202,19 @@ def get_margin_data(auth_token: str) -> dict[str, str]:
         # Any other HTTP error (notably 401 = expired/invalid token) means we have no
         # valid funds data — return {} so the session is reported as invalid/expired,
         # never masked as a live zero-balance account.
+        err_code = None
+        err_msg = e.response.text
+        try:
+            err_body = e.response.json()
+            if isinstance(err_body, dict):
+                err_code = err_body.get("code")
+                err_msg = err_body.get("message") or err_msg
+        except Exception:
+            pass
+        if is_confirmed_auth_error(
+            err_msg, status_code=e.response.status_code, error_code=err_code
+        ):
+            mark_broker_auth_rejected(err_msg or f"Fyers HTTP {e.response.status_code}")
         logger.error(f"HTTP error {e.response.status_code} fetching Fyers funds: {e.response.text}")
         return {}
     except httpx.RequestError as e:

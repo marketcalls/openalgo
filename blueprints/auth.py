@@ -273,13 +273,30 @@ def _broker_validation_failure_reason(funds_data):
     return None
 
 
+def _confirmed_funds_rejection_reason(funds_data, failure_reason):
+    """Return a confirmed auth-rejection reason from a structured funds payload, or None."""
+    from utils.auth_utils import is_confirmed_auth_error
+
+    error_type = funds_data.get("errorType") if isinstance(funds_data, dict) else None
+    error_code = (
+        (funds_data.get("errorCode") or funds_data.get("errorcode"))
+        if isinstance(funds_data, dict)
+        else None
+    )
+    if is_confirmed_auth_error(failure_reason, error_type=error_type, error_code=error_code):
+        return failure_reason
+    return None
 
 def _revoke_expired_broker_session(username, broker, auth_token):
     """Mark an expired stored broker session revoked if it is still unchanged."""
     from database.auth_db import AuthCommitRefused, upsert_auth
 
     def _still_same_expired_session():
-        return None if _stored_session_unchanged(username, broker, auth_token) else ("changed", "session changed")
+        return (
+            None
+            if _stored_session_unchanged(username, broker, auth_token)
+            else ("changed", "session changed")
+        )
 
     try:
         upsert_auth(
@@ -311,7 +328,13 @@ def _try_resume_broker_session(username):
     with normal broker OAuth flow.
     """
     from database.auth_db import decrypt_token, get_auth_token_dbquery
-    from utils.auth_utils import begin_broker_login, end_broker_login
+    from utils.auth_utils import (
+        begin_broker_auth_check,
+        begin_broker_login,
+        consume_broker_auth_rejection,
+        end_broker_login,
+        is_confirmed_auth_error,
+    )
     from utils.broker_keys import BrokerKeysRefused, publication_generation
 
     try:
@@ -342,31 +365,51 @@ def _try_resume_broker_session(username):
 
         # Validate token with a lightweight broker API call (funds)
         import importlib
+
+        begin_broker_auth_check()
         try:
             broker_module = importlib.import_module(f"broker.{broker}.api.funds")
             if hasattr(broker_module, "test_auth_token"):
                 is_valid, error_message = broker_module.test_auth_token(auth_token)
                 if not is_valid:
-                    logger.info(
-                        f"Broker token expired or invalid for {username}: {error_message}"
+                    confirmed_reason = consume_broker_auth_rejection() or (
+                        error_message if is_confirmed_auth_error(error_message) else None
                     )
-                    _revoke_expired_broker_session(username, broker, auth_token)
+                    if confirmed_reason:
+                        logger.info(
+                            f"Broker token expired or invalid for {username}: {confirmed_reason}"
+                        )
+                        _revoke_expired_broker_session(username, broker, auth_token)
+                    else:
+                        logger.warning(
+                            f"Inconclusive broker auth check for {username} ({broker}): {error_message}; keeping stored session"
+                        )
                     return None
             funds_data = broker_module.get_margin_data(auth_token)
+            confirmed_reason = consume_broker_auth_rejection()
             failure_reason = _broker_validation_failure_reason(funds_data)
             if failure_reason:
-                logger.info(
-                    f"Broker token expired or invalid for {username}: {failure_reason}"
-                )
-                _revoke_expired_broker_session(username, broker, auth_token)
-                return None
-            # get_margin_data returns {} on failure (doesn't raise) — treat empty as invalid
-            if not funds_data:
-                logger.info(f"Broker token expired or invalid for {username} (empty funds response)")
-                _revoke_expired_broker_session(username, broker, auth_token)
+                if not confirmed_reason:
+                    confirmed_reason = _confirmed_funds_rejection_reason(funds_data, failure_reason)
+                if confirmed_reason:
+                    logger.info(
+                        f"Broker token expired or invalid for {username}: {confirmed_reason}"
+                    )
+                    _revoke_expired_broker_session(username, broker, auth_token)
+                else:
+                    logger.warning(
+                        f"Inconclusive broker funds check for {username} ({broker}): {failure_reason}; keeping stored session"
+                    )
                 return None
         except Exception as e:
-            logger.info(f"Broker token validation failed for {username}: {e}")
+            confirmed_reason = consume_broker_auth_rejection()
+            if confirmed_reason:
+                logger.info(
+                    f"Broker token expired or invalid for {username}: {confirmed_reason}"
+                )
+                _revoke_expired_broker_session(username, broker, auth_token)
+            else:
+                logger.info(f"Broker token validation failed for {username}: {e}")
             return None
 
         # The session checked must still be the one stored: a logout, a
@@ -412,6 +455,7 @@ def _try_resume_broker_session(username):
         logger.error(f"Error trying to resume broker session: {e}", exc_info=True)
         return None
     finally:
+        consume_broker_auth_rejection(end=True)
         end_broker_login()
 
 

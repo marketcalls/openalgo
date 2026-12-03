@@ -8,6 +8,7 @@ from broker.nubra.api.baseurl import (
     get_nubra_headers,
     get_url,
 )
+from utils.auth_utils import mark_broker_auth_rejected
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 
@@ -41,8 +42,14 @@ def get_margin_data(auth_token):
         # answer HTTP 200 with no margin data instead of telling the user to
         # log in again; its except branch turns this into a 500 carrying the
         # message.
+        mark_broker_auth_rejected("Nubra session expired (HTTP 440)")
         logger.error("Nubra session expired (HTTP 440) fetching funds")
         raise NubraSessionExpired()
+
+    if response.status_code in (401, 403):
+        mark_broker_auth_rejected(f"Nubra HTTP {response.status_code}")
+        logger.error(f"Nubra auth failed (HTTP {response.status_code}) fetching funds")
+        return {}
 
     try:
         margin_data = json.loads(response.text)

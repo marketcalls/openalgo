@@ -1,6 +1,7 @@
 import importlib
 import os
 import re
+import threading
 import time
 from datetime import datetime, date
 from threading import Thread
@@ -33,6 +34,93 @@ logger = get_logger(__name__)
 # Timezones
 IST = pytz.timezone("Asia/Kolkata")
 UTC = pytz.utc
+
+_auth_check_state = threading.local()
+
+_CONFIRMED_AUTH_ERROR_PATTERNS = (
+    re.compile(r"\binvalid[_\s-]+auth(?:entication)?\b", re.IGNORECASE),
+    re.compile(r"\binvalid[_\s-]+(?:access[_\s-]+)?token\b", re.IGNORECASE),
+    re.compile(r"\btoken[_\s-]+(?:is[_\s-]+)?(?:expired|invalid|revoked)\b", re.IGNORECASE),
+    re.compile(r"\bexpired[_\s-]+(?:access[_\s-]+)?token\b", re.IGNORECASE),
+    re.compile(r"\bsession[_\s-]+(?:is[_\s-]+)?(?:expired|invalid|ended)\b", re.IGNORECASE),
+    re.compile(r"\bunauthorized\b", re.IGNORECASE),
+    re.compile(r"\bcould not authenticate\b", re.IGNORECASE),
+    re.compile(r"\bplease\s+(?:re-?)?login\b", re.IGNORECASE),
+    re.compile(r"\bauthentication\s+failed\b", re.IGNORECASE),
+)
+
+_CONFIRMED_AUTH_ERROR_CODES = frozenset(
+    {
+        "invalid_authentication",
+        "tokenexception",
+        "dh-901",
+        "dh-906",
+        "ag8001",
+        "ab1004",
+        "mo8001",
+        "mo8002",
+        "-8",
+        "-15",
+        "-16",
+        "-17",
+    }
+)
+
+
+def begin_broker_auth_check() -> None:
+    """Start tracking whether a resume probe receives a confirmed auth rejection."""
+    _auth_check_state.active = True
+    _auth_check_state.rejection_reason = None
+
+
+def mark_broker_auth_rejected(reason: str | None = None) -> None:
+    """Record a confirmed broker auth rejection while a resume probe is active."""
+    if not getattr(_auth_check_state, "active", False):
+        return
+    if not getattr(_auth_check_state, "rejection_reason", None):
+        _auth_check_state.rejection_reason = str(reason or "authentication rejected")
+
+
+def consume_broker_auth_rejection(*, end: bool = False) -> str | None:
+    """Return and clear any confirmed auth rejection recorded on this thread."""
+    reason = getattr(_auth_check_state, "rejection_reason", None)
+    _auth_check_state.rejection_reason = None
+    if end:
+        _auth_check_state.active = False
+    return reason
+
+
+def is_confirmed_auth_error(
+    message: object = None,
+    *,
+    status_code: int | None = None,
+    error_type: object = None,
+    error_code: object = None,
+) -> bool:
+    """Return True only when a response unambiguously indicates rejected/expired auth."""
+    if status_code in (401, 403):
+        return True
+    if status_code == 429:
+        return False
+
+    for token in (error_type, error_code):
+        if token is not None and str(token).strip().lower() in _CONFIRMED_AUTH_ERROR_CODES:
+            return True
+
+    if message is None:
+        return False
+    text = str(message).strip()
+    if not text:
+        return False
+    lowered = text.lower()
+    if (
+        "rate limit" in lowered
+        or "too many requests" in lowered
+        or "timed out" in lowered
+        or "timeout" in lowered
+    ):
+        return False
+    return any(pattern.search(text) for pattern in _CONFIRMED_AUTH_ERROR_PATTERNS)
 
 
 def get_master_contract_cutoff(broker: str):

@@ -6,9 +6,10 @@ import os
 import httpx
 
 from broker.groww.api.rate_limiter import groww_request
+from utils.auth_utils import is_confirmed_auth_error, mark_broker_auth_rejected
+from utils.broker_backpressure import BrokerBusyError
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
-from utils.broker_backpressure import BrokerBusyError
 
 logger = get_logger(__name__)
 
@@ -77,6 +78,8 @@ def get_margin_data(auth_token):
 
         # Check if the request was successful
         if response.status_code != 200:
+            if response.status_code in (401, 403):
+                mark_broker_auth_rejected(f"Groww HTTP {response.status_code}")
             logger.error(f"Error fetching margin data: HTTP {response.status_code}")
             return {}
 
@@ -86,6 +89,13 @@ def get_margin_data(auth_token):
 
         # Check if the response was successful according to Groww's status field
         if response_data.get("status") != "SUCCESS":
+            error_msg = (
+                response_data.get("error")
+                or response_data.get("message")
+                or response_data.get("status")
+            )
+            if is_confirmed_auth_error(error_msg, status_code=response.status_code):
+                mark_broker_auth_rejected(str(error_msg))
             logger.info(f"Error fetching margin data: {response_data.get('status')}")
             return {}
 

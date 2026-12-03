@@ -5,6 +5,7 @@ import os
 
 from broker.dhan_sandbox.api.baseurl import get_url
 from broker.dhan_sandbox.api.order_api import get_positions
+from utils.auth_utils import is_confirmed_auth_error, mark_broker_auth_rejected
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 
@@ -42,16 +43,36 @@ def test_auth_token(auth_token):
         url = get_url("/v2/fundlimit")
         res = client.get(url, headers=headers)
         res.status = res.status_code
+        if res.status_code in (401, 403):
+            try:
+                response_data = json.loads(res.text)
+            except Exception:
+                response_data = {}
+            error_msg = (
+                response_data.get("errorMessage")
+                or response_data.get("errors")
+                or f"Invalid authentication (HTTP {res.status_code})"
+            )
+            mark_broker_auth_rejected(error_msg)
+            return False, str(error_msg)
         response_data = json.loads(res.text)
 
         # Check for authentication errors
         if response_data.get("errorType") == "Invalid_Authentication":
             error_msg = response_data.get("errorMessage", "Invalid authentication token")
+            mark_broker_auth_rejected(error_msg)
             return False, error_msg
 
         # Check for other error types
         if response_data.get("status") == "error":
             error_msg = response_data.get("errors", "Unknown error occurred")
+            if is_confirmed_auth_error(
+                error_msg,
+                status_code=res.status_code,
+                error_type=response_data.get("errorType"),
+                error_code=response_data.get("errorCode"),
+            ):
+                mark_broker_auth_rejected(error_msg)
             return False, str(error_msg)
 
         # If we get here, authentication is valid
@@ -91,9 +112,16 @@ def get_margin_data(auth_token):
     )
 
     # Check for any API errors (auth errors, service errors, after-hours etc.)
-    if margin_data.get("errorType") or margin_data.get("status") in ("error", "failed"):
+    if res.status_code in (401, 403) or margin_data.get("errorType") or margin_data.get("status") in ("error", "failed"):
         error_type = margin_data.get("errorType", "")
         error_msg = margin_data.get("errorMessage") or margin_data.get("errors", "Unknown error")
+        if res.status_code in (401, 403) or is_confirmed_auth_error(
+            error_msg,
+            status_code=res.status_code,
+            error_type=error_type,
+            error_code=margin_data.get("errorCode"),
+        ):
+            mark_broker_auth_rejected(error_msg or f"Dhan Sandbox HTTP {res.status_code}")
         logger.error(f"Error fetching margin data: [{error_type}] {error_msg}")
         return {
             "availablecash": "0.00",

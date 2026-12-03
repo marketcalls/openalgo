@@ -2,11 +2,13 @@
 
 import atexit
 import importlib
+import json
 import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from flask import Flask, session
 
@@ -14,11 +16,14 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TEST_DB = Path(__file__).resolve().parents[1] / "tmp" / "test_auth_resume.db"
 TEST_DB.parent.mkdir(parents=True, exist_ok=True)
 os.environ.setdefault("DATABASE_URL", f"sqlite:///{TEST_DB.as_posix()}")
+os.environ.setdefault("API_KEY_PEPPER", "a" * 64)
 atexit.register(lambda: TEST_DB.unlink(missing_ok=True))
 
 import blueprints.auth as auth_bp_module  # noqa: E402
 import database.auth_db as auth_db  # noqa: E402
 import utils.auth_utils as auth_utils  # noqa: E402
+
+_REAL_STORED_SESSION_UNCHANGED = auth_bp_module._stored_session_unchanged
 
 
 @pytest.fixture(autouse=True)
@@ -63,6 +68,7 @@ def test_resume_rejects_broker_test_auth_failure(monkeypatch, app_context):
 
     monkeypatch.setattr(auth_db, "get_auth_token_dbquery", lambda username: _auth_record())
     monkeypatch.setattr(auth_db, "decrypt_token", lambda token: "plain-token")
+    monkeypatch.setattr(auth_db, "upsert_auth", lambda *args, **kwargs: None)
     monkeypatch.setattr(importlib, "import_module", lambda module_path: fake_funds)
     monkeypatch.setattr(
         auth_utils,
@@ -84,6 +90,7 @@ def test_resume_rejects_structured_funds_error(monkeypatch, app_context):
 
     monkeypatch.setattr(auth_db, "get_auth_token_dbquery", lambda username: _auth_record("zerodha"))
     monkeypatch.setattr(auth_db, "decrypt_token", lambda token: "plain-token")
+    monkeypatch.setattr(auth_db, "upsert_auth", lambda *args, **kwargs: None)
     monkeypatch.setattr(importlib, "import_module", lambda module_path: fake_funds)
     monkeypatch.setattr(
         auth_utils,
@@ -114,6 +121,7 @@ def test_resume_accepts_valid_broker_validation(monkeypatch, app_context):
 
     monkeypatch.setattr(auth_db, "get_auth_token_dbquery", lambda username: _auth_record())
     monkeypatch.setattr(auth_db, "decrypt_token", lambda token: "plain-token")
+    monkeypatch.setattr(auth_db, "upsert_auth", lambda *args, **kwargs: None)
     monkeypatch.setattr(importlib, "import_module", lambda module_path: fake_funds)
     monkeypatch.setattr(auth_utils, "handle_auth_success", fake_auth_success)
 
@@ -186,11 +194,13 @@ def test_login_get_clears_expired_existing_session(monkeypatch):
 
 
 def test_resume_revokes_unchanged_expired_session_on_funds_failure(monkeypatch, app_context):
-    """When the broker funds check rejects the stored token, mark it revoked so /broker shows Login."""
+    """Confirmed funds auth rejections revoke an unchanged stored session with a fence."""
     session["user"] = "rajandran"
     revoked_calls = []
 
-    fake_funds = SimpleNamespace(get_margin_data=lambda token: {})
+    fake_funds = SimpleNamespace(
+        get_margin_data=lambda token: {"status": "error", "message": "token expired"}
+    )
 
     monkeypatch.setattr(auth_db, "get_auth_token_dbquery", lambda username: _auth_record("fyers"))
     monkeypatch.setattr(auth_db, "decrypt_token", lambda token: "expired-fyers-token")
@@ -205,3 +215,227 @@ def test_resume_revokes_unchanged_expired_session_on_funds_failure(monkeypatch, 
     assert len(revoked_calls) == 1
     assert revoked_calls[0][:3] == ("rajandran", "", "fyers")
     assert revoked_calls[0][3]["revoke"] is True
+    fence = revoked_calls[0][3]["fence"]
+    assert callable(fence)
+    assert fence() is None
+
+
+def test_resume_does_not_revoke_on_ambiguous_empty_funds_or_rate_limit(monkeypatch, app_context):
+    """Ambiguous empty dicts or transient rate-limit payloads must fail resume without revoking."""
+    session["user"] = "rajandran"
+    revoked_calls = []
+
+    monkeypatch.setattr(auth_db, "get_auth_token_dbquery", lambda username: _auth_record("fyers"))
+    monkeypatch.setattr(auth_db, "decrypt_token", lambda token: "token-during-blip")
+    monkeypatch.setattr(
+        auth_db,
+        "upsert_auth",
+        lambda *args, **kwargs: revoked_calls.append((args, kwargs)),
+    )
+
+    for payload in ({}, {"status": "error", "message": "Rate limit exceeded"}):
+        fake_funds = SimpleNamespace(get_margin_data=lambda token, body=payload: body)
+        monkeypatch.setattr(importlib, "import_module", lambda module_path, mod=fake_funds: mod)
+        assert auth_bp_module._try_resume_broker_session("rajandran") is None
+
+    assert revoked_calls == []
+
+
+def test_resume_fyers_adapter_distinguishes_auth_rejection_from_429_and_timeout(
+    monkeypatch, app_context
+):
+    """Real Fyers adapter revokes on 401/-16 but preserves session across 429 backoff and timeouts."""
+    import broker.fyers.api.funds as fyers_funds
+
+    session["user"] = "rajandran"
+    monkeypatch.setenv("BROKER_API_KEY", "FYERS_APP-100")
+    monkeypatch.setattr(auth_db, "get_auth_token_dbquery", lambda username: _auth_record("fyers"))
+    monkeypatch.setattr(auth_db, "decrypt_token", lambda token: "fyers-token")
+
+    revoked_calls = []
+    monkeypatch.setattr(
+        auth_db,
+        "upsert_auth",
+        lambda name, token, broker, **kwargs: revoked_calls.append((name, token, broker, kwargs)),
+    )
+
+    class _FakeHttpClient:
+        def __init__(self, handler):
+            self._handler = handler
+
+        def get(self, url, headers=None, timeout=None):
+            return self._handler(url)
+
+    def _clear_fyers_state():
+        with fyers_funds._lock:
+            fyers_funds._cache.clear()
+            fyers_funds._rate_limit.clear()
+
+    # 1. HTTP 429 enters backoff, then immediate uncached backoff: neither may revoke
+    _clear_fyers_state()
+
+    def _rate_limited(url):
+        req = httpx.Request("GET", url)
+        return httpx.Response(429, json={"code": 429, "message": "Too many requests"}, request=req)
+
+    monkeypatch.setattr(fyers_funds, "get_httpx_client", lambda: _FakeHttpClient(_rate_limited))
+    assert auth_bp_module._try_resume_broker_session("rajandran") is None
+    assert auth_bp_module._try_resume_broker_session("rajandran") is None
+    assert revoked_calls == []
+
+    # 2. Transport timeout must not revoke
+    _clear_fyers_state()
+
+    def _timeout(url):
+        raise httpx.ReadTimeout("timed out", request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(fyers_funds, "get_httpx_client", lambda: _FakeHttpClient(_timeout))
+    assert auth_bp_module._try_resume_broker_session("rajandran") is None
+    assert revoked_calls == []
+
+    # 3. HTTP 401 must revoke
+    _clear_fyers_state()
+
+    def _unauthorized(url):
+        req = httpx.Request("GET", url)
+        return httpx.Response(
+            401,
+            json={"s": "error", "code": -16, "message": "Could not authenticate the user"},
+            request=req,
+        )
+
+    monkeypatch.setattr(fyers_funds, "get_httpx_client", lambda: _FakeHttpClient(_unauthorized))
+    assert auth_bp_module._try_resume_broker_session("rajandran") is None
+    assert len(revoked_calls) == 1
+
+    # 4. HTTP 200 with code=-16 API rejection must revoke
+    _clear_fyers_state()
+    revoked_calls.clear()
+
+    def _api_rejected(url):
+        req = httpx.Request("GET", url)
+        return httpx.Response(
+            200,
+            json={"s": "error", "code": -16, "message": "Could not authenticate the user"},
+            request=req,
+        )
+
+    monkeypatch.setattr(fyers_funds, "get_httpx_client", lambda: _FakeHttpClient(_api_rejected))
+    assert auth_bp_module._try_resume_broker_session("rajandran") is None
+    assert len(revoked_calls) == 1
+    assert callable(revoked_calls[0][3]["fence"])
+    assert revoked_calls[0][3]["fence"]() is None
+
+
+@pytest.mark.parametrize("broker_name", ["dhan", "dhan_sandbox"])
+def test_resume_dhan_adapters_distinguish_auth_rejection_from_transient_errors(
+    monkeypatch, app_context, broker_name
+):
+    """Dhan & Dhan Sandbox revoke on Invalid_Authentication but preserve on timeout/non-auth error."""
+    funds_mod = importlib.import_module(f"broker.{broker_name}.api.funds")
+
+    session["user"] = "rajandran"
+    monkeypatch.setenv("BROKER_API_KEY", "110011:::dhan-secret")
+    monkeypatch.setattr(
+        auth_db, "get_auth_token_dbquery", lambda username: _auth_record(broker_name)
+    )
+    monkeypatch.setattr(auth_db, "decrypt_token", lambda token: "dhan-token")
+
+    revoked_calls = []
+    monkeypatch.setattr(
+        auth_db,
+        "upsert_auth",
+        lambda name, token, broker, **kwargs: revoked_calls.append((name, token, broker, kwargs)),
+    )
+
+    class _FakeHttpClient:
+        def __init__(self, handler):
+            self._handler = handler
+
+        def get(self, url, headers=None, timeout=None):
+            return self._handler(url)
+
+    def _timeout(url):
+        raise httpx.ReadTimeout("timed out", request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(funds_mod, "get_httpx_client", lambda: _FakeHttpClient(_timeout))
+    assert auth_bp_module._try_resume_broker_session("rajandran") is None
+    assert revoked_calls == []
+
+    def _non_auth_error(url):
+        return SimpleNamespace(
+            status_code=503,
+            text=json.dumps({"status": "error", "errors": "Rate limit exceeded"}),
+        )
+
+    monkeypatch.setattr(funds_mod, "get_httpx_client", lambda: _FakeHttpClient(_non_auth_error))
+    assert auth_bp_module._try_resume_broker_session("rajandran") is None
+    assert revoked_calls == []
+
+    def _invalid_auth(url):
+        return SimpleNamespace(
+            status_code=401,
+            text=json.dumps(
+                {
+                    "errorType": "Invalid_Authentication",
+                    "errorCode": "DH-901",
+                    "errorMessage": "Client ID or user generated access token is invalid or expired.",
+                }
+            ),
+        )
+
+    monkeypatch.setattr(funds_mod, "get_httpx_client", lambda: _FakeHttpClient(_invalid_auth))
+    assert auth_bp_module._try_resume_broker_session("rajandran") is None
+    assert len(revoked_calls) == 1
+    assert revoked_calls[0][:3] == ("rajandran", "", broker_name)
+    assert revoked_calls[0][3]["revoke"] is True
+
+
+def test_resume_fenced_revocation_preserves_session_changed_concurrently(monkeypatch, app_context):
+    """When another login writes a new token before revocation commits, the fence refuses revocation."""
+    auth_db.init_db()
+    auth_db.Auth.query.delete()
+    auth_db.db_session.commit()
+    auth_db.auth_cache.clear()
+    auth_db.feed_token_cache.clear()
+    auth_db.broker_cache.clear()
+
+    try:
+        # Mock side effects of real upsert_auth that require SocketIO/ZMQ in full app runtime
+        monkeypatch.setattr(
+            "database.cache_invalidation.publish_all_cache_invalidation", lambda *a, **k: True
+        )
+        monkeypatch.setattr(
+            "websocket_proxy.broker_factory.cleanup_pools_for_user", lambda *a, **k: 0
+        )
+
+        # Store fresh login token, then restore the real unchanged check so the fence sees the change
+        auth_db.upsert_auth("rajandran", "new-fresh-token", "dhan", user_id="client-id")
+        monkeypatch.setattr(
+            auth_bp_module, "_stored_session_unchanged", _REAL_STORED_SESSION_UNCHANGED
+        )
+
+        captured_fence = []
+        orig_upsert = auth_db.upsert_auth
+
+        def _spy_upsert(name, token, broker, **kwargs):
+            captured_fence.append(kwargs.get("fence"))
+            return orig_upsert(name, token, broker, **kwargs)
+
+        monkeypatch.setattr(auth_db, "upsert_auth", _spy_upsert)
+        auth_bp_module._revoke_expired_broker_session("rajandran", "dhan", "stale-expired-token")
+
+        assert len(captured_fence) == 1
+        assert callable(captured_fence[0])
+        assert captured_fence[0]() is not None
+
+        current = auth_db.get_auth_token_dbquery("rajandran")
+        assert current is not None
+        assert current.is_revoked is False
+        assert auth_db.decrypt_token(current.auth) == "new-fresh-token"
+    finally:
+        auth_db.Auth.query.delete()
+        auth_db.db_session.commit()
+        auth_db.auth_cache.clear()
+        auth_db.feed_token_cache.clear()
+        auth_db.broker_cache.clear()

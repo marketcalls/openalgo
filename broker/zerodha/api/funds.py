@@ -2,6 +2,7 @@
 
 import os
 
+from utils.auth_utils import is_confirmed_auth_error, mark_broker_auth_rejected
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 
@@ -34,17 +35,32 @@ def get_margin_data(auth_token):
         margin_data = response.json()
     except Exception as e:
         error_message = str(e)
+        error_type = None
+        status_code = getattr(getattr(e, "response", None), "status_code", None)
         try:
             if hasattr(e, "response") and e.response is not None:
                 error_detail = e.response.json()
-                error_message = error_detail.get("message", str(e))
+                if isinstance(error_detail, dict):
+                    error_message = error_detail.get("message", str(e))
+                    error_type = error_detail.get("error_type")
         except Exception:
             pass
 
+        if is_confirmed_auth_error(
+            error_message, status_code=status_code, error_type=error_type
+        ):
+            mark_broker_auth_rejected(error_message)
         logger.error(f"Error fetching margin data: {error_message}")
         return {}
 
     if margin_data.get("status") == "error":
+        error_msg = margin_data.get("message") or margin_data.get("errors")
+        if is_confirmed_auth_error(
+            error_msg,
+            status_code=response.status_code,
+            error_type=margin_data.get("error_type"),
+        ):
+            mark_broker_auth_rejected(error_msg)
         logger.error(f"Error fetching margin data: {margin_data.get('errors')}")
         return {}
 

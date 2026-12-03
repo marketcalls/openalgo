@@ -5,6 +5,7 @@ import os
 
 import httpx
 
+from utils.auth_utils import is_confirmed_auth_error, mark_broker_auth_rejected
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 
@@ -52,7 +53,10 @@ def get_margin_data(auth_token):
 
     # Check if the request was successful
     if margin_data.get("stat") != "Ok":
-        logger.info(f"Error fetching margin data: {margin_data.get('emsg')}")
+        emsg = margin_data.get("emsg")
+        if is_confirmed_auth_error(emsg):
+            mark_broker_auth_rejected(emsg)
+        logger.info(f"Error fetching margin data: {emsg}")
         return {}
 
     try:
