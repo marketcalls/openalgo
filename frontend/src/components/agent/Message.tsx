@@ -311,6 +311,7 @@ function Notices({ notices }: { notices: AgentMessage['notices'] }) {
   return (
     <div className="space-y-1.5">
       {notices.map((notice, index) => (
+        // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- notices are only ever appended (useAgentStream adds to the end), so a position never changes item, and the paragraph holds no state
         <p
           key={`${notice.level}-${index}-${notice.message.slice(0, 24)}`}
           className={cn(

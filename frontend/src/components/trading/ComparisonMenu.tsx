@@ -49,12 +49,17 @@ export function ComparisonMenu({
       alive.current = false
     }
   }, [])
-  useEffect(() => {
+  // Disabling the button closes both menus, and they stay closed once it is
+  // enabled again. Done while rendering, so they are never drawn open over a
+  // disabled button for a frame.
+  const [wasDisabled, setWasDisabled] = useState(disabled)
+  if (disabled !== wasDisabled) {
+    setWasDisabled(disabled)
     if (disabled) {
       setOpen(false)
       setSearchOpen(false)
     }
-  }, [disabled])
+  }
   const add = useCallback(
     (row: SearchRow) => {
       if (disabled || row.expression) return

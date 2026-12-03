@@ -85,7 +85,11 @@ export async function checkTradingWorkspace({ page, check, expect, report, reloa
   if (await dark.count()) await dark.click();
   await check('custom trading intervals derive 7m from minute candles and persist favorites', async () => {
     await add('minutes', '7'); await ready('7m');
-    const bars = await page.evaluate(() => window.__compatTerminals.find(t => !t.destroyed && t.chart).price.getData());
+    const bars = await page.evaluate(() => {
+      const terminal = window.__compatTerminals.find(t => !t.destroyed && t.chart);
+      if (!terminal) throw new Error('no live chart terminal on the page');
+      return terminal.price.getData();
+    });
     assert.deepEqual(bars[0], aggregate('7m').find(bar => bar.time === bars[0].time));
     await page.getByRole('button', { name: 'Interval 7m', exact: true }).click();
     const pick = page.getByRole('button', { name: '7 minutes', exact: true });
@@ -146,7 +150,12 @@ export async function checkTradingWorkspace({ page, check, expect, report, reloa
     evidence.ema.push({ host, ...result }); await shot(`${host}-daily-ema-200`);
   };
   await check('trading daily EMA 200 uses independent confirmed history on 5m', async () => {
-    await page.evaluate(() => window.__compatTerminals.find(t => !t.destroyed && t.chart).setInterval('5m')); await ready('5m');
+    await page.evaluate(() => {
+      const terminal = window.__compatTerminals.find(t => !t.destroyed && t.chart);
+      if (!terminal) throw new Error('no live chart terminal on the page');
+      terminal.setInterval('5m');
+    });
+    await ready('5m');
     await ema('trading');
   });
   await check('mobile interval dialog fits and refuses seconds without a seconds source', async () => {

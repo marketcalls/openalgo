@@ -101,10 +101,8 @@ def get_margin_data(auth_token):
         segments = (margins["equity"], margins["commodity"])
         used = sum(_number(s["utilised"]["debits"]) for s in segments)
         collateral = sum(_number(s["available"]["collateral"]) for s in segments)
-        net = sum(_number(s["net"]) for s in segments)
-        # available.cash may be zero on funded accounts. Preserve the existing
-        # cash identity from Kite's net, debits and collateral (#1582).
-        cash = net + used - collateral
+        # Kite's live_balance reflects margin blocked or released during the day.
+        cash = sum(_number(s["available"]["live_balance"]) for s in segments)
     except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
         logger.error("Kite margins unavailable (%s)", _error_kind(exc))
         return {}

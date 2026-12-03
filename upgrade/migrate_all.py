@@ -97,6 +97,9 @@ MIGRATIONS = [
     ("migrate_broker_keys.py", "Broker Keys, Session Sign-out and Broker Login State"),
     ("migrate_alert_channels.py", "Alert Channels (/alerts, Slack and Discord webhooks)"),
     ("migrate_password_reset_grants.py", "Password Reset Grants (single-use, expiring resets)"),
+    ("migrate_sandbox_charges.py", "Sandbox Brokerage and Statutory Charges"),
+    ("migrate_device_auth.py", "Device Sign-in (mobile and TV apps; off until Admin turns it on)"),
+    ("migrate_chart_sync.py", "Chart Sync (web chart setup for devices)"),
 ]
 
 # Legacy migrations historically used non-zero exits for best-effort warnings,
@@ -112,6 +115,13 @@ REQUIRED_MIGRATIONS = frozenset(
         "migrate_alert_channels.py",
         # Without its table every password reset is refused.
         "migrate_password_reset_grants.py",
+        # Without its funds columns every sandbox order is refused.
+        "migrate_sandbox_charges.py",
+        # Without its tables every device sign-in fails.
+        "migrate_device_auth.py",
+        # Not migrate_chart_sync.py: the app creates its tables at startup, and
+        # a feature traders without a device never use must not stop an
+        # upgrade or a Docker start when its script fails.
     }
 )
 

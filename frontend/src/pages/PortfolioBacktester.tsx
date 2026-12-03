@@ -47,6 +47,17 @@ function todayISO(offsetYears = 0): string {
   return d.toISOString().slice(0, 10)
 }
 
+/**
+ * A holding as the form keeps it: the holding plus an id for its row. Rows can
+ * be removed from the middle, and each holds its own search box and picker
+ * state, so a row keyed by its position would hand that state to the row
+ * below it. The id never reaches the request (see `buildRequest`).
+ */
+type HoldingRow = PortfolioHolding & { rowId: number }
+
+let holdingRowSeq = 0
+const nextHoldingRowId = () => ++holdingRowSeq
+
 export default function PortfolioBacktester() {
   const navigate = useNavigate()
   const { apiKey } = useAuthStore()
@@ -56,9 +67,9 @@ export default function PortfolioBacktester() {
   const sourceId = useId()
   const riskFreeId = useId()
 
-  const [holdings, setHoldings] = useState<PortfolioHolding[]>([
-    { symbol: 'NIFTYBEES', exchange: 'NSE', weight: 60 },
-    { symbol: 'GOLDBEES', exchange: 'NSE', weight: 40 },
+  const [holdings, setHoldings] = useState<HoldingRow[]>(() => [
+    { rowId: nextHoldingRowId(), symbol: 'NIFTYBEES', exchange: 'NSE', weight: 60 },
+    { rowId: nextHoldingRowId(), symbol: 'GOLDBEES', exchange: 'NSE', weight: 40 },
   ])
   const [benchmark, setBenchmark] = useState('NIFTY')
   const [rebalance, setRebalance] = useState<RebalanceRule>('never')
@@ -129,7 +140,10 @@ export default function PortfolioBacktester() {
             ? Number(((Number(h.weight) || 0) * (remaining / existingSum)).toFixed(2))
             : Number((remaining / prev.length).toFixed(2)),
       }))
-      return [...scaled, { symbol: '', exchange: 'NSE', weight: newWeight }]
+      return [
+        ...scaled,
+        { rowId: nextHoldingRowId(), symbol: '', exchange: 'NSE', weight: newWeight },
+      ]
     })
 
   const distributeEqually = () =>
@@ -140,7 +154,7 @@ export default function PortfolioBacktester() {
   const buildRequest = () =>
     buildPortfolioRequest({
       apiKey: apiKey ?? '',
-      holdings,
+      holdings: holdings.map(({ rowId: _rowId, ...holding }) => holding),
       startDate,
       endDate,
       benchmark: benchmark === 'none' ? null : benchmark,
@@ -310,7 +324,7 @@ export default function PortfolioBacktester() {
           </CardHeader>
           <CardContent className="space-y-2">
             {holdings.map((h, i) => (
-              <div key={`row-${i}-${h.symbol}`} className="flex items-center gap-2">
+              <div key={h.rowId} className="flex items-center gap-2">
                 <SymbolSearchInput
                   className="w-56"
                   value={h.symbol}

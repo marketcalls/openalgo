@@ -55,6 +55,82 @@ All WebSocket sessions must begin with API key authentication:
 
 On success, the server confirms authentication. On failure, the connection is closed or an error message is returned.
 
+### Signed-in devices
+
+The OpenAlgo mobile and TV apps sign in with a code instead of the API key
+([device sign-in](../userguide/device-sign-in.md)) and authenticate with the
+same access token they send to `/api/v1`:
+
+```json
+{
+  "action": "authenticate",
+  "access_token": "<the device's access token>"
+}
+```
+
+A message that carries `api_key` or `apikey` takes the API-key path whatever
+else it carries, so API-key clients see no change. Success names the method,
+the permissions and when the token lapses (epoch seconds):
+
+```json
+{
+  "type": "auth",
+  "status": "success",
+  "message": "Authentication successful",
+  "broker": "zerodha",
+  "user_id": "<username>",
+  "auth_method": "device",
+  "scopes": ["read:account", "read:market"],
+  "expires_at": 1764331200,
+  "supported_features": {"ltp": true, "quote": true, "depth": true}
+}
+```
+
+A refused token is answered with `AUTHENTICATION_ERROR` and a sentence ("Your
+device's sign-in has lapsed. Refresh it and connect again.", "This device was
+signed out. Sign in again from the app.", "Device sign-in is turned off on this
+server."); three refusals on one connection close it with 4401.
+
+**Re-authentication.** Before the token's `expires_at`, the app sends
+`authenticate` again with its new access token on the open connection. The
+subscriptions and the broker feed are kept; the answer is
+`{"type": "auth", "status": "success", "reauthenticated": true, "expires_at": ...}`,
+with `"dropped": [...]` naming any permission the new token no longer holds (its
+subscriptions are removed). A token of another device is refused.
+
+**Permissions per action.** A device connection may run only what it was given:
+
+| Action | Needs |
+|---|---|
+| `authenticate`, `ping`, `get_broker_info`, `get_supported_brokers` | Any valid device token |
+| `subscribe`, `unsubscribe`, `unsubscribe_all` | Market data (`read:market`) |
+| `subscribe_orders`, `unsubscribe_orders` | Account (`read:account`) |
+
+A refused action is answered with `NOT_PERMITTED` ("This device was not given
+market data access.", or account access); any action not in the table is
+refused for device connections.
+
+**No method switch.** A connection signed in with the API key that sends an
+`access_token`, or one signed in with a token that sends an API key, is
+answered `AUTHENTICATION_ERROR` "This connection is already signed in another
+way. Open a new connection." and keeps its current sign-in.
+
+**Close codes.**
+
+| Code | Reason | What the app does |
+|---|---|---|
+| 4401 | `sign-in expired`, `sign-in failed`, or `auth timeout` (no authentication within the grace window, for every client) | Refresh the token, reconnect and authenticate |
+| 4403 | `device signed out`, or `device sign-in turned off` (the admin turned it off on Admin, Device sign-in; nobody is signed out) | Do not retry the socket. One refresh tells which: `invalid_grant` is a sign-out, back to sign-in; a 404 means device sign-in is off, which discovery confirms |
+| 1012 | Broker credentials changed (a broker login, logout or the daily 03:00 logout) | Reconnect and authenticate, as an API-key client does |
+
+The proxy closes a device connection with 4401 once its token is more than 30
+seconds past `expires_at` (checked every 15 seconds), and with 4403 within a
+second of a sign-out on the Connected devices page, or of the admin turning
+device sign-in off (15 seconds at worst). The
+daily 03:00 logout treats device connections exactly like API-key ones: 1012,
+then `BROKER_ERROR` "No broker configuration found for user" on reconnect while
+the broker is logged out, and streaming again after the broker logs in.
+
 ### Data Modes
 
 Clients can subscribe to different types of market data using the `mode` parameter. Each mode corresponds to a specific level of detail:
@@ -325,7 +401,7 @@ both a broker feed and a postback are configured, deduplicate on `orderid` +
 
 ### Security & Compliance
 
-* All clients must authenticate with an API key.
+* All clients must authenticate with an API key, or a signed-in device with its access token.
 * Unauthorized or malformed requests are rejected.
 * Rate limits may apply to prevent abuse.
 * TLS encryption recommended for production deployments.

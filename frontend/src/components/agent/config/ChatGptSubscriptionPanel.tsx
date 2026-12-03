@@ -268,6 +268,7 @@ export function ChatGptSubscriptionPanel() {
     [queryClient, refetch]
   )
 
+  // react-doctor-disable-next-line react-doctor/query-mutation-missing-invalidation -- onSuccess is applyLogin, which writes the reply into the agentQueryKeys.chatgpt() cache with setQueryData
   const connect = useMutation({
     mutationFn: (force: boolean) => startChatGptLogin(force),
     onMutate: () => {
@@ -281,6 +282,7 @@ export function ChatGptSubscriptionPanel() {
     },
   })
 
+  // react-doctor-disable-next-line react-doctor/query-mutation-missing-invalidation -- onSuccess passes the reply to applyLogin, which writes it into the agentQueryKeys.chatgpt() cache with setQueryData
   const cancel = useMutation({
     mutationFn: () => cancelChatGptLogin(),
     onSuccess: (result) => {

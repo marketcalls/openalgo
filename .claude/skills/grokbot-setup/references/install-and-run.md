@@ -28,7 +28,7 @@ ss -ltnp | grep -E ':5000|:8765'
 
 ```bash
 mkdir -p /workspace/repos && cd /workspace/repos
-git clone https://github.com/marketcalls/openalgo.git
+git clone --filter=blob:none https://github.com/marketcalls/openalgo.git
 cd openalgo
 uv sync --locked
 ```

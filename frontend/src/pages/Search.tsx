@@ -77,6 +77,21 @@ type SortDirection = 'asc' | 'desc'
 
 const PAGE_SIZE_OPTIONS = [25, 50, 100, 250, 500, 'all'] as const
 
+/**
+ * A column heading that sorts the table. Defined at module scope so the heading
+ * keeps its identity across renders instead of being remounted on each one.
+ */
+function SortableHeader({ label, onSort }: { label: string; onSort: () => void }) {
+  return (
+    <TableHead className="cursor-pointer hover:bg-muted/50 select-none" onClick={onSort}>
+      <div className="flex items-center gap-1">
+        {label}
+        <ArrowUpDown className="h-4 w-4 opacity-50" />
+      </div>
+    </TableHead>
+  )
+}
+
 export default function Search() {
   const [searchParams] = useSearchParams()
   const [results, setResults] = useState<SearchResult[]>([])
@@ -90,61 +105,73 @@ export default function Search() {
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const [copyFormat, setCopyFormat] = useState<CopyFormat>('exchange_symbol')
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: one-time fetch on mount; fetchResults reads the initial URL searchParams and must not re-run on every render
+  // The results follow the address: the search runs for the parameters in
+  // the URL, again if they change, and a reply for parameters that have since
+  // changed is dropped rather than shown.
+  const query = searchParams.toString()
+  // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- every reply is checked against cancelled, which the cleanup sets, so a superseded search never lands
   useEffect(() => {
-    fetchResults()
-  }, [])
+    let cancelled = false
+    const urlParams = new URLSearchParams(query)
+    const fetchResults = async () => {
+      setIsLoading(true)
+      setError(null)
+      try {
+        // Build URL with all search params - use the API endpoint
+        const params = new URLSearchParams()
+        const symbol = urlParams.get('symbol')
+        const exchange = urlParams.get('exchange')
+        const underlying = urlParams.get('underlying')
+        const expiry = urlParams.get('expiry')
+        const instrumenttype = urlParams.get('instrumenttype')
+        const strike_min = urlParams.get('strike_min')
+        const strike_max = urlParams.get('strike_max')
 
-  const fetchResults = async () => {
-    setIsLoading(true)
-    setError(null)
-    try {
-      // Build URL with all search params - use the API endpoint
-      const params = new URLSearchParams()
-      const symbol = searchParams.get('symbol')
-      const exchange = searchParams.get('exchange')
-      const underlying = searchParams.get('underlying')
-      const expiry = searchParams.get('expiry')
-      const instrumenttype = searchParams.get('instrumenttype')
-      const strike_min = searchParams.get('strike_min')
-      const strike_max = searchParams.get('strike_max')
+        // Use 'q' parameter for the API endpoint
+        if (symbol) params.append('q', symbol)
+        if (exchange) params.append('exchange', exchange)
+        if (underlying) params.append('underlying', underlying)
+        if (expiry) params.append('expiry', expiry)
+        if (instrumenttype) params.append('instrumenttype', instrumenttype)
+        if (strike_min) params.append('strike_min', strike_min)
+        if (strike_max) params.append('strike_max', strike_max)
 
-      // Use 'q' parameter for the API endpoint
-      if (symbol) params.append('q', symbol)
-      if (exchange) params.append('exchange', exchange)
-      if (underlying) params.append('underlying', underlying)
-      if (expiry) params.append('expiry', expiry)
-      if (instrumenttype) params.append('instrumenttype', instrumenttype)
-      if (strike_min) params.append('strike_min', strike_min)
-      if (strike_max) params.append('strike_max', strike_max)
+        // Use the API search endpoint which returns JSON
+        const response = await fetch(`/search/api/search?${params.toString()}`, {
+          credentials: 'include',
+        })
 
-      // Use the API search endpoint which returns JSON
-      const response = await fetch(`/search/api/search?${params.toString()}`, {
-        credentials: 'include',
-      })
-
-      if (response.ok) {
-        const data = await response.json()
-        const rows = data.results || []
-        setResults(rows)
-        setTotal(typeof data.total === 'number' ? data.total : rows.length)
-      } else if (response.status === 401 || response.status === 403) {
-        setError('Session expired. Please log in again.')
-        showToast.error('Session expired. Please log in again.', 'system')
-        setResults([])
-      } else {
-        setError('Search failed. Please try again.')
+        if (cancelled) return
+        if (response.ok) {
+          const data = await response.json()
+          if (cancelled) return
+          const rows = data.results || []
+          setResults(rows)
+          setTotal(typeof data.total === 'number' ? data.total : rows.length)
+        } else if (response.status === 401 || response.status === 403) {
+          setError('Session expired. Please log in again.')
+          showToast.error('Session expired. Please log in again.', 'system')
+          setResults([])
+        } else {
+          setError('Search failed. Please try again.')
+          showToast.error('Failed to search symbols', 'system')
+          setResults([])
+        }
+      } catch (_err) {
+        if (cancelled) return
+        setError('Failed to search symbols. Please check your connection.')
         showToast.error('Failed to search symbols', 'system')
         setResults([])
+      } finally {
+        // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- it is in finally; a cancelled run skips it because the newer run that replaced it set the flag and clears it itself, so clearing it here would hide that run's spinner
+        if (!cancelled) setIsLoading(false)
       }
-    } catch (_err) {
-      setError('Failed to search symbols. Please check your connection.')
-      showToast.error('Failed to search symbols', 'system')
-      setResults([])
-    } finally {
-      setIsLoading(false)
     }
-  }
+    fetchResults()
+    return () => {
+      cancelled = true
+    }
+  }, [query])
 
   const copyToClipboard = (text: string) => {
     navigator.clipboard
@@ -329,16 +356,8 @@ export default function Search() {
     showToast.success(`Downloaded ${rows.length} ${rows.length === 1 ? 'row' : 'rows'}`, 'system')
   }
 
-  const SortableHeader = ({ column, label }: { column: SortKey; label: string }) => (
-    <TableHead
-      className="cursor-pointer hover:bg-muted/50 select-none"
-      onClick={() => handleSort(column)}
-    >
-      <div className="flex items-center gap-1">
-        {label}
-        <ArrowUpDown className="h-4 w-4 opacity-50" />
-      </div>
-    </TableHead>
+  const sortableHeader = (column: SortKey, label: string) => (
+    <SortableHeader label={label} onSort={() => handleSort(column)} />
   )
 
   if (isLoading) {
@@ -461,14 +480,14 @@ export default function Search() {
                       aria-label="Select all rows on this page"
                     />
                   </TableHead>
-                  <SortableHeader column="symbol" label="Symbol" />
-                  <SortableHeader column="brsymbol" label="Broker Symbol" />
-                  <SortableHeader column="name" label="Name" />
-                  <SortableHeader column="exchange" label="Exchange" />
-                  <SortableHeader column="brexchange" label="Broker Exch" />
-                  <SortableHeader column="token" label="Token" />
-                  <SortableHeader column="lotsize" label="Lot Size" />
-                  <SortableHeader column="freeze_qty" label="Freeze Qty" />
+                  {sortableHeader('symbol', 'Symbol')}
+                  {sortableHeader('brsymbol', 'Broker Symbol')}
+                  {sortableHeader('name', 'Name')}
+                  {sortableHeader('exchange', 'Exchange')}
+                  {sortableHeader('brexchange', 'Broker Exch')}
+                  {sortableHeader('token', 'Token')}
+                  {sortableHeader('lotsize', 'Lot Size')}
+                  {sortableHeader('freeze_qty', 'Freeze Qty')}
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -483,8 +502,8 @@ export default function Search() {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  paginatedResults.map((row, index) => (
-                    <TableRow key={index} className="hover:bg-muted/50">
+                  paginatedResults.map((row) => (
+                    <TableRow key={rowKey(row)} className="hover:bg-muted/50">
                       <TableCell className="w-12">
                         <Checkbox
                           checked={selected.has(rowKey(row))}

@@ -24,7 +24,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useId, useState } from 'react'
+import { useId, useState } from 'react'
 import {
   type AgentModel,
   type ApiKeyScope,
@@ -238,18 +238,30 @@ export function AddModelDialog({
   // Every open starts clean, whoever opened it and whatever it was opened on
   // last time. A key must never survive a close, and a model name left over
   // from the previous provider would be registered against this one.
-  useEffect(() => {
-    if (!open) return
-    setKind(resolveKind(providerKind))
-    setModelId(modelName ?? '')
-    setDisplayName(suggestDisplayName(modelName ?? ''))
-    setBaseUrl('')
-    setApiKey('')
-    setScope('provider')
-    setFormError(null)
-    setCreated(null)
-    setTestResult(null)
-  }, [open, providerKind, modelName])
+  //
+  // Reset while rendering, when `open` or what it was opened on differs from
+  // the last render, rather than in an effect: an effect would paint the
+  // previous form for a frame first. The first render already holds these
+  // values, so it needs no reset.
+  const [openedFor, setOpenedFor] = useState({ open, providerKind, modelName })
+  if (
+    openedFor.open !== open ||
+    openedFor.providerKind !== providerKind ||
+    openedFor.modelName !== modelName
+  ) {
+    setOpenedFor({ open, providerKind, modelName })
+    if (open) {
+      setKind(resolveKind(providerKind))
+      setModelId(modelName ?? '')
+      setDisplayName(suggestDisplayName(modelName ?? ''))
+      setBaseUrl('')
+      setApiKey('')
+      setScope('provider')
+      setFormError(null)
+      setCreated(null)
+      setTestResult(null)
+    }
+  }
 
   // The registry answers one question this form needs: whether a shared key is
   // already stored for this provider kind, which is what makes leaving the key

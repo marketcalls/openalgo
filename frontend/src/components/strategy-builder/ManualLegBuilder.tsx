@@ -1,5 +1,5 @@
 import { ListPlus, Minus, Plus, PlusCircle } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   Select,
@@ -75,6 +75,45 @@ function FieldLabel({ children }: { children: React.ReactNode }) {
   )
 }
 
+/** The chosen expiry when the list offers it, else the list's first, else none. */
+function offeredExpiry(available: string[], expiry: string): string {
+  if (available.length === 0) return ''
+  return available.includes(expiry) ? expiry : available[0]
+}
+
+/**
+ * A live tick's fresh market data for the option already resolved, or null
+ * when the tick does not describe that same contract.
+ */
+function liveRefresh(
+  resolved: ResolvedLegMarket | null,
+  liveChain: ListedOptionChainResponse | null,
+  segment: LegDraftSegment,
+  expiry: string,
+  optionType: LegDraftType,
+  strike: number | undefined
+): ResolvedLegMarket | null {
+  if (
+    resolved === null ||
+    segment !== 'OPTION' ||
+    strike === undefined ||
+    liveChain?.status !== 'success' ||
+    normalizeExpiryCode(liveChain.expiry_date) !== normalizeExpiryCode(expiry)
+  ) {
+    return null
+  }
+  const refreshed = resolveOptionContract(liveChain, optionType, strike)
+  if (
+    refreshed === null ||
+    resolved.symbol !== refreshed.symbol ||
+    resolved.exchange !== refreshed.exchange ||
+    normalizeExpiryCode(resolved.expiry) !== normalizeExpiryCode(refreshed.expiry)
+  ) {
+    return null
+  }
+  return refreshed
+}
+
 export function ManualLegBuilder({
   expiries,
   futureExpiries,
@@ -104,22 +143,23 @@ export function ManualLegBuilder({
   const resolveGenerationRef = useRef(0)
   const chainGenerationRef = useRef(0)
   const liveChainRef = useRef(liveChain)
-  liveChainRef.current = liveChain
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    liveChainRef.current = liveChain
+  })
   const liveChainIdentity = liveChain
     ? `${liveChain.status}:${normalizeExpiryCode(liveChain.expiry_date)}`
     : ''
 
   const availableExpiries = segment === 'FUTURE' ? futureExpiries : expiries
 
-  useEffect(() => {
-    if (availableExpiries.length === 0) {
-      setExpiry('')
-      return
-    }
-    if (!availableExpiries.includes(expiry)) {
-      setExpiry(availableExpiries[0])
-    }
-  }, [availableExpiries, expiry])
+  // An expiry the current list does not offer moves to the list's first, or to
+  // none. Corrected during render rather than in an effect, so the stale expiry
+  // is never committed and nothing downstream runs for it. It converges: the
+  // corrected value is always one the list accepts.
+  const validExpiry = offeredExpiry(availableExpiries, expiry)
+  if (validExpiry !== expiry) setExpiry(validExpiry)
 
   useEffect(() => {
     const generation = ++chainGenerationRef.current
@@ -234,29 +274,16 @@ export function ManualLegBuilder({
   // canonical identity still matches, without clearing it, incrementing the
   // resolver generation, or issuing another request. Far expiries and futures
   // deliberately ignore active-chain ticks.
-  useEffect(() => {
-    if (
-      segment !== 'OPTION' ||
-      strike === undefined ||
-      liveChain?.status !== 'success' ||
-      normalizeExpiryCode(liveChain.expiry_date) !== normalizeExpiryCode(expiry)
-    ) {
-      return
-    }
-    const refreshed = resolveOptionContract(liveChain, optionType, strike)
-    if (refreshed === null) return
-    setResolvedContract((current) => {
-      if (
-        current === null ||
-        current.symbol !== refreshed.symbol ||
-        current.exchange !== refreshed.exchange ||
-        normalizeExpiryCode(current.expiry) !== normalizeExpiryCode(refreshed.expiry)
-      ) {
-        return current
-      }
-      return refreshed
-    })
-  }, [expiry, liveChain, optionType, segment, strike])
+  //
+  // Applied during render when a new tick arrives, rather than in an effect
+  // after it has been drawn. A selection change needs nothing here: the
+  // resolver clears the contract and resolves the new one.
+  const [tickedChain, setTickedChain] = useState(liveChain)
+  if (liveChain !== tickedChain) {
+    setTickedChain(liveChain)
+    const refreshed = liveRefresh(resolvedContract, liveChain, segment, expiry, optionType, strike)
+    if (refreshed !== null) setResolvedContract(refreshed)
+  }
 
   const canAdd = Boolean(
     resolvedContract && !isResolving && !isChainResolving && !chainError && lots > 0

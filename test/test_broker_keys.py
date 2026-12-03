@@ -1702,6 +1702,7 @@ def commit(monkeypatch):
     monkeypatch.setattr(
         auth_utils, "try_start_master_contract_download", lambda b, **k: False
     )
+    monkeypatch.setattr(auth_utils, "start_master_contract_for_login", lambda b: "stubbed")
     emitted = []
     monkeypatch.setattr(socketio, "emit", lambda *a, **k: emitted.append(a[0]))
     noop = lambda *a, **k: None  # noqa: E731

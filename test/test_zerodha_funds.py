@@ -6,8 +6,16 @@ import pytest
 from broker.zerodha.api import funds
 
 MARGINS = {
-    "equity": {"net": 125, "available": {"collateral": 20}, "utilised": {"debits": 7}},
-    "commodity": {"net": 0, "available": {"collateral": 0}, "utilised": {"debits": 0}},
+    "equity": {
+        "net": 125,
+        "available": {"collateral": 20, "live_balance": 98},
+        "utilised": {"debits": 7},
+    },
+    "commodity": {
+        "net": 0,
+        "available": {"collateral": 0, "live_balance": 2},
+        "utilised": {"debits": 0},
+    },
 }
 CLOSED = {"quantity": 0, "buy_value": 240, "sell_value": 265}
 SHORT = {"quantity": -2, "last_price": 107, "average_price": 110, "multiplier": 10, "pnl": 60}
@@ -37,7 +45,7 @@ def test_personal_token_values_positions_without_a_quote(monkeypatch):
     result, paths = read(monkeypatch, [(200, MARGINS), (200, {"net": [CLOSED, SHORT]})])
     assert paths == ["/user/margins", "/portfolio/positions"]
     assert result == {
-        "availablecash": "112.00",
+        "availablecash": "100.00",
         "collateral": "20.00",
         "m2munrealized": "60.00",
         "m2mrealized": "25.00",
@@ -74,7 +82,7 @@ def test_no_account_balance_on_terminal_failure(monkeypatch, replies):
 def test_unavailable_position_book_or_mark_preserves_cash(monkeypatch, reply):
     result, paths = read(monkeypatch, [(200, MARGINS), reply])
     assert paths == ["/user/margins", "/portfolio/positions"]
-    assert result["availablecash"] == "112.00"
+    assert result["availablecash"] == "100.00"
     assert result["m2munrealized"] is None
     assert result["m2mrealized"] is None
 
@@ -117,7 +125,7 @@ def test_margin_timeout_gets_one_retry_within_budget(monkeypatch):
         monkeypatch, [httpx.ReadTimeout("timeout"), (200, MARGINS), (200, {"net": []})]
     )
     assert paths == ["/user/margins", "/user/margins", "/portfolio/positions"]
-    assert result["availablecash"] == "112.00"
+    assert result["availablecash"] == "100.00"
 
 
 def test_elapsed_budget_prevents_a_second_margin_request(monkeypatch):

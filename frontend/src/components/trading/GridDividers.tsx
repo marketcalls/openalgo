@@ -7,7 +7,7 @@
  * to the layout's own sizes. A divider is also a focusable separator, moved
  * with the arrow keys.
  */
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   type DividerSegment,
   dividerSegments,
@@ -63,7 +63,11 @@ export function GridDividers({ cells, weights, onChange, onCommit, onReset }: Pr
   const [box, setBox] = useState<Box | null>(null)
   const segments = useMemo(() => dividerSegments(cells), [cells])
   const latest = useRef({ weights, onChange, onCommit, onReset })
-  latest.current = { weights, onChange, onCommit, onReset }
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    latest.current = { weights, onChange, onCommit, onReset }
+  })
 
   // Measured before paint, so the dividers are in place in the first frame.
   useLayoutEffect(() => {

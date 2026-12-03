@@ -23,9 +23,71 @@ Most POST endpoints accept the OpenAlgo API key as `apikey` in a JSON object. GE
 
 Never put broker credentials or broker access tokens in these requests. The OpenAlgo API key resolves the active broker session server-side.
 
+### Signed-in devices (Bearer token)
+
+The OpenAlgo mobile and TV apps sign in with a short code instead of the API key ([device sign-in](../userguide/device-sign-in.md); design in [prd/device-auth.md](../prd/device-auth.md)). Device sign-in is off until the admin turns it on in Admin, Device sign-in (`/admin/device-sign-in`); the change applies at once, with no restart and nothing in `.env`. A signed-in device sends its access token in the `Authorization` header and no API key:
+
+```http
+POST /api/v1/quotes
+Authorization: Bearer <access_token>
+Content-Type: application/json
+
+{"symbol": "SBIN", "exchange": "NSE"}
+```
+
+**Which way a request is read.** A request that carries an API key anywhere (`apikey` in the JSON body, `apikey` as a query parameter, or an `X-API-KEY` header) is handled exactly as before, and a Bearer header next to the key is ignored, never verified. So TradingView, Amibroker, ChartInk, Excel, Python scripts and a Flow HTTP node see no change. Only a request with a Bearer header and no API key is checked as a device's. The token is read from the header only: an `access_token` in a query string or a body is never read.
+
+**What the server does with it.** It verifies the token, checks that the device was given the endpoint's permission and is still signed in, then puts the account's own API key into the request on the server. Every service, order mode, analyzer mode, the sandbox and the order logs behave for a device exactly as for the API key, and the device never sees the key. A body that is not a JSON object is refused with 400 `invalid_request`.
+
+**Errors** keep the API's shape and add the OAuth `error` field, with `WWW-Authenticate: Bearer realm="openalgo", error="..."` (RFC 6750):
+
+```json
+{"status": "error", "message": "This device was signed out. Sign in again from the app.", "error": "invalid_token"}
+```
+
+| Status | `error` | When |
+|---|---|---|
+| 401 | `invalid_request` | The Bearer header is empty or malformed |
+| 401 | `invalid_token` | Device sign-in is turned off or not ready on this server; the token is not valid or has expired (the app refreshes it); the device was signed out |
+| 403 | `insufficient_scope` | The device was not given this endpoint's permission (the `scope` in `WWW-Authenticate` names it); the endpoint is not for devices; Trading from devices is turned off; the account has no API key |
+| 400 | `invalid_request` | A device's body is not a JSON object |
+
+**Permissions (scope map).** Every one of the 77 method/path pairs below is mapped, and anything not mapped is refused: Trading (`write:orders`) 17, Account (`read:account`) 17, Market data (`read:market`) 25, any granted permission 1 (`POST /api/v1/ping`), and 17 not for devices whatever the token holds (`POST /api/v1/analyzer/toggle`, the Telegram bot's own endpoints, the four notify endpoints and `/api/v1/chart`). The full table is in [Scope map](../prd/device-auth.md#scope-map); the code is `utils/device_auth/api_scope_map.py`.
+
+**The daily 03:00 logout never signs a device out.** After it, a device's call answers exactly as the same call with the API key does (for example `403` "Invalid openalgo apikey" while the broker is logged out) until the broker is logged in again on the OpenAlgo web; the device needs no new approval. A password change, Sign out on the Connected devices page and a pepper rotation do sign devices out.
+
+**Signing in** uses four endpoints outside `/api/v1`, all form-encoded (RFC 8628 and RFC 6749) and answered with `Cache-Control: no-store`:
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/.well-known/openalgo-device` | Discovery: whether device sign-in is on, and every URL an app needs, built from the address it used |
+| POST | `/oauth/device/code` | Start a sign-in: a device code to poll with and a user code to show |
+| POST | `/oauth/device/token` | The device-code grant (polled every `interval` seconds) and the refresh grant |
+| POST | `/oauth/device/revoke` | The app's own Sign out (RFC 7009) |
+
+An access token lasts 15 minutes (900 s) and is renewed with the refresh token, which rotates on every use and lapses after 30 days without one. A device given Trading must be approved again 90 days after its approval.
+
+### Chart sync for signed-in devices
+
+The chart setup the web saves on `/trading` (studies and their settings, chart settings, drawings, and the OpenScript studies they use) is read by a device given Charts (`read:charts`), with the same Bearer header, from three endpoints outside `/api/v1`. Discovery's `chart_sync` block carries their URLs, built from the address the device used, so an app never builds the paths itself. Saving is the web's alone: nothing a device does is written back. Design: [Device read API](../prd/chart-sync.md#device-read-api).
+
+| Method | Path | Who | Purpose |
+|---|---|---|---|
+| GET | `/chart-sync/api/state?v=1&budget=<bytes>` | The signed-in web session, or a device with Charts | The chart setup and its module manifest, with an ETag. `If-None-Match` answers 304, `Accept-Encoding: gzip` compresses a reply of 1 KiB or more. `v` is the highest version the app reads (1 when absent; anything but a positive integer is a 400). `budget` bounds the drawings sent (default 1,200,000, at most 8,388,608) ([details](../prd/chart-sync.md#get-chart-syncapistate)) |
+| GET | `/chart-sync/api/modules/<sha256>` | The signed-in web session, or a device with Charts | One file by the SHA-256 the manifest listed: an OpenScript source as `text/plain`, cached as immutable. A changed or unknown hash is a JSON 404 ([details](../prd/chart-sync.md#get-chart-syncapimodulessha256)) |
+| GET | `/chart-sync/api/instrument?symbol=<symbol>&exchange=<exchange>` | A device with Charts only (a request without a Bearer header is a 401) | The instrument facts an OpenScript study reads, the same as the web's `/openscript/instrument` ([details](../prd/chart-sync.md#instrument-facts)) |
+| PUT | `/chart-sync/api/state` | The signed-in web session with its CSRF token, never a device | The web's save |
+| GET | `/chart-sync/api/summary` | The signed-in web session, never a device | The web's own bookkeeping, including whether a device reads charts |
+
+- **No custom JavaScript indicator reaches a device in this release** (OpenAlgo 2.0.3.7). A device's manifest lists none: each is under `skipped` with `reason: "not_on_devices"`, and asking for one by its hash is a JSON 404 with the same reason. The web session gets the full listing.
+- **A device never receives a key or a token.** Every reply is searched for each credential the server holds before it leaves, and a file holding one is never listed. While those credentials cannot be read, every read answers 503 with `reason: "check_unavailable"` and serves nothing.
+- **Refusals.** A token without Charts is 403 `insufficient_scope` with `scope="read:charts"` in `WWW-Authenticate`; a signed-out device, a bad token and a Remote MCP access token are 401; a Bearer header is decided by the token alone, even next to a signed-in session. The API key is not accepted on these endpoints, in a query, a body or a header (401).
+- **Rate limits**, per device (per account for the web): state 60, modules 300 and instrument 120 requests a minute, each answered over the limit with a JSON 429.
+- A device approved before Charts could be given, or with Charts unticked, signs in again to get it: a refresh never adds a permission.
+
 ## Registered REST Inventory
 
-The current v1 surface contains **76 method/path pairs**. A resource with both GET and POST counts as two endpoints.
+The current v1 surface contains **77 method/path pairs**. A resource with both GET and POST counts as two endpoints.
 
 ### Order Management
 
@@ -54,6 +116,7 @@ The current v1 surface contains **76 method/path pairs**. A resource with both G
 | POST | `/openposition` | [Open position](./order-information/openposition.md) |
 | POST | `/funds` | [Funds](./account-services/funds.md) |
 | POST | `/margin` | [Margin](./account-services/margin.md) |
+| POST | `/charges` | [Charges](./account-services/charges.md) |
 | POST | `/orderbook` | [Order book](./account-services/orderbook.md) |
 | POST | `/tradebook` | [Trade book](./account-services/tradebook.md) |
 | POST | `/positionbook` | [Position book](./account-services/positionbook.md) |
@@ -157,7 +220,7 @@ The Telegram resource contributes 11 method/path pairs. Its webhook acknowledges
 
 ## WebSocket Protocol
 
-WebSocket streaming is not mounted below `/api/v1`. Clients connect to the proxy on port `8765`, authenticate, and send action messages.
+WebSocket streaming is not mounted below `/api/v1`. Clients connect to the proxy on port `8765`, authenticate, and send action messages. A signed-in device authenticates with `{"action": "authenticate", "access_token": "<token>"}` instead of the API key; see [the WebSocket format](../prompt/websockets-format.md#signed-in-devices).
 
 | Mode | Documentation |
 |---|---|

@@ -76,10 +76,14 @@ export function WorkspaceMenu({
   useEffect(() => {
     setSavedName(selected?.name ?? '')
   }, [selected?.name])
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the question belongs to the workspace it was asked about
-  useEffect(() => {
+  // The question belongs to the workspace it was asked about: choosing another
+  // one withdraws it. Done while rendering, so the question is never drawn
+  // under the next workspace's name for a frame.
+  const [askedAbout, setAskedAbout] = useState(selected?.id)
+  if (selected?.id !== askedAbout) {
+    setAskedAbout(selected?.id)
     setConfirmDelete(false)
-  }, [selected?.id])
+  }
 
   async function perform(operation: () => Promise<Result>) {
     if (disabled || inFlight.current) return

@@ -13,7 +13,7 @@
  * it as two stacked colour rows costs three times the height for the property a
  * trader changes most.
  */
-import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useState } from 'react'
 import type {
   ChartSettingsField,
   ChartSettingsPairField,
@@ -45,15 +45,17 @@ export function ChartSettingsDialog({ req, onApply, onClose }: Props) {
 
   // Attached before the form is painted. The form mounts on its first opening,
   // and a passive effect can run after the first paint, so an Escape pressed
-  // the moment the form appeared went unheard.
+  // the moment the form appeared went unheard. The host's onClose is read when
+  // the key is pressed, so a new one does not re-attach the listener.
+  const close = useEffectEvent(onClose)
   useLayoutEffect(() => {
     if (!req) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') close()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [req, onClose])
+  }, [req])
 
   const tab = useMemo(
     () => req?.tabs.find((t) => t.id === tabId) ?? req?.tabs[0] ?? null,

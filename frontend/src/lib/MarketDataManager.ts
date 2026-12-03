@@ -14,6 +14,9 @@
  * - Automatically switches back to WebSocket when connection is restored
  */
 
+import { fetchCSRFToken } from '@/api/client'
+import { readJsonReply } from '@/lib/jsonReply'
+
 export interface DepthLevel {
   price: number
   quantity: number
@@ -79,13 +82,6 @@ interface SubscriptionEntry {
   mode: SubscriptionMode
   callbacks: Set<DataCallback>
   refCount: number
-}
-
-// Fetch CSRF token for authenticated requests
-async function fetchCSRFToken(): Promise<string> {
-  const response = await fetch('/auth/csrf-token', { credentials: 'include' })
-  const data = await response.json()
-  return data.csrf_token
 }
 
 // REST API response types
@@ -373,7 +369,7 @@ export class MarketDataManager {
         credentials: 'include',
         signal: abortSignal,
       })
-      const configData = await configResponse.json()
+      const configData = await readJsonReply(configResponse)
 
       if (configData.status !== 'success') {
         throw new Error('Failed to get WebSocket configuration')
@@ -412,7 +408,7 @@ export class MarketDataManager {
             headers: { 'X-CSRFToken': authCsrfToken },
             credentials: 'include',
           })
-          const apiKeyData = await apiKeyResponse.json()
+          const apiKeyData = await readJsonReply(apiKeyResponse)
 
           // Check again after API key fetch
           if (this.userDisconnected) {
@@ -741,7 +737,7 @@ export class MarketDataManager {
         headers: { 'X-CSRFToken': csrfToken },
         credentials: 'include',
       })
-      const data = await response.json()
+      const data = await readJsonReply(response)
       if (data.status === 'success' && data.api_key) {
         this.apiKey = data.api_key
       }
@@ -806,7 +802,7 @@ export class MarketDataManager {
         }),
       })
 
-      const data = (await response.json()) as MultiQuotesApiResponse
+      const data = await readJsonReply<MultiQuotesApiResponse>(response)
 
       if (!this.fallbackMode || generation !== this.fallbackGeneration) return
 

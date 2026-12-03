@@ -213,11 +213,12 @@ export function ScalpChart({
       candleRef.current = null
       volRef.current = null
     }
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- built once per symbol: the theme is applied by the setTheme effect below and the interval by the history effect, so neither may rebuild the canvas
   }, [symbol, exchange, enabled])
 
   // Load history for the selected interval and run the reconcile loop. Re-runs
   // on timeframe change (instant flip; chart instance reused).
-  // biome-ignore lint/correctness/useExhaustiveDependencies: volumeBar reads refs only
+  // biome-ignore lint/correctness/useExhaustiveDependencies: volumeBar reads refs only // react-doctor-disable-next-line react-doctor/effect-needs-cleanup -- the timer handle is cleared by the returned cleanup and disposed stops any reschedule
   useEffect(() => {
     const chart = chartRef.current
     const candle = candleRef.current

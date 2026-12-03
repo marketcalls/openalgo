@@ -123,6 +123,22 @@ function WebServerDetails({ runtime }: { runtime: SystemRuntime }) {
   )
 }
 
+/**
+ * A key for each error entry that survives a reload: its own time, file and
+ * message, numbered among exact repeats in the server's order. Keyed by
+ * position instead, the row a trader had expanded became a different error as
+ * soon as a newer one arrived at the top.
+ */
+function errorKeys(entries: ErrorEntry[]): string[] {
+  const seen = new Map<string, number>()
+  return entries.map((entry) => {
+    const base = `${entry.ts ?? ''}|${entry.file ?? ''}|${entry.message ?? ''}`
+    const repeat = seen.get(base) ?? 0
+    seen.set(base, repeat + 1)
+    return repeat === 0 ? base : `${base}#${repeat}`
+  })
+}
+
 export default function Diagnostics() {
   const [info, setInfo] = useState<SystemInfo | null>(null)
   const [errors, setErrors] = useState<ErrorEntry[]>([])
@@ -133,7 +149,7 @@ export default function Diagnostics() {
   const [isRunningDiag, setIsRunningDiag] = useState(false)
   const [errorLevelFilter, setErrorLevelFilter] = useState('')
   const [errorQuery, setErrorQuery] = useState('')
-  const [expandedError, setExpandedError] = useState<number | null>(null)
+  const [expandedError, setExpandedError] = useState<string | null>(null)
   const [errorView, setErrorView] = useState<'recent' | 'grouped'>('recent')
   const [groups, setGroups] = useState<ErrorGroup[]>([])
   const [expandedGroup, setExpandedGroup] = useState<string | null>(null)
@@ -198,6 +214,11 @@ export default function Diagnostics() {
   }
 
   const filteredErrors = useMemo(() => errors, [errors])
+  /** Newest first, each with the key that keeps its row and its expansion. */
+  const recentErrors = useMemo(() => {
+    const keys = errorKeys(filteredErrors)
+    return filteredErrors.map((err, i) => ({ err, key: keys[i] })).reverse()
+  }, [filteredErrors])
 
   if (isLoading) {
     return (
@@ -660,77 +681,71 @@ export default function Diagnostics() {
               <p className="text-sm text-muted-foreground">No errors recorded.</p>
             ) : (
               <div className="space-y-2">
-                {filteredErrors
-                  .slice()
-                  .reverse()
-                  .map((err, idx) => {
-                    const isOpen = expandedError === idx
-                    const exc = Array.isArray(err.exception)
-                      ? err.exception.join('')
-                      : err.exception || ''
-                    return (
-                      <div
-                        key={`${err.ts ?? ''}-${idx}`}
-                        className="border rounded-md overflow-hidden"
+                {recentErrors.map(({ err, key }) => {
+                  const isOpen = expandedError === key
+                  const exc = Array.isArray(err.exception)
+                    ? err.exception.join('')
+                    : err.exception || ''
+                  return (
+                    <div key={key} className="border rounded-md overflow-hidden">
+                      <button
+                        type="button"
+                        className="w-full text-left px-3 py-2 flex items-start gap-2 hover:bg-muted/50"
+                        onClick={() => setExpandedError(isOpen ? null : key)}
                       >
-                        <button
-                          type="button"
-                          className="w-full text-left px-3 py-2 flex items-start gap-2 hover:bg-muted/50"
-                          onClick={() => setExpandedError(isOpen ? null : idx)}
-                        >
-                          {isOpen ? (
-                            <ChevronDown className="h-4 w-4 mt-0.5 shrink-0" />
-                          ) : (
-                            <ChevronRight className="h-4 w-4 mt-0.5 shrink-0" />
-                          )}
-                          <Badge
-                            variant={
-                              err.level === 'CRITICAL' || err.level === 'ERROR'
-                                ? 'destructive'
-                                : 'secondary'
-                            }
-                            className="shrink-0"
-                          >
-                            {err.level ?? '?'}
-                          </Badge>
-                          <span className="text-xs text-muted-foreground shrink-0 font-mono">
-                            {err.ts}
-                          </span>
-                          <span className="text-xs shrink-0 font-mono text-muted-foreground">
-                            {err.module ?? '?'}
-                          </span>
-                          <span className="text-sm flex-1 truncate">{err.message}</span>
-                        </button>
                         {isOpen ? (
-                          <div className="border-t bg-muted/30 px-3 py-2 space-y-2">
-                            <div className="text-xs grid grid-cols-1 md:grid-cols-3 gap-2">
-                              <div>
-                                <span className="text-muted-foreground">Logger:</span>{' '}
-                                <span className="font-mono">{err.logger ?? '—'}</span>
-                              </div>
-                              <div>
-                                <span className="text-muted-foreground">File:</span>{' '}
-                                <span className="font-mono break-all">{err.file ?? '—'}</span>
-                              </div>
-                              {err.request ? (
-                                <div>
-                                  <span className="text-muted-foreground">Request:</span>{' '}
-                                  <span className="font-mono">
-                                    {err.request.method} {err.request.path}
-                                  </span>
-                                </div>
-                              ) : null}
+                          <ChevronDown className="h-4 w-4 mt-0.5 shrink-0" />
+                        ) : (
+                          <ChevronRight className="h-4 w-4 mt-0.5 shrink-0" />
+                        )}
+                        <Badge
+                          variant={
+                            err.level === 'CRITICAL' || err.level === 'ERROR'
+                              ? 'destructive'
+                              : 'secondary'
+                          }
+                          className="shrink-0"
+                        >
+                          {err.level ?? '?'}
+                        </Badge>
+                        <span className="text-xs text-muted-foreground shrink-0 font-mono">
+                          {err.ts}
+                        </span>
+                        <span className="text-xs shrink-0 font-mono text-muted-foreground">
+                          {err.module ?? '?'}
+                        </span>
+                        <span className="text-sm flex-1 truncate">{err.message}</span>
+                      </button>
+                      {isOpen ? (
+                        <div className="border-t bg-muted/30 px-3 py-2 space-y-2">
+                          <div className="text-xs grid grid-cols-1 md:grid-cols-3 gap-2">
+                            <div>
+                              <span className="text-muted-foreground">Logger:</span>{' '}
+                              <span className="font-mono">{err.logger ?? '—'}</span>
                             </div>
-                            {exc ? (
-                              <pre className="text-xs whitespace-pre-wrap break-all max-h-80 overflow-auto bg-background border rounded p-2">
-                                {exc}
-                              </pre>
+                            <div>
+                              <span className="text-muted-foreground">File:</span>{' '}
+                              <span className="font-mono break-all">{err.file ?? '—'}</span>
+                            </div>
+                            {err.request ? (
+                              <div>
+                                <span className="text-muted-foreground">Request:</span>{' '}
+                                <span className="font-mono">
+                                  {err.request.method} {err.request.path}
+                                </span>
+                              </div>
                             ) : null}
                           </div>
-                        ) : null}
-                      </div>
-                    )
-                  })}
+                          {exc ? (
+                            <pre className="text-xs whitespace-pre-wrap break-all max-h-80 overflow-auto bg-background border rounded p-2">
+                              {exc}
+                            </pre>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
+                  )
+                })}
               </div>
             )}
           </>

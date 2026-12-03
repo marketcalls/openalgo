@@ -1,5 +1,5 @@
 import { Minus, Plus, Trash2 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -67,7 +67,11 @@ export function EditLegDialog({
   const [isPriceLoading, setIsPriceLoading] = useState(false)
   const resolveGenerationRef = useRef(0)
   const legRef = useRef(leg)
-  legRef.current = leg
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    legRef.current = leg
+  })
   const openLegSelectionKey = leg
     ? [leg.id, leg.segment, leg.expiry, leg.strike ?? '', leg.optionType ?? ''].join(':')
     : ''
@@ -76,27 +80,38 @@ export function EditLegDialog({
   // market metadata as proof that the contract is still listed. Resolve the
   // exact stored selection on every open/leg identity change and keep Modify
   // disabled until that validation completes.
+  //
+  // The form is filled while rendering, as React allows for state that follows
+  // a prop, so the dialog never opens for a frame on the previous leg's values.
+  // The same three inputs as the effect below decide when it happens.
+  const hydrateFor = open && leg ? openLegSelectionKey : ''
+  const [hydrated, setHydrated] = useState({ key: '', resolve: resolveContract })
+  if (hydrated.key !== hydrateFor || hydrated.resolve !== resolveContract) {
+    setHydrated({ key: hydrateFor, resolve: resolveContract })
+    if (hydrateFor === '' || !leg) {
+      setResolvedContract(null)
+      setIsPriceLoading(false)
+    } else {
+      setSide(leg.side)
+      setExpiry(leg.expiry)
+      setStrike(leg.strike)
+      setOptionType(leg.optionType ?? 'CE')
+      setLots(leg.lots)
+      setEntryPrice(leg.price.toString())
+      setExitPrice(leg.exitPrice !== undefined ? leg.exitPrice.toString() : '')
+      setEntryPriceError(null)
+      setExitPriceError(null)
+      setContractError(null)
+      setResolvedContract(null)
+      setIsPriceLoading(true)
+    }
+  }
+
   useEffect(() => {
     const currentLeg = legRef.current
     const generation = ++resolveGenerationRef.current
-    if (!open || !currentLeg || openLegSelectionKey === '') {
-      setResolvedContract(null)
-      setIsPriceLoading(false)
-      return
-    }
+    if (!open || !currentLeg || openLegSelectionKey === '') return
     const currentType = currentLeg.optionType ?? 'CE'
-    setSide(currentLeg.side)
-    setExpiry(currentLeg.expiry)
-    setStrike(currentLeg.strike)
-    setOptionType(currentType)
-    setLots(currentLeg.lots)
-    setEntryPrice(currentLeg.price.toString())
-    setExitPrice(currentLeg.exitPrice !== undefined ? currentLeg.exitPrice.toString() : '')
-    setEntryPriceError(null)
-    setExitPriceError(null)
-    setContractError(null)
-    setResolvedContract(null)
-    setIsPriceLoading(true)
     void resolveContract(
       currentLeg.expiry,
       currentLeg.segment,

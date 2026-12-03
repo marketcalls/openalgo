@@ -13,7 +13,7 @@
  *   dragged from the panel's inner edge and remembered per panel.
  */
 
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useInsertionEffect, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 
 /**
@@ -75,16 +75,24 @@ export function PanelShell({
 }: Props) {
   const floor = Math.max(MIN_WIDTH, minWidth ?? 0)
   const ceiling = Math.max(floor, maxWidth ?? MAX_WIDTH)
-  const [width, setWidth] = useState(() => readWidth(storageKey, defaultWidth, ceiling))
-
   // Grow to the floor when it rises, but never shrink back: a user who
   // widened the panel and then removed a column keeps the width they chose.
-  useEffect(() => {
-    setWidth((w) => (w < floor ? Math.min(ceiling, floor) : w))
-  }, [floor, ceiling])
+  // Applied to the stored width as it is read, and while rendering after that,
+  // so the panel is never drawn narrower than its floor for a frame.
+  const grown = (w: number) => (w < floor ? Math.min(ceiling, floor) : w)
+  const [width, setWidth] = useState(() => grown(readWidth(storageKey, defaultWidth, ceiling)))
+  const [bounds, setBounds] = useState({ floor, ceiling })
+  if (!Object.is(bounds.floor, floor) || !Object.is(bounds.ceiling, ceiling)) {
+    setBounds({ floor, ceiling })
+    setWidth(grown)
+  }
   const [dragging, setDragging] = useState(false)
   const widthRef = useRef(width)
-  widthRef.current = width
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    widthRef.current = width
+  })
   /**
    * Detaches whatever the current drag attached to the window.
    *

@@ -1,5 +1,5 @@
 import { ArrowLeft, Clock, FileCode, Info, Upload } from 'lucide-react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { pythonStrategyApi } from '@/api/python-strategy'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -101,10 +101,14 @@ export default function NewPythonStrategy() {
   // option, already read CRYPTO while the form was still on NSE with no Run
   // 24/7 switch; a test caught that moment in CI.
   const exchangeChosen = useRef(false)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: applied once, when the list arrives
+  // Applied when the list arrives: the form's current exchange is read at
+  // that moment, not followed.
+  const applyDefaultExchange = useEffectEvent((next: string) => {
+    if (next !== exchange) applyExchange(next)
+  })
   useLayoutEffect(() => {
     if (isLoading || exchangeChosen.current) return
-    if (defaultExchange !== exchange) applyExchange(defaultExchange)
+    applyDefaultExchange(defaultExchange)
   }, [isLoading, defaultExchange])
 
   const handleExchangeChange = (value: string) => {

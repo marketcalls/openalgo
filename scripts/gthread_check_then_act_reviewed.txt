@@ -21,6 +21,7 @@ services/agent/catalog.py::_litellm::_import_failed  # benign: records a failed 
 services/agent/stream.py::_estimate_cost_usd::_cost_lookup_warned  # benign: warn-once flag
 services/agent/tools/base.py::OpenAlgoToolkit._write_audit::_audit_sink_warned  # benign: warn-once flag
 services/strategy_module/broadcast.py::has_subscribers::_subscriber_probe_warned  # benign: warn-once flag
+utils/device_auth/client_ip.py::_unknown::_warned  # benign: warn-once set, one entry per cause; a race repeats one log line, the address returned is the same
 utils/real_threading.py::_needs_marshal::_hub_missing_warned  # benign: warn-once flag
 utils/real_threading.py::_wake_hub::_hub_wake_failed_logged  # benign: log-once flag
 utils/stream_registry.py::thread_budget::_headroom_warned  # benign: warn-once flag

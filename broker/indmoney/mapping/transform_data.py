@@ -58,8 +58,8 @@ def transform_data(data, token):
 
     Parameters required by Indmoney API:
     - txn_type (required): BUY/SELL
-    - exchange (required): NSE/BSE
-    - segment (required): DERIVATIVE/EQUITY
+    - exchange (required): NSE/BSE/MCX
+    - segment (required): DERIVATIVE/EQUITY/COMMODITY
     - product (required): MARGIN/INTRADAY/CNC
     - order_type (required): LIMIT/MARKET
     - validity (required): DAY/IOC
@@ -73,7 +73,12 @@ def transform_data(data, token):
     price = data.get("price", "0")
     action = data["action"].upper()
 
-    if data["pricetype"] == "MARKET":
+    # A COMMODITY MARKET order is priced by INDstocks itself (live price plus or
+    # minus its protection buffer, rounded to the tick), and one that carries a
+    # limit_price is rejected (docs 09-order-management). The LTP +/- 0.1%
+    # conversion below rounds to the paisa, which is off-tick on most MCX
+    # contracts, so MCX keeps the native MARKET order.
+    if data["pricetype"] == "MARKET" and str(data["exchange"]).upper() != "MCX":
         # Get username from Flask session (never fall back to a hard-coded user
         # — that would borrow another account's token). Without a session user
         # we cannot fetch a quote, so send a native MARKET order instead.
@@ -121,22 +126,19 @@ def transform_data(data, token):
 
     # Basic mapping from OpenAlgo to Indmoney
     segment = map_segment(data["exchange"])
-    # Indmoney order API only accepts NSE/BSE for the exchange field; F&O
-    # exchanges (NFO/BFO/CDS/BCD) map to their NSE/BSE parent + DERIVATIVE segment.
+    # Indmoney order API accepts NSE/BSE/MCX for the exchange field; F&O
+    # exchanges (NFO/BFO) map to their NSE/BSE parent + DERIVATIVE segment, and
+    # MCX goes as exchange MCX + segment COMMODITY (the only valid pair for it).
     raw_exchange = data["exchange"].upper()
     api_exchange = map_exchange_type(raw_exchange)
     # Fail fast on exchanges the order API can't place, instead of letting the
-    # default NSE mapping silently misroute the order. Only NSE/BSE and the F&O
-    # exchanges that map onto them are placeable; MCX (maps to MCX) and any
-    # unrecognised code are rejected.
-    if raw_exchange not in {"NSE", "BSE", "NFO", "BFO", "CDS", "BCD"} or api_exchange not in {
-        "NSE",
-        "BSE",
-    }:
+    # default NSE mapping silently misroute the order. Any unrecognised code is
+    # rejected.
+    if raw_exchange not in PLACEABLE_EXCHANGES or api_exchange not in {"NSE", "BSE", "MCX"}:
         raise ValueError(
             f"Unsupported exchange for IndMoney order placement: {data['exchange']}"
         )
-    # algo_id is exchange-specific: 99999 for NSE, 9999999999999999 for BSE.
+    # algo_id is exchange-specific: 99999 for NSE and MCX, 9999999999999999 for BSE.
     algo_id = "9999999999999999" if api_exchange == "BSE" else "99999"
 
     # --- Stop orders -------------------------------------------------------
@@ -153,10 +155,10 @@ def transform_data(data, token):
                 f"({data['symbol']})."
             )
 
-        # Smart orders are documented for NSE only.
-        if api_exchange != "NSE":
+        # Smart orders are documented for NSE and MCX only (docs 10-smart-orders).
+        if api_exchange not in SMART_ORDER_EXCHANGES:
             raise ValueError(
-                f"IndMoney supports stop orders (SL/SL-M) on NSE only; "
+                f"IndMoney supports stop orders (SL/SL-M) on NSE, NFO and MCX only; "
                 f"{data['exchange']} was requested for {data['symbol']}."
             )
 
@@ -193,8 +195,8 @@ def transform_data(data, token):
 
     transformed = {
         "txn_type": action,  # BUY/SELL
-        "exchange": api_exchange,  # NSE/BSE
-        "segment": segment,  # DERIVATIVE/EQUITY
+        "exchange": api_exchange,  # NSE/BSE/MCX
+        "segment": segment,  # DERIVATIVE/EQUITY/COMMODITY
         "product": map_product_type(data["product"]),  # MARGIN/INTRADAY/CNC
         "order_type": order_type,  # LIMIT/MARKET
         "validity": "DAY",  # Default to DAY
@@ -215,8 +217,13 @@ def transform_data(data, token):
         # For LIMIT orders, price is required
         transformed["limit_price"] = float(price if price != "0" else data.get("price", 0))
 
+    # Commodity orders are DAY only, and is_amo is ignored there (an order
+    # placed while MCX is shut is queued by INDstocks as O-PENDING).
+    if segment == "COMMODITY":
+        transformed.pop("is_amo", None)
+
     # Handle validity if specified
-    if data.get("validity") == "IOC":
+    if data.get("validity") == "IOC" and segment != "COMMODITY":
         transformed["validity"] = "IOC"
 
     # For equity orders, ensure we have all required fields
@@ -241,6 +248,21 @@ def transform_modify_order_data(data):
     }
 
     return transformed
+
+
+# OpenAlgo exchanges an order can be placed on.
+PLACEABLE_EXCHANGES = frozenset({"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX"})
+
+# Broker exchanges /smart/order accepts (docs 10-smart-orders: "NSE", "MCX").
+SMART_ORDER_EXCHANGES = frozenset({"NSE", "MCX"})
+
+# Order id prefix -> segment (docs 16-glossary). GTT- ids carry no segment;
+# callers resolve those from the order book.
+SEGMENT_BY_ORDER_PREFIX = {
+    "EQ-": "EQUITY",
+    "DRV-": "DERIVATIVE",
+    "COM-": "COMMODITY",
+}
 
 
 def map_order_type(pricetype):
@@ -272,7 +294,7 @@ def map_segment(exchange):
         "BFO": "DERIVATIVE",
         "CDS": "DERIVATIVE",
         "BCD": "DERIVATIVE",
-        "MCX": "DERIVATIVE",
+        "MCX": "COMMODITY",
     }
     result = segment_mapping.get(exchange, "EQUITY")
     logger.debug(f"map_segment: {exchange} -> {result}")
@@ -282,11 +304,15 @@ def map_segment(exchange):
 def map_segment_from_orderid(orderid):
     """
     Maps order ID prefix to segment for modify/cancel operations.
+
+    EQ- / DRV- / COM- name their segment. A GTT- id does not, so it falls back
+    to EQUITY here; order_api resolves a GTT- id from the order book first.
     """
-    if orderid.startswith("DRV-"):
-        return "DERIVATIVE"
-    else:
-        return "EQUITY"
+    orderid = str(orderid or "")
+    for prefix, segment in SEGMENT_BY_ORDER_PREFIX.items():
+        if orderid.startswith(prefix):
+            return segment
+    return "EQUITY"
 
 
 def map_exchange_type(exchange):

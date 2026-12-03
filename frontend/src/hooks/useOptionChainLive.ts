@@ -308,10 +308,28 @@ export function useOptionChainLive(
   // Track last LTP update time using ref to avoid triggering effect loops
   const lastLtpUpdateRef = useRef<number>(0)
 
+  // A new request or stream session invalidates stream freshness. The shown
+  // time is cleared in the render that sees the new identity, so no frame
+  // claims freshness for the previous one; the ref is cleared after commit.
+  const streamIdentity = JSON.stringify([
+    apiKey,
+    underlying,
+    exchange,
+    optionExchange,
+    expiryDate,
+    strikeCount,
+    enabled,
+    isWsAuthenticated,
+    wsConnectionEpoch,
+  ])
+  const [ltpIdentity, setLtpIdentity] = useState(streamIdentity)
+  if (ltpIdentity !== streamIdentity) {
+    setLtpIdentity(streamIdentity)
+    setLastLtpUpdate(null)
+  }
   // biome-ignore lint/correctness/useExhaustiveDependencies: request/session identity changes must explicitly invalidate stream freshness even though the values are reset triggers rather than effect inputs
   useEffect(() => {
     lastLtpUpdateRef.current = 0
-    setLastLtpUpdate(null)
   }, [
     apiKey,
     underlying,
@@ -335,12 +353,12 @@ export function useOptionChainLive(
     }
   }, [polledData?.server_ts])
 
+  // No poll, no chain: cleared in the same render rather than one after it.
+  if (!polledData && mergedData !== null) setMergedData(null)
+
   // Merge WebSocket LTP data into polled option chain data
   useEffect(() => {
-    if (!polledData) {
-      setMergedData(null)
-      return
-    }
+    if (!polledData) return
 
     // Only manager-tagged WebSocket updates prove stream freshness. Recent
     // REST fallback/cache updates remain valid prices but must not imply Live.

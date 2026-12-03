@@ -106,6 +106,7 @@ export function MarketDepthPanel({
               <div className="divide-y divide-border/50">
                 {buyLevels.length > 0 ? (
                   buyLevels.map((level, idx) => (
+                    // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- a depth row is a price level by rank (best, second best, ...), so its position is its identity; keying by price would remount every row on each tick
                     <DepthRow
                       key={`buy-${idx}`}
                       price={level.price}
@@ -123,6 +124,7 @@ export function MarketDepthPanel({
               <div className="divide-y divide-border/50">
                 {sellLevels.length > 0 ? (
                   sellLevels.map((level, idx) => (
+                    // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- a depth row is a price level by rank (best, second best, ...), so its position is its identity; keying by price would remount every row on each tick
                     <DepthRow
                       key={`sell-${idx}`}
                       price={level.price}

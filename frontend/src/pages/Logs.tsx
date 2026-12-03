@@ -96,6 +96,7 @@ export default function LogsPage() {
 
     return () => clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
+    // react-doctor-disable-next-line react-doctor/prefer-use-effect-event -- fetchLogs changes exactly when a filter changes, and that change is what restarts this debounce
   }, [fetchLogs, isLoading])
 
   const handleRefresh = async () => {
@@ -160,7 +161,7 @@ export default function LogsPage() {
     } else {
       pages.push(1)
       if (currentPage > 3) {
-        pages.push('...')
+        pages.push('gap-start')
       }
       for (
         let i = Math.max(2, currentPage - 1);
@@ -172,7 +173,7 @@ export default function LogsPage() {
         }
       }
       if (currentPage < totalPages - 2) {
-        pages.push('...')
+        pages.push('gap-end')
       }
       if (!pages.includes(totalPages)) {
         pages.push(totalPages)
@@ -190,15 +191,16 @@ export default function LogsPage() {
         >
           <ChevronLeft className="h-4 w-4" />
         </Button>
-        {pages.map((page, index) => (
+        {pages.map((page) => (
           <Button
-            key={index}
+            // A page number, or one of the two gaps, each named for its side.
+            key={page}
             variant={page === currentPage ? 'default' : 'outline'}
             size="sm"
             onClick={() => typeof page === 'number' && fetchLogs(page)}
             disabled={typeof page !== 'number'}
           >
-            {page}
+            {typeof page === 'number' ? page : '...'}
           </Button>
         ))}
         <Button

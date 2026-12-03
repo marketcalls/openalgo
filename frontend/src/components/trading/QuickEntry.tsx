@@ -2,7 +2,7 @@
  * Quick entry on a chart: type a letter for the symbol search, a digit for the
  * interval box. See `lib/trading/quickEntry.ts` for which keys count.
  */
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useInsertionEffect, useRef, useState } from 'react'
 import {
   parseQuickInterval,
   type QuickEntryKind,
@@ -25,7 +25,11 @@ interface QuickEntryOptions {
  */
 export function useQuickEntry({ enabled, onStart }: QuickEntryOptions): void {
   const start = useRef(onStart)
-  start.current = onStart
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    start.current = onStart
+  })
   useEffect(() => {
     if (!enabled) return
     const onKey = (e: KeyboardEvent) => {
@@ -56,9 +60,11 @@ export function useSeedBuffer(
   onSettled: () => void
 ) {
   const type = useRef(onType)
-  type.current = onType
   const settled = useRef(onSettled)
-  settled.current = onSettled
+  useInsertionEffect(() => {
+    type.current = onType
+    settled.current = onSettled
+  })
   useEffect(() => {
     if (!active) return
     const onKey = (e: KeyboardEvent) => {

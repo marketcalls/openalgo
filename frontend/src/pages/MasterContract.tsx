@@ -10,21 +10,15 @@ import {
   Server,
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { fetchCSRFToken } from '@/api/client'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
+import { readJsonReply } from '@/lib/jsonReply'
 import { showToast } from '@/utils/toast'
-
-async function fetchCSRFToken(): Promise<string> {
-  const response = await fetch('/auth/csrf-token', {
-    credentials: 'include',
-  })
-  const data = await response.json()
-  return data.csrf_token
-}
 
 interface SmartDownload {
   should_download: boolean
@@ -226,7 +220,7 @@ export default function MasterContract() {
         body: JSON.stringify({ force: true }),
       })
 
-      const data = await response.json()
+      const data = await readJsonReply(response)
 
       if (data.status === 'success' || data.started) {
         showToast.success('Master contract download started')
@@ -257,7 +251,7 @@ export default function MasterContract() {
         credentials: 'include',
       })
 
-      const data = await response.json()
+      const data = await readJsonReply(response)
 
       if (data.status === 'success') {
         showToast.success('Cache reloaded successfully')

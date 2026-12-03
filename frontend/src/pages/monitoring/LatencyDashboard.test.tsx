@@ -211,7 +211,11 @@ describe('LatencyDashboard', () => {
     await screen.findByText('Calls Tracked')
     fireEvent.click(screen.getByRole('button', { name: /Export to CSV/ }))
 
-    expect(open).toHaveBeenCalledWith('/latency/export?group=market_data', '_blank')
+    expect(open).toHaveBeenCalledWith(
+      '/latency/export?group=market_data',
+      '_blank',
+      'noopener,noreferrer'
+    )
     open.mockRestore()
   })
 

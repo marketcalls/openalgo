@@ -2011,7 +2011,7 @@ def sec_orders(run: Runner) -> None:
              f"SL-M fired on placement: {st['order_status']!r}")
 
     run.check("OD-05", slm_rests, endpoint="placeorder+orderstatus",
-              expected="SL-M rests as trigger pending")
+              expected="SL-M rests until its trigger (reported as open)")
 
     if "OPT_CHEAP_NFO" in m:
         os_, oe = m["OPT_CHEAP_NFO"]
@@ -2966,35 +2966,30 @@ def sec_orders(run: Runner) -> None:
     def lc_cancel_all_triggers():
         """LC-11 - SL and SL-M resting orders must be cancelled too.
 
-        KNOWN DEFECT, recorded rather than failed at the user's direction.
-        The canonical status is "trigger pending" with a space, written that
-        way in 22 places across sandbox/. services/sandbox_service.py filters
-        cancel-all on "trigger_pending" with an underscore, so the filter
-        never matches and every SL/SL-M order survives. A one-token mismatch;
-        the fix belongs in that filter, not here.
+        Cancel All once filtered on "trigger_pending" with an underscore while
+        the sandbox holds the status as "trigger pending" with a space, so
+        every SL and SL-M order survived it while the call reported success.
+        Fixed in services/sandbox_service.py.
 
-        The risk is worth stating plainly: a caller who runs cancelallorder
-        expecting a flat book still has stop-losses armed.
+        The check follows the orders it placed by id rather than by status:
+        the order book reports an untriggered stop as "open" (as before
+        2.0.1.6, and as Zerodha does), so a filter on "trigger pending" would
+        find nothing whether or not the orders were cancelled.
         """
-        place("SL-M", "BUY", "MIS", "LC-11", 0, round(ltp * 1.25, 2))
-        place("SL", "BUY", "MIS", "LC-11", round(ltp * 0.8, 2), round(ltp * 0.81, 2))
+        oids = [
+            place("SL-M", "BUY", "MIS", "LC-11", 0, round(ltp * 1.25, 2)),
+            place("SL", "BUY", "MIS", "LC-11", round(ltp * 0.8, 2), round(ltp * 0.81, 2)),
+        ]
         time.sleep(1.5)
         run.ok(run.client.cancelallorder(strategy=STRAT), "cancelallorder triggers")
         time.sleep(1.5)
-        left = [o for o in (run.ok(run.client.orderbook(), "orderbook")["data"].get("orders") or [])
-                if o.get("order_status") == "trigger pending"]
-        if left:
-            run.note_quirk(
-                "cancelallorder does not cancel trigger-pending orders",
-                "services/sandbox_service.py filters on 'trigger_pending' (underscore) "
-                "while the status is written 'trigger pending' (space) in 22 places "
-                "across sandbox/, so the filter never matches")
-            raise Warn(f"{len(left)} trigger-pending order(s) survived cancelallorder "
-                       f"{[o['orderid'] for o in left][:3]} - known filter mismatch, "
-                       f"stop-losses remain armed after a cancel-all")
+        left = [oid for oid in oids
+                if status_of(oid)["order_status"] in ("open", "trigger pending")]
+        need(not left, f"{len(left)} stop-loss order(s) still working after "
+                       f"cancelallorder: {left}")
 
     run.check("LC-11", lc_cancel_all_triggers, endpoint="cancelallorder",
-              expected="SL/SL-M included; known filter mismatch recorded")
+              expected="SL and SL-M orders cancelled with the rest")
 
     def lc_cancel_all_empty():
         run.client.cancelallorder(strategy=STRAT)

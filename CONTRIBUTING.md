@@ -119,7 +119,7 @@ Before you begin, make sure you have the following installed:
 
 ```bash
 # Clone the repository
-git clone https://github.com/marketcalls/openalgo.git
+git clone --filter=blob:none https://github.com/marketcalls/openalgo.git
 cd openalgo
 
 # Install uv package manager (if not already installed)
@@ -296,7 +296,7 @@ openalgo/
 ```bash
 # Fork the repository on GitHub (click Fork button)
 # Clone your fork
-git clone https://github.com/YOUR_USERNAME/openalgo.git
+git clone --filter=blob:none https://github.com/YOUR_USERNAME/openalgo.git
 cd openalgo
 
 # Add upstream remote

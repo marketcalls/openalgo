@@ -114,6 +114,33 @@ interface ActiveSessionEntry {
   last_seen: string | null
 }
 
+type SortDir = 'asc' | 'desc'
+
+function SortIcon({ column, sort }: { column: string; sort: { key: string; dir: SortDir } }) {
+  if (sort.key !== column) return <ArrowUpDown className="h-3 w-3 ml-1 inline opacity-40" />
+  return sort.dir === 'asc' ? (
+    <ArrowUp className="h-3 w-3 ml-1 inline" />
+  ) : (
+    <ArrowDown className="h-3 w-3 ml-1 inline" />
+  )
+}
+
+/**
+ * A key per login attempt that survives filtering: its time, user, address and
+ * outcome, numbered among exact repeats over the whole list.
+ */
+function loginAttemptKeys(attempts: LoginAttemptEntry[]): Map<LoginAttemptEntry, string> {
+  const keys = new Map<LoginAttemptEntry, string>()
+  const seen = new Map<string, number>()
+  for (const attempt of attempts) {
+    const base = `${attempt.timestamp ?? ''}|${attempt.username}|${attempt.ip_address ?? ''}|${attempt.status}`
+    const repeat = seen.get(base) ?? 0
+    seen.set(base, repeat + 1)
+    keys.set(attempt, repeat === 0 ? base : `${base}#${repeat}`)
+  }
+  return keys
+}
+
 export default function SecurityDashboard() {
   const [isLoading, setIsLoading] = useState(true)
   const [settings, setSettings] = useState<SecuritySettings>({
@@ -137,6 +164,7 @@ export default function SecurityDashboard() {
 
   // Login activity & active sessions state
   const [loginAttempts, setLoginAttempts] = useState<LoginAttemptEntry[]>([])
+  const attemptKeys = useMemo(() => loginAttemptKeys(loginAttempts), [loginAttempts])
   const [activeSessions, setActiveSessions] = useState<ActiveSessionEntry[]>([])
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null)
   const [loginFilter, setLoginFilter] = useState<string>('all')
@@ -169,7 +197,6 @@ export default function SecurityDashboard() {
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set())
 
   // Sorting state
-  type SortDir = 'asc' | 'desc'
   const [bannedSort, setBannedSort] = useState<{ key: string; dir: SortDir }>({
     key: 'banned_at',
     dir: 'desc',
@@ -193,15 +220,6 @@ export default function SecurityDashboard() {
     } else {
       setter({ key, dir: 'desc' })
     }
-  }
-
-  const SortIcon = ({ column, sort }: { column: string; sort: { key: string; dir: SortDir } }) => {
-    if (sort.key !== column) return <ArrowUpDown className="h-3 w-3 ml-1 inline opacity-40" />
-    return sort.dir === 'asc' ? (
-      <ArrowUp className="h-3 w-3 ml-1 inline" />
-    ) : (
-      <ArrowDown className="h-3 w-3 ml-1 inline" />
-    )
   }
 
   // Parse DD-MM-YYYY HH:MM:SS AM/PM to comparable value
@@ -1301,8 +1319,8 @@ export default function SecurityDashboard() {
                       (loginFilter === 'all'
                         ? loginAttempts
                         : loginAttempts.filter((a) => a.status === loginFilter)
-                      ).map((attempt, idx) => (
-                        <TableRow key={idx}>
+                      ).map((attempt) => (
+                        <TableRow key={attemptKeys.get(attempt)}>
                           <TableCell className="text-xs whitespace-nowrap">
                             {attempt.timestamp
                               ? new Date(attempt.timestamp).toLocaleString('en-IN', {

@@ -399,3 +399,44 @@ export interface MCPSettingsUpdateResponse {
   restart_command?: string
   settings_pending?: MCPSettings
 }
+
+// ============================================================================
+// Device sign-in (Admin, Device sign-in)
+// ============================================================================
+
+/** The four settings of Admin, Device sign-in, stored in the database (never .env). */
+export interface DeviceSignInSettings {
+  enabled: boolean
+  write_enabled: boolean
+  trusted_proxies: string
+  client_ip_header: string
+}
+
+/** What is in force now, for the status line. */
+export interface DeviceSignInState {
+  ready: boolean
+  /** Why it is not ready: off by the switch, or the server cannot run it. */
+  reason: 'turned_off' | 'server_not_ready' | null
+  /** API_KEY_PEPPER has the 32 characters device sign-in needs. */
+  pepper_ok: boolean
+  /** Its signing key or tables could not be prepared; saving it on again retries. */
+  preparation_failed: boolean
+  /** Devices of this account signed in now; null when they could not be counted. */
+  active_devices: number | null
+  /** The container's gateway when OpenAlgo runs in one that does not trust it. */
+  docker_gateway_untrusted: string | null
+  /** What a Docker install behind the host's nginx trusts. */
+  docker_trusted: string
+}
+
+export interface DeviceSignInResponse {
+  status: string
+  message?: string
+  settings: DeviceSignInSettings
+  defaults: DeviceSignInSettings
+  state: DeviceSignInState
+  updated_at: string | null
+  updated_by: string | null
+  /** On a save: the settings that changed. */
+  changed?: (keyof DeviceSignInSettings)[]
+}
