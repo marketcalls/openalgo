@@ -218,10 +218,39 @@ def test_codex_device_links_on_the_allowlist(url):
         "https://auth.openai.com/codex/device\nhttps://evil.example",
         "javascript:alert(1)",
         "https://auth.openai.com/" + "a" * 2100,
+        r"https://auth.openai.com\@evil.example/codex/device",
+        r"https://evil.example\auth.openai.com/codex/device",
+        r"https://auth.openai.com/codex\device",
+        "https://auth%2Eopenai.com/codex/device",
+        "https://auth.openai.com/codex/device?x=%2F",
+        "https://auth.openai.com./codex/device",
+        "https://auth_openai.com/codex/device",
     ],
 )
 def test_codex_links_off_the_allowlist(url):
     assert get_spec("codex").sign_in.accept_link(url) is None
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        r"https://evil.example\.x.ai/device",
+        r"https://evil.example\.accounts.x.ai/device",
+        r"https://evil.example\.grok.com/device",
+        "https://evil.example%2F.x.ai/device",
+        "https://evil.example%5C.x.ai/device",
+        "https://evil.example%2f.grok.com/device",
+        "https://accounts.x.ai/device?user_code=ABCD%2D1234",
+        "https://accounts.x.ai./device",
+        "https://-evil.x.ai/device",
+        "https://accounts..x.ai/device",
+    ],
+)
+def test_grok_links_a_browser_would_open_elsewhere_are_refused(url):
+    """A browser reads a backslash as a path separator and decodes a percent-encoded
+    host, so each of these would open a site off the allowlist (or an unreadable one)."""
+    assert get_spec("grok").sign_in.link.accept(url) is None
+    assert get_spec("grok").sign_in.accept_link(url, "ABCD-1234") is None
 
 
 def test_grok_links_must_carry_the_code_they_were_shown_with():

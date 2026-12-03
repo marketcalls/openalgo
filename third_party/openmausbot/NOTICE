@@ -20,6 +20,11 @@ The ported parts are:
   server/drivers/codex-login.ts and server/drivers/acp/grok-sign-in.ts).
 - The sign-in link and code rules (services/agent/engines/spec.py, from
   shared/device-sign-in.ts).
+- The vendor device sign-in and sign-out flow and its prompt reader
+  (services/agent/engines/device_login.py, from server/drivers/device-auth.ts,
+  server/drivers/codex-device-auth.ts, server/drivers/acp/grok.ts and
+  shared/device-sign-in.ts), and the device-login failure sentences in
+  services/agent/engines/codex.py and services/agent/engines/acp/grok.py.
 - The offline CLI fakes used by the tests (test/fixtures/engines/, from
   server/testing/).
 

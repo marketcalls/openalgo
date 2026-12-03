@@ -602,7 +602,7 @@ def probe_version(
     text = out.stdout.strip()
     if not text:
         text = (out.stderr.strip().splitlines() or [""])[0].strip()
-    version = spec.version_from(text) if out.returncode == 0 else None
+    version = spec.version_from(text) if out.returncode == 0 and not out.truncated else None
     if version is not None:
         return VersionCheck("ok", version=version)
     if out.returncode == 0 and text:
@@ -651,6 +651,11 @@ def probe_engine(
     dirs = list(dirs)
     found = tuple(str(path) for path in find_candidates(spec, dirs, source=source))
     if cli_path:
+        refusal = program_path_refusal(spec, cli_path, source=source)
+        if refusal is not None:
+            return EngineState(
+                spec.kind, installed=False, candidates=found, cli_path=cli_path, reason=refusal
+            )
         if not Path(cli_path).is_file():
             return EngineState(
                 spec.kind,
@@ -757,6 +762,13 @@ def _paths_key(cli_paths: Mapping[str, str] | None) -> tuple[tuple[str, str], ..
     return tuple(sorted((kind, path) for kind, path in (cli_paths or {}).items() if path))
 
 
+def unavailable_reason(spec: EngineSpec, platform: str | None = None) -> str | None:
+    """Why ``spec`` cannot run on this platform at all (no vendor installer), or None."""
+    if spec.install.step_for(platform or current_platform()) is not None:
+        return None
+    return spec.install.unavailable or f"{spec.title} is not available on this system."
+
+
 def _probe_all(cli_paths: Mapping[str, str], rescan: bool) -> tuple[EngineState, ...]:
     specs = all_specs()
     if in_docker():
@@ -768,6 +780,12 @@ def _probe_all(cli_paths: Mapping[str, str], rescan: bool) -> tuple[EngineState,
     states = []
     for spec in specs:
         probe_worker.run_urgent()
+        unavailable = unavailable_reason(spec)
+        if unavailable is not None:
+            states.append(
+                EngineState(spec.kind, installed=None, available=False, reason=unavailable)
+            )
+            continue
         try:
             states.append(probe_engine(spec, dirs=dirs, cli_path=cli_paths.get(spec.kind)))
         except Exception:
@@ -898,6 +916,11 @@ class CommandContext:
     run_as: str | None = None
     home: str | None = None
 
+    @property
+    def shell(self) -> str:
+        """The shell the commands are written for: ``powershell`` on Windows, ``sh`` elsewhere."""
+        return "powershell" if self.platform == "win32" else "sh"
+
 
 def command_context(
     *, remote_client: bool, source: Mapping[str, str] | None = None
@@ -939,6 +962,33 @@ def _prefix(ctx: CommandContext) -> list[str]:
     return ["sudo", "-u", ctx.run_as, "env", f"HOME={ctx.home}"]
 
 
+_POWERSHELL_BARE_WORD = re.compile(r"[A-Za-z0-9._/:=-]+")
+# PowerShell reads the typographic single quotes as quote marks too, so each is
+# doubled inside a quoted word like the ASCII one.
+_POWERSHELL_QUOTES = ("'", "\u2018", "\u2019", "\u201a", "\u201b")
+
+
+def _powershell_word(word: str, *, quote: bool = False) -> str:
+    if not quote and _POWERSHELL_BARE_WORD.fullmatch(word):
+        return word
+    for mark in _POWERSHELL_QUOTES:
+        word = word.replace(mark, mark * 2)
+    return f"'{word}'"
+
+
+def _program_command(ctx: CommandContext, path: str, args: Iterable[str]) -> str:
+    """``path`` and ``args`` as the person types them on that machine.
+
+    Windows gets PowerShell's call operator: PowerShell, the default shell of
+    Windows Terminal, reads a quoted path at the start of a line as a string,
+    not as a command, and refuses the words after it.
+    """
+    if ctx.platform == "win32":
+        words = [_powershell_word(path, quote=True), *(_powershell_word(arg) for arg in args)]
+        return " ".join(["&", *words])
+    return shlex.join([*_prefix(ctx), path, *args])
+
+
 def install_command(spec: EngineSpec, ctx: CommandContext) -> tuple[str | None, str | None]:
     """``(command, note)``: the vendor's install command, per user on a server,
     or None with a note where the vendor has none for this platform."""
@@ -963,7 +1013,7 @@ def _npm_install(package: str, ctx: CommandContext) -> str:
 def update_command(spec: EngineSpec, path: str | None, ctx: CommandContext) -> str | None:
     """The CLI's own update command, or its install step at the latest release."""
     if spec.install.update_args and path:
-        return _join([*_prefix(ctx), path, *spec.install.update_args], ctx.platform)
+        return _program_command(ctx, path, spec.install.update_args)
     step = spec.install.step_for(ctx.platform)
     if step is None:
         return None
@@ -977,13 +1027,13 @@ def sign_in_command(spec: EngineSpec, path: str | None, ctx: CommandContext) -> 
     (``~/.local/bin``) is not on sudo's ``secure_path``."""
     if not path:
         return None
-    return _join([*_prefix(ctx), path, *spec.sign_in.terminal_args], ctx.platform)
+    return _program_command(ctx, path, spec.sign_in.terminal_args)
 
 
 def sign_out_command(spec: EngineSpec, path: str | None, ctx: CommandContext) -> str | None:
     if not path or not spec.sign_in.logout_args:
         return None
-    return _join([*_prefix(ctx), path, *spec.sign_in.logout_args], ctx.platform)
+    return _program_command(ctx, path, spec.sign_in.logout_args)
 
 
 def _iso(stamp: float | None) -> str | None:
@@ -1073,12 +1123,78 @@ class CliPathCheck:
     version: str | None = None
 
 
+#: What a saved program path may end in on Windows: what discovery can start.
+WINDOWS_PROGRAM_SUFFIXES = frozenset({"", ".exe", ".com", ".cmd", ".bat", ".js", ".cjs", ".mjs"})
+#: Names a program never has and a secrets file often does.
+_SECRET_FILE_NAME = re.compile(r"^\.env|cred|token|secret|(?:^|[._-])auth[._-]", re.I)
+
+
+def _inside(path: str, folder: str) -> bool:
+    return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
+
+
+def program_path_refusal(
+    spec: EngineSpec,
+    path: str,
+    *,
+    source: Mapping[str, str] | None = None,
+    platform: str | None = None,
+) -> str | None:
+    """Why ``path`` is never opened or started as ``spec``'s program, or None.
+
+    Decided from the text of the path alone, before anything touches the file.
+
+    Security invariant: OpenAlgo never opens, stats or runs a file in a CLI's
+    own settings folder (``~/.codex``, ``CODEX_HOME`` and the like) or a file
+    named like a secrets store, even when a trader pastes its path. The one
+    exception is a folder of the spec's own ``known_folders`` that its vendor
+    installs the program into, such as ``~/.grok/bin``.
+    """
+    source = os.environ if source is None else source
+    platform = platform or current_platform()
+    home = user_home(source)
+    target = _norm(path)
+    name = os.path.basename(target)
+    asked = f"Enter the path to {spec.title}'s program itself."
+    if _SECRET_FILE_NAME.search(name):
+        return f"{path} is not a program. {asked}"
+    if platform == "win32" and os.path.splitext(name)[1] not in WINDOWS_PROGRAM_SUFFIXES:
+        return f"OpenAlgo starts only a program or a Node.js script, not {path}. {asked}"
+    own_folders = [
+        _norm(folder)
+        for folder in (
+            expand_folder(template, home=home, source=source)
+            for template in spec.folders_for(platform)
+        )
+        if folder is not None
+    ]
+    if any(_inside(target, folder) for folder in own_folders):
+        return None
+    for owner in all_specs():
+        homes = [home / folder_name for folder_name in owner.user_config_dirs]
+        configured = _env_get(source, owner.home_env) if owner.home_env else None
+        if configured and os.path.isabs(configured):
+            homes.append(Path(configured))
+        if any(_inside(target, _norm(folder)) for folder in homes):
+            return (
+                f"{path} is inside {owner.title}'s own settings folder, which OpenAlgo never "
+                f"looks into. {asked}"
+            )
+    return None
+
+
 def _check_cli_path(spec: EngineSpec, raw: str) -> CliPathCheck:
     path = raw.strip()
     if not path or len(path) > MAX_CLI_PATH_CHARS or "\0" in path or not os.path.isabs(path):
         return CliPathCheck(
             False, f"Enter the full path to {spec.title}'s program on this machine."
         )
+    unavailable = unavailable_reason(spec)
+    if unavailable is not None:
+        return CliPathCheck(False, unavailable)
+    refusal = program_path_refusal(spec, path)
+    if refusal is not None:
+        return CliPathCheck(False, refusal)
     candidate = Path(path)
     if not candidate.exists():
         return CliPathCheck(False, f"No program was found at {path}.")

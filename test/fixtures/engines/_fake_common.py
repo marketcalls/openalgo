@@ -14,10 +14,16 @@ Knobs, all optional:
   ``silent`` (prints nothing) or ``crash`` (exits 3).
 - ``status``: what the status command says; per fake.
 - ``sleep``: seconds for the slow modes.
+- ``login``, ``login_delay``, ``login_grandchild``, ``logout``: the device
+  login and sign-out, described in ``fake_device_login.py``.
 
 Every call appends one JSON line to ``$HOME/.oa-fake/<cli>-calls.jsonl``: argv,
 the environment's variable **names** (never values), cwd, pid, and whether the
 process leads its own session.
+
+A login or sign-out the fake plays writes ``in`` or ``out`` to
+``$HOME/.oa-fake/<cli>-session``; while that file exists it decides what the
+status command says, whatever the ``status`` knob holds.
 """
 
 from __future__ import annotations
@@ -27,7 +33,16 @@ import os
 import sys
 import time
 
-KNOBS = ("version", "version_mode", "status", "sleep")
+KNOBS = (
+    "version",
+    "version_mode",
+    "status",
+    "sleep",
+    "login",
+    "login_delay",
+    "login_grandchild",
+    "logout",
+)
 
 
 def home() -> str:
@@ -86,6 +101,22 @@ def count(cli: str, name: str) -> int:
     with open(path, "w", encoding="utf-8") as handle:
         handle.write(str(current))
     return current
+
+
+def session(cli: str) -> str | None:
+    """``in`` or ``out`` after a login or sign-out this fake played, else None."""
+    try:
+        with open(os.path.join(knob_dir(), f"{cli}-session"), encoding="utf-8") as handle:
+            value = handle.read().strip()
+    except OSError:
+        return None
+    return value if value in ("in", "out") else None
+
+
+def set_session(cli: str, value: str) -> None:
+    os.makedirs(knob_dir(), exist_ok=True)
+    with open(os.path.join(knob_dir(), f"{cli}-session"), "w", encoding="utf-8") as handle:
+        handle.write(value)
 
 
 def out(text: str) -> None:

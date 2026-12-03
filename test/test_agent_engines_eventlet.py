@@ -128,6 +128,97 @@ def test_probing_on_the_greenlet_freezes_the_hub(engines):
     assert_ok(result)
 
 
+def test_children_are_started_and_read_with_the_unpatched_modules(engines):
+    """eventlet patches ``subprocess`` and ``os`` in place: a child started with
+    the patched module gets green pipes, and the patched ``os.read`` waits on the
+    calling thread's own hub. Every engine child is started and read with the
+    unpatched modules instead, so its pipes are plain files on the real thread."""
+    result = run_case(
+        engines,
+        """
+        import io
+        import subprocess
+
+        from services.agent.engines import device_login
+
+        assert os.read.__module__ == "eventlet.green.os", "eventlet no longer patches os.read"
+        green = subprocess.Popen([sys.executable, "-c", "pass"], stdout=subprocess.PIPE)
+        # eventlet 0.41.2 green Popen wraps pipes only off Windows
+        # (eventlet/green/subprocess.py, "if not mswindows").
+        if sys.platform != "win32":
+            assert type(green.stdout).__name__ == "GreenFileIO", type(green.stdout)
+        green.wait()
+        green.stdout.close()
+
+        assert procs._subprocess.Popen is not subprocess.Popen
+        assert procs._subprocess.Popen.__module__ == "subprocess"
+        assert procs._os.read is not os.read and procs._os.read.__module__ == os.name
+        assert device_login.procs.PipeReader is procs.PipeReader
+
+        cwd, tmp = procs.probe_dirs()
+        env = procs.child_env(None, "path_probe", search_path="", tmp_dir=tmp)
+        proc = procs.spawn(
+            [sys.executable, "-c", "print('ready', flush=True)"],
+            env=env,
+            cwd=cwd,
+            purpose="path_probe",
+        )
+        assert type(proc.stdout) is io.BufferedReader, type(proc.stdout)
+        assert type(proc.stdout.raw) is io.FileIO, type(proc.stdout.raw)
+        assert procs.wait_exit(proc, 30)
+        procs.close_pipes(proc)
+
+        out = procs.run_probe(
+            [sys.executable, "-c", "print('answer')"],
+            env=env,
+            cwd=cwd,
+            timeout=30,
+            purpose="path_probe",
+        )
+        assert out.stdout.strip() == "answer" and out.returncode == 0, out
+        print("OK")
+        """,
+    )
+    assert_ok(result)
+
+
+def test_a_flooding_probe_on_the_probe_thread_leaves_the_hub_ticking(engines):
+    """A child that writes without end is read on the ``engine-probe`` thread and
+    stopped at the cap, while every greenlet keeps running."""
+    result = run_case(
+        engines,
+        """
+        g, ticks = hub_ticker()
+        eventlet.sleep(0.1)
+        flood = "import sys\\nwhile True:\\n    sys.stdout.write('z' * 65536)\\n"
+
+        def job():
+            cwd, tmp = procs.probe_dirs()
+            env = procs.child_env(None, "path_probe", search_path="", tmp_dir=tmp)
+            return procs.run_probe(
+                [sys.executable, "-c", flood],
+                env=env,
+                cwd=cwd,
+                timeout=30,
+                purpose="path_probe",
+                cap=4096,
+            )
+
+        start = time.monotonic()
+        out = procs.probe_worker.call(job, timeout=60)
+        end = time.monotonic()
+        g.kill()
+
+        assert out.truncated and not out.timed_out, out
+        assert len(out.stdout) == 4096
+        gap = longest_gap(ticks, start, end)
+        assert gap < 0.5, f"the hub stalled for {gap:.2f}s while the flood was read"
+        print("OK")
+        """,
+    )
+    assert_ok(result)
+
+
 def test_a_five_second_version_probe_leaves_the_hub_ticking(engines):
     """The panel's read returns at once and the hub keeps running while the
     ``engine-probe`` thread waits on a CLI that takes 5 s to answer."""
@@ -179,6 +270,90 @@ def test_validating_a_saved_path_from_a_request_leaves_the_hub_ticking(engines):
         assert end - start >= 3, end - start
         gap = longest_gap(ticks, start, end)
         assert gap < 0.5, f"the hub stalled for {{gap:.2f}}s while the path was checked"
+        print("OK")
+        """,
+    )
+    assert_ok(result)
+
+
+def test_a_device_sign_in_from_a_request_leaves_the_hub_ticking(engines):
+    """``start`` returns at once; the status check, the login child and its
+    output are all on the ``engine-login-codex`` real thread, and the sign-out
+    the request then waits for is polled, never blocked on."""
+    set_knobs(engines.home, "codex", status="out", login="approve")
+    approve = engines.home / ".oa-fake" / "codex-approve"
+    result = run_case(
+        engines,
+        f"""
+        from services.agent.engines import device_login
+
+        discovery.request_refresh()
+        while discovery.engine_rows()["refreshing"]:
+            eventlet.sleep(0.05)
+
+        g, ticks = hub_ticker()
+        eventlet.sleep(0.1)
+
+        start = time.monotonic()
+        first = device_login.start("codex")
+        returned = time.monotonic() - start
+        assert first.state == "starting", first
+        assert returned < 0.5, returned
+
+        while device_login.status("codex").state == "starting":
+            assert time.monotonic() - start < 60, "no code arrived"
+            eventlet.sleep(0.05)
+        shown = device_login.status("codex")
+        assert shown.state == "pending" and shown.user_code == "0CSG-0IXIM", shown
+        Path({str(approve)!r}).write_text("approved")
+        while device_login.status("codex").live:
+            assert time.monotonic() - start < 60, "the sign-in never finished"
+            eventlet.sleep(0.05)
+        assert device_login.status("codex").state == "signed_in", device_login.status("codex")
+
+        signed_out = device_login.sign_out("codex")
+        end = time.monotonic()
+        g.kill()
+
+        assert signed_out.ok, signed_out
+        gap = longest_gap(ticks, start, end)
+        assert gap < 0.5, f"the hub stalled for {{gap:.2f}}s during the sign-in"
+        print("OK")
+        """,
+    )
+    assert_ok(result)
+
+
+def test_cancelling_a_device_sign_in_from_a_request_leaves_the_hub_ticking(engines):
+    """The tree kill runs on the login thread; the request only polls for it."""
+    set_knobs(engines.home, "codex", status="out", login="never-finishes")
+    result = run_case(
+        engines,
+        """
+        from services.agent.engines import device_login
+
+        discovery.request_refresh()
+        while discovery.engine_rows()["refreshing"]:
+            eventlet.sleep(0.05)
+
+        device_login.start("codex")
+        began = time.monotonic()
+        while device_login.status("codex").state != "pending":
+            assert time.monotonic() - began < 60, "no code arrived"
+            eventlet.sleep(0.05)
+
+        g, ticks = hub_ticker()
+        eventlet.sleep(0.1)
+        start = time.monotonic()
+        cancelled = device_login.cancel("codex")
+        end = time.monotonic()
+        g.kill()
+
+        assert cancelled.state == "cancelled", cancelled
+        proc = device_login._sign_ins["codex"].proc
+        assert proc.returncode is not None, "the login process is still running"
+        gap = longest_gap(ticks, start, end)
+        assert gap < 0.5, f"the hub stalled for {gap:.2f}s while the sign-in was cancelled"
         print("OK")
         """,
     )

@@ -13,6 +13,8 @@
 services/broker_keepalive_service.py::_keepalive_loop  # benign: the keepalive thread's own loop
 services/market_data_service.py::MarketDataService._cleanup_loop  # benign: a background cleanup every 5 minutes
 services/whatsapp_bot_service.py::WhatsAppBotService._run_pair  # benign: its own thread during pairing, bounded at 300 s
+services/agent/engines/device_login.py::_watch  # benign: only on an engine-login-<kind> real thread (at most 2), polling the CLI's pipe every 50 ms until it exits, is cancelled or reaches its deadline (15 minutes for a sign-in, 30 s for a sign-out); a request only polls the flow's Event
+services/agent/engines/procs.py::_collect  # benign: only on the engine-probe and engine-login real threads (a route's path check waits on engine-probe through wait_for), polling a probe's pipes every 20 ms until it exits, passes its cap or reaches its timeout
 
 # --- Streams that hold a request thread while they are open ---------------
 services/agent/stream.py::_pump  # benign: under gthread at most 6 agent streams are admitted and a turn ends after 15 minutes; every runtime ends the stream when shutdown begins

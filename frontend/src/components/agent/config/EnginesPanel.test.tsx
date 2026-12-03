@@ -347,6 +347,54 @@ describe('EnginesPanel', () => {
     expect(within(claude).queryByText('/home/trader/.local/bin/claude auth login')).toBeNull()
   })
 
+  it('says when a CLI is signed in with an API key rather than a subscription', async () => {
+    served = listing([
+      codexSnapshot({ sign_in_method: 'api_key' }),
+      claudeSnapshot({ sign_in_method: 'api_key', account: 'trader@example.com' }),
+    ])
+    renderPanel()
+
+    const codex = await row('Codex')
+    expect(within(codex).getByText('Yes, with an API key')).toBeInTheDocument()
+    expect(within(codex).getByText(/billed to that API account/)).toHaveTextContent(
+      'Choose Sign in again'
+    )
+    const claude = await row('Claude Code')
+    expect(within(claude).getByText('Yes, with an API key, as trader@example.com')).toBeVisible()
+    expect(within(claude).getByText(/billed to that API account/)).toHaveTextContent(
+      'Run the sign-in command below'
+    )
+    expect(within(claude).getByText('/home/trader/.local/bin/claude auth login')).toBeVisible()
+  })
+
+  it('says nothing about billing for a subscription sign-in', async () => {
+    served = listing([codexSnapshot(), claudeSnapshot()])
+    renderPanel()
+
+    await row('Codex')
+    expect(screen.queryByText(/billed to that API account/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/with an API key/)).not.toBeInTheDocument()
+  })
+
+  it('names PowerShell where the commands are written for it', async () => {
+    const command = String.raw`& 'C:\Users\a b\npm\claude.cmd' auth login`
+    served = listing(
+      [
+        claudeSnapshot({ signed_in: false, sign_in_command: command }),
+        codexSnapshot({ installed: false, path: null, candidates: [], version: null }),
+      ],
+      { command_shell: 'powershell' }
+    )
+    renderPanel()
+
+    const claude = await row('Claude Code')
+    expect(within(claude).getByText(/yourself, in PowerShell on the machine/)).toBeVisible()
+    expect(within(claude).getByText(command)).toBeInTheDocument()
+    const codex = await row('Codex')
+    expect(within(codex).getByText(/command in PowerShell on that machine/)).toBeVisible()
+    expect(screen.queryByText(/in a terminal/)).not.toBeInTheDocument()
+  })
+
   it('says why an engine cannot be confined, and offers no Enable', async () => {
     served = listing([
       codexSnapshot({

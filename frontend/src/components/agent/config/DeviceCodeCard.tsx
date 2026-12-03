@@ -16,8 +16,8 @@ function linkText(url: URL): string {
   return url.pathname === '/' ? url.hostname : `${url.hostname}${url.pathname}`
 }
 
-function finalSentence(title: string, flow: EngineSignInFlow): string | null {
-  switch (flow.state) {
+function fallbackSentence(title: string, state: EngineSignInFlow['state']): string | null {
+  switch (state) {
     case 'signed_in':
       return `${title} is signed in.`
     case 'cancelled':
@@ -25,10 +25,15 @@ function finalSentence(title: string, flow: EngineSignInFlow): string | null {
     case 'expired':
       return 'The code was not entered in time, so it stopped working. Sign in again for a new code.'
     case 'failed':
-      return flow.message.trim() || `${title} could not be signed in.`
+      return `${title} could not be signed in.`
     default:
       return null
   }
+}
+
+function finalSentence(title: string, flow: EngineSignInFlow): string | null {
+  const fallback = fallbackSentence(title, flow.state)
+  return fallback === null ? null : flow.message.trim() || fallback
 }
 
 function FinalState({ title, flow }: { title: string; flow: EngineSignInFlow }) {

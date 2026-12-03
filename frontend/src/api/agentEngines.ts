@@ -49,6 +49,18 @@ export type EngineSignInKind = 'terminal' | 'device' | 'acp_browser' | 'pasted_c
 /** Whether the exact installed program passed the confinement Test. */
 export type EngineConfinement = 'untested' | 'confined' | 'cannot_confine'
 
+/**
+ * How the CLI says it is signed in. `api_key` means what it runs is billed to
+ * that API account, never to a subscription.
+ */
+export type EngineSignInMethod = 'subscription' | 'api_key'
+
+/**
+ * The shell every shown command is written for: PowerShell on Windows (the
+ * call operator form), a POSIX shell elsewhere.
+ */
+export type EngineCommandShell = 'powershell' | 'sh'
+
 /** The account the server process runs as, when that is not the person at the keyboard. */
 export interface EngineRunAs {
   user: string
@@ -80,6 +92,8 @@ export interface EngineSnapshot {
   signed_in: boolean | null
   /** The account the CLI reported, for display only. */
   account: string | null
+  /** How the CLI is signed in, as it reported it; null unless `signed_in` is true. */
+  sign_in_method: EngineSignInMethod | null
   confinement: EngineConfinement
   /** A trader-facing sentence about whatever is not right, or null. */
   reason: string | null
@@ -110,6 +124,7 @@ export interface EnginesListing {
   /** A refresh is running; the page polls until it is false. */
   refreshing: boolean
   run_as: EngineRunAs | null
+  command_shell: EngineCommandShell
 }
 
 /** A partial update. Saving `cli_path` runs the version probe and is refused when the program is not this CLI. */
@@ -159,6 +174,7 @@ export async function getEngines(): Promise<EnginesListing> {
     engines: listing?.engines ?? [],
     refreshing: listing?.refreshing === true,
     run_as: listing?.run_as ?? null,
+    command_shell: listing?.command_shell === 'powershell' ? 'powershell' : 'sh',
   }
 }
 

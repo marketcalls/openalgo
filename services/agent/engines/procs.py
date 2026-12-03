@@ -14,13 +14,14 @@ Public surface, used by discovery, the status probes, the device login and
 - :func:`spawn` (argv list, never a shell, own process group), :func:`run_probe`
   (bounded wait and output), :func:`kill_tree`, :func:`wait_exit`,
   :func:`close_pipes` and the reap list (:func:`defer_reap`).
-- :class:`BoundedBuffer`, the in-memory buffer a probe or login keeps its output
-  in. Never logged, never written to a file.
+- :class:`PipeReader` (a child's pipe read without blocking) and
+  :class:`BoundedBuffer`, the in-memory buffer a login keeps its output in.
+  Never logged, never written to a file.
 - :data:`probe_worker`, the module-level ``engine-probe`` real thread.
 
-Everything that waits here (``communicate``, :func:`wait_exit`) blocks its OS
-thread, so it runs only on a real thread from ``utils.real_threading``, never
-on the eventlet hub.
+Everything that waits here (:func:`run_probe`, :func:`wait_exit`) blocks its
+OS thread, so it runs only on a real thread from ``utils.real_threading``,
+never on the eventlet hub.
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 _subprocess = runtime.original("subprocess")
+_os = runtime.original("os")
 
 PIPE = _subprocess.PIPE
 DEVNULL = _subprocess.DEVNULL
@@ -66,7 +68,12 @@ PATH_PROBE_OUTPUT_CAP = 1024 * 1024
 LOGIN_OUTPUT_CAP = 64 * 1024
 REAP_POLL_S = 0.05
 REAP_GRACE_S = 5.0
-COLLECT_AFTER_KILL_S = 1.0
+#: How often a probe looks at its pipes while they are quiet.
+PROBE_POLL_S = 0.02
+#: How long a probe keeps reading after its child has exited, for a pipe a
+#: grandchild still holds open.
+EXIT_DRAIN_S = 1.0
+READ_CHUNK = 4096
 
 #: Variables a child may inherit, by exact name. Proxy variables and ``LC_*``
 #: are added below. ``PATH`` and the temporary-folder variables are never
@@ -439,10 +446,88 @@ class ProbeOutput:
         )
 
 
-def _decode(data: bytes | None, cap: int) -> tuple[str, bool]:
-    data = data or b""
-    cut = len(data) > cap
-    return data[:cap].decode("utf-8", errors="replace"), cut
+class PipeReader:
+    """One of a child's output pipes, read without blocking.
+
+    Windows pipes take ``os.set_blocking`` from Python 3.12, which this
+    project requires. The unpatched ``os`` is used: eventlet's ``os.read``
+    would wait on the hub from a real thread.
+    """
+
+    def __init__(self, stream: Any) -> None:
+        self._fd = stream.fileno()
+        _os.set_blocking(self._fd, False)
+        self.eof = False
+
+    def read(self, limit: int = READ_CHUNK) -> bytes:
+        if self.eof or limit <= 0:
+            return b""
+        try:
+            data = _os.read(self._fd, limit)
+        except BlockingIOError:
+            return b""
+        except OSError:
+            self.eof = True
+            return b""
+        if not data:
+            self.eof = True
+        return data
+
+
+class _CappedPipe:
+    """A probe's pipe and the bytes kept from it, never more than ``cap``."""
+
+    def __init__(self, stream: Any, cap: int) -> None:
+        self.reader = PipeReader(stream)
+        self.cap = cap
+        self.kept = bytearray()
+        self.overflowed = False
+
+    @property
+    def done(self) -> bool:
+        return self.reader.eof or self.overflowed
+
+    def pull(self) -> bool:
+        """Read what is waiting; True when anything arrived."""
+        if self.done:
+            return False
+        data = self.reader.read(min(READ_CHUNK, self.cap + 1 - len(self.kept)))
+        if not data:
+            return False
+        self.kept += data
+        if len(self.kept) > self.cap:
+            del self.kept[self.cap :]
+            self.overflowed = True
+        return True
+
+    def text(self) -> str:
+        return bytes(self.kept).decode("utf-8", errors="replace")
+
+
+def _collect(proc: Any, pipes: list[_CappedPipe], deadline: float) -> str:
+    """Read the probe's pipes until it has exited and they are drained.
+
+    Returns ``exited``, ``deadline`` or ``overflow`` (a pipe passed its cap).
+    Memory stays within the caps however much the child writes.
+    """
+    exited_at: float | None = None
+    while True:
+        arrived = False
+        for pipe in pipes:
+            arrived = pipe.pull() or arrived
+            if pipe.overflowed:
+                return "overflow"
+        now = time.monotonic()
+        if proc.poll() is not None:
+            if all(pipe.done for pipe in pipes):
+                return "exited"
+            exited_at = now if exited_at is None else exited_at
+            if now - exited_at >= EXIT_DRAIN_S:
+                return "exited"
+        if now >= deadline:
+            return "deadline"
+        if not arrived:
+            real_threading.sleep(PROBE_POLL_S)
 
 
 def run_probe(
@@ -455,10 +540,12 @@ def run_probe(
     cap: int = PROBE_OUTPUT_CAP,
     capture_stderr: bool = True,
 ) -> ProbeOutput:
-    """Run a short command to completion, bounded in time and kept output.
+    """Run a short command to completion, bounded in time and in memory.
 
-    A command still running at ``timeout`` has its tree killed and comes back
-    with ``timed_out``: unknown, never "not installed". Call from a real thread.
+    Each pipe keeps at most ``cap`` bytes; a child that writes more has its
+    tree killed at once and comes back ``truncated``. A command still running
+    at ``timeout`` has its tree killed and comes back with ``timed_out``:
+    unknown, never "not installed". Call from a real thread.
     """
     try:
         proc = spawn(
@@ -481,31 +568,25 @@ def run_probe(
         logger.exception(f"Could not start an engine {purpose} command")
         return ProbeOutput(None, "", "", error="failed")
 
-    timed_out = False
-    out: bytes | None = b""
-    err: bytes | None = b""
+    outcome = "failed"
+    out: _CappedPipe | None = None
+    err: _CappedPipe | None = None
     try:
-        try:
-            out, err = proc.communicate(timeout=timeout)
-        except TimeoutExpired:
-            timed_out = True
+        out = _CappedPipe(proc.stdout, cap)
+        err = _CappedPipe(proc.stderr, cap) if capture_stderr else None
+        outcome = _collect(proc, [pipe for pipe in (out, err) if pipe], time.monotonic() + timeout)
+        if outcome != "exited":
             kill_tree(proc)
-            try:
-                out, err = proc.communicate(timeout=COLLECT_AFTER_KILL_S)
-            except (TimeoutExpired, ValueError, OSError):
-                out, err = b"", b""
     finally:
         close_pipes(proc)
         if proc.poll() is None:
             kill_tree(proc)
-    stdout, cut_out = _decode(out, cap)
-    stderr, cut_err = _decode(err, cap)
     return ProbeOutput(
         returncode=proc.returncode,
-        stdout=stdout,
-        stderr=stderr,
-        timed_out=timed_out,
-        truncated=cut_out or cut_err,
+        stdout=out.text() if out else "",
+        stderr=err.text() if err else "",
+        timed_out=outcome == "deadline",
+        truncated=bool((out and out.overflowed) or (err and err.overflowed)),
     )
 
 

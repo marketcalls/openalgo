@@ -91,6 +91,7 @@ MIGRATIONS = [
     ("migrate_agent.py", "Agent Module (LLM chat and chart surfaces)"),
     ("migrate_agent_voice.py", "Agent Voice Surface Settings"),
     ("migrate_agent_voice_phrase_removal.py", "Agent Voice Approval Phrase Removal"),
+    ("migrate_agent_engines.py", "Agent Engines (coding-agent CLIs on /agent/config)"),
     ("migrate_alert_log.py", "Chart Alert Log (/trading alerts history)"),
     ("migrate_qty_freeze_nov_2026.py", "NSE Index Freeze Limits (2 November 2026)"),
     ("migrate_muhurat_2026.py", "Diwali Muhurat 2026 Published Timings"),

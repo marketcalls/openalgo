@@ -4,8 +4,10 @@ real names.
 
 No test here runs a real vendor CLI or touches the real profile: HOME,
 USERPROFILE, APPDATA and LOCALAPPDATA all point into the test's own folder,
-``PATH`` holds only the fakes and the Python that runs them, and the system
-install folders are switched off.
+``PATH`` holds only the test's own folders (the launchers call this
+interpreter by its absolute path), the system install folders are switched
+off, and :func:`isolate` refuses to start any program that is not one of the
+test's own launchers.
 """
 
 from __future__ import annotations
@@ -16,7 +18,7 @@ import re
 import shlex
 import stat
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "engines"
@@ -110,6 +112,49 @@ class Isolated:
     home: Path
     bin: Path
     scratch: Path
+    #: argv of every child the code under test tried to start that was not a
+    #: launcher of this test or a fixture; each was refused before it started.
+    foreign: list[list[str]] = field(default_factory=list)
+
+
+def _norm(path: str) -> str:
+    return os.path.normcase(os.path.normpath(path))
+
+
+def _is_fixture_child(argv: list[str], purpose: str, roots: tuple[str, ...]) -> bool:
+    if purpose == "kill":
+        return True
+    for word in argv:
+        if not os.path.isabs(word):
+            continue
+        target = _norm(word)
+        if any(target == root or target.startswith(root + os.sep) for root in roots):
+            return True
+    return False
+
+
+def guard_children(monkeypatch, root: Path) -> list[list[str]]:
+    """Refuse every child that is not a launcher under ``root`` or a fixture.
+
+    A refused child raises FileNotFoundError, as a missing program would, so
+    the code under test carries on and a real vendor CLI on the machine never
+    runs. Returns the list the refused argvs are recorded in.
+    """
+    from services.agent.engines import procs
+
+    roots = (_norm(str(root)), _norm(str(FIXTURES)))
+    foreign: list[list[str]] = []
+    real_spawn = procs.spawn
+
+    def spawn(argv, **kwargs):
+        args = list(argv)
+        if not _is_fixture_child(args, kwargs.get("purpose", ""), roots):
+            foreign.append(args)
+            raise FileNotFoundError(args[0] if args else "")
+        return real_spawn(args, **kwargs)
+
+    monkeypatch.setattr(procs, "spawn", spawn)
+    return foreign
 
 
 def isolate(
@@ -129,12 +174,12 @@ def isolate(
     monkeypatch.setenv("LOCALAPPDATA", str(home / "AppData" / "Local"))
     for name in ("SHELL", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "INVOCATION_ID"):
         monkeypatch.delenv(name, raising=False)
-    path = [str(bin_dir), *(str(p) for p in extra_path), str(Path(sys.executable).parent)]
-    monkeypatch.setenv("PATH", os.pathsep.join(path))
+    monkeypatch.setenv("PATH", os.pathsep.join([str(bin_dir), *(str(p) for p in extra_path)]))
     monkeypatch.setattr(discovery, "SYSTEM_FOLDERS", ())
     monkeypatch.setattr(procs, "SCRATCH_BASE", scratch)
+    foreign = guard_children(monkeypatch, tmp_path)
     discovery.reset_state()
-    return Isolated(root=tmp_path, home=home, bin=bin_dir, scratch=scratch)
+    return Isolated(root=tmp_path, home=home, bin=bin_dir, scratch=scratch, foreign=foreign)
 
 
 def wait_until(predicate, timeout: float = 30.0, poll: float = 0.05) -> bool:

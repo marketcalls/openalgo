@@ -112,6 +112,23 @@ def test_no_env_key_and_no_provider_key_reaches_any_child(monkeypatch, engines):
         assert not forbidden & {name.upper() for name in call["env_names"]}, call["argv"]
 
 
+def test_the_harness_starts_only_the_tests_own_launchers(engines):
+    """PATH holds only the test's folders, and a program from anywhere else
+    (this interpreter included) is refused before it starts."""
+    from services.agent.engines import procs
+
+    assert os.environ["PATH"].split(os.pathsep) == [str(engines.bin)]
+    with pytest.raises(FileNotFoundError):
+        procs.spawn([sys.executable, "-c", "pass"], env={}, cwd=engines.root, purpose="version")
+    out = procs.run_probe(
+        [sys.executable, "--version"], env={}, cwd=engines.root, timeout=5, purpose="version"
+    )
+
+    assert out.error == "not_found"
+    assert engines.foreign == [[sys.executable, "-c", "pass"], [sys.executable, "--version"]]
+    assert probe("codex").installed is True
+
+
 def test_a_cli_in_a_known_folder_is_found_off_path(monkeypatch, tmp_path):
     iso = isolate(monkeypatch, tmp_path, fakes=())
     install_fakes(iso.home / ".local" / "bin", ["claude"])
@@ -237,6 +254,122 @@ def test_validate_cli_path_refuses_an_old_version_politely(engines):
     assert "older than 0.146.0" in check.message
 
 
+_FILE_EVENTS = {"open", "os.listdir", "os.scandir", "subprocess.Popen", "os.chmod"}
+_touches: list[tuple[str, str]] | None = None
+
+
+def _record_file_events(event, args):
+    if _touches is not None and event in _FILE_EVENTS and args:
+        _touches.append((event, str(args[0])))
+
+
+sys.addaudithook(_record_file_events)
+
+
+@pytest.fixture
+def touched(monkeypatch):
+    """Every path a file call was made on while the test ran: opens, listings and
+    starts through the audit hook, stats through ``os`` and ``pathlib``."""
+    global _touches
+    seen: list[tuple[str, str]] = []
+
+    def recorder(name, real):
+        def call(target, *args, **kwargs):
+            seen.append((name, str(target)))
+            return real(target, *args, **kwargs)
+
+        return call
+
+    for name in ("exists", "is_file", "is_dir", "stat", "lstat", "resolve", "read_bytes"):
+        monkeypatch.setattr(Path, name, recorder(f"Path.{name}", getattr(Path, name)))
+    for name in ("stat", "lstat", "access"):
+        monkeypatch.setattr(os, name, recorder(f"os.{name}", getattr(os, name)))
+    for name in ("exists", "isfile", "isdir", "realpath"):
+        monkeypatch.setattr(os.path, name, recorder(f"os.path.{name}", getattr(os.path, name)))
+    _touches = seen
+    yield seen
+    _touches = None
+
+
+def secret_paths(home: Path, root: Path) -> list[tuple[str, Path]]:
+    return [
+        ("codex", home / ".codex" / "auth.json"),
+        ("codex", home / ".codex" / "codex"),
+        ("claude_code", home / ".claude" / ".credentials.json"),
+        ("claude_code", home / ".claude" / "claude"),
+        ("codex", home / ".grok" / "auth.json"),
+        ("codex", root / "custom-codex-home" / "codex"),
+        ("claude_code", root / "openalgo" / ".env"),
+        ("codex", root / "openalgo" / ".cred2"),
+        ("codex", root / "keys" / "token.txt"),
+        ("claude_code", home / ".local" / "bin" / ".." / ".." / ".claude" / "claude"),
+    ]
+
+
+def test_a_path_in_a_clis_settings_folder_or_a_secrets_file_is_never_touched(
+    monkeypatch, engines, touched
+):
+    custom = engines.root / "custom-codex-home"
+    monkeypatch.setenv("CODEX_HOME", str(custom))
+    forbidden = [
+        os.path.normcase(str(folder))
+        for folder in (
+            engines.home / ".codex",
+            engines.home / ".claude",
+            engines.home / ".grok",
+            custom,
+            engines.root / "openalgo",
+            engines.root / "keys",
+        )
+    ]
+
+    for kind, path in secret_paths(engines.home, engines.root):
+        check = discovery.validate_cli_path(kind, str(path))
+        assert not check.ok, path
+        assert "not a program" in check.message or "settings folder" in check.message, check
+        saved = probe(kind, cli_path=str(path))
+        assert saved.installed is False and saved.reason == check.message, saved
+
+    vendor_bin = os.path.normcase(str(engines.home / ".grok" / "bin"))
+
+    def reaches_in(target: str) -> bool:
+        where = os.path.normcase(os.path.normpath(target))
+        if where == vendor_bin or where.startswith(vendor_bin + os.sep):
+            return False
+        return any(where == folder or where.startswith(folder + os.sep) for folder in forbidden)
+
+    assert [(call, target) for call, target in touched if reaches_in(target)] == []
+    assert engines.foreign == []
+
+
+def test_a_program_in_its_own_vendor_folder_under_the_settings_folder_is_allowed():
+    grok = get_spec("grok")
+    home = Path("/home/trader")
+    source = {"HOME": str(home), "USERPROFILE": str(home)}
+
+    inside = home / ".grok" / "bin" / "grok"
+    assert (
+        discovery.program_path_refusal(grok, str(inside), source=source, platform="linux") is None
+    )
+    escaped = str(home / ".grok" / "bin" / ".." / "config.json")
+    refusal = discovery.program_path_refusal(grok, escaped, source=source, platform="linux")
+    assert refusal and "settings folder" in refusal
+    codex = get_spec("codex")
+    assert discovery.program_path_refusal(codex, str(inside), source=source, platform="linux")
+
+
+def test_windows_takes_only_what_discovery_can_start(engines):
+    codex = get_spec("codex")
+    for name in ("codex.ps1", "codex.lnk", "codex.txt", "codex.json"):
+        refusal = discovery.program_path_refusal(codex, str(engines.root / name), platform="win32")
+        assert refusal and "starts only a program or a Node.js script" in refusal, name
+    for name in ("codex", "codex.exe", "codex.cmd", "codex.bat", "codex.js", "codex.mjs"):
+        assert (
+            discovery.program_path_refusal(codex, str(engines.root / name), platform="win32")
+            is None
+        ), name
+
+
 def test_search_path_order_drops_relative_and_duplicate_entries(monkeypatch, tmp_path):
     first, second = tmp_path / "first", tmp_path / "second"
     home = tmp_path / "home"
@@ -293,7 +426,6 @@ def test_the_login_shell_runs_in_its_own_session_with_the_allowlist(monkeypatch,
 
     assert [norm(p) for p in built] == [
         norm(iso.bin),
-        norm(Path(sys.executable).parent),
         "/opt/fake-login/bin",
         "/usr/bin",
         norm(known),
@@ -555,15 +687,106 @@ def test_local_commands_are_the_vendors_own_and_quote_paths():
     assert sign_in_command(claude, None, local) is None
 
 
-def test_windows_commands_and_grok_on_windows():
-    claude, grok = get_spec("claude_code"), get_spec("grok")
+def test_windows_commands_are_written_for_powershell_and_grok_has_none():
+    claude, codex, grok = (get_spec(k) for k in ("claude_code", "codex", "grok"))
     windows = CommandContext("win32")
 
+    assert windows.shell == "powershell" and CommandContext("linux").shell == "sh"
     assert install_command(grok, windows) == (None, "Grok Build is not available on Windows.")
+    assert install_command(claude, windows) == ("npm install -g @anthropic-ai/claude-code", None)
     assert sign_in_command(claude, r"C:\Users\a b\AppData\Roaming\npm\claude.cmd", windows) == (
-        r'"C:\Users\a b\AppData\Roaming\npm\claude.cmd" auth login'
+        r"& 'C:\Users\a b\AppData\Roaming\npm\claude.cmd' auth login"
     )
+    assert sign_in_command(codex, r"C:\npm\codex.cmd", windows) == (
+        r"& 'C:\npm\codex.cmd' login --device-auth"
+    )
+    assert sign_out_command(codex, r"C:\Users\O'Brien\npm\codex.cmd", windows) == (
+        r"& 'C:\Users\O''Brien\npm\codex.cmd' logout"
+    )
+    assert sign_in_command(claude, "C:\\Users\\O\u2019Brien\\claude.cmd", windows) == (
+        "& 'C:\\Users\\O\u2019\u2019Brien\\claude.cmd' auth login"
+    )
+    assert update_command(claude, r"C:\npm\claude.cmd", windows) == r"& 'C:\npm\claude.cmd' update"
     assert update_command(grok, None, windows) is None
+
+
+AWKWARD_WINDOWS_PATHS = (
+    r"C:\Users\a b\AppData\Roaming\npm\claude.cmd",
+    r"C:\Users\O'Brien\npm\claude.cmd",
+    "C:\\Users\\O\u2019Brien\\npm\\claude.cmd",
+    r"C:\Users\$env:USERNAME\npm\claude.cmd",
+    r"C:\tools\a`b;c&d(e)@f\claude.cmd",
+    r"C:\Program Files\nodejs\claude.cmd",
+)
+
+POWERSHELL_PARSE = """
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$commands = $env:OA_TEST_COMMANDS | ConvertFrom-Json
+$out = foreach ($command in $commands) {
+    $tokens = $null
+    $errors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseInput(
+        $command, [ref]$tokens, [ref]$errors)
+    $element = $ast.EndBlock.Statements[0].PipelineElements[0]
+    [pscustomobject]@{
+        errors = @($errors).Count
+        operator = [string]$element.InvocationOperator
+        words = @($element.CommandElements | ForEach-Object { [string]$_.Value })
+    }
+}
+ConvertTo-Json -InputObject @($out) -Depth 4 -Compress
+"""
+
+
+@pytest.mark.skipif(not IS_WINDOWS, reason="Windows PowerShell's own parser")
+def test_powershell_reads_each_windows_command_as_the_program_and_its_arguments():
+    """Only parsed by PowerShell, never run: each line is the call operator, the
+    exact path and the arguments, however the path is spelled."""
+    import json
+
+    claude = get_spec("claude_code")
+    windows = CommandContext("win32")
+    commands = [sign_in_command(claude, path, windows) for path in AWKWARD_WINDOWS_PATHS]
+    root = os.environ.get("SYSTEMROOT", r"C:\Windows")
+    powershell = Path(root) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    env = {
+        "SYSTEMROOT": root,
+        "WINDIR": root,
+        "TEMP": os.environ.get("TEMP", ""),
+        "OA_TEST_COMMANDS": json.dumps(commands),
+    }
+
+    out = subprocess.run(
+        [str(powershell), "-NoProfile", "-NonInteractive", "-Command", POWERSHELL_PARSE],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+    )
+
+    assert out.returncode == 0, out.stderr
+    parsed = json.loads(out.stdout)
+    for path, line in zip(AWKWARD_WINDOWS_PATHS, parsed, strict=True):
+        assert line["errors"] == 0, (path, line)
+        assert line["operator"] == "Ampersand", (path, line)
+        assert line["words"] == [path, "auth", "login"], (path, line)
+
+
+def test_grok_is_not_looked_for_or_started_on_windows(monkeypatch, engines):
+    monkeypatch.setattr(discovery, "current_platform", lambda: "win32")
+    grok = get_spec("grok")
+
+    refreshed_rows()
+    state = discovery.current_state("grok")
+    check = discovery.validate_cli_path("grok", str(launcher(engines.bin, "grok")))
+
+    assert grok.folders_for("win32") == ()
+    assert not any(".grok" in str(folder) for folder in discovery.known_folders(platform="win32"))
+    assert state.available is False and state.installed is None
+    assert state.reason == "Grok Build is not available on Windows."
+    assert not check.ok and check.message == "Grok Build is not available on Windows."
+    assert calls(engines.home, "grok") == []
 
 
 @POSIX_ONLY

@@ -115,14 +115,21 @@ class Install:
         return None
 
 
+_DNS_HOST = re.compile(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*")
+
+
 @dataclass(frozen=True)
 class LinkRule:
     """Which sign-in links a device or link login may show.
 
-    A link is https, has no login, port or fragment, sits on one of ``hosts``
-    (exactly) or ``host_suffixes`` (the domain or a subdomain of it), has a path
-    in ``paths`` when that is set, and carries no query key outside
-    ``query_keys``, each at most once.
+    A link is https, has no login, port, fragment, backslash or percent sign,
+    names a plain DNS host on one of ``hosts`` (exactly) or ``host_suffixes``
+    (the domain or a subdomain of it), has a path in ``paths`` when that is
+    set, and carries no query key outside ``query_keys``, each at most once.
+
+    Security invariant: a browser reads a backslash as a path separator and
+    decodes a percent-encoded host, while ``urlsplit`` does neither, so either
+    character would let a link that opens another site pass as a subdomain.
     """
 
     hosts: tuple[str, ...] = ()
@@ -134,7 +141,7 @@ class LinkRule:
         """Return ``url`` when it passes every rule above, else None."""
         if not isinstance(url, str) or len(url) > 2048:
             return None
-        if not re.fullmatch(r"https://[^\s#]+", url):
+        if not re.fullmatch(r"https://[^\s#\\%]+", url):
             return None
         try:
             parts = urlsplit(url)
@@ -144,6 +151,8 @@ class LinkRule:
         if parts.username or parts.password or port is not None or parts.fragment:
             return None
         host = (parts.hostname or "").lower()
+        if parts.netloc.lower() != host or not _DNS_HOST.fullmatch(host):
+            return None
         on_host = host in self.hosts or any(
             host == suffix or host.endswith("." + suffix) for suffix in self.host_suffixes
         )

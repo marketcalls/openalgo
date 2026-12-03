@@ -3,7 +3,7 @@
 Persistence for the /agent module: the LLM agent with a chat surface and a
 docked chart surface.
 
-Six tables, all ``ag_`` prefixed. The prefix is not decoration: this codebase
+Seven tables, all ``ag_`` prefixed. The prefix is not decoration: this codebase
 already carries ``strategy_``, ``sm_`` and ``flow_`` prefixes for unrelated
 things, and "model" and "message" are words several of them would otherwise
 want.
@@ -14,6 +14,7 @@ want.
 - ``ag_conversation``    what the UI lists
 - ``ag_message``         what the UI renders
 - ``ag_audit``           append-only record of every mutating tool call
+- ``ag_engine``          per engine CLI: the program path override and its switches
 
 Three rules this module exists to hold:
 
@@ -47,6 +48,7 @@ OS thread, which is where the audit rows are written) releases it by calling
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -63,6 +65,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import scoped_session, sessionmaker
 
@@ -114,6 +117,10 @@ SURFACES = ("chat", "chart", "voice")
 MESSAGE_ROLES = ("user", "assistant", "system", "tool")
 
 AUDIT_PHASES = ("attempt", "result", "decision")
+
+ENGINE_CONFINEMENTS = ("untested", "confined", "cannot_confine")
+
+MAX_ENGINE_CLI_PATH_CHARS = 4096
 
 # Setting keys. Named constants rather than string literals at the call sites so
 # a typo is an ImportError instead of a silently missing setting.
@@ -332,6 +339,36 @@ class AgAudit(Base):
     __table_args__ = (
         Index("ix_ag_audit_conversation_ts", "conversation_id", "ts"),
         Index("ix_ag_audit_run_ts", "run_id", "ts"),
+    )
+
+
+class AgEngine(Base):
+    """What the operator saved for one coding-agent CLI engine.
+
+    ``kind`` is a kind from ``services.agent.engines.spec.ENGINE_KINDS``. An
+    engine with no row uses the automatic search, is off and is untested.
+    Discovery's findings are never stored here: they live in memory and are
+    asked of the CLI again on every refresh.
+    """
+
+    __tablename__ = "ag_engine"
+
+    kind = Column(String(32), primary_key=True)
+    enabled = Column(Boolean, nullable=False, default=False)
+    cli_path = Column(Text, nullable=True)
+    confinement = Column(String(20), nullable=False, default="untested")
+    confinement_reason = Column(Text, nullable=True)
+    confined_fingerprint = Column(Text, nullable=True)
+    confined_at = Column(DateTime, nullable=True)
+
+    created_at = Column(
+        DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+    )
+    updated_at = Column(
+        DateTime,
+        nullable=False,
+        default=lambda: datetime.now(UTC).replace(tzinfo=None),
+        onupdate=lambda: datetime.now(UTC).replace(tzinfo=None),
     )
 
 
@@ -1805,3 +1842,90 @@ def list_audit(
     except Exception:
         logger.exception("Could not list the agent audit trail")
         return []
+
+
+# ---------------------------------------------------------------------------
+# Engines
+# ---------------------------------------------------------------------------
+
+_ENGINE_KIND_SHAPE = re.compile(r"[a-z][a-z0-9_]{0,31}")
+
+
+def engine_settings() -> dict[str, dict[str, Any]] | None:
+    """Every saved engine row, by kind.
+
+    Returns:
+        ``{kind: {cli_path, enabled, confinement, confinement_reason}}``, or
+        None when the table cannot be read. A stored confinement outside
+        ``ENGINE_CONFINEMENTS`` reads as ``untested``.
+    """
+    try:
+        rows = db_session.query(AgEngine).all()
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the agent engine settings")
+        return None
+    return {
+        row.kind: {
+            "cli_path": row.cli_path or None,
+            "enabled": bool(row.enabled),
+            "confinement": (
+                row.confinement if row.confinement in ENGINE_CONFINEMENTS else "untested"
+            ),
+            "confinement_reason": row.confinement_reason,
+        }
+        for row in rows
+    }
+
+
+def set_engine_cli_path(kind: str, cli_path: str | None) -> tuple[bool, str | None]:
+    """Save one engine's program path, or clear it with None.
+
+    The caller has already checked the program with its version probe. A path
+    that changes turns the engine off and clears its confinement result,
+    because that result was for the program at the old path.
+
+    Args:
+        kind: An engine kind from ``services.agent.engines.spec.ENGINE_KINDS``.
+        cli_path: An absolute path, or None for the automatic search.
+
+    Returns:
+        ``(True, None)`` once saved, else ``(False, sentence)``.
+    """
+    if not isinstance(kind, str) or not _ENGINE_KIND_SHAPE.fullmatch(kind):
+        return False, "Unknown engine."
+    if cli_path is not None and (
+        not isinstance(cli_path, str)
+        or not cli_path.strip()
+        or len(cli_path) > MAX_ENGINE_CLI_PATH_CHARS
+    ):
+        return False, "Enter the full path to the program on the machine running OpenAlgo."
+    value = cli_path.strip() if cli_path is not None else None
+
+    for attempt in range(2):
+        try:
+            row = db_session.query(AgEngine).filter_by(kind=kind).first()
+            if row is None:
+                if value is None:
+                    return True, None
+                db_session.add(AgEngine(kind=kind, cli_path=value))
+            elif row.cli_path == value:
+                return True, None
+            else:
+                row.cli_path = value
+                row.enabled = False
+                row.confinement = "untested"
+                row.confinement_reason = None
+                row.confined_fingerprint = None
+                row.confined_at = None
+            db_session.commit()
+            return True, None
+        except IntegrityError:
+            db_session.rollback()
+            if attempt:
+                logger.exception("Could not save the program path for engine %s", kind)
+        except Exception:
+            db_session.rollback()
+            logger.exception("Could not save the program path for engine %s", kind)
+            break
+    return False, "OpenAlgo could not save the program path. Try again."

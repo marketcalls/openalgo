@@ -14,6 +14,7 @@ export function codexSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSn
     needs_update: false,
     signed_in: true,
     account: null,
+    sign_in_method: 'subscription',
     confinement: 'untested',
     reason: null,
     install_command: 'npm install -g @openai/codex',
@@ -62,7 +63,7 @@ export function listing(
   engines: EngineSnapshot[],
   overrides: Partial<EnginesListing> = {}
 ): EnginesListing {
-  return { engines, refreshing: false, run_as: null, ...overrides }
+  return { engines, refreshing: false, run_as: null, command_shell: 'sh', ...overrides }
 }
 
 export function signInFlow(overrides: Partial<EngineSignInFlow> = {}): EngineSignInFlow {

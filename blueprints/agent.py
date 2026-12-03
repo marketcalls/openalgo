@@ -39,8 +39,10 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 from urllib.parse import urlsplit
@@ -59,6 +61,8 @@ from services.agent import stream as agent_stream
 from services.agent import tools as tools_module
 from services.agent import viz_sink as viz_sink_module
 from services.agent import voice as agent_voice
+from services.agent.engines import discovery as engine_discovery
+from services.agent.engines.spec import EngineSpec, UnknownEngine, current_platform, get_spec
 from services.agent.frames import SSE_HEADERS
 from services.agent.providers import litellm_model_id, reasoning_capable
 from services.agent.safety import audit
@@ -183,6 +187,15 @@ MODEL_FLAG_FIELDS = (
 #: one pasted OpenAI key serve every GPT model the operator adds; `model` writes
 #: a per-model override, which covers two accounts with the same provider.
 SECRET_SCOPES = ("provider", "model")
+
+#: The provider kind of a model row that runs on an engine. Only the Engines
+#: section creates such a row, once the engine has passed its check, so the
+#: model routes refuse it whether or not ``PROVIDER_KINDS`` lists it.
+ENGINE_PROVIDER_KIND = "engine"
+ENGINE_MODEL_REFUSED = (
+    "An engine is not added here. It becomes a model from the Engines section, once "
+    "OpenAlgo has checked it."
+)
 
 
 @agent_bp.errorhandler(429)
@@ -602,6 +615,8 @@ def create_model():
         return error
 
     provider_kind = str(body.get("provider_kind") or "").strip()
+    if provider_kind == ENGINE_PROVIDER_KIND:
+        return _error(ENGINE_MODEL_REFUSED, 400)
     if provider_kind not in agent_db.PROVIDER_KINDS:
         return _error(
             f"provider_kind must be one of: {', '.join(agent_db.PROVIDER_KINDS)}",
@@ -1420,6 +1435,510 @@ def chatgpt_forget():
         return _error("Could not sign out of ChatGPT", 500)
 
     return _ok({"removed": removed, "message": "ChatGPT subscription signed out"})
+
+
+# ---------------------------------------------------------------------------
+# Engines
+#
+# Coding-agent CLIs on the machine running OpenAlgo. The wire shapes are
+# `frontend/src/api/agentEngines.ts`. Discovery keeps what it found in memory
+# and never makes a request wait on a probe; `ag_engine` holds what the
+# operator saved. Sign-in state only ever comes from asking the CLI, and a
+# device sign-in is the vendor CLI's own, run by `services/agent/engines/
+# device_login.py`, whose refusals carry the trader's sentence in `.sentence`.
+# Every flow it reports is checked again here before it is sent.
+# ---------------------------------------------------------------------------
+
+ENGINE_SETTINGS_UNREADABLE = "OpenAlgo could not read the engine settings. Try again."
+MAX_SIGN_IN_FLOW_ID_CHARS = 128
+MAX_SIGN_IN_MESSAGE_CHARS = 500
+
+#: Headers a reverse proxy adds. A request carrying one came through a proxy,
+#: so the browser may be on another machine whatever the peer address says.
+_FORWARDING_HEADERS = ("Forwarded", "X-Forwarded-For", "X-Real-IP")
+
+
+def _engine_spec_or_404(kind: str) -> tuple[EngineSpec | None, Any]:
+    try:
+        return get_spec(kind), None
+    except UnknownEngine:
+        return None, _error("Unknown engine.", 404)
+
+
+def _browser_is_remote() -> bool:
+    """False only for a request straight from this machine, with no proxy between."""
+    if any(request.headers.get(name) for name in _FORWARDING_HEADERS):
+        return True
+    try:
+        peer = ipaddress.ip_address(request.remote_addr or "")
+    except ValueError:
+        return True
+    mapped = getattr(peer, "ipv4_mapped", None)
+    return not (mapped or peer).is_loopback
+
+
+def _engine_unavailable(spec: EngineSpec) -> str | None:
+    """Why the engine cannot run on this server at all, or None."""
+    if engine_discovery.in_docker():
+        return engine_discovery.DOCKER_REASON
+    return engine_discovery.unavailable_reason(spec, current_platform())
+
+
+def _saved_engines() -> tuple[dict[str, dict[str, Any]] | None, Any]:
+    settings = agent_db.engine_settings()
+    if settings is None:
+        return None, _error(ENGINE_SETTINGS_UNREADABLE, 500)
+    return settings, None
+
+
+def _cli_paths(settings: Mapping[str, Mapping[str, Any]]) -> dict[str, str]:
+    return {kind: saved["cli_path"] for kind, saved in settings.items() if saved.get("cli_path")}
+
+
+def _account_label(account: Mapping[str, Any] | None) -> str | None:
+    for key in ("email", "organization"):
+        value = (account or {}).get(key)
+        if isinstance(value, str) and value:
+            return value
+    return None
+
+
+def _sign_in_method(row: Mapping[str, Any]) -> str | None:
+    """``subscription`` or ``api_key`` as the CLI reported it, only while it is signed in."""
+    method = (row.get("account") or {}).get("method")
+    if row.get("signed_in") is True and method in ("subscription", "api_key"):
+        return method
+    return None
+
+
+def _where_to_run(ctx: Any) -> str:
+    """Where a shown command is typed, in the words of a trader's sentence."""
+    shell = "PowerShell" if ctx.shell == "powershell" else "a terminal"
+    return f"in {shell} on the machine running OpenAlgo"
+
+
+def _unix_seconds(stamp: str | None) -> int | None:
+    if not stamp:
+        return None
+    return int(datetime.fromisoformat(stamp).timestamp())
+
+
+def _engine_snapshot(
+    spec: EngineSpec, row: Mapping[str, Any], saved: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """One discovery row in the shape of ``EngineSnapshot``.
+
+    ``installed`` is False only when discovery found no program: an engine it
+    could not ask (a timeout, a permission) is installed with no version, so
+    the panel asks for attention instead of offering an install.
+    """
+    saved = saved or {}
+    unavailable = _engine_unavailable(spec)
+    sign_in = spec.sign_in
+    device_login = _device_login()
+    outdated = bool(row["outdated"])
+    install = (
+        row["update_command"] if outdated and row["update_command"] else row["install_command"]
+    )
+    started = sign_in.started_by_openalgo
+    return {
+        "kind": spec.kind,
+        "title": spec.title,
+        "available": unavailable is None,
+        "unavailable_reason": unavailable,
+        "installed": row["installed"] is not False,
+        "path": row["path"],
+        "candidates": list(row["candidates"]),
+        "cli_path": saved.get("cli_path"),
+        "version": row["version"],
+        "needs_update": outdated,
+        "signed_in": row["signed_in"],
+        "account": _account_label(row["account"]),
+        "sign_in_method": _sign_in_method(row),
+        "confinement": saved.get("confinement") or "untested",
+        "reason": row["reason"],
+        "install_command": install,
+        "sign_in_kind": sign_in.kind,
+        "sign_in_command": row["sign_in_command"],
+        "can_sign_out": device_login.can_sign_out(spec.kind) and unavailable is None,
+        "link_hosts": device_login.link_hosts(spec.kind) if started else [],
+        "docs_url": row["docs_url"],
+        "checked_at": _unix_seconds(row["checked_at"]),
+    }
+
+
+def _engine_listing(settings: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """``EnginesListing``: every engine, whether a refresh runs, and who runs commands."""
+    remote = _browser_is_remote()
+    data = engine_discovery.engine_rows(_cli_paths(settings), remote_client=remote)
+    ctx = engine_discovery.command_context(remote_client=remote)
+    engines = [
+        _engine_snapshot(get_spec(row["kind"]), row, settings.get(row["kind"]))
+        for row in data["engines"]
+    ]
+    run_as = {"user": ctx.run_as, "home": ctx.home} if ctx.run_as else None
+    return {
+        "engines": engines,
+        "refreshing": bool(data["refreshing"]),
+        "run_as": run_as,
+        "command_shell": ctx.shell,
+    }
+
+
+def _one_engine(settings: Mapping[str, Mapping[str, Any]], kind: str) -> dict[str, Any]:
+    return next(row for row in _engine_listing(settings)["engines"] if row["kind"] == kind)
+
+
+def _refusal_response(exc: BaseException):
+    """The trader's sentence a device-login refusal carries, as a 400 or 409; else None."""
+    sentence = getattr(exc, "sentence", None)
+    if not isinstance(sentence, str) or not sentence.strip():
+        return None
+    code = getattr(exc, "status_code", 400)
+    return _error(sentence, code if code in (400, 409) else 400)
+
+
+def _flow_fields(raw: Any) -> dict[str, Any]:
+    if raw is None:
+        return {}
+    if isinstance(raw, Mapping):
+        return dict(raw)
+    as_dict = getattr(raw, "as_dict", None)
+    return dict(as_dict()) if callable(as_dict) else {}
+
+
+def _sign_in_flow(spec: EngineSpec, raw: Any) -> dict[str, Any]:
+    """The device login's flow as ``EngineSignInFlow``, checked again here.
+
+    The code and the link leave only together, only while the flow is live,
+    and only when the code matches the spec's pattern and the link passes its
+    allowlist. A message that quotes either is replaced, so no reply carries
+    a code once the flow has ended.
+    """
+    device_login = _device_login()
+    fields = _flow_fields(raw)
+    state = fields.get("state")
+    if state not in device_login.STATES:
+        state = "failed" if fields else "idle"
+    live = state in device_login.LIVE_STATES
+
+    raw_code = fields.get("user_code")
+    raw_url = fields.get("verification_url")
+    code = (
+        raw_code
+        if live and isinstance(raw_code, str) and spec.sign_in.accept_code(raw_code)
+        else None
+    )
+    url = spec.sign_in.accept_link(raw_url, code) if code and isinstance(raw_url, str) else None
+    if url is None:
+        code = None
+
+    expires = fields.get("expires_at")
+    if (
+        isinstance(expires, bool)
+        or not isinstance(expires, (int, float))
+        or not math.isfinite(expires)
+    ):
+        expires = None
+    else:
+        expires = int(expires)
+
+    flow_id = fields.get("flow_id")
+    if not isinstance(flow_id, str) or not flow_id or len(flow_id) > MAX_SIGN_IN_FLOW_ID_CHARS:
+        flow_id = None
+
+    message = fields.get("message")
+    message = message.strip() if isinstance(message, str) and not live else ""
+    quoted = [value for value in (raw_code, raw_url) if isinstance(value, str) and len(value) >= 4]
+    if len(message) > MAX_SIGN_IN_MESSAGE_CHARS or any(value in message for value in quoted):
+        message = f"{spec.title}'s sign-in ended. Check the engine's status, then try again."
+
+    return {
+        "kind": spec.kind,
+        "flow_id": flow_id,
+        "state": state,
+        "verification_url": url,
+        "user_code": code,
+        "expires_at": expires,
+        "message": message,
+    }
+
+
+def _device_login():
+    from services.agent.engines import device_login
+
+    return device_login
+
+
+@agent_bp.route("/api/engines", methods=["GET"])
+@check_session_validity
+@_api_limit
+def list_engines():
+    """Every engine as discovery last saw it. Never waits on a probe.
+
+    A stale snapshot starts one refresh in the background and the reply says
+    ``refreshing: true``; the panel polls every 2 s until it is false.
+
+    Returns:
+        ``{data: {engines: [EngineSnapshot], refreshing, run_as}}``.
+    """
+    settings, refusal = _saved_engines()
+    if refusal:
+        return refusal
+    try:
+        listing = _engine_listing(settings)
+    except Exception:
+        logger.exception("Could not list the agent engines")
+        return _error("OpenAlgo could not list the engines. Try again.", 500)
+    return _ok({"data": listing})
+
+
+@agent_bp.route("/api/engines/refresh", methods=["POST"])
+@check_session_validity
+@_api_limit
+def refresh_engines():
+    """Look for every engine again, the search path and login shell included.
+
+    Returns at once. While a refresh runs, one more is queued behind it
+    however many times this is called.
+
+    Returns:
+        202 ``{data: {refreshing: true}}``.
+    """
+    settings, refusal = _saved_engines()
+    if refusal:
+        return refusal
+    try:
+        engine_discovery.request_refresh(_cli_paths(settings))
+    except Exception:
+        logger.exception("Could not start an engine refresh")
+        return _error("OpenAlgo could not start a new check. Try again.", 500)
+    return _ok({"data": {"refreshing": True}}, 202)
+
+
+@agent_bp.route("/api/engines/<kind>", methods=["PUT"])
+@check_session_validity
+@_test_limit
+def update_engine(kind: str):
+    """Save or clear the program path OpenAlgo uses for one engine.
+
+    A path is saved only when the program there answers ``--version`` as this
+    engine, which refuses another program and a pasted install line. ``null``
+    or an empty path goes back to the automatic search. On ``_test_limit``
+    because the check starts the program.
+
+    Returns:
+        ``{data: EngineSnapshot, message}``; 400 with the trader's sentence
+        for a path that is refused.
+    """
+    spec, refusal = _engine_spec_or_404(kind)
+    if refusal:
+        return refusal
+    body, refusal = _json_body()
+    if refusal:
+        return refusal
+    if body.get("enabled") is True:
+        return _error(
+            f"{spec.title} cannot be turned on for chats yet. OpenAlgo first has to check that "
+            "its own file and shell tools stay switched off.",
+            400,
+        )
+    if set(body) - {"cli_path"}:
+        return _error("Only the program path can be saved for an engine.", 400)
+    if "cli_path" not in body:
+        return _error("Nothing to update", 400)
+    raw = body["cli_path"]
+    if raw is not None and not isinstance(raw, str):
+        return _error(f"Enter the full path to {spec.title}'s program on this machine.", 400)
+
+    settings, refusal = _saved_engines()
+    if refusal:
+        return refusal
+
+    message = f"{spec.title} goes back to the automatic search."
+    new_path = None
+    if raw is not None and raw.strip():
+        unavailable = _engine_unavailable(spec)
+        if unavailable:
+            return _error(unavailable, 400)
+        check = engine_discovery.validate_cli_path(kind, raw)
+        if not check.ok:
+            return _error(check.message, 400)
+        new_path, message = check.path, check.message
+
+    saved, failure = agent_db.set_engine_cli_path(kind, new_path)
+    if not saved:
+        return _error(failure or "OpenAlgo could not save the program path. Try again.", 500)
+    logger.info("Engine %s program path %s", kind, "saved" if new_path else "cleared")
+
+    settings[kind] = {**settings.get(kind, {}), "cli_path": new_path}
+    try:
+        engine_discovery.request_refresh(_cli_paths(settings), rescan=False)
+        snapshot = _one_engine(settings, kind)
+    except Exception:
+        logger.exception("Could not refresh the engines after a program path change")
+        return _error(
+            "The program path was saved, but OpenAlgo could not check it again. Check again.",
+            500,
+        )
+    return _ok({"data": snapshot, "message": message})
+
+
+@agent_bp.route("/api/engines/<kind>/sign-in", methods=["POST"])
+@check_session_validity
+@_test_limit
+def start_engine_sign_in(kind: str):
+    """Start the vendor CLI's own device login and return its link and code.
+
+    Only for an engine whose CLI has one (Codex, Grok Build); Claude Code is
+    signed in only in a terminal. A login already in flight is returned as it
+    stands unless ``{"force": true}`` asks to start over, which is also what
+    replaces a working sign-in.
+
+    Returns:
+        ``{data: EngineSignInFlow}``; 400 or 409 with the trader's sentence
+        when the login cannot start.
+    """
+    spec, refusal = _engine_spec_or_404(kind)
+    if refusal:
+        return refusal
+    body = request.get_json(silent=True)
+    if body is not None and not isinstance(body, dict):
+        return _error("The request body must be a JSON object", 400)
+    force = (body or {}).get("force") is True
+
+    if not spec.sign_in.started_by_openalgo:
+        return _error(
+            f"Sign in to {spec.title} yourself, in a terminal on the machine running OpenAlgo, "
+            f"then check again. OpenAlgo never signs in to {spec.title} for you.",
+            400,
+        )
+    unavailable = _engine_unavailable(spec)
+    if unavailable:
+        return _error(unavailable, 400)
+    settings, refusal = _saved_engines()
+    if refusal:
+        return refusal
+
+    try:
+        flow = _device_login().start(kind, force=force, cli_paths=_cli_paths(settings))
+    except Exception as exc:
+        refused = _refusal_response(exc)
+        if refused:
+            return refused
+        logger.exception("Could not start the %s sign-in", spec.title)
+        return _error(f"{spec.title}'s sign-in could not be started. Try again.", 500)
+    return _ok({"data": _sign_in_flow(spec, flow)})
+
+
+@agent_bp.route("/api/engines/<kind>/sign-in", methods=["GET"])
+@check_session_validity
+@_api_limit
+def engine_sign_in_status(kind: str):
+    """The engine's device login as it stands; ``idle`` when none has run.
+
+    Polled every 2 s while the flow is live. The code is in the reply only
+    while it is, and in no log line.
+
+    Returns:
+        ``{data: EngineSignInFlow}``.
+    """
+    spec, refusal = _engine_spec_or_404(kind)
+    if refusal:
+        return refusal
+    if not spec.sign_in.started_by_openalgo:
+        return _ok({"data": _sign_in_flow(spec, None)})
+    try:
+        flow = _device_login().status(kind)
+    except Exception:
+        logger.exception("Could not read the %s sign-in", spec.title)
+        return _error(f"OpenAlgo could not read {spec.title}'s sign-in. Try again.", 500)
+    return _ok({"data": _sign_in_flow(spec, flow)})
+
+
+@agent_bp.route("/api/engines/<kind>/sign-in", methods=["DELETE"])
+@check_session_validity
+@_api_limit
+def cancel_engine_sign_in(kind: str):
+    """Stop a device login in flight and its process tree. Idempotent.
+
+    Returns:
+        ``{data: EngineSignInFlow}``.
+    """
+    spec, refusal = _engine_spec_or_404(kind)
+    if refusal:
+        return refusal
+    if not spec.sign_in.started_by_openalgo:
+        return _ok({"data": _sign_in_flow(spec, None)})
+    try:
+        flow = _device_login().cancel(kind)
+    except Exception as exc:
+        refused = _refusal_response(exc)
+        if refused:
+            return refused
+        logger.exception("Could not cancel the %s sign-in", spec.title)
+        return _error(f"{spec.title}'s sign-in could not be cancelled. Try again.", 500)
+    return _ok({"data": _sign_in_flow(spec, flow)})
+
+
+@agent_bp.route("/api/engines/<kind>/sign-out", methods=["POST"])
+@check_session_validity
+@_test_limit
+def sign_out_engine(kind: str):
+    """Run the CLI's own sign-out, then ask it for its status again.
+
+    Only where OpenAlgo starts the CLI's sign-in too (Codex, Grok Build). For
+    Claude Code the refusal names the command to run in a terminal.
+
+    Returns:
+        ``{data: EngineSnapshot}``, refreshing until the CLI has answered;
+        409 with the trader's sentence when the sign-out did not happen.
+    """
+    spec, refusal = _engine_spec_or_404(kind)
+    if refusal:
+        return refusal
+    if not _device_login().can_sign_out(kind):
+        state = engine_discovery.current_state(kind)
+        ctx = engine_discovery.command_context(remote_client=_browser_is_remote())
+        command = None
+        if state is not None and state.installed:
+            command = engine_discovery.sign_out_command(spec, state.path, ctx)
+        where = _where_to_run(ctx)
+        return _error(
+            f"Sign {spec.title} out yourself, {where}: {command}"
+            if command
+            else f"Sign {spec.title} out yourself, {where}.",
+            400,
+        )
+    unavailable = _engine_unavailable(spec)
+    if unavailable:
+        return _error(unavailable, 400)
+    settings, refusal = _saved_engines()
+    if refusal:
+        return refusal
+
+    try:
+        result = _device_login().sign_out(kind, cli_paths=_cli_paths(settings))
+    except Exception as exc:
+        refused = _refusal_response(exc)
+        if refused:
+            return refused
+        logger.exception("Could not sign %s out", spec.title)
+        return _error(f"{spec.title} could not be signed out. Try again.", 500)
+    if getattr(result, "ok", None) is False:
+        message = getattr(result, "message", None)
+        return _error(
+            message
+            if isinstance(message, str) and message.strip()
+            else f"{spec.title} could not be signed out. Try again.",
+            409,
+        )
+    try:
+        snapshot = _one_engine(settings, kind)
+    except Exception:
+        logger.exception("Could not list the agent engines after a sign-out")
+        return _error("OpenAlgo could not list the engines. Try again.", 500)
+    return _ok({"data": snapshot})
 
 
 # ---------------------------------------------------------------------------

@@ -178,7 +178,7 @@ def check_sign_in(
             timeout=limit,
             purpose="status",
         )
-        if out.timed_out or out.error is not None:
+        if out.timed_out or out.error is not None or out.truncated:
             return _unknown(spec, out, limit)
         answer = spec.status.parse(out)
         if answer.signed_in is None:

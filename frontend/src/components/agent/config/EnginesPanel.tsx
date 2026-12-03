@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import {
+  type EngineCommandShell,
   type EngineRunAs,
   type EngineSnapshot,
   engineErrorMessage,
@@ -41,9 +42,30 @@ function stateLabel(state: EngineRowState, engine: EngineSnapshot): string {
 }
 
 function signedInText(engine: EngineSnapshot): string {
-  if (engine.signed_in === true) return engine.account ? `Yes, as ${engine.account}` : 'Yes'
+  if (engine.signed_in === true) {
+    const how = engine.sign_in_method === 'api_key' ? 'Yes, with an API key' : 'Yes'
+    return engine.account ? `${how}, as ${engine.account}` : how
+  }
   if (engine.signed_in === false) return 'No'
   return 'Unknown'
+}
+
+function onApiKey(engine: EngineSnapshot): boolean {
+  return engine.signed_in === true && engine.sign_in_method === 'api_key'
+}
+
+function ApiKeyNote({ engine }: { engine: EngineSnapshot }) {
+  if (!onApiKey(engine)) return null
+  const next =
+    engine.sign_in_kind === 'device'
+      ? ' Choose Sign in again to replace it with a subscription sign-in.'
+      : ' Run the sign-in command below to replace it with a subscription sign-in.'
+  return (
+    <p className="text-sm text-muted-foreground">
+      {engine.title} is signed in with an API key, so whatever it runs is billed to that API
+      account, not to a subscription.{next}
+    </p>
+  )
 }
 
 function httpsUrl(value: string | null): string | null {
@@ -70,9 +92,16 @@ function CommandLine({ command }: { command: string }) {
 interface RescanProps {
   onRescan: () => void
   rescanBusy: boolean
+  commandShell: EngineCommandShell
 }
 
-function CheckAgain({ onRescan, rescanBusy }: RescanProps) {
+type RescanButtonProps = Pick<RescanProps, 'onRescan' | 'rescanBusy'>
+
+function whereToRun(shell: EngineCommandShell): string {
+  return shell === 'powershell' ? 'in PowerShell' : 'in a terminal'
+}
+
+function CheckAgain({ onRescan, rescanBusy }: RescanButtonProps) {
   return (
     <Button type="button" size="sm" variant="outline" disabled={rescanBusy} onClick={onRescan}>
       {rescanBusy ? 'Checking' : 'Check again'}
@@ -126,13 +155,14 @@ function TerminalSignIn({
   engine,
   onRescan,
   rescanBusy,
+  commandShell,
 }: { engine: EngineSnapshot } & RescanProps) {
-  if (engine.signed_in === true || !engine.sign_in_command) return null
+  if ((engine.signed_in === true && !onApiKey(engine)) || !engine.sign_in_command) return null
   return (
     <div className="space-y-2">
       <p className="text-sm text-muted-foreground">
-        Sign in to {engine.title} yourself, in a terminal on the machine running OpenAlgo, then
-        check again. OpenAlgo never signs in to {engine.title} for you.
+        Sign in to {engine.title} yourself, {whereToRun(commandShell)} on the machine running
+        OpenAlgo, then check again. OpenAlgo never signs in to {engine.title} for you.
       </p>
       <CommandLine command={engine.sign_in_command} />
       <CheckAgain onRescan={onRescan} rescanBusy={rescanBusy} />
@@ -150,12 +180,18 @@ function Reason({ text }: { text: string | undefined }) {
   return text ? <p className="text-sm text-muted-foreground">{text}</p> : null
 }
 
-function NotInstalled({ engine, onRescan, rescanBusy }: { engine: EngineSnapshot } & RescanProps) {
+function NotInstalled({
+  engine,
+  onRescan,
+  rescanBusy,
+  commandShell,
+}: { engine: EngineSnapshot } & RescanProps) {
   return (
     <div className="space-y-2">
       <p className="text-sm text-muted-foreground">
         {engine.title} is not installed on the machine running OpenAlgo, and OpenAlgo never installs
-        it for you. Run the vendor's command in a terminal on that machine, then check again.
+        it for you. Run the vendor's command {whereToRun(commandShell)} on that machine, then check
+        again.
       </p>
       <InstallHelp engine={engine} />
       <CheckAgain onRescan={onRescan} rescanBusy={rescanBusy} />
@@ -167,7 +203,7 @@ function NeedsAttention({
   engine,
   onRescan,
   rescanBusy,
-}: { engine: EngineSnapshot } & RescanProps) {
+}: { engine: EngineSnapshot } & RescanButtonProps) {
   const fallback = engine.needs_update
     ? `Update ${engine.title} on the machine running OpenAlgo.`
     : `${engine.title} was found but did not answer when asked for its version.`
@@ -205,6 +241,7 @@ function RowBody({
   engine,
   onRescan,
   rescanBusy,
+  commandShell,
 }: { state: EngineRowState; engine: EngineSnapshot } & RescanProps) {
   switch (state) {
     case 'loading':
@@ -222,7 +259,12 @@ function RowBody({
     case 'not_installed':
       return (
         <>
-          <NotInstalled engine={engine} onRescan={onRescan} rescanBusy={rescanBusy} />
+          <NotInstalled
+            engine={engine}
+            onRescan={onRescan}
+            rescanBusy={rescanBusy}
+            commandShell={commandShell}
+          />
           <Reason text={engine.reason?.trim()} />
           <EnginePathOverride engine={engine} />
         </>
@@ -240,10 +282,16 @@ function RowBody({
         <>
           <Facts engine={engine} />
           <Reason text={engine.reason?.trim()} />
+          <ApiKeyNote engine={engine} />
           {engine.sign_in_kind === 'device' ? (
             <EngineDeviceSignIn engine={engine} />
           ) : (
-            <TerminalSignIn engine={engine} onRescan={onRescan} rescanBusy={rescanBusy} />
+            <TerminalSignIn
+              engine={engine}
+              onRescan={onRescan}
+              rescanBusy={rescanBusy}
+              commandShell={commandShell}
+            />
           )}
           <ConfinementNote state={state} title={engine.title} />
           <EnginePathOverride engine={engine} />
@@ -252,7 +300,12 @@ function RowBody({
   }
 }
 
-function EngineRow({ engine, onRescan, rescanBusy }: { engine: EngineSnapshot } & RescanProps) {
+function EngineRow({
+  engine,
+  onRescan,
+  rescanBusy,
+  commandShell,
+}: { engine: EngineSnapshot } & RescanProps) {
   const headingId = useId()
   const state = engineRowState(engine)
 
@@ -264,7 +317,13 @@ function EngineRow({ engine, onRescan, rescanBusy }: { engine: EngineSnapshot } 
         </h3>
         <Badge variant={badgeVariant(state, engine)}>{stateLabel(state, engine)}</Badge>
       </div>
-      <RowBody state={state} engine={engine} onRescan={onRescan} rescanBusy={rescanBusy} />
+      <RowBody
+        state={state}
+        engine={engine}
+        onRescan={onRescan}
+        rescanBusy={rescanBusy}
+        commandShell={commandShell}
+      />
     </section>
   )
 }
@@ -372,6 +431,7 @@ export function EnginesPanel() {
               engine={engine}
               onRescan={onRescan}
               rescanBusy={rescanBusy}
+              commandShell={data?.command_shell ?? 'sh'}
             />
           ))}
         </div>

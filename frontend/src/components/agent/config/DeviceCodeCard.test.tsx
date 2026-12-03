@@ -155,7 +155,17 @@ describe('DeviceCodeCard', () => {
 
   it.each([
     ['signed_in', '', 'Codex is signed in.'],
+    [
+      'signed_in',
+      'Codex is already signed in with an API key. Choose Sign in again to replace it with a ChatGPT sign-in.',
+      'Codex is already signed in with an API key. Choose Sign in again',
+    ],
     ['cancelled', '', 'Sign-in cancelled.'],
+    [
+      'cancelled',
+      'Sign-in cancelled. Codex stopped on the machine running OpenAlgo.',
+      'Codex stopped',
+    ],
     ['expired', '', 'The code was not entered in time, so it stopped working.'],
     ['failed', 'Update Codex on the machine running OpenAlgo.', 'Update Codex on the machine'],
     ['failed', '', 'Codex could not be signed in.'],

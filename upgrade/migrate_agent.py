@@ -2,7 +2,7 @@
 """
 Migration: Agent module (/agent)
 
-Adds the six tables backing the LLM agent, all prefixed ``ag_``:
+Adds the tables backing the LLM agent, all prefixed ``ag_``:
 
 - ag_provider_model   one row per model the operator has enabled
 - ag_secret           Fernet ciphertext for a provider or per-model API key
@@ -10,8 +10,11 @@ Adds the six tables backing the LLM agent, all prefixed ``ag_``:
 - ag_conversation     what the chat and chart surfaces list
 - ag_message          what those surfaces render
 - ag_audit            append-only record of every mutating tool call
+- ag_engine           per engine CLI: the program path override and its switches
+                      (also created by migrate_agent_engines.py; either finds it
+                      present once the other has run)
 
-All six are new, so there is nothing to backfill and no existing value to
+All of them are new, so there is nothing to backfill and no existing value to
 preserve. This script adds tables and touches nothing else: no other feature's
 table is read, altered or dropped by it.
 
@@ -110,6 +113,7 @@ TABLES = (
     "ag_conversation",
     "ag_message",
     "ag_audit",
+    "ag_engine",
 )
 
 
@@ -287,7 +291,7 @@ def column_add_clause(engine, column):
     return f"{spec} DEFAULT {literal}"
 
 
-def schema_drift(engine):
+def schema_drift(engine, tables=None):
     """What the models expect that the database does not have, table by table.
 
     Only tables that already exist are compared. One that is absent is created
@@ -295,6 +299,7 @@ def schema_drift(engine):
 
     Args:
         engine: An engine bound to the target database.
+        tables: The table names to compare; :data:`TABLES` when None.
 
     Returns:
         ``(columns, indexes, rebuilds)``. ``columns`` is a list of
@@ -311,7 +316,7 @@ def schema_drift(engine):
     indexes = []
     rebuilds = []
 
-    for name in TABLES:
+    for name in TABLES if tables is None else tables:
         if name not in present:
             continue
         table = metadata.tables[name]

@@ -561,7 +561,7 @@ sign-outs, and turns.
   | --- | --- | --- | --- |
   | turn | PIPE (protocol) | PIPE (protocol) | `log/engines/<kind>-<date>.log`, appended, capped |
   | ACP sign-in probe | PIPE (protocol) | PIPE (protocol) | the same log |
-  | version or status command | DEVNULL | PIPE, `communicate(timeout)`, 64 KiB cap | PIPE, same cap (a version may print there) |
+  | version or status command | DEVNULL | PIPE, read as it arrives, 64 KiB cap; past it the tree is stopped and the answer is unknown | PIPE, same cap (a version may print there) |
   | login-shell PATH probe | DEVNULL | PIPE, 1 MiB cap | DEVNULL |
   | device login or sign-out | DEVNULL, or PIPE where a code is pasted back | PIPE, merged with stderr into one bounded in-memory buffer, never a log file | merged |
 
@@ -616,9 +616,9 @@ resolve the program, steps 5 and 6 probe it, and step 7 caches the result.
 6. **Sign-in status**, by asking the CLI (see **Vendor sign-in**).
 7. **Snapshot and refresh.**
    - `EngineSnapshot`: `kind, installed, path, candidates, version, signed_in
-     (true | false | null), account, confinement (untested | confined |
-     cannot_confine), reason, install_command, sign_in_command, docs_url,
-     checked_at`. This is OpenMausBot's `ProviderSnapshot` cut down
+     (true | false | null), account, sign_in_method (subscription | api_key |
+     null), confinement (untested | confined | cannot_confine), reason,
+     install_command, sign_in_command, docs_url, checked_at`. This is OpenMausBot's `ProviderSnapshot` cut down
      (`omb/server/contracts.ts:397-439`); "installed" and "signed in" stay
      separate fields.
    - Held in memory for 60 s and published as a whole generation under a real
@@ -626,8 +626,9 @@ resolve the program, steps 5 and 6 probe it, and step 7 caches the result.
    - `GET /engines` answers from it at once. When stale, it starts a
      **single-flight** refresh on the module-level real thread `engine-probe`
      and returns `refreshing: true`; the panel polls every 2 s.
-   - "Check again", a sign-in and a path change force a refresh. Status
-     answers are never cached across a sign-in or sign-out
+   - "Check again", a sign-in or sign-out that ran the CLI at all (its status
+     command included) and a path change force a refresh. Status answers are
+     never cached across a sign-in or sign-out
      (`omb/server/cli-probe-cache.ts:4`).
 8. **The commands shown on a server are the real ones.**
    - When the process user is not the person at the keyboard, the panel
@@ -638,6 +639,12 @@ resolve the program, steps 5 and 6 probe it, and step 7 caches the result.
      explicit HOME (the vendor's install script, or `npm install -g --prefix
      <home>/.local ...`), because a global npm install as the web user has no
      writable prefix.
+   - On Windows every command is written for PowerShell, the default shell of
+     Windows Terminal: `& '<absolute path>' auth login`. PowerShell reads a
+     quoted path at the start of a line as a string, not a command, so the
+     call operator is required; a single quote in the path is doubled. The
+     listing's `command_shell` (`powershell` or `sh`) tells the panel which
+     shell to name.
 
 Skipped from OpenMausBot: the persistent probe cache keyed by inode
 (`omb/server/cli-probe-cache.ts`), the probe queue and back-off states

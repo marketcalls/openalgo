@@ -21,6 +21,39 @@ from services.agent.engines.spec import (
 )
 from services.agent.engines.status import parse_codex_login_status
 
+_OLD_LOGIN = re.compile(
+    r"(unexpected argument|unrecognized (argument|option)|unknown option).*device-auth", re.I
+)
+_DEVICE_REFUSED = re.compile(
+    r"device.{0,40}(disabled|not enabled|not allowed)|enable.{0,40}device", re.I
+)
+_EXPIRED = re.compile(r"expired|expiration|timed out", re.I)
+
+
+def login_failure(output: str) -> str:
+    """The trader's sentence for a ``codex login --device-auth`` that failed.
+
+    Only classifies the output and never repeats it: it can carry a token.
+    """
+    if _OLD_LOGIN.search(output):
+        return (
+            "This copy of Codex is too old to sign in with a code. Update Codex on the machine "
+            "running OpenAlgo, then try again."
+        )
+    if _DEVICE_REFUSED.search(output):
+        return (
+            "OpenAI did not allow sign-in with a code for this account. Turn on device code "
+            "sign-in in ChatGPT Settings, under Security (your ChatGPT admin may need to), then "
+            "try again."
+        )
+    if _EXPIRED.search(output):
+        return "The ChatGPT sign-in code expired. Start sign-in again for a new code."
+    return (
+        "ChatGPT sign-in did not finish. If OpenAI said sign-in with a code is not allowed, turn "
+        "it on in ChatGPT Settings, under Security, then try again."
+    )
+
+
 SPEC = EngineSpec(
     kind="codex",
     title="Codex",
@@ -67,4 +100,5 @@ SPEC = EngineSpec(
             "off; config/read is checked every turn"
         ),
     ),
+    hooks={"login_failure": login_failure},
 )

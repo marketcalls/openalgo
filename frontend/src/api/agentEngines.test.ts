@@ -39,7 +39,24 @@ describe('engine routes', () => {
   it('reads a listing with missing fields as empty rather than failing', async () => {
     client.get.mockResolvedValue({ data: { status: 'success', data: {} } })
 
-    expect(await getEngines()).toEqual({ engines: [], refreshing: false, run_as: null })
+    expect(await getEngines()).toEqual({
+      engines: [],
+      refreshing: false,
+      run_as: null,
+      command_shell: 'sh',
+    })
+  })
+
+  it('keeps PowerShell as the command shell and reads anything else as sh', async () => {
+    client.get.mockResolvedValueOnce({
+      data: { status: 'success', data: { command_shell: 'powershell' } },
+    })
+    expect((await getEngines()).command_shell).toBe('powershell')
+
+    client.get.mockResolvedValueOnce({
+      data: { status: 'success', data: { command_shell: 'cmd' } },
+    })
+    expect((await getEngines()).command_shell).toBe('sh')
   })
 
   it('starts a refresh', async () => {

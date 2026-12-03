@@ -19,6 +19,7 @@ from agent_engines_harness import PROVIDER_KEYS, sample_env_names
 from services.agent.engines import procs
 from services.agent.engines.procs import (
     BASE_ENV_NAMES,
+    PENDING_KEYRING_ENV_NAMES,
     PROXY_ENV_NAMES,
     TMP_ENV_NAMES,
     ArgvRefused,
@@ -86,6 +87,22 @@ def test_child_env_is_an_allowlist_for_every_engine_and_purpose(tmp_path, kind, 
     assert env["LC_ALL"] == "en_US.UTF-8"
     assert env.get("HTTPS_PROXY") == "http://proxy.example:3128"
     assert "PYTHONPATH" not in env
+
+
+@pytest.mark.parametrize("kind", [None, *(spec.kind for spec in all_specs())])
+@pytest.mark.parametrize("purpose", [*PURPOSES, "kill"])
+def test_keyring_variables_stay_out_until_a_keyring_sign_in_is_checked(tmp_path, kind, purpose):
+    """Known open risk, pinned: these join the allowlist only after the real-CLI
+    smoke run with a keyring-backed sign-in on Linux and macOS."""
+    if kind is None and purpose not in ("path_probe", "kill"):
+        pytest.skip("only the path probe and the tree kill start without an engine")
+    source = leaky_source(tmp_path)
+    source.update({name: f"/keyring/{name}" for name in PENDING_KEYRING_ENV_NAMES})
+    spec = get_spec(kind) if kind else None
+
+    env = child_env(spec, purpose, search_path="/engines/bin", tmp_dir=tmp_path, source=source)
+
+    assert not {name.upper() for name in env} & set(PENDING_KEYRING_ENV_NAMES)
 
 
 @pytest.mark.parametrize("purpose", ["path_probe", "kill"])
@@ -367,9 +384,117 @@ def test_run_probe_caps_kept_output(tmp_path):
         purpose="path_probe",
         cap=1024,
     )
-    assert out.returncode == 0
-    assert len(out.stdout) == 1024 and out.truncated
+    assert out.returncode is not None
+    assert len(out.stdout) == 1024 and out.truncated and not out.timed_out
     assert "yyyy" not in repr(out)
+
+
+FLOOD = """
+import sys
+line = b"z" * 65536
+while True:
+    sys.{stream}.buffer.write(line)
+    sys.{stream}.buffer.flush()
+"""
+
+
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+def test_a_child_that_never_stops_writing_is_cut_off_at_the_cap(monkeypatch, tmp_path, stream):
+    """Memory stays at the cap and the child is stopped at once, long before the
+    deadline, rather than read to the end and trimmed afterwards."""
+    kept_sizes: list[int] = []
+    real_pull = procs._CappedPipe.pull
+
+    def pull(self):
+        arrived = real_pull(self)
+        kept_sizes.append(len(self.kept))
+        return arrived
+
+    monkeypatch.setattr(procs._CappedPipe, "pull", pull)
+    started = time.monotonic()
+    out = run_probe(
+        [sys.executable, "-c", FLOOD.format(stream=stream)],
+        env=probe_env(tmp_path),
+        cwd=tmp_path,
+        timeout=60,
+        purpose="path_probe",
+        cap=4096,
+    )
+
+    assert out.truncated and not out.timed_out
+    assert out.returncode is not None
+    assert len(getattr(out, stream)) == 4096
+    assert max(kept_sizes) <= 4096
+    assert time.monotonic() - started < 30
+
+
+TRICKLE = """
+import time
+while True:
+    print(".", flush=True)
+    time.sleep(0.005)
+"""
+
+
+def test_a_child_that_trickles_output_still_stops_at_the_deadline(tmp_path):
+    started = time.monotonic()
+    out = run_probe(
+        [sys.executable, "-c", TRICKLE],
+        env=probe_env(tmp_path),
+        cwd=tmp_path,
+        timeout=1,
+        purpose="path_probe",
+        cap=10_000_000,
+    )
+    assert out.timed_out and not out.truncated
+    assert out.returncode is not None
+    assert time.monotonic() - started < 1 + procs.REAP_GRACE_S + 3
+
+
+def open_handles() -> int:
+    """This process's open file descriptors (POSIX) or handles (Windows)."""
+    psutil = pytest.importorskip("psutil")
+    me = psutil.Process()
+    return me.num_handles() if os.name == "nt" else me.num_fds()
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        "print('ok')",
+        "import sys; sys.stdout.write('y' * 300000)",
+        "import time; time.sleep(60)",
+    ],
+    ids=["exits", "floods", "hangs"],
+)
+def test_run_probe_closes_every_pipe_however_the_child_ends(monkeypatch, tmp_path, script):
+    def probe() -> None:
+        run_probe(
+            [sys.executable, "-c", script],
+            env=probe_env(tmp_path),
+            cwd=tmp_path,
+            timeout=0.5,
+            purpose="path_probe",
+            cap=1024,
+        )
+
+    probe()
+    before = open_handles()
+    pipes = []
+    real_spawn = procs.spawn
+
+    def spawn(*args, **kwargs):
+        proc = real_spawn(*args, **kwargs)
+        pipes.extend(stream for stream in (proc.stdout, proc.stderr) if stream is not None)
+        return proc
+
+    monkeypatch.setattr(procs, "spawn", spawn)
+    for _ in range(10):
+        probe()
+
+    assert len(pipes) >= 20
+    assert all(stream.closed for stream in pipes)
+    assert open_handles() - before <= 4
 
 
 def test_run_probe_times_out_as_unknown_and_kills_the_child(tmp_path):
