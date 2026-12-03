@@ -1,0 +1,498 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { EngineSignInFlow, EngineSnapshot, EnginesListing } from '@/api/agentEngines'
+import {
+  claudeSnapshot,
+  codexSnapshot,
+  grokSnapshot,
+  listing,
+  signInFlow,
+} from '@/test/engineFixtures'
+import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
+import { EnginesPanel } from './EnginesPanel'
+import { type EngineRowState, engineRowState } from './engineRowState'
+
+const api = vi.hoisted(() => ({
+  getEngines: vi.fn(),
+  refreshEngines: vi.fn(),
+  updateEngine: vi.fn(),
+  startEngineSignIn: vi.fn(),
+  getEngineSignIn: vi.fn(),
+  cancelEngineSignIn: vi.fn(),
+  signOutEngine: vi.fn(),
+}))
+
+vi.mock('@/api/agentEngines', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/agentEngines')>()),
+  ...api,
+}))
+
+let served: EnginesListing
+
+function idleFlow(kind: EngineSignInFlow['kind'] = 'codex'): EngineSignInFlow {
+  return signInFlow({
+    kind,
+    flow_id: null,
+    state: 'idle',
+    verification_url: null,
+    user_code: null,
+    expires_at: null,
+  })
+}
+
+function renderPanel() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={client}>
+      <EnginesPanel />
+    </QueryClientProvider>
+  )
+}
+
+/** The start route answers `flow`, and the poll answers it from then on. */
+function startsWith(flow: EngineSignInFlow) {
+  api.startEngineSignIn.mockImplementation(async () => {
+    api.getEngineSignIn.mockResolvedValue(flow)
+    return flow
+  })
+}
+
+function row(name: string) {
+  return screen.findByRole('region', { name })
+}
+
+function serverRefusal(message: string) {
+  return Object.assign(new Error('Request failed with status code 400'), {
+    response: { status: 400, data: { status: 'error', message } },
+  })
+}
+
+beforeEach(() => {
+  for (const fn of Object.values(api)) fn.mockReset()
+  served = listing([claudeSnapshot(), codexSnapshot(), grokSnapshot()])
+  api.getEngines.mockImplementation(async () => served)
+  api.refreshEngines.mockResolvedValue(undefined)
+  api.getEngineSignIn.mockImplementation(async (kind: EngineSignInFlow['kind']) => idleFlow(kind))
+})
+
+describe('engineRowState', () => {
+  const vectors: Array<[string, Partial<EngineSnapshot>, EngineRowState]> = [
+    ['not available here', { available: false }, 'unavailable'],
+    [
+      'not available wins before the first probe',
+      { available: false, checked_at: null, installed: false },
+      'unavailable',
+    ],
+    ['never probed', { checked_at: null }, 'loading'],
+    ['no program found', { installed: false, path: null, version: null }, 'not_installed'],
+    ['found, but no version answer', { version: null }, 'error'],
+    ['a timeout is never read as not installed', { installed: true, version: null }, 'error'],
+    ['older than the floor', { needs_update: true }, 'error'],
+    ['signed out', { signed_in: false }, 'signed_out'],
+    [
+      'signed out comes before cannot be confined',
+      { signed_in: false, confinement: 'cannot_confine' },
+      'signed_out',
+    ],
+    ['signed in, not tested', {}, 'untested'],
+    ['sign-in not reported', { signed_in: null }, 'untested'],
+    ['cannot be confined', { confinement: 'cannot_confine' }, 'cannot_confine'],
+    ['confined', { confinement: 'confined' }, 'ready'],
+  ]
+
+  it.each(vectors)('%s', (_name, overrides, expected) => {
+    expect(engineRowState(codexSnapshot(overrides))).toBe(expected)
+  })
+})
+
+describe('EnginesPanel', () => {
+  it('lists each engine by its plain-text name, in the order the server sends', async () => {
+    renderPanel()
+
+    await row('Claude Code')
+    const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
+    expect(headings).toEqual(['Claude Code', 'Codex', 'Grok Build'])
+  })
+
+  it('says a row is still being checked before its first probe', async () => {
+    served = listing([codexSnapshot({ checked_at: null })], { refreshing: true })
+    renderPanel()
+
+    const codex = await row('Codex')
+    expect(within(codex).getByText('Checking')).toBeInTheDocument()
+    expect(within(codex).getByText(/Checking whether Codex is installed/)).toBeInTheDocument()
+  })
+
+  it('shows Grok Build as not available on Windows, with nothing to install or sign in', async () => {
+    served = listing([
+      grokSnapshot({
+        available: false,
+        unavailable_reason: 'Grok Build is not available on Windows.',
+        installed: false,
+        path: null,
+        version: null,
+        signed_in: null,
+      }),
+    ])
+    renderPanel()
+
+    const grok = await row('Grok Build')
+    expect(within(grok).getByText('Grok Build is not available on Windows.')).toBeInTheDocument()
+    expect(within(grok).getByText('Not available')).toBeInTheDocument()
+    expect(within(grok).queryByRole('button')).not.toBeInTheDocument()
+    expect(grok.textContent).not.toContain('install.sh')
+  })
+
+  it('offers the vendor install command and a re-check when a CLI is missing', async () => {
+    served = listing([
+      codexSnapshot({ installed: false, path: null, candidates: [], version: null }),
+    ])
+    const user = userEvent.setup()
+    renderPanel()
+
+    const codex = await row('Codex')
+    expect(within(codex).getByText('Not installed')).toBeInTheDocument()
+    expect(within(codex).getByText('npm install -g @openai/codex')).toBeInTheDocument()
+    expect(within(codex).getByText(/on the machine running OpenAlgo/)).toBeInTheDocument()
+    expect(within(codex).queryByRole('button', { name: /Sign in/ })).not.toBeInTheDocument()
+
+    const docs = within(codex).getByRole('link', { name: 'Codex install instructions' })
+    expect(docs).toHaveAttribute('rel', 'noopener noreferrer')
+
+    await user.click(within(codex).getByRole('button', { name: 'Copy command' }))
+    expect(await navigator.clipboard.readText()).toBe('npm install -g @openai/codex')
+
+    await user.click(within(codex).getByRole('button', { name: 'Check again' }))
+    expect(api.refreshEngines).toHaveBeenCalledTimes(1)
+  })
+
+  it('names the problem when a program was found but did not answer', async () => {
+    served = listing([
+      codexSnapshot({
+        version: null,
+        signed_in: null,
+        reason: 'Codex did not answer within 8 seconds. Check again in a moment.',
+      }),
+    ])
+    renderPanel()
+
+    const codex = await row('Codex')
+    expect(within(codex).getByText('Needs attention')).toBeInTheDocument()
+    expect(within(codex).getByText(/did not answer within 8 seconds/)).toBeInTheDocument()
+    expect(within(codex).getByRole('button', { name: 'Check again' })).toBeInTheDocument()
+    expect(within(codex).queryByText('Not installed')).not.toBeInTheDocument()
+  })
+
+  it('shows the update command for a CLI below its floor', async () => {
+    served = listing([
+      codexSnapshot({
+        version: '0.140.0',
+        needs_update: true,
+        reason: 'Update Codex on the machine running OpenAlgo: 0.140.0 is older than 0.146.0.',
+      }),
+    ])
+    renderPanel()
+
+    const codex = await row('Codex')
+    expect(within(codex).getByText('Needs an update')).toBeInTheDocument()
+    expect(within(codex).getByText(/older than 0.146.0/)).toBeInTheDocument()
+    expect(within(codex).getByText('npm install -g @openai/codex')).toBeInTheDocument()
+  })
+
+  it('gives Claude Code the exact server command and no sign-in button', async () => {
+    const command =
+      'sudo -u openalgo env HOME=/opt/openalgo/tmp /opt/openalgo/tmp/.local/bin/claude auth login'
+    served = listing([claudeSnapshot({ signed_in: false, sign_in_command: command })], {
+      run_as: { user: 'openalgo', home: '/opt/openalgo/tmp' },
+    })
+    const user = userEvent.setup()
+    renderPanel()
+
+    const claude = await row('Claude Code')
+    expect(within(claude).getByText('Signed out')).toBeInTheDocument()
+    expect(within(claude).getByText(command)).toBeInTheDocument()
+    expect(within(claude).getByText(/OpenAlgo never signs in to Claude Code for you/)).toBeVisible()
+    expect(within(claude).queryByRole('button', { name: /sign in/i })).not.toBeInTheDocument()
+    expect(screen.getByText(/OpenAlgo runs as the user/)).toHaveTextContent('openalgo')
+
+    await user.click(within(claude).getByRole('button', { name: 'Copy command' }))
+    expect(await navigator.clipboard.readText()).toBe(command)
+    expect(api.startEngineSignIn).not.toHaveBeenCalled()
+  })
+
+  it('starts the vendor device login for Codex and shows its code and link', async () => {
+    served = listing([codexSnapshot({ signed_in: false })])
+    startsWith(signInFlow())
+    renderPanel()
+
+    const codex = await row('Codex')
+    await userEvent.click(within(codex).getByRole('button', { name: 'Sign in to Codex' }))
+
+    expect(await within(codex).findByText('ABCD-EFGH')).toBeInTheDocument()
+    expect(api.startEngineSignIn).toHaveBeenCalledWith('codex', false)
+    const link = within(codex).getByRole('link', { name: 'auth.openai.com/codex/device' })
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(
+      within(codex).queryByRole('button', { name: 'Sign in to Codex' })
+    ).not.toBeInTheDocument()
+  })
+
+  it('starts Grok Build the same way, with its own allowlist', async () => {
+    served = listing([grokSnapshot({ signed_in: false })])
+    const flow = signInFlow({
+      kind: 'grok',
+      verification_url: 'https://accounts.x.ai/device?user_code=QWER-TYUI',
+      user_code: 'QWER-TYUI',
+    })
+    startsWith(flow)
+    renderPanel()
+
+    const grok = await row('Grok Build')
+    await userEvent.click(within(grok).getByRole('button', { name: 'Sign in to Grok Build' }))
+
+    expect(await within(grok).findByText('QWER-TYUI')).toBeInTheDocument()
+    expect(api.startEngineSignIn).toHaveBeenCalledWith('grok', false)
+    expect(within(grok).getByRole('link', { name: 'accounts.x.ai/device' })).toBeInTheDocument()
+  })
+
+  it('shows a sign-in that is already running when the page opens', async () => {
+    served = listing([codexSnapshot({ signed_in: false })])
+    api.getEngineSignIn.mockResolvedValue(signInFlow({ flow_id: 'flow-from-another-tab' }))
+    renderPanel()
+
+    const codex = await row('Codex')
+    expect(await within(codex).findByText('ABCD-EFGH')).toBeInTheDocument()
+    expect(within(codex).queryByRole('button', { name: 'Sign in to Codex' })).toBeNull()
+    expect(within(codex).getByRole('button', { name: 'Cancel sign-in' })).toBeInTheDocument()
+  })
+
+  it('does not replay an old finished sign-in from before the page opened', async () => {
+    served = listing([codexSnapshot({ signed_in: false })])
+    api.getEngineSignIn.mockResolvedValue(
+      signInFlow({ flow_id: 'old', state: 'failed', message: 'Old failure.', user_code: null })
+    )
+    renderPanel()
+
+    const codex = await row('Codex')
+    expect(await within(codex).findByRole('button', { name: 'Sign in to Codex' })).toBeVisible()
+    await waitFor(() => expect(api.getEngineSignIn).toHaveBeenCalledWith('codex'))
+    expect(within(codex).queryByText('Old failure.')).toBeNull()
+  })
+
+  it('cancels a sign-in, says so, and offers it again', async () => {
+    served = listing([codexSnapshot({ signed_in: false })])
+    startsWith(signInFlow())
+    api.cancelEngineSignIn.mockResolvedValue(signInFlow({ state: 'cancelled', user_code: null }))
+    renderPanel()
+
+    const codex = await row('Codex')
+    await userEvent.click(within(codex).getByRole('button', { name: 'Sign in to Codex' }))
+    await within(codex).findByText('ABCD-EFGH')
+    api.getEngineSignIn.mockResolvedValue(signInFlow({ state: 'cancelled', user_code: null }))
+
+    await userEvent.click(within(codex).getByRole('button', { name: 'Cancel sign-in' }))
+
+    expect(api.cancelEngineSignIn).toHaveBeenCalledWith('codex')
+    expect(await within(codex).findByRole('status')).toHaveTextContent('Sign-in cancelled.')
+    expect(within(codex).getByRole('button', { name: 'Sign in to Codex' })).toBeInTheDocument()
+    expect(codex.textContent).not.toContain('ABCD-EFGH')
+  })
+
+  it('reports the server sentence when a sign-in cannot start', async () => {
+    served = listing([codexSnapshot({ signed_in: false })])
+    api.startEngineSignIn.mockRejectedValue(
+      serverRefusal('Update Codex on the server: this version has no device sign-in.')
+    )
+    renderPanel()
+
+    const codex = await row('Codex')
+    await userEvent.click(within(codex).getByRole('button', { name: 'Sign in to Codex' }))
+
+    expect(await within(codex).findByText(/this version has no device sign-in/)).toBeVisible()
+    expect(codex.textContent).not.toContain('status code')
+  })
+
+  it('refreshes the row when a polled sign-in completes', async () => {
+    served = listing([codexSnapshot({ signed_in: false })])
+    startsWith(signInFlow())
+    renderPanel()
+
+    const codex = await row('Codex')
+    await userEvent.click(within(codex).getByRole('button', { name: 'Sign in to Codex' }))
+    await within(codex).findByText('ABCD-EFGH')
+    const listedBefore = api.getEngines.mock.calls.length
+
+    served = listing([codexSnapshot({ signed_in: true, account: 'trader@example.com' })])
+    api.getEngineSignIn.mockResolvedValue(signInFlow({ state: 'signed_in', user_code: null }))
+
+    expect(
+      await within(codex).findByText('Codex is signed in.', undefined, { timeout: 4000 })
+    ).toBeInTheDocument()
+    await waitFor(() => expect(api.getEngines.mock.calls.length).toBeGreaterThan(listedBefore))
+    expect(await within(codex).findByText('Yes, as trader@example.com')).toBeInTheDocument()
+  })
+
+  it('shows version, program and account once signed in, with no Test or Enable', async () => {
+    served = listing([claudeSnapshot({ account: 'trader@example.com' })])
+    renderPanel()
+
+    const claude = await row('Claude Code')
+    expect(within(claude).getByText('Signed in', { selector: '[data-slot="badge"]' })).toBeVisible()
+    expect(within(claude).getByText('2.1.40')).toBeInTheDocument()
+    expect(within(claude).getByText('/home/trader/.local/bin/claude')).toBeInTheDocument()
+    expect(within(claude).getByText('Yes, as trader@example.com')).toBeInTheDocument()
+    expect(within(claude).getByText(/cannot be used for chats yet/)).toBeInTheDocument()
+    expect(within(claude).queryByRole('button', { name: /test|enable/i })).not.toBeInTheDocument()
+    expect(within(claude).queryByText('/home/trader/.local/bin/claude auth login')).toBeNull()
+  })
+
+  it('says why an engine cannot be confined, and offers no Enable', async () => {
+    served = listing([
+      codexSnapshot({
+        confinement: 'cannot_confine',
+        reason: 'This version cannot switch its own tools off.',
+      }),
+    ])
+    renderPanel()
+
+    const codex = await row('Codex')
+    expect(within(codex).getByText('Cannot be confined yet')).toBeInTheDocument()
+    expect(
+      within(codex).getByText(/cannot yet keep Codex's own file and shell tools switched off/)
+    ).toBeInTheDocument()
+    expect(within(codex).getByText('This version cannot switch its own tools off.')).toBeVisible()
+    expect(within(codex).queryByRole('button', { name: /enable/i })).not.toBeInTheDocument()
+  })
+
+  it('marks a confined engine ready, still without an Enable control in this release', async () => {
+    served = listing([codexSnapshot({ confinement: 'confined' })])
+    renderPanel()
+
+    const codex = await row('Codex')
+    expect(within(codex).getByText('Ready')).toBeInTheDocument()
+    expect(within(codex).queryByRole('button', { name: /test|enable/i })).not.toBeInTheDocument()
+  })
+
+  it("asks before running the CLI's own sign-out", async () => {
+    served = listing([codexSnapshot()])
+    api.signOutEngine.mockResolvedValue(codexSnapshot({ signed_in: false }))
+    renderPanel()
+
+    const codex = await row('Codex')
+    await userEvent.click(within(codex).getByRole('button', { name: 'Sign out' }))
+    expect(await screen.findByText('Sign Codex out')).toBeInTheDocument()
+    expect(api.signOutEngine).not.toHaveBeenCalled()
+
+    served = listing([codexSnapshot({ signed_in: false })])
+    await userEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+
+    await waitFor(() => expect(api.signOutEngine).toHaveBeenCalledWith('codex'))
+    expect(
+      await within(codex).findByText('Signed out', { selector: '[data-slot="badge"]' })
+    ).toBeInTheDocument()
+  })
+
+  it('starts over only when asked, with force', async () => {
+    served = listing([codexSnapshot()])
+    startsWith(signInFlow())
+    renderPanel()
+
+    const codex = await row('Codex')
+    await userEvent.click(within(codex).getByRole('button', { name: 'Sign in again' }))
+
+    expect(api.startEngineSignIn).toHaveBeenCalledWith('codex', true)
+  })
+
+  it('rescans on request and polls while the server is still checking', async () => {
+    renderPanel()
+
+    await row('Codex')
+    served = listing(served.engines, { refreshing: true })
+    await userEvent.click(screen.getByRole('button', { name: 'Rescan' }))
+
+    expect(api.refreshEngines).toHaveBeenCalledTimes(1)
+    expect(await screen.findByRole('button', { name: 'Checking' })).toBeDisabled()
+
+    served = listing(served.engines, { refreshing: false })
+    expect(
+      await screen.findByRole('button', { name: 'Rescan' }, { timeout: 4000 })
+    ).not.toBeDisabled()
+  })
+
+  it('saves a program path, and shows the reason when the server refuses one', async () => {
+    served = listing([codexSnapshot()])
+    api.updateEngine.mockRejectedValueOnce(
+      serverRefusal('That program is not Codex: its version answer did not match.')
+    )
+    api.updateEngine.mockResolvedValueOnce(codexSnapshot({ cli_path: '/opt/codex/bin/codex' }))
+    const user = userEvent.setup()
+    renderPanel()
+
+    const codex = await row('Codex')
+    await user.click(within(codex).getByRole('button', { name: 'Change program path' }))
+    const input = within(codex).getByLabelText(/Full path to the Codex program/)
+    expect(input).toHaveValue('/home/trader/.npm-global/bin/codex')
+
+    await user.clear(input)
+    await user.type(input, '/usr/bin/python3')
+    await user.click(within(codex).getByRole('button', { name: 'Save path' }))
+    expect(await within(codex).findByText(/That program is not Codex/)).toBeInTheDocument()
+    expect(api.updateEngine).toHaveBeenLastCalledWith('codex', { cli_path: '/usr/bin/python3' })
+
+    await user.clear(input)
+    await user.type(input, '  /opt/codex/bin/codex  ')
+    await user.click(within(codex).getByRole('button', { name: 'Save path' }))
+    await waitFor(() =>
+      expect(api.updateEngine).toHaveBeenLastCalledWith('codex', {
+        cli_path: '/opt/codex/bin/codex',
+      })
+    )
+    await waitFor(() =>
+      expect(within(codex).queryByLabelText(/Full path to the Codex program/)).toBeNull()
+    )
+  })
+
+  it('goes back to the automatic search when the path is cleared', async () => {
+    served = listing([
+      codexSnapshot({ cli_path: '/opt/codex/bin/codex', path: '/opt/codex/bin/codex' }),
+    ])
+    api.updateEngine.mockResolvedValue(codexSnapshot())
+    renderPanel()
+
+    const codex = await row('Codex')
+    expect(within(codex).getByText('Program (your setting)')).toBeInTheDocument()
+    await userEvent.click(within(codex).getByRole('button', { name: 'Use the automatic search' }))
+
+    expect(api.updateEngine).toHaveBeenCalledWith('codex', { cli_path: null })
+  })
+
+  it('lets the operator choose between several copies', async () => {
+    served = listing([
+      codexSnapshot({
+        candidates: ['/home/trader/.npm-global/bin/codex', '/usr/local/bin/codex'],
+      }),
+    ])
+    api.updateEngine.mockResolvedValue(codexSnapshot())
+    renderPanel()
+
+    const codex = await row('Codex')
+    expect(within(codex).getByText(/2 copies found/)).toBeInTheDocument()
+    await userEvent.click(within(codex).getByRole('button', { name: 'Use this copy' }))
+
+    expect(api.updateEngine).toHaveBeenCalledWith('codex', { cli_path: '/usr/local/bin/codex' })
+  })
+
+  it('says so in a sentence when the engines cannot be listed', async () => {
+    api.getEngines.mockRejectedValue(
+      Object.assign(new Error('Request failed with status code 404'), {
+        response: { status: 404, data: '<html>' },
+      })
+    )
+    const { container } = renderPanel()
+
+    expect(await screen.findByText('OpenAlgo could not list the engines.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+    expect(container.textContent).not.toMatch(/404|status code/)
+  })
+})

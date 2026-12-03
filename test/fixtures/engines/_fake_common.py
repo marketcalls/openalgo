@@ -1,0 +1,127 @@
+# Partly ported from OpenMausBot (server/testing/fake-claude-cli.ts, fake-codex-login-cli.ts, fake-grok-login-cli.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
+"""What every engine CLI fake shares. Stdlib only, offline, and never a credential.
+
+Knobs come from ``$HOME/.oa-fake/<cli>.json`` (``USERPROFILE`` on Windows),
+because OpenAlgo's child environment is an allowlist and no test variable
+reaches a fake through it. ``OA_FAKE_<KNOB>`` variables override the file for
+a fake started by hand.
+
+Knobs, all optional:
+
+- ``version``: the version printed by ``--version``.
+- ``version_mode``: ``happy`` (default), ``slow`` (sleeps ``sleep`` seconds
+  first, 5 by default), ``hang``, ``wrong-program`` (answers as curl),
+  ``silent`` (prints nothing) or ``crash`` (exits 3).
+- ``status``: what the status command says; per fake.
+- ``sleep``: seconds for the slow modes.
+
+Every call appends one JSON line to ``$HOME/.oa-fake/<cli>-calls.jsonl``: argv,
+the environment's variable **names** (never values), cwd, pid, and whether the
+process leads its own session.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+
+KNOBS = ("version", "version_mode", "status", "sleep")
+
+
+def home() -> str:
+    return os.environ.get("HOME") or os.environ.get("USERPROFILE") or ""
+
+
+def knob_dir() -> str:
+    return os.path.join(home(), ".oa-fake")
+
+
+def knobs(cli: str) -> dict:
+    data: dict = {}
+    try:
+        with open(os.path.join(knob_dir(), f"{cli}.json"), encoding="utf-8") as handle:
+            loaded = json.load(handle)
+        if isinstance(loaded, dict):
+            data.update(loaded)
+    except (OSError, ValueError):
+        pass
+    for key in KNOBS:
+        value = os.environ.get(f"OA_FAKE_{key.upper()}")
+        if value is not None:
+            data[key] = value
+    return data
+
+
+def record(cli: str, argv: list[str]) -> None:
+    folder = knob_dir()
+    if not home():
+        return
+    os.makedirs(folder, exist_ok=True)
+    leader = None
+    if hasattr(os, "getsid"):
+        leader = os.getsid(0) == os.getpid()
+    line = {
+        "argv": argv,
+        "env_names": sorted(os.environ),
+        "cwd": os.getcwd(),
+        "pid": os.getpid(),
+        "session_leader": leader,
+    }
+    with open(os.path.join(folder, f"{cli}-calls.jsonl"), "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(line) + "\n")
+
+
+def count(cli: str, name: str) -> int:
+    """Increment and return a per-HOME counter, for answers that change by call."""
+    os.makedirs(knob_dir(), exist_ok=True)
+    path = os.path.join(knob_dir(), f"{cli}-{name}.count")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            current = int(handle.read().strip() or "0")
+    except (OSError, ValueError):
+        current = 0
+    current += 1
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(str(current))
+    return current
+
+
+def out(text: str) -> None:
+    sys.stdout.write(text)
+    sys.stdout.flush()
+
+
+def err(text: str) -> None:
+    sys.stderr.write(text)
+    sys.stderr.flush()
+
+
+def hang() -> None:
+    while True:
+        time.sleep(3600)
+
+
+def answer_version(settings: dict, line: str) -> int:
+    """Play the ``--version`` knob. Returns the exit code."""
+    mode = settings.get("version_mode", "happy")
+    if mode == "slow":
+        time.sleep(float(settings.get("sleep", 5)))
+    elif mode == "hang":
+        hang()
+    elif mode == "wrong-program":
+        out("curl 8.4.0 (x86_64-pc-linux-gnu) libcurl/8.4.0 OpenSSL/3.0.13\n")
+        return 0
+    elif mode == "silent":
+        return 0
+    elif mode == "crash":
+        err("fatal: something went wrong\n")
+        return 3
+    out(line + "\n")
+    return 0
+
+
+def unsupported() -> int:
+    err("Unsupported offline fixture command.\n")
+    return 2

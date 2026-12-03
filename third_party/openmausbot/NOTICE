@@ -1,0 +1,27 @@
+OpenMausBot
+Copyright 2026 Milind Soni and OpenMausBot contributors
+
+Parts of OpenAlgo's agent engines are ported from OpenMausBot,
+https://github.com/milind-soni/OpenMausBot, used under the Apache License,
+Version 2.0 (LICENSE in this folder). Each ported file names OpenMausBot in its
+first line and says it was changed: ported from TypeScript to Python and
+adapted to OpenAlgo.
+
+The ported parts are:
+
+- The engine child processes, their environment allowlist, private working
+  folders, bounded probes and process-tree kill (services/agent/engines/procs.py,
+  from server/procs.ts).
+- The engine search path, login-shell PATH probe, Windows command-shim
+  resolution and version probe (services/agent/engines/discovery.py, from
+  server/env-path.ts and server/drivers/acp/version-probe.ts).
+- The sign-in status parsers for Claude Code, Codex and Grok Build
+  (services/agent/engines/status.py, from server/drivers/claude-auth-status.ts,
+  server/drivers/codex-login.ts and server/drivers/acp/grok-sign-in.ts).
+- The sign-in link and code rules (services/agent/engines/spec.py, from
+  shared/device-sign-in.ts).
+- The offline CLI fakes used by the tests (test/fixtures/engines/, from
+  server/testing/).
+
+Nothing is taken from OpenMausBot's enterprise/ folder, which is not licensed
+under the Apache License.
