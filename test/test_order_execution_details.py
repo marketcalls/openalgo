@@ -97,9 +97,9 @@ def test_fallback_weights_all_and_only_confirmed_fills_in_either_order(status):
         "order_status": status.lower(),
     }
     rows = [
-        {"orderid": "TEST", "quantity": 10, "average_price": 250},
+        {"orderid": "TEST", "tradeid": "one", "quantity": 10, "average_price": 250},
         {"orderid": "OTHER", "quantity": 40, "average_price": 999},
-        {"orderid": "TEST", "quantity": 30, "average_price": 252},
+        {"orderid": "TEST", "tradeid": "two", "quantity": 30, "average_price": 252},
     ]
     with (
         patch("services.orderstatus_service.get_analyze_mode", return_value=False),
@@ -172,8 +172,8 @@ def test_confirmed_mcx_cancellation_uses_position_units_once():
     ],
 )
 def test_one_unusable_matching_trade_invalidates_price(bad_fill):
-    trade = {"orderid": "TEST", "average_price": 100, "quantity": 10}
-    assert average_from_fills([trade, {**trade, **bad_fill}], "TEST", 20) is None
+    trade = {"orderid": "TEST", "tradeid": "one", "average_price": 100, "quantity": 10}
+    assert average_from_fills([trade, {**trade, "tradeid": "two", **bad_fill}], "TEST", 20) is None
 
 
 def test_fills_require_unique_trade_ids_and_exact_coverage():
@@ -242,3 +242,60 @@ def test_no_tradebook_request_without_confirmed_positive_execution(filled, expec
         ok, response, code = get_order_status_with_auth({"orderid": "TEST"}, "fixture", "groww", {})
     tradebook.assert_not_called()
     assert ok and code == 200 and response["data"]["average_price"] == expected
+
+
+@pytest.mark.parametrize("missing_id", [None, "", "   ", False, 0, {}, []])
+def test_repeated_anonymous_fills_cannot_establish_coverage(missing_id):
+    row = {"orderid": "TEST", "tradeid": missing_id, "quantity": 20, "average_price": 250}
+    assert average_from_fills([row, row], "TEST", 40) is None
+
+
+@pytest.mark.parametrize(
+    "case, expected",
+    [
+        ("full", 251.5),
+        ("reverse", 251.5),
+        ("incomplete", None),
+        ("duplicate", None),
+        ("missing", None),
+    ],
+)
+def test_groww_native_trade_ids_and_fill_prices_reach_orderstatus(case, expected):
+    from services.orderstatus_service import get_order_status_with_auth
+
+    order = {**native_order("groww"), "segment": "CASH"}
+    del order["average_fill_price"]
+    base = {
+        "groww_order_id": "TEST",
+        "trading_symbol": "SBIN",
+        "exchange": "NSE",
+        "segment": "CASH",
+    }
+    trades = [
+        {**base, "groww_trade_id": "one", "quantity": 10, "price": 250},
+        {**base, "groww_trade_id": "two", "quantity": 30, "price": 252},
+        {**base, "groww_order_id": "OTHER", "quantity": 30, "price": 900},
+    ]
+    if case == "reverse":
+        trades.reverse()
+    elif case == "incomplete":
+        trades.pop(1)
+    elif case == "duplicate":
+        trades[1]["groww_trade_id"] = "one"
+    elif case == "missing":
+        del trades[1]["groww_trade_id"]
+    response = Mock(status_code=200)
+    response.json.return_value = {"status": "SUCCESS", "payload": {"trade_list": trades}}
+    with (
+        patch("services.orderstatus_service.get_analyze_mode", return_value=False),
+        patch("database.settings_db.get_analyze_mode", return_value=False),
+        patch("broker.groww.api.order_api.get_order_book", return_value={"data": [order]}),
+        patch("broker.groww.api.order_api.get_oa_symbol", return_value="SBIN"),
+        patch("broker.groww.api.order_api.get_httpx_client"),
+        patch("broker.groww.api.order_api.groww_request", return_value=response) as broker_http,
+        patch("services.orderstatus_service.log_executor.submit"),
+    ):
+        ok, data, code = get_order_status_with_auth({"orderid": "TEST"}, "fixture", "groww", {})
+    broker_http.assert_called_once()
+    assert broker_http.call_args.args[1:3] == ("GET", "https://api.groww.in/v1/order/trades/TEST")
+    assert ok and code == 200 and data["data"]["average_price"] == expected

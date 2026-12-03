@@ -11,6 +11,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { installBlobText } from '@/test/axiosAnswer'
 import { render, screen, userEvent, within } from '@/test/test-utils'
 import type { Order, OrderStats } from '@/types/trading'
 
@@ -230,6 +231,42 @@ describe('OrderBook executions', () => {
     expect(row.getByText(/252\.00/)).toBeVisible()
     expect(row.getByText('cancelled')).toBeVisible()
     expect(row.queryByRole('button', { name: /Cancel order/ })).not.toBeInTheDocument()
+  })
+
+  it('exports confirmed execution fields and leaves missing fields empty', async () => {
+    installBlobText()
+    const create = vi.fn((_blob: Blob) => 'blob:orderbook')
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static createObjectURL = create
+        static revokeObjectURL = vi.fn()
+      }
+    )
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    try {
+      await renderOrderBook([
+        order({
+          symbol: 'PARTIAL',
+          quantity: 100,
+          filled_quantity: 40,
+          cancelled_quantity: 60,
+          average_price: 251.5,
+        }),
+        order({ symbol: 'UNKNOWN', orderid: '2' }),
+        order({ symbol: 'ZERO', orderid: '3', filled_quantity: 0 }),
+      ])
+      await userEvent.click(screen.getByRole('button', { name: 'Export' }))
+      expect(click).toHaveBeenCalledOnce()
+      const lines = (await create.mock.calls[0][0].text()).split('\n')
+      expect(lines[0]).toMatch(/,Filled Qty,Cancelled Qty,Average Execution Price$/)
+      expect(lines.find((line) => line.startsWith('PARTIAL,'))).toMatch(/,40,60,251\.5$/)
+      expect(lines.find((line) => line.startsWith('UNKNOWN,'))).toMatch(/,,,$/)
+      expect(lines.find((line) => line.startsWith('ZERO,'))).toMatch(/,0,,$/)
+    } finally {
+      click.mockRestore()
+      vi.unstubAllGlobals()
+    }
   })
 
   it('distinguishes a confirmed zero fill from an omitted fill count', async () => {

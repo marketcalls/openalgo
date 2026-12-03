@@ -428,6 +428,9 @@ export default function OrderBook() {
         'Order ID',
         'Status',
         'Time',
+        'Filled Qty',
+        'Cancelled Qty',
+        'Average Execution Price',
       ]
       const rows = sortedAndFilteredOrders.map((o) => [
         sanitizeCSV(o.symbol),
@@ -441,6 +444,9 @@ export default function OrderBook() {
         sanitizeCSV(o.orderid),
         sanitizeCSV(o.order_status),
         sanitizeCSV(o.timestamp),
+        sanitizeCSV(o.filled_quantity),
+        sanitizeCSV(o.cancelled_quantity),
+        sanitizeCSV(o.average_price),
       ])
 
       const csv = [headers, ...rows].map((row) => row.join(',')).join('\n')

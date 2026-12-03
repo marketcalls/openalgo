@@ -56,11 +56,12 @@ def average_from_fills(trades, order_id, filled):
         ):
             return None
         trade_id = trade.get("tradeid")
-        if trade_id not in ("", None):
-            key = str(trade_id)
-            if key in trade_ids:
-                return None
-            trade_ids.add(key)
+        if type(trade_id) not in (str, int):
+            return None
+        key = str(trade_id).strip()
+        if not key or key == "0" or key in trade_ids:
+            return None
+        trade_ids.add(key)
         quantity += int(units)
         value += int(units) * Decimal(str(price))
     return float(value / quantity) if quantity == filled and quantity else None

@@ -106,8 +106,8 @@ as well.
 ## Notes
 
 - Use this endpoint to track order execution status
-- The **average_price** field shows the actual execution price
-- For partial fills, check both quantity and filled quantity
+- For Kite and Groww, **average_price** uses the broker’s cumulative execution average when available. Otherwise OpenAlgo weights distinct fills for the same order by quantity. Each fill needs a broker trade ID, and the quantities must add up to the confirmed filled quantity. Incomplete or ambiguous execution data yields `null`. A broker-confirmed zero fill yields `0`.
+- Read **filled_quantity** alongside the requested **quantity**. A cancelled order can have fills. A broker’s remaining quantity alone does not establish a cancellation.
 - Timestamps are in IST (Indian Standard Time)
 
 ---
