@@ -96,8 +96,14 @@ not port these** lists what breaks the compliance rules.
   or in `%LOCALAPPDATA%\agy\bin`.
 - **No CLI shell, file or web tools.** An engine gets OpenAlgo's tools and
   nothing else. See **Confinement**.
-- **No logos.** Engines, connectors, the model picker, sign-in cards and the
-  docs name every vendor in plain text.
+- **No logos, with one exception.** Engines, the model picker, sign-in cards
+  and the docs name every vendor in plain text. The one exception is a logo a
+  vendor supplies itself in its own connector module (see **Vendor connector
+  modules**).
+- **Vendor connector modules.** An MCP connector is a declarative module under
+  `mcp_connectors/<slug>/`: a manifest, a logo and a short readme, with no code.
+  Vendors add their own through a pull request that follows
+  `docs/mcp-connector-guide.md`. NSE is the first module.
 - **Deliberately absent:** more than one account per engine, warm process
   pools, stdio connectors, OAuth for connectors, engines on the chart and voice
   surfaces, images and attachments on engine turns, and engine questions
@@ -220,17 +226,23 @@ As agreed for this work (decision 1 under **Risks and open questions**).
 ### Product rules
 
 20. **NSE's two connectors are built in and read-only by construction.**
-    `nse_bhavcopy` and `nse_cm_market` are present on every install, on by
-    default, can be switched off, and can be neither deleted nor pointed
-    elsewhere. Their host is pinned to `mcp.nseindia.in`. Only the 26 tool
+    `nse_bhavcopy` and `nse_cm_market`, shipped as the `mcp_connectors/nse/`
+    module, are present on every install, on by default, can be switched off,
+    and can be neither deleted nor pointed elsewhere. Their host is pinned to `mcp.nseindia.in`. Only the 26 tool
     names this release lists are ever exposed, and nothing the server says
     about a tool, its annotations included, widens that. Their results are
     third-party text. An unreachable NSE server never blocks a turn.
-21. **No logos anywhere.** The Engines panel, connector rows, the model picker,
-    sign-in cards and the docs use plain text names only: no vendor logo, brand
-    mark or icon for Claude, OpenAI or ChatGPT, Codex, xAI or Grok, Google, NSE
-    or any other engine or connector, and no favicon fetched from a vendor
-    site. A test fails the build if those components import an image asset.
+21. **No logos, except one a vendor supplies for its own connector.** The
+    Engines panel, the model picker, sign-in cards and the docs use plain text
+    names only: no logo, brand mark or icon for Claude, OpenAI or ChatGPT,
+    Codex, xAI or Grok, Google or any other engine, and no favicon fetched from
+    any site. OpenAlgo never adds a third party's logo on its own initiative,
+    NSE's included. The one exception: a vendor that contributes a connector
+    module may include its own logo file, under the rules in **Vendor connector
+    modules**, and only that connector's row shows it. Custom connectors an
+    operator adds get a neutral tile. A test fails the build if an engine
+    component imports an image asset, or if a connector row renders any image
+    other than a module logo served by OpenAlgo.
 
 ### Trading-server safety
 
@@ -407,9 +419,13 @@ services/agent/engines/
 services/agent/builder.py         effective_tool_switches() shared with the bridge; engine rows
 services/agent/chatgpt_oauth.py   rewritten for Sign in with ChatGPT; public seam kept
 services/agent/chatgpt_models.py  deleted once the live model list is proven (M7)
-services/agent/mcp/builtin.py     new: the two NSE connectors and their 26 pinned tools
+mcp_connectors/<slug>/            new: vendor connector modules (connector.json, logo, README.md)
+mcp_connectors/nse/               new: the two NSE servers and their 26 pinned tools
+services/agent/mcp/modules.py     new: discovers, validates and loads connector modules
 services/agent/mcp/store.py       new: connector rows, write-only headers, test state
-services/agent/mcp/registry.py    McpServerSpec built from builtin.py plus ag_mcp_server rows
+services/agent/mcp/registry.py    McpServerSpec built from the modules plus ag_mcp_server rows
+scripts/mcp_connector_check.py    new: a vendor's local check of its module against its server
+docs/mcp-connector-guide.md       new: the vendor integration guide
 services/agent/mcp/client.py      sends the connector's headers; redacts their values
 services/agent/tools/mcp.py       call_mcp_tool (trusted tools) + request_mcp_action (confirmed)
 services/agent/stream.py          _pump takes a producer and a cancel callable
@@ -1049,7 +1065,7 @@ Two kinds of row share one table, one client and one set of tools: the
 **built-in** NSE connectors defined in code, and **custom** connectors the
 operator adds.
 
-**Built-in: NSE.** `services/agent/mcp/builtin.py` defines both, from the
+**Built-in: NSE.** The `mcp_connectors/nse/` module defines both, from the
 user's tutorial
 (https://www.marketcalls.in/python/nse-mcp-python-tutorial-build-a-simple-stock-market-ai-agent-with-agno.html,
 1 Oct 2026):
@@ -1118,7 +1134,7 @@ user's tutorial
 
 - **Storage.**
   - `ag_mcp_server` rows replace the `MCP_SERVERS` tuple. `registry.py` keeps
-    `McpServerSpec` and builds it from `builtin.py` plus the rows through a
+    `McpServerSpec` and builds it from the connector modules plus the rows through a
     `LockedTTLCache` (30 s), dropped on every write.
   - Header values live in `ag_secret` as `mcp:<key>:header:<Header-Name>`,
     Fernet-encrypted with a fingerprint, as web search keys are.
@@ -1158,8 +1174,9 @@ user's tutorial
     words that ticking a tool trusts that server with whatever the model
     writes in its arguments.
 - **Paste.** `mcpPaste.ts` accepts a URL, `claude mcp add --transport http
-  <name> <url> [--header "K: V"]`, or an `{"mcpServers": {...}}` block with URL
-  entries. stdio entries are refused with a sentence. `$VAR`, `${VAR}` and
+  <name> <url> [--header "K: V"]`, an `{"mcpServers": {...}}` block with URL
+  entries, or a vendor's `connector.json` (schema_version 1, its first server,
+  or a choice when it lists several). stdio entries are refused with a sentence. `$VAR`, `${VAR}` and
   `YOUR_API_KEY` placeholders are flagged and never saved as written
   (`omb/src/lib/mcp-paste.ts:320-330`). The server validates again.
 
@@ -1173,6 +1190,112 @@ user's tutorial
 - **Global switch.** `mcp_enabled` stays and still withholds everything on the
   next message. With write-capable connectors, an unreadable store reads as
   **off** (decision 10).
+
+**Vendor connector modules.**
+
+A vendor (a data provider, a broker, an analytics service) adds its MCP server
+to OpenAlgo by contributing a module, the way brokers contribute
+`broker/<name>/plugin.json` (`utils/plugin_loader.py:17-21`). The vendor's
+instructions are `docs/mcp-connector-guide.md`; this section is the contract it
+documents.
+
+- **Layout.** `mcp_connectors/<slug>/` holds exactly:
+  - `connector.json`, the manifest;
+  - `logo.png` or `logo.webp`, optional;
+  - `README.md`, a short description for traders and reviewers;
+  - `fixtures/tools_list.json`, the server's recorded `tools/list` answer, used
+    by the offline tests;
+  - `fixtures/examples.json`, optional, example arguments per `read` tool for
+    `scripts/mcp_connector_check.py`.
+  Any other file in the folder fails validation. A module has **no code**: it
+  cannot run anything on a trader's server.
+- **Manifest fields.** `schema_version` (1), `slug` (2 to 24 lower-case
+  letters and digits, starting with a letter, equal to the folder name),
+  `vendor` (legal name), `homepage`, `support_email`, `terms_url`,
+  `privacy_url`, `data_disclaimer` (shown on the row), `module_version`
+  (semver), `default_enabled`, `logo` and `logo_notice` (both or neither),
+  and `servers`: a list of one to four entries, each with `key` (the slug, or
+  the slug plus `_` and a suffix, so two vendors never collide), `title`,
+  `description`, `use_for`, `caveats`, `url`, `transport`
+  (`streamable-http`), `auth` (`{"type": "none"}`, or `{"type": "header"}`
+  with `header_name`, `label` and `help`), `surfaces`, optional `limits`, and
+  `tools`: every exposed tool as `{name, access}` with `access` `read` or
+  `write`.
+- **Limits a module may set**, each at most OpenAlgo's ceiling:
+  `connect_timeout_s` 10, `read_timeout_s` 20, `call_deadline_s` 30,
+  `max_retries` 0 or 1, `breaker_threshold` 1 to 5, `breaker_cooldown_s` 30
+  to 600, `tools_cache_ttl_s` 60 to 86400. Unset values take the registry
+  defaults.
+- **Trust comes from the manifest, after review.** A `read` tool runs without
+  approval. A `write` tool always goes through `request_mcp_action` and its
+  confirm card (or the engine approval card). A tool the server lists but the
+  manifest does not is never exposed. The server's annotations are never read
+  for trust. Changing the tool list needs a new pull request.
+- **No trading actions.** A module tool must not place, modify or cancel an
+  order, change a position, or move money or securities. Orders go only
+  through OpenAlgo's own order tools, the trader's approval and RiskGuard.
+  Review refuses a module that offers such a tool, and validation refuses a
+  tool name matching the order-verb list (`place_`, `modify_`, `cancel_`,
+  `exit_`, `square_off`, `transfer_`, `withdraw`) unless the manifest marks it
+  `write` and the reviewer confirms in the pull request that it acts only on
+  the vendor's own data (an alert, a watchlist, a note).
+- **Switching on tests first.** Switching a module connector on (or saving
+  its header value) runs `initialize` and `tools/list`; a failure leaves it
+  off and the row says why. NSE's built-ins skip this, as above.
+- **Host pinned.** Each server URL is https, its host is fixed in the
+  manifest, and a test asserts it. No redirects to another host are followed.
+- **Credentials.** `auth: header` means the trader types the value into
+  OpenAlgo, which stores it write-only in `ag_secret` like a custom
+  connector's header. A manifest never carries a key, and a module never ships
+  one.
+- **Default off.** A vendor module is installed but off until the trader
+  switches it on, with the data disclaimer shown on the row. Only a module
+  OpenAlgo's maintainers choose (NSE, decision 14) may set
+  `default_enabled: true`; validation refuses it for any other slug.
+- **Logo rules** (non-negotiable 21's exception):
+  - Supplied by the vendor in its own pull request, which states that the
+    vendor owns the mark and lets OpenAlgo display it on that connector's row.
+  - PNG or WebP only (no SVG, because an SVG can carry script), square, 128 to
+    512 px, at most 64 KB, checked by validation through the file's magic
+    bytes and dimensions.
+  - Served by OpenAlgo itself from
+    `GET /agent/api/mcp/connectors/<slug>/logo`, with the matching
+    `Content-Type`, `X-Content-Type-Options: nosniff` and a long cache. The
+    slug is matched against loaded modules, never used as a path. Nothing is
+    fetched from a vendor site at run time.
+  - Shown only on that connector's row and its dialog, at 24 px, beside the
+    plain-text title. Never in the model picker, the chat or a tool card.
+  - NSE's module ships without a logo unless NSE contributes one.
+- **Loading.** `services/agent/mcp/modules.py` reads every
+  `mcp_connectors/*/connector.json` once at startup with `json` and a strict
+  validator. A module that fails validation is skipped and logged with the
+  reason, never imported partly, and never stops the app. The same validator
+  runs in a test over every module in the repo, so a bad pull request fails
+  CI.
+- **Rows.** Each module server gets an `ag_mcp_server` row with
+  `source='module'` holding only the per-install state (enabled, last status,
+  the trader's header secret). Title, URL, tools and trust always come from
+  the module. `PUT` and `DELETE` answer 409; the trader can only switch it on
+  or off and set its header value. A module removed in a later release leaves
+  its row inert, and the next migration deletes the row and its secret.
+- **Vendor's local check.** `uv run python scripts/mcp_connector_check.py
+  <slug>` validates the manifest and logo, connects to each server, compares
+  `tools/list` with the manifest and the fixture, and times `initialize` and
+  one call per `read` tool. It prints the result for the pull request.
+- **Review checklist** (in the guide): https and a stable host; median
+  `initialize` under 2 s and tool calls under 5 s from India (NSE's stalls
+  are the reason); `read` tools that truly change nothing; write tools named
+  for what they do; `use_for` and `caveats` within the prompt budget;
+  disclaimer and terms present; logo rules met; a support contact that
+  answers.
+- **Delisting.** A module whose server stalls or misbehaves can be switched
+  off by default or removed in a release, with a changelog stanza naming why.
+- **Before the pull request merges.** A vendor can publish its
+  `connector.json` and traders can paste or import it in "Add connector".
+  It becomes a **custom** connector: title, URL, header name and description
+  are filled in from the manifest, the manifest's `read` marks are shown as
+  suggestions, no tool is trusted until the trader ticks it, and no logo is
+  shown. Only a merged module gets its logo and manifest trust.
 
 ### Vendor sign-in
 
@@ -1615,11 +1738,13 @@ either.
   - `hydrate.ts` shows an unresolved request as expired.
   - `UsageBadge` renders `engine` as "billed to your <title> account".
 - **`noLogos.test.ts`.** Reads the source of `EnginesPanel`, `DeviceCodeCard`,
-  `ChatGptSubscriptionPanel`, `McpPanel`, `McpConnectorDialog`, `ModelPicker`,
-  `EngineRequestCard` and `UsageBadge` as raw text and fails on an import of
-  an `.svg`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.ico` or `.avif` file,
-  an `<img` element, an import of `providerIcon`, or a URL containing
-  `favicon`.
+  `ChatGptSubscriptionPanel`, `ModelPicker`, `EngineRequestCard` and
+  `UsageBadge` as raw text and fails on an import of an `.svg`, `.png`,
+  `.jpg`, `.jpeg`, `.gif`, `.webp`, `.ico` or `.avif` file, an `<img`
+  element, an import of `providerIcon`, or a URL containing `favicon`.
+  `McpPanel` and `McpConnectorDialog` pass the same check except for one
+  `ConnectorLogo` component, whose only image source is the OpenAlgo logo
+  route for a module connector; a custom connector renders a neutral tile.
 
 ## Threading under eventlet and gthread
 
@@ -1802,8 +1927,10 @@ filled in, with its confinement verdict beside it; and these cases:
 
 ### M1. MCP connectors: NSE built in, custom connectors added
 
-- **Build:** `mcp/builtin.py` with the two NSE specs, tighter limits and the
-  pinned 26 tools; `ag_mcp_server` and its migration with the seeded built-in
+- **Build:** the connector module system (`services/agent/mcp/modules.py`,
+  its validator, the logo route, `scripts/mcp_connector_check.py`,
+  `docs/mcp-connector-guide.md`) and `mcp_connectors/nse/` as its first module,
+  with the tighter limits and the pinned 26 tools; `ag_mcp_server` and its migration with the seeded built-in
   rows; `mcp/store.py` and the registry built from code plus rows; client
   headers; the routes; test-then-enable and per-tool trust for custom rows;
   `request_mcp_action`; `effective_tool_switches()` extracted in the builder;
@@ -1842,6 +1969,13 @@ filled in, with its confinement verdict beside it; and these cases:
     `noLogos.test.ts` passes.
   - `test/test_gthread_core_mcp_registry.py` extended for the database-backed
     cache.
+  - Modules: every folder under `mcp_connectors/` passes the validator; vectors
+    refuse an unknown file, a non-https URL, a host change, an SVG logo, an
+    oversized or non-square logo, a key in the manifest, `default_enabled` on
+    a non-NSE slug, and a tool listed by the fixture but missing from the
+    manifest; a module that fails is skipped and the app starts; the logo
+    route answers only loaded slugs, with `nosniff` and the right type; a
+    `write` tool is reachable only through `request_mcp_action`.
 - **Diagrams:** the agent architecture picture gains the connector store and
   NSE.
 - **Exit:** `scripts/nse_mcp_probe.py` run once live lists exactly the pinned
@@ -2182,6 +2316,11 @@ The user asked for the recommended, compliant choice on each question (3 Dec
     with the tight limits and the breaker from M1.
 15. **Monogram tiles.** The provider catalog moves to neutral tiles with no
     brand colours, under non-negotiable 21.
+16. **Vendor connector modules** (user request, 3 Dec 2026). MCP connectors are
+    a module system that vendors extend with their own module and logo, through
+    the guide `docs/mcp-connector-guide.md`. The logo is the vendor's own,
+    supplied by the vendor, and appears only on its connector row; every other
+    surface stays logo-free.
 
 ### Build order
 
