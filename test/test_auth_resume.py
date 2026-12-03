@@ -393,8 +393,9 @@ def test_resume_dhan_adapters_distinguish_auth_rejection_from_transient_errors(
 
 def test_resume_fenced_revocation_preserves_session_changed_concurrently(monkeypatch, app_context):
     """When another login writes a new token before revocation commits, the fence refuses revocation."""
+    test_user = "resume_fence_user"
     auth_db.init_db()
-    auth_db.Auth.query.delete()
+    auth_db.Auth.query.filter_by(name=test_user).delete()
     auth_db.db_session.commit()
     auth_db.auth_cache.clear()
     auth_db.feed_token_cache.clear()
@@ -410,7 +411,7 @@ def test_resume_fenced_revocation_preserves_session_changed_concurrently(monkeyp
         )
 
         # Store fresh login token, then restore the real unchanged check so the fence sees the change
-        auth_db.upsert_auth("rajandran", "new-fresh-token", "dhan", user_id="client-id")
+        auth_db.upsert_auth(test_user, "new-fresh-token", "dhan", user_id="client-id")
         monkeypatch.setattr(
             auth_bp_module, "_stored_session_unchanged", _REAL_STORED_SESSION_UNCHANGED
         )
@@ -423,19 +424,219 @@ def test_resume_fenced_revocation_preserves_session_changed_concurrently(monkeyp
             return orig_upsert(name, token, broker, **kwargs)
 
         monkeypatch.setattr(auth_db, "upsert_auth", _spy_upsert)
-        auth_bp_module._revoke_expired_broker_session("rajandran", "dhan", "stale-expired-token")
+        auth_bp_module._revoke_expired_broker_session(test_user, "dhan", "stale-expired-token")
 
         assert len(captured_fence) == 1
         assert callable(captured_fence[0])
         assert captured_fence[0]() is not None
 
-        current = auth_db.get_auth_token_dbquery("rajandran")
+        current = auth_db.get_auth_token_dbquery(test_user)
         assert current is not None
         assert current.is_revoked is False
         assert auth_db.decrypt_token(current.auth) == "new-fresh-token"
     finally:
-        auth_db.Auth.query.delete()
+        auth_db.Auth.query.filter_by(name=test_user).delete()
         auth_db.db_session.commit()
         auth_db.auth_cache.clear()
         auth_db.feed_token_cache.clear()
         auth_db.broker_cache.clear()
+
+
+def test_is_confirmed_auth_error_rejects_bare_403_and_matches_token_and_shoonya_messages():
+    """Classifier rejects bare 403 entitlement errors while catching 'has expired' and Shoonya texts."""
+    assert auth_utils.is_confirmed_auth_error(None, status_code=403) is False
+    assert auth_utils.is_confirmed_auth_error("Insufficient permissions", status_code=403) is False
+    assert (
+        auth_utils.is_confirmed_auth_error("<html>403 Forbidden</html>", status_code=403) is False
+    )
+    assert auth_utils.is_confirmed_auth_error(None, status_code=401) is True
+    assert (
+        auth_utils.is_confirmed_auth_error(
+            "Insufficient permissions", status_code=403, error_type="TokenException"
+        )
+        is True
+    )
+    assert auth_utils.is_confirmed_auth_error("Your access token has expired") is True
+    assert auth_utils.is_confirmed_auth_error("Invalid Session") is True
+    assert auth_utils.is_confirmed_auth_error("Session Expired : Invalid Session Key") is True
+    assert auth_utils.is_confirmed_auth_error("Not logged in") is True
+    assert auth_utils.is_confirmed_auth_error("Invalid Input : UID") is True
+
+
+def test_resume_revokes_when_adapter_marks_rejection_even_with_truthy_zero_dict(
+    monkeypatch, app_context
+):
+    """Confirmed rejection must revoke and abort resume even when adapter returns a zero-filled dict."""
+    session["user"] = "rajandran"
+    revoked_calls = []
+
+    def _get_margin(token):
+        auth_utils.mark_broker_auth_rejected("Dhan invalid authentication")
+        return {"availablecash": "0.00", "collateral": "0.00"}
+
+    fake_funds = SimpleNamespace(get_margin_data=_get_margin)
+
+    monkeypatch.setattr(auth_db, "get_auth_token_dbquery", lambda username: _auth_record("dhan"))
+    monkeypatch.setattr(auth_db, "decrypt_token", lambda token: "expired-dhan-token")
+    monkeypatch.setattr(importlib, "import_module", lambda module_path: fake_funds)
+    monkeypatch.setattr(
+        auth_db,
+        "upsert_auth",
+        lambda name, token, broker, **kwargs: revoked_calls.append((name, token, broker, kwargs)),
+    )
+    monkeypatch.setattr(
+        auth_utils,
+        "handle_auth_success",
+        lambda **kwargs: pytest.fail("confirmed auth rejection must never resume"),
+    )
+
+    assert auth_bp_module._try_resume_broker_session("rajandran") is None
+    assert len(revoked_calls) == 1
+    assert revoked_calls[0][3]["revoke"] is True
+
+
+@pytest.mark.parametrize("broker_name", ["dhan", "dhan_sandbox"])
+def test_resume_dhan_adapters_handle_403_entitlement_and_non_dict_401_json(
+    monkeypatch, app_context, broker_name
+):
+    """Dhan adapters preserve sessions on bare 403 entitlement errors and revoke on non-dict 401 JSON."""
+    funds_mod = importlib.import_module(f"broker.{broker_name}.api.funds")
+
+    session["user"] = "rajandran"
+    monkeypatch.setenv("BROKER_API_KEY", "110011:::dhan-secret")
+    monkeypatch.setattr(
+        auth_db, "get_auth_token_dbquery", lambda username: _auth_record(broker_name)
+    )
+    monkeypatch.setattr(auth_db, "decrypt_token", lambda token: "dhan-token")
+
+    revoked_calls = []
+    monkeypatch.setattr(
+        auth_db,
+        "upsert_auth",
+        lambda name, token, broker, **kwargs: revoked_calls.append((name, token, broker, kwargs)),
+    )
+
+    class _FakeHttpClient:
+        def __init__(self, handler):
+            self._handler = handler
+
+        def get(self, url, headers=None, timeout=None):
+            return self._handler(url)
+
+    # 403 entitlement failure must NOT revoke
+    monkeypatch.setattr(
+        funds_mod,
+        "get_httpx_client",
+        lambda: _FakeHttpClient(
+            lambda url: SimpleNamespace(
+                status_code=403,
+                text=json.dumps({"status": "error", "errors": "Segment access forbidden"}),
+            )
+        ),
+    )
+    assert auth_bp_module._try_resume_broker_session("rajandran") is None
+    assert revoked_calls == []
+
+    # 401 with JSON scalar/list must NOT raise AttributeError and MUST revoke
+    for body in ("[]", '"unauthorized"'):
+        revoked_calls.clear()
+        monkeypatch.setattr(
+            funds_mod,
+            "get_httpx_client",
+            lambda b=body: _FakeHttpClient(
+                lambda url, txt=b: SimpleNamespace(status_code=401, text=txt)
+            ),
+        )
+        assert auth_bp_module._try_resume_broker_session("rajandran") is None
+        assert len(revoked_calls) == 1
+        assert revoked_calls[0][3]["revoke"] is True
+
+
+def test_resume_upstox_and_zerodha_do_not_revoke_on_bare_403(monkeypatch, app_context):
+    """Upstox and Zerodha HTTP 403 permission errors do not revoke; TokenException 403 revokes."""
+    import broker.upstox.api.funds as upstox_funds
+    import broker.zerodha.api.funds as zerodha_funds
+
+    session["user"] = "rajandran"
+    monkeypatch.setenv("BROKER_API_KEY", "UPSTOX_KEY")
+    monkeypatch.setattr(auth_db, "decrypt_token", lambda token: "token")
+
+    revoked_calls = []
+    monkeypatch.setattr(
+        auth_db,
+        "upsert_auth",
+        lambda name, token, broker, **kwargs: revoked_calls.append((name, token, broker, kwargs)),
+    )
+
+    class _FakeHttpClient:
+        def __init__(self, response):
+            self._response = response
+
+        def get(self, url, headers=None, timeout=None):
+            return self._response
+
+    # Upstox bare 403
+    monkeypatch.setattr(auth_db, "get_auth_token_dbquery", lambda username: _auth_record("upstox"))
+    monkeypatch.setattr(upstox_funds, "apply_rate_limit", lambda *a, **k: None)
+    req = httpx.Request("GET", "https://api.upstox.com/v3/user/get-funds-and-margin")
+    resp_403 = httpx.Response(403, text="<html>403 Forbidden</html>", request=req)
+    monkeypatch.setattr(upstox_funds, "get_httpx_client", lambda: _FakeHttpClient(resp_403))
+    assert auth_bp_module._try_resume_broker_session("rajandran") is None
+    assert revoked_calls == []
+
+    # Zerodha 403 permission error vs TokenException
+    monkeypatch.setattr(auth_db, "get_auth_token_dbquery", lambda username: _auth_record("zerodha"))
+    z_req = httpx.Request("GET", "https://api.kite.trade/user/margins")
+    z_perm = httpx.Response(
+        403,
+        json={"status": "error", "error_type": "PermissionException", "message": "Forbidden"},
+        request=z_req,
+    )
+    monkeypatch.setattr(zerodha_funds, "get_httpx_client", lambda: _FakeHttpClient(z_perm))
+    assert auth_bp_module._try_resume_broker_session("rajandran") is None
+    assert revoked_calls == []
+
+    z_tok = httpx.Response(
+        403,
+        json={"status": "error", "error_type": "TokenException", "message": "Invalid token"},
+        request=z_req,
+    )
+    monkeypatch.setattr(zerodha_funds, "get_httpx_client", lambda: _FakeHttpClient(z_tok))
+    assert auth_bp_module._try_resume_broker_session("rajandran") is None
+    assert len(revoked_calls) == 1
+
+
+@pytest.mark.parametrize(
+    "broker_name", ["hdfcsky", "hdfcsecurities", "motilal", "flattrade", "shoonya"]
+)
+def test_resume_non_json_401_revokes_across_adapters(monkeypatch, app_context, broker_name):
+    """Non-JSON HTTP 401 responses mark auth rejection before JSON decode fails."""
+    funds_mod = importlib.import_module(f"broker.{broker_name}.api.funds")
+
+    session["user"] = "rajandran"
+    monkeypatch.setenv("BROKER_API_KEY", "USER123:::APIKEY123")
+    monkeypatch.setattr(
+        auth_db, "get_auth_token_dbquery", lambda username: _auth_record(broker_name)
+    )
+    monkeypatch.setattr(auth_db, "decrypt_token", lambda token: "expired-token")
+
+    revoked_calls = []
+    monkeypatch.setattr(
+        auth_db,
+        "upsert_auth",
+        lambda name, token, broker, **kwargs: revoked_calls.append((name, token, broker, kwargs)),
+    )
+    if broker_name == "flattrade":
+        monkeypatch.setattr(funds_mod.DATA_LIMITER, "acquire", lambda: None)
+
+    class _FakeHttpClient:
+        def get(self, *args, **kwargs):
+            return httpx.Response(401, text="<html>401 Unauthorized</html>")
+
+        def post(self, *args, **kwargs):
+            return httpx.Response(401, text="<html>401 Unauthorized</html>")
+
+    monkeypatch.setattr(funds_mod, "get_httpx_client", lambda: _FakeHttpClient())
+    assert auth_bp_module._try_resume_broker_session("rajandran") is None
+    assert len(revoked_calls) == 1
+    assert revoked_calls[0][3]["revoke"] is True

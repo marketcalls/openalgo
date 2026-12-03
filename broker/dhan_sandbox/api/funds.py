@@ -5,7 +5,11 @@ import os
 
 from broker.dhan_sandbox.api.baseurl import get_url
 from broker.dhan_sandbox.api.order_api import get_positions
-from utils.auth_utils import is_confirmed_auth_error, mark_broker_auth_rejected
+from utils.auth_utils import (
+    is_confirmed_auth_error,
+    mark_broker_auth_rejected,
+    maybe_mark_http_auth_rejection,
+)
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 
@@ -45,17 +49,22 @@ def test_auth_token(auth_token):
         res.status = res.status_code
         if res.status_code in (401, 403):
             try:
-                response_data = json.loads(res.text)
+                parsed = json.loads(res.text)
             except Exception:
-                response_data = {}
+                parsed = None
+            reason = maybe_mark_http_auth_rejection(res, parsed, broker_label="Dhan Sandbox")
+            if reason:
+                return False, reason
+            response_data = parsed if isinstance(parsed, dict) else {}
             error_msg = (
                 response_data.get("errorMessage")
                 or response_data.get("errors")
-                or f"Invalid authentication (HTTP {res.status_code})"
+                or f"Dhan Sandbox API error (HTTP {res.status_code})"
             )
-            mark_broker_auth_rejected(error_msg)
             return False, str(error_msg)
         response_data = json.loads(res.text)
+        if not isinstance(response_data, dict):
+            response_data = {}
 
         # Check for authentication errors
         if response_data.get("errorType") == "Invalid_Authentication":
@@ -103,7 +112,26 @@ def get_margin_data(auth_token):
     res = client.get(url, headers=headers)
     # Add status attribute for compatibility with existing codebase
     res.status = res.status_code
-    margin_data = json.loads(res.text)
+    try:
+        margin_data = json.loads(res.text)
+    except Exception:
+        maybe_mark_http_auth_rejection(res, broker_label="Dhan Sandbox")
+        return {
+            "availablecash": "0.00",
+            "collateral": "0.00",
+            "m2munrealized": "0.00",
+            "m2mrealized": "0.00",
+            "utiliseddebits": "0.00",
+        }
+    if not isinstance(margin_data, dict):
+        maybe_mark_http_auth_rejection(res, margin_data, broker_label="Dhan Sandbox")
+        return {
+            "availablecash": "0.00",
+            "collateral": "0.00",
+            "m2munrealized": "0.00",
+            "m2mrealized": "0.00",
+            "utiliseddebits": "0.00",
+        }
 
     logger.debug(
         "Funds response status=%s keys=%s",
@@ -115,7 +143,7 @@ def get_margin_data(auth_token):
     if res.status_code in (401, 403) or margin_data.get("errorType") or margin_data.get("status") in ("error", "failed"):
         error_type = margin_data.get("errorType", "")
         error_msg = margin_data.get("errorMessage") or margin_data.get("errors", "Unknown error")
-        if res.status_code in (401, 403) or is_confirmed_auth_error(
+        if res.status_code == 401 or is_confirmed_auth_error(
             error_msg,
             status_code=res.status_code,
             error_type=error_type,

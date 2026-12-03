@@ -40,9 +40,15 @@ _auth_check_state = threading.local()
 _CONFIRMED_AUTH_ERROR_PATTERNS = (
     re.compile(r"\binvalid[_\s-]+auth(?:entication)?\b", re.IGNORECASE),
     re.compile(r"\binvalid[_\s-]+(?:access[_\s-]+)?token\b", re.IGNORECASE),
-    re.compile(r"\btoken[_\s-]+(?:is[_\s-]+)?(?:expired|invalid|revoked)\b", re.IGNORECASE),
+    re.compile(
+        r"\b(?:access[_\s-]+)?token[_\s-]+(?:(?:is|has|was)[_\s-]+)?(?:expired|invalid|revoked)\b",
+        re.IGNORECASE,
+    ),
     re.compile(r"\bexpired[_\s-]+(?:access[_\s-]+)?token\b", re.IGNORECASE),
     re.compile(r"\bsession[_\s-]+(?:is[_\s-]+)?(?:expired|invalid|ended)\b", re.IGNORECASE),
+    re.compile(r"\binvalid[_\s-]+session(?:\s+key)?\b", re.IGNORECASE),
+    re.compile(r"\bnot\s+logged\s+in\b", re.IGNORECASE),
+    re.compile(r"\binvalid\s+input\s*:\s*uid\b", re.IGNORECASE),
     re.compile(r"\bunauthorized\b", re.IGNORECASE),
     re.compile(r"\bcould not authenticate\b", re.IGNORECASE),
     re.compile(r"\bplease\s+(?:re-?)?login\b", re.IGNORECASE),
@@ -98,7 +104,7 @@ def is_confirmed_auth_error(
     error_code: object = None,
 ) -> bool:
     """Return True only when a response unambiguously indicates rejected/expired auth."""
-    if status_code in (401, 403):
+    if status_code == 401:
         return True
     if status_code == 429:
         return False
@@ -121,6 +127,46 @@ def is_confirmed_auth_error(
     ):
         return False
     return any(pattern.search(text) for pattern in _CONFIRMED_AUTH_ERROR_PATTERNS)
+
+
+def maybe_mark_http_auth_rejection(
+    response: object = None,
+    payload: object = None,
+    *,
+    broker_label: str = "",
+) -> str | None:
+    """Record confirmed auth rejection from an HTTP response/payload; tolerate non-dict JSON."""
+    status_code = getattr(response, "status_code", None)
+    raw_text = None
+    if payload is None and response is not None:
+        try:
+            payload = response.json()
+        except Exception:
+            raw_text = getattr(response, "text", None)
+
+    body = payload if isinstance(payload, dict) else {}
+    msg = (
+        body.get("errorMessage")
+        or body.get("message")
+        or body.get("errors")
+        or body.get("error")
+        or body.get("emsg")
+        or (raw_text[:200] if isinstance(raw_text, str) and raw_text else None)
+    )
+    err_type = body.get("errorType") or body.get("error_type")
+    err_code = body.get("errorCode") or body.get("errorcode") or body.get("code")
+
+    if is_confirmed_auth_error(
+        msg,
+        status_code=status_code,
+        error_type=err_type,
+        error_code=err_code,
+    ):
+        prefix = f"{broker_label} " if broker_label else ""
+        reason = str(msg or err_type or err_code or f"{prefix}HTTP {status_code}".strip())
+        mark_broker_auth_rejected(reason)
+        return reason
+    return None
 
 
 def get_master_contract_cutoff(broker: str):

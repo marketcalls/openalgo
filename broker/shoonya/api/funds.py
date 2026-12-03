@@ -5,7 +5,11 @@ import os
 
 import httpx
 
-from utils.auth_utils import is_confirmed_auth_error, mark_broker_auth_rejected
+from utils.auth_utils import (
+    is_confirmed_auth_error,
+    mark_broker_auth_rejected,
+    maybe_mark_http_auth_rejection,
+)
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 
@@ -47,7 +51,17 @@ def get_margin_data(auth_token):
     response = client.post(url, content=payload_str, headers=headers)
 
     # Parse the response
-    margin_data = json.loads(response.text)
+    try:
+        margin_data = json.loads(response.text)
+    except ValueError:
+        maybe_mark_http_auth_rejection(response, broker_label="Shoonya")
+        logger.error(
+            f"Non-JSON Shoonya funds response (HTTP {response.status_code}): {response.text[:200]!r}"
+        )
+        return {}
+    if not isinstance(margin_data, dict):
+        maybe_mark_http_auth_rejection(response, margin_data, broker_label="Shoonya")
+        return {}
 
     logger.info(f"Funds Details: {margin_data}")
 

@@ -287,6 +287,7 @@ def _confirmed_funds_rejection_reason(funds_data, failure_reason):
         return failure_reason
     return None
 
+
 def _revoke_expired_broker_session(username, broker, auth_token):
     """Mark an expired stored broker session revoked if it is still unchanged."""
     from database.auth_db import AuthCommitRefused, upsert_auth
@@ -387,10 +388,15 @@ def _try_resume_broker_session(username):
                     return None
             funds_data = broker_module.get_margin_data(auth_token)
             confirmed_reason = consume_broker_auth_rejection()
+            if confirmed_reason:
+                logger.info(
+                    f"Broker token expired or invalid for {username}: {confirmed_reason}"
+                )
+                _revoke_expired_broker_session(username, broker, auth_token)
+                return None
             failure_reason = _broker_validation_failure_reason(funds_data)
             if failure_reason:
-                if not confirmed_reason:
-                    confirmed_reason = _confirmed_funds_rejection_reason(funds_data, failure_reason)
+                confirmed_reason = _confirmed_funds_rejection_reason(funds_data, failure_reason)
                 if confirmed_reason:
                     logger.info(
                         f"Broker token expired or invalid for {username}: {confirmed_reason}"

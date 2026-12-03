@@ -8,7 +8,11 @@ import httpx
 from broker.upstox.api.order_api import get_positions
 from broker.upstox.api.rate_limiter import apply_rate_limit
 from broker.upstox.mapping.order_data import map_order_data
-from utils.auth_utils import is_confirmed_auth_error, mark_broker_auth_rejected
+from utils.auth_utils import (
+    is_confirmed_auth_error,
+    mark_broker_auth_rejected,
+    maybe_mark_http_auth_rejection,
+)
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 
@@ -119,8 +123,7 @@ def get_margin_data(auth_token):
             except json.JSONDecodeError:
                 pass
 
-        if e.response.status_code in (401, 403):
-            mark_broker_auth_rejected(f"Upstox HTTP {e.response.status_code}")
+        maybe_mark_http_auth_rejection(e.response, broker_label="Upstox")
 
         # Log the full error only if it's not a service hours issue
         logger.exception(f"HTTP error occurred while fetching margin data: {response_text}")

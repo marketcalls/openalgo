@@ -13,7 +13,11 @@ rows that repeat are summed rather than matched once.
 """
 
 from broker.motilal.api.baseurl import get_common_headers, get_url
-from utils.auth_utils import is_confirmed_auth_error, mark_broker_auth_rejected
+from utils.auth_utils import (
+    is_confirmed_auth_error,
+    mark_broker_auth_rejected,
+    maybe_mark_http_auth_rejection,
+)
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 
@@ -99,6 +103,7 @@ def get_margin_data(auth_token):
     try:
         margin_data = response.json()
     except ValueError:
+        maybe_mark_http_auth_rejection(response, broker_label="Motilal")
         logger.error(
             f"Motilal margin detail returned non-JSON body (HTTP {response.status_code}): "
             f"{response.text[:200]!r}"
@@ -112,7 +117,7 @@ def get_margin_data(auth_token):
         # Return {} — NOT a dict of zeros — so an expired token is not mistaken
         # for a valid session with an empty account.
         errorcode = margin_data.get("errorcode") or margin_data.get("errorCode") or ""
-        if response.status_code in (401, 403) or is_confirmed_auth_error(
+        if is_confirmed_auth_error(
             margin_data.get("message"),
             status_code=response.status_code,
             error_code=errorcode,

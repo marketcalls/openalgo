@@ -7,7 +7,11 @@ import time
 import httpx
 
 from broker.flattrade.api.rate_limit import DATA_LIMITER, rate_limit_retry_delay
-from utils.auth_utils import is_confirmed_auth_error, mark_broker_auth_rejected
+from utils.auth_utils import (
+    is_confirmed_auth_error,
+    mark_broker_auth_rejected,
+    maybe_mark_http_auth_rejection,
+)
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 
@@ -40,7 +44,14 @@ def fetch_data(endpoint, payload, headers, client, retry_count=0):
     DATA_LIMITER.acquire()
     url = f"https://piconnect.flattrade.in{endpoint}"
     response = client.post(url, content=payload, headers=headers)
-    parsed = response.json()
+    try:
+        parsed = response.json()
+    except ValueError:
+        maybe_mark_http_auth_rejection(response, broker_label="Flattrade")
+        logger.error(
+            f"Non-JSON Flattrade response (HTTP {response.status_code}): {response.text[:200]!r}"
+        )
+        return {}
 
     # A funds call can be the first request to meet a lower ceiling. Without
     # this it returns a rejection that get_margin_data reads as empty funds and
