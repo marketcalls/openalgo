@@ -143,7 +143,7 @@ export default function AgentConfig() {
                 that way once. This panel is the answer to a question an
                 operator arrives with ("where is my ChatGPT plan"), so it sits
                 where they land. */}
-            <Section name="The ChatGPT subscription">
+            <Section name="The ChatGPT plan">
               <ChatGptSubscriptionPanel />
             </Section>
             <Section name="Trading">

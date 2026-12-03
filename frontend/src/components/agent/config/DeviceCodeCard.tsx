@@ -1,16 +1,9 @@
-import { useEffect, useState } from 'react'
 import { type EngineSignInFlow, isLiveSignIn } from '@/api/agentEngines'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { CopyButton } from './CopyButton'
-import { allowedSignInLink, secondsLeft } from './deviceSignIn'
-
-const TICK_MS = 1000
-
-function formatCountdown(seconds: number): string {
-  const minutes = Math.floor(seconds / 60)
-  return `${minutes}:${String(seconds % 60).padStart(2, '0')}`
-}
+import { allowedSignInLink, formatCountdown } from './deviceSignIn'
+import { useSecondsLeft } from './useSecondsLeft'
 
 function linkText(url: URL): string {
   return url.pathname === '/' ? url.hostname : `${url.hostname}${url.pathname}`
@@ -54,16 +47,7 @@ function FinalState({ title, flow }: { title: string; flow: EngineSignInFlow }) 
 }
 
 function Countdown({ expiresAt }: { expiresAt: number | null }) {
-  const [now, setNow] = useState(() => Date.now())
-  const ticking = expiresAt !== null
-
-  useEffect(() => {
-    if (!ticking) return
-    const timer = window.setInterval(() => setNow(Date.now()), TICK_MS)
-    return () => window.clearInterval(timer)
-  }, [ticking])
-
-  const remaining = secondsLeft(expiresAt, now)
+  const remaining = useSecondsLeft(expiresAt)
   if (remaining === null) return null
   return (
     <p className="text-xs tabular-nums text-muted-foreground">

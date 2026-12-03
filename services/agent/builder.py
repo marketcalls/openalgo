@@ -54,7 +54,7 @@ from zoneinfo import ZoneInfo
 
 from database import agent_db
 from database.engine_factory import create_db_engine
-from services.agent import chatgpt_oauth, prompts, settings
+from services.agent import chatgpt_oauth, chatgpt_plan, prompts, settings
 from services.agent import tools as agent_tools
 from services.agent.frames import ErrorKind
 from services.agent.providers import (
@@ -397,12 +397,8 @@ def resolve_model(model_id: int | str | None = None) -> ResolvedModel:
 
     litellm_id = litellm_model_id(kind, model_name)
 
-    # A subscription model has no key to validate, so the gate above passes it
-    # and this one has to hold. Without it the run reaches LiteLLM with nothing
-    # to authenticate with, and `Authenticator.get_access_token` falls through to
-    # `_login_device_code`, which prints a code to stdout nobody is reading and
-    # then polls for fifteen minutes on the run thread. `ensure_ready` does no
-    # network work at all, so it is safe here on the green side.
+    # A plan model has no key to validate, so the gate above passes it and this
+    # one refuses before the stream starts. `ensure_ready` does no network work.
     if chatgpt_oauth.is_subscription_model(litellm_id):
         ready, reason = chatgpt_oauth.ensure_ready()
         if not ready:
@@ -525,8 +521,8 @@ def _register_chatgpt_models() -> None:
     """Teach LiteLLM about the ChatGPT plan models its registry omits.
 
     Idempotent and cheap after the first call. Silent on failure: the
-    supplement is a convenience, and the models LiteLLM does ship are
-    unaffected either way. See `services/agent/chatgpt_models.py`.
+    supplement only adds capability metadata, and the models LiteLLM does ship
+    are unaffected either way.
     """
     try:
         from services.agent import chatgpt_models, litellm_loader
@@ -620,15 +616,12 @@ def build_model(resolved: ResolvedModel, *, reasoning_effort: str | None = None)
             construction, which is what a concurrent delete looks like.
         InvalidModelConfig: When the row cannot be turned into model kwargs.
     """
-    # LiteLLM's registry omits several models the ChatGPT subscription serves,
-    # and an unregistered one is not merely unlisted: it is routed to the
-    # chat-completions bridge and comes back as a Cloudflare interstitial. Done
-    # here rather than in `chatgpt_oauth.ensure_ready`, which must stay free of
-    # network work and of importing litellm, and rather than only in
-    # `catalog._build`, which a run resolving a stored row never reaches.
     _register_chatgpt_models()
 
     _agent_cls, litellm_cls, _db_cls = _require_agno()
+
+    if chatgpt_oauth.is_subscription_model(resolved.litellm_id):
+        return _build_plan_model(resolved, reasoning_effort)
 
     # Nothing is decrypted for a provider that stores no key. `ollama` is the
     # case that matters: it needs none, and a decryption that cannot succeed is
@@ -694,6 +687,41 @@ def build_model(resolved: ResolvedModel, *, reasoning_effort: str | None = None)
         resolved.litellm_id,
         effort or "off",
         "on" if cache_points else "off",
+    )
+    return model
+
+
+def _build_plan_model(resolved: ResolvedModel, reasoning_effort: str | None) -> LiteLLM:
+    """The model for a ChatGPT plan row; no key is decrypted and no token read.
+
+    Args:
+        resolved: A resolved ``chatgpt/`` row.
+        reasoning_effort: Effort the request asked for, if any.
+
+    Returns:
+        A ``chatgpt_plan`` model, an ``agno.models.litellm.LiteLLM``.
+
+    Raises:
+        InvalidModelConfig: When the model cannot be built.
+    """
+    request_params: dict[str, Any] = {"_skip_mcp_handler": True}
+    effort = _reasoning_effort(resolved, reasoning_effort)
+    if effort:
+        request_params["reasoning_effort"] = effort
+    try:
+        model = chatgpt_plan.build_model(
+            resolved.litellm_id, name=resolved.display_name, request_params=request_params
+        )
+    except Exception as exc:
+        logger.error("Agent model %s could not be built: %s", resolved.display_name, str(exc))
+        raise InvalidModelConfig(
+            f"The model {resolved.display_name} could not be built: {exc}"
+        ) from None
+    logger.info(
+        "Agent model resolved: %s (%s on a ChatGPT plan, reasoning=%s)",
+        resolved.display_name,
+        resolved.litellm_id,
+        effort or "off",
     )
     return model
 

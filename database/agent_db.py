@@ -213,9 +213,9 @@ class AgSecret(Base):
     derived from ``API_KEY_PEPPER`` and ``FERNET_SALT``, both auto-provisioned
     per install). No second secret outside the database, and no second cipher.
 
-    ``name`` is ``provider:{provider_kind}`` or ``model:{id}``. The value itself
-    never leaves this module: everything that renders a secret renders the
-    fingerprint and a boolean.
+    ``name`` is ``provider:{provider_kind}``, ``model:{id}`` or
+    ``oauth:chatgpt_plan``. The value itself never leaves this module:
+    everything that renders a secret renders the fingerprint and a boolean.
     """
 
     __tablename__ = "ag_secret"
@@ -1153,6 +1153,22 @@ def get_secret(name: str) -> str | None:
         # locals, is the thing being kept out of log/errors.jsonl.
         logger.error("Could not read agent secret %s: %s", name, type(exc).__name__)
         return None
+
+
+def has_secret(name: str) -> bool:
+    """Whether a secret is stored under ``name``, without decrypting it.
+
+    Args:
+        name: The secret name.
+
+    Returns:
+        True when a row exists.
+    """
+    try:
+        return db_session.query(AgSecret.id).filter_by(name=name).first() is not None
+    except Exception:
+        logger.exception("Could not check for agent secret %s", name)
+        return False
 
 
 def resolve_api_key(model_id: int, provider_kind: str) -> tuple[str | None, str | None]:

@@ -19,6 +19,8 @@ import AgentIndex from './AgentIndex'
 let configured = false
 /** Whether the status route answers at all. */
 let reachable = true
+/** Whether the server removed a sign-in made before Sign in with ChatGPT. */
+let oldSignInRemoved = false
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
@@ -28,6 +30,16 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   },
   listModels: async () => [],
   listConversations: async () => [],
+  getChatGptStatus: async () => ({
+    authorised: false,
+    email: null,
+    fingerprint: '',
+    plan_usage_allowed: false,
+    transferred: false,
+    direct_sign_in: false,
+    old_sign_in_removed: oldSignInRemoved,
+    login: { state: 'idle', flow_id: null, expires_at: null, message: '' },
+  }),
 }))
 
 // The page renders the app navbar, which is not what any of this is about.
@@ -43,6 +55,7 @@ function wrap(node: ReactElement) {
 beforeEach(() => {
   configured = false
   reachable = true
+  oldSignInRemoved = false
 })
 
 describe('AgentIndex setup gate', () => {
@@ -71,5 +84,21 @@ describe('AgentIndex setup gate', () => {
 
     expect(await screen.findByLabelText('Message the agent')).toBeInTheDocument()
     expect(screen.queryByText('Set up your agent')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('region', { name: 'Sign in to ChatGPT again' })
+    ).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['configured', true],
+    ['not configured', false],
+  ])('asks for a new ChatGPT sign-in above the page when %s', async (_name, isConfigured) => {
+    configured = isConfigured
+    oldSignInRemoved = true
+    wrap(<AgentIndex />)
+
+    expect(
+      await screen.findByRole('region', { name: 'Sign in to ChatGPT again' })
+    ).toBeInTheDocument()
   })
 })

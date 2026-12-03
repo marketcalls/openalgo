@@ -27,6 +27,12 @@ The ported parts are:
   services/agent/engines/codex.py and services/agent/engines/acp/grok.py.
 - The offline CLI fakes used by the tests (test/fixtures/engines/, from
   server/testing/).
+- Sign in with ChatGPT: the loopback callback listener, PKCE, ID token
+  checks, the stored credential validation, single-flight refresh and
+  revocation (services/agent/chatgpt_oauth.py, from
+  server/drivers/chatgpt-plan-auth.ts), the same sign-in run on the trader's
+  own computer (scripts/chatgpt_sign_in.py) and the reading of the plan's live
+  model list (services/agent/chatgpt_models.py), from the same file.
 
 Nothing is taken from OpenMausBot's enterprise/ folder, which is not licensed
 under the Apache License.

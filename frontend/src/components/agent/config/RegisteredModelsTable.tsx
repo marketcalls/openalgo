@@ -938,8 +938,8 @@ function EditModelDialog({ model, open, onOpenChange, onSaved }: EditModelDialog
           {onPlan && (
             <p className="text-xs leading-relaxed text-muted-foreground">
               This model runs on your ChatGPT plan, so it has no API key. Its credential is the
-              sign-in in the ChatGPT subscription panel, and disconnecting there stops this model
-              rather than anything typed here.
+              sign-in in the ChatGPT plan section, and disconnecting there stops this model rather
+              than anything typed here.
             </p>
           )}
 

@@ -532,28 +532,40 @@ export interface VoiceTestResult {
 }
 
 // =============================================================================
-// The ChatGPT subscription
+// The ChatGPT plan: Sign in with ChatGPT
 //
-// LiteLLM exposes a ChatGPT Plus or Pro plan as its own provider, `chatgpt`,
-// separate from `openai`. The same ten models, a different billing path: an
-// `openai/` model bills API credits against a key you paste, a `chatgpt/` model
-// bills the plan and is authorised through an OAuth device flow instead.
+// Wire contract for the routes under `/agent/api/chatgpt`. The backend matches
+// these types. Every route is session authenticated and CSRF checked, answers
+// `{status: 'success', data}` on success and `{status: 'error', message}` on
+// failure, where `message` is a sentence written for the trader. The client
+// also accepts a flat payload, as the routes before this contract sent.
 //
-// There is therefore no key to type and none to show. What the operator is
-// given is what an API key row gives them, a fingerprint, and what they do is a
-// device-code sign-in: press Connect, read a short code, enter it at OpenAI's
-// own page, and this screen notices when it is approved.
+// | Call                     | Route                                   | Body | `data`              |
+// | ------------------------ | --------------------------------------- | ---- | ------------------- |
+// | getChatGptStatus         | GET    /agent/api/chatgpt/status        |      | ChatGptStatus       |
+// | startChatGptLogin        | POST   /agent/api/chatgpt/login         | `{}` | ChatGptLoginStart   |
+// | cancelChatGptLogin       | POST   /agent/api/chatgpt/cancel        | `{}` | ChatGptLogin        |
+// | createChatGptImportCode  | POST   /agent/api/chatgpt/import-code   | `{}` | ChatGptImportCode   |
+// | disconnectChatGpt        | DELETE /agent/api/chatgpt/session       |      | ChatGptDisconnect   |
+// | (download link)          | GET    /agent/api/chatgpt/sign-in-tool  |      | the tool, as a file |
 //
-// The credential is a refresh token. It is encrypted in `ag_secret`, it is
-// never returned by any route, and none of the types below has a field for it.
+// `POST /chatgpt/login` answers 403 with a sentence when the request did not
+// come straight from the machine running OpenAlgo (a loopback peer with no
+// forwarding header). The panel then offers the transferred sign-in.
+//
+// Security invariants of this contract:
+//
+// - No field carries a token, an authorization code, a PKCE verifier or the
+//   transferred credential record.
+// - `authorization_url` carries the flow's state and nonce, so it travels only
+//   in the reply to the start, to the operator who started it. Status never
+//   repeats it.
+// - The import code travels only in the reply that creates it. The browser
+//   keeps it and the authorization URL in memory, never in storage, and never
+//   logs either.
 // =============================================================================
 
-/**
- * The states one sign-in moves through. `pending` is the only non-terminal one.
- *
- * Mirrors the `LOGIN_*` constants in `services/agent/chatgpt_oauth.py`. Poll
- * while the state is `pending` and stop on anything else.
- */
+/** One direct sign-in's states. `pending` is the only live one. */
 export type ChatGptLoginState =
   | 'idle'
   | 'pending'
@@ -562,60 +574,59 @@ export type ChatGptLoginState =
   | 'failed'
   | 'cancelled'
 
-/**
- * A snapshot of the one sign-in the server will run at a time.
- *
- * `user_code` is shown to the authenticated operator and is deliberately never
- * logged: a device code is a standing phishing target, so it belongs on the
- * screen of the person who asked for it and nowhere else.
- */
+/** The direct sign-in the server runs, at most one at a time. */
 export interface ChatGptLogin {
   state: ChatGptLoginState
-  /** The code to type at `verification_url`. Empty outside a pending sign-in. */
-  user_code: string
-  /** OpenAI's own device page. Opened in a new tab, never framed. */
-  verification_url: string
-  /** Unix seconds the device code was issued. */
-  started_at: number | null
-  /** Unix seconds the device code stops being accepted, about 15 minutes on. */
+  flow_id: string | null
+  /** Unix seconds the sign-in stops waiting for OpenAI's answer. */
   expires_at: number | null
-  /** Why a terminal state is what it is. Empty while pending. */
+  /** A trader-facing sentence for a terminal state; empty otherwise. */
   message: string
 }
 
-/**
- * Whether a plan is connected, and what is in flight.
- *
- * There is no token on this type because there is none in the response.
- * `api_key` is declared as `never` for the same reason it is on AgentModel: an
- * attempt to put a credential on this object fails to compile.
- */
+/** The reply to the start of a direct sign-in. */
+export interface ChatGptLoginStart {
+  /** OpenAI's authorize page, opened in a new tab. */
+  authorization_url: string
+  flow_id: string
+  /** Unix seconds the sign-in stops waiting. */
+  expires_at: number | null
+}
+
+/** A single-use code that lets the local sign-in tool upload to this server. */
+export interface ChatGptImportCode {
+  code: string
+  /** Unix seconds the code stops being accepted, ten minutes after it was made. */
+  expires_at: number
+}
+
+/** What disconnecting did. */
+export interface ChatGptDisconnect {
+  /** True only when OpenAI confirmed it withdrew the access. */
+  revoked: boolean
+  /** The server's sentence about what happened. */
+  message: string
+}
+
+/** Whether a ChatGPT plan is signed in, and what a sign-in is doing. */
 export interface ChatGptStatus {
+  /** A sign-in with plan usage allowed is stored. */
   authorised: boolean
-  /**
-   * Display safe, never the value: `...abcd sha256:0123456789ab`, exactly the
-   * form an API key row shows. Taken over the refresh token, so it survives an
-   * access-token refresh and stays the identifier seen at sign-in.
-   */
+  /** The ChatGPT account's email, from the verified ID token. */
+  email: string | null
+  /** Display safe, never the value: `...abcd sha256:0123456789ab`. */
   fingerprint: string
-  /** The OpenAI account the plan belongs to, when the record names one. */
-  account_id: string | null
-  /** Unix seconds the access token expires. Null when the record has none. */
-  expiry: number | null
-  /** True once the credential is in `ag_secret` rather than only on disk. */
-  stored_in_database: boolean
-  /** Where LiteLLM's own auth file lives. Shown so a stale one is findable. */
-  token_dir: string
+  /** The granted scopes include `chatgpt.tokens.use.direct`. */
+  plan_usage_allowed: boolean
+  /** The sign-in was made with the local tool and uploaded, so OpenAI cannot yet revoke it. */
+  transferred: boolean
+  /** This request may start the direct sign-in: a loopback peer with no forwarding header. */
+  direct_sign_in: boolean
+  /** An earlier sign-in from before Sign in with ChatGPT was removed and no new one is stored. */
+  old_sign_in_removed: boolean
   login: ChatGptLogin
   /** Never present. Declared so nothing can assign a token onto this object. */
   api_key?: never
-}
-
-/** What cancelling reports: the snapshot, and whether a poll was really stopped. */
-export interface ChatGptCancelResult {
-  data: ChatGptLogin
-  /** False when nothing was running, which is a success rather than an error. */
-  stopped: boolean
 }
 
 // =============================================================================
@@ -657,7 +668,7 @@ export interface ToolCall {
  * Which of two places a turn was billed to.
  *
  * `metered` is a per-token price against a provider key. `subscription` is a
- * ChatGPT Plus or Pro plan, which has no per-token price at all: the turn is
+ * ChatGPT plan, which has no per-token price at all: the turn is
  * covered by a monthly fee that was paid whether or not it happened.
  *
  * The distinction is not cosmetic. Eight of the ten `chatgpt/` models share a
@@ -1082,9 +1093,8 @@ const VOICE_BASE = `${AGENT_API_BASE}/voice`
 /**
  * Read a voice payload that may travel flat or under `data`.
  *
- * The same defence chatGptPayload takes, for the same reason: the agent routes
- * are not uniform about the envelope, and these ones are being written
- * alongside this file. Unwrapping whichever arrived beats a hardcoded guess
+ * The agent routes are not uniform about the envelope, and these ones are
+ * being written alongside this file. Unwrapping whichever arrived beats a hardcoded guess
  * that turns into a blank panel if it is wrong.
  *
  * @param body - The parsed response body.
@@ -1173,83 +1183,111 @@ export async function testVoice(): Promise<VoiceTestResult> {
 }
 
 // -----------------------------------------------------------------------------
-// The ChatGPT subscription
+// The ChatGPT plan
 // -----------------------------------------------------------------------------
 
 const CHATGPT_BASE = `${AGENT_API_BASE}/chatgpt`
 
-/**
- * Read a payload that may travel flat or under `data`.
- *
- * The agent routes are not uniform about this: `status` and the model test are
- * flat, everything else sits under `data`. These four routes are being written
- * alongside this file, so rather than hardcode a guess that turns into a blank
- * panel if it is wrong, unwrap whichever arrived.
- *
- * @param body - The parsed response body.
- * @param probe - A field the payload itself is known to carry.
- * @returns The payload.
- */
-function chatGptPayload<T>(body: unknown, probe: keyof T & string): T {
-  const envelope = body as { data?: unknown } | null | undefined
-  const nested = envelope?.data
-  if (nested && typeof nested === 'object' && probe in (nested as object)) return nested as T
-  return body as T
+/** The local sign-in tool, served by this OpenAlgo server for a remote or Docker install. */
+export const CHATGPT_SIGN_IN_TOOL_URL = `${CHATGPT_BASE}/sign-in-tool`
+
+/** The file name the tool downloads as, and the name the shown command runs. */
+export const CHATGPT_SIGN_IN_TOOL_FILE = 'chatgpt_sign_in.py'
+
+function chatGptPayload(body: unknown): Record<string, unknown> {
+  const envelope = (body ?? {}) as { data?: unknown }
+  const nested = envelope.data
+  if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+    return nested as Record<string, unknown>
+  }
+  return envelope as Record<string, unknown>
+}
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+function unixSeconds(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+const LOGIN_STATES: readonly ChatGptLoginState[] = [
+  'idle',
+  'pending',
+  'authorised',
+  'expired',
+  'failed',
+  'cancelled',
+]
+
+function readLogin(value: unknown): ChatGptLogin {
+  const raw = (value ?? {}) as Record<string, unknown>
+  const state = LOGIN_STATES.find((known) => known === raw.state) ?? 'idle'
+  return {
+    state,
+    flow_id: text(raw.flow_id) || null,
+    expires_at: unixSeconds(raw.expires_at),
+    message: text(raw.message),
+  }
 }
 
 /**
- * Whether a ChatGPT plan is connected, and what a sign-in is doing.
- *
- * Cheap enough to poll, and the panel does exactly that while a sign-in is
- * pending. It carries a fingerprint and never a token.
+ * The status, copied field by field, so a field the contract does not name
+ * never reaches the cache or the screen.
  */
 export async function getChatGptStatus(): Promise<ChatGptStatus> {
   const response = await webClient.get(`${CHATGPT_BASE}/status`)
-  const status = chatGptPayload<ChatGptStatus>(response.data, 'authorised')
-  // The service layer names this `access_token_expires_at`; the route reports
-  // `expiry`. Read whichever is present so the expiry line is not silently
-  // blank if the two names ever drift apart again.
-  const raw = status as ChatGptStatus & { access_token_expires_at?: number | null }
-  return { ...status, expiry: raw.expiry ?? raw.access_token_expires_at ?? null }
+  const raw = chatGptPayload(response.data)
+  const authorised = raw.authorised === true
+  return {
+    authorised,
+    email: text(raw.email) || null,
+    fingerprint: text(raw.fingerprint),
+    plan_usage_allowed:
+      typeof raw.plan_usage_allowed === 'boolean' ? raw.plan_usage_allowed : authorised,
+    transferred: raw.transferred === true,
+    direct_sign_in: raw.direct_sign_in === true,
+    old_sign_in_removed: raw.old_sign_in_removed === true,
+    login: readLogin(raw.login),
+  }
 }
 
-/**
- * Start a device-flow sign-in, and answer as soon as the code is issued.
- *
- * The poll that waits for the operator to approve it runs on a real OS thread
- * server side, so this returns in milliseconds with a code to display rather
- * than holding the request open for up to fifteen minutes.
- *
- * @param force - Start again even though a plan is already connected, which is
- *   how an operator moves this instance to a different ChatGPT account.
- */
-export async function startChatGptLogin(force = false): Promise<ChatGptLogin> {
-  const response = await webClient.post(`${CHATGPT_BASE}/login`, { force })
-  return chatGptPayload<ChatGptLogin>(response.data, 'state')
+export async function startChatGptLogin(): Promise<ChatGptLoginStart> {
+  const response = await webClient.post(`${CHATGPT_BASE}/login`, {})
+  const raw = chatGptPayload(response.data)
+  return {
+    authorization_url: text(raw.authorization_url),
+    flow_id: text(raw.flow_id),
+    expires_at: unixSeconds(raw.expires_at),
+  }
 }
 
-/**
- * Stop a sign-in that is still waiting for its code to be approved.
- *
- * `stopped` is false when nothing was running, which is a success: the operator
- * asked for it to be stopped and it is stopped.
- */
-export async function cancelChatGptLogin(): Promise<ChatGptCancelResult> {
-  const response = await webClient.post<ChatGptCancelResult>(`${CHATGPT_BASE}/cancel`, {})
-  return response.data
+export async function cancelChatGptLogin(): Promise<ChatGptLogin> {
+  const response = await webClient.post(`${CHATGPT_BASE}/cancel`, {})
+  return readLogin(chatGptPayload(response.data))
 }
 
-/**
- * Disconnect the plan: forget the stored credential and the cached token file.
- *
- * Idempotent, and `removed` is false when there was nothing to remove. Any
- * `chatgpt/` model stays registered and stops working until a plan is connected
- * again, which is the honest outcome: the row is operator intent and this call
- * only revokes the credential behind it.
- */
-export async function removeChatGptSession(): Promise<boolean> {
-  const response = await webClient.delete<{ removed?: boolean }>(`${CHATGPT_BASE}/session`)
-  return response.data?.removed === true
+export async function createChatGptImportCode(): Promise<ChatGptImportCode> {
+  const response = await webClient.post(`${CHATGPT_BASE}/import-code`, {})
+  const raw = chatGptPayload(response.data)
+  const code = text(raw.code).trim()
+  const expiresAt = unixSeconds(raw.expires_at)
+  if (!code || expiresAt === null) {
+    throw new Error('OpenAlgo did not return an import code. Try again.')
+  }
+  return { code, expires_at: expiresAt }
+}
+
+/** Unconfirmed reads as not revoked, so the trader is told to remove the access themselves. */
+export async function disconnectChatGpt(): Promise<ChatGptDisconnect> {
+  const response = await webClient.delete(`${CHATGPT_BASE}/session`)
+  const raw = chatGptPayload(response.data)
+  return { revoked: raw.revoked === true, message: text(raw.message).trim() }
+}
+
+/** The server refused to start the direct sign-in because this browser is not on its machine. */
+export function isDirectSignInRefused(error: unknown): boolean {
+  return (error as { response?: { status?: unknown } } | null)?.response?.status === 403
 }
 
 export interface ListConversationsParams {

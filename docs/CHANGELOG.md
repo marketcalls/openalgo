@@ -6,6 +6,56 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
+## [Unreleased]
+
+### Sign in with ChatGPT replaces the borrowed device flow
+
+The agent's ChatGPT plan provider now uses OpenAI's documented Sign in with
+ChatGPT for open-source tools: you sign in on OpenAI's page, and plan turns go
+to `https://api.openai.com/v1/responses` with your plan's access token. The
+earlier sign-in, which borrowed another tool's device flow, is removed.
+
+### Action needed
+
+- **Everyone signed in to ChatGPT with the old flow must sign in again.** The
+  old sign-in is deleted on upgrade, and plan models answer with a sentence
+  asking you to sign in until you do: agent settings, ChatGPT, Sign in with
+  ChatGPT.
+- **Remote servers and Docker installs sign in with the local tool.** The
+  sign-in returns to 127.0.0.1, which is the computer running your browser, so
+  starting it from a browser on another computer or behind a proxy is refused.
+  In agent settings, download the sign-in tool and make an import code, then on
+  your own computer run `python3 chatgpt_sign_in.py --server
+  https://your-openalgo-address` and enter the code when it asks. The tool
+  needs only Python 3.8 or newer, uploads over HTTPS (plain http only to the
+  same computer), and the server renews the sign-in itself from then on. To
+  copy it over another channel instead, `--save FILE` writes it to a file only
+  you can read, and `--upload FILE` sends it later.
+
+### Changed
+
+- The ChatGPT model picker lists the models OpenAI offers your account. With
+  no sign-in, or when that list does not answer, it shows OpenAlgo's own list
+  and says so.
+- Plan turns follow OpenAI's preview limits: no temperature, top-p or output
+  token cap is sent, the system prompt goes as instructions, and an audio
+  attachment on a plan model is refused with a sentence instead of being sent.
+- The Test button on a plan model sends one short streamed request through the
+  same path as a chat turn.
+- Plan errors (usage limit reached, plan not eligible, a capability the plan
+  does not support, a sign-in ChatGPT no longer accepts) are reported in plain
+  words naming ChatGPT rather than as an OpenAI API key problem.
+
+### Not yet modelled
+
+- OpenAI cannot yet revoke a sign-in transferred from another computer.
+  Disconnect clears it on the server and tells you to remove OpenAlgo's access
+  in ChatGPT Settings as well.
+- An import code lives in memory for ten minutes and admits one upload;
+  restarting OpenAlgo voids an unused one.
+- OpenAlgo's own model list stays as the fallback until a real account has
+  confirmed the live list.
+
 ## [2.0.4.0] - 2026-12-02
 
 ### Frontend Hardening Release

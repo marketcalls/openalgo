@@ -356,9 +356,9 @@ def validate_provider_config(
 def _is_subscription(model_name: str) -> bool:
     """Whether this model authenticates with a subscription instead of a key.
 
-    A `chatgpt/` model is reached through an OAuth device flow, so there is no
-    key for the operator to paste and `needs_key` on the `litellm` spec must not
-    refuse the row. Everything else about the kind is unchanged: the model id is
+    A `chatgpt/` model signs in with ChatGPT, so there is no key for the
+    operator to paste and `needs_key` on the `litellm` spec must not refuse the
+    row. Everything else about the kind is unchanged: the model id is
     still the name verbatim, and `litellm_kwargs` already omits `api_key` when
     there is none.
 

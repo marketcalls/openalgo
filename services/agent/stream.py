@@ -236,6 +236,8 @@ _INPUT_ERROR_NAMES: frozenset[str] = frozenset(
     {"InputCheckError", "LookupError", "OutputCheckError", "ValueError"}
 )
 
+_CONFIG_ERROR_NAMES: frozenset[str] = frozenset({"ChatGptOAuthError", "ChatGptPlanRequestError"})
+
 
 def _kind_for_name(*names: str) -> str:
     """Classify a failure from the names of the exception classes involved.
@@ -251,6 +253,8 @@ def _kind_for_name(*names: str) -> str:
         most likely a bug in this module rather than the provider's fault.
     """
     for name in names:
+        if name in _CONFIG_ERROR_NAMES:
+            return ErrorKind.CONFIG
         if name in _PROVIDER_ERROR_NAMES:
             return ErrorKind.PROVIDER
         if name in _TOOL_ERROR_NAMES:
@@ -651,7 +655,11 @@ class EventTranslator:
         kind = _kind_for_name(*(cls.__name__ for cls in type(exc).__mro__))
         provider, status = _provider_status(exc)
         message = _message_for_trader(
-            kind, _exception_names(exc), exc, provider=provider, status=status
+            kind,
+            _exception_names(exc),
+            exc,
+            provider=self._plan_provider() or provider,
+            status=status,
         )
         return [
             Error(message=message, kind=kind),
@@ -974,8 +982,16 @@ class EventTranslator:
         """
         error_type = str(getattr(event, "error_type", "") or "")
         kind = _kind_for_name(error_type)
-        message = _message_for_trader(kind, [error_type], getattr(event, "content", None))
+        message = _message_for_trader(
+            kind, [error_type], getattr(event, "content", None), provider=self._plan_provider()
+        )
         return [Error(message=message, kind=kind)]
+
+    def _plan_provider(self) -> str | None:
+        """``chatgpt`` when this turn runs on a ChatGPT plan, whose calls report ``openai``."""
+        if chatgpt_oauth.is_subscription_model(self._resolved_model):
+            return chatgpt_oauth.PROVIDER_ID
+        return None
 
     def _on_run_cancelled(self, event: Any) -> list[Frame]:
         """End a run that was cancelled, by the client or by an operator."""

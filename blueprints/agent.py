@@ -44,6 +44,7 @@ import time
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -55,7 +56,15 @@ from database.auth_db import get_api_key_for_tradingview
 from database.settings_db import get_analyze_mode
 from limiter import limiter
 from services.agent import attachments as agent_attachments
-from services.agent import builder, catalog, chatgpt_oauth, providers
+from services.agent import (
+    builder,
+    catalog,
+    chatgpt_models,
+    chatgpt_oauth,
+    chatgpt_plan,
+    chatgpt_transfer,
+    providers,
+)
 from services.agent import settings as agent_settings
 from services.agent import stream as agent_stream
 from services.agent import tools as tools_module
@@ -104,6 +113,25 @@ STREAMS_BUSY_MESSAGE = (
 _api_limit = limiter.shared_limit(AGENT_RATE_LIMIT, scope="agent_api")
 _stream_limit = limiter.shared_limit(AGENT_STREAM_RATE_LIMIT, scope="agent_stream")
 _test_limit = limiter.shared_limit(AGENT_TEST_RATE_LIMIT, scope="agent_test")
+
+CHATGPT_IMPORT_RATE_LIMIT = "10 per minute"
+_import_limit = limiter.shared_limit(CHATGPT_IMPORT_RATE_LIMIT, scope="agent_chatgpt_import")
+
+#: Views app.py exempts from CSRF. The ChatGPT sign-in tool runs on the
+#: trader's own computer with no OpenAlgo session; the single-use import code
+#: is its credential.
+CSRF_EXEMPT_VIEWS = ("agent_bp.chatgpt_import",)
+
+#: The largest ChatGPT sign-in upload. A credential record is a few kilobytes.
+MAX_CHATGPT_IMPORT_BYTES = 65_536
+
+CHATGPT_SIGN_IN_TOOL = Path(__file__).resolve().parents[1] / "scripts" / "chatgpt_sign_in.py"
+CHATGPT_SIGN_IN_TOOL_NAME = "chatgpt_sign_in.py"
+CHATGPT_IMPORT_CODE_REFUSED = (
+    "This import code is wrong, already used or expired. Make a new code in OpenAlgo's agent "
+    "settings and enter it in the sign-in tool."
+)
+CHATGPT_IMPORT_STORED = "ChatGPT is connected. OpenAlgo renews access on its own from now on."
 
 #: The longest prompt one turn may carry. A model's own context window is the
 #: real limit; this only stops a single request pinning memory before the run
@@ -567,6 +595,17 @@ def catalog_models():
 
     chat_only = (request.args.get("chat_only") or "true").strip().lower() != "false"
     info = catalog.get_provider(provider)
+    if provider.lower() == chatgpt_oauth.PROVIDER_ID:
+        listing, rows = chatgpt_models.catalog_rows()
+        return _ok(
+            {
+                "available": catalog.is_available(),
+                "provider": info.as_dict() if info is not None else None,
+                "source": listing.source,
+                "message": listing.message,
+                "data": rows,
+            }
+        )
     models = catalog.list_models(provider, chat_only=chat_only)
     return _ok(
         {
@@ -842,6 +881,7 @@ def test_model(model_id: int):
         agent_db.record_model_test(model_id, False, message)
         return _ok({"ok": False, "message": message, "latency_ms": 0})
 
+    target: dict[str, Any] = {}
     started = time.perf_counter()
     try:
         # Imported here rather than at module scope: importing litellm costs
@@ -855,23 +895,23 @@ def test_model(model_id: int):
         # Streamed, because streaming is the only way the agent ever runs a
         # model: `stream.py` calls `agent.run(stream=True)` and nothing else.
         # A test that takes a path the product never takes can fail on a defect
-        # no operator would ever meet, and can pass over one they would.
-        #
-        # It is not hypothetical. LiteLLM's non-streaming reader for the
-        # ChatGPT subscription raises "Unknown items in responses API
-        # response: []" on a reply that streams back perfectly, so a plan model
-        # that works in the chat reported Failed here. Measured on this
-        # install: both OpenAI rows pass either way, the subscription row only
-        # streamed.
+        # no operator would ever meet, and can pass over one they would. A
+        # ChatGPT plan answers only streamed requests.
+        if chatgpt_oauth.is_subscription_model(call_kwargs["id"]):
+            target = chatgpt_plan.completion_kwargs(call_kwargs["id"])
+        else:
+            target = {
+                "model": call_kwargs["id"],
+                "api_key": call_kwargs.get("api_key"),
+                "api_base": call_kwargs.get("api_base"),
+            }
         stream = litellm.completion(
-            model=call_kwargs["id"],
             messages=[{"role": "user", "content": "ping"}],
             max_tokens=1,
             timeout=TEST_TIMEOUT_SECONDS,
             num_retries=0,
             stream=True,
-            api_key=call_kwargs.get("api_key"),
-            api_base=call_kwargs.get("api_base"),
+            **target,
         )
         # Draining is the test. An iterator left unread would report success
         # on a credential the provider goes on to reject, which is the one
@@ -880,7 +920,8 @@ def test_model(model_id: int):
             pass
     except Exception as exc:
         latency_ms = int((time.perf_counter() - started) * 1000)
-        message = _redact_secret(str(exc), api_key)[:MAX_TEST_ERROR_CHARS]
+        message = _redact_secret(str(exc), api_key)
+        message = _redact_secret(message, target.get("api_key"))[:MAX_TEST_ERROR_CHARS]
         # logger.error, not logger.exception: this frame's locals hold the
         # decrypted provider key and exc_info would write it to errors.jsonl.
         logger.error(
@@ -903,6 +944,7 @@ def test_model(model_id: int):
         # The plaintext lives no longer than the call it was needed for.
         api_key = None
         call_kwargs = None
+        target = None
 
     latency_ms = int((time.perf_counter() - started) * 1000)
     agent_db.record_model_test(model_id, True, None)
@@ -1311,17 +1353,18 @@ def test_mcp_servers():
 @check_session_validity
 @_api_limit
 def chatgpt_status():
-    """Whether a ChatGPT plan is authorised, and what any login in flight is doing.
+    """Whether a ChatGPT plan is signed in, and what any sign-in in flight is doing.
 
-    Carries a fingerprint and never a token, exactly as the model routes do for
-    an API key. The fingerprint is taken over the refresh token rather than over
-    the stored blob, so it survives an access-token refresh and stays the
-    identifier the operator saw when they signed in.
+    Carries a fingerprint of the issued client id and never a token, a code or
+    a state.
 
     Returns:
-        ``{data: {provider, authorised, fingerprint, account_id,
-        access_token_expires_at, access_token_expired, stored_in_database,
-        token_dir, login: {...}}}``.
+        ``{data: {provider, authorised, signed_in, plan_usage_allowed, email,
+        fingerprint, transferred, access_token_expires_at,
+        access_token_expired, reconnect_required, message, direct_sign_in,
+        old_sign_in_removed, login: {state, flow_id, started_at, expires_at,
+        message}}}``. ``direct_sign_in`` is whether this request may start the
+        direct sign-in.
     """
     try:
         data = chatgpt_oauth.status()
@@ -1333,6 +1376,10 @@ def chatgpt_status():
         logger.error("Could not read the ChatGPT subscription status")
         return _error("Could not read the ChatGPT subscription status", 500)
 
+    data["direct_sign_in"] = (
+        chatgpt_oauth.direct_sign_in_refusal(request.remote_addr, request.headers) is None
+    )
+    data["old_sign_in_removed"] = bool(data.get("reconnect_required"))
     return _ok({"data": data})
 
 
@@ -1340,26 +1387,25 @@ def chatgpt_status():
 @check_session_validity
 @_test_limit
 def chatgpt_login():
-    """Start the OAuth device flow and return the code to show the operator.
+    """Start Sign in with ChatGPT and return OpenAI's page for this browser to open.
 
-    Returns as soon as the device code has been issued, which is one bounded
-    HTTP request; the poll that waits for the operator to approve it runs on a
-    real OS thread and nothing green ever waits on it. On ``_test_limit`` rather
-    than the shared budget because it reaches upstream.
+    No upstream call: it opens the loopback listener and builds the
+    authorization URL. A sign-in already pending is returned as it stands;
+    ``{"force": true}`` cancels it and starts again.
 
-    A login already in flight is returned as it stands rather than replaced: the
-    device endpoint applies a cooldown after issuing a code, and the first code
-    may already be half typed at the verification URL. ``{"force": true}``,
-    which is what a "start over" control sends, cancels it and begins again.
-
-    The user code is in the response and deliberately in no log line: it is a
-    standing phishing target and belongs on the authenticated operator's screen.
+    Security invariant: the callback goes to 127.0.0.1 on this machine, so only
+    a loopback request with no forwarding header may start it.
 
     Returns:
-        ``{data: {state, user_code, verification_url, started_at, expires_at,
-        message}, reused: bool}``. ``501`` when LiteLLM has no chatgpt provider,
-        ``502`` when the device code could not be issued.
+        ``{data: {state, flow_id, started_at, expires_at, message},
+        authorization_url, flow_id, expires_at, reused: bool}``. ``403`` with
+        the sentence pointing at the transfer for a remote or proxied request,
+        ``500`` with the trader's sentence when it could not start.
     """
+    refusal = chatgpt_oauth.direct_sign_in_refusal(request.remote_addr, request.headers)
+    if refusal is not None:
+        return _error(refusal, 403)
+
     body = request.get_json(silent=True)
     if body is not None and not isinstance(body, dict):
         return _error("The request body must be a JSON object", 400)
@@ -1368,40 +1414,34 @@ def chatgpt_login():
     before = chatgpt_oauth.login_status()
     try:
         snapshot = chatgpt_oauth.start_login(force=force)
-    except chatgpt_oauth.ChatGptOAuthUnavailable as exc:
-        logger.error("ChatGPT subscription login is unavailable: %s", exc)
-        return _error(str(exc), 501, {"data": chatgpt_oauth.login_status().as_dict()})
     except chatgpt_oauth.ChatGptOAuthError as exc:
-        logger.error("ChatGPT subscription login could not start: %s", exc)
-        return _error(str(exc), 502, {"data": chatgpt_oauth.login_status().as_dict()})
-    except Exception:
-        logger.exception("Could not start the ChatGPT subscription login")
+        logger.error("Sign in with ChatGPT could not start: %s", exc)
+        return _error(str(exc), 500, {"data": chatgpt_oauth.login_status().as_dict()})
+    except Exception as exc:
+        logger.error("Could not start Sign in with ChatGPT: %s", type(exc).__name__)
         return _error("Could not start the ChatGPT sign-in", 500)
 
-    reused = (
-        before.pending
-        and snapshot.started_at == before.started_at
-        and snapshot.user_code == before.user_code
+    reused = before.pending and bool(before.flow_id) and snapshot.flow_id == before.flow_id
+    return _ok(
+        {
+            "data": snapshot.as_dict(),
+            "authorization_url": snapshot.authorization_url,
+            "flow_id": snapshot.flow_id,
+            "expires_at": snapshot.expires_at,
+            "reused": reused,
+        }
     )
-    return _ok({"data": snapshot.as_dict(), "reused": reused})
 
 
 @agent_bp.route("/api/chatgpt/cancel", methods=["POST"])
 @check_session_validity
 @_api_limit
 def chatgpt_cancel():
-    """Stop a login in flight.
-
-    Idempotent: cancelling when nothing is running succeeds with ``stopped``
-    false, because the operator asked for no login to be running and none is.
-
-    The snapshot is read back through ``login_status``, which is a frozen copy
-    taken under a real lock and costs nothing. ``status()`` is deliberately not
-    used here: it decrypts the stored credential to build a fingerprint, and a
-    UI polling this while a code is on screen would pay for that every second.
+    """Stop a sign-in in flight and close its listener. Idempotent.
 
     Returns:
-        ``{data: {state, ...}, stopped: bool}``.
+        ``{data: {state, flow_id, started_at, expires_at, message},
+        stopped: bool}``.
     """
     try:
         stopped = chatgpt_oauth.cancel_login()
@@ -1416,25 +1456,144 @@ def chatgpt_cancel():
 @check_session_validity
 @_api_limit
 def chatgpt_forget():
-    """Sign the subscription out: drop the stored secret and the cached file.
+    """Disconnect ChatGPT: revoke the refresh token, then clear it either way.
 
-    Idempotent, and it cancels a login in flight first, so signing out during a
-    half-finished sign-in leaves nothing behind polling for a code nobody will
-    enter.
+    Idempotent, and it cancels a sign-in in flight first. ``{"forget_account":
+    true}`` also removes the saved registration and account.
 
     Returns:
-        ``{removed: bool}``, true when either copy of the credential was there
-        to remove.
+        ``{removed: bool, revoked: bool, transferred: bool, message}``.
+        ``revoked`` is false when ChatGPT did not confirm, and ``message`` then
+        tells the trader to remove the access in ChatGPT Settings.
+    """
+    body = request.get_json(silent=True)
+    if body is not None and not isinstance(body, dict):
+        return _error("The request body must be a JSON object", 400)
+    forget_account = bool((body or {}).get("forget_account"))
+    try:
+        result = chatgpt_oauth.forget(forget_account=forget_account)
+    except chatgpt_oauth.ChatGptOAuthError as exc:
+        logger.error("Could not disconnect ChatGPT: %s", exc)
+        return _error(str(exc), 500)
+    except Exception as exc:
+        logger.error("Could not disconnect ChatGPT: %s", type(exc).__name__)
+        return _error("Could not disconnect ChatGPT", 500)
+
+    return _ok(result.as_dict())
+
+
+@agent_bp.route("/api/chatgpt/models", methods=["GET"])
+@check_session_validity
+@_api_limit
+def chatgpt_model_list():
+    """The models the signed-in ChatGPT plan offers.
+
+    Returns:
+        ``{source: "live" | "fallback", message, data: [{id, slug,
+        display_name}]}``. ``live`` is OpenAI's list for this account;
+        ``fallback`` is OpenAlgo's own, with ``message`` saying why when the
+        live list failed.
+    """
+    listing = chatgpt_models.plan_models()
+    return _ok(
+        {
+            "source": listing.source,
+            "message": listing.message,
+            "data": [model.as_dict() for model in listing.models],
+        }
+    )
+
+
+@agent_bp.route("/api/chatgpt/import-code", methods=["POST"])
+@check_session_validity
+@_api_limit
+def chatgpt_import_code():
+    """Make the single-use code the sign-in tool uploads a ChatGPT sign-in with.
+
+    Behind the admin login and CSRF. A new code replaces the previous one.
+
+    Returns:
+        ``{data: {code, expires_at}}``; the code is valid for ten minutes and
+        one upload, and appears in no other response or log.
+    """
+    code, expires_at = chatgpt_transfer.new_import_code()
+    logger.info("A ChatGPT sign-in import code was made")
+    response, status = _ok({"data": {"code": code, "expires_at": int(expires_at)}})
+    response.headers["Cache-Control"] = "no-store"
+    return response, status
+
+
+@agent_bp.route("/api/chatgpt/import", methods=["POST"])
+@_import_limit
+def chatgpt_import():
+    """Store a ChatGPT sign-in the sign-in tool made on the trader's computer.
+
+    No session and no CSRF token: the tool has neither. The import code is the
+    credential, spent by the first upload that presents it. The record is
+    verified by ``chatgpt_oauth.verify_and_store_record`` and kept with this
+    server's own host id.
+
+    Security invariant: neither the code nor the record is logged or returned.
+
+    Returns:
+        ``{message, data: {plan_usage_allowed}}``. ``403`` for a wrong, used or
+        expired code; ``400`` with the trader's sentence for a record that
+        does not verify; ``413`` for an oversized upload.
+    """
+    declared = request.content_length
+    if declared is None or declared > MAX_CHATGPT_IMPORT_BYTES:
+        return _error("The ChatGPT sign-in upload is too large or has no length.", 413)
+    request.max_content_length = MAX_CHATGPT_IMPORT_BYTES
+    try:
+        body = request.get_json(silent=True)
+    except RequestEntityTooLarge:
+        return _error("The ChatGPT sign-in upload is too large or has no length.", 413)
+    if not isinstance(body, dict):
+        return _error("The ChatGPT sign-in upload must be a JSON object.", 400)
+
+    if not chatgpt_transfer.claim_import_code(body.get("code")):
+        logger.warning("A ChatGPT sign-in upload was refused: the import code did not match")
+        return _error(CHATGPT_IMPORT_CODE_REFUSED, 403)
+    try:
+        result = chatgpt_oauth.verify_and_store_record(body.get("record"))
+    except chatgpt_oauth.ChatGptOAuthError as exc:
+        logger.warning("A ChatGPT sign-in upload was refused: %s", exc)
+        return _error(str(exc), 400)
+    except Exception as exc:
+        logger.error("A ChatGPT sign-in upload failed: %s", type(exc).__name__)
+        return _error("OpenAlgo could not store the ChatGPT sign-in. Try again.", 500)
+
+    return _ok(
+        {
+            "message": CHATGPT_IMPORT_STORED,
+            "data": {"plan_usage_allowed": bool(result.get("plan_usage_allowed"))},
+        }
+    )
+
+
+@agent_bp.route("/api/chatgpt/sign-in-tool", methods=["GET"])
+@check_session_validity
+@_api_limit
+def chatgpt_sign_in_tool():
+    """Serve the ChatGPT sign-in tool from this server, as a file to save.
+
+    Returns:
+        ``chatgpt_sign_in.py``, or ``404`` when this install does not carry it.
     """
     try:
-        removed = bool(chatgpt_oauth.forget())
-    except Exception:
-        # logger.error and no traceback for the same reason as the status route:
-        # this path handles a credential.
-        logger.error("Could not remove the ChatGPT subscription authorisation")
-        return _error("Could not sign out of ChatGPT", 500)
-
-    return _ok({"removed": removed, "message": "ChatGPT subscription signed out"})
+        data = CHATGPT_SIGN_IN_TOOL.read_bytes()
+    except OSError as exc:
+        logger.error("The ChatGPT sign-in tool could not be read: %s", type(exc).__name__)
+        return _error("This OpenAlgo install does not include the ChatGPT sign-in tool.", 404)
+    return Response(
+        data,
+        mimetype="text/x-python",
+        headers={
+            "Content-Disposition": f'attachment; filename="{CHATGPT_SIGN_IN_TOOL_NAME}"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -12,7 +12,7 @@
  * The dash carries a title saying why.
  *
  * **A subscription turn is the one case where null does not mean unknown, and
- * the dash would be wrong too.** A turn on a ChatGPT Plus or Pro plan has no
+ * the dash would be wrong too.** A turn on a ChatGPT plan has no
  * per-token price to publish: it is covered by a fee that was paid whether or
  * not the turn happened. `litellm.model_cost` prices `gpt-5.4` and deliberately
  * returns nothing for `chatgpt/gpt-5.4` for exactly that reason. Three
@@ -43,7 +43,7 @@ const UNKNOWN_COST_TITLE =
 const SUBSCRIPTION_COST = 'included in your ChatGPT plan'
 
 const SUBSCRIPTION_COST_TITLE =
-  'This turn ran on your ChatGPT Plus or Pro plan, which has no per-token price. It is covered by the plan, not free and not unknown.'
+  'This turn ran on your ChatGPT plan, which has no per-token price. It is covered by the plan, not free and not unknown.'
 
 /**
  * Whether a turn was billed to a subscription rather than per token.
