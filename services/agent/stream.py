@@ -94,7 +94,7 @@ from typing import Any
 
 from services.agent import chatgpt_oauth
 from services.agent.catalog import estimate_cost
-from services.agent.error_messages import trader_message
+from services.agent.error_messages import plan_error_sentence, trader_message
 from services.agent.frames import (
     Confirm,
     Done,
@@ -237,6 +237,31 @@ _INPUT_ERROR_NAMES: frozenset[str] = frozenset(
 )
 
 _CONFIG_ERROR_NAMES: frozenset[str] = frozenset({"ChatGptOAuthError", "ChatGptPlanRequestError"})
+
+# agno 3.0.5 names a failure on its RunError event by the exception's `.type`
+# slug when it has one, and by its class name otherwise
+# (agno/utils/events.py error_type_of). LiteLLM and agno set these slugs on
+# their own exceptions (litellm/exceptions.py, agno/exceptions.py), so a
+# LiteLLM RateLimitError arrives as "throttling_error".
+_ERROR_SLUG_NAMES: dict[str, str] = {
+    "throttling_error": "RateLimitError",
+    "internal_server_error": "InternalServerError",
+    "invalid_request_error": "BadRequestError",
+    "model_provider_error": "ModelProviderError",
+    "model_authentication_error": "ModelAuthenticationError",
+    "remote_server_unavailable_error": "RemoteServerUnavailableError",
+    "agent_run_error": "AgentRunException",
+    "input_check_error": "InputCheckError",
+    "output_check_error": "OutputCheckError",
+}
+
+
+def _names_for_error_type(error_type: str) -> list[str]:
+    """The names a RunError event's `error_type` stands for, the slug's class name included."""
+    names = [error_type]
+    if error_type in _ERROR_SLUG_NAMES:
+        names.append(_ERROR_SLUG_NAMES[error_type])
+    return names
 
 
 def _kind_for_name(*names: str) -> str:
@@ -980,11 +1005,17 @@ class EventTranslator:
         class knows, and :meth:`finalise` writes `done(incomplete)` when it
         ends, which keeps "how did this turn end" answered by exactly one place.
         """
-        error_type = str(getattr(event, "error_type", "") or "")
-        kind = _kind_for_name(error_type)
-        message = _message_for_trader(
-            kind, [error_type], getattr(event, "content", None), provider=self._plan_provider()
-        )
+        names = _names_for_error_type(str(getattr(event, "error_type", "") or ""))
+        kind = _kind_for_name(*names)
+        content = getattr(event, "content", None)
+        plan = self._plan_provider()
+        if (
+            plan is not None
+            and kind == ErrorKind.INTERNAL
+            and plan_error_sentence(_message_for_wire(content)) is not None
+        ):
+            kind = ErrorKind.PROVIDER
+        message = _message_for_trader(kind, names, content, provider=plan)
         return [Error(message=message, kind=kind)]
 
     def _plan_provider(self) -> str | None:

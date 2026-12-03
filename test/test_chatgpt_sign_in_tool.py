@@ -16,6 +16,7 @@ import json
 import os
 import sys
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
@@ -358,6 +359,60 @@ class TestSavingAndUploading:
 
         assert uploaded is False
         assert store.record() is None
+
+    def test_a_server_that_cannot_check_the_sign_in_now_is_tried_again_with_a_new_code(
+        self, issuer, tmp_path, said, server, store
+    ):
+        address, admin = server
+        record, _browser = sign_in(issuer, tmp_path, said)
+        issuer.knobs.jwks_status = 503
+        asked: list[str] = []
+
+        def ask(_prompt: str) -> str:
+            if asked:
+                issuer.knobs.jwks_status = 200
+            asked.append(import_code(admin))
+            return asked[-1]
+
+        assert tool.upload(address, record, ask_code=ask, say=said.append) is True
+
+        assert len(asked) == 2
+        assert chatgpt_oauth._KEYS_UNAVAILABLE in said
+        assert said[said.index(chatgpt_oauth._KEYS_UNAVAILABLE) + 1] == tool.NEW_CODE
+        assert store.record() is not None
+
+    def test_a_server_that_stays_unavailable_ends_after_the_last_code(
+        self, issuer, tmp_path, said, server, store
+    ):
+        address, admin = server
+        record, _browser = sign_in(issuer, tmp_path, said)
+        issuer.knobs.jwks_status = 503
+        asked: list[str] = []
+
+        def ask(_prompt: str) -> str:
+            asked.append(import_code(admin))
+            return asked[-1]
+
+        assert tool.upload(address, record, ask_code=ask, say=said.append) is False
+
+        assert len(asked) == tool.CODE_ATTEMPTS
+        assert said.count(tool.NEW_CODE) == tool.CODE_ATTEMPTS - 1
+        assert store.record() is None
+
+    def test_a_saved_file_too_old_to_renew_is_refused_before_any_code_is_asked(self, tmp_path):
+        path = tmp_path / "chatgpt-sign-in.json"
+        old = time.gmtime(time.time() - tool.REFRESH_TOKEN_LIFETIME_SECONDS - 3600)
+        recent = time.gmtime(time.time() - 86_400)
+        record = {"refresh_token": "rt", "saved_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", old)}
+        path.write_text(json.dumps(record))
+
+        with pytest.raises(tool.ToolError) as caught:
+            tool.load(path)
+
+        assert str(caught.value) == tool.TOO_OLD.format(path=path)
+        record["saved_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", recent)
+        path.write_text(json.dumps(record))
+        assert tool.load(path) == record
 
     def test_an_unreachable_server_says_so(self, issuer, tmp_path, said):
         record, _browser = sign_in(issuer, tmp_path, said)

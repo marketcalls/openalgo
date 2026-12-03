@@ -1359,8 +1359,8 @@ def chatgpt_status():
     a state.
 
     Returns:
-        ``{data: {provider, authorised, signed_in, plan_usage_allowed, email,
-        fingerprint, transferred, access_token_expires_at,
+        ``{data: {provider, authorised, signed_in, account_saved,
+        plan_usage_allowed, email, fingerprint, transferred, access_token_expires_at,
         access_token_expired, reconnect_required, message, direct_sign_in,
         old_sign_in_removed, login: {state, flow_id, started_at, expires_at,
         message}}}``. ``direct_sign_in`` is whether this request may start the
@@ -1538,7 +1538,9 @@ def chatgpt_import():
     Returns:
         ``{message, data: {plan_usage_allowed}}``. ``403`` for a wrong, used or
         expired code; ``400`` with the trader's sentence for a record that
-        does not verify; ``413`` for an oversized upload.
+        does not verify; ``503`` with the trader's sentence when ChatGPT or
+        this server could not check or keep it right now, so the tool may try
+        again with a new code; ``413`` for an oversized upload.
     """
     declared = request.content_length
     if declared is None or declared > MAX_CHATGPT_IMPORT_BYTES:
@@ -1558,7 +1560,7 @@ def chatgpt_import():
         result = chatgpt_oauth.verify_and_store_record(body.get("record"))
     except chatgpt_oauth.ChatGptOAuthError as exc:
         logger.warning("A ChatGPT sign-in upload was refused: %s", exc)
-        return _error(str(exc), 400)
+        return _error(str(exc), 503 if exc.transient else 400)
     except Exception as exc:
         logger.error("A ChatGPT sign-in upload failed: %s", type(exc).__name__)
         return _error("OpenAlgo could not store the ChatGPT sign-in. Try again.", 500)

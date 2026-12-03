@@ -540,14 +540,17 @@ export interface VoiceTestResult {
 // failure, where `message` is a sentence written for the trader. The client
 // also accepts a flat payload, as the routes before this contract sent.
 //
-// | Call                     | Route                                   | Body | `data`              |
-// | ------------------------ | --------------------------------------- | ---- | ------------------- |
-// | getChatGptStatus         | GET    /agent/api/chatgpt/status        |      | ChatGptStatus       |
-// | startChatGptLogin        | POST   /agent/api/chatgpt/login         | `{}` | ChatGptLoginStart   |
-// | cancelChatGptLogin       | POST   /agent/api/chatgpt/cancel        | `{}` | ChatGptLogin        |
-// | createChatGptImportCode  | POST   /agent/api/chatgpt/import-code   | `{}` | ChatGptImportCode   |
-// | disconnectChatGpt        | DELETE /agent/api/chatgpt/session       |      | ChatGptDisconnect   |
-// | (download link)          | GET    /agent/api/chatgpt/sign-in-tool  |      | the tool, as a file |
+// | Call                     | Route                                   | Body                  | Answer                         |
+// | ------------------------ | --------------------------------------- | --------------------- | ------------------------------ |
+// | getChatGptStatus         | GET    /agent/api/chatgpt/status        |                       | `data`: ChatGptStatus          |
+// | startChatGptLogin        | POST   /agent/api/chatgpt/login         | `{}`                  | top level: ChatGptLoginStart   |
+// | cancelChatGptLogin       | POST   /agent/api/chatgpt/cancel        | `{}`                  | `data`: ChatGptLogin           |
+// | createChatGptImportCode  | POST   /agent/api/chatgpt/import-code   | `{}`                  | `data`: ChatGptImportCode      |
+// | disconnectChatGpt        | DELETE /agent/api/chatgpt/session       | `{forget_account}`    | top level: ChatGptDisconnect   |
+// | (download link)          | GET    /agent/api/chatgpt/sign-in-tool  |                       | the tool, as a file            |
+//
+// The login answer also carries `data`, the login snapshot without the
+// authorization URL, which is the shape a status poll repeats.
 //
 // `POST /chatgpt/login` answers 403 with a sentence when the request did not
 // come straight from the machine running OpenAlgo (a loopback peer with no
@@ -620,6 +623,11 @@ export interface ChatGptStatus {
   plan_usage_allowed: boolean
   /** The sign-in was made with the local tool and uploaded, so OpenAI cannot yet revoke it. */
   transferred: boolean
+  /**
+   * A ChatGPT account is saved, with or without a sign-in. Another account is
+   * refused until it is removed with `disconnectChatGpt({ forgetAccount: true })`.
+   */
+  account_saved: boolean
   /** This request may start the direct sign-in: a loopback peer with no forwarding header. */
   direct_sign_in: boolean
   /** An earlier sign-in from before Sign in with ChatGPT was removed and no new one is stored. */
@@ -1246,19 +1254,25 @@ export async function getChatGptStatus(): Promise<ChatGptStatus> {
     plan_usage_allowed:
       typeof raw.plan_usage_allowed === 'boolean' ? raw.plan_usage_allowed : authorised,
     transferred: raw.transferred === true,
+    account_saved: raw.account_saved === true,
     direct_sign_in: raw.direct_sign_in === true,
     old_sign_in_removed: raw.old_sign_in_removed === true,
     login: readLogin(raw.login),
   }
 }
 
+/**
+ * The route answers the three fields at the top level, beside a `data` login
+ * snapshot that deliberately leaves the authorization URL out.
+ */
 export async function startChatGptLogin(): Promise<ChatGptLoginStart> {
   const response = await webClient.post(`${CHATGPT_BASE}/login`, {})
-  const raw = chatGptPayload(response.data)
+  const top = (response.data ?? {}) as Record<string, unknown>
+  const nested = chatGptPayload(response.data)
   return {
-    authorization_url: text(raw.authorization_url),
-    flow_id: text(raw.flow_id),
-    expires_at: unixSeconds(raw.expires_at),
+    authorization_url: text(top.authorization_url) || text(nested.authorization_url),
+    flow_id: text(top.flow_id) || text(nested.flow_id),
+    expires_at: unixSeconds(top.expires_at) ?? unixSeconds(nested.expires_at),
   }
 }
 
@@ -1278,9 +1292,18 @@ export async function createChatGptImportCode(): Promise<ChatGptImportCode> {
   return { code, expires_at: expiresAt }
 }
 
+export interface DisconnectChatGptOptions {
+  /** Also remove the saved account and its registration, so another account can sign in. */
+  forgetAccount?: boolean
+}
+
 /** Unconfirmed reads as not revoked, so the trader is told to remove the access themselves. */
-export async function disconnectChatGpt(): Promise<ChatGptDisconnect> {
-  const response = await webClient.delete(`${CHATGPT_BASE}/session`)
+export async function disconnectChatGpt(
+  options: DisconnectChatGptOptions = {}
+): Promise<ChatGptDisconnect> {
+  const response = await webClient.delete(`${CHATGPT_BASE}/session`, {
+    data: { forget_account: options.forgetAccount === true },
+  })
   const raw = chatGptPayload(response.data)
   return { revoked: raw.revoked === true, message: text(raw.message).trim() }
 }

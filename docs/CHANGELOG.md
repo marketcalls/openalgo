@@ -30,7 +30,14 @@ earlier sign-in, which borrowed another tool's device flow, is removed.
   needs only Python 3.8 or newer, uploads over HTTPS (plain http only to the
   same computer), and the server renews the sign-in itself from then on. To
   copy it over another channel instead, `--save FILE` writes it to a file only
-  you can read, and `--upload FILE` sends it later.
+  you can read, and `--upload FILE` sends it later. A saved file can be uploaded
+  for up to 30 days: if its sign-in has expired by then, the server renews it
+  once and checks it is still the same account before keeping it.
+- **To use a different ChatGPT account, remove the saved one first.** OpenAlgo
+  keeps the account it was last signed in to, even after Disconnect, and
+  refuses a sign-in for any other. After disconnecting, agent settings show
+  Remove saved ChatGPT account, which clears it so the next sign-in can be any
+  account.
 
 ### Changed
 
@@ -45,6 +52,11 @@ earlier sign-in, which borrowed another tool's device flow, is removed.
 - Plan errors (usage limit reached, plan not eligible, a capability the plan
   does not support, a sign-in ChatGPT no longer accepts) are reported in plain
   words naming ChatGPT rather than as an OpenAI API key problem.
+- If ChatGPT or your server cannot check an uploaded sign-in right then, the
+  sign-in tool says so and asks for a new import code to try again.
+- `scripts/chatgpt_plan_probe.py` never renews the sign-in. When less than ten
+  minutes of the access token remain it stops and asks for one chat message
+  first, so only the OpenAlgo server spends ChatGPT's rotating refresh token.
 
 ### Not yet modelled
 

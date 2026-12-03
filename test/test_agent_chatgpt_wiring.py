@@ -19,9 +19,11 @@ if anything tries to connect anywhere else.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import logging
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -57,7 +59,7 @@ from services.agent import (
     chatgpt_transfer,
 )
 from services.agent.error_messages import trader_message
-from services.agent.frames import ErrorKind, Usage
+from services.agent.frames import Error, ErrorKind, Usage
 from services.agent.providers import litellm_model_id, validate_provider_config
 from services.agent.stream import EventTranslator, _kind_for_name
 
@@ -656,6 +658,71 @@ class TestAFailedPlanTurn:
         assert words in sentence
         assert "OpenAI" not in sentence
 
+    @pytest.mark.parametrize(
+        ("status", "error", "words"),
+        [
+            (
+                429,
+                {"type": "usage_limit_error", "code": "subscription_sharing_usage_limit_exceeded"},
+                "usage limit",
+            ),
+            (
+                503,
+                {"type": "server_error", "code": "subscription_sharing_usage_unavailable"},
+                "usage right now",
+            ),
+            (
+                503,
+                {"type": "server_error", "code": "subscription_sharing_user_unavailable"},
+                "right now",
+            ),
+            (
+                400,
+                {
+                    "type": "invalid_request_error",
+                    "code": "subscription_sharing_unsupported_capability",
+                },
+                "API key",
+            ),
+        ],
+    )
+    def test_a_real_turn_openai_refuses_shows_the_plan_sentence(
+        self, keyless_row, signed_in, issuer, loopback_only, monkeypatch, status, error, words
+    ):
+        monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+        issuer.knobs.responses_status = status
+        issuer.knobs.responses_error = {"error": {**error, "message": "Plan usage problem."}}
+
+        events = run_turn(plan_model(keyless_row))
+        translator = EventTranslator(1, model=f"chatgpt/{SHARED_NAME}")
+        frames = [frame for event in events for frame in translator.translate(event)]
+        errors = [frame for frame in frames if isinstance(frame, Error)]
+
+        assert errors, [getattr(event, "event", "") for event in events]
+        assert errors[-1].kind == ErrorKind.PROVIDER
+        assert words in errors[-1].message
+        assert "OpenAI" not in errors[-1].message
+        assert signed_in["tokens"]["access"] not in errors[-1].message
+
+    @pytest.mark.parametrize(
+        ("slug", "kind"),
+        [
+            ("throttling_error", ErrorKind.PROVIDER),
+            ("internal_server_error", ErrorKind.PROVIDER),
+            ("model_provider_error", ErrorKind.PROVIDER),
+            ("model_authentication_error", ErrorKind.PROVIDER),
+        ],
+    )
+    def test_a_run_error_named_by_its_slug_is_classified_as_its_class(self, slug, kind):
+        translator = EventTranslator(1, model=f"openai/{SHARED_NAME}")
+
+        frames = translator.translate(
+            Event(event="RunError", error_type=slug, content="Provider said no.")
+        )
+
+        errors = [frame for frame in frames if isinstance(frame, Error)]
+        assert errors[-1].kind == kind
+
     def test_a_refused_bearer_on_a_plan_turn_asks_for_a_new_sign_in(self):
         class AuthenticationError(Exception):
             llm_provider = "openai"
@@ -1152,6 +1219,45 @@ class TestTheImport:
         assert response.status_code == 200, response.get_json()
         assert store.record() is not None
 
+    @pytest.mark.parametrize(
+        ("knob", "sentence"),
+        [
+            pytest.param("jwks", chatgpt_oauth._KEYS_UNAVAILABLE, id="keys unavailable"),
+            pytest.param("save", chatgpt_oauth._SAVE_FAILED, id="not saved"),
+            pytest.param("renewal", chatgpt_oauth._IMPORT_CHECK_LATER, id="renewal unavailable"),
+        ],
+    )
+    def test_a_record_that_cannot_be_checked_or_kept_right_now_is_a_503(
+        self, client, issuer, store, knob, sentence
+    ):
+        record = issuer.credential_file(saved_ago=2 * 3600 if knob == "renewal" else 0)
+        if knob == "jwks":
+            issuer.knobs.jwks_status = 503
+        elif knob == "save":
+            store.save_ok = False
+        else:
+            issuer.knobs.refresh_status = 503
+            issuer.knobs.refresh_error = "server_error"
+
+        response = upload(client, new_code(client), record)
+
+        assert response.status_code == 503
+        assert response.get_json()["message"] == sentence
+        assert store.record() is None
+
+    def test_a_record_saved_earlier_and_uploaded_late_is_renewed_and_kept(
+        self, client, issuer, store
+    ):
+        record = issuer.credential_file(saved_ago=6 * 3600)
+
+        response = upload(client, new_code(client), record)
+
+        assert response.status_code == 200, response.get_json()
+        kept = store.record()
+        assert kept["transferred"] is True
+        assert kept["tokens"]["refresh"] != record["refresh_token"]
+        assert issuer.refresh_presented == [record["refresh_token"]]
+
     def test_nothing_from_the_upload_reaches_a_response_or_a_log(self, client, issuer, caplog):
         caplog.set_level(logging.DEBUG)
         record = issuer.credential_file()
@@ -1172,6 +1278,115 @@ class TestTheImport:
             assert secret not in replies
             assert secret not in caplog.text
         assert "trader@example.com" not in replies
+
+
+def _load_probe():
+    spec = importlib.util.spec_from_file_location(
+        "chatgpt_plan_probe", PROJECT_ROOT / "scripts" / "chatgpt_plan_probe.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class TestTheProbe:
+    def test_it_checks_the_sign_in_the_list_and_one_turn_and_shows_no_secret(
+        self, signed_in, issuer, loopback_only, capsys, monkeypatch
+    ):
+        monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+        said: list[str] = []
+
+        assert _load_probe().probe(say=said.append) == 0
+
+        text = " | ".join(said)
+        assert f"Responses request:  completed on {SHARED_NAME}, answer 'ok'" in text
+        assert "Account:            trader@example.com" in text
+        assert len(responses_seen(issuer)) == 1
+        assert issuer.refresh_presented == []
+        for value in signed_in["tokens"].values():
+            if isinstance(value, str):
+                assert value not in text
+        assert signed_in["client_id"] not in text
+        printed = capsys.readouterr()
+        for value in signed_in["tokens"].values():
+            if isinstance(value, str):
+                assert value not in printed.out + printed.err
+
+    def test_it_never_renews_an_access_token_about_to_run_out(self, issuer, store, loopback_only):
+        seed(store, issuer.stored_record(expires_in=300))
+        probe = _load_probe()
+        said: list[str] = []
+
+        assert probe.probe(say=said.append) == 1
+
+        assert said[-1] == probe.RENEW_FIRST
+        assert issuer.refresh_presented == []
+        assert issuer.token_posts("refresh_token") == []
+        assert responses_seen(issuer) == []
+        assert issuer.inference_requests("/v1/models") == []
+
+
+class TestTheWireContract:
+    def test_the_login_reply_the_frontend_test_reads_is_the_one_the_route_sends(
+        self, client, loopback_only
+    ):
+        fixture = json.loads(
+            (
+                PROJECT_ROOT / "frontend" / "src" / "api" / "fixtures" / "chatgpt-login-reply.json"
+            ).read_text(encoding="utf-8")
+        )
+        try:
+            sent = client.post("/agent/api/chatgpt/login", json={}).get_json()
+        finally:
+            chatgpt_oauth.cancel_login()
+
+        assert set(sent) == set(fixture)
+        assert set(sent["data"]) == set(fixture["data"])
+        assert "authorization_url" not in sent["data"]
+        for name in ("authorization_url", "flow_id"):
+            assert isinstance(sent[name], str) and sent[name]
+        assert isinstance(sent["expires_at"], float)
+        fixed = query(fixture["authorization_url"])
+        assert set(query(sent["authorization_url"])) == set(fixed)
+        assert fixed["client_id"] == "dynamic_agent_client"
+        assert fixed["redirect_uri"].startswith("http://127.0.0.1:")
+        assert sent["authorization_url"].split("?")[0] == fixture["authorization_url"].split("?")[0]
+
+    def test_the_panel_test_quotes_the_sentences_the_server_sends(self):
+        source = (
+            PROJECT_ROOT
+            / "frontend"
+            / "src"
+            / "components"
+            / "agent"
+            / "config"
+            / "ChatGptSubscriptionPanel.test.tsx"
+        ).read_text(encoding="utf-8")
+
+        for sentence in (
+            chatgpt_oauth._NOT_REVOKED_MESSAGE,
+            chatgpt_oauth._TRANSFERRED_MESSAGE,
+            chatgpt_oauth._ACCOUNT_REMOVED_MESSAGE,
+            chatgpt_oauth._DIFFERENT_ACCOUNT,
+        ):
+            assert sentence in source, sentence
+
+    def test_the_security_audit_knows_the_upload_is_meant_to_be_public(self, monkeypatch):
+        monkeypatch.syspath_prepend(str(PROJECT_ROOT / ".claude" / "skills" / "security-audit"))
+        import audit
+
+        monkeypatch.setattr(audit, "findings", [])
+        public = [
+            row
+            for row in audit.check_route_protection()
+            if Path(row["file"]).name == "agent.py" and "/chatgpt/" in row["path"]
+        ]
+
+        assert public == []
+        assert any(re.search(p, "/api/chatgpt/import") for p in audit.PUBLIC_ROUTE_ALLOWLIST)
+        assert not any(
+            re.search(p, "/api/chatgpt/import-code") for p in audit.PUBLIC_ROUTE_ALLOWLIST
+        )
 
 
 class TestTheSignInTool:

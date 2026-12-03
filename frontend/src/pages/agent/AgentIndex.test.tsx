@@ -36,6 +36,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     fingerprint: '',
     plan_usage_allowed: false,
     transferred: false,
+    account_saved: false,
     direct_sign_in: false,
     old_sign_in_removed: oldSignInRemoved,
     login: { state: 'idle', flow_id: null, expires_at: null, message: '' },

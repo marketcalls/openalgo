@@ -87,6 +87,7 @@ beforeEach(() => {
     fingerprint: '...9f2c sha256:0123456789ab',
     plan_usage_allowed: true,
     transferred: false,
+    account_saved: true,
     direct_sign_in: true,
     old_sign_in_removed: false,
     login: { state: 'authorised', flow_id: null, expires_at: null, message: '' },

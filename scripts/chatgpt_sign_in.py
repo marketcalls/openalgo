@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import calendar
 import getpass
 import hashlib
 import hmac
@@ -70,6 +71,7 @@ UPLOAD_TIMEOUT_SECONDS = 90
 MAX_RESPONSE_BYTES = 1_048_576
 MAX_RECORD_BYTES = 65_536
 CODE_ATTEMPTS = 3
+REFRESH_TOKEN_LIFETIME_SECONDS = 30 * 86_400
 
 HOST_ID_PATTERN = re.compile(
     r"urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
@@ -95,7 +97,15 @@ BAD_SERVER = (
 PORT_BUSY = "Could not open a port on 127.0.0.1 for the sign-in. Close other sign-ins and retry."
 UNREADABLE_FILE = "{path} is not a sign-in saved by this tool."
 CONFIG_FAILED = "Could not save this tool's settings in {path}."
-NOT_SAVED = "Nothing was saved, so run the tool again to sign in."
+NOT_SAVED = (
+    "Your OpenAlgo server did not confirm the sign-in. Check ChatGPT in OpenAlgo's agent "
+    "settings, and if it is not connected, run the tool again."
+)
+NEW_CODE = "Make a new import code in OpenAlgo's agent settings and enter it to try again."
+TOO_OLD = (
+    "{path} was saved more than 30 days ago, and ChatGPT no longer accepts a sign-in that old. "
+    "Run the tool again to sign in."
+)
 
 PAGE_DONE = (
     "OpenAlgo's sign-in tool received ChatGPT's answer. You can close this tab and return to "
@@ -523,6 +533,9 @@ def upload(
 ) -> bool:
     """Upload the record to the trader's server with an import code asked for here.
 
+    A wrong code, or a server that could not check or keep the sign-in right
+    now (a 5xx answer), asks for a new code; any other refusal ends the upload.
+
     Returns:
         True when the server stored the sign-in.
 
@@ -530,7 +543,7 @@ def upload(
         ToolError: When the server address is not acceptable or cannot be reached.
     """
     url = import_url(server)
-    for _attempt in range(CODE_ATTEMPTS):
+    for attempt in range(1, CODE_ATTEMPTS + 1):
         code = ask_code(
             "Import code (OpenAlgo, agent settings, ChatGPT, make an import code): "
         ).strip()
@@ -548,8 +561,10 @@ def upload(
             say(message or "ChatGPT is connected to your OpenAlgo server.")
             return True
         say(message or f"Your OpenAlgo server answered HTTP {status}.")
-        if status != 403:
+        if status != 403 and status < 500:
             return False
+        if status >= 500 and attempt < CODE_ATTEMPTS and "import code" not in message:
+            say(NEW_CODE)
     return False
 
 
@@ -560,14 +575,27 @@ def save(path: Path, record: dict[str, Any]) -> None:
     write_private(path, json.dumps(record))
 
 
+def _saved_at(record: dict[str, Any]) -> float | None:
+    saved_at = record.get("saved_at")
+    if not isinstance(saved_at, str):
+        return None
+    try:
+        return float(calendar.timegm(time.strptime(saved_at, "%Y-%m-%dT%H:%M:%SZ")))
+    except ValueError:
+        return None
+
+
 def load(path: Path) -> dict[str, Any]:
-    """Read a record saved with :func:`save`."""
+    """Read a record saved with :func:`save`, refusing one too old for ChatGPT to renew."""
     try:
         record = json.loads(_read_small(path) or "")
     except ValueError:
         record = None
     if not isinstance(record, dict) or not isinstance(record.get("refresh_token"), str):
         raise ToolError(UNREADABLE_FILE.format(path=path))
+    saved = _saved_at(record)
+    if saved is not None and saved < time.time() - REFRESH_TOKEN_LIFETIME_SECONDS:
+        raise ToolError(TOO_OLD.format(path=path))
     return record
 
 

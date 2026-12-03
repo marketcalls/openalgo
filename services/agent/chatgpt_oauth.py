@@ -42,6 +42,7 @@ of the record under ``_lock`` and waits for the refresh thread with
 from __future__ import annotations
 
 import base64
+import collections
 import copy
 import hashlib
 import hmac
@@ -156,6 +157,9 @@ MAX_RESPONSE_BYTES = 1_048_576
 ID_TOKEN_ALGORITHMS = ("RS256", "ES256")
 ID_TOKEN_LEEWAY_SECONDS = 30
 MAX_TOKEN_LIFETIME_SECONDS = 86_400
+# OpenAI (developers.openai.com/siwc/token-sharing-open-source/, read 4 Dec
+# 2026): a refresh token lasts 30 days and rotates on each use.
+REFRESH_TOKEN_LIFETIME_SECONDS = 30 * 86_400
 
 REFRESH_WAIT_SECONDS = 50.0
 COMMIT_WAIT_SECONDS = 30.0
@@ -270,6 +274,19 @@ _IMPORT_NO_PLAN = (
     "This sign-in does not allow ChatGPT plan usage. Run the sign-in tool again and allow plan "
     "usage."
 )
+_IMPORT_ENDED = (
+    "ChatGPT no longer accepts this sign-in, because it is too old or was ended. Nothing was "
+    "changed. Run the sign-in tool again."
+)
+_IMPORT_CHECK_LATER = (
+    "ChatGPT could not check this sign-in right now. Nothing was changed. Get a new import code "
+    "and try again shortly."
+)
+_IMPORT_SLOW = (
+    "ChatGPT is taking too long to check this sign-in. In a minute, look at ChatGPT in "
+    "OpenAlgo's agent settings: if it shows as connected, the sign-in arrived. If not, get a new "
+    "import code and try again."
+)
 
 _REVOKED_MESSAGE = "ChatGPT is disconnected and OpenAlgo's access to your plan was revoked."
 _NOT_REVOKED_MESSAGE = (
@@ -291,11 +308,36 @@ _PAGE_INVALID = (
     "This sign-in link is not valid or has expired. Return to OpenAlgo and start the sign-in again."
 )
 
+_TRANSIENT_SENTENCES = frozenset(
+    {
+        _UNREACHABLE,
+        _KEYS_UNAVAILABLE,
+        _RENEW_LATER,
+        _RENEW_SLOW,
+        _SLOW_ANSWER,
+        _SAVE_FAILED,
+        _READ_FAILED,
+        _HOST_ID_FAILED,
+        _UNEXPECTED,
+        _IMPORT_CHECK_LATER,
+        _IMPORT_SLOW,
+    }
+)
+
 _real_sleep = _original_module("time").sleep
 
 
 class ChatGptOAuthError(RuntimeError):
     """A ChatGPT sign-in operation failed; ``str()`` is the trader's sentence."""
+
+    @property
+    def transient(self) -> bool:
+        """Whether the same request may succeed later: a network, server or storage failure.
+
+        Returns:
+            True for a failure that says nothing about the sign-in itself.
+        """
+        return str(self) in _TRANSIENT_SENTENCES
 
 
 _issuer = ISSUER
@@ -367,6 +409,11 @@ class _AgentDbStore:
 
         return agent_db.delete_secret(SECRET_NAME)
 
+    def present(self) -> bool:
+        from database import agent_db
+
+        return agent_db.has_secret(SECRET_NAME)
+
     def legacy_present(self) -> bool:
         from database import agent_db
 
@@ -428,6 +475,8 @@ class _Stored:
 class _Identity:
     subject: str = field(repr=False)
     email: str | None = field(default=None, repr=False)
+    issued_at: float = 0.0
+    expires_at: float = 0.0
 
 
 def _text(value: Any, limit: int = 65_536) -> bool:
@@ -535,6 +584,24 @@ _lock = Lock()
 _cache: Any = _UNLOADED
 _cache_generation = 0
 _retry_client_id: str | None = None
+_spent: collections.deque[bytes] = collections.deque(maxlen=32)
+
+
+def _token_digest(token: str) -> bytes:
+    return hashlib.sha256(token.encode("utf-8")).digest()
+
+
+def _note_spent(refresh_token: str) -> None:
+    """Remember, as a digest, a refresh token this process presented or revoked."""
+    digest = _token_digest(refresh_token)
+    with _lock:
+        _spent.append(digest)
+
+
+def _was_spent(refresh_token: str) -> bool:
+    digest = _token_digest(refresh_token)
+    with _lock:
+        return digest in _spent
 
 
 def _stored() -> _Stored:
@@ -569,11 +636,50 @@ def _publish(record: dict[str, Any] | None) -> None:
         _cache_generation += 1
 
 
+def _latest() -> _Stored:
+    """The record to change, read again from the database on the refresh thread.
+
+    Another process on the same database (a second worker, or a server
+    started beside this one) may have rotated the refresh token since this
+    process cached the row, and presenting the spent one would end the
+    sign-in. OpenAI
+    (developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions,
+    read 4 Dec 2026): serialize refreshes for a session so two processes do not
+    race a rotating token. The cached copy wins only when the row still holds a
+    refresh token this process already spent, which means saving its successor
+    failed here; a row that cannot be read, or reads as empty, leaves the
+    cached copy in use.
+
+    Raises:
+        ChatGptOAuthError: When the database could not be read.
+    """
+    cached = _stored()
+    try:
+        row = _on_hub(_read_stored)
+    except Exception as exc:
+        logger.error("Could not read the ChatGPT sign-in: %s", type(exc).__name__)
+        raise ChatGptOAuthError(_READ_FAILED) from None
+    if row.record is None or row.record == cached.record:
+        return cached
+    tokens = row.record.get("tokens")
+    if tokens and tokens["refresh"] and _was_spent(tokens["refresh"]):
+        return cached
+    _publish(row.record)
+    logger.info("The saved ChatGPT sign-in was changed outside this process; using the saved one")
+    return _Stored(record=copy.deepcopy(row.record))
+
+
+def _delete_record() -> bool:
+    """Delete the saved record; True only when no row is left."""
+    if _on_hub(_store.delete):
+        return True
+    return not _on_hub(_store.present)
+
+
 def _persist(record: dict[str, Any] | None) -> bool:
     """Write the record (None deletes it) and publish it to readers on success."""
     if record is None:
-        _on_hub(_store.delete)
-        ok = True
+        ok = _delete_record()
     else:
         ok = bool(_on_hub(_store.save, _canonical(record)))
     if ok:
@@ -732,9 +838,17 @@ def _identity_keys(client: httpx.Client) -> jwt.PyJWKSet:
 
 
 def _verify_id_token(
-    keys: jwt.PyJWKSet, token: str, client_id: str, *, nonce: str | None
+    keys: jwt.PyJWKSet,
+    token: str,
+    client_id: str,
+    *,
+    nonce: str | None,
+    require_unexpired: bool = True,
 ) -> _Identity:
     """Signature, issuer, audience equal to ``client_id``, expiry and nonce.
+
+    ``require_unexpired=False`` still requires ``exp`` and ``iat`` and checks
+    everything else; the caller decides what an expired token means.
 
     Raises:
         ChatGptOAuthError: On any mismatch.
@@ -754,11 +868,19 @@ def _verify_id_token(
             audience=client_id,
             issuer=_issuer,
             leeway=ID_TOKEN_LEEWAY_SECONDS,
-            options={"require": ["iss", "aud", "sub", "exp", "iat"]},
+            options={
+                "require": ["iss", "aud", "sub", "exp", "iat"],
+                "verify_exp": require_unexpired,
+            },
         )
         subject = claims.get("sub")
         if not _text(subject, 512):
             raise ValueError("no subject")
+        issued_at, expires_at = claims.get("iat"), claims.get("exp")
+        if not _number(issued_at) or not _number(expires_at):
+            raise ValueError("no lifetime")
+        if issued_at > time.time() + ID_TOKEN_LEEWAY_SECONDS:
+            raise ValueError("issued in the future")
         audience = claims.get("aud")
         if isinstance(audience, list) and len(audience) > 1 and claims.get("azp") != client_id:
             raise ValueError("ambiguous audience")
@@ -771,7 +893,12 @@ def _verify_id_token(
         email = claims.get("email")
     except Exception:
         raise ChatGptOAuthError(_UNVERIFIED) from None
-    return _Identity(subject=subject, email=email if _text(email, 320) else None)
+    return _Identity(
+        subject=subject,
+        email=email if _text(email, 320) else None,
+        issued_at=float(issued_at),
+        expires_at=float(expires_at),
+    )
 
 
 class _Job:
@@ -857,7 +984,12 @@ def _shared_refresh() -> _Job:
         if fresh:
             job = _refresh_job = _Job("refresh")
     if fresh:
-        _enqueue(job)
+        try:
+            _enqueue(job)
+        except ChatGptOAuthError as exc:
+            job.error = str(exc)
+            _finish_job(job)
+            raise
     return job
 
 
@@ -873,12 +1005,61 @@ def _keep(record: dict[str, Any]) -> None:
         logger.error("The ChatGPT sign-in was not saved; this process keeps its copy in memory")
 
 
-def _clear_tokens(record: dict[str, Any]) -> None:
+def _clear_tokens(record: dict[str, Any], spent: str) -> dict[str, Any] | None:
+    """Drop the tokens unless the row now holds a newer sign-in: a compare-and-clear.
+
+    Returns:
+        The newer record, published for this process, when another process
+        saved one after ``spent`` was read; None when the tokens were dropped.
+    """
+    try:
+        row = _on_hub(_read_stored).record
+    except Exception as exc:
+        logger.error("Could not read the ChatGPT sign-in: %s", type(exc).__name__)
+        row = None
+    newer = (row or {}).get("tokens")
+    if (
+        newer
+        and newer["refresh"]
+        and newer["refresh"] != spent
+        and not _was_spent(newer["refresh"])
+    ):
+        _publish(row)
+        logger.info("Another process renewed the ChatGPT sign-in first; using its renewal")
+        return row
     _keep({key: value for key, value in record.items() if key != "tokens"})
+    return None
+
+
+def _access_of(record: dict[str, Any]) -> str:
+    """The access token of a record another process renewed, while it is still valid."""
+    tokens = record["tokens"]
+    if DIRECT_SCOPE not in tokens["scopes"]:
+        raise ChatGptOAuthError(CONSENT_SENTENCE)
+    if tokens["expires_at"] > time.time():
+        return tokens["access"]
+    raise ChatGptOAuthError(_RENEW_LATER)
+
+
+def _refresh_grant(
+    client: httpx.Client, client_id: str, refresh_token: str
+) -> tuple[int, dict[str, Any]]:
+    _note_spent(refresh_token)
+    return _request(
+        client,
+        "POST",
+        _token_url(),
+        data={
+            "grant_type": "refresh_token",
+            "client_id": client_id,
+            "refresh_token": refresh_token,
+            "resource": _resource,
+        },
+    )
 
 
 def _do_refresh(client: httpx.Client, _payload: Any) -> str:
-    stored = _stored()
+    stored = _latest()
     record = stored.record
     tokens = (record or {}).get("tokens")
     if record is None or not tokens:
@@ -896,21 +1077,14 @@ def _do_refresh(client: httpx.Client, _payload: Any) -> str:
     # Security invariant: the keys are fetched before the rotating refresh token
     # is spent, so a key outage cannot lose the sign-in.
     keys = _identity_keys(client)
-    status, body = _request(
-        client,
-        "POST",
-        _token_url(),
-        data={
-            "grant_type": "refresh_token",
-            "client_id": record["client_id"],
-            "refresh_token": tokens["refresh"],
-            "resource": _resource,
-        },
-    )
+    spent = tokens["refresh"]
+    status, body = _refresh_grant(client, record["client_id"], spent)
     if status != 200:
         code = _error_code(body)
         if code in TERMINAL_REFRESH_ERRORS:
-            _clear_tokens(record)
+            newer = _clear_tokens(record, spent)
+            if newer is not None:
+                return _access_of(newer)
             logger.warning("ChatGPT ended the saved sign-in; its tokens were cleared")
             raise ChatGptOAuthError(SIGN_IN_AGAIN_SENTENCE)
         if code == "invalid_client":
@@ -923,7 +1097,9 @@ def _do_refresh(client: httpx.Client, _payload: Any) -> str:
             if identity.subject != record["subject"]:
                 raise ChatGptOAuthError(_UNVERIFIED)
     except Exception:
-        _clear_tokens(record)
+        newer = _clear_tokens(record, spent)
+        if newer is not None:
+            return _access_of(newer)
         logger.warning("ChatGPT's renewed sign-in could not be verified; its tokens were cleared")
         raise ChatGptOAuthError(_RENEW_UNVERIFIED) from None
     _keep({**record, "tokens": renewed})
@@ -935,7 +1111,7 @@ def _do_refresh(client: httpx.Client, _payload: Any) -> str:
 
 def _do_commit(_client: httpx.Client, payload: Any) -> bool:
     flow, client_id, identity, tokens = payload
-    stored = _stored()
+    stored = _latest()
     if _identity_of(stored.record) != flow.previous:
         raise ChatGptOAuthError(_CHANGED_DURING)
     if stored.record is not None and stored.record["subject"] != identity.subject:
@@ -958,6 +1134,7 @@ def _do_commit(_client: httpx.Client, payload: Any) -> bool:
 
 def _revoke(client: httpx.Client, record: dict[str, Any]) -> bool:
     refresh = record["tokens"]["refresh"]
+    _note_spent(refresh)
     try:
         status, body = _request(client, "GET", f"{_issuer}/.well-known/openid-configuration")
     except ChatGptOAuthError:
@@ -994,10 +1171,18 @@ def _revoke(client: httpx.Client, record: dict[str, Any]) -> bool:
 
 
 def _do_forget(client: httpx.Client, forget_account: bool) -> SignOut:
-    stored = _stored()
+    global _retry_client_id
+    if forget_account:
+        with _lock:
+            _retry_client_id = None
+    stored = _latest()
     record = stored.record
     if record is None:
-        if not (stored.unreadable or forget_account) or not _on_hub(_store.delete):
+        if not (stored.unreadable or forget_account):
+            return SignOut(removed=False, revoked=True, transferred=False, message=_NOTHING_MESSAGE)
+        if not _on_hub(_store.delete):
+            if _on_hub(_store.present):
+                raise ChatGptOAuthError(_SAVE_FAILED)
             return SignOut(removed=False, revoked=True, transferred=False, message=_NOTHING_MESSAGE)
         _publish(None)
         if stored.unreadable:
@@ -1038,28 +1223,74 @@ def _do_forget(client: httpx.Client, forget_account: bool) -> SignOut:
     return SignOut(removed=True, revoked=revoked, transferred=transferred, message=message)
 
 
+def _renew_transferred(
+    client: httpx.Client,
+    keys: jwt.PyJWKSet,
+    client_id: str,
+    subject: str,
+    tokens: dict[str, Any],
+) -> dict[str, Any]:
+    """Renew a transferred record whose ID token expired, and verify the successor.
+
+    A successful renewal proves the refresh token is live for this
+    registration, and the successor's fresh ID token proves the account.
+
+    Raises:
+        ChatGptOAuthError: When ChatGPT refuses, cannot answer, or the
+            successor does not verify.
+    """
+    status, body = _refresh_grant(client, client_id, tokens["refresh"])
+    if status != 200:
+        code = _error_code(body)
+        if code in TERMINAL_REFRESH_ERRORS or code == "invalid_client":
+            raise ChatGptOAuthError(_IMPORT_ENDED)
+        raise ChatGptOAuthError(_IMPORT_CHECK_LATER)
+    try:
+        renewed = _token_set(body, previous=tokens)
+        if body.get("id_token") is not None:
+            identity = _verify_id_token(keys, renewed["id"], client_id, nonce=None)
+            if identity.subject != subject:
+                raise ChatGptOAuthError(_UNVERIFIED)
+    except Exception:
+        raise ChatGptOAuthError(_UNVERIFIED) from None
+    if DIRECT_SCOPE not in renewed["scopes"]:
+        raise ChatGptOAuthError(_IMPORT_NO_PLAN)
+    return renewed
+
+
 def _do_import(client: httpx.Client, payload: dict[str, Any]) -> dict[str, Any]:
     keys = _identity_keys(client)
-    identity = _verify_id_token(keys, payload["id"], payload["client_id"], nonce=None)
+    identity = _verify_id_token(
+        keys, payload["id"], payload["client_id"], nonce=None, require_unexpired=False
+    )
+    now = time.time()
+    if identity.issued_at < now - REFRESH_TOKEN_LIFETIME_SECONDS:
+        raise ChatGptOAuthError(_IMPORT_ENDED)
     claimed = payload.get("claimed_subject")
     if claimed is not None and claimed != identity.subject:
         raise ChatGptOAuthError(_UNVERIFIED)
-    stored = _stored()
+    stored = _latest()
     if stored.record is not None and stored.record["subject"] != identity.subject:
         raise ChatGptOAuthError(_DIFFERENT_ACCOUNT)
     host_id = _on_hub(_host_id)
+    tokens: dict[str, Any] = {
+        "access": payload["access"],
+        "refresh": payload["refresh"],
+        "id": payload["id"],
+        "scopes": payload["scopes"],
+        "expires_at": payload["expires_at"],
+    }
+    if identity.expires_at + ID_TOKEN_LEEWAY_SECONDS <= now:
+        tokens = _renew_transferred(client, keys, payload["client_id"], identity.subject, tokens)
+        logger.info(
+            "A ChatGPT sign-in uploaded after its ID token expired was renewed and verified"
+        )
     record: dict[str, Any] = {
         "client_id": payload["client_id"],
         "subject": identity.subject,
         "host_id": host_id,
         "transferred": True,
-        "tokens": {
-            "access": payload["access"],
-            "refresh": payload["refresh"],
-            "id": payload["id"],
-            "scopes": payload["scopes"],
-            "expires_at": payload["expires_at"],
-        },
+        "tokens": tokens,
     }
     if identity.email:
         record["email"] = identity.email
@@ -1114,9 +1345,12 @@ def status() -> dict[str, Any]:
     """What the settings panel shows. Never a token, a code or a state.
 
     Returns:
-        ``{provider, authorised, signed_in, plan_usage_allowed, email,
-        fingerprint, transferred, access_token_expires_at,
+        ``{provider, authorised, signed_in, account_saved, plan_usage_allowed,
+        email, fingerprint, transferred, access_token_expires_at,
         access_token_expired, reconnect_required, message, login}``.
+        ``account_saved`` is whether a ChatGPT account and its registration
+        are saved, with or without tokens: a sign-in as another account is
+        refused until ``forget(forget_account=True)`` removes it.
     """
     from database.agent_db import fingerprint
 
@@ -1136,6 +1370,7 @@ def status() -> dict[str, Any]:
         "provider": PROVIDER_ID,
         "authorised": ready,
         "signed_in": signed_in,
+        "account_saved": bool(record),
         "plan_usage_allowed": allowed,
         "email": record.get("email"),
         "fingerprint": fingerprint(record["client_id"]) if record else None,
@@ -1208,17 +1443,20 @@ def verify_and_store_record(record: Mapping[str, Any]) -> dict[str, Any]:
        ``issuer`` OpenAI's when present.
     2. The granted scopes include ``chatgpt.tokens.use.direct``.
     3. The ID token: signature against the issuer's published keys (RS256 or
-       ES256), issuer, audience equal to the record's ``client_id``, and
-       expiry, so a record must be imported before its ID token expires. No
-       nonce: the authorization happened on the other computer.
+       ES256), issuer, audience equal to the record's ``client_id``, and an
+       ``iat`` within a refresh token's 30-day life. No nonce: the
+       authorization happened on the other computer.
     4. The account comes from the verified ``sub`` only. A ``subject`` in the
        record that differs is refused, and so is any account other than the
        one this server already holds a sign-in for (with or without tokens).
+    5. A record whose ID token has expired (one saved with the tool's
+       ``--save`` and uploaded later) is renewed once before it is stored, and
+       the renewed ID token must verify and name the same account.
 
     The record is stored as ``oauth:chatgpt_plan`` with this server's own host
     id and ``transferred: true``, so a later Disconnect reports
-    ``revoked: false``. The keys are fetched on the ``chatgpt-refresh`` thread
-    and the caller waits with ``wait_for``, so this is safe from a request.
+    ``revoked: false``. The work runs on the ``chatgpt-refresh`` thread and
+    the caller waits with ``wait_for``, so this is safe from a request.
     Nothing from the record reaches a log, an exception message or the return.
 
     Args:
@@ -1228,7 +1466,8 @@ def verify_and_store_record(record: Mapping[str, Any]) -> dict[str, Any]:
         ``{"email": str | None, "plan_usage_allowed": True}``.
 
     Raises:
-        ChatGptOAuthError: With the trader's sentence.
+        ChatGptOAuthError: With the trader's sentence; ``transient`` when the
+            same record may be accepted later.
     """
     if not isinstance(record, Mapping):
         raise ChatGptOAuthError(_IMPORT_INVALID)
@@ -1266,7 +1505,7 @@ def verify_and_store_record(record: Mapping[str, Any]) -> dict[str, Any]:
         "expires_at": _expiry_of(record),
         "claimed_subject": subject,
     }
-    return _await(_enqueue(_Job("import", payload)), IMPORT_WAIT_SECONDS, _SLOW_ANSWER)
+    return _await(_enqueue(_Job("import", payload)), IMPORT_WAIT_SECONDS, _IMPORT_SLOW)
 
 
 def is_subscription_model(model_id: str | None) -> bool:
@@ -1682,8 +1921,9 @@ def forget(*, forget_account: bool = False) -> SignOut:
     The revocation endpoint comes from OpenAI's OpenID configuration and must
     share the issuer's origin; the refresh token is posted up to twice. The
     issued client id and account stay, so a later sign-in reuses the
-    registration, unless ``forget_account`` removes them too. A transferred
-    sign-in is not revoked remotely, and says so.
+    registration, unless ``forget_account`` removes them too; the next sign-in
+    then registers anew with ``dynamic_agent_client`` and may be any account.
+    A transferred sign-in is not revoked remotely, and says so.
 
     Args:
         forget_account: Also remove the saved registration and account.
@@ -1950,3 +2190,4 @@ def _reset_for_tests() -> None:
         _claim = None
         _retry_client_id = None
         _refresh_job = None
+        _spent.clear()

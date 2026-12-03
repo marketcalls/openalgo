@@ -307,6 +307,22 @@ def _sentence(category: str | None, label: str | None) -> str:
     )
 
 
+def plan_error_sentence(text: str) -> str | None:
+    """The sentence for one of OpenAI's documented plan usage errors, or None.
+
+    Args:
+        text: The failure's own text, already redacted.
+
+    Returns:
+        The sentence when the text carries a plan error code.
+    """
+    lowered = (text or "").lower()
+    for marker, sentence in _PLAN_MARKERS:
+        if marker in lowered:
+            return sentence
+    return None
+
+
 def trader_message(
     kind: str,
     names: Iterable[str],
@@ -330,10 +346,9 @@ def trader_message(
         trader already and which is kept as it is.
     """
     if kind == ErrorKind.PROVIDER:
-        lowered = (text or "").lower()
-        for marker, sentence in _PLAN_MARKERS:
-            if marker in lowered:
-                return sentence
+        plan = plan_error_sentence(text)
+        if plan is not None:
+            return plan
         code = status_code(text, status)
         return _sentence(_category(names, text, code), provider_label(text, provider))
     if kind == ErrorKind.INTERNAL:

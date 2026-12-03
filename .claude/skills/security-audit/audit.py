@@ -55,6 +55,11 @@ PUBLIC_ROUTE_ALLOWLIST = [
     r"^/app-info", r"^/logout", r"^/callback", r"/callback$", r"^/\.well-known",
     r"^/jwks\.json", r"^/healthz", r"^/postback/", r"^/webhook/", r"/webhook/",
     r"^/initiate-oauth", r"/auth$", r"/totp$",
+    # The ChatGPT sign-in tool on another computer uploads here with no
+    # session or CSRF token. Its credential is the single-use, ten-minute,
+    # 100-bit import code that only a logged-in admin can mint; a wrong or
+    # spent code is a 403 and the route is rate limited.
+    r"^/api/chatgpt/import$",
 ]
 
 findings: list[dict] = []

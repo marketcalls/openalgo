@@ -1020,6 +1020,275 @@ def test_a_transferred_record_for_another_account_is_refused(issuer, store):
     assert store.record() == record
 
 
+def rotated_elsewhere(issuer: SyntheticIssuer, record: dict, *, expires_in: float) -> dict:
+    """The row as another process leaves it after renewing ``record``: its token spent."""
+    issuer.grants[record["tokens"]["refresh"]].used = True
+    renewed = issuer.stored_record(
+        client_id=record["client_id"],
+        subject=record["subject"],
+        email=record.get("email"),
+        host_id=record["host_id"],
+        expires_in=expires_in,
+    )
+    return {**record, "tokens": renewed["tokens"]}
+
+
+def test_a_refresh_spends_the_token_another_process_saved_not_the_cached_one(issuer, store):
+    record = seed(store, issuer.stored_record(expires_in=-10))
+    assert oauth.ensure_ready()[0] is True
+    elsewhere = rotated_elsewhere(issuer, record, expires_in=-10)
+    store.put(elsewhere)
+
+    token = oauth.access_token()
+
+    assert issuer.refresh_presented == [elsewhere["tokens"]["refresh"]]
+    saved = store.record()
+    assert saved["tokens"]["access"] == token
+    assert saved["tokens"]["refresh"] not in {
+        record["tokens"]["refresh"],
+        elsewhere["tokens"]["refresh"],
+    }
+
+
+def test_a_renewal_another_process_saved_is_used_without_renewing_again(issuer, store):
+    record = seed(store, issuer.stored_record(expires_in=-10))
+    assert oauth.ensure_ready()[0] is True
+    elsewhere = rotated_elsewhere(issuer, record, expires_in=3600)
+    store.put(elsewhere)
+
+    assert oauth.access_token() == elsewhere["tokens"]["access"]
+    assert issuer.refresh_presented == []
+    assert store.record() == elsewhere
+
+
+def test_a_spent_token_does_not_clear_a_renewal_saved_meanwhile(issuer, store, monkeypatch):
+    record = seed(store, issuer.stored_record(expires_in=-10))
+    elsewhere = rotated_elsewhere(issuer, record, expires_in=3600)
+    real_grant = oauth._refresh_grant
+
+    def raced(client, client_id, refresh_token):
+        answer = real_grant(client, client_id, refresh_token)
+        store.put(elsewhere)
+        return answer
+
+    monkeypatch.setattr(oauth, "_refresh_grant", raced)
+
+    assert oauth.access_token() == elsewhere["tokens"]["access"]
+    assert issuer.refresh_presented == [record["tokens"]["refresh"]]
+    assert store.record() == elsewhere
+    assert oauth.status()["signed_in"] is True
+
+
+def test_a_spent_token_with_no_newer_renewal_still_clears_the_tokens(issuer, store):
+    record = seed(store, issuer.stored_record(expires_in=-10))
+    issuer.grants[record["tokens"]["refresh"]].used = True
+
+    with pytest.raises(oauth.ChatGptOAuthError) as caught:
+        oauth.access_token()
+
+    assert str(caught.value) == oauth.SIGN_IN_AGAIN_SENTENCE
+    assert "tokens" not in store.record()
+
+
+def test_disconnect_revokes_the_token_another_process_saved(issuer, store):
+    record = seed(store, issuer.stored_record())
+    assert oauth.ensure_ready()[0] is True
+    elsewhere = rotated_elsewhere(issuer, record, expires_in=3600)
+    store.put(elsewhere)
+
+    result = oauth.forget()
+
+    assert result.revoked is True
+    assert [form["token"] for form in issuer.revoked] == [elsewhere["tokens"]["refresh"]]
+    assert "tokens" not in store.record()
+
+
+def test_a_refresh_that_cannot_be_queued_fails_at_once_and_the_next_one_runs(
+    issuer, store, monkeypatch
+):
+    record = seed(store, issuer.stored_record(expires_in=-10))
+    monkeypatch.setattr(oauth, "REFRESH_WAIT_SECONDS", 2.0)
+    real_enqueue = oauth._enqueue
+
+    def refuse(job):
+        raise oauth.ChatGptOAuthError(oauth._UNEXPECTED)
+
+    monkeypatch.setattr(oauth, "_enqueue", refuse)
+    started = time.monotonic()
+    with pytest.raises(oauth.ChatGptOAuthError):
+        oauth.access_token()
+    assert time.monotonic() - started < 1.0
+    assert oauth._refresh_job is None
+
+    monkeypatch.setattr(oauth, "_enqueue", real_enqueue)
+    token = oauth.access_token()
+
+    assert token == store.record()["tokens"]["access"]
+    assert issuer.refresh_presented == [record["tokens"]["refresh"]]
+
+
+def test_removing_the_account_reports_a_row_that_could_not_be_deleted(issuer, store):
+    record = seed(store, issuer.stored_record())
+    store.delete_ok = False
+
+    with pytest.raises(oauth.ChatGptOAuthError) as caught:
+        oauth.forget(forget_account=True)
+
+    assert str(caught.value) == oauth._SAVE_FAILED
+    assert store.record() == record
+    assert oauth.status()["account_saved"] is True
+
+    store.secret = "{not json"
+    oauth._reset_for_tests()
+    with pytest.raises(oauth.ChatGptOAuthError) as caught:
+        oauth.forget(forget_account=True)
+    assert str(caught.value) == oauth._SAVE_FAILED
+
+    store.delete_ok = True
+    assert oauth.forget(forget_account=True).removed is True
+    assert store.record() is None
+
+
+def test_status_says_whether_an_account_is_saved(issuer, store):
+    assert oauth.status()["account_saved"] is False
+    seed(store, issuer.stored_record())
+    assert oauth.status()["account_saved"] is True
+
+    oauth.forget()
+    shown = oauth.status()
+    assert shown["signed_in"] is False
+    assert shown["account_saved"] is True
+
+    assert oauth.forget(forget_account=True).message == oauth._ACCOUNT_REMOVED_MESSAGE
+    assert oauth.status()["account_saved"] is False
+
+
+def test_after_removing_the_account_another_account_can_sign_in(issuer, store):
+    record = seed(store, issuer.stored_record(subject="user-1"))
+    oauth.forget()
+    refused, _callback = sign_in(issuer, subject="user-2", email="other@example.com")
+    assert refused.state == oauth.LOGIN_FAILED
+    assert "remove the saved account" in refused.message
+    assert store.record()["subject"] == "user-1"
+
+    oauth.forget(forget_account=True)
+    snapshot = oauth.start_login()
+    params = query(snapshot.authorization_url)
+    assert params["client_id"] == "dynamic_agent_client"
+    assert params["ext_agent_host_id"] == record["host_id"]
+    callback = issuer.approve(
+        snapshot.authorization_url,
+        subject="user-2",
+        email="other@example.com",
+        issue_client_id="app_issued_openalgo_2",
+    )
+    assert browser_get(callback)[0] == 200
+    done = wait_until_done()
+
+    assert done.state == oauth.LOGIN_AUTHORISED, done.message
+    saved = store.record()
+    assert saved["subject"] == "user-2"
+    assert saved["client_id"] == "app_issued_openalgo_2"
+    assert oauth.status()["email"] == "other@example.com"
+
+
+def test_after_removing_the_account_another_account_can_be_transferred(issuer, store):
+    seed(store, issuer.stored_record(subject="user-1"))
+    oauth.forget(forget_account=True)
+
+    oauth.verify_and_store_record(issuer.credential_file(subject="user-2"))
+
+    assert store.record()["subject"] == "user-2"
+
+
+def test_removing_the_account_drops_a_failed_sign_ins_issued_client(issuer, store):
+    issuer.knobs.exchange_status = 400
+    failed, _callback = sign_in(issuer)
+    assert failed.state == oauth.LOGIN_FAILED
+    oauth.cancel_login()
+
+    oauth.forget(forget_account=True)
+
+    assert query(oauth.start_login().authorization_url)["client_id"] == "dynamic_agent_client"
+
+
+def test_a_record_uploaded_after_its_id_token_expired_is_renewed_and_kept(issuer, store):
+    credential = issuer.credential_file(saved_ago=2 * 3600)
+
+    summary = oauth.verify_and_store_record(credential)
+
+    assert summary == {"email": "trader@example.com", "plan_usage_allowed": True}
+    assert issuer.refresh_presented == [credential["refresh_token"]]
+    saved = store.record()
+    assert saved["transferred"] is True
+    assert saved["subject"] == "user-1"
+    assert saved["tokens"]["refresh"] != credential["refresh_token"]
+    assert saved["tokens"]["id"] != credential["id_token"]
+    assert saved["tokens"]["expires_at"] == pytest.approx(time.time() + 3600, abs=30)
+    assert oauth.access_token() == saved["tokens"]["access"]
+    assert len(issuer.refresh_presented) == 1
+
+
+def test_a_record_with_a_live_id_token_is_kept_without_renewing(issuer, store):
+    credential = issuer.credential_file(saved_ago=600)
+
+    oauth.verify_and_store_record(credential)
+
+    assert issuer.refresh_presented == []
+    assert store.record()["tokens"]["refresh"] == credential["refresh_token"]
+
+
+def test_a_record_older_than_a_refresh_token_lives_is_refused_untouched(issuer, store):
+    credential = issuer.credential_file(saved_ago=oauth.REFRESH_TOKEN_LIFETIME_SECONDS + 3600)
+
+    with pytest.raises(oauth.ChatGptOAuthError) as caught:
+        oauth.verify_and_store_record(credential)
+
+    assert str(caught.value) == oauth._IMPORT_ENDED
+    assert caught.value.transient is False
+    assert issuer.refresh_presented == []
+    assert store.record() is None
+
+
+@pytest.mark.parametrize(
+    "knobs, sentence, transient",
+    [
+        ({"refresh_status": 400, "refresh_error": "invalid_grant"}, oauth._IMPORT_ENDED, False),
+        (
+            {"refresh_status": 400, "refresh_error": "refresh_token_reused"},
+            oauth._IMPORT_ENDED,
+            False,
+        ),
+        ({"refresh_status": 401, "refresh_error": "invalid_client"}, oauth._IMPORT_ENDED, False),
+        ({"refresh_status": 503, "refresh_error": "server_error"}, oauth._IMPORT_CHECK_LATER, True),
+        ({"refresh_subject": "user-2"}, oauth._UNVERIFIED, False),
+        ({"refresh_key": "rogue"}, oauth._UNVERIFIED, False),
+        ({"refresh_scope": " ".join(WITHOUT_DIRECT)}, oauth._IMPORT_NO_PLAN, False),
+    ],
+)
+def test_a_late_record_whose_renewal_fails_is_refused(issuer, store, knobs, sentence, transient):
+    credential = issuer.credential_file(saved_ago=2 * 3600)
+    for name, value in knobs.items():
+        setattr(issuer.knobs, name, value)
+
+    with pytest.raises(oauth.ChatGptOAuthError) as caught:
+        oauth.verify_and_store_record(credential)
+
+    assert str(caught.value) == sentence
+    assert caught.value.transient is transient
+    assert store.record() is None
+    for value in credential.values():
+        if isinstance(value, str) and len(value) > 20:
+            assert value not in str(caught.value)
+
+
+def test_transient_failures_are_the_ones_worth_trying_again():
+    for sentence in (oauth._RENEW_LATER, oauth._KEYS_UNAVAILABLE, oauth._IMPORT_SLOW):
+        assert oauth.ChatGptOAuthError(sentence).transient is True
+    for sentence in (oauth.SIGN_IN_AGAIN_SENTENCE, oauth._UNVERIFIED, oauth._IMPORT_INVALID):
+        assert oauth.ChatGptOAuthError(sentence).transient is False
+
+
 @pytest.mark.parametrize("peer", ["127.0.0.1", "127.0.0.2", "::1", "::ffff:127.0.0.1"])
 def test_a_loopback_peer_with_no_forwarding_header_may_start(peer):
     assert oauth.direct_sign_in_refusal(peer, Headers()) is None
@@ -1268,6 +1537,7 @@ def test_status_describes_the_sign_in_and_shows_none_of_it(issuer, store):
         "provider",
         "authorised",
         "signed_in",
+        "account_saved",
         "plan_usage_allowed",
         "email",
         "fingerprint",

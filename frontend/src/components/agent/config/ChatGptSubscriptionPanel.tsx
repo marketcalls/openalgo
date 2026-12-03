@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import {
   agentQueryKeys,
   CHATGPT_SIGN_IN_TOOL_FILE,
@@ -10,6 +10,7 @@ import {
   type ChatGptStatus,
   cancelChatGptLogin,
   createChatGptImportCode,
+  type DisconnectChatGptOptions,
   disconnectChatGpt,
   getChatGptStatus,
   isDirectSignInRefused,
@@ -379,6 +380,7 @@ function SignedIn({
   )
 }
 
+/** The server's sentence already says what to do in ChatGPT Settings, so the panel's own is only its fallback. */
 function DisconnectOutcome({ result }: { result: ChatGptDisconnect }) {
   const fallback = result.revoked
     ? "Disconnected. OpenAI withdrew OpenAlgo's access to your ChatGPT plan."
@@ -386,8 +388,34 @@ function DisconnectOutcome({ result }: { result: ChatGptDisconnect }) {
   return (
     <output className="block space-y-1 rounded-md border border-border px-3 py-2 text-sm text-muted-foreground">
       <span className="block">{result.message || fallback}</span>
-      {result.revoked ? null : <span className="block">{SETTINGS_SENTENCE}</span>}
+      {result.message || result.revoked ? null : <span className="block">{SETTINGS_SENTENCE}</span>}
     </output>
+  )
+}
+
+function SavedAccount({
+  email,
+  removing,
+  busy,
+  onRemove,
+}: {
+  email: string | null
+  removing: boolean
+  busy: boolean
+  onRemove: () => void
+}) {
+  return (
+    <div className="space-y-2 rounded-lg border border-border p-4">
+      <p className="text-sm font-medium">Saved ChatGPT account</p>
+      <p className="text-sm break-words text-muted-foreground">
+        {`OpenAlgo keeps the ChatGPT account it was last signed in to${email ? ` (${email})` : ''}. `}
+        The next sign-in has to use that same account. To sign in with a different ChatGPT account,
+        remove the saved account first.
+      </p>
+      <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onRemove}>
+        {removing ? 'Removing the saved account' : 'Remove saved ChatGPT account'}
+      </Button>
+    </div>
   )
 }
 
@@ -495,10 +523,35 @@ interface PanelBodyProps {
   cancelling: boolean
   issuing: boolean
   disconnecting: boolean
+  removingAccount: boolean
   onStart: () => void
   onCancel: () => void
   onIssue: () => void
   onDisconnect: () => void
+  onRemoveAccount: () => void
+}
+
+function SignedOut({
+  status,
+  removing,
+  busy,
+  onRemove,
+  children,
+}: {
+  status: ChatGptStatus | undefined
+  removing: boolean
+  busy: boolean
+  onRemove: () => void
+  children: ReactNode
+}) {
+  return (
+    <div className="space-y-4">
+      {children}
+      {status?.account_saved ? (
+        <SavedAccount email={status.email} removing={removing} busy={busy} onRemove={onRemove} />
+      ) : null}
+    </div>
+  )
 }
 
 function PanelBody(props: PanelBodyProps) {
@@ -509,15 +562,31 @@ function PanelBody(props: PanelBodyProps) {
     case 'unavailable':
       return <Unavailable error={props.statusError} onRetry={props.onRetry} />
     case 'signed_out':
-      return <DirectSignIn starting={props.starting} busy={props.busy} onStart={props.onStart} />
+      return (
+        <SignedOut
+          status={status}
+          removing={props.removingAccount}
+          busy={props.busy}
+          onRemove={props.onRemoveAccount}
+        >
+          <DirectSignIn starting={props.starting} busy={props.busy} onStart={props.onStart} />
+        </SignedOut>
+      )
     case 'transfer':
       return (
-        <TransferSignIn
-          refusal={props.directRefusal}
-          importCode={props.importCode}
-          issuing={props.issuing}
-          onIssue={props.onIssue}
-        />
+        <SignedOut
+          status={status}
+          removing={props.removingAccount}
+          busy={props.busy}
+          onRemove={props.onRemoveAccount}
+        >
+          <TransferSignIn
+            refusal={props.directRefusal}
+            importCode={props.importCode}
+            issuing={props.issuing}
+            onIssue={props.onIssue}
+          />
+        </SignedOut>
       )
     case 'waiting':
       return status ? (
@@ -667,7 +736,7 @@ export function ChatGptSubscriptionPanel() {
   })
 
   const disconnect = useMutation({
-    mutationFn: disconnectChatGpt,
+    mutationFn: (options: DisconnectChatGptOptions) => disconnectChatGpt(options),
     onMutate: () => setActionError(null),
     onSuccess: (result) => {
       setDisconnected(result)
@@ -675,10 +744,16 @@ export function ChatGptSubscriptionPanel() {
       void queryClient.invalidateQueries({ queryKey: agentQueryKeys.models() })
       void queryClient.invalidateQueries({ queryKey: agentQueryKeys.status() })
     },
-    onError: (cause) =>
-      setActionError(serverSentence(cause) ?? 'The ChatGPT plan could not be disconnected.'),
+    onError: (cause, options) =>
+      setActionError(
+        serverSentence(cause) ??
+          (options.forgetAccount
+            ? 'The saved ChatGPT account could not be removed. Try again.'
+            : 'The ChatGPT plan could not be disconnected.')
+      ),
   })
 
+  const removingAccount = disconnect.isPending && disconnect.variables?.forgetAccount === true
   const busy = start.isPending || cancel.isPending || issueCode.isPending || disconnect.isPending
 
   return (
@@ -715,11 +790,13 @@ export function ChatGptSubscriptionPanel() {
           starting={start.isPending}
           cancelling={cancel.isPending}
           issuing={issueCode.isPending}
-          disconnecting={disconnect.isPending}
+          disconnecting={disconnect.isPending && !removingAccount}
+          removingAccount={removingAccount}
           onStart={() => start.mutate()}
           onCancel={() => cancel.mutate()}
           onIssue={() => issueCode.mutate()}
           onDisconnect={() => setConfirmingDisconnect(true)}
+          onRemoveAccount={() => disconnect.mutate({ forgetAccount: true })}
         />
         {actionError ? (
           <Alert variant="destructive">
@@ -734,7 +811,7 @@ export function ChatGptSubscriptionPanel() {
         onClose={() => setConfirmingDisconnect(false)}
         onConfirm={() => {
           setConfirmingDisconnect(false)
-          disconnect.mutate()
+          disconnect.mutate({})
         }}
       />
     </Card>

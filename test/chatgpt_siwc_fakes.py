@@ -151,6 +151,7 @@ class MemoryStore:
         self.legacy = False
         self.settings: dict[str, str] = {}
         self.save_ok = True
+        self.delete_ok = True
         self.saves = 0
         self.lock = threading.Lock()
 
@@ -168,9 +169,15 @@ class MemoryStore:
 
     def delete(self) -> bool:
         with self.lock:
+            if not self.delete_ok:
+                return False
             existed = self.secret is not None
             self.secret = None
             return existed
+
+    def present(self) -> bool:
+        with self.lock:
+            return self.secret is not None
 
     def legacy_present(self) -> bool:
         return self.legacy
@@ -425,8 +432,9 @@ class SyntheticIssuer:
         key: str = "rsa",
         issuer: str | None = None,
         lifetime: int = 3600,
+        issued_ago: int = 0,
     ) -> str:
-        now = int(time.time())
+        now = int(time.time()) - issued_ago
         claims: dict[str, Any] = {
             "iss": issuer or self.origin,
             "aud": client_id,
@@ -649,8 +657,13 @@ class SyntheticIssuer:
         scopes: list[str] | None = None,
         key: str = "rsa",
         audience: str | None = None,
+        saved_ago: int = 0,
     ) -> dict[str, Any]:
-        """A credential record as the sign-in tool on another computer writes it."""
+        """A credential record as the sign-in tool on another computer writes it.
+
+        ``saved_ago`` seconds back dates the ID token and the access token, as
+        for a record kept with ``--save`` and uploaded later.
+        """
         scopes = list(scopes or ALL_SCOPES)
         refresh = self.grant(client_id=client_id, subject=subject, email=email, scopes=scopes)
         return {
@@ -658,11 +671,15 @@ class SyntheticIssuer:
             "issuer": self.origin,
             "subject": subject,
             "id_token": self.id_token(
-                client_id=audience or client_id, subject=subject, email=email, key=key
+                client_id=audience or client_id,
+                subject=subject,
+                email=email,
+                key=key,
+                issued_ago=saved_ago,
             ),
             "access_token": self.access_token(),
             "refresh_token": refresh,
             "token_type": "Bearer",
             "scopes": scopes,
-            "expires_at": time.time() + 3600,
+            "expires_at": time.time() + 3600 - saved_ago,
         }

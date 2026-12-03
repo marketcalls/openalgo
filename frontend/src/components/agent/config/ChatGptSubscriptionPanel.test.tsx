@@ -31,8 +31,17 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   startChatGptLogin: () => startLogin(),
   cancelChatGptLogin: () => cancelLogin(),
   createChatGptImportCode: () => issueCode(),
-  disconnectChatGpt: () => disconnect(),
+  disconnectChatGpt: (options?: unknown) => disconnect(options),
 }))
+
+// The sentences services/agent/chatgpt_oauth.py answers with, word for word.
+const NOT_REVOKED_MESSAGE =
+  "ChatGPT is disconnected here, but ChatGPT did not confirm that OpenAlgo's access was revoked. Remove OpenAlgo's access in ChatGPT Settings as well."
+const TRANSFERRED_MESSAGE =
+  "ChatGPT is disconnected here. A sign-in transferred from another computer cannot be revoked from this server, so remove OpenAlgo's access in ChatGPT Settings as well."
+const ACCOUNT_REMOVED_MESSAGE = 'The saved ChatGPT account was removed from OpenAlgo.'
+const DIFFERENT_ACCOUNT =
+  'ChatGPT returned a different account from the one OpenAlgo is signed in to. Nothing was changed. To switch accounts, disconnect ChatGPT and remove the saved account first.'
 
 const STATE_VALUE = 'state-k3J9q'
 const NONCE_VALUE = 'nonce-Z81x'
@@ -65,6 +74,7 @@ function status(overrides: Partial<ChatGptStatus> = {}): ChatGptStatus {
     fingerprint: '',
     plan_usage_allowed: false,
     transferred: false,
+    account_saved: false,
     direct_sign_in: true,
     old_sign_in_removed: false,
     login: login(),
@@ -78,6 +88,7 @@ function signedIn(overrides: Partial<ChatGptStatus> = {}): ChatGptStatus {
     email: 'trader@example.com',
     fingerprint: '...9f2c sha256:0123456789ab',
     plan_usage_allowed: true,
+    account_saved: true,
     login: login({ state: 'authorised' }),
     ...overrides,
   })
@@ -448,11 +459,14 @@ describe('ChatGptSubscriptionPanel once signed in', () => {
     expect(await screen.findByRole('button', { name: 'Continue with ChatGPT' })).toBeInTheDocument()
   })
 
-  it('tells the trader to remove access in ChatGPT Settings when revocation is not confirmed', async () => {
+  it.each([
+    ['not confirmed', NOT_REVOKED_MESSAGE],
+    ['transferred', TRANSFERRED_MESSAGE],
+  ])('says once to remove access in ChatGPT Settings when revocation is %s', async (_case, sentence) => {
     statusAnswer = signedIn()
     disconnect.mockImplementation(async () => {
-      statusAnswer = status()
-      return { revoked: false, message: 'Disconnected. OpenAlgo deleted its copy of your sign-in.' }
+      statusAnswer = status({ account_saved: true, email: 'trader@example.com' })
+      return { revoked: false, message: sentence }
     })
     const user = userEvent.setup()
     wrap(<ChatGptSubscriptionPanel />)
@@ -462,7 +476,26 @@ describe('ChatGptSubscriptionPanel once signed in', () => {
       within(await screen.findByRole('dialog')).getByRole('button', { name: 'Disconnect' })
     )
 
-    const outcome = await screen.findByText(/OpenAlgo deleted its copy of your sign-in/)
+    const outcome = (await screen.findByText(sentence)).closest('output')
+    expect(outcome?.textContent?.match(/ChatGPT Settings/g)).toHaveLength(1)
+    expect(disconnect).toHaveBeenCalledWith({})
+  })
+
+  it('adds the ChatGPT Settings sentence itself when the server sent none', async () => {
+    statusAnswer = signedIn()
+    disconnect.mockImplementation(async () => {
+      statusAnswer = status()
+      return { revoked: false, message: '' }
+    })
+    const user = userEvent.setup()
+    wrap(<ChatGptSubscriptionPanel />)
+
+    await user.click(await screen.findByRole('button', { name: 'Disconnect' }))
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Disconnect' })
+    )
+
+    const outcome = await screen.findByText(/OpenAlgo deleted its copy of your ChatGPT sign-in/)
     expect(outcome.closest('output')).toHaveTextContent(
       "remove OpenAlgo's access in your ChatGPT Settings as well"
     )
@@ -480,6 +513,75 @@ describe('ChatGptSubscriptionPanel once signed in', () => {
       within(dialog).getByText(/cannot yet withdraw a sign-in that was transferred/)
     ).toBeInTheDocument()
     expect(within(dialog).getByText(/ChatGPT Settings as well/)).toBeInTheDocument()
+  })
+})
+
+describe('ChatGptSubscriptionPanel and the saved account', () => {
+  it('offers to remove a saved account once signed out, and removes it', async () => {
+    statusAnswer = status({ account_saved: true, email: 'trader@example.com' })
+    disconnect.mockImplementation(async () => {
+      statusAnswer = status()
+      return { revoked: true, message: ACCOUNT_REMOVED_MESSAGE }
+    })
+    const user = userEvent.setup()
+    wrap(<ChatGptSubscriptionPanel />)
+
+    expect(await screen.findByText(/last signed in to \(trader@example\.com\)/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Remove saved ChatGPT account' }))
+
+    expect(disconnect).toHaveBeenCalledWith({ forgetAccount: true })
+    expect(await screen.findByText(ACCOUNT_REMOVED_MESSAGE)).toBeInTheDocument()
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: 'Remove saved ChatGPT account' })
+      ).not.toBeInTheDocument()
+    )
+    expect(screen.getByRole('button', { name: 'Continue with ChatGPT' })).toBeInTheDocument()
+  })
+
+  it('offers it beside the failure that asks for it, on the transfer too', async () => {
+    statusAnswer = status({
+      account_saved: true,
+      direct_sign_in: false,
+      login: login({ state: 'failed', message: DIFFERENT_ACCOUNT }),
+    })
+    wrap(<ChatGptSubscriptionPanel />)
+
+    expect(await screen.findByRole('status')).toHaveTextContent('remove the saved account first')
+    expect(screen.getByText('Sign in on your own computer')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Remove saved ChatGPT account' })).toBeInTheDocument()
+  })
+
+  it('shows the server sentence when the account could not be removed', async () => {
+    statusAnswer = status({ account_saved: true })
+    disconnect.mockRejectedValue(
+      httpFailure(500, 'OpenAlgo could not save the ChatGPT sign-in. Try again.')
+    )
+    const user = userEvent.setup()
+    wrap(<ChatGptSubscriptionPanel />)
+
+    await user.click(await screen.findByRole('button', { name: 'Remove saved ChatGPT account' }))
+
+    expect(
+      await screen.findByText('OpenAlgo could not save the ChatGPT sign-in. Try again.')
+    ).toBeInTheDocument()
+  })
+
+  it('offers nothing to remove while signed in or with no saved account', async () => {
+    statusAnswer = signedIn()
+    const first = wrap(<ChatGptSubscriptionPanel />)
+    await screen.findByText('trader@example.com')
+    expect(
+      screen.queryByRole('button', { name: 'Remove saved ChatGPT account' })
+    ).not.toBeInTheDocument()
+    first.unmount()
+
+    statusAnswer = status()
+    wrap(<ChatGptSubscriptionPanel />)
+    await screen.findByRole('button', { name: 'Continue with ChatGPT' })
+    expect(
+      screen.queryByRole('button', { name: 'Remove saved ChatGPT account' })
+    ).not.toBeInTheDocument()
   })
 })
 

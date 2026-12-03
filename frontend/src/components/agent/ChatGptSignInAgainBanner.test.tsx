@@ -27,6 +27,7 @@ function status(overrides: Partial<ChatGptStatus> = {}): ChatGptStatus {
     fingerprint: '',
     plan_usage_allowed: false,
     transferred: false,
+    account_saved: false,
     direct_sign_in: false,
     old_sign_in_removed: true,
     login: { state: 'idle', flow_id: null, expires_at: null, message: '' },
