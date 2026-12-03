@@ -273,6 +273,28 @@ def _broker_validation_failure_reason(funds_data):
     return None
 
 
+
+def _revoke_expired_broker_session(username, broker, auth_token):
+    """Mark an expired stored broker session revoked if it is still unchanged."""
+    from database.auth_db import AuthCommitRefused, upsert_auth
+
+    def _still_same_expired_session():
+        return None if _stored_session_unchanged(username, broker, auth_token) else ("changed", "session changed")
+
+    try:
+        upsert_auth(
+            username,
+            "",
+            broker,
+            revoke=True,
+            fence=_still_same_expired_session,
+        )
+    except AuthCommitRefused:
+        logger.debug(f"Skipped revoking expired {broker} session for {username}: session changed")
+    except Exception as exc:
+        logger.debug(f"Could not revoke expired {broker} session for {username}: {exc}")
+
+
 def _try_resume_broker_session(username):
     """
     Check if the user has an existing valid broker session in the DB.
@@ -328,6 +350,7 @@ def _try_resume_broker_session(username):
                     logger.info(
                         f"Broker token expired or invalid for {username}: {error_message}"
                     )
+                    _revoke_expired_broker_session(username, broker, auth_token)
                     return None
             funds_data = broker_module.get_margin_data(auth_token)
             failure_reason = _broker_validation_failure_reason(funds_data)
@@ -335,10 +358,12 @@ def _try_resume_broker_session(username):
                 logger.info(
                     f"Broker token expired or invalid for {username}: {failure_reason}"
                 )
+                _revoke_expired_broker_session(username, broker, auth_token)
                 return None
             # get_margin_data returns {} on failure (doesn't raise) — treat empty as invalid
             if not funds_data:
                 logger.info(f"Broker token expired or invalid for {username} (empty funds response)")
+                _revoke_expired_broker_session(username, broker, auth_token)
                 return None
         except Exception as e:
             logger.info(f"Broker token validation failed for {username}: {e}")

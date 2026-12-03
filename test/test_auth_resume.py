@@ -183,3 +183,25 @@ def test_login_get_clears_expired_existing_session(monkeypatch):
         assert response.status_code == 302
         assert response.location == "/login"
         assert "user" not in session
+
+
+def test_resume_revokes_unchanged_expired_session_on_funds_failure(monkeypatch, app_context):
+    """When the broker funds check rejects the stored token, mark it revoked so /broker shows Login."""
+    session["user"] = "rajandran"
+    revoked_calls = []
+
+    fake_funds = SimpleNamespace(get_margin_data=lambda token: {})
+
+    monkeypatch.setattr(auth_db, "get_auth_token_dbquery", lambda username: _auth_record("fyers"))
+    monkeypatch.setattr(auth_db, "decrypt_token", lambda token: "expired-fyers-token")
+    monkeypatch.setattr(importlib, "import_module", lambda module_path: fake_funds)
+    monkeypatch.setattr(
+        auth_db,
+        "upsert_auth",
+        lambda name, token, broker, **kwargs: revoked_calls.append((name, token, broker, kwargs)),
+    )
+
+    assert auth_bp_module._try_resume_broker_session("rajandran") is None
+    assert len(revoked_calls) == 1
+    assert revoked_calls[0][:3] == ("rajandran", "", "fyers")
+    assert revoked_calls[0][3]["revoke"] is True
