@@ -132,3 +132,88 @@ def test_malformed_ohlcv_candles_are_sanitized(broker):
     assert first["volume"] == 0
     assert second["high"] == 331.0
     assert second["low"] == 328.0
+
+
+def test_non_finite_and_null_oi_candles_are_sanitized(broker):
+    candles = [
+        {**CANDLE, "timestamp": float("inf")},
+        {**CANDLE, "timestamp": float("-inf")},
+        {**CANDLE, "open": float("inf")},
+        {**CANDLE, "low": float("-inf")},
+        {**CANDLE, "high": float("inf")},
+        {**CANDLE, "close": float("-inf")},
+        {**CANDLE, "volume": float("inf"), "oi": None},
+        {**CANDLE, "timestamp": 1_700_000_060, "volume": float("-inf"), "oi": float("nan")},
+        {**CANDLE, "timestamp": 1_700_000_120, "volume": 250, "oi": float("inf")},
+    ]
+
+    success, response, status = broker(pd.DataFrame(candles))
+
+    assert (success, status) == (True, 200)
+    assert len(response["data"]) == 3
+    for row in response["data"]:
+        assert row["oi"] == 0
+    assert response["data"][0]["volume"] == 0
+    assert response["data"][1]["volume"] == 0
+    assert response["data"][2]["volume"] == 250
+
+
+def test_missing_required_ohlc_column_returns_error(broker):
+    incomplete = [{"timestamp": 1_700_000_000, "open": 100.0, "low": 99.0, "close": 100.5}]
+
+    success, response, status = broker(pd.DataFrame(incomplete))
+
+    assert success is False
+    assert status == 500
+    assert "Missing required OHLC columns" in response["message"]
+
+
+def test_historify_db_path_sanitizes_candles_and_returns_404_when_all_dropped(monkeypatch):
+    import database.historify_db as historify_db
+
+    sample = [
+        {
+            "timestamp": 1_796_182_200,
+            "open": 326.7,
+            "high": 330.0,
+            "low": 328.4,
+            "close": 329.3,
+            "volume": -5,
+            "oi": None,
+        },
+        {
+            "timestamp": 1_796_182_260,
+            "open": float("inf"),
+            "high": 330.0,
+            "low": 328.0,
+            "close": 329.0,
+            "volume": 10,
+            "oi": 0,
+        },
+    ]
+    monkeypatch.setattr(historify_db, "get_ohlcv", lambda **kwargs: pd.DataFrame(sample))
+
+    success, response, status = history_service.get_history_from_db(
+        symbol="GOLDM",
+        exchange="MCX",
+        interval="5m",
+        start_date="2026-12-01",
+        end_date="2026-12-03",
+    )
+    assert (success, status) == (True, 200)
+    assert len(response["data"]) == 1
+    assert response["data"][0]["low"] == 326.7
+    assert response["data"][0]["volume"] == 0
+    assert response["data"][0]["oi"] == 0
+
+    only_bad = [{**CANDLE, "open": float("nan"), "oi": 0}]
+    monkeypatch.setattr(historify_db, "get_ohlcv", lambda **kwargs: pd.DataFrame(only_bad))
+    success, response, status = history_service.get_history_from_db(
+        symbol="GOLDM",
+        exchange="MCX",
+        interval="5m",
+        start_date="2026-12-01",
+        end_date="2026-12-03",
+    )
+    assert (success, status) == (False, 404)
+    assert "Download data first" in response["message"]

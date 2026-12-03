@@ -34,27 +34,28 @@ def _sanitize_ohlcv_dataframe(df: pd.DataFrame) -> pd.DataFrame:
     """Normalize candle OHLCV invariants so malformed broker bars do not break charts."""
     if df.empty:
         return df
+    required = ["timestamp", "open", "high", "low", "close"]
+    missing = [col for col in required if col not in df.columns]
+    if missing:
+        raise ValueError(f"Missing required OHLC columns: {missing}")
     df = df.copy()
     for col in ("open", "high", "low", "close"):
-        if col in df.columns:
-            df[col] = pd.to_numeric(df[col], errors="coerce")
-    required = [c for c in ("timestamp", "open", "high", "low", "close") if c in df.columns]
-    if required:
-        df[required] = df[required].replace([float("inf"), float("-inf")], float("nan"))
-        df = df.dropna(subset=required)
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+    df[required] = df[required].replace([float("inf"), float("-inf")], float("nan"))
+    df = df.dropna(subset=required)
     if df.empty:
         return df
-    if all(c in df.columns for c in ("open", "high", "low", "close")):
-        ohlc = df[["open", "high", "low", "close"]]
-        df["high"] = ohlc.max(axis=1)
-        df["low"] = ohlc.min(axis=1)
-    if "volume" in df.columns:
-        df["volume"] = (
-            pd.to_numeric(df["volume"], errors="coerce")
-            .replace([float("inf"), float("-inf")], float("nan"))
-            .fillna(0)
-            .clip(lower=0)
-        )
+    ohlc = df[["open", "high", "low", "close"]]
+    df["high"] = ohlc.max(axis=1)
+    df["low"] = ohlc.min(axis=1)
+    for col in ("volume", "oi"):
+        if col in df.columns:
+            df[col] = (
+                pd.to_numeric(df[col], errors="coerce")
+                .replace([float("inf"), float("-inf")], float("nan"))
+                .fillna(0)
+                .clip(lower=0)
+            )
     if "oi" not in df.columns:
         df["oi"] = 0
     return df
@@ -246,6 +247,9 @@ def get_history_from_db(
             end_timestamp=end_timestamp,
         )
 
+        if not df.empty:
+            df = _sanitize_ohlcv_dataframe(df)
+
         if df.empty:
             return (
                 False,
@@ -255,8 +259,6 @@ def get_history_from_db(
                 },
                 404,
             )
-
-        df = _sanitize_ohlcv_dataframe(df)
 
         # Reorder columns to match API response format
         columns = ["timestamp", "open", "high", "low", "close", "volume", "oi"]
