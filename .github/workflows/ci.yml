@@ -127,6 +127,8 @@ jobs:
             test/test_agent_engines_device_login.py \
             test/test_agent_engines_routes.py \
             test/test_agent_engines_models.py \
+            test/test_agent_engines_turns.py \
+            test/test_agent_engines_chat.py \
             test/test_agent_engines_eventlet.py \
             test/test_migrate_agent_engines.py \
             test/test_agent_chatgpt_models.py \
@@ -370,6 +372,8 @@ jobs:
           test/test_agent_engines_device_login.py
           test/test_agent_engines_routes.py
           test/test_agent_engines_models.py
+          test/test_agent_engines_turns.py
+          test/test_agent_engines_chat.py
           test/test_agent_engines_eventlet.py
           test/test_migrate_agent_engines.py
           test/test_agent_chatgpt_models.py
