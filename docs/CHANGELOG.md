@@ -68,14 +68,34 @@ earlier sign-in, which borrowed another tool's device flow, is removed.
 - OpenAlgo's own model list stays as the fallback until a real account has
   confirmed the live list.
 
+### Claude Code places orders after you approve them
+
+With trading switched on in the agent settings, Claude Code in the Agent chat
+gets OpenAlgo's order tools: place, change and cancel orders, and close
+positions. Each call waits for you. The reply shows a card saying in one line
+what approving does (for example "Buy 1 SBIN on NSE at market (MIS)."), the
+details it would send, a countdown, and, when analyzer mode is off, that an
+approved order goes to your broker account. Approve runs the order tool, with
+its risk check, and the result follows in the same reply; Reject tells Claude
+Code you declined.
+
+- **Nothing runs without your answer.** An unanswered card is declined after
+  five minutes, and Stop, closing the page or the server stopping decline it
+  too. One request waits at a time; a second is refused until you answer.
+- **Connector actions** that send data to a custom connector wait on the same
+  card, showing exactly what would be sent.
+- **Every answer is in the audit trail,** with who or what decided it (you,
+  the five-minute limit, the page closing or the reply ending).
+- **A reloaded conversation** shows each card with its outcome, or as expired.
+
 ### Claude Code reads market data through OpenAlgo, after a safety test
 
 Claude Code in the Agent chat can use OpenAlgo's read tools: quotes, history,
 depth, symbols, expiries, option chains and Greeks, indicators, charts, funds,
 positions, holdings, the order book and the trade book, and web search and the
 data connectors when they are switched on. It reaches them only through
-OpenAlgo's own tool server for that reply. It has no order tools, and its own
-file, shell and web tools stay off. A tool call shows in the reply as it does
+OpenAlgo's own tool server for that reply, and its own file, shell and web
+tools stay off. A tool call shows in the reply as it does
 for an API model, and a chart draws in the chat.
 
 - **Run the safety test first.** In Settings, Engines, Test runs the Claude
@@ -100,11 +120,6 @@ for an API model, and a chart draws in the chat.
   Code is switched off for chats until a new test passes, and the audit trail
   records it, as does every test. If OpenAlgo's tools did not start for a
   reply, that reply stops with a sentence and Claude Code stays on.
-- **Orders and connector actions wait for your answer.** When Claude Code asks
-  to place, change or cancel an order, or to send a request to a connector, the
-  reply shows an approval card with what it would do, and Claude Code waits
-  until you approve or reject it. An unanswered card is declined after five
-  minutes.
 - **Codex and Grok Build** chats, and their tests, come in a later update.
 
 ### Chat with Claude Code in the Agent chat
