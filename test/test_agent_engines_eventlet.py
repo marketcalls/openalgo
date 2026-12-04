@@ -358,3 +358,45 @@ def test_cancelling_a_device_sign_in_from_a_request_leaves_the_hub_ticking(engin
         """,
     )
     assert_ok(result)
+
+
+def test_listing_codex_models_on_the_probe_thread_leaves_the_hub_ticking(engines):
+    """Codex's models come from its app-server, written to and read on the
+    ``engine-probe`` thread; neither a normal listing nor one that never answers
+    stops a greenlet."""
+    result = run_case(
+        engines,
+        """
+        import json
+
+        from services.agent.engines import models
+
+        def refreshed():
+            discovery.request_refresh()
+            while discovery.engine_rows()["refreshing"]:
+                eventlet.sleep(0.05)
+            return {row["kind"]: row for row in discovery.engine_rows()["engines"]}
+
+        g, ticks = hub_ticker()
+        eventlet.sleep(0.1)
+        start = time.monotonic()
+        rows = refreshed()
+        listed = rows["codex"]["models"]
+        assert listed["source"] == "cli", listed
+        assert [m["id"] for m in listed["options"]] == ["gpt-6-luna", "gpt-5.6-luna"], listed
+
+        knobs = Path(os.environ["HOME"]) / ".oa-fake" / "codex.json"
+        knobs.write_text(json.dumps({"models": "hang"}), encoding="utf-8")
+        models.MODELS_TIMEOUT_S = 2.0
+        rows = refreshed()
+        end = time.monotonic()
+        g.kill()
+
+        stopped = rows["codex"]["models"]
+        assert stopped["source"] is None and "took longer" in stopped["note"], stopped
+        gap = longest_gap(ticks, start, end)
+        assert gap < 0.5, f"the hub stalled for {gap:.2f}s while Codex listed its models"
+        print("OK")
+        """,
+    )
+    assert_ok(result)

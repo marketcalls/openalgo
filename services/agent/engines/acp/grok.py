@@ -1,4 +1,4 @@
-# Partly ported from OpenMausBot (server/drivers/acp/grok.ts, server/drivers/acp/grok-sign-in.ts, shared/device-sign-in.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
+# Partly ported from OpenMausBot (server/drivers/acp/grok.ts, server/drivers/acp/grok-sign-in.ts, shared/device-sign-in.ts, server/model-manifest/model-manifest.json), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
 """Grok Build: its spec.
 
 Status comes from ``grok models`` alone; OpenAlgo never looks at Grok's own
@@ -16,9 +16,11 @@ import re
 
 from services.agent.engines.spec import (
     Confinement,
+    EngineModel,
     EngineSpec,
     Install,
     LinkRule,
+    ModelList,
     SignIn,
     StatusCheck,
     script,
@@ -100,6 +102,14 @@ SPEC = EngineSpec(
             "--permission-mode default; session/new _meta.agentProfile with "
             "injectDefaultTools:false, discoverSkills:false, and only search_tool and use_tool"
         ),
+    ),
+    # `grok models` names only the default model, so OpenAlgo keeps this list.
+    models=ModelList(
+        listed=(
+            EngineModel("grok-4.7", "Grok 4.7"),
+            EngineModel("grok-4.6", "Grok 4.6"),
+            EngineModel("grok-4.5", "Grok 4.5"),
+        )
     ),
     hooks={"login_failure": login_failure},
 )

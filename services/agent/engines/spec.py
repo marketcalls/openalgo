@@ -47,7 +47,7 @@ BRIDGE_MOUNTS = (
 )
 
 #: Why OpenAlgo starts a child. Each gets its environment from ``procs.child_env``.
-PURPOSES = ("version", "status", "acp_probe", "login", "logout", "path_probe", "turn")
+PURPOSES = ("version", "status", "acp_probe", "models", "login", "logout", "path_probe", "turn")
 
 Platform = Literal["win32", "darwin", "linux"]
 
@@ -238,6 +238,29 @@ class Confinement:
 
 
 @dataclass(frozen=True)
+class EngineModel:
+    """One model an engine can run: ``id`` is what its CLI takes, ``label`` its plain-text name."""
+
+    id: str
+    label: str
+
+
+@dataclass(frozen=True)
+class ModelList:
+    """Where an engine's models come from.
+
+    With ``live_args`` the CLI itself is asked: those arguments start it to
+    answer the model listing of its protocol (Codex's app-server answers
+    ``model/list``). Without them, ``listed`` is OpenAlgo's own list, kept for
+    a CLI that has no way to list its models; the account's plan still decides
+    which of them it can use.
+    """
+
+    listed: tuple[EngineModel, ...] = ()
+    live_args: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class EngineSpec:
     """One coding-agent CLI. See ``docs/design/57-agent-engines/README.md``."""
 
@@ -260,6 +283,7 @@ class EngineSpec:
     launch: object | None = None
     bridge_mount: str | None = None
     confinement: Confinement = field(default_factory=Confinement)
+    models: ModelList = field(default_factory=ModelList)
     mcp_call_timeout: float | None = None
     hooks: Mapping[str, Callable[..., object]] = field(default_factory=dict)
 
@@ -285,12 +309,13 @@ class EngineSpec:
     def env_switches_for(self, purpose: str) -> dict[str, str]:
         """The spec's own variables for one child purpose.
 
-        ``"*"`` applies to every purpose. A status probe and an ACP probe get
-        exactly what a turn gets, so the answer matches the turn.
+        ``"*"`` applies to every purpose. A status probe, an ACP probe and a
+        model listing get exactly what a turn gets, so the answer matches the
+        turn.
         """
         if purpose not in PURPOSES:
             raise ValueError(f"unknown child purpose {purpose!r}")
-        lookup = "turn" if purpose in ("status", "acp_probe") else purpose
+        lookup = "turn" if purpose in ("status", "acp_probe", "models") else purpose
         merged = dict(self.env_switches.get("*", {}))
         merged.update(self.env_switches.get(lookup, {}))
         return merged

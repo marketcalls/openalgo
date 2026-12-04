@@ -64,6 +64,7 @@ ROW_KEYS = {
     "sign_in_command",
     "sign_out_command",
     "docs_url",
+    "models",
     "checked_at",
 }
 

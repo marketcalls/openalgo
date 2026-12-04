@@ -15,6 +15,7 @@ from services.agent.engines.spec import (
     EngineSpec,
     Install,
     LinkRule,
+    ModelList,
     SignIn,
     StatusCheck,
     npm,
@@ -100,5 +101,9 @@ SPEC = EngineSpec(
             "off; config/read is checked every turn"
         ),
     ),
+    # Security invariant: the listing names OpenAI's own provider, so a provider
+    # in the user's config.toml, and any `auth.command` it would run to get a
+    # token, never starts when OpenAlgo asks for the ChatGPT models.
+    models=ModelList(live_args=("app-server", "-c", 'model_provider="openai"')),
     hooks={"login_failure": login_failure},
 )

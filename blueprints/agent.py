@@ -1818,6 +1818,17 @@ def _where_to_run(ctx: Any) -> str:
     return f"in {shell} on the machine running OpenAlgo"
 
 
+def _engine_models(models: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """``EngineModelList`` when discovery has a list for the engine, else None."""
+    if not models or models.get("source") is None:
+        return None
+    return {
+        "source": models["source"],
+        "default": models["default"],
+        "options": list(models["options"]),
+    }
+
+
 def _unix_seconds(stamp: str | None) -> int | None:
     if not stamp:
         return None
@@ -1864,6 +1875,8 @@ def _engine_snapshot(
         "can_sign_out": device_login.can_sign_out(spec.kind) and unavailable is None,
         "link_hosts": device_login.link_hosts(spec.kind) if started else [],
         "docs_url": row["docs_url"],
+        "models": _engine_models(row["models"]),
+        "models_note": (row["models"] or {}).get("note"),
         "checked_at": _unix_seconds(row["checked_at"]),
     }
 

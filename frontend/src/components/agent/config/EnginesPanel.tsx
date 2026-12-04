@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import {
   type EngineCommandShell,
+  type EngineModelList,
   type EngineRunAs,
   type EngineSnapshot,
   engineErrorMessage,
@@ -151,6 +152,42 @@ function Facts({ engine }: { engine: EngineSnapshot }) {
   )
 }
 
+function modelSourceText(engine: EngineSnapshot, models: EngineModelList): string {
+  if (models.source === 'cli') {
+    return `As ${engine.title} listed them for the account it is signed in to.`
+  }
+  return `OpenAlgo's list: ${engine.title} has no command that lists its models, so your account may not offer every one.`
+}
+
+function EngineModels({ engine }: { engine: EngineSnapshot }) {
+  const labelId = useId()
+  const models = engine.models
+  if (!models && !engine.models_note) return null
+  return (
+    <div className="space-y-1.5">
+      <p id={labelId} className="text-xs text-muted-foreground">
+        Models
+      </p>
+      {models ? (
+        <>
+          <ul aria-labelledby={labelId} className="flex flex-wrap gap-1.5">
+            {models.options.map((model) => (
+              <li key={model.id}>
+                <Badge variant="outline" title={model.id}>
+                  {model.id === models.default ? `${model.label} (default)` : model.label}
+                </Badge>
+              </li>
+            ))}
+          </ul>
+          <p className="text-xs text-muted-foreground">{modelSourceText(engine, models)}</p>
+        </>
+      ) : (
+        <p className="text-sm text-muted-foreground">{engine.models_note}</p>
+      )}
+    </div>
+  )
+}
+
 function TerminalSignIn({
   engine,
   onRescan,
@@ -281,6 +318,7 @@ function RowBody({
       return (
         <>
           <Facts engine={engine} />
+          <EngineModels engine={engine} />
           <Reason text={engine.reason?.trim()} />
           <ApiKeyNote engine={engine} />
           {engine.sign_in_kind === 'device' ? (

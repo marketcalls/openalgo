@@ -8,7 +8,7 @@ to what it wraps rather than run through ``cmd.exe``. The engine is the first
 copy whose ``--version`` matches the spec's pattern and meets its floor; when
 every copy that answers is older, it is the first of those, marked outdated. A
 program that answers as something else is refused. Its sign-in is asked of the
-CLI.
+CLI, and so are its models where the CLI can list them (``models.py``).
 
 Everything here that starts a process runs on the ``engine-probe`` thread
 (``procs.probe_worker``). Request code only reads the cached snapshot.
@@ -42,12 +42,20 @@ waits on a probe and returns::
           "sign_in_command": str | None,  # absolute path, server prefix when needed
           "sign_out_command": str | None,
           "docs_url": str,
+          "models": {                     # None until the program is found and asked
+            "source": "cli" | "openalgo" | None,   # None: no list, see "note"
+            "default": str | None,        # the model the program uses when none is chosen
+            "options": [{"id": str, "label": str}, ...],
+            "note": str | None,           # why there is no list
+          } | None,
           "checked_at": str | None,
         },
       ],
     }
 
-``POST /engines/refresh`` calls :func:`request_refresh`. ``PUT /engines/<kind>``
+``POST /engines/refresh`` calls :func:`request_refresh`, which also asks each
+CLI for its models afresh; a refresh started because the snapshot is stale uses
+the list kept from the last time. ``PUT /engines/<kind>``
 calls :func:`validate_cli_path` before saving a path, then
 :func:`request_refresh` with the saved paths.
 
@@ -73,6 +81,8 @@ from subprocess import list2cmdline
 from typing import Any
 
 from services.agent.engines import procs
+from services.agent.engines.models import EngineModels, engine_models
+from services.agent.engines.models import forget as forget_models
 from services.agent.engines.procs import (
     PATH_PROBE_OUTPUT_CAP,
     ProbeCapture,
@@ -641,6 +651,7 @@ class EngineState:
     cli_path: str | None = None
     available: bool = True
     update_in_place: bool = True
+    models: EngineModels | None = None
     checked_at: float = field(default_factory=time.time)
 
 
@@ -760,9 +771,11 @@ def probe_engine(
     dirs: Iterable[str],
     cli_path: str | None = None,
     source: Mapping[str, str] | None = None,
+    fresh_models: bool = False,
 ) -> EngineState:
-    """Find, resolve, version and status one engine. Real threads only; never raises
-    for a CLI's own failure."""
+    """Find, resolve, version and status one engine, and list its models. Real
+    threads only; never raises for a CLI's own failure. ``fresh_models`` asks
+    the CLI for its models even when a list is kept."""
     source = os.environ if source is None else source
     dirs = list(dirs)
     found = tuple(str(path) for path in find_candidates(spec, dirs, source=source))
@@ -791,6 +804,16 @@ def probe_engine(
         reason = _outdated_reason(spec, chosen, in_place=in_place, saved=bool(cli_path))
     status_env = child_env(spec, "status", search_path=search, tmp_dir=tmp, source=source)
     sign_in = check_sign_in(spec, chosen.argv, env=status_env, cwd=cwd)
+    models = None
+    if not chosen.outdated:
+        models = engine_models(
+            spec,
+            chosen.argv,
+            signed_in=sign_in.signed_in,
+            env=child_env(spec, "models", search_path=search, tmp_dir=tmp, source=source),
+            cwd=cwd,
+            fresh=fresh_models,
+        )
     return EngineState(
         spec.kind,
         installed=True,
@@ -803,6 +826,7 @@ def probe_engine(
         reason=reason,
         cli_path=cli_path,
         update_in_place=in_place,
+        models=models,
     )
 
 
@@ -849,7 +873,7 @@ def unavailable_reason(spec: EngineSpec, platform: str | None = None) -> str | N
     return spec.install.unavailable or f"{spec.title} is not available on this system."
 
 
-def _probe_all(cli_paths: Mapping[str, str], rescan: bool) -> tuple[EngineState, ...]:
+def _probe_all(cli_paths: Mapping[str, str], rescan: bool, forced: bool) -> tuple[EngineState, ...]:
     specs = all_specs()
     if in_docker():
         return tuple(
@@ -867,7 +891,11 @@ def _probe_all(cli_paths: Mapping[str, str], rescan: bool) -> tuple[EngineState,
             )
             continue
         try:
-            states.append(probe_engine(spec, dirs=dirs, cli_path=cli_paths.get(spec.kind)))
+            states.append(
+                probe_engine(
+                    spec, dirs=dirs, cli_path=cli_paths.get(spec.kind), fresh_models=forced
+                )
+            )
         except Exception:
             logger.exception(f"Checking {spec.title} failed")
             states.append(
@@ -881,10 +909,10 @@ def _probe_all(cli_paths: Mapping[str, str], rescan: bool) -> tuple[EngineState,
     return tuple(states)
 
 
-def _refresh(key: tuple[tuple[str, str], ...], rescan: bool) -> None:
+def _refresh(key: tuple[tuple[str, str], ...], rescan: bool, forced: bool) -> None:
     global _generation, _in_flight, _follow_up
     try:
-        states = _probe_all(dict(key), rescan)
+        states = _probe_all(dict(key), rescan, forced)
         generation = _Generation(states, key, time.time(), time.monotonic())
         with _state_lock:
             _generation = generation
@@ -897,7 +925,7 @@ def _refresh(key: tuple[tuple[str, str], ...], rescan: bool) -> None:
             if follow is None:
                 _in_flight = False
         if follow is not None:
-            probe_worker.submit(lambda: _refresh(*follow))
+            probe_worker.submit(lambda: _refresh(*follow, True))
 
 
 def snapshot(cli_paths: Mapping[str, str] | None = None) -> Snapshot:
@@ -922,7 +950,7 @@ def snapshot(cli_paths: Mapping[str, str] | None = None) -> Snapshot:
             _invalidated = False
         refreshing = _in_flight
     if start:
-        probe_worker.submit(lambda: _refresh(key, False))
+        probe_worker.submit(lambda: _refresh(key, False, False))
     return Snapshot(
         states=generation.states if generation else (),
         refreshing=refreshing,
@@ -935,7 +963,8 @@ def request_refresh(cli_paths: Mapping[str, str] | None = None, *, rescan: bool 
 
     Returns True when a refresh started now. While one is running, exactly one
     more is queued to start after it, however many callers ask. ``rescan``
-    rebuilds the search path, the login-shell probe included.
+    rebuilds the search path, the login-shell probe included. Every CLI that
+    lists its models is asked for them again.
     """
     global _in_flight, _follow_up, _invalidated
     key = _paths_key(cli_paths)
@@ -945,7 +974,7 @@ def request_refresh(cli_paths: Mapping[str, str] | None = None, *, rescan: bool 
             return False
         _in_flight = True
         _invalidated = False
-    probe_worker.submit(lambda: _refresh(key, rescan))
+    probe_worker.submit(lambda: _refresh(key, rescan, True))
     return True
 
 
@@ -957,8 +986,10 @@ def invalidate() -> None:
 
 
 def reset_state() -> None:
-    """Forget the search path and the snapshot. For tests and rescans."""
+    """Forget the search path, the snapshot and the kept model lists. For tests
+    and rescans."""
     global _path_cache, _generation, _in_flight, _follow_up, _invalidated
+    forget_models()
     with _path_lock:
         _path_cache = None
     with _state_lock:
@@ -1142,6 +1173,17 @@ def _iso(stamp: float | None) -> str | None:
     return datetime.fromtimestamp(stamp, UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
+def _models_row(models: EngineModels | None) -> dict[str, Any] | None:
+    if models is None:
+        return None
+    return {
+        "source": models.source,
+        "default": models.default,
+        "options": [{"id": model.id, "label": model.label} for model in models.options],
+        "note": models.note,
+    }
+
+
 def _row(spec: EngineSpec, state: EngineState | None, ctx: CommandContext) -> dict[str, Any]:
     install, note = install_command(spec, ctx)
     row: dict[str, Any] = {
@@ -1165,6 +1207,7 @@ def _row(spec: EngineSpec, state: EngineState | None, ctx: CommandContext) -> di
         "sign_in_command": None,
         "sign_out_command": None,
         "docs_url": spec.install.docs_url,
+        "models": None,
         "checked_at": None,
     }
     if state is None:
@@ -1188,6 +1231,7 @@ def _row(spec: EngineSpec, state: EngineState | None, ctx: CommandContext) -> di
         ),
         sign_in_command=sign_in_command(spec, state.path, ctx) if state.installed else None,
         sign_out_command=sign_out_command(spec, state.path, ctx) if state.installed else None,
+        models=_models_row(state.models),
         checked_at=_iso(state.checked_at),
     )
     if not state.available:
