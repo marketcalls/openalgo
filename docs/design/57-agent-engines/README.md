@@ -2292,8 +2292,8 @@ filled in, with its confinement verdict beside it; and these cases:
     section, now the read tools and the rule that there are no order tools;
     the SDK section is the agno turn's when the turn has the read tools and
     the no-tools variant otherwise. A content entry that is not an object is
-    a breach in an assistant message and in a stream event whatever the
-    bridge offers. The picker and the panel follow the M4 refusals: kept off,
+    a breach in an assistant message, in a stream event and in a tool result
+    line, whatever the bridge offers. The picker and the panel follow the M4 refusals: kept off,
     switched off, not tested ("Run the safety test for <title> in Settings,
     Engines, before chatting with it."; the listing shows a program changed
     since its Test as untested), then the program; the panel offers the

@@ -618,10 +618,14 @@ class ClaudeStream:
         return ToolStart(id=call_id, name=name, args=agent_stream._safe_args(block.get("input")))
 
     def _tool_results(self, message: dict[str, Any]) -> Step:
-        """``tool_end`` for each bridge call's result, then the charts it drew."""
+        """``tool_end`` for each bridge call's result, then the charts it drew. A content
+        entry that is not an object, or has no type, is a breach."""
         frames: list[Frame] = []
         for block in _blocks(message):
-            if block.get("type") != "tool_result":
+            kind = block.get("type")
+            if not isinstance(kind, str):
+                return Step(violation=Violation("content_block"))
+            if kind != "tool_result":
                 continue
             call_id = block.get("tool_use_id")
             call = self._calls.pop(call_id, None) if isinstance(call_id, str) else None

@@ -412,6 +412,32 @@ class TestToolCalls:
         step = stream.on_line(tool_result("toolu_never", "x"))
         assert step.violation is not None and step.violation.reason == "tool_result"
 
+    @pytest.mark.parametrize("entry", ["tool_result", 7, None, {"tool_use_id": "toolu_1"}])
+    def test_a_result_line_with_an_entry_that_is_not_a_typed_object_is_a_breach(self, entry):
+        stream, bridge = started()
+        stream.on_line(tool_use("toolu_1", f"mcp__{bridge.name}__get_quote"))
+        block = {"type": "tool_result", "tool_use_id": "toolu_1", "content": "ltp 101.5"}
+        message = {"role": "user", "content": [block, entry]}
+
+        step = stream.on_line(line({"type": "user", "message": message}))
+
+        assert step.violation is not None and step.violation.reason == "content_block"
+        assert not step.frames
+
+    def test_a_bridge_call_beside_an_entry_that_is_not_an_object_is_a_breach(self):
+        stream, bridge = started()
+        call = {
+            "type": "tool_use",
+            "id": "toolu_1",
+            "name": f"mcp__{bridge.name}__get_quote",
+            "input": {},
+        }
+
+        step = stream.on_line(line({"type": "assistant", "message": {"content": [call, 7]}}))
+
+        assert step.violation is not None and step.violation.reason == "content_block"
+        assert not step.frames
+
     def test_progress_and_summaries_pass_only_for_bridge_calls(self):
         stream, bridge = started()
         stream.on_line(tool_use("toolu_1", f"mcp__{bridge.name}__get_quote"))
