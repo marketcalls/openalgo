@@ -135,6 +135,20 @@ def line(message: dict) -> bytes:
     return json.dumps(message).encode("utf-8")
 
 
+def heartbeat(call_id: str, tool: str) -> dict:
+    """The heartbeat Claude Code 2.1.336 writes every 30 s while an MCP call runs."""
+    return {
+        "type": "tool_progress",
+        "tool_use_id": f"{call_id}-heartbeat-0",
+        "tool_name": tool,
+        "parent_tool_use_id": call_id,
+        "elapsed_time_seconds": 30,
+        "heartbeat": True,
+        "session_id": "s",
+        "uuid": "u",
+    }
+
+
 def init_line(tools, servers) -> bytes:
     return line(
         {
@@ -451,6 +465,36 @@ class TestToolCalls:
         assert other.violation is not None and other.violation.reason == "tool_progress"
         mixed = {"type": "tool_use_summary", "preceding_tool_use_ids": ["toolu_1", "toolu_9"]}
         assert stream.on_line(line(mixed)).violation is not None
+
+    def test_a_heartbeat_for_a_running_bridge_call_passes(self):
+        stream, bridge = started()
+        tool = f"mcp__{bridge.name}__get_quote"
+        stream.on_line(tool_use("toolu_1", tool))
+
+        step = stream.on_line(line(heartbeat("toolu_1", tool)))
+
+        assert step.violation is None and not step.frames
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"parent_tool_use_id": "toolu_9", "tool_use_id": "toolu_9-heartbeat-0"},
+            {"tool_use_id": "toolu_7"},
+            {"heartbeat": False},
+            {"tool_name": "Bash"},
+            {"type": "assistant"},
+        ],
+        ids=["unknown call", "own id", "not a heartbeat", "own tool", "not progress"],
+    )
+    def test_anything_else_naming_a_parent_call_is_a_subagent(self, change):
+        stream, bridge = started()
+        tool = f"mcp__{bridge.name}__get_quote"
+        stream.on_line(tool_use("toolu_1", tool))
+
+        step = stream.on_line(line({**heartbeat("toolu_1", tool), **change}))
+
+        assert step.violation is not None
+        assert step.violation.reason in {"subagent", "tool_progress"}
 
     def test_a_bridge_call_before_init_is_a_breach(self):
         stream, bridge = stub_stream()

@@ -408,6 +408,8 @@ class ClaudeStream:
 
     def _read(self, message: dict[str, Any]) -> Step:
         if message.get("parent_tool_use_id"):
+            if self._bridge_heartbeat(message):
+                return Step()
             return Step(violation=Violation("subagent"))
         kind = message.get("type")
         if kind in TOOL_LINES:
@@ -423,6 +425,26 @@ class ClaudeStream:
         if kind == "result":
             return self._result(message)
         return Step()
+
+    def _bridge_heartbeat(self, message: Mapping[str, Any]) -> bool:
+        """Whether a line is Claude Code's heartbeat for one of this turn's bridge calls.
+
+        Claude Code 2.1.336 writes a ``tool_progress`` line with ``heartbeat``
+        true every 30 s while an MCP call runs, with the call as its
+        ``parent_tool_use_id`` and ``<call id>-heartbeat-<n>`` as its own id.
+        """
+        parent = message.get("parent_tool_use_id")
+        own_id = message.get("tool_use_id")
+        return (
+            message.get("type") == "tool_progress"
+            and message.get("heartbeat") is True
+            and isinstance(parent, str)
+            and parent in self._bridge_ids
+            and isinstance(own_id, str)
+            and own_id.startswith(f"{parent}-heartbeat-")
+            and bridge_calls.classify_call(message.get("tool_name"), self._bridge)
+            is not bridge_calls.CallClass.OWN
+        )
 
     def _tool_line(self, kind: str, message: Mapping[str, Any]) -> Step:
         """A tool's progress or summary line: allowed only about bridge calls."""
