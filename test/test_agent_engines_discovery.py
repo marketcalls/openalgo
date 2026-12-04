@@ -211,6 +211,128 @@ def test_an_old_version_is_outdated_with_an_update_command(engines):
     assert "older than 2.1.257" in state.reason
 
 
+def claude_at(folder: Path, version: str, **knobs: str) -> Path:
+    """A Claude Code fake in ``folder`` that answers as ``version``, whatever another copy says."""
+    flags = [f"--oa-{name}={value}" for name, value in {"version": version, **knobs}.items()]
+    write_launcher(folder, "claude", "fake_claude.py", tuple(flags))
+    return launcher(folder, "claude")
+
+
+def test_a_current_copy_later_on_the_path_wins_over_an_outdated_earlier_one(monkeypatch, tmp_path):
+    """An old global copy first on PATH and a current per-user copy after it:
+    the current one is used, and the old one stays a candidate."""
+    old = claude_at(tmp_path / "global", "1.0.62")
+    current = claude_at(tmp_path / "per-user", "2.1.300")
+    iso = isolate(monkeypatch, tmp_path, fakes=(), extra_path=(old.parent, current.parent))
+
+    state = probe("claude_code")
+
+    assert norm(state.path) == norm(current)
+    assert state.version == "2.1.300" and not state.outdated
+    assert state.reason is None
+    assert state.sign_in.signed_in is True
+    assert [norm(p) for p in state.candidates] == [norm(old), norm(current)]
+    asked = [call["argv"] for call in calls(iso.home, "claude")]
+    assert asked.count(["--version"]) == 2
+    assert asked.count(["auth", "status", "--json"]) == 1
+
+
+def test_when_every_copy_is_outdated_the_first_is_used(monkeypatch, tmp_path):
+    first = claude_at(tmp_path / "first", "1.0.62")
+    second = claude_at(tmp_path / "second", "2.1.100")
+    isolate(monkeypatch, tmp_path, fakes=(), extra_path=(first.parent, second.parent))
+
+    state = probe("claude_code")
+
+    assert norm(state.path) == norm(first)
+    assert state.version == "1.0.62" and state.outdated
+    assert "older than 2.1.257" in state.reason
+    assert len(state.candidates) == 2
+
+
+def test_an_outdated_copy_before_a_slow_one_is_still_used(monkeypatch, tmp_path):
+    old = claude_at(tmp_path / "old", "1.0.62")
+    slow = claude_at(tmp_path / "slow", "2.1.300", version_mode="slow", sleep="20")
+    isolate(monkeypatch, tmp_path, fakes=(), extra_path=(old.parent, slow.parent))
+    monkeypatch.setattr(discovery, "VERSION_TIMEOUT_S", 1.0)
+
+    state = probe("claude_code")
+
+    assert norm(state.path) == norm(old)
+    assert state.installed is True and state.outdated
+
+
+def test_the_copy_in_use_is_updatable_where_this_account_can_write_it(engines):
+    state = probe("claude_code")
+    assert state.update_in_place is True
+    assert discovery.can_update_in_place(Path(state.path)) is True
+
+
+def _cannot_write_folders() -> bool:
+    if sys.platform == "win32":
+        return True
+    return os.geteuid() == 0
+
+
+@pytest.fixture
+def read_only(tmp_path):
+    """Folders made read-only by a test, given back their write bit afterwards."""
+    folders: list[Path] = []
+
+    def make(folder: Path) -> Path:
+        folder.chmod(0o555)
+        folders.append(folder)
+        return folder
+
+    yield make
+    for folder in folders:
+        folder.chmod(0o755)
+
+
+@pytest.mark.skipif(_cannot_write_folders(), reason="POSIX permissions, not as root")
+def test_a_link_into_a_folder_this_account_cannot_write_is_not_updatable(tmp_path, read_only):
+    """The shape of a root-owned global npm install: ``bin/claude`` links into
+    ``lib/node_modules``. Either folder being read-only is enough."""
+    package = tmp_path / "lib" / "node_modules" / "claude-code"
+    package.mkdir(parents=True)
+    (package / "cli.js").write_text("#!/usr/bin/env node\n", encoding="utf-8")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "claude").symlink_to(package / "cli.js")
+
+    assert discovery.can_update_in_place(bin_dir / "claude") is True
+    read_only(package)
+    assert discovery.can_update_in_place(bin_dir / "claude") is False
+
+
+@pytest.mark.skipif(_cannot_write_folders(), reason="POSIX permissions, not as root")
+def test_an_outdated_copy_this_account_cannot_write_shows_a_per_user_install(
+    monkeypatch, tmp_path, read_only
+):
+    old = claude_at(tmp_path / "global", "1.0.62")
+    iso = isolate(monkeypatch, tmp_path, fakes=(), extra_path=(old.parent,))
+    read_only(old.parent)
+
+    state = probe("claude_code")
+    rows = {row["kind"]: row for row in refreshed_rows()["engines"]}
+
+    assert norm(state.path) == norm(old) and state.outdated
+    assert state.update_in_place is False
+    assert f"cannot update the copy at {old}" in state.reason
+    assert "install Claude Code for that account, or ask whoever" in state.reason
+    saved = probe("claude_code", cli_path=str(old))
+    assert "install Claude Code for that account and clear the path saved for it" in saved.reason
+    claude = rows["claude_code"]
+    ctx = discovery.command_context(remote_client=False)
+    assert claude["update_command"] == update_command(
+        get_spec("claude_code"), claude["path"], ctx, in_place=False
+    )
+    assert claude["update_command"].endswith(
+        f"npm install -g --prefix {iso.home}/.local @anthropic-ai/claude-code@latest"
+    )
+    assert " update" not in claude["update_command"]
+
+
 def test_a_saved_path_replaces_the_search(monkeypatch, tmp_path):
     other = install_fakes(tmp_path / "other", ["claude"])
     iso = isolate(monkeypatch, tmp_path, fakes=("claude",))
@@ -687,6 +809,30 @@ def test_local_commands_are_the_vendors_own_and_quote_paths():
     assert sign_in_command(claude, None, local) is None
 
 
+def test_a_copy_this_account_cannot_write_is_updated_by_a_per_user_install():
+    """``claude update`` on a root-owned global copy fails for the web user, so
+    the update shown is the per-user install at the latest release."""
+    claude, codex, grok = (get_spec(k) for k in ("claude_code", "codex", "grok"))
+    local = CommandContext("linux", home="/home/trader")
+    per_user = "npm install -g --prefix /var/python/openalgo-flask/demo/tmp/.local"
+
+    assert update_command(claude, "/usr/bin/claude", SERVER, in_place=False) == (
+        f"{PREFIX} {per_user} @anthropic-ai/claude-code@latest"
+    )
+    assert update_command(codex, "/usr/bin/codex", SERVER, in_place=False) == (
+        f"{PREFIX} {per_user} @openai/codex@latest"
+    )
+    assert update_command(claude, "/usr/bin/claude", local, in_place=False) == (
+        "npm install -g --prefix /home/trader/.local @anthropic-ai/claude-code@latest"
+    )
+    assert update_command(grok, "/usr/local/bin/grok", local, in_place=False) == (
+        "curl -fsSL https://x.ai/cli/install.sh | bash"
+    )
+    assert update_command(claude, "/usr/bin/claude", local) == "/usr/bin/claude update"
+    assert update_command(codex, "/x/codex", local) == "npm install -g @openai/codex@latest"
+    assert install_command(claude, local) == ("npm install -g @anthropic-ai/claude-code", None)
+
+
 def test_windows_commands_are_written_for_powershell_and_grok_has_none():
     claude, codex, grok = (get_spec(k) for k in ("claude_code", "codex", "grok"))
     windows = CommandContext("win32")
@@ -798,7 +944,8 @@ def test_the_server_prefix_applies_off_the_keyboard():
     entry = pwd.getpwuid(os.getuid())
     at_desk = {"HOME": entry.pw_dir, "USER": entry.pw_name}
 
-    assert discovery.command_context(remote_client=False, source=at_desk).run_as is None
+    local = discovery.command_context(remote_client=False, source=at_desk)
+    assert (local.run_as, local.home) == (None, entry.pw_dir)
     remote = discovery.command_context(remote_client=True, source=at_desk)
     assert (remote.run_as, remote.home) == (entry.pw_name, entry.pw_dir)
     service = discovery.command_context(

@@ -4,9 +4,11 @@
 The search path, in order: ``PATH``; the login shell's ``PATH`` (POSIX); then
 the known install folders that exist. Each spec's ``cli_names`` are looked up
 across it, every copy is kept, and on Windows an npm ``.cmd`` shim is resolved
-to what it wraps rather than run through ``cmd.exe``. The first copy whose
-``--version`` matches the spec's pattern is the engine; a program that answers
-as something else is refused. Its sign-in is asked of the CLI.
+to what it wraps rather than run through ``cmd.exe``. The engine is the first
+copy whose ``--version`` matches the spec's pattern and meets its floor; when
+every copy that answers is older, it is the first of those, marked outdated. A
+program that answers as something else is refused. Its sign-in is asked of the
+CLI.
 
 Everything here that starts a process runs on the ``engine-probe`` thread
 (``procs.probe_worker``). Request code only reads the cached snapshot.
@@ -623,7 +625,9 @@ def probe_version(
 @dataclass(frozen=True)
 class EngineState:
     """One engine as the last refresh found it. ``argv`` is the resolved command
-    for the copy in use, empty when none can be started."""
+    for the copy in use, empty when none can be started. ``update_in_place`` is
+    False when the account OpenAlgo runs as cannot write where that copy is
+    installed, so the CLI's own update would fail there."""
 
     kind: str
     installed: bool | None
@@ -636,7 +640,118 @@ class EngineState:
     reason: str | None = None
     cli_path: str | None = None
     available: bool = True
+    update_in_place: bool = True
     checked_at: float = field(default_factory=time.time)
+
+
+def can_update_in_place(program: Path) -> bool:
+    """Whether this account can write the folder holding ``program`` and the
+    folder of the file it links to, as an update of that copy must.
+
+    A global npm install owned by root (``/usr/bin/claude`` linking into
+    ``/usr/lib/node_modules``) is the case this catches for a service user.
+    """
+    if procs.IS_WINDOWS:
+        # os.access on Windows reads only the read-only attribute, never the
+        # folder's permissions, so it cannot answer this.
+        return True
+    real = Path(os.path.realpath(program))
+    return all(os.access(folder, os.W_OK) for folder in (program.parent, real.parent))
+
+
+@dataclass(frozen=True)
+class _Answered:
+    """A copy that answered ``--version`` as the engine."""
+
+    path: Path
+    argv: list[str]
+    version: str | None
+    outdated: bool
+
+
+def _choose_copy(
+    spec: EngineSpec,
+    to_try: list[Path],
+    *,
+    dirs: list[str],
+    source: Mapping[str, str],
+    env: Mapping[str, str],
+    cwd: Path,
+) -> _Answered | EngineState:
+    """The first copy at or above the spec's floor, else the first older copy
+    that answered, else the first failure.
+
+    A copy that times out ends the search: the next one is not asked.
+    """
+    older: _Answered | None = None
+    failure: EngineState | None = None
+    for candidate in to_try:
+        try:
+            argv = resolve_command(candidate, dirs=dirs, source=source)
+        except CommandRefused as exc:
+            failure = failure or EngineState(
+                spec.kind, installed=None, path=str(candidate), reason=exc.sentence
+            )
+            continue
+        check = probe_version(spec, argv, env=env, cwd=cwd, path=str(candidate))
+        if check.outcome == "ok":
+            outdated = at_least(check.version, spec.min_version) is False
+            answered = _Answered(candidate, argv, check.version, outdated)
+            if not outdated:
+                return answered
+            older = older or answered
+            continue
+        installed = False if check.outcome in ("not_found", "wrong_program") else None
+        failure = failure or EngineState(
+            spec.kind, installed=installed, path=str(candidate), reason=check.reason
+        )
+        if check.outcome == "timeout":
+            break
+    if older is not None:
+        return older
+    assert failure is not None
+    return failure
+
+
+def _outdated_reason(spec: EngineSpec, answered: _Answered, *, in_place: bool, saved: bool) -> str:
+    needs = (
+        f"{spec.title} {answered.version} is older than {spec.min_version}, the version "
+        "OpenAlgo needs."
+    )
+    if in_place:
+        return f"{needs} Update {spec.title} on the machine running OpenAlgo."
+    install = f"install {spec.title} for that account"
+    if saved:
+        install += " and clear the path saved for it"
+    return (
+        f"{needs} The account OpenAlgo runs as cannot update the copy at {answered.path}: "
+        f"{install}, or ask whoever installed that copy to update it."
+    )
+
+
+def _paths_to_try(
+    spec: EngineSpec, found: tuple[str, ...], cli_path: str | None, source: Mapping[str, str]
+) -> list[Path] | EngineState:
+    """The saved path alone when one is set, else every copy found; or why not."""
+    if not cli_path:
+        return [Path(path) for path in found]
+    refusal = program_path_refusal(spec, cli_path, source=source)
+    if refusal is not None:
+        return EngineState(
+            spec.kind, installed=False, candidates=found, cli_path=cli_path, reason=refusal
+        )
+    if not Path(cli_path).is_file():
+        return EngineState(
+            spec.kind,
+            installed=False,
+            candidates=found,
+            cli_path=cli_path,
+            reason=(
+                f"The path saved for {spec.title} no longer points at a program: {cli_path}. "
+                "Clear it or choose another."
+            ),
+        )
+    return [Path(cli_path)]
 
 
 def probe_engine(
@@ -651,26 +766,9 @@ def probe_engine(
     source = os.environ if source is None else source
     dirs = list(dirs)
     found = tuple(str(path) for path in find_candidates(spec, dirs, source=source))
-    if cli_path:
-        refusal = program_path_refusal(spec, cli_path, source=source)
-        if refusal is not None:
-            return EngineState(
-                spec.kind, installed=False, candidates=found, cli_path=cli_path, reason=refusal
-            )
-        if not Path(cli_path).is_file():
-            return EngineState(
-                spec.kind,
-                installed=False,
-                candidates=found,
-                cli_path=cli_path,
-                reason=(
-                    f"The path saved for {spec.title} no longer points at a program: {cli_path}. "
-                    "Clear it or choose another."
-                ),
-            )
-        to_try = [Path(cli_path)]
-    else:
-        to_try = [Path(path) for path in found]
+    to_try = _paths_to_try(spec, found, cli_path, source)
+    if isinstance(to_try, EngineState):
+        return to_try
     if not to_try:
         return EngineState(spec.kind, installed=False, candidates=found)
 
@@ -683,48 +781,29 @@ def probe_engine(
         )
     search = os.pathsep.join(dirs)
     version_env = child_env(spec, "version", search_path=search, tmp_dir=tmp, source=source)
+    chosen = _choose_copy(spec, to_try, dirs=dirs, source=source, env=version_env, cwd=cwd)
+    if isinstance(chosen, EngineState):
+        return replace(chosen, candidates=found, cli_path=cli_path)
 
-    failure: EngineState | None = None
-    for candidate in to_try:
-        try:
-            argv = resolve_command(candidate, dirs=dirs, source=source)
-        except CommandRefused as exc:
-            failure = failure or EngineState(
-                spec.kind, installed=None, path=str(candidate), reason=exc.sentence
-            )
-            continue
-        check = probe_version(spec, argv, env=version_env, cwd=cwd, path=str(candidate))
-        if check.outcome != "ok":
-            installed = False if check.outcome in ("not_found", "wrong_program") else None
-            failure = failure or EngineState(
-                spec.kind, installed=installed, path=str(candidate), reason=check.reason
-            )
-            if check.outcome == "timeout":
-                break
-            continue
-        outdated = at_least(check.version, spec.min_version) is False
-        reason = None
-        if outdated:
-            reason = (
-                f"{spec.title} {check.version} is older than {spec.min_version}, the version "
-                f"OpenAlgo needs. Update {spec.title} on the machine running OpenAlgo."
-            )
-        status_env = child_env(spec, "status", search_path=search, tmp_dir=tmp, source=source)
-        sign_in = check_sign_in(spec, argv, env=status_env, cwd=cwd)
-        return EngineState(
-            spec.kind,
-            installed=True,
-            path=str(candidate),
-            argv=tuple(argv),
-            candidates=found,
-            version=check.version,
-            outdated=outdated,
-            sign_in=sign_in,
-            reason=reason,
-            cli_path=cli_path,
-        )
-    assert failure is not None
-    return replace(failure, candidates=found, cli_path=cli_path)
+    in_place = can_update_in_place(chosen.path)
+    reason = None
+    if chosen.outdated:
+        reason = _outdated_reason(spec, chosen, in_place=in_place, saved=bool(cli_path))
+    status_env = child_env(spec, "status", search_path=search, tmp_dir=tmp, source=source)
+    sign_in = check_sign_in(spec, chosen.argv, env=status_env, cwd=cwd)
+    return EngineState(
+        spec.kind,
+        installed=True,
+        path=str(chosen.path),
+        argv=tuple(chosen.argv),
+        candidates=found,
+        version=chosen.version,
+        outdated=chosen.outdated,
+        sign_in=sign_in,
+        reason=reason,
+        cli_path=cli_path,
+        update_in_place=in_place,
+    )
 
 
 def in_docker() -> bool:
@@ -909,9 +988,10 @@ def current_state(kind: str) -> EngineState | None:
 
 @dataclass(frozen=True)
 class CommandContext:
-    """Who will run a shown command. ``run_as`` and ``home`` are set when the
-    process user is not the person at the keyboard, and every command then
-    starts ``sudo -u <run_as> env HOME=<home>``."""
+    """Who will run a shown command. ``home`` is the ``HOME`` OpenAlgo runs
+    with, on POSIX. ``run_as`` is set when the process user is not the person
+    at the keyboard, and every command then starts
+    ``sudo -u <run_as> env HOME=<home>``."""
 
     platform: str
     run_as: str | None = None
@@ -944,7 +1024,7 @@ def command_context(
     other_home = account_home is not None and _norm(account_home) != _norm(home)
     if user and (remote_client or service or other_home):
         return CommandContext(platform, run_as=user, home=home)
-    return CommandContext(platform)
+    return CommandContext(platform, home=home)
 
 
 def _process_account() -> tuple[str, str] | None:
@@ -1013,22 +1093,32 @@ def install_command(spec: EngineSpec, ctx: CommandContext) -> tuple[str | None, 
     return f"curl -fsSL {shlex.quote(step.script_url or '')} | {pipe_to}", None
 
 
-def _npm_install(package: str, ctx: CommandContext) -> str:
-    if ctx.run_as is None:
+def _npm_install(package: str, ctx: CommandContext, *, per_user: bool = False) -> str:
+    """``npm install -g``, into ``<home>/.local`` on a server or when ``per_user``
+    asks for it: a global prefix owned by another account refuses the install."""
+    if ctx.run_as is None and not (per_user and ctx.home):
         return _join(["npm", "install", "-g", package], ctx.platform)
     words = [*_prefix(ctx), "npm", "install", "-g", "--prefix", f"{ctx.home}/.local", package]
     return _join(words, ctx.platform)
 
 
-def update_command(spec: EngineSpec, path: str | None, ctx: CommandContext) -> str | None:
-    """The CLI's own update command, or its install step at the latest release."""
-    if spec.install.update_args and path:
+def update_command(
+    spec: EngineSpec, path: str | None, ctx: CommandContext, *, in_place: bool = True
+) -> str | None:
+    """The CLI's own update command, or its install step at the latest release.
+
+    With ``in_place`` False (:func:`can_update_in_place`) the CLI's own update
+    could not write that copy, so it is the per-user install at the latest
+    release instead. Discovery finds that copy in ``<home>/.local/bin`` and
+    prefers it to the older one, since it meets the floor.
+    """
+    if in_place and spec.install.update_args and path:
         return _program_command(ctx, path, spec.install.update_args)
     step = spec.install.step_for(ctx.platform)
     if step is None:
         return None
     if step.method == "npm":
-        return _npm_install(f"{step.package}@latest", ctx)
+        return _npm_install(f"{step.package}@latest", ctx, per_user=not in_place)
     return install_command(spec, ctx)[0]
 
 
@@ -1091,7 +1181,11 @@ def _row(spec: EngineSpec, state: EngineState | None, ctx: CommandContext) -> di
         sign_in_reported=sign_in.reported if sign_in else spec.status is not None,
         account=dict(sign_in.account) if sign_in and sign_in.account else None,
         reason=state.reason or (sign_in.detail if sign_in else None),
-        update_command=update_command(spec, state.path, ctx) if state.outdated else None,
+        update_command=(
+            update_command(spec, state.path, ctx, in_place=state.update_in_place)
+            if state.outdated
+            else None
+        ),
         sign_in_command=sign_in_command(spec, state.path, ctx) if state.installed else None,
         sign_out_command=sign_out_command(spec, state.path, ctx) if state.installed else None,
         checked_at=_iso(state.checked_at),

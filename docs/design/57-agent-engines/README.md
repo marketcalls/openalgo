@@ -613,6 +613,12 @@ resolve the program, steps 5 and 6 probe it, and step 7 caches the result.
    EACCES or EPERM a permissions sentence, and a timeout is **unknown**, never
    "not installed" (`omb/server/procs.ts:569-600`). A spec's `node_floor` is
    checked against the `node` that would run the script.
+   - **Which copy is the engine.** The first candidate whose version meets the
+     spec's `min_version`. When every copy that answers is older, the first of
+     those, shown as "Update <title>". The search stops at a timeout. An old
+     copy earlier on the search path, such as a root-owned global npm install
+     on a systemd `PATH`, therefore never hides a current per-user one in
+     `<home>/.local/bin`; every copy stays in `candidates`.
 6. **Sign-in status**, by asking the CLI (see **Vendor sign-in**).
 7. **Snapshot and refresh.**
    - `EngineSnapshot`: `kind, installed, path, candidates, version, signed_in
@@ -639,6 +645,16 @@ resolve the program, steps 5 and 6 probe it, and step 7 caches the result.
      explicit HOME (the vendor's install script, or `npm install -g --prefix
      <home>/.local ...`), because a global npm install as the web user has no
      writable prefix.
+   - The update command is the CLI's own (`<absolute path> update` for Claude
+     Code), or the install step at `@latest`. When the account OpenAlgo runs as
+     cannot write the folder holding the program or the folder of the file it
+     links to (`/usr/bin/claude` into a root-owned `/usr/lib/node_modules`),
+     that update would fail. The command is then the per-user npm install at
+     `@latest` (the vendor script for a script engine), and the reason says
+     that account cannot update that copy: install the engine for it, or ask
+     whoever installed that copy. With a saved path it also says to clear the
+     path. The new copy meets the floor, so the next check uses it. Windows is
+     not checked: `os.access` there reads only the read-only attribute.
    - On Windows every command is written for PowerShell, the default shell of
      Windows Terminal: `& '<absolute path>' auth login`. PowerShell reads a
      quoted path at the start of a line as a string, not a command, so the
@@ -2007,6 +2023,9 @@ filled in, with its confinement verdict beside it; and these cases:
     runs in a new session.
   - Shim samples resolve to `[node, script]` or the wrapped `.exe`; an unknown
     shim is refused; a wrong program is refused by the version pattern.
+  - An outdated copy earlier on the path loses to a current one after it; when
+    every copy is outdated the first is used. An outdated copy in a folder the
+    account cannot write gets the per-user install at `@latest` as its update.
   - Status parsers fed recorded outputs, including Claude's malformed JSON. A
     timeout reads as unknown, never "not installed".
   - Every child purpose passes the `.env` key-name test; a keyring-backed

@@ -10,6 +10,10 @@
 - ``malformed``: ``not json``, exit 0
 - ``unsupported``: an older CLI with no ``auth`` command, exit 1
 - ``hang``: never answers
+
+A launcher may pass knobs first, as ``--oa-<knob>=<value>``
+(``--oa-version=1.0.62``). They win over the knob file, so two copies on one
+search path can answer differently.
 """
 
 from __future__ import annotations
@@ -20,6 +24,17 @@ import sys
 import _fake_common as fake
 
 CLI = "claude"
+LAUNCHER_KNOB = "--oa-"
+
+
+def launcher_knobs(argv: list[str]) -> tuple[dict, list[str]]:
+    """The knobs a launcher passed first, and the CLI's own arguments after them."""
+    pinned = {}
+    while argv and argv[0].startswith(LAUNCHER_KNOB):
+        name, _, value = argv[0][len(LAUNCHER_KNOB) :].partition("=")
+        pinned[name] = value
+        argv = argv[1:]
+    return pinned, argv
 
 
 def auth_status(settings: dict) -> int:
@@ -48,8 +63,9 @@ def auth_status(settings: dict) -> int:
 
 
 def main(argv: list[str]) -> int:
+    pinned, argv = launcher_knobs(argv)
     fake.record(CLI, argv)
-    settings = fake.knobs(CLI)
+    settings = {**fake.knobs(CLI), **pinned}
     if argv == ["--version"]:
         return fake.answer_version(settings, f"{settings.get('version', '2.1.300')} (Claude Code)")
     if argv[:3] == ["auth", "status", "--json"]:
