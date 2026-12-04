@@ -251,6 +251,9 @@ def turn_refusal(spec: EngineSpec) -> str | None:
     """
     if spec.kind not in CHAT_ENGINES:
         return later_update(spec)
+    never = discovery.never_runs_here(spec)
+    if never is not None:
+        return never
     switch = agent_engines_db.engine_switch(spec.kind)
     if _unconfined(spec, switch):
         return engine_run.kept_off_sentence(spec.title)

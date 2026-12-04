@@ -737,6 +737,16 @@ def test_in_docker_every_step_names_docker_before_the_first_check(client, monkey
     assert json.loads(text)["message"] == discovery.DOCKER_REASON
 
 
+def test_in_docker_a_turn_on_a_switched_off_engine_names_docker(client, monkeypatch, ready):
+    ask(client, "put", f"{ENGINES}/claude_code", {"enabled": False})
+    monkeypatch.setattr(discovery, "in_docker", lambda: True)
+    discovery.reset_state()
+
+    _status, _response, text = send(client, ready["id"])
+
+    assert json.loads(text)["message"] == discovery.DOCKER_REASON
+
+
 @pytest.mark.parametrize("kind,title", [("codex", "Codex"), ("grok", "Grok Build")])
 def test_codex_and_grok_chats_come_later(client, kind, title):
     status, body = ask(client, "put", f"{ENGINES}/{kind}", {"enabled": True})
