@@ -1177,6 +1177,32 @@ class TestPrompt:
         assert "Answer in one line." in text_ and "you have no tools at all" in text_
         assert prompts.SYMBOLS_SECTION.title not in text_
 
+    def test_an_operator_prompt_that_fills_the_budget_keeps_the_no_tools_line(self):
+        now = datetime(2026, 12, 4, 10, 0)
+        budget = 40_000
+        separator = "\n\n"
+        volatile = prompts.volatile_section(now=now)
+        assert volatile is not None
+        security_rules = separator.join((prompts.DATA_NOT_INSTRUCTIONS.render(), volatile.render()))
+        room = budget - len(security_rules) - len(separator)
+
+        for size in (room - 400, room - 1, room):
+            text_ = prompts.build_engine_system_prompt(
+                now=now, override="x" * size, max_chars=budget
+            )
+            assert "you have no tools at all" in text_, size
+            assert len(text_) <= budget
+
+    def test_the_engine_is_taught_the_sdk_but_not_told_to_use_tools(self):
+        tool_rule = "**To answer a question, use your tools.**"
+        engine = prompts.build_engine_system_prompt()
+
+        assert tool_rule not in engine
+        assert "You have no tools in this chat" in engine
+        assert prompts.OPENALGO_SDK_SECTION.title in engine
+        assert "from openalgo import api" in engine and "from openalgo import ta" in engine
+        assert tool_rule in prompts.build_system_prompt(surface="chat")
+
 
 @pytest.mark.parametrize(
     ("value", "on"),
