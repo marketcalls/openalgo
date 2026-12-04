@@ -17,6 +17,36 @@ logger = get_logger(__name__)
 straddle_bp = Blueprint("straddle_bp", __name__, url_prefix="/")
 
 
+@straddle_bp.route("/straddle/api/archive/search")
+@check_session_validity
+def premium_archive_search():
+    from services.premium_archive_service import search_contracts
+    try:
+        rows = search_contracts(request.args.get("query", ""), request.args.get("expiry") or None,
+                                min(100, max(1, int(request.args.get("limit", 50)))))
+        return jsonify({"status": "success", "data": rows})
+    except ValueError as error:
+        return jsonify({"status": "error", "message": str(error)}), 400
+
+
+@straddle_bp.route("/straddle/api/archive/history", methods=["POST"])
+@check_session_validity
+def premium_archive_history():
+    from services.premium_archive_service import combined_history
+    data = request.get_json(silent=True) or {}
+    try:
+        result = combined_history(str(data["ce"]), str(data["pe"]), str(data["interval"]),
+                                  float(data["from"]), float(data["to"]))
+        return jsonify({"status": "success", "data": result})
+    except FileNotFoundError as error:
+        return jsonify({"status": "error", "message": str(error)}), 404
+    except (ValueError, KeyError, TypeError) as error:
+        return jsonify({"status": "error", "message": str(error)}), 400
+    except Exception:
+        logger.exception("Unable to read combined premium archive")
+        return jsonify({"status": "error", "message": "Unable to read local options archive"}), 500
+
+
 @straddle_bp.route("/straddle/api/straddle-data", methods=["POST"])
 @cross_origin()
 @check_session_validity

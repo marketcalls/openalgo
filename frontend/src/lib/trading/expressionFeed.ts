@@ -1,5 +1,7 @@
 import type { Bar, BarsRequest, DataFeed } from 'openalgo-charts'
 import { evaluateExpression, isPlainSymbol, parseExpression } from 'openalgo-charts/transform'
+import { approximatePremium, type PremiumArchive, retainPremiumWicks } from './combinedPremium'
+import { intervalSeconds } from './intervals'
 
 /**
  * Is this search text arithmetic rather than one instrument?
@@ -70,14 +72,27 @@ export class ExpressionFeed implements DataFeed {
   legBars: Record<string, readonly Bar[]> = {}
   private readonly inner: DataFeed
   private readonly defaultExchange: () => string
+  private readonly premium?: PremiumArchive
+  private readonly archiveHistory?: (req: BarsRequest) => Promise<Bar[] | null>
 
-  constructor(inner: DataFeed, defaultExchange: () => string) {
+  constructor(inner: DataFeed, defaultExchange: () => string, premium?: PremiumArchive,
+    archiveHistory?: (req: BarsRequest) => Promise<Bar[] | null>) {
     this.inner = inner
     this.defaultExchange = defaultExchange
+    this.premium = premium
+    this.archiveHistory = archiveHistory
   }
 
   async getBars(req: BarsRequest): Promise<Bar[]> {
     if (!isComputed(req)) return this.inner.getBars(req)
+    if (this.premium && this.archiveHistory) {
+      const archived = await this.archiveHistory(req)
+      if (archived !== null) {
+        this.legBars = {}
+        // Historical file data must not be replaced by a partial browser recording.
+        return archived
+      }
+    }
     const expr = parseExpression(req.symbol)
     // The pane's exchange. A folded request carries none of its own, by the
     // rule above, so this is the only source for a leg written without one.
@@ -95,6 +110,41 @@ export class ExpressionFeed implements DataFeed {
     this.legBars = legs
     // Combined leg activity uses each distinct leg once, independent of price
     // signs and coefficients. Price-only live quotes add no invented quantity.
+    if (this.premium) {
+      if (expr.symbols.length !== 2) throw new Error('Combined premium needs exactly two legs')
+      let history = approximatePremium(legs[expr.symbols[0]], legs[expr.symbols[1]])
+      const seconds = intervalSeconds(req.interval)
+      if (seconds !== null && seconds > 60 && history.length) {
+        // Combine BEFORE aggregating. Folding only target O/C discards every
+        // price excursion inside the target candle, producing body-only bars.
+        const minutes = await Promise.all(
+          expr.symbols.map((leg) =>
+            this.inner.getBars({
+              ...req,
+              ...resolveLeg(leg, fallback),
+              interval: '1m',
+              from: history[0].time,
+              to: Math.min(req.to ?? Infinity, history[history.length - 1].time + seconds),
+            })
+          )
+        )
+        if (minutes.some((bars) => !bars.length))
+          throw new Error('One-minute leg history is required to reconstruct premium wicks')
+        const samples = this.premium.merge(
+          `${req.symbol}|1m`,
+          approximatePremium(minutes[0], minutes[1]),
+          history[0].time,
+          history[history.length - 1].time + seconds
+        )
+        history = retainPremiumWicks(history, samples, seconds)
+      }
+      return this.premium.merge(
+        `${req.symbol}|${req.interval}`,
+        history,
+        req.from,
+        req.to
+      )
+    }
     return evaluateExpression(expr, legs, { volume: 'sum' })
   }
 

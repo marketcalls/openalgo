@@ -136,6 +136,17 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('chart pane preparation ownership', () => {
+  it('hides and restores controls without rebuilding the live terminal', async () => {
+    const view = render(<ChartPane {...props} hideToolbar />)
+    await act(async () => fake.owners[0].resolve())
+    const owner = fake.owners[0]
+    const toolbar = view.getByRole('toolbar', { name: 'Chart controls', hidden: true })
+    expect(toolbar.parentElement).toHaveClass('hidden')
+    view.rerender(<ChartPane {...props} hideToolbar={false} />)
+    expect(toolbar.parentElement).toHaveClass('contents')
+    expect(fake.owners).toHaveLength(1)
+    expect(owner.destroy).not.toHaveBeenCalled()
+  })
   it('disables CSV during replay selection and history loading, then allows the active prefix', async () => {
     const snapshot = {
       phase: 'picking' as const,
@@ -513,6 +524,20 @@ describe('chart pane preparation ownership', () => {
 })
 
 describe('the indicator catalogue', () => {
+  it('opens the shared library from a parent Tools request even with its toolbar hidden', async () => {
+    fake.catalogue = [
+      { id: 'vwap', name: 'VWAP', category: 'Volume' },
+      { id: 'supertrend', name: 'Supertrend', category: 'Trend' },
+      { id: 'openscript:mine', name: 'My script', category: 'OpenScript' },
+    ]
+    const view = render(<ChartPane {...props} hideToolbar indicatorsRequest={0} />)
+    await act(async () => fake.owners[0].resolve())
+    view.rerender(<ChartPane {...props} hideToolbar indicatorsRequest={1} />)
+    expect(await view.findByText('VWAP')).toBeInTheDocument()
+    expect(view.getByText('Supertrend')).toBeInTheDocument()
+    expect(view.getByText('My script')).toBeInTheDocument()
+    expect(fake.owners[0].indicatorCatalog).toHaveBeenCalledTimes(1)
+  })
   /**
    * THE ONE THAT MATTERS, and the regression it pins was shipped.
    *
@@ -649,6 +674,21 @@ describe('drawings in the right-click menu', () => {
 })
 
 describe('typing on the chart', () => {
+  it('routes keyboard timeframe changes to the second focused panel, not the first', async () => {
+    fake.intervalGroups = [{ label: 'minutes', items: ['1m', '3m', '5m'] }]
+    const view = render(
+      <>
+        <ChartPane {...props} paneId="one" focused={false} />
+        <ChartPane {...props} paneId="two" focused />
+      </>
+    )
+    await act(async () => fake.owners.forEach((owner) => owner.resolve()))
+    fireEvent.keyDown(document.body, { key: '3' })
+    fireEvent.keyDown(view.getByLabelText('Interval'), { key: 'Enter' })
+    const owners = fake.owners as Array<Owner & { setInterval: ReturnType<typeof vi.fn> }>
+    expect(owners[0].setInterval).not.toHaveBeenCalled()
+    expect(owners[1].setInterval).toHaveBeenCalledWith('3m')
+  })
   it('opens the symbol search holding the letter typed, with the caret after it', async () => {
     const view = render(<ChartPane {...props} />)
     await act(async () => fake.owners[0].resolve())

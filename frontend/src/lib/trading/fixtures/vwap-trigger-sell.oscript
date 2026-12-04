@@ -1,0 +1,267 @@
+// VWAP Trigger SELL + Trend / Sideways Filter
+//
+// Two parts in one indicator:
+//
+// A. TREND / SIDEWAYS (of VWAP, an SMA or an EMA)
+//    1. A regression line is fitted through the last "Slope lookback" values
+//       of the chosen line, and its slope is turned into "ATRs moved over the
+//       lookback window".
+//    2. A trend starts when the slope passes the Trend ON threshold and ends
+//       when it falls back below the lower Trend OFF threshold.
+//    3. A new state must hold for "Confirmation bars" in a row.
+//    In VWAP mode the reading waits until the lookback fits inside today's
+//    session, and each session starts as SIDEWAYS.
+//
+// B. VWAP TRIGGER CANDLE SELL (applied fresh every session)
+//    Trigger candle : skip the first candle(s). From then on, EVERY candle that
+//                     touches or crosses VWAP (high >= VWAP) and CLOSES below
+//                     VWAP is a trigger candle. Low = trigger price, high = SL.
+//    SELL signal    : any of the next few candles that CLOSES below the trigger
+//                     price. Each trigger candle can give one SELL.
+//    Stop loss      : the trigger candle's high, drawn from the SELL candle
+//                     until price trades up to it or the session ends.
+//    A newer trigger candle replaces one that is still waiting.
+//
+// SELL filter (part A applied to part B), checked on the SELL candle:
+//    "Off"                     : every SELL is shown.
+//    "Block when sideways"     : no SELL while the line reads SIDEWAYS.
+//    "Only when trending down" : SELL only while the line reads TRENDING DOWN.
+//    A blocked SELL uses up its trigger candle and can be shown as a grey
+//    "Filtered" marker, so you can see what the filter removed.
+//    While the trend reading is still warming up it counts as SIDEWAYS.
+
+version 1
+
+study("VWAP Trigger SELL + Trend Filter", overlay = true)
+
+// ================= Inputs =================
+// ---- SELL rules ----
+vwapSrc    = input(hlc3, "VWAP source", group = "SELL rules")
+skipBars   = input(1, "Candles to skip at session start", min = 0, max = 50, group = "SELL rules",
+                   tooltip = "1 = skip only the first candle.")
+waitBars   = input(5, "Candles to wait for SELL (0 = rest of session)", min = 0, max = 100, group = "SELL rules",
+                   tooltip = "How many candles after the trigger candle may close below the trigger price.")
+filterMode = input("Off", "SELL filter", options = ["Off", "Block when sideways", "Only when trending down"],
+                   group = "SELL rules")
+
+// ---- Trend line ----
+lineType  = input("VWAP", "Trend: line to analyse", options = ["VWAP", "SMA", "EMA"], group = "Trend")
+maSrc     = input(close, "Trend: SMA/EMA source", group = "Trend")
+maLength  = input(20, "Trend: SMA/EMA length", min = 1, max = 1000, group = "Trend")
+slopeLen  = input(10, "Slope lookback (bars)", min = 3, max = 200, group = "Trend",
+                  tooltip = "Bars the regression line is fitted over. Longer is smoother but slower to react.")
+atrLen    = input(14, "ATR length (normalisation)", min = 1, max = 200, group = "Trend")
+enterTh   = input(0.5, "Trend ON threshold (ATR)", min = 0.01, max = 10, step = 0.05, group = "Trend",
+                  tooltip = "The line must move at least this many ATRs over the lookback to start a trend.")
+exitTh    = input(0.3, "Trend OFF threshold (ATR)", min = 0, max = 10, step = 0.05, group = "Trend",
+                  tooltip = "A trend ends when the slope falls below this. Keep it below the ON threshold.")
+confirmBars = input(2, "Confirmation bars", min = 1, max = 20, group = "Trend",
+                  tooltip = "A new state must hold this many bars in a row. 1 = switch immediately.")
+
+// ---- Display ----
+showVwap     = input(true, "Show VWAP line", group = "Display")
+showTrendLn  = input(true, "Colour the analysed line by trend state", group = "Display",
+                     tooltip = "In VWAP mode the VWAP line itself is coloured. In SMA/EMA mode the SMA/EMA is drawn and coloured.")
+showTrigger  = input(true, "Mark the trigger candle and trigger price", group = "Display")
+showSL       = input(true, "Show stop loss line", group = "Display")
+showSLHit    = input(true, "Mark the candle where the stop loss is hit", group = "Display")
+showFiltered = input(true, "Mark SELLs removed by the filter", group = "Display")
+showTable    = input(true, "Show the status table", group = "Display")
+vwapColor    = input(#ff00ce, "VWAP colour (when not coloured by trend)", group = "Display")
+upColor      = input(lime, "Trending up colour", group = "Display")
+downColor    = input(red, "Trending down colour", group = "Display")
+flatColor    = input(gray, "Sideways colour", group = "Display")
+
+// ---- Alerts (OpenScript cannot play sounds; sound is set in OpenAlgo) ----
+alertSell    = input(true, "SELL alert", group = "Alerts")
+alertTrigger = input(false, "Trigger candle alert", group = "Alerts")
+alertSLHit   = input(true, "Stop loss hit alert", group = "Alerts")
+alertTrend   = input(true, "Trend change alerts", group = "Alerts")
+
+// ================= Common =================
+vwapValue  = vwap(vwapSrc)
+sessionBar = barsSince(session.isFirstBar)   // 0 = first candle of the session
+
+// ================= A. Trend / sideways =================
+smaLine  = sma(maSrc, maLength)
+emaLine  = ema(maSrc, maLength)
+baseLine = lineType == "VWAP" ? vwapValue : lineType == "SMA" ? smaLine : emaLine
+
+regSlope  = linreg(baseLine, slopeLen, 0) - linreg(baseLine, slopeLen, 1)
+atrValue  = atr(atrLen)
+normSlope = atrValue > 0 ? regSlope * (slopeLen - 1) / atrValue : none
+exitLevel = min(exitTh, enterTh)
+
+windowOk = lineType != "VWAP" or sessionBar >= slopeLen - 1
+ready    = orElse(not isNone(normSlope) and windowOk, false)
+
+// trendState: 1 = trending up, -1 = trending down, 0 = sideways
+var trendState   = 0
+var pendingState = 0
+var pendingCount = 0
+
+if not ready
+    trendState   = 0
+    pendingState = 0
+    pendingCount = 0
+else
+    rawState = trendState
+    if normSlope >= enterTh
+        rawState = 1
+    else if normSlope <= -enterTh
+        rawState = -1
+    else if trendState == 1 and normSlope < exitLevel
+        rawState = 0
+    else if trendState == -1 and normSlope > -exitLevel
+        rawState = 0
+
+    if rawState == trendState
+        pendingState = trendState
+        pendingCount = 0
+    else
+        if rawState == pendingState
+            pendingCount += 1
+        else
+            pendingState = rawState
+            pendingCount = 1
+        if pendingCount >= confirmBars
+            trendState   = rawState
+            pendingCount = 0
+
+stateColor = trendState == 1 ? upColor : trendState == -1 ? downColor : flatColor
+lineColor  = ready ? stateColor : fade(flatColor, 60)
+
+filterOk = filterMode == "Off" or
+           (filterMode == "Block when sideways" and trendState != 0) or
+           (filterMode == "Only when trending down" and trendState == -1)
+
+// ================= B. VWAP trigger candle SELL =================
+var waiting       = false
+var triggerPrice  = none
+var triggerHigh   = none
+var waitCount     = 0
+var activeSL      = none
+var sellsToday    = 0
+var filteredToday = 0
+
+if session.isFirstBar
+    waiting       = false
+    triggerPrice  = none
+    triggerHigh   = none
+    waitCount     = 0
+    activeSL      = none   // a stop from the previous session does not carry over
+    sellsToday    = 0
+    filteredToday = 0
+
+// 1. Stop loss hit (for a SELL already taken)
+slHit   = false
+slHitAt = none
+if not isNone(activeSL) and high >= activeSL
+    slHit    = true
+    slHitAt  = activeSL
+    activeSL = none
+
+// 2. Waiting for a close below the trigger price
+sellSignal   = false
+sellFiltered = false
+sellTrigger  = none
+sellSL       = none
+if waiting
+    waitCount += 1
+    if close < triggerPrice
+        waiting     = false
+        sellTrigger = triggerPrice
+        sellSL      = triggerHigh
+        if filterOk
+            sellSignal  = true
+            activeSL    = triggerHigh   // a newer SELL moves the SL line to its own SL
+            sellsToday += 1
+        else
+            sellFiltered   = true
+            filteredToday += 1
+    else if waitBars > 0 and waitCount >= waitBars
+        waiting = false                  // setup expired
+
+// 3. Trigger candle (every qualifying candle, newest takes over)
+triggerCandle = false
+if orElse(sessionBar >= skipBars, false) and high >= vwapValue and close < vwapValue
+    triggerCandle = true
+    triggerPrice  = low
+    triggerHigh   = high
+    waitCount     = 0
+    waiting       = true
+
+// ================= Plots =================
+vwapPlotColor = lineType == "VWAP" and showTrendLn ? lineColor : vwapColor
+plot(showVwap or (lineType == "VWAP" and showTrendLn) ? vwapValue : none, "VWAP", color = vwapPlotColor, width = 2)
+plot(showTrendLn and lineType != "VWAP" ? baseLine : none, "Trend line (SMA/EMA)", color = lineColor, width = 2)
+plot(showTrigger and (waiting or sellSignal or sellFiltered) ? triggerPrice : none,
+     "Trigger price", orange, width = 1, style = "step")
+plot(showSL ? activeSL : none, "Stop loss", red, width = 2, style = "step")
+
+// ================= Markers =================
+if triggerCandle and showTrigger
+    signal("Trigger", color = orange, at = "below", shape = "label")
+
+if sellSignal
+    signal("SELL", color = red, at = "above", shape = "label")
+
+if sellFiltered and showFiltered
+    signal("Filtered", color = gray, at = "above", shape = "label")
+
+if slHit and showSLHit
+    signal("SL", color = orange, at = "above", shape = "cross")
+
+// ================= Status table =================
+statusTable = table("Status", 7, 2, position = "topRight")
+
+lineName  = lineType == "VWAP" ? "VWAP" : lineType + " " + text(maLength, 0)
+stateText = not ready ? (lineType == "VWAP" ? "WAITING (session start)" : "WARMING UP") :
+            trendState == 1 ? "TRENDING UP" : trendState == -1 ? "TRENDING DOWN" : "SIDEWAYS"
+slopeText = ready ? text(normSlope, 2) + " ATR" : "-"
+pendText  = pendingCount > 0 ? (pendingState == 1 ? "UP " : pendingState == -1 ? "DOWN " : "SIDEWAYS ") +
+            text(pendingCount, 0) + "/" + text(confirmBars, 0) : "-"
+ruleText  = "ON " + text(enterTh, 2) + " / OFF " + text(exitLevel, 2) + " ATR"
+setupText = waiting ? "Waiting " + text(waitCount, 0) + (waitBars > 0 ? "/" + text(waitBars, 0) : "") +
+            " | trigger " + text(triggerPrice, 2) : "-"
+countText = text(sellsToday, 0) + " shown, " + text(filteredToday, 0) + " filtered (" + filterMode + ")"
+
+if showTable and bar.isLast
+    cell(statusTable, 0, 0, "Trend line")
+    cell(statusTable, 0, 1, lineName)
+    cell(statusTable, 1, 0, "Trend")
+    cell(statusTable, 1, 1, stateText, textColor = white, bgColor = lineColor)
+    cell(statusTable, 2, 0, "Slope")
+    cell(statusTable, 2, 1, slopeText)
+    cell(statusTable, 3, 0, "Confirming")
+    cell(statusTable, 3, 1, pendText)
+    cell(statusTable, 4, 0, "Thresholds")
+    cell(statusTable, 4, 1, ruleText)
+    cell(statusTable, 5, 0, "SELL setup")
+    cell(statusTable, 5, 1, setupText)
+    cell(statusTable, 6, 0, "SELLs today")
+    cell(statusTable, 6, 1, countText)
+
+// ================= Alerts =================
+if sellSignal and alertSell
+    alert("SELL: close " + text(close, 2) + " below trigger " + text(sellTrigger, 2) +
+          " | SL " + text(sellSL, 2) + " | trend " + stateText, id = "sell", title = "SELL signal")
+
+if triggerCandle and alertTrigger
+    alert("Trigger candle: trigger " + text(low, 2) + " | SL " + text(high, 2),
+          id = "trigger", title = "Trigger candle")
+
+if slHit and alertSLHit
+    alert("Stop loss hit at " + text(slHitAt, 2), id = "sl-hit", title = "Stop loss hit")
+
+prevState = orElse(trendState[1], 0)
+
+if alertTrend and ready and trendState == 1 and prevState != 1
+    alert(lineName + " is now TRENDING UP (slope " + slopeText + ")", id = "trend-up", title = "Trending up")
+
+if alertTrend and ready and trendState == -1 and prevState != -1
+    alert(lineName + " is now TRENDING DOWN (slope " + slopeText + ")", id = "trend-down", title = "Trending down")
+
+if alertTrend and ready and trendState == 0 and prevState != 0
+    alert(lineName + " is now SIDEWAYS (slope " + slopeText + ")", id = "sideways", title = "Sideways")
+

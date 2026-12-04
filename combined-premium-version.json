@@ -1,0 +1,6 @@
+{
+  "version": "CMBP1.1",
+  "status": "development",
+  "based_on": "CMBP1.0",
+  "backup": "backups/CMBP1.0/CMBP1.0.zip"
+}

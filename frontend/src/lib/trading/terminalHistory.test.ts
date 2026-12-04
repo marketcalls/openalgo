@@ -16,6 +16,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { quietVolumeStyle } from './chartTheme'
 import { CHART_TYPES } from './chartTypes'
+import { PremiumArchive } from './combinedPremium'
 import { type SymbolView, TradingTerminal } from './terminal'
 import { WorkspaceReplayCoordinator } from './workspaceReplay'
 
@@ -1350,6 +1351,39 @@ describe('a combination stays live', () => {
       tick: (e: NonNullable<typeof onLtp> extends (e: infer E) => void ? E : never) => onLtp?.(e),
     }
   }
+
+  it('preserves historical extrema on live updates while recording paired quotes separately', () => {
+    const { state, pushBar, tick } = wire()
+    const premium = state as unknown as { premiumMode: boolean; premiumArchive: PremiumArchive }
+    premium.premiumMode = true
+    premium.premiumArchive = new PremiumArchive(null, 'test')
+    vi.setSystemTime((T + 10) * 1000)
+    state.rawBars = [{ ...leg(T, 300), high: 310, low: 290 }]
+    state.connectExpressionLive(state.expr!)
+    const call = (price: number, offset = 10) =>
+      tick({ symbol: 'NIFTY22SEP2623200CE', exchange: 'NFO', ltp: price, timeSec: T + offset })
+    const put = (price: number) =>
+      tick({ symbol: 'NIFTY22SEP2623200PE', exchange: 'NFO', ltp: price, timeSec: T + 10 })
+    call(100)
+    expect(pushBar).not.toHaveBeenCalled()
+    put(200)
+    call(105)
+    put(190)
+    expect(state.rawBars.at(-1)).toMatchObject({
+      time: T,
+      open: 300,
+      high: 310,
+      low: 290,
+      close: 295,
+    })
+    expect(premium.premiumArchive.get(`${state.sym.symbol}|1m`, T)).toMatchObject({
+      high: 305,
+      low: 295,
+    })
+    vi.setSystemTime((T + 30) * 1000)
+    call(110, 30)
+    expect(state.rawBars.at(-1)?.close).toBe(295)
+  })
 
   it('subscribes LTP for every leg and folds each tick with the other legs latest price', () => {
     const { state, subscribe, pushBar, tick } = wire()

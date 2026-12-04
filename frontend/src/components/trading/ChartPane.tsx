@@ -178,6 +178,9 @@ function ledClass(state: string): string {
 }
 
 interface Props {
+  /** Hide only the toolbar; keep the terminal, canvas and subscriptions mounted. */
+  hideToolbar?: boolean
+  combinedPremium?: boolean
   /** Undefined keeps the local toolbar; null waits for the shared host. */
   toolbarHost?: HTMLElement | null
   focused?: boolean
@@ -262,6 +265,8 @@ interface Props {
   railVisible?: boolean
   /** Workspace controls displayed beside the selected chart's controls. */
   layoutPicker?: React.ReactNode
+  /** Open the shared built-in/custom indicator picker from a parent toolbar. */
+  indicatorsRequest?: number
 }
 
 /**
@@ -269,6 +274,9 @@ interface Props {
  * the selected chart's toolbar is displayed in the shared workspace row.
  */
 export function ChartPane({
+  indicatorsRequest = 0,
+  hideToolbar = false,
+  combinedPremium = false,
   toolbarHost,
   focused = true,
   paneLabel,
@@ -611,6 +619,7 @@ export function ChartPane({
     if (chartRef.current && legendRef.current) {
       try {
         const owner = new TradingTerminal({
+          combinedPremium,
           apiKey,
           // Only the messaging channels of an alert need it, and an empty name
           // is a terminal that works with those two refused by the server.
@@ -657,7 +666,7 @@ export function ChartPane({
     // `username` is read at build time rather than subscribed: a terminal is
     // rebuilt on a sign-in change anyway, and re-creating the chart because a
     // display name moved would throw away every drawing on it.
-  }, [paneId, apiKey, wsUrl, noteHistory, linkGroup, initialWorkspacePane])
+  }, [paneId, apiKey, wsUrl, noteHistory, linkGroup, initialWorkspacePane, combinedPremium])
 
   /* ── follow the page-level drawing rail ───────────────────────────────── */
   useEffect(() => {
@@ -776,7 +785,7 @@ export function ChartPane({
    * registry. A script already compiled at its current modification time costs
    * nothing, which is the case on nearly every open.
    */
-  const openIndicators = async () => {
+  const openIndicators = useCallback(async () => {
     const t = terminalRef.current
     if (!t) return
     try {
@@ -784,7 +793,13 @@ export function ChartPane({
     } catch {
       showToast.error('could not load the indicator catalogue')
     }
-  }
+  }, [])
+  useEffect(() => {
+    if (indicatorsRequest > 0) {
+      setPickerOpen(true)
+      void openIndicators()
+    }
+  }, [indicatorsRequest, openIndicators])
   const toggleGrid = (which: 'vertical' | 'horizontal' | 'both' | 'none') => {
     const next =
       which === 'both'
@@ -1090,266 +1105,267 @@ export function ChartPane({
         onFocusPane?.(terminalRef.current, paneId)
       }}
     >
-      <ChartToolbar host={toolbarHost} active={focused} fullscreen={fullscreen}>
-        <div
-          role="toolbar"
-          aria-label="Chart controls"
-          data-toolbar-pane={paneId}
-          inert={transitionLocked ? true : undefined}
-          // Borderless controls on one band. In the page's row the band and
-          // its hairline belong to the page, which also holds the controls
-          // either side of this one; on its own (full screen) it carries them.
-          className={cn(
-            'flex h-10 min-w-0 flex-nowrap items-center gap-0.5 no-scrollbar overflow-x-auto px-1',
-            (toolbarHost === undefined || fullscreen) && 'oa-terminal-band border-b'
-          )}
-        >
-          {/* Symbol: a search glyph in a soft square, then the instrument in
-            the row's strongest type. The square is what says it is a field. */}
-          <Tip
-            tip={{
-              title: 'Symbol search',
-              chord: 'Type a letter',
-              sub: 'Find an instrument, or build an expression such as NIFTY/BANKNIFTY',
-            }}
+      <div className={hideToolbar && !fullscreen ? 'hidden' : 'contents'}>
+        <ChartToolbar host={toolbarHost} active={focused} fullscreen={fullscreen}>
+          <div
+            role="toolbar"
+            aria-label="Chart controls"
+            data-toolbar-pane={paneId}
+            inert={transitionLocked ? true : undefined}
+            // Borderless controls on one band. In the page's row the band and
+            // its hairline belong to the page, which also holds the controls
+            // either side of this one; on its own (full screen) it carries them.
+            className={cn(
+              'flex h-10 min-w-0 flex-nowrap items-center gap-0.5 no-scrollbar overflow-x-auto px-1',
+              (toolbarHost === undefined || fullscreen) && 'oa-terminal-band border-b'
+            )}
           >
-            <button
-              type="button"
-              className={cn(TB_BTN, 'gap-1.5 pl-0.5 pr-1.5 text-foreground')}
-              onClick={() => {
-                setSearchSeed(null)
-                setSearchOpen(true)
+            {/* Symbol: a search glyph in a soft square, then the instrument in
+            the row's strongest type. The square is what says it is a field. */}
+            <Tip
+              tip={{
+                title: 'Symbol search',
+                chord: 'Type a letter',
+                sub: 'Find an instrument, or build an expression such as NIFTY/BANKNIFTY',
               }}
             >
-              <span className="flex h-6 w-6 items-center justify-center rounded-md bg-foreground/[0.07] text-muted-foreground">
-                <ChromeIcon id="search" size={14} />
-              </span>
-              <span className="max-w-[10rem] truncate text-sm font-semibold tracking-tight">
-                {sym?.symbol ?? 'Search symbol'}
-              </span>
-              {sym && (
-                <span className="rounded bg-foreground/[0.07] px-1 py-0.5 text-[10px] font-medium leading-none text-muted-foreground">
-                  {sym.exchange}
+              <button
+                type="button"
+                className={cn(TB_BTN, 'gap-1.5 pl-0.5 pr-1.5 text-foreground')}
+                onClick={() => {
+                  setSearchSeed(null)
+                  setSearchOpen(true)
+                }}
+              >
+                <span className="flex h-6 w-6 items-center justify-center rounded-md bg-foreground/[0.07] text-muted-foreground">
+                  <ChromeIcon id="search" size={14} />
                 </span>
-              )}
-            </button>
-          </Tip>
-
-          <ToolbarDivider />
-          {/* Shared choices, with selection owned by this pane. */}
-          <TimeframeMenu
-            current={interval}
-            groups={intervalGroups}
-            preferences={chartTimeframePreferences()}
-            canSelectInterval={(code) =>
-              terminalRef.current?.supportsInterval?.(code) ??
-              intervalGroups.some((group) => group.items.includes(code))
-            }
-            onSelect={changeInterval}
-            container={menuHost}
-          />
-
-          <ToolbarDivider />
-          {/* Chart type */}
-          <DropdownMenu>
-            <Tip tip={{ title: 'Chart type', sub: chartTypeDef.label }}>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  className={cn(TB_BTN, 'gap-1 px-1.5')}
-                  aria-label={`Chart type: ${chartTypeDef.label}`}
-                >
-                  <span className="h-4 w-4">{chartTypeIcon(chartTypeDef.iconKey)}</span>
-                  <MenuChevron />
-                </button>
-              </DropdownMenuTrigger>
+                <span className="max-w-[10rem] truncate text-sm font-semibold tracking-tight">
+                  {sym?.symbol ?? 'Search symbol'}
+                </span>
+                {sym && (
+                  <span className="rounded bg-foreground/[0.07] px-1 py-0.5 text-[10px] font-medium leading-none text-muted-foreground">
+                    {sym.exchange}
+                  </span>
+                )}
+              </button>
             </Tip>
-            <DropdownMenuContent container={menuHost} align="start" className="w-60">
-              {CHART_TYPE_GROUPS.map((group, gi) => (
-                <div key={group[0].value}>
-                  {gi > 0 && <DropdownMenuSeparator />}
-                  {group.map((d) => (
-                    <DropdownMenuItem
-                      key={d.value}
-                      onSelect={() => changeChartType(d.value)}
-                      className={cn('gap-2 text-sm', d.value === chartType && 'text-primary')}
-                    >
-                      <span className="h-4 w-4">{chartTypeIcon(d.iconKey)}</span>
-                      {d.label}
-                    </DropdownMenuItem>
-                  ))}
-                </div>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
 
-          {/* Box settings, beside the type they belong to and only while it is
+            <ToolbarDivider />
+            {/* Shared choices, with selection owned by this pane. */}
+            <TimeframeMenu
+              current={interval}
+              groups={intervalGroups}
+              preferences={chartTimeframePreferences()}
+              canSelectInterval={(code) =>
+                terminalRef.current?.supportsInterval?.(code) ??
+                intervalGroups.some((group) => group.items.includes(code))
+              }
+              onSelect={changeInterval}
+              container={menuHost}
+            />
+
+            <ToolbarDivider />
+            {/* Chart type */}
+            <DropdownMenu>
+              <Tip tip={{ title: 'Chart type', sub: chartTypeDef.label }}>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    className={cn(TB_BTN, 'gap-1 px-1.5')}
+                    aria-label={`Chart type: ${chartTypeDef.label}`}
+                  >
+                    <span className="h-4 w-4">{chartTypeIcon(chartTypeDef.iconKey)}</span>
+                    <MenuChevron />
+                  </button>
+                </DropdownMenuTrigger>
+              </Tip>
+              <DropdownMenuContent container={menuHost} align="start" className="w-60">
+                {CHART_TYPE_GROUPS.map((group, gi) => (
+                  <div key={group[0].value}>
+                    {gi > 0 && <DropdownMenuSeparator />}
+                    {group.map((d) => (
+                      <DropdownMenuItem
+                        key={d.value}
+                        onSelect={() => changeChartType(d.value)}
+                        className={cn('gap-2 text-sm', d.value === chartType && 'text-primary')}
+                      >
+                        <span className="h-4 w-4">{chartTypeIcon(d.iconKey)}</span>
+                        {d.label}
+                      </DropdownMenuItem>
+                    ))}
+                  </div>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            {/* Box settings, beside the type they belong to and only while it is
             on screen: the size, how it is measured, and the reversal are what
             a trader changes while reading boxes, so they get a click rather
             than a trip through the chart settings Price tab. */}
-          {isBoxChartType(chartType) && (
-            <Tip
-              tip={{
-                title: `${chartTypeDef.label} settings`,
-                sub: 'Box size, reversal and colours',
-              }}
-            >
-              <button
-                type="button"
-                className={cn(TB_BTN, TB_ICON)}
-                aria-label={`${chartTypeDef.label} settings`}
-                onClick={() => {
-                  const type = chartType
-                  void terminalRef.current
-                    ?.chartSettings()
-                    // A switch while the request was out leaves this reply for a type no
-                    // longer on screen, and its options would land on the new type.
-                    .then((cs) => {
-                      if (cs && chartTypeRef.current === type) setBoxSettings({ type, req: cs })
-                    })
+            {isBoxChartType(chartType) && (
+              <Tip
+                tip={{
+                  title: `${chartTypeDef.label} settings`,
+                  sub: 'Box size, reversal and colours',
                 }}
               >
-                <ChromeIcon id="settings" />
-              </button>
-            </Tip>
-          )}
+                <button
+                  type="button"
+                  className={cn(TB_BTN, TB_ICON)}
+                  aria-label={`${chartTypeDef.label} settings`}
+                  onClick={() => {
+                    const type = chartType
+                    void terminalRef.current
+                      ?.chartSettings()
+                      // A switch while the request was out leaves this reply for a type no
+                      // longer on screen, and its options would land on the new type.
+                      .then((cs) => {
+                        if (cs && chartTypeRef.current === type) setBoxSettings({ type, req: cs })
+                      })
+                  }}
+                >
+                  <ChromeIcon id="settings" />
+                </button>
+              </Tip>
+            )}
 
-          <ToolbarDivider />
+            <ToolbarDivider />
 
-          {/* Product. Always exactly two options (MIS|CNC for equity, MIS|NRML
+            {/* Product. Always exactly two options (MIS|CNC for equity, MIS|NRML
             for derivatives), so a segmented control spends double the width to
             show one you are not using; this toggles and names the other. */}
-          {sym && !sym.quoteOnly && sym.productOptions.length > 0 && (
-            <Tip tip={{ title: `Product ${sym.product}`, sub: `Click for ${nextProduct}` }}>
-              <button
-                type="button"
-                onClick={() => changeProduct(nextProduct)}
-                aria-label={`Product ${sym.product}, click for ${nextProduct}`}
-                className={cn(TB_BTN, TB_ON, 'px-2.5 text-xs font-semibold tracking-wide')}
+            {sym && !sym.quoteOnly && sym.productOptions.length > 0 && (
+              <Tip tip={{ title: `Product ${sym.product}`, sub: `Click for ${nextProduct}` }}>
+                <button
+                  type="button"
+                  onClick={() => changeProduct(nextProduct)}
+                  aria-label={`Product ${sym.product}, click for ${nextProduct}`}
+                  className={cn(TB_BTN, TB_ON, 'px-2.5 text-xs font-semibold tracking-wide')}
+                >
+                  {sym.product}
+                </button>
+              </Tip>
+            )}
+
+            {/* Quantity: the one field in the row keeps a fill, so it reads as editable. */}
+            <div className="flex shrink-0 items-center gap-1.5 pl-1">
+              <label
+                className="whitespace-nowrap text-[11px] font-medium text-muted-foreground"
+                htmlFor={`qty-${paneId}`}
               >
-                {sym.product}
-              </button>
-            </Tip>
-          )}
+                {sym?.lots ? 'Lots' : 'Qty'}
+              </label>
+              <Input
+                id={`qty-${paneId}`}
+                type="number"
+                min={1}
+                value={qty}
+                onChange={(e) => changeQty(Number(e.target.value))}
+                className="h-7 w-16 rounded-md border-transparent bg-foreground/[0.06] px-2 text-[13px] font-medium tabular-nums shadow-none hover:bg-foreground/[0.09] focus-visible:border-ring dark:bg-foreground/[0.07]"
+              />
+            </div>
 
-          {/* Quantity: the one field in the row keeps a fill, so it reads as editable. */}
-          <div className="flex shrink-0 items-center gap-1.5 pl-1">
-            <label
-              className="whitespace-nowrap text-[11px] font-medium text-muted-foreground"
-              htmlFor={`qty-${paneId}`}
-            >
-              {sym?.lots ? 'Lots' : 'Qty'}
-            </label>
-            <Input
-              id={`qty-${paneId}`}
-              type="number"
-              min={1}
-              value={qty}
-              onChange={(e) => changeQty(Number(e.target.value))}
-              className="h-7 w-16 rounded-md border-transparent bg-foreground/[0.06] px-2 text-[13px] font-medium tabular-nums shadow-none hover:bg-foreground/[0.09] focus-visible:border-ring dark:bg-foreground/[0.07]"
-            />
-          </div>
+            <ToolbarDivider />
 
-          <ToolbarDivider />
-
-          {/* Indicators. A dialog rather than a dropdown: 105 built-ins in a
+            {/* Indicators. A dialog rather than a dropdown: 105 built-ins in a
             264px column was a scroll race, with no way to jump to a category
             and no memory of what you reach for daily. */}
-          <Tip tip={{ title: 'Indicators', sub: 'Add studies and saved scripts to this chart' }}>
-            <button
-              type="button"
-              className={TB_BTN}
-              aria-label="Indicators"
-              onClick={() => {
-                setPickerOpen(true)
-                void openIndicators()
-              }}
-            >
-              <IndicatorIcon className="h-4 w-4" />
-              <span className={TB_LABEL_2XL}>Indicators</span>
-              {indicators.length > 0 && <span className={TB_COUNT}>{indicators.length}</span>}
-            </button>
-          </Tip>
+            <Tip tip={{ title: 'Indicators', sub: 'Add studies and saved scripts to this chart' }}>
+              <button
+                type="button"
+                className={TB_BTN}
+                aria-label="Indicators"
+                onClick={() => {
+                  setPickerOpen(true)
+                  void openIndicators()
+                }}
+              >
+                <IndicatorIcon className="h-4 w-4" />
+                <span className={TB_LABEL_2XL}>Indicators</span>
+                {indicators.length > 0 && <span className={TB_COUNT}>{indicators.length}</span>}
+              </button>
+            </Tip>
 
-          <Tip tip={{ title: 'Alerts', sub: 'Create and manage price alerts for this chart' }}>
-            <button
-              type="button"
-              className={TB_BTN}
-              aria-label="Alerts"
-              onClick={() => void terminalRef.current?.openAlerts()}
-            >
-              <ChromeIcon id="bell" />
-              <span className={TB_LABEL_WIDE}>Alerts</span>
-            </button>
-          </Tip>
+            <Tip tip={{ title: 'Alerts', sub: 'Create and manage price alerts for this chart' }}>
+              <button
+                type="button"
+                className={TB_BTN}
+                aria-label="Alerts"
+                onClick={() => void terminalRef.current?.openAlerts()}
+              >
+                <ChromeIcon id="bell" />
+                <span className={TB_LABEL_WIDE}>Alerts</span>
+              </button>
+            </Tip>
 
-          <ComparisonMenu
-            state={comparisons}
-            disabled={
-              !ready ||
-              transitionLocked ||
-              (workspaceReplay
-                ? workspaceReplay.phase !== 'idle'
-                : Boolean(replay || picking || replayLoading))
-            }
-            container={menuHost}
-            search={(query, exchange, limit) =>
-              terminalRef.current?.search(query, exchange, limit) ?? Promise.resolve([])
-            }
-            onAdd={(symbol, exchange) =>
-              terminalRef.current?.addComparison(symbol, exchange) ??
-              Promise.reject(new Error('Chart is not ready'))
-            }
-            onRemove={(id) => terminalRef.current?.removeComparison(id)}
-            onToggle={(id, visible) => terminalRef.current?.setComparisonVisible(id, visible)}
-            onRetry={(id) =>
-              terminalRef.current?.retryComparison(id) ??
-              Promise.reject(new Error('Chart is not ready'))
-            }
-            onModeChange={(value) => terminalRef.current?.setComparisonMode(value)}
-          />
-
-          {/* Replay. A toolbar action rather than a context-menu entry: it changes
-            what the whole chart is showing, and the transport bar it opens has
-            to be discoverable without a right-click. */}
-          <Tip
-            tip={{
-              title: replayTitle,
-              sub: 'Play the session back bar by bar from a bar you pick',
-            }}
-          >
-            <button
-              type="button"
-              aria-label="Replay"
-              className={cn(
-                TB_BTN,
+            <ComparisonMenu
+              state={comparisons}
+              disabled={
+                !ready ||
+                transitionLocked ||
                 (workspaceReplay
                   ? workspaceReplay.phase !== 'idle'
-                  : replay || picking || replayLoading) && TB_ON
-              )}
-              onClick={() => {
-                if (onReplayStart) {
-                  onReplayStart(paneId)
-                  return
-                }
-                if (replay) setConfirmLeave(true)
-                else if (replayLoading) terminalRef.current?.stopReplay()
-                else if (picking) terminalRef.current?.cancelReplayPick()
-                else terminalRef.current?.startReplay()
+                  : Boolean(replay || picking || replayLoading))
+              }
+              container={menuHost}
+              search={(query, exchange, limit) =>
+                terminalRef.current?.search(query, exchange, limit) ?? Promise.resolve([])
+              }
+              onAdd={(symbol, exchange) =>
+                terminalRef.current?.addComparison(symbol, exchange) ??
+                Promise.reject(new Error('Chart is not ready'))
+              }
+              onRemove={(id) => terminalRef.current?.removeComparison(id)}
+              onToggle={(id, visible) => terminalRef.current?.setComparisonVisible(id, visible)}
+              onRetry={(id) =>
+                terminalRef.current?.retryComparison(id) ??
+                Promise.reject(new Error('Chart is not ready'))
+              }
+              onModeChange={(value) => terminalRef.current?.setComparisonMode(value)}
+            />
+
+            {/* Replay. A toolbar action rather than a context-menu entry: it changes
+            what the whole chart is showing, and the transport bar it opens has
+            to be discoverable without a right-click. */}
+            <Tip
+              tip={{
+                title: replayTitle,
+                sub: 'Play the session back bar by bar from a bar you pick',
               }}
             >
-              <ChromeIcon id="replay" />
-              <span className={TB_LABEL_2XL}>Replay</span>
-            </button>
-          </Tip>
+              <button
+                type="button"
+                aria-label="Replay"
+                className={cn(
+                  TB_BTN,
+                  (workspaceReplay
+                    ? workspaceReplay.phase !== 'idle'
+                    : replay || picking || replayLoading) && TB_ON
+                )}
+                onClick={() => {
+                  if (onReplayStart) {
+                    onReplayStart(paneId)
+                    return
+                  }
+                  if (replay) setConfirmLeave(true)
+                  else if (replayLoading) terminalRef.current?.stopReplay()
+                  else if (picking) terminalRef.current?.cancelReplayPick()
+                  else terminalRef.current?.startReplay()
+                }}
+              >
+                <ChromeIcon id="replay" />
+                <span className={TB_LABEL_2XL}>Replay</span>
+              </button>
+            </Tip>
 
-          {/* Workspace controls share the selected chart's row, but they are not
+            {/* Workspace controls share the selected chart's row, but they are not
             about this chart: they are the grid, its templates and whether a
             click anywhere in it sends an order. Their own groups, after
             everything that acts on this chart, with the dividers saying so. */}
-          {!fullscreen && layoutPicker}
+            {!fullscreen && layoutPicker}
 
-          {/* Undo / redo for the chart. Also on the drawing rail, and deliberately
+            {/* Undo / redo for the chart. Also on the drawing rail, and deliberately
             here as well: the rail can be hidden, and these two are reached far
             more often than the tool that made the shape. Both stay mounted and
             go dimmed rather than disappearing, so the toolbar does not reflow
@@ -1357,174 +1373,175 @@ export function ChartPane({
             panes, scales, chart type, interval), and the labels say "chart
             change" so that, next to a Replay button and an order panel, they
             cannot read as taking back an order. */}
-          <ToolbarDivider />
-          {/* Wrapped, so the label still shows while the button is disabled: a
-              disabled button takes no pointer events of its own. */}
-          <Tip
-            tip={{
-              title: 'Undo chart change',
-              chord: `${MOD_KEY}+Z`,
-              sub: 'Orders are never undone',
-            }}
-          >
-            <span className="inline-flex shrink-0">
-              <button
-                type="button"
-                className={cn(TB_BTN, TB_ICON)}
-                onClick={() => terminalRef.current?.historyPress('undo')}
-                disabled={!history.canUndo}
-                aria-label="Undo chart change"
-              >
-                <ChromeIcon id="undo" />
-              </button>
-            </span>
-          </Tip>
-          <Tip tip={{ title: 'Redo chart change', chord: `${MOD_KEY}+Y` }}>
-            <span className="inline-flex shrink-0">
-              <button
-                type="button"
-                className={cn(TB_BTN, TB_ICON)}
-                onClick={() => terminalRef.current?.historyPress('redo')}
-                disabled={!history.canRedo}
-                aria-label="Redo chart change"
-              >
-                <ChromeIcon id="redo" />
-              </button>
-            </span>
-          </Tip>
-
-          {/* Right side: the feed, then the view actions. */}
-          <div className="ml-auto flex shrink-0 items-center gap-0.5 pl-2">
-            {branding && (
-              <a
-                href={branding.href}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={branding.label}
-                className="inline-flex min-h-11 items-center whitespace-nowrap px-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground sm:min-h-0"
-              >
-                {branding.label}
-              </a>
-            )}
-            <span
-              className={cn('mx-1 inline-block h-2 w-2 shrink-0 rounded-full', ledClass(wsState))}
-              title={`WebSocket ${wsState}`}
-            />
             <ToolbarDivider />
-            {/* Full screen chart (additive) */}
+            {/* Wrapped, so the label still shows while the button is disabled: a
+              disabled button takes no pointer events of its own. */}
             <Tip
-              tip={
-                fullscreen
-                  ? { title: 'Exit full screen', chord: 'Esc' }
-                  : { title: 'Full screen chart', sub: 'This chart alone, with its toolbar' }
-              }
+              tip={{
+                title: 'Undo chart change',
+                chord: `${MOD_KEY}+Z`,
+                sub: 'Orders are never undone',
+              }}
             >
-              <button
-                type="button"
-                className={cn(TB_BTN, TB_ICON, fullscreen && TB_ON)}
-                onClick={toggleFullscreen}
-                aria-label="Toggle full screen chart"
-              >
-                <ChromeIcon id={fullscreen ? 'fullscreen-exit' : 'fullscreen'} />
-              </button>
+              <span className="inline-flex shrink-0">
+                <button
+                  type="button"
+                  className={cn(TB_BTN, TB_ICON)}
+                  onClick={() => terminalRef.current?.historyPress('undo')}
+                  disabled={!history.canUndo}
+                  aria-label="Undo chart change"
+                >
+                  <ChromeIcon id="undo" />
+                </button>
+              </span>
             </Tip>
-            {/* Positioned, so the menu below anchors to the camera and not to
-              whatever ancestor happens to be relative. */}
-            <div className="relative">
+            <Tip tip={{ title: 'Redo chart change', chord: `${MOD_KEY}+Y` }}>
+              <span className="inline-flex shrink-0">
+                <button
+                  type="button"
+                  className={cn(TB_BTN, TB_ICON)}
+                  onClick={() => terminalRef.current?.historyPress('redo')}
+                  disabled={!history.canRedo}
+                  aria-label="Redo chart change"
+                >
+                  <ChromeIcon id="redo" />
+                </button>
+              </span>
+            </Tip>
+
+            {/* Right side: the feed, then the view actions. */}
+            <div className="ml-auto flex shrink-0 items-center gap-0.5 pl-2">
+              {branding && (
+                <a
+                  href={branding.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={branding.label}
+                  className="inline-flex min-h-11 items-center whitespace-nowrap px-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground sm:min-h-0"
+                >
+                  {branding.label}
+                </a>
+              )}
+              <span
+                className={cn('mx-1 inline-block h-2 w-2 shrink-0 rounded-full', ledClass(wsState))}
+                title={`WebSocket ${wsState}`}
+              />
+              <ToolbarDivider />
+              {/* Full screen chart (additive) */}
               <Tip
-                disabled={snapOpen}
-                tip={{
-                  title: 'Chart snapshot',
-                  chord: 'Alt+Shift+S',
-                  sub: 'Save or copy an image, or download the data. Shift-click saves the image.',
-                }}
+                tip={
+                  fullscreen
+                    ? { title: 'Exit full screen', chord: 'Esc' }
+                    : { title: 'Full screen chart', sub: 'This chart alone, with its toolbar' }
+                }
               >
                 <button
                   type="button"
-                  className={cn(TB_BTN, TB_ICON, snapOpen && TB_ON)}
-                  ref={snapBtnRef}
-                  onClick={(e) => {
-                    // Shift skips the menu and saves, for anyone who only ever saves.
-                    if (e.shiftKey) {
-                      void terminalRef.current?.screenshot()
-                      return
-                    }
-                    if (snapOpen) setSnapOpen(false)
-                    else openSnapMenu()
-                  }}
-                  aria-label="Chart snapshot"
+                  className={cn(TB_BTN, TB_ICON, fullscreen && TB_ON)}
+                  onClick={toggleFullscreen}
+                  aria-label="Toggle full screen chart"
                 >
-                  <CameraIcon className="h-4 w-4" />
+                  <ChromeIcon id={fullscreen ? 'fullscreen-exit' : 'fullscreen'} />
                 </button>
               </Tip>
-              {snapOpen && (
-                <>
-                  {/* Catches the click that dismisses, so the menu closes on any
+              {/* Positioned, so the menu below anchors to the camera and not to
+              whatever ancestor happens to be relative. */}
+              <div className="relative">
+                <Tip
+                  disabled={snapOpen}
+                  tip={{
+                    title: 'Chart snapshot',
+                    chord: 'Alt+Shift+S',
+                    sub: 'Save or copy an image, or download the data. Shift-click saves the image.',
+                  }}
+                >
+                  <button
+                    type="button"
+                    className={cn(TB_BTN, TB_ICON, snapOpen && TB_ON)}
+                    ref={snapBtnRef}
+                    onClick={(e) => {
+                      // Shift skips the menu and saves, for anyone who only ever saves.
+                      if (e.shiftKey) {
+                        void terminalRef.current?.screenshot()
+                        return
+                      }
+                      if (snapOpen) setSnapOpen(false)
+                      else openSnapMenu()
+                    }}
+                    aria-label="Chart snapshot"
+                  >
+                    <CameraIcon className="h-4 w-4" />
+                  </button>
+                </Tip>
+                {snapOpen && (
+                  <>
+                    {/* Catches the click that dismisses, so the menu closes on any
                   outside press without a document listener that would also
                   swallow the press that opened it. */}
-                  <div className="fixed inset-0 z-40" onClick={() => setSnapOpen(false)} />
-                  <div
-                    className="fixed z-50 w-56 rounded-md border bg-popover p-1 shadow-lg"
-                    style={{ top: snapAt?.top ?? 0, right: snapAt?.right ?? 0 }}
-                  >
-                    <div className="px-2 pb-1 pt-1.5 text-[10px] uppercase tracking-wider text-muted-foreground">
-                      Chart snapshot
+                    <div className="fixed inset-0 z-40" onClick={() => setSnapOpen(false)} />
+                    <div
+                      className="fixed z-50 w-56 rounded-md border bg-popover p-1 shadow-lg"
+                      style={{ top: snapAt?.top ?? 0, right: snapAt?.right ?? 0 }}
+                    >
+                      <div className="px-2 pb-1 pt-1.5 text-[10px] uppercase tracking-wider text-muted-foreground">
+                        Chart snapshot
+                      </div>
+                      <button
+                        type="button"
+                        className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent"
+                        onClick={() => {
+                          setSnapOpen(false)
+                          void terminalRef.current?.screenshot()
+                        }}
+                      >
+                        <ChromeIcon id="download" size={14} className="opacity-70" />
+                        Download image
+                      </button>
+                      <button
+                        type="button"
+                        className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent disabled:opacity-40"
+                        disabled={
+                          workspaceReplay
+                            ? workspaceReplay.phase === 'picking' ||
+                              workspaceReplay.phase === 'loading'
+                            : picking || replayLoading
+                        }
+                        title={
+                          workspaceReplay?.phase === 'picking' ||
+                          workspaceReplay?.phase === 'loading' ||
+                          picking ||
+                          replayLoading
+                            ? 'Finish selecting and loading replay before exporting data'
+                            : 'Export displayed chart data'
+                        }
+                        onClick={() => {
+                          setSnapOpen(false)
+                          const terminal = terminalRef.current
+                          if (terminal) setDataExport(terminal.dataExportChoices())
+                        }}
+                      >
+                        <ChromeIcon id="download" size={14} className="opacity-70" />
+                        Download CSV
+                      </button>
+                      <button
+                        type="button"
+                        className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent"
+                        onClick={() => {
+                          setSnapOpen(false)
+                          void terminalRef.current?.copyScreenshot()
+                        }}
+                      >
+                        <ChromeIcon id="copy" size={14} className="opacity-70" />
+                        Copy image
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent"
-                      onClick={() => {
-                        setSnapOpen(false)
-                        void terminalRef.current?.screenshot()
-                      }}
-                    >
-                      <ChromeIcon id="download" size={14} className="opacity-70" />
-                      Download image
-                    </button>
-                    <button
-                      type="button"
-                      className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent disabled:opacity-40"
-                      disabled={
-                        workspaceReplay
-                          ? workspaceReplay.phase === 'picking' ||
-                            workspaceReplay.phase === 'loading'
-                          : picking || replayLoading
-                      }
-                      title={
-                        workspaceReplay?.phase === 'picking' ||
-                        workspaceReplay?.phase === 'loading' ||
-                        picking ||
-                        replayLoading
-                          ? 'Finish selecting and loading replay before exporting data'
-                          : 'Export displayed chart data'
-                      }
-                      onClick={() => {
-                        setSnapOpen(false)
-                        const terminal = terminalRef.current
-                        if (terminal) setDataExport(terminal.dataExportChoices())
-                      }}
-                    >
-                      <ChromeIcon id="download" size={14} className="opacity-70" />
-                      Download CSV
-                    </button>
-                    <button
-                      type="button"
-                      className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent"
-                      onClick={() => {
-                        setSnapOpen(false)
-                        void terminalRef.current?.copyScreenshot()
-                      }}
-                    >
-                      <ChromeIcon id="copy" size={14} className="opacity-70" />
-                      Copy image
-                    </button>
-                  </div>
-                </>
-              )}
+                  </>
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      </ChartToolbar>
+        </ChartToolbar>
+      </div>
 
       {/* Chart area */}
       {/* A size container, so the drawing properties bar fits the pane it is in. */}

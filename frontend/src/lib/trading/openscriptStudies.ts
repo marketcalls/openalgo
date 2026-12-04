@@ -35,6 +35,7 @@
  */
 
 import type { IndicatorAttachContext } from 'openalgo-charts'
+import { premiumReference } from './combinedPremium'
 import type {
   ChartAdapterOptions,
   ChartAlertContext,
@@ -218,6 +219,7 @@ const HOST = 'openalgo:host'
 interface Identity {
   readonly symbol: string
   readonly exchange: string
+  readonly premium?: boolean
 }
 
 /** Which of a study's descriptors a calculation ran on, and on which facts. */
@@ -253,6 +255,8 @@ function stateIn(store: ChartStore): HostState {
 
 function normalised(symbol: unknown, exchange: unknown): Identity | undefined {
   if (typeof symbol !== 'string' || typeof exchange !== 'string') return undefined
+  const reference = premiumReference(symbol)
+  if (reference) return { ...reference, premium: true }
   const s = symbol.trim()
   const x = exchange.trim().toUpperCase()
   return s && x ? { symbol: s, exchange: x } : undefined
@@ -405,6 +409,7 @@ export function hostedStudy(
 ): HostedStudy {
   const base = build()
   const specs: readonly ChartAlertSpec[] = base.alerts ?? []
+  const premiumFacts = new WeakMap<InstrumentFacts, InstrumentFacts>()
 
   const withFacts = new WeakMap<
     InstrumentFacts,
@@ -433,7 +438,22 @@ export function hostedStudy(
     zone: string | undefined
   ): Choice => {
     const identity = identityOf(store, symbol)
-    const facts = identity ? cachedFacts(identity.symbol, identity.exchange) : undefined
+    let facts = identity ? cachedFacts(identity.symbol, identity.exchange) : undefined
+    if (facts && identity?.premium) {
+      let combined = premiumFacts.get(facts)
+      if (!combined) {
+        // The session belongs to the common exchange. Volume is the summed
+        // leg activity supplied by the feed, not a traded basket contract.
+        combined = Object.freeze({
+          ...facts,
+          instrumentType: 'other',
+          lotSize: 1,
+          hasOpenInterest: false,
+        })
+        premiumFacts.set(facts, combined)
+      }
+      facts = combined
+    }
     if (facts === undefined) return { descriptor: base, facts: undefined }
     return { descriptor: descriptorWith(facts, sessionFits(facts, zone)), facts }
   }

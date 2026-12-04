@@ -99,6 +99,8 @@ import { mergeAlertRuntime } from './alertRuntime'
 import { csvOptions, type DataExportOptions } from './chartDataExport'
 import { chartMotionOptions } from './chartMotion'
 import { CHART_READY, type ChartStateView, chartLoadFailed, chartNoData } from './chartState'
+import { PremiumArchive, PremiumQuotes, premiumExpression, premiumLabel, premiumReference } from './combinedPremium'
+import { localPremiumHistory, premiumExpiryEnd, usesLocalPremium } from './localPremium'
 import {
   type ComparisonScale,
   comparisonScaleOf,
@@ -842,6 +844,8 @@ export interface DrawTextStyle {
 }
 
 export interface TerminalOptions {
+  /** Isolated fixed CE+PE workspace, with observed OHLC retained across history refreshes. */
+  combinedPremium?: boolean
   apiKey: string
   /**
    * Who is signed in. Optional, and empty is a working terminal.
@@ -1204,6 +1208,10 @@ export class TradingTerminal {
   private expr: SymbolExpression | null = null
   /** History for plain symbols and combinations alike; the controller talks only to this. */
   private exprFeed: ExpressionFeed | null = null
+  private premiumArchive: PremiumArchive | undefined
+  private premiumMode = false
+  private premiumHealthTimer: ReturnType<typeof setInterval> | null = null
+  private premiumQuotes = new PremiumQuotes()
   /** Exchange a bare leg of the current expression resolves to. */
   private exprLegExchange = 'NSE'
   /** Latest price per leg, keyed as the expression names them. */
@@ -1539,6 +1547,19 @@ export class TradingTerminal {
     this.getTheme = opts.getTheme
     this.cb = opts.callbacks
     this.sk = opts.storageKey || 'oa-trading'
+    this.premiumMode = opts.combinedPremium ?? false
+    if (this.premiumMode) {
+      let storage: Storage | null = null
+      try {
+        storage = globalThis.localStorage
+      } catch {
+        /* storage blocked */
+      }
+      this.premiumArchive = new PremiumArchive(storage, `${this.sk}-observed-bars`, () =>
+        this.toast('Browser storage is full. Recorded candles cannot be saved.', 'err')
+      )
+      globalThis.addEventListener('pagehide', this.premiumArchive.flush)
+    }
     this.preferences = initial ? createWorkspacePanePreferences(initial, this.sk) : opts.preferences
     this.interval = this.lsGet('interval') || '5m'
     this.ctype = this.lsGet('ctype') || 'candlestick'
@@ -2058,7 +2079,7 @@ export class TradingTerminal {
     const sym = this.sym
     if (!sym) return []
     const runs = buildChartLegend({
-      symbol: sym.symbol,
+      symbol: this.premiumMode ? sym.name : sym.symbol,
       interval: this.interval,
       exchange: sym.exchange,
       lotsize: sym.lots ? sym.lotsize : null,
@@ -2472,7 +2493,18 @@ export class TradingTerminal {
     this.screenshotExcluded.length = 0
     this.container.innerHTML = ''
     const { mode, appMode } = this.getTheme()
-    const theme = buildChartTheme(mode, appMode)
+    const appTheme = buildChartTheme(mode, appMode)
+    const theme = this.premiumMode
+      ? {
+          ...appTheme,
+          background: '#000000',
+          axisText: '#ffffff',
+          axisFontSize: (appTheme.axisFontSize ?? 11) + 1,
+          crosshairLabelBackground: '#333333',
+          // The renderer shares this text color between both crosshair tags and the last price.
+          lastPriceText: '#ffffff',
+        }
+      : appTheme
     this.chartTheme = theme
     this.chart = createChart(this.container, {
       priceAxisWidth: 78,
@@ -2814,7 +2846,15 @@ export class TradingTerminal {
     // broker session, the same bar cache, and the same rule about never
     // serving a forming bar from it. Nothing about the key reaches a chart
     // setting, so a saved layout carries the study's symbol and no credential.
-    if (this.timeframes) this.chart.setBarsProvider(this.timeframes.provider)
+    if (this.premiumMode && this.exprFeed)
+      this.chart.setBarsProvider(async (request) => {
+        return this.exprFeed!.getBars({
+          ...request,
+          exchange:
+            request.symbol === this.sym?.symbol ? '' : (request.exchange ?? this.exprLegExchange),
+        })
+      })
+    else if (this.timeframes) this.chart.setBarsProvider(this.timeframes.provider)
     else
       this.chart.setBarsProvider(async (request) => {
         const feed = this.timeframes?.feed ?? this.cachedBars ?? this.rest
@@ -2888,7 +2928,7 @@ export class TradingTerminal {
     }
     // Absent means shown: only an explicit '0' hides it, so existing panes and
     // a first visit both keep volume.
-    this.volumeOn = this.lsGet('vol') !== '0'
+    this.volumeOn = this.premiumMode ? this.lsGet('vol') === '1' : this.lsGet('vol') !== '0'
     try {
       const raw = this.lsGet('chartsettings')
       const parsed = raw ? (JSON.parse(raw) as Record<string, string | number | boolean>) : null
@@ -4892,6 +4932,7 @@ export class TradingTerminal {
     }
     if ('time.timezone' in enginePatch && enginePatch['time.timezone'] !== chart.timezone())
       this.stopReplay()
+    if (this.premiumMode) enginePatch['canvas.scales.textColor'] = '#ffffff'
     applyChartSettings(chart, enginePatch)
     if (transformChanged) {
       this.rememberTransformChoice()
@@ -4980,6 +5021,7 @@ export class TradingTerminal {
               !key.startsWith('volume.') &&
               !transformSetting(key) &&
               !isPriceAxisSetting(key) &&
+              !(this.premiumMode && key === 'canvas.scales.textColor') &&
               // Pinned once measured, below: pinned now it would hold no range.
               !(key === 'scales.autoScale' && this.chartSettingsSaved[key] === false)
           )
@@ -5498,6 +5540,8 @@ export class TradingTerminal {
   /** Resolves once this chart's instrument facts have arrived or cannot be had. */
   private async scriptFactsSettled(): Promise<void> {
     const sym = this.sym
+    const reference = sym && premiumReference(sym.symbol)
+    if (reference) await factsFor(reference.symbol, reference.exchange)
     if (sym && !sym.synthetic && sym.exchange) await factsFor(sym.symbol, sym.exchange)
   }
 
@@ -6426,6 +6470,11 @@ export class TradingTerminal {
     this.ltpPollTimer = setInterval(async () => {
       if (!this.sym) return
       if (this.sym.synthetic && this.expr) {
+        if (this.premiumMode) {
+          this.premiumQuotes.clear()
+          this.cb.onWsState('disconnected')
+          return
+        }
         // A combination polls each leg and folds, the same as the socket path.
         try {
           for (const leg of this.expr.symbols) {
@@ -6495,6 +6544,16 @@ export class TradingTerminal {
         return
       } // A late after-hours quote must not open a new session candle.
       if (u) {
+        if (this.premiumArchive && this.sym.synthetic) {
+          this.premiumArchive.record(`${this.sym.symbol}|${this.interval}`, u.bar)
+          const tail = this.rawBars[this.rawBars.length - 1]
+          const previous = tail?.time === u.bar.time ? tail : undefined
+          if (previous) {
+            u.bar = { ...u.bar, open: previous.open,
+              high: Math.max(previous.high, u.bar.high), low: Math.min(previous.low, u.bar.low),
+              volume: previous.volume ?? u.bar.volume }
+          }
+        }
         this.liveBucket = u.bar.time
         // Key the upsert on time rather than the builder's isNew flag, so a
         // builder that ever disagrees with rawBars about the current bucket
@@ -6622,6 +6681,10 @@ export class TradingTerminal {
 
   /* ── live data for a combination: one LTP stream per leg, folded per tick ── */
   private connectExpressionLive(expr: SymbolExpression) {
+    if (this.premiumMode && this.sym && usesLocalPremium(this.sym.symbol)) {
+      this.cb.onWsState('historical archive (5s)')
+      return
+    }
     if (!this.ws) return
     const sec = intervalSeconds(this.interval)
     const sessionAnchorSec = this.rawBars[this.rawBars.length - 1]?.time ?? 0
@@ -6656,11 +6719,16 @@ export class TradingTerminal {
         })
       : null
     if (this.builder && this.rawBars.length) {
-      this.builder.seed(this.rawBars[this.rawBars.length - 1])
+      const last = this.rawBars[this.rawBars.length - 1]
+      const seed = this.premiumArchive
+        ? this.premiumArchive.get(`${this.sym?.symbol}|${this.interval}`, last.time)
+        : last
+      if (seed) this.builder.seed(seed)
     }
     // Every leg starts at the close its history ended on, so the first tick of
     // any one leg already has a price for the others to fold with.
     this.legLtp.clear()
+    this.premiumQuotes?.clear()
     for (const leg of expr.symbols) {
       const rows = this.exprFeed?.legBars[leg]
       const last = rows?.[rows.length - 1]
@@ -6680,6 +6748,11 @@ export class TradingTerminal {
     this.offLtp = this.ws.onLtp((e: LtpEvent) => {
       const leg = this.legFor(expr, e.symbol, e.exchange)
       if (!leg) return
+      if (
+        this.premiumMode &&
+        !this.premiumQuotes.update(leg, e.ltp, e.timeSec ?? nowSec(), nowSec())
+      )
+        return
       this.cb.onWsState('live')
       this.stopLtpFallback()
       this.legLtp.set(leg, e.ltp)
@@ -6701,6 +6774,15 @@ export class TradingTerminal {
 
   /** Fold the latest price of every leg into one tick for the combined series. */
   private onCombinedTick(expr: SymbolExpression, timeSec?: number) {
+    if (this.premiumMode) {
+      const value = this.premiumQuotes.sum(expr.symbols, nowSec())
+      if (value === null) {
+        this.cb.onWsState('waiting for legs')
+        return
+      }
+      this.onTick({ ltp: value, timeSec })
+      return
+    }
     const legs: Record<string, Bar[]> = {}
     for (const leg of expr.symbols) {
       const p = this.legLtp.get(leg)
@@ -6868,7 +6950,9 @@ export class TradingTerminal {
     // which is what a trader typing `NIFTY/RELIANCE` means. Remembered here so
     // every later repair resolves the legs the same way the load did.
     if (!this.sym?.synthetic) this.exprLegExchange = this.sym?.exchange || 'NSE'
-    const to = this.gridNow()
+    if (this.premiumMode) this.exprLegExchange = resolveLeg(expr.symbols[0], 'NFO').exchange
+    const expiryEnd = this.premiumMode ? premiumExpiryEnd(source) : undefined
+    const to = Math.min(this.gridNow(), expiryEnd ?? Infinity)
     const request = {
       symbol: source,
       exchange: '',
@@ -6878,7 +6962,8 @@ export class TradingTerminal {
     }
     const inner = this.timeframes?.feed ?? this.cachedBars ?? this.rest
     if (!inner) return false
-    const feed = this.exprFeed ?? new ExpressionFeed(inner, () => this.exprLegExchange)
+    const feed =
+      this.exprFeed ?? new ExpressionFeed(inner, () => this.exprLegExchange, this.premiumArchive, localPremiumHistory)
     let bars: readonly Bar[]
     try {
       bars = this.data ? await this.data.load(request) : await feed.getBars(request)
@@ -6909,7 +6994,12 @@ export class TradingTerminal {
     this.sym = {
       symbol: source,
       exchange: '',
-      name: 'Computed chart',
+      name: this.premiumMode
+        ? premiumLabel(
+            resolveLeg(expr.symbols[0], this.exprLegExchange),
+            resolveLeg(expr.symbols[1], this.exprLegExchange)
+          )
+        : 'Computed chart',
       lotsize: 1,
       lots: false,
       tick: 0,
@@ -6936,11 +7026,36 @@ export class TradingTerminal {
     return run
   }
 
+  premiumStatus(): { observed: number; approximate: number; dayLow: number | null } {
+    const id = `${this.sym?.symbol}|${this.interval}`
+    const today = utcSecondsToZonedDateString(nowSec(), 'Asia/Kolkata')
+    const observed = this.rawBars.filter((bar) => this.premiumArchive?.get(id, bar.time))
+    const day = observed.filter(
+      (bar) => utcSecondsToZonedDateString(bar.time, 'Asia/Kolkata') === today
+    )
+    return {
+      observed: observed.length,
+      approximate: this.rawBars.length - observed.length,
+      dayLow: day.length ? Math.min(...day.map((bar) => bar.low)) : null,
+    }
+  }
+
   private async runLoadSymbol(
     pick: SearchRow,
     opts: { silent?: boolean; strict?: boolean }
   ): Promise<boolean> {
     if (this.destroyed || !this.rest) return false
+    if (this.premiumMode) {
+      try {
+        const parsed = parseExpression(pick.symbol)
+        const legs = parsed.symbols.map((leg) => resolveLeg(leg, 'NFO'))
+        if (legs.length !== 2 || pick.symbol !== premiumExpression(legs[0], legs[1]))
+          throw new Error('Use the CE and PE selectors above the chart to choose a pair.')
+      } catch (e) {
+        this.toast(this.cleanError(e), 'err')
+        return false
+      }
+    }
     const ticket = ++this.loadTicket
     this.lastPick = pick
     this.loadOutcome = null
@@ -7150,6 +7265,11 @@ export class TradingTerminal {
   /* ── toolbar setters (called by the React page) ───────────────────────── */
   /** Native choices work without a calendar; custom choices require compatible source metadata. */
   supportsInterval(code: string, exchange = this.sym?.exchange ?? 'NSE'): boolean {
+    if (this.premiumMode && this.sym && usesLocalPremium(this.sym.symbol)) {
+      const seconds = intervalSeconds(code)
+      return seconds !== null ? seconds >= 5 && seconds <= 86400 && seconds % 5 === 0
+        : ['D', '1d', '1D', 'W', '1w', 'M', '1M'].includes(code)
+    }
     return (
       this.timeframes?.supports(code, { symbol: this.sym?.symbol ?? '', exchange }) ??
       this.availableIntervals.includes(code)
@@ -7886,7 +8006,12 @@ export class TradingTerminal {
       prepare: (request) => prepareSessionHours(this.apiKey, request),
       now: nowSec,
     })
-    this.exprFeed = new ExpressionFeed(this.timeframes.feed, () => this.exprLegExchange)
+    this.exprFeed = new ExpressionFeed(
+      this.timeframes.feed,
+      () => this.exprLegExchange,
+      this.premiumArchive,
+      localPremiumHistory
+    )
     // Repair follows the stream: one small refresh a moment after each bar
     // closes, an immediate one when the stream skips a bucket, and each asks
     // history for the last few bars only. The 30-second poll stays, now as a
@@ -7943,9 +8068,17 @@ export class TradingTerminal {
 
     // one WebSocket for ticks + the account-level order stream.
     this.ws = new OpenAlgoWsFeed({ url: this.wsUrl, apiKey: this.apiKey })
+    if (this.premiumMode)
+      this.premiumHealthTimer = setInterval(() => {
+        if (this.sym && usesLocalPremium(this.sym.symbol)) return
+        if (this.expr && this.premiumQuotes.sum(this.expr.symbols, nowSec()) === null)
+          this.cb.onWsState('waiting for legs')
+      }, 5000)
     this.offWsState = this.ws.onState((s) => {
       if (this.destroyed) return
       this.cb.onWsState(s)
+      if (this.premiumMode && (s === 'closed' || s === 'error' || s === 'reconnecting'))
+        this.premiumQuotes.clear()
       if (s === 'closed' || s === 'error' || s === 'reconnecting') this.startLtpFallback()
       // Back on the wire after a break: whatever closed between the drop and
       // now was never built from ticks, so reconcile at once instead of waiting
@@ -8024,6 +8157,8 @@ export class TradingTerminal {
       return
     }
 
+    // The dedicated premium page supplies its fixed pair after initialization.
+    if (this.premiumMode) return
     // restore the last symbol; fall back to BHEL/NSE if it's gone or has no data.
     let loaded = false
     try {
@@ -8052,6 +8187,11 @@ export class TradingTerminal {
 
   destroy() {
     if (this.destroyed) return
+    if (this.premiumHealthTimer) clearInterval(this.premiumHealthTimer)
+    if (this.premiumArchive) {
+      globalThis.removeEventListener('pagehide', this.premiumArchive.flush)
+      this.premiumArchive.flush()
+    }
     // Optional: a terminal built without its fields (a test double) has none.
     this.undoHistory?.destroy()
     this.replayInvalidation?.()

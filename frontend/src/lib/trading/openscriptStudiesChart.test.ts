@@ -17,6 +17,7 @@
 import { type Bar, createChart } from 'openalgo-charts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearInstrumentFacts, factsFor } from './instrumentFacts'
+import triggerSource from './fixtures/vwap-trigger-sell.oscript?raw'
 import {
   forgetOpenScriptStudies,
   loadOpenScriptStudies,
@@ -50,7 +51,11 @@ if close > 100
     alert("Above " + text(close, 2), id = "above")
 `
 
-const SOURCES: Record<string, string> = { 'probe.oscript': PROBE, 'eager.oscript': EAGER }
+const SOURCES: Record<string, string> = {
+  'probe.oscript': PROBE,
+  'eager.oscript': EAGER,
+  'vwap-trigger.oscript': triggerSource,
+}
 
 /** Monday 21 September 2026, 09:13 IST, as the chart holds a time. */
 const MONDAY_0913 = Date.UTC(2026, 8, 21, 3, 43) / 1000
@@ -163,6 +168,28 @@ async function settled(symbol: string, exchange: string) {
 }
 
 describe('instrument facts on the chart', () => {
+  it('plots the supplied VWAP and fires its SELL on a combined premium chart', async () => {
+    const loaded = await loadOpenScriptStudies()
+    expect(loaded.errors).toEqual([])
+    const start = MONDAY_0913 + 120
+    const bars = [
+      { time: start, open: 100, high: 100, low: 100, close: 100, volume: 10 },
+      { time: start + 60, open: 100, high: 105, low: 85, close: 90, volume: 10 },
+      { time: start + 120, open: 90, high: 90, low: 75, close: 80, volume: 10 },
+      { time: start + 86400, open: 200, high: 200, low: 200, close: 200, volume: 10 },
+    ]
+    const { chart } = chartOf("'NFO:NIFTY23NOV2625800CE'+'NFO:NIFTY23NOV2625800PE'", '', bars)
+    const study = chart.addIndicator('openscript:vwap-trigger')
+    await settled('NIFTY23NOV2625800CE', 'NFO')
+    expect(study.values().p0?.[0]).toBe(100)
+    expect(study.values().p0?.[1]).toBeCloseTo(96.6666666667)
+    expect(study.values().p0?.[2]).toBeCloseTo(91.6666666667)
+    expect(study.values().p0?.[3]).toBe(200)
+    // The stop-loss plot only becomes active when the SELL rule fires, and
+    // resets on the next session along with VWAP.
+    expect(study.values().p3).toEqual([null, null, 105, null])
+    chart.destroy()
+  })
   it('reads the chart instrument, once its facts arrive, under the id a layout saved', async () => {
     await loadOpenScriptStudies()
     const { chart } = chartOf('NIFTY29SEP26FUT', 'NFO', minutes([99, 99, 99, 99, 99]))

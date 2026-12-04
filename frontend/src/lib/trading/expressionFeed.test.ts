@@ -1,5 +1,6 @@
 import type { Bar, BarsRequest, DataFeed } from 'openalgo-charts'
 import { describe, expect, it, vi } from 'vitest'
+import { PremiumArchive } from './combinedPremium'
 import { ExpressionFeed, isChartExpression, resolveLeg } from './expressionFeed'
 
 const bar = (time: number, close: number): Bar => ({
@@ -23,6 +24,53 @@ function inner(answers: Record<string, Bar[]>) {
 }
 
 describe('ExpressionFeed', () => {
+  it('retains minute excursions in a five-minute candle without adding leg extrema', async () => {
+    const start = Date.parse('2026-11-20T03:45:00Z') / 1000
+    const getBars = vi.fn(async (req: BarsRequest) => {
+      const prices = req.symbol === 'CE'
+        ? [220, 280, 190, 225, 227.25]
+        : [220, 223.7, 200, 220, 220]
+      if (req.interval === '5m')
+        return [{ ...bar(start, prices[4]), open: prices[0], high: 350, low: 100, volume: 50 }]
+      return prices.map((price, i) => ({ ...bar(start + i * 60, price), volume: 10 }))
+    })
+    const archive = new PremiumArchive(null, 'wicks')
+    const feed = new ExpressionFeed({ getBars }, () => 'NFO', archive)
+    const req = { symbol: 'CE+PE', exchange: '', interval: '5m', from: start, to: start + 300 }
+    expect(await feed.getBars(req)).toEqual([
+      { time: start, open: 440, high: 503.7, low: 390, close: 447.25, volume: 100 },
+    ])
+    expect(getBars.mock.calls.filter(([r]) => r.interval === '1m')).toHaveLength(2)
+    archive.record('CE+PE|5m', { ...bar(start, 445), high: 450, low: 435 })
+    expect((await feed.getBars(req))[0]).toMatchObject({ high: 503.7, low: 390 })
+    archive.record('CE+PE|1m', { ...bar(start + 120, 400), high: 510, low: 380 })
+    expect((await feed.getBars(req))[0]).toMatchObject({ high: 510, low: 380 })
+    archive.flush()
+  })
+
+  it('keeps recorded premium extrema through refreshes and carries minute wicks to coarser bars', async () => {
+    const { feed } = inner({
+      'NFO:CE': [{ ...bar(60, 110), open: 100, high: 150, low: 70, volume: 20 }],
+      'NFO:PE': [{ ...bar(60, 90), open: 100, high: 140, low: 60, volume: 30 }],
+    })
+    const archive = new PremiumArchive(null, 'test')
+    const expr = new ExpressionFeed(feed, () => 'NFO', archive)
+    const request = { symbol: 'CE+PE', exchange: '', interval: '1m' }
+    expect((await expr.getBars(request))[0]).toMatchObject({ high: 200, low: 200, volume: 50 })
+    archive.record('CE+PE|1m', { ...bar(60, 203), open: 201, high: 215, low: 190 })
+    expect((await expr.getBars(request))[0]).toMatchObject({
+      open: 201,
+      high: 215,
+      low: 190,
+      close: 203,
+      volume: 50,
+    })
+    expect((await expr.getBars({ ...request, interval: '5m' }))[0]).toMatchObject({
+      high: 215,
+      low: 190,
+    })
+    archive.flush()
+  })
   it('retains combined leg activity for straddles, spreads and repeated symbols', async () => {
     const { feed } = inner({
       'NFO:CE': [{ ...bar(60, 100), volume: 20 }],

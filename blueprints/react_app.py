@@ -340,6 +340,11 @@ def react_maxpain():
 
 
 # Straddle Chart - Dynamic ATM Straddle analysis
+@react_bp.route("/combined-premium", strict_slashes=False)
+def react_combined_premium():
+    return serve_react_app()
+
+
 @react_bp.route("/straddle")
 def react_straddle():
     return serve_react_app()
