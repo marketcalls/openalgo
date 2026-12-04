@@ -1108,6 +1108,18 @@ section is bookkeeping only (`CLAUDE.md:535`).
   - **Who ended it.** The page leaving sets `disconnect` through the pump's
     handle (`run.cancel(page_left=True)`); Stop, a cap, a breach and the server
     stopping close the bridge with `turn_end`.
+    - The page leaving is seen when a stream write fails. The first heartbeat
+      after the peer closes still succeeds, so a card can wait up to about two
+      heartbeats (30 s measured under gunicorn) before it is denied.
+    - Under eventlet, the worker's SIGTERM handler
+      (`websocket_proxy/app_integration.py`) ends with `os._exit(0)`, so no run
+      cleanup runs. A stop that signals only the master leaves a waiting
+      request with no decision row; a systemd stop signals the CLI too, which
+      ends the turn with `turn_end`. No order can run either way.
+  - **Audit rows.** Request ids are `rq_` and 32 hex digits, so the audit
+    layer's redaction of bare hex keys leaves them whole. The bridge tells its
+    toolkits the run id on `attach`, so an order's attempt and result rows
+    carry it as an agno turn's do.
   - **Claude Code waits the whole window.** With 2.1.337 and
     `MCP_TOOL_TIMEOUT=540000`, a parked call waited 250 s for an allow and
     300 s to its expiry, and the model read each result

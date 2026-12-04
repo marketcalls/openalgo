@@ -73,6 +73,8 @@ class BridgeTools:
     """One turn's tools: agno functions and extra tools, by bare name.
 
     ``gated`` names the functions that run only once the trader allows them.
+    ``toolkits`` are the toolkits the functions belong to, told the turn's run id
+    once it is known so their audit rows carry it.
     """
 
     def __init__(
@@ -80,7 +82,9 @@ class BridgeTools:
         functions: Mapping[str, Function],
         extras: Iterable[ExtraTool],
         gated: Mapping[str, RequestKind] | None = None,
+        toolkits: Iterable[Any] = (),
     ) -> None:
+        self._toolkits = tuple(toolkits)
         self._functions = dict(functions)
         self._extras = {tool.name: tool for tool in extras if tool.name not in self._functions}
         self._gated = {
@@ -90,6 +94,11 @@ class BridgeTools:
     def gate(self, name: str) -> RequestKind | None:
         """The kind of request ``name`` needs before it runs, or None for a tool that just runs."""
         return self._gated.get(name)
+
+    def name_run(self, run_id: str) -> None:
+        """Give every toolkit the turn's run id, for its audit rows."""
+        for toolkit in self._toolkits:
+            toolkit.run_id = run_id
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -265,4 +274,4 @@ def engine_tools(
 
     toolkits = builder.run_toolkits(context, engine=True, orders=approvals)
     functions, gated = prepared_functions(toolkits, approvals=approvals)
-    return BridgeTools(functions, extra_tools, gated)
+    return BridgeTools(functions, extra_tools, gated, toolkits)

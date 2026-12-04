@@ -310,7 +310,9 @@ class BridgeSession:
         return frames
 
     def attach(self, run_id: str, engine_kind: str) -> None:
-        """Name the turn this session serves, so its gated calls can ask the trader."""
+        """Name the turn this session serves, so its gated calls can ask the trader
+        and its toolkits' audit rows carry the run id."""
+        self._tools.name_run(run_id)
         with _lock:
             self._turn = (run_id, engine_kind)
 

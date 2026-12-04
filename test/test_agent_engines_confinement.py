@@ -1279,7 +1279,7 @@ def orders(monkeypatch) -> list[dict[str, Any]]:
                 product: The product.
                 price_type: The price type.
             """
-            placed.append({"symbol": symbol, "quantity": quantity})
+            placed.append({"symbol": symbol, "quantity": quantity, "run_id": self.run_id})
             return json.dumps({"status": "success", "orderid": "SB-1", "mode": "analyze"})
 
     monkeypatch.setattr(builder.settings, "is_trading_enabled", lambda **_k: True)
@@ -1358,7 +1358,7 @@ class TestEngineRequests:
         assert types.index("engine_request_resolved") < types.index("tool_end")
         assert end["ok"] is True and "SB-1" in json.dumps(end["result"])
         assert frames[-1] == {"type": "done", "reason": "stop"}
-        assert orders.placed == [{"symbol": "SBIN", "quantity": 1}]
+        assert orders.placed == [{"symbol": "SBIN", "quantity": 1, "run_id": frames[0]["run_id"]}]
         (row,) = orders.decisions
         assert row["approved"] is True and row["args"]["engine"] == "claude_code"
         assert row["actor"] == USER

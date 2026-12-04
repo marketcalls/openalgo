@@ -40,6 +40,7 @@ ANSWERED_KEPT_S = 3600.0
 MAX_ANSWERED_KEPT = 1024
 
 ALREADY_ANSWERED = "This request was already answered"
+REQUEST_ID_PREFIX = "rq_"
 MAX_NOTE_CHARS = 500
 
 
@@ -202,7 +203,7 @@ def open_request(asker: Asker, ask: Ask, on_decided: Callable[[Decision], None])
     """Register one parked call; its frame is :meth:`PendingRequest.frame`."""
     timeout_s = ENGINE_REQUEST_TIMEOUT_S
     request = PendingRequest(
-        request_id=uuid.uuid4().hex,
+        request_id=REQUEST_ID_PREFIX + uuid.uuid4().hex,
         session_id=asker.session_id,
         run_id=asker.run_id,
         user_id=asker.user_id,

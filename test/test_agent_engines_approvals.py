@@ -66,6 +66,14 @@ def recorded(monkeypatch) -> list[dict[str, Any]]:
     return rows
 
 
+def test_a_request_id_is_kept_whole_in_the_audit_row():
+    from services.agent.safety.audit import redact
+
+    request = _open([])
+
+    assert redact({"request_id": request.request_id}) == {"request_id": request.request_id}
+
+
 def _open(
     decided: list[Decision], session_id: str = "session-1", run_id: str = "run-1"
 ) -> approvals.PendingRequest:
