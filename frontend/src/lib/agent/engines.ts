@@ -78,19 +78,70 @@ export function pinRefusal(
 }
 
 /**
+ * Which engines answer chats now, from the same listing; null until it answers,
+ * so no row is refused on a guess.
+ */
+export type EngineSwitches = { preview: boolean; on: ReadonlySet<string> } | null
+
+function useEngineListing(enabled: boolean) {
+  return useQuery({
+    queryKey: engineQueryKeys.list(),
+    queryFn: getEngines,
+    enabled,
+    staleTime: 60_000,
+  }).data
+}
+
+/**
  * Every engine's title, from the listing the Engines panel reads.
  *
  * @param enabled - False skips the request, for a page with no engine rows.
  */
 export function useEngineTitles(enabled: boolean): EngineTitles {
-  const { data } = useQuery({
-    queryKey: engineQueryKeys.list(),
-    queryFn: getEngines,
-    enabled,
-    staleTime: 60_000,
-  })
+  const data = useEngineListing(enabled)
   return useMemo(
     () => new Map((data?.engines ?? []).map((engine) => [engine.kind, engine.title])),
     [data]
   )
+}
+
+/** The preview and each engine's chat switch, from the listing the Engines panel reads. */
+export function useEngineSwitches(enabled: boolean): EngineSwitches {
+  const data = useEngineListing(enabled)
+  return useMemo(
+    () =>
+      data
+        ? {
+            preview: data.preview,
+            on: new Set(
+              data.engines.filter((engine) => engine.enabled).map((engine) => engine.kind)
+            ),
+          }
+        : null,
+    [data]
+  )
+}
+
+/**
+ * Why an engine row cannot answer now because of a switch, in the chat route's
+ * own sentence.
+ *
+ * @returns The sentence, or null for an API model, a row whose engine is on,
+ *   or while the listing has not answered.
+ */
+export function switchRefusal(
+  model: ModelIdentity | null | undefined,
+  switches: EngineSwitches,
+  titles: EngineTitles
+): string | null {
+  if (!model || !switches || !isEngineModel(model)) return null
+  const kind = engineKindOf(model)
+  const title = engineTitle(titles, kind)
+  if (!switches.preview) {
+    return `Chats on ${title} are a preview, and the preview is switched off on this server. Choose an API model in a new conversation.`
+  }
+  if (kind === null || !switches.on.has(kind)) {
+    return `${title} is switched off for chats. Turn it on in Settings, Engines.`
+  }
+  return null
 }

@@ -14,7 +14,12 @@ import { ModelPicker } from './ModelPicker'
 
 let models: AgentModel[] = []
 
-const getEngines = vi.fn(async () => listing([claudeSnapshot(), codexSnapshot()]))
+const usable = () =>
+  listing([claudeSnapshot({ enabled: true }), codexSnapshot({ enabled: true })], {
+    preview: true,
+  })
+
+const getEngines = vi.fn(async () => usable())
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
@@ -60,7 +65,8 @@ function option(name: RegExp) {
 
 beforeEach(() => {
   models = [api, claude, codex]
-  getEngines.mockClear()
+  getEngines.mockReset()
+  getEngines.mockImplementation(async () => usable())
 })
 
 describe('ModelPicker engines group', () => {
@@ -116,6 +122,44 @@ describe('ModelPicker engines group', () => {
       'This conversation runs on API models. Start a new conversation to use Claude Code.'
     )
     expect(option(/Codex: GPT-6-Luna/)).toHaveAttribute('aria-disabled', 'true')
+  })
+
+  it('disables an engine that is switched off for chats, with the route sentence', async () => {
+    getEngines.mockImplementation(async () =>
+      listing([claudeSnapshot({ enabled: true }), codexSnapshot({ enabled: false })], {
+        preview: true,
+      })
+    )
+    renderPicker()
+    await openMenu()
+    await screen.findByText('runs on Codex')
+
+    const codexRow = option(/Codex: GPT-6-Luna/)
+    await waitFor(() => expect(codexRow).toHaveAttribute('aria-disabled', 'true'))
+    expect(codexRow).toHaveAttribute(
+      'title',
+      'Codex is switched off for chats. Turn it on in Settings, Engines.'
+    )
+    expect(option(/Claude Code: its default model/)).not.toHaveAttribute('aria-disabled')
+    expect(option(/GPT-6\.1 Sol/)).not.toHaveAttribute('aria-disabled')
+  })
+
+  it('disables every engine row while the preview is off on the server', async () => {
+    getEngines.mockImplementation(async () =>
+      listing([claudeSnapshot({ enabled: true }), codexSnapshot({ enabled: true })])
+    )
+    renderPicker()
+    await openMenu()
+    await screen.findByText('runs on Claude Code')
+
+    const claudeRow = option(/Claude Code: its default model/)
+    await waitFor(() => expect(claudeRow).toHaveAttribute('aria-disabled', 'true'))
+    expect(claudeRow).toHaveAttribute(
+      'title',
+      'Chats on Claude Code are a preview, and the preview is switched off on this server. Choose an API model in a new conversation.'
+    )
+    expect(option(/Codex: GPT-6-Luna/)).toHaveAttribute('aria-disabled', 'true')
+    expect(option(/GPT-6\.1 Sol/)).not.toHaveAttribute('aria-disabled')
   })
 
   it('says on the trigger why the picked model cannot run in this conversation', async () => {
