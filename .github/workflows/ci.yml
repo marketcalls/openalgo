@@ -47,9 +47,21 @@ jobs:
           python-version: "3.12"
       - run: uv sync --dev
       - name: Lint the changed Python files
-        run: uv run python scripts/lint_changed.py --base "$BASE"
+        # github.event.before is all zeros when a push creates the branch, and
+        # absent from the clone after a force push.
         env:
-          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'HEAD~1' }}
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            BASE="origin/$BASE_REF"
+          elif [[ ! "$BEFORE" =~ ^0*$ ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            BASE="$BEFORE"
+          else
+            BASE=HEAD~1
+          fi
+          uv run python scripts/lint_changed.py --base "$BASE"
 
   # Backend tests (CI-safe subset - no broker credentials needed)
   # Matrixed across every Python the project supports (pyproject requires-python >=3.12).
@@ -567,7 +579,7 @@ jobs:
   # assembles them into a single Docker Hub manifest list under the
   # canonical tags (:latest, :<sha>).
   docker-build:
-    needs: [backend-lint, backend-test, frontend-build, security-scan, gunicorn-boot, eventlet-fallback, gthread-gates, gthread-migration, gthread-platforms]
+    needs: [backend-lint, backend-lint-changed, backend-test, frontend-build, security-scan, gunicorn-boot, eventlet-fallback, gthread-gates, gthread-migration, gthread-platforms]
     # Skip for fork PRs (secrets not available)
     if: github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'push'
     strategy:

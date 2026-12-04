@@ -3,7 +3,10 @@
 - A file the branch adds is formatted, passes ``ruff-strict.toml`` in full, and
   passes mypy with the ``[tool.mypy]`` settings in ``pyproject.toml``.
 - A file the branch modifies passes the base rules in ``pyproject.toml`` on the
-  lines it changed, and stays formatted if it was formatted before.
+  lines it changed, and stays formatted if it was formatted before. A renamed
+  file is compared with its old path.
+- A file in a folder Ruff excludes (``db/``, ``strategies/``) is not checked,
+  and is named in the output.
 
 So a one-line fix in an old file is not turned into a reformat of that file,
 and the tree improves one file at a time.
@@ -23,7 +26,7 @@ import json
 import re
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -38,10 +41,13 @@ class Targets:
     Attributes:
         added: Files the branch created, checked in full against the strict rules.
         modified: Files that existed before, checked on their changed lines.
+        renamed_from: ``(new, old)`` path pairs for the modified files the branch
+            renamed or copied, so each is compared with its old path.
     """
 
     added: tuple[str, ...]
     modified: tuple[str, ...]
+    renamed_from: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -65,7 +71,7 @@ def classify(name_status: list[str], untracked: list[str]) -> Targets:
     Args:
         name_status: Lines such as ``M\\tpath``, ``A\\tpath`` or
             ``R100\\told\\tnew``. A rename or copy counts as a modification of
-            its new path.
+            its new path, and its old path is recorded.
         untracked: Paths git does not track yet, all treated as added.
 
     Returns:
@@ -73,14 +79,22 @@ def classify(name_status: list[str], untracked: list[str]) -> Targets:
     """
     added: set[str] = set()
     modified: set[str] = set()
+    old_paths: dict[str, str] = {}
     for line in name_status:
         fields = line.split("\t")
         status, path = fields[0][:1], fields[-1]
         if status in {"D", "U"} or not path.endswith(".py"):
             continue
         (added if status == "A" else modified).add(path)
+        if status in {"R", "C"}:
+            old_paths[path] = fields[1]
     added.update(path for path in untracked if path.endswith(".py"))
-    return Targets(added=tuple(sorted(added)), modified=tuple(sorted(modified - added)))
+    modified -= added
+    return Targets(
+        added=tuple(sorted(added)),
+        modified=tuple(sorted(modified)),
+        renamed_from=tuple(sorted((new, old) for new, old in old_paths.items() if new in modified)),
+    )
 
 
 def changed_rows(unified_zero_diff: str) -> set[int]:
@@ -127,11 +141,15 @@ def _git(*args: str, stdin: str | None = None) -> subprocess.CompletedProcess[st
     )
 
 
-def _git_lines(*args: str) -> list[str]:
+def _git_output(*args: str) -> str:
     result = _git(*args)
     if result.returncode != 0:
         raise SystemExit(f"git {' '.join(args)} failed: {result.stderr.strip()}")
-    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    return result.stdout
+
+
+def _git_lines(*args: str) -> list[str]:
+    return [line.strip() for line in _git_output(*args).splitlines() if line.strip()]
 
 
 def _ruff(
@@ -160,14 +178,20 @@ def find_targets(merge_base: str) -> Targets:
     name_status = _git_lines("diff", "--name-status", "--find-renames", merge_base)
     untracked = _git_lines("ls-files", "--others", "--exclude-standard")
     targets = classify(name_status, untracked)
-    return Targets(
+    return replace(
+        targets,
         added=tuple(p for p in targets.added if (REPO_ROOT / p).is_file()),
         modified=tuple(p for p in targets.modified if (REPO_ROOT / p).is_file()),
     )
 
 
-def _was_formatted(merge_base: str, path: str) -> bool:
-    before = _git("show", f"{merge_base}:{path}")
+def _changed_rows_since(merge_base: str, old_path: str, path: str) -> set[int]:
+    pathspec = dict.fromkeys((old_path, path))
+    return changed_rows(_git_output("diff", "-U0", "--find-renames", merge_base, "--", *pathspec))
+
+
+def _was_formatted(merge_base: str, old_path: str, path: str) -> bool:
+    before = _git("show", f"{merge_base}:{old_path}")
     if before.returncode != 0:
         return False
     check = _ruff(
@@ -178,31 +202,33 @@ def _was_formatted(merge_base: str, path: str) -> bool:
 
 def _base_findings(paths: list[str]) -> list[Finding]:
     result = _ruff("check", "--output-format", "json", "--force-exclude", *paths, quiet=True)
+    if result.returncode not in (0, 1):
+        raise SystemExit(f"ruff check failed: {result.stderr.strip()}")
     findings = []
-    for item in json.loads(result.stdout or "[]"):
+    for item in json.loads(result.stdout):
         path = Path(item["filename"]).resolve().relative_to(REPO_ROOT).as_posix()
         row, col = item["location"]["row"], item["location"]["column"]
         findings.append(Finding(path, row, f"{path}:{row}:{col}: {item['code']} {item['message']}"))
     return findings
 
 
-def check_modified(merge_base: str, modified: list[str]) -> bool:
+def check_modified(merge_base: str, modified: list[str], renamed_from: dict[str, str]) -> bool:
     """Check modified files on their changed lines, and their formatting if it was clean.
 
     Args:
         merge_base: The commit this branch left its base at.
         modified: The modified Python files.
+        renamed_from: The old path of each modified file the branch renamed.
 
     Returns:
         True when nothing the branch changed breaks a base rule.
     """
-    rows = {
-        path: changed_rows(_git("diff", "-U0", merge_base, "--", path).stdout) for path in modified
-    }
+    old_paths = {path: renamed_from.get(path, path) for path in modified}
+    rows = {path: _changed_rows_since(merge_base, old_paths[path], path) for path in modified}
     findings = on_changed_rows(_base_findings(modified), rows)
     for finding in findings:
         print(finding.text)
-    formatted = [path for path in modified if _was_formatted(merge_base, path)]
+    formatted = [path for path in modified if _was_formatted(merge_base, old_paths[path], path)]
     format_ok = (
         not formatted or _ruff("format", "--check", "--force-exclude", *formatted).returncode == 0
     )
@@ -233,32 +259,38 @@ def check_added(added: list[str], fix: bool) -> bool:
     return format_ok and lint_ok
 
 
-def _ruff_includes(paths: list[str]) -> list[str]:
-    listed = _ruff("check", "--show-files", "--force-exclude", *paths, quiet=True).stdout
-    shown = {Path(line.strip()).resolve() for line in listed.splitlines() if line.strip()}
-    return [path for path in paths if (REPO_ROOT / path).resolve() in shown]
+def _ruff_includes(paths: list[str]) -> set[str]:
+    listed = _ruff("check", "--show-files", "--force-exclude", *paths, quiet=True)
+    if listed.returncode != 0:
+        raise SystemExit(f"ruff check --show-files failed: {listed.stderr.strip()}")
+    shown = {Path(line.strip()).resolve() for line in listed.stdout.splitlines() if line.strip()}
+    return {path for path in paths if (REPO_ROOT / path).resolve() in shown}
+
+
+def _drop_excluded(kind: str, paths: tuple[str, ...], included: set[str]) -> list[str]:
+    skipped = [path for path in paths if path not in included]
+    if skipped:
+        print(
+            f"{len(skipped)} {kind} file(s) not checked: in a folder Ruff excludes "
+            f"({', '.join(skipped)})"
+        )
+    return [path for path in paths if path in included]
 
 
 def check_types(added: list[str]) -> bool:
     """Type-check new files with mypy.
 
-    Files Ruff excludes (``strategies/``, ``db/`` and the rest of its list) are
-    skipped here too.
-
     Args:
         added: The new Python files.
 
     Returns:
-        True when mypy finds nothing, or there is nothing it should check.
+        True when mypy finds nothing.
     """
-    files = _ruff_includes(added)
-    if not files:
-        return True
     if importlib.util.find_spec("mypy") is None:
         print("mypy is not installed in this environment. Run `uv sync` and try again.")
         return False
-    result = subprocess.run([sys.executable, "-m", "mypy", *files], cwd=REPO_ROOT, check=False)
-    print(f"{len(files)} new file(s) type-checked with mypy.")
+    result = subprocess.run([sys.executable, "-m", "mypy", *added], cwd=REPO_ROOT, check=False)
+    print(f"{len(added)} new file(s) type-checked with mypy.")
     return result.returncode == 0
 
 
@@ -280,12 +312,15 @@ def main(argv: list[str] | None = None) -> int:
     if not targets.added and not targets.modified:
         print("No changed Python files.")
         return 0
+    included = _ruff_includes([*targets.added, *targets.modified])
+    added = _drop_excluded("new", targets.added, included)
+    modified = _drop_excluded("modified", targets.modified, included)
     ok = True
-    if targets.added:
-        ok = check_added(list(targets.added), options.fix) and ok
-        ok = check_types(list(targets.added)) and ok
-    if targets.modified:
-        ok = check_modified(merge_base, list(targets.modified)) and ok
+    if added:
+        ok = check_added(added, options.fix) and ok
+        ok = check_types(added) and ok
+    if modified:
+        ok = check_modified(merge_base, modified, dict(targets.renamed_from)) and ok
     return 0 if ok else 1
 
 

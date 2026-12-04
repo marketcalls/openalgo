@@ -2,9 +2,12 @@
 # new files only, so the existing tree is not held to it until it is cleaned up.
 extend = "pyproject.toml"
 
+# Ruff (0.16) applies these on top of the select and ignore in pyproject.toml,
+# so a rule the base ignores (B008, F401) is enabled here by selecting it again.
 [lint]
 extend-select = [
     "F401",    # unused import
+    "B008",    # function call in an argument default
     "T20",     # print
     "BLE001",  # blind except
     "ERA001",  # commented-out code
@@ -15,11 +18,6 @@ extend-select = [
     "ANN001",  # argument without a type
     "ANN201",  # public function without a return type
     "TID251",  # banned API
-]
-ignore = [
-    "E501",
-    "B008",
-    "E402",
 ]
 
 [lint.mccabe]

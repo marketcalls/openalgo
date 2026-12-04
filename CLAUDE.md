@@ -1071,20 +1071,27 @@ request, and it blocks the merge.
 - **A file the branch adds** is formatted, passes mypy with the `[tool.mypy]`
   settings in `pyproject.toml`, and passes `ruff-strict.toml` in full:
   no unused imports, no `print`, no `except Exception` outside a boundary, no
-  commented-out code, a type on every argument and on every public return, at
-  most complexity 12, 12 branches, 6 arguments and 60 statements per function,
-  and no `traceback.print_exc`, `format_exc` or `print_exception`.
+  function call in an argument default, no commented-out code, a type on every
+  argument and on every public return, at most complexity 12, 12 branches,
+  6 arguments and 60 statements per function, and no `traceback.print_exc`,
+  `format_exc` or `print_exception`. Files under `test/` may leave arguments
+  and returns unannotated and exceed the argument and statement limits; files
+  under `scripts/` and `upgrade/` may print.
 - **A file the branch modifies** passes the base rules in `pyproject.toml` on the
   lines it changes, and stays formatted if it was formatted before. A one-line
   fix is never turned into a reformat of an old file. Formatting an old file is
   its own commit (`style: format <file>`), never mixed into a behaviour change.
+- **A file in a folder Ruff excludes** (`db/`, `strategies/`), new or modified,
+  is not linted or type-checked; the script lists each one it skips.
 - The whole-tree `ruff check .` and `ruff format --check .` jobs stay advisory
   while the backlog is worked down (about 1,000 findings and 536 unformatted
   files on 3 Dec 2026). Bring old files up to the strict set by cleaning them,
   never by loosening the rules.
-- **Never silence a correctness rule** (`F`, `B`, `BLE`, `TID251`). A `# noqa`
-  names its code and its reason on the same line:
-  `# noqa: BLE001 (the scheduler loop must survive any job; logged)`.
+- **Never silence a correctness rule** (`F`, `B`, `BLE`, `TID251`). A boundary
+  catch needs no `# noqa`: Ruff (0.16) does not flag `except Exception:` when
+  the handler calls `logger.exception(...)`. A `# noqa` on any other rule names
+  its code and its reason on the same line:
+  `# noqa: PLR0912 (one branch per broker status code, mirroring the broker's table)`.
 
 ### Comments say what the code cannot
 
@@ -1102,12 +1109,15 @@ an extracted function, one shared helper.
 
 ### Types
 
-- Every new or changed Python function is annotated, and new files are
-  type-checked by mypy: a possible `None`, a wrong return type or a call with
-  the wrong arguments fails the commit. Imported old modules are read for their
-  types but their own errors are not reported. `Any` only where data crosses a
-  JSON or broker boundary, narrowed to a dataclass or `TypedDict` as soon as it
-  is parsed. A `# type: ignore` names its error code and the reason.
+- Every function in a new file is annotated, and the file is type-checked by
+  mypy: a possible `None`, a wrong return type or a call with the wrong
+  arguments fails the commit. Test files under `test/` may leave arguments and
+  returns unannotated (the `test/**` ignores in `ruff-strict.toml` and the
+  `test.*` mypy override). A function changed in an old file is annotated by
+  its author; review checks that, not the tool. Imported old modules are read
+  for their types but their own errors are not reported. `Any` only where data
+  crosses a JSON or broker boundary, narrowed to a dataclass or `TypedDict` as
+  soon as it is parsed. A `# type: ignore` names its error code and the reason.
 - TypeScript is `strict`. No new `any`, `as unknown as` or `@ts-ignore`; a
   `@ts-expect-error` carries the reason and is only for a library's own type bug.
 
