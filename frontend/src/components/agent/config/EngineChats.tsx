@@ -195,23 +195,41 @@ export interface EngineChatsProps {
  * its switch, whatever its state, so it can be turned off.
  */
 export function EngineChats({ engine, state }: EngineChatsProps) {
-  const [switchOutcome, setSwitchOutcome] = useState<Outcome | null>(null)
-  const servesChats = CHAT_ENGINES.has(engine.kind)
-  const usable = TESTABLE.has(state)
-  const testable = usable && servesChats
-  const ready = state === 'ready' && servesChats
-  const offersSwitch = ready || engine.enabled
-  const later = !servesChats && (usable || engine.enabled)
-  const onNote = servesChats ? switchedOnNote(engine, state) : null
+  return CHAT_ENGINES.has(engine.kind) ? (
+    <ServedEngineChats engine={engine} state={state} />
+  ) : (
+    <LaterEngineChats engine={engine} state={state} />
+  )
+}
 
-  if (!testable && !offersSwitch && !later && !switchOutcome) return null
+function LaterEngineChats({ engine, state }: EngineChatsProps) {
+  const [switchOutcome, setSwitchOutcome] = useState<Outcome | null>(null)
+
+  if (!TESTABLE.has(state) && !engine.enabled && !switchOutcome) return null
 
   return (
     <div className="space-y-3 rounded-md border border-border p-3">
-      {servesChats ? <Standing engine={engine} state={state} /> : null}
-      {later ? (
-        <p className="text-sm text-muted-foreground">{laterUpdateSentence(engine.title)}</p>
+      <p className="text-sm text-muted-foreground">{laterUpdateSentence(engine.title)}</p>
+      {engine.enabled ? (
+        <ChatSwitch engine={engine} ready={false} onOutcome={setSwitchOutcome} />
       ) : null}
+      <OutcomeLine outcome={switchOutcome} />
+    </div>
+  )
+}
+
+function ServedEngineChats({ engine, state }: EngineChatsProps) {
+  const [switchOutcome, setSwitchOutcome] = useState<Outcome | null>(null)
+  const testable = TESTABLE.has(state)
+  const ready = state === 'ready'
+  const offersSwitch = ready || engine.enabled
+  const onNote = switchedOnNote(engine, state)
+
+  if (!testable && !offersSwitch && !switchOutcome) return null
+
+  return (
+    <div className="space-y-3 rounded-md border border-border p-3">
+      <Standing engine={engine} state={state} />
       {testable ? (
         <EngineSafetyTest
           engine={engine}
