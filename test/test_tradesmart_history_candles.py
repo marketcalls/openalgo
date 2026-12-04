@@ -107,3 +107,14 @@ def test_history_survives_non_finite_fields_from_tpseries():
     assert len(df) == 3
     assert list(df["volume"]) == [10, 0, 0]
     assert df[["open", "high", "low", "close"]].map(math.isfinite).all().all()
+
+
+def test_history_drops_a_bar_with_a_null_price():
+    df = _history_from(
+        [
+            _bar("09:15", into="100", inth="101", intl="99", intc="100.5", intv="10"),
+            _bar("09:16", into=None, inth="101", intl="99", intc="100.5", intv=None),
+        ]
+    )
+    assert len(df) == 1
+    assert df.iloc[0]["open"] == 100.0

@@ -905,11 +905,11 @@ class BrokerData:
                                 timestamp = int(candle["ssboe"])
                             else:
                                 continue
-                        if (
-                            float(candle.get("into", 0)) == 0
-                            and float(candle.get("inth", 0)) == 0
-                            and float(candle.get("intl", 0)) == 0
-                            and float(candle.get("intc", 0)) == 0
+                        # _as_float: a null price must reach _candle_price and be
+                        # dropped there; float(None) failed the whole history.
+                        if all(
+                            _as_float(candle.get(key)) == 0
+                            for key in ("into", "inth", "intl", "intc")
                         ):
                             continue
 
@@ -924,7 +924,7 @@ class BrokerData:
                             "oi": _candle_count(candle.get("oi")),
                         }
                     )
-                except (KeyError, ValueError) as e:
+                except (KeyError, TypeError, ValueError) as e:
                     logger.error(f"Error parsing candle: {e}, Candle: {candle}")
                     continue
 
