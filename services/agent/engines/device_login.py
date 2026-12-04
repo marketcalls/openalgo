@@ -77,6 +77,7 @@ LOGIN_LIFETIME_S = 15 * 60.0
 PROMPT_TIMEOUT_S = 30.0
 LOGOUT_TIMEOUT_S = 30.0
 KILL_GRACE_S = 5.0
+ENDED_SIGN_IN_WAIT_S = 2 * KILL_GRACE_S
 READ_POLL_S = 0.05
 CANCEL_WAIT_S = 30.0
 SIGN_OUT_WAIT_S = 90.0
@@ -416,6 +417,19 @@ def start(
     return status(kind)
 
 
+def _wait_for_an_ended_sign_in(kind: str) -> None:
+    """Give a sign-in that has ended, but is still stopping its process, time to finish.
+
+    Its state reads as ended before its process is stopped, so a sign-out
+    chosen right after it would otherwise be refused as if it were running.
+    """
+    with _lock:
+        op = _sign_ins.get(kind)
+    if op is None or op.done.is_set() or op.status is None or op.status.live:
+        return
+    real_threading.wait_for(op.done, ENDED_SIGN_IN_WAIT_S)
+
+
 def status(kind: str) -> LoginStatus:
     """``kind``'s newest sign-in, ``idle`` when none has run since the server started."""
     get_spec(kind)
@@ -462,6 +476,7 @@ def sign_out(
         )
     paths = dict(cli_paths) if cli_paths is not None else _saved_paths()
     argv = _ready_argv(spec, signing_in=False)
+    _wait_for_an_ended_sign_in(kind)
     with _lock:
         signing_in = _sign_ins.get(kind)
         if signing_in is not None and not signing_in.done.is_set():

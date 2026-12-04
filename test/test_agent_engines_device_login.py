@@ -29,7 +29,7 @@ from agent_engines_harness import (
     wait_until,
 )
 
-from services.agent.engines import device_login, discovery
+from services.agent.engines import device_login, discovery, procs
 from services.agent.engines.device_login import (
     LoginStatus,
     Prompt,
@@ -626,6 +626,28 @@ def test_sign_out_waits_for_a_running_sign_in(engines):
 
     assert busy.value.reason == "busy"
     assert device_login.cancel("codex").state == "cancelled"
+
+
+def test_a_sign_out_right_after_a_sign_in_ends_waits_for_it_to_stop(monkeypatch, engines):
+    set_knobs(engines.home, "codex", status="out", login="happy")
+    refreshed()
+    stopping = threading.Event()
+    release = threading.Event()
+    close_pipes = procs.close_pipes
+
+    def slow_to_stop(proc):
+        if device_login.status("codex").state == "signed_in" and not stopping.is_set():
+            stopping.set()
+            release.wait(10)
+        close_pipes(proc)
+
+    monkeypatch.setattr(procs, "close_pipes", slow_to_stop)
+    device_login.start("codex")
+    assert stopping.wait(30)
+    assert device_login.status("codex").state == "signed_in"
+    threading.Timer(0.5, release.set).start()
+
+    assert device_login.sign_out("codex").ok
 
 
 def test_no_env_key_reaches_a_login_logout_or_status_child(monkeypatch, engines):
