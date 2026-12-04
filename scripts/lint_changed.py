@@ -1,7 +1,8 @@
 """Lint what a branch changes, holding new files to the strict rules.
 
-- A file the branch adds is formatted, passes ``ruff-strict.toml`` in full, and
-  passes mypy with the ``[tool.mypy]`` settings in ``pyproject.toml``.
+- A file the branch adds, or renames to ``.py`` from another type, is
+  formatted, passes ``ruff-strict.toml`` in full, and passes mypy with the
+  ``[tool.mypy]`` settings in ``pyproject.toml``.
 - A file the branch modifies passes the base rules in ``pyproject.toml`` on the
   lines it changed, and stays formatted if it was formatted before. A renamed
   file is compared with its old path.
@@ -39,7 +40,8 @@ class Targets:
     """The Python files to check, split by how strictly.
 
     Attributes:
-        added: Files the branch created, checked in full against the strict rules.
+        added: Files the branch created, or renamed or copied to ``.py`` from
+            another type, checked in full against the strict rules.
         modified: Files that existed before, checked on their changed lines.
         renamed_from: ``(new, old)`` path pairs for the modified files the branch
             renamed or copied, so each is compared with its old path.
@@ -71,7 +73,8 @@ def classify(name_status: list[str], untracked: list[str]) -> Targets:
     Args:
         name_status: Lines such as ``M\\tpath``, ``A\\tpath`` or
             ``R100\\told\\tnew``. A rename or copy counts as a modification of
-            its new path, and its old path is recorded.
+            its new path, and its old path is recorded. When the old path is
+            not a Python file, the new path counts as added instead.
         untracked: Paths git does not track yet, all treated as added.
 
     Returns:
@@ -85,9 +88,13 @@ def classify(name_status: list[str], untracked: list[str]) -> Targets:
         status, path = fields[0][:1], fields[-1]
         if status in {"D", "U"} or not path.endswith(".py"):
             continue
-        (added if status == "A" else modified).add(path)
-        if status in {"R", "C"}:
-            old_paths[path] = fields[1]
+        old_path = fields[1] if status in {"R", "C"} else path
+        if status == "A" or not old_path.endswith(".py"):
+            added.add(path)
+            continue
+        modified.add(path)
+        if old_path != path:
+            old_paths[path] = old_path
     added.update(path for path in untracked if path.endswith(".py"))
     modified -= added
     return Targets(

@@ -58,6 +58,17 @@ def test_classify_records_the_old_path_of_a_renamed_or_copied_file():
     )
 
 
+def test_classify_treats_a_rename_or_copy_into_python_as_a_new_file():
+    name_status = [
+        "R100\tnotes.txt\tnotes.py",
+        "C080\tscripts/run.sh\tscripts/run.py",
+    ]
+
+    targets = classify(name_status, untracked=[])
+
+    assert targets == Targets(added=("notes.py", "scripts/run.py"), modified=())
+
+
 def test_classify_with_nothing_changed():
     assert classify([], []) == Targets(added=(), modified=())
 
