@@ -335,6 +335,14 @@ jobs:
       - name: Install the default worker on Linux ARM64
         if: runner.os == 'Linux'
         run: uv pip install "eventlet==0.41.2"
+      # litellm 1.110.1's Windows wheel ships its tiktoken files with CRLF line
+      # endings. tiktoken refuses them on the hash check and downloads fresh
+      # copies on first use, which the agent tests' network guard blocks.
+      - name: Replace litellm's damaged tokenizer files on Windows
+        if: runner.os == 'Windows'
+        run: >-
+          uv run --no-sync python -c "import tiktoken, litellm.litellm_core_utils.default_encoding;
+          [tiktoken.get_encoding(name) for name in ('p50k_base', 'cl100k_base', 'o200k_base')]"
       - name: Portable runtime and concurrency tests
         run: >-
           uv run --no-sync python -m pytest

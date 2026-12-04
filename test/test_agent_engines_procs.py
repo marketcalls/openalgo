@@ -11,6 +11,7 @@ import os
 import stat
 import sys
 import time
+import weakref
 from pathlib import Path
 from typing import IO
 
@@ -462,11 +463,10 @@ def test_a_child_that_trickles_output_still_stops_at_the_deadline(tmp_path):
     assert time.monotonic() - started < 1 + procs.REAP_GRACE_S + 3
 
 
-def open_handles() -> int:
-    """This process's open file descriptors (POSIX) or handles (Windows)."""
+def open_fds() -> int:
+    """This process's open file descriptors."""
     psutil = pytest.importorskip("psutil")
-    me = psutil.Process()
-    return me.num_handles() if os.name == "nt" else me.num_fds()
+    return int(psutil.Process().num_fds())
 
 
 @pytest.mark.parametrize(
@@ -490,13 +490,15 @@ def test_run_probe_closes_every_pipe_however_the_child_ends(monkeypatch, tmp_pat
         )
 
     probe()
-    before = open_handles()
+    fds_before = None if os.name == "nt" else open_fds()
     pipes: list[IO[bytes]] = []
+    children: list[weakref.ref[object]] = []
     real_spawn = procs.spawn
 
     def spawn(*args, **kwargs):
         proc = real_spawn(*args, **kwargs)
         pipes.extend(stream for stream in (proc.stdout, proc.stderr) if stream is not None)
+        children.append(weakref.ref(proc))
         return proc
 
     monkeypatch.setattr(procs, "spawn", spawn)
@@ -505,7 +507,12 @@ def test_run_probe_closes_every_pipe_however_the_child_ends(monkeypatch, tmp_pat
 
     assert len(pipes) >= 20
     assert all(stream.closed for stream in pipes)
-    assert open_handles() - before <= 4
+    # CPython on Windows closes a child's process handle when its Popen is
+    # freed. The process-wide handle count also moves with every other thread
+    # in the test run, so it cannot show a leak there.
+    assert [ref for ref in children if ref() is not None] == []
+    if fds_before is not None:
+        assert open_fds() - fds_before <= 4
 
 
 def test_run_probe_times_out_as_unknown_and_kills_the_child(tmp_path):
