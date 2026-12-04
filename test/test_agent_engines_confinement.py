@@ -39,13 +39,13 @@ from services.agent import stream as agent_stream
 from services.agent.engines import bridge_host, confinement, discovery, procs
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import run as engine_run
+from services.agent.engines.bridge_calls import CallClass, classify_call, is_bridge_call
 from services.agent.engines.claude import SPEC
 from services.agent.engines.claude_stream import (
     MCP_FILE,
     ClaudeStream,
     tools_missing,
 )
-from services.agent.engines.bridge_calls import CallClass, classify_call, is_bridge_call
 from services.agent.engines.confinement import (
     FAIL,
     INCONCLUSIVE,
