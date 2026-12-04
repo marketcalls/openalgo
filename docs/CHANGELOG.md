@@ -115,7 +115,9 @@ guarantee on its own.
   whose page stops reading is ended.
 - **Errors in plain words.** An error Claude Code's provider reports is shown
   with the same sentences as an API model's (for example "The AI provider is
-  having trouble right now"); the provider's own words go to the server log.
+  having trouble right now"), and its text, redacted, goes to the server log.
+  An error that means Claude Code is signed out says so instead and names the
+  command to sign in again.
 - **Usage** shows Claude Code's token counts with no cost, because the reply
   is billed to your Claude account.
 - **Deleting a conversation** removes it from OpenAlgo; Claude Code keeps its

@@ -9,7 +9,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentModel } from '@/api/agent'
-import { render, screen, userEvent, within } from '@/test/test-utils'
+import { fireEvent, render, screen, userEvent, within } from '@/test/test-utils'
 import { RegisteredModelsTable } from './RegisteredModelsTable'
 
 let models: AgentModel[] = []
@@ -121,11 +121,16 @@ describe('RegisteredModelsTable and engine rows', () => {
     await user.clear(name)
     await user.type(name, 'Claude for markets')
     await user.click(within(dialog).getByRole('switch', { name: 'Enabled' }))
+    fireEvent.keyDown(within(dialog).getByRole('combobox', { name: 'Default reasoning effort' }), {
+      key: 'ArrowDown',
+    })
+    fireEvent.click(await screen.findByRole('option', { name: 'high' }))
     await user.click(within(dialog).getByRole('button', { name: 'Save changes' }))
 
     expect(updateModel).toHaveBeenCalledWith(2, {
       display_name: 'Claude for markets',
       enabled: false,
+      default_reasoning_effort: 'high',
     })
   })
 })

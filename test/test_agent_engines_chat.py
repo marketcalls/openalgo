@@ -436,6 +436,54 @@ def test_a_session_that_could_not_be_stored_is_resumed_and_stored_by_the_next_tu
     assert pin(conversation_id).session_id == session_id
 
 
+def _turn_whose_session_is_not_stored(client, ready, monkeypatch) -> tuple[dict, str]:
+    store = agent_engines_db.store_session_id
+
+    def fail(*_args, **_kwargs):
+        raise OperationalError("UPDATE ag_engine_session", {}, Exception("database is locked"))
+
+    monkeypatch.setattr(agent_engines_db, "store_session_id", fail)
+    status, _response, text = send(client, ready["id"])
+    monkeypatch.setattr(agent_engines_db, "store_session_id", store)
+    assert status == 200 and parse(text)[-1]["reason"] == "stop"
+    start = parse(text)[0]
+    assert start["conversation_id"] in engine_chat._unsaved
+    return start, engine_chat._unsaved[start["conversation_id"]][1]
+
+
+def test_an_edit_drops_the_session_that_could_not_be_stored(client, engines, ready, monkeypatch):
+    start, session_id = _turn_whose_session_is_not_stored(client, ready, monkeypatch)
+    conversation_id = start["conversation_id"]
+    status, _body = ask(
+        client,
+        "delete",
+        f"{API}/conversations/{conversation_id}/messages/{start['user_message_id']}",
+    )
+    assert status == 200
+
+    status, _response, text = send(
+        client, ready["id"], message="Asked again", conversation_id=conversation_id
+    )
+
+    assert status == 200 and parse(text)[-1]["reason"] == "stop"
+    argv = turn_dumps(engines.home)[-1]["argv"]
+    assert "--resume" not in argv
+    assert pin(conversation_id).session_id != session_id
+    assert conversation_id not in engine_chat._unsaved
+
+
+def test_deleting_a_conversation_drops_the_session_that_could_not_be_stored(
+    client, engines, ready, monkeypatch
+):
+    start, _session_id = _turn_whose_session_is_not_stored(client, ready, monkeypatch)
+    conversation_id = start["conversation_id"]
+
+    status, _body = ask(client, "delete", f"{API}/conversations/{conversation_id}")
+
+    assert status == 200
+    assert conversation_id not in engine_chat._unsaved
+
+
 def test_a_question_that_cannot_be_stored_starts_no_turn(client, engines, ready, monkeypatch):
     store = agent_db.add_message
 

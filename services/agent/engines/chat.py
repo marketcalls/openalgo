@@ -462,11 +462,25 @@ def _session_to_resume(
         return None
     if pinned.session_id is not None:
         return pinned.session_id
+    return _unsaved_for(conversation_id, pinned.generation)
+
+
+def _unsaved_for(conversation_id: int, generation: int) -> str | None:
+    """The session kept in memory for this generation; one kept for an earlier generation is dropped."""
     with _unsaved_lock:
         unsaved = _unsaved.get(conversation_id)
-    if unsaved is None or unsaved[0] != pinned.generation:
-        return None
-    return unsaved[1]
+        if unsaved is None:
+            return None
+        if unsaved[0] < generation:
+            del _unsaved[conversation_id]
+            return None
+        return unsaved[1] if unsaved[0] == generation else None
+
+
+def forget_conversation(conversation_id: int) -> None:
+    """Drop the session this process keeps in memory for a deleted conversation."""
+    with _unsaved_lock:
+        _unsaved.pop(conversation_id, None)
 
 
 def system_prompt(now: datetime | None = None) -> str:
@@ -528,10 +542,9 @@ def _store_session(conversation_id: int, generation: int, session_id: str) -> No
 
 
 def _store_unsaved(conversation_id: int, generation: int) -> None:
-    with _unsaved_lock:
-        unsaved = _unsaved.get(conversation_id)
-    if unsaved is not None and unsaved[0] == generation:
-        _store_session(conversation_id, generation, unsaved[1])
+    session_id = _unsaved_for(conversation_id, generation)
+    if session_id is not None:
+        _store_session(conversation_id, generation, session_id)
 
 
 def on_breach(breach: engine_run.Breach) -> None:

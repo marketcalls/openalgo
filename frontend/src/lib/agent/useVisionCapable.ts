@@ -96,6 +96,8 @@ function catalogTarget(model: AgentModel): CatalogTarget | null {
   return { provider: name.slice(0, cut), name: name.slice(cut + 1) }
 }
 
+const MODELS_LOADING = 'Your models are still loading.'
+
 export interface VisionCapability {
   /** True when an image may be attached. True while the answer is unknown. */
   canSee: boolean
@@ -131,6 +133,11 @@ export function useVisionCapable(modelId: number | null | undefined): VisionCapa
     staleTime: 10 * 60_000,
   })
 
+  // The default model is never an engine row (the server refuses to make one
+  // the default), so only a picked model is unknown while the list loads.
+  if (models.isPending && modelId != null) {
+    return { canSee: false, label: '', refusal: MODELS_LOADING }
+  }
   if (!row) return { canSee: true, label: '' }
 
   const label = row.display_name || row.model_name

@@ -33,12 +33,14 @@ const REQUEST = 'Buy 1 share of RELIANCE on NSE at market.'
 
 /** What `GET /agent/api/models` answers with for this test. */
 let models: AgentModel[] = []
+/** Holds `GET /agent/api/models` unanswered while set. */
+let modelsPending: Promise<AgentModel[]> | null = null
 /** What `GET /agent/api/catalog/models` answers with for this test. */
 let catalog: CatalogModel[] = []
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
-  listModels: async () => models,
+  listModels: async () => modelsPending ?? models,
   listCatalogModels: async () => ({ available: true, provider: null, data: catalog }),
 }))
 
@@ -110,6 +112,7 @@ function picker(): HTMLInputElement {
 
 beforeEach(() => {
   models = [model()]
+  modelsPending = null
   catalog = [entry()]
 })
 
@@ -272,6 +275,20 @@ describe('attaching follows what the model can actually read', () => {
         'GPT-3.5 Turbo cannot read images. Pick a model that supports vision to attach a file.'
       )
     ).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Attach files' })).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    )
+  })
+
+  it('is withheld while the model list has not answered, since the pick may be an engine', async () => {
+    const user = userEvent.setup()
+    modelsPending = new Promise(() => {})
+    renderComposer(<Composer onSend={vi.fn()} onStop={vi.fn()} running={false} modelId={2} />)
+
+    await user.click(screen.getByRole('button', { name: 'Add to this message' }))
+
+    expect(await screen.findByText('Your models are still loading.')).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: 'Attach files' })).toHaveAttribute(
       'aria-disabled',
       'true'

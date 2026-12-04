@@ -2881,6 +2881,7 @@ def delete_conversation(conversation_id: int):
     if not removed:
         code = 404 if message == NOT_FOUND else 500
         return _error(message or "Could not delete the conversation", code)
+    engine_chat.forget_conversation(conversation_id)
     return _ok({"message": "Conversation deleted"})
 
 
