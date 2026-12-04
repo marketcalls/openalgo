@@ -133,7 +133,8 @@ def test_every_order_leaves_the_same_schema(tmp_path):
             engine.dispose()
 
     assert all(schema == schemas[0] for schema in schemas)
-    assert any("uq_ag_engine_session_conversation_kind" in (sql or "") for _, _, sql in schemas[0])
+    unique = [sql for kind, name, sql in schemas[0] if name == "uq_ag_engine_session_conversation"]
+    assert unique and "CREATE UNIQUE INDEX" in unique[0]
 
 
 def test_an_engine_table_alone_gets_its_session_table(tmp_path):
@@ -155,6 +156,63 @@ def test_an_engine_table_alone_gets_its_session_table(tmp_path):
         with engine.connect() as connection:
             kept = connection.exec_driver_sql("SELECT kind, enabled FROM ag_engine").all()
         assert kept == [("claude_code", 1)]
+    finally:
+        engine.dispose()
+
+
+def test_alone_on_an_empty_database_it_creates_the_conversation_table_first(tmp_path, capsys):
+    engine = _engine(tmp_path, "standalone.db")
+    try:
+        assert migration.apply(engine)
+
+        out = capsys.readouterr().out
+        assert out.index("Created ag_conversation") < out.index("Created ag_engine_session")
+        assert {"ag_conversation", *TABLES} <= set(inspect(engine).get_table_names())
+        assert migration.tables_to_create(
+            migrate_agent.load_metadata(), ["ag_engine_session"], set()
+        ) == ["ag_conversation", "ag_engine_session"]
+        assert migrate_agent.apply(engine)
+        assert migrate_agent.schema_drift(engine) == ([], [], [])
+    finally:
+        engine.dispose()
+
+
+def test_a_session_table_from_before_one_engine_per_conversation_is_brought_up_to_date(
+    tmp_path,
+):
+    engine = _engine(tmp_path, "pair-unique.db")
+    try:
+        metadata = migrate_agent.load_metadata()
+        metadata.create_all(
+            bind=engine,
+            tables=[metadata.tables[name] for name in ("ag_conversation", "ag_engine")],
+        )
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "CREATE TABLE ag_engine_session (id INTEGER NOT NULL PRIMARY KEY, "
+                "conversation_id INTEGER NOT NULL REFERENCES ag_conversation (id) "
+                "ON DELETE CASCADE, engine_kind VARCHAR(32) NOT NULL, "
+                "engine_session_id VARCHAR(128), created_at DATETIME NOT NULL, "
+                "updated_at DATETIME NOT NULL, CONSTRAINT uq_ag_engine_session_conversation_kind "
+                "UNIQUE (conversation_id, engine_kind))"
+            )
+            connection.exec_driver_sql(
+                "CREATE INDEX ix_ag_engine_session_conversation_id "
+                "ON ag_engine_session (conversation_id)"
+            )
+
+        assert migration.status(engine, "postgresql://x") is False
+        assert migration.apply(engine)
+        assert migration.apply(engine)
+
+        unique = [
+            index
+            for index in inspect(engine).get_indexes("ag_engine_session")
+            if index["name"] == "uq_ag_engine_session_conversation"
+        ]
+        assert unique and unique[0]["unique"] and unique[0]["column_names"] == ["conversation_id"]
+        assert _columns(engine, "ag_engine_session") == _declared("ag_engine_session")
+        assert migration.status(engine, "postgresql://x") is True
     finally:
         engine.dispose()
 
@@ -181,8 +239,10 @@ def test_status_previews_a_missing_table_without_creating_it(tmp_path, capsys):
 
         assert migration.status(engine, "postgresql://x") is False
 
-        assert "Would create 2 table(s)" in capsys.readouterr().out
+        out = capsys.readouterr().out
+        assert "Would create 3 table(s)" in out and "ag_conversation" in out
         assert migration.missing_tables(engine) == ["ag_engine", "ag_engine_session"]
+        assert set(inspect(engine).get_table_names()) == {"auth"}
     finally:
         engine.dispose()
 

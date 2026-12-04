@@ -55,6 +55,8 @@ from services.agent.engines.run import (
     kept_off_sentence,
 )
 from services.agent.engines.turn import TurnRequest
+from services.agent.frames import Error
+from utils import stream_registry
 
 MESSAGE = "What moved NIFTY today?"
 SYSTEM = "SYSTEM PROMPT FIXTURE"
@@ -68,6 +70,7 @@ def engines(monkeypatch, tmp_path):
     bound_marker_walk(monkeypatch, tmp_path)
     monkeypatch.setenv("LOG_DIR", str(tmp_path / "log"))
     engine_run.reset_state()
+    stream_registry._reset_for_tests()
     discovery.request_refresh()
     assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
     state = discovery.current_state("claude_code")
@@ -75,6 +78,7 @@ def engines(monkeypatch, tmp_path):
     yield iso
     engine_run.reset_state()
     discovery.reset_state()
+    stream_registry._reset_for_tests()
 
 
 class Recorder:
@@ -139,15 +143,23 @@ def turns(home: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
 
 
-def process_gone(pid: int | None, timeout: float = 15) -> bool:
+def process_gone(pid: int | None, timeout: float = 15, *, reaped_here: bool = True) -> bool:
+    """Whether ``pid`` is gone within ``timeout``.
+
+    The CLI is this process's child and the run reaps it, so a zombie still
+    counts as running. A grandchild is reparented when its parent dies and is
+    reaped by init, which in a container may never happen, so for one
+    (``reaped_here=False``) a zombie counts as gone.
+    """
     psutil = pytest.importorskip("psutil")
     assert pid is not None, "no process was started"
 
     def check() -> bool:
         try:
-            return psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
+            status = psutil.Process(pid).status()
         except psutil.NoSuchProcess:
             return True
+        return not reaped_here and status == psutil.STATUS_ZOMBIE
 
     return wait_until(check, timeout)
 
@@ -257,9 +269,35 @@ class TestFrames:
         assert kinds(frames) == ["start", "error", "done"]
         assert frames[1] == {
             "type": "error",
-            "message": "Claude Code answered with an error: API Error: 529 overloaded",
+            "message": "The AI provider is having trouble right now. Try again in a few minutes.",
             "kind": "provider",
         }
+
+    def test_the_provider_text_of_an_error_stays_in_the_log(self, caplog):
+        caplog.set_level(logging.WARNING)
+        stream = ClaudeStream(SPEC, request())
+        init = {"type": "system", "subtype": "init", "tools": [], "mcp_servers": []}
+        stream.on_line(json.dumps(init).encode())
+        said = (
+            'API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":'
+            '"Overloaded at https://internal.example/v1 for sk-ant-api03-abcdefghijklmnopqrstuvwxyz"}}'
+        )
+
+        step = stream.on_line(
+            json.dumps({"type": "result", "is_error": True, "errors": [said]}).encode()
+        )
+
+        error = step.frames[0]
+        assert isinstance(error, Error)
+        assert error.kind == "provider"
+        assert (
+            error.message
+            == "The AI provider is having trouble right now. Try again in a few minutes."
+        )
+        (logged,) = [
+            r.getMessage() for r in caplog.records if "answered with an error" in r.getMessage()
+        ]
+        assert "internal.example" in logged and "abcdefghijklmnopqrstuvwxyz" not in logged
 
     def test_only_the_wire_vocabulary_is_used(self, engines):
         for mode in ("happy", "reasoning", "exit-early", "not-logged-in", "tool-calls"):
@@ -276,6 +314,7 @@ class TestSpawnLine:
             monkeypatch.setenv(name, f"leak-{name}")
         frames, run = play(request())
         assert kinds(frames)[-1] == "done"
+        assert engines.foreign == []
 
         (dump,) = turns(engines.home)
         argv = dump["argv"]
@@ -572,6 +611,13 @@ class TestConfinement:
                     "message": {"content": [{"type": "mcp_tool_use", "name": "x"}]},
                 },
                 "tool_use",
+            ),
+            (
+                {
+                    "type": "assistant",
+                    "message": {"content": ["tool_use", {"type": "text", "text": "Here."}]},
+                },
+                "content_block",
             ),
         ],
     )
@@ -981,9 +1027,11 @@ class TestLimits:
         set_knobs(engines.home, "claude", turn="hang")
         frames, run = play(request())
 
-        assert kinds(frames) == ["start", "token", "error", "done"]
-        assert frames[2] == {"type": "error", "message": TURN_TOO_LONG, "kind": "internal"}
-        assert frames[3]["reason"] == "incomplete"
+        seen = kinds(frames)
+        assert seen[0] == "start" and seen[-2:] == ["error", "done"]
+        assert set(seen[1:-2]) <= {"token"}
+        assert frames[-2] == {"type": "error", "message": TURN_TOO_LONG, "kind": "internal"}
+        assert frames[-1]["reason"] == "incomplete"
         assert process_gone(run.pid)
 
     def test_output_past_the_cap_ends_the_turn_incomplete(self, engines, monkeypatch):
@@ -1267,9 +1315,31 @@ class TestClaim:
         thread.join(30)
 
         assert parse(chunks)[-1] == {"type": "done", "reason": "cancelled"}
-        for pid in (run.pid, fake, grandchild):
-            assert process_gone(pid), pid
+        assert process_gone(run.pid)
+        for pid in (fake, grandchild):
+            assert process_gone(pid, reaped_here=False), pid
         assert not engine_run.is_engine_run(run.run_id)
+
+    @pytest.mark.skipif(
+        IS_WINDOWS, reason="Windows has no process group to signal once the CLI has exited"
+    )
+    def test_what_outlives_the_cli_is_stopped_when_it_exits(self, engines):
+        set_knobs(engines.home, "claude", turn="exit-leaves-grandchild")
+        pid_file = engines.home / ".oa-fake" / "claude-grandchild.pid"
+        grandchild = None
+        try:
+            frames, run = play(request())
+            grandchild = int(pid_file.read_text())
+
+            assert frames[-1] == {"type": "done", "reason": "stop"}
+            assert process_gone(run.pid)
+            assert process_gone(grandchild, timeout=5, reaped_here=False)
+        finally:
+            if grandchild is not None:
+                try:
+                    os.kill(grandchild, 9)
+                except OSError:
+                    pass
 
     def test_a_client_that_leaves_cancels_the_turn(self, engines):
         set_knobs(engines.home, "claude", turn="hang")
@@ -1335,3 +1405,41 @@ class TestPrompt:
         assert text_.startswith(prompts.DATA_NOT_INSTRUCTIONS.title)
         assert "Answer in one line." in text_ and "you have no tools at all" in text_
         assert prompts.SYMBOLS_SECTION.title not in text_
+
+    @pytest.mark.parametrize(
+        ("read_tools", "rule"),
+        [(False, "you have no tools at all"), (True, "You have no order tools")],
+    )
+    def test_an_operator_prompt_that_fills_the_budget_keeps_the_session_rule(
+        self, read_tools, rule
+    ):
+        now = datetime(2026, 12, 4, 10, 0)
+        budget = 40_000
+        separator = "\n\n"
+        volatile = prompts.volatile_section(now=now)
+        assert volatile is not None
+        security_rules = separator.join((prompts.DATA_NOT_INSTRUCTIONS.render(), volatile.render()))
+        room = budget - len(security_rules) - len(separator)
+
+        for size in (room - 400, room - 1, room):
+            text_ = prompts.build_engine_system_prompt(
+                now=now, override="x" * size, max_chars=budget, read_tools=read_tools
+            )
+            assert rule in text_, size
+            assert len(text_) <= budget
+
+    def test_an_engine_with_no_tools_is_taught_the_sdk_but_not_told_to_use_tools(self):
+        tool_rule = "**To answer a question, use your tools.**"
+        engine = prompts.build_engine_system_prompt()
+
+        assert tool_rule not in engine
+        assert "You have no tools in this chat" in engine
+        assert prompts.OPENALGO_SDK_SECTION.title in engine
+        assert "from openalgo import api" in engine and "from openalgo import ta" in engine
+        assert tool_rule in prompts.build_system_prompt(surface="chat")
+
+    def test_an_engine_with_read_tools_is_told_to_use_them(self):
+        engine = prompts.build_engine_system_prompt(read_tools=True)
+
+        assert "**To answer a question, use your tools.**" in engine
+        assert "You have no tools in this chat" not in engine

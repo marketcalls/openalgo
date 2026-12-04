@@ -10,8 +10,9 @@ its scoped session and its release in ``utils/db_sessions.py``.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import StrEnum
 
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from database import agent_db
 from database.agent_db import AgEngine, AgEngineSession, AgMessage
@@ -30,10 +31,13 @@ class EngineSession:
         engine_kind: The engine's spec kind.
         session_id: The engine's own session id, or None before the engine
             has reported one.
+        generation: Raised each time messages are removed, which also clears
+            ``session_id``.
     """
 
     engine_kind: str
     session_id: str | None
+    generation: int = 0
 
 
 def conversation_engine(conversation_id: int) -> EngineSession | None:
@@ -45,12 +49,15 @@ def conversation_engine(conversation_id: int) -> EngineSession | None:
     row = (
         agent_db.db_session.query(AgEngineSession)
         .filter(AgEngineSession.conversation_id == conversation_id)
-        .order_by(AgEngineSession.id.asc())
-        .first()
+        .one_or_none()
     )
     if row is None:
         return None
-    return EngineSession(engine_kind=row.engine_kind, session_id=row.engine_session_id or None)
+    return EngineSession(
+        engine_kind=row.engine_kind,
+        session_id=row.engine_session_id or None,
+        generation=int(row.generation or 0),
+    )
 
 
 def has_messages(conversation_id: int) -> bool:
@@ -67,41 +74,47 @@ def has_messages(conversation_id: int) -> bool:
     return found is not None
 
 
-def pin_conversation(conversation_id: int, engine_kind: str) -> str:
-    """Pin ``conversation_id`` to ``engine_kind`` unless it is pinned already.
+def pin_conversation(conversation_id: int, engine_kind: str) -> EngineSession | None:
+    """Pin ``conversation_id`` to ``engine_kind`` unless it is pinned already or has
+    API-model turns.
 
-    The caller holds the conversation's engine turn claim, so no other engine
-    turn of this conversation writes here at the same time.
+    The caller holds the conversation's admission (``engine_chat``), so no
+    other turn of this conversation stores a question or a pin meanwhile.
 
     Returns:
-        The engine kind the conversation is pinned to after the call, which is
-        another engine's when it was pinned before.
+        The conversation's pin after the call, which is another engine's when
+        it was pinned before; None when it has messages and no pin, so it runs
+        on API models.
 
     Raises:
         SQLAlchemyError: The row could not be read or written.
     """
+    pinned = conversation_engine(conversation_id)
+    if pinned is not None:
+        return pinned
+    if has_messages(conversation_id):
+        return None
     session = agent_db.db_session
-    for attempt in range(2):
-        pinned = conversation_engine(conversation_id)
-        if pinned is not None:
-            return pinned.engine_kind
-        try:
-            session.add(AgEngineSession(conversation_id=conversation_id, engine_kind=engine_kind))
-            session.commit()
-            return engine_kind
-        except IntegrityError:
-            session.rollback()
-            if attempt:
-                raise
-    return engine_kind
+    row = AgEngineSession(conversation_id=conversation_id, engine_kind=engine_kind)
+    session.add(row)
+    try:
+        session.commit()
+    except SQLAlchemyError:
+        session.rollback()
+        raise
+    return EngineSession(engine_kind=engine_kind, session_id=None)
 
 
-def store_session_id(conversation_id: int, engine_kind: str, session_id: str) -> bool:
-    """Record the session the engine reported for ``conversation_id``.
+def store_session_id(conversation_id: int, generation: int, session_id: str) -> bool:
+    """Record the session the engine reported, unless messages were removed since
+    the turn read ``generation``.
 
     Returns:
-        True once stored; False when the conversation is no longer pinned to
-        ``engine_kind`` (it was deleted while the turn ran) or the write failed.
+        True once stored; False when the generation moved on, or the
+        conversation was deleted, while the turn ran.
+
+    Raises:
+        SQLAlchemyError: The write failed; it is rolled back.
     """
     session = agent_db.db_session
     try:
@@ -109,7 +122,7 @@ def store_session_id(conversation_id: int, engine_kind: str, session_id: str) ->
             session.query(AgEngineSession)
             .filter(
                 AgEngineSession.conversation_id == conversation_id,
-                AgEngineSession.engine_kind == engine_kind,
+                AgEngineSession.generation == generation,
             )
             .update(
                 {"engine_session_id": session_id, "updated_at": agent_db.utcnow()},
@@ -117,41 +130,10 @@ def store_session_id(conversation_id: int, engine_kind: str, session_id: str) ->
             )
         )
         session.commit()
-        return bool(updated)
-    except Exception:
+    except SQLAlchemyError:
         session.rollback()
-        logger.exception("Could not store the engine session of conversation %s", conversation_id)
-        return False
-
-
-def clear_session_id(conversation_id: int) -> bool:
-    """Forget the engine's session for ``conversation_id``; the pin stays.
-
-    The next turn starts a new engine session. Used when earlier messages are
-    removed, because the engine's own copy of the chat still holds them.
-
-    Returns:
-        True when a session id was cleared.
-    """
-    session = agent_db.db_session
-    try:
-        updated = (
-            session.query(AgEngineSession)
-            .filter(
-                AgEngineSession.conversation_id == conversation_id,
-                AgEngineSession.engine_session_id.is_not(None),
-            )
-            .update(
-                {"engine_session_id": None, "updated_at": agent_db.utcnow()},
-                synchronize_session=False,
-            )
-        )
-        session.commit()
-        return bool(updated)
-    except Exception:
-        session.rollback()
-        logger.exception("Could not clear the engine session of conversation %s", conversation_id)
-        return False
+        raise
+    return bool(updated)
 
 
 @dataclass(frozen=True)
@@ -190,26 +172,55 @@ def engine_switch(kind: str) -> EngineSwitch:
     )
 
 
-def set_enabled(kind: str, enabled: bool) -> bool:
+class SwitchSaved(StrEnum):
+    """What :func:`set_enabled` did."""
+
+    SAVED = "saved"
+    KEPT_OFF = "kept_off"
+    FAILED = "failed"
+
+
+def _switch_on(kind: str) -> SwitchSaved:
+    """Part of :func:`set_enabled`'s transaction: the check that the engine is not
+    kept off is the write's own condition, so a tripwire saved after the
+    caller's check still wins."""
+    session = agent_db.db_session
+    updated = (
+        session.query(AgEngine)
+        .filter(AgEngine.kind == kind, AgEngine.confinement != "cannot_confine")
+        .update({"enabled": True, "updated_at": agent_db.utcnow()}, synchronize_session=False)
+    )
+    if updated:
+        return SwitchSaved.SAVED
+    if session.query(AgEngine.kind).filter(AgEngine.kind == kind).first() is not None:
+        return SwitchSaved.KEPT_OFF
+    session.add(AgEngine(kind=kind, enabled=True))
+    return SwitchSaved.SAVED
+
+
+def set_enabled(kind: str, enabled: bool) -> SwitchSaved:
     """Switch ``kind`` on or off for chats. The caller has checked that it may be on.
 
     Returns:
-        True once saved.
+        ``SAVED``; ``KEPT_OFF`` when it is to be switched on and a breach of
+        confinement is saved for it; ``FAILED`` when it could not be written.
     """
     session = agent_db.db_session
     for attempt in range(2):
         try:
-            row = session.query(AgEngine).filter_by(kind=kind).first()
-            if row is None:
-                if not enabled:
-                    return True
-                session.add(AgEngine(kind=kind, enabled=True))
-            elif bool(row.enabled) == enabled:
-                return True
+            if enabled:
+                outcome = _switch_on(kind)
             else:
-                row.enabled = enabled
-            session.commit()
-            return True
+                session.query(AgEngine).filter(AgEngine.kind == kind).update(
+                    {"enabled": False, "updated_at": agent_db.utcnow()},
+                    synchronize_session=False,
+                )
+                outcome = SwitchSaved.SAVED
+            if outcome is SwitchSaved.KEPT_OFF:
+                session.rollback()
+            else:
+                session.commit()
+            return outcome
         except IntegrityError:
             session.rollback()
             if attempt:
@@ -218,7 +229,7 @@ def set_enabled(kind: str, enabled: bool) -> bool:
             session.rollback()
             logger.exception("Could not switch engine %s", kind)
             break
-    return False
+    return SwitchSaved.FAILED
 
 
 def switch_off_unconfined(kind: str, reason: str) -> bool:

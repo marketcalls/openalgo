@@ -12,7 +12,8 @@ Public surface, used by discovery, the status probes, the device login and
   :func:`conversation_dir`, :func:`run_dir`: private 0700 folders under an
   explicitly chosen root, never ``tempfile.gettempdir()``.
 - :func:`spawn` (argv list, never a shell, own process group), :func:`run_probe`
-  (bounded wait and output), :func:`kill_tree`, :func:`wait_exit`,
+  (bounded wait and output), :func:`kill_tree`, :func:`kill_leftover_group`,
+  :func:`wait_exit`,
   :func:`close_pipes` and the reap list (:func:`defer_reap`).
 - :class:`PipeReader` (a child's pipe read without blocking) and
   :class:`BoundedBuffer`, the in-memory buffer a login keeps its output in.
@@ -734,6 +735,19 @@ def kill_tree(proc: Any, *, grace: float = REAP_GRACE_S) -> bool:
     if IS_WINDOWS:
         return _kill_tree_windows(proc, grace)
     return _kill_tree_posix(proc, grace)
+
+
+def kill_leftover_group(proc: Any) -> None:
+    """``SIGKILL`` whatever is left in the process group of a child that has exited.
+
+    Call at once after the reap. A descendant that outlived the child keeps the
+    group id out of reuse while it lives, so the signal reaches that group
+    only; an empty group answers nothing. Windows has no group to signal once
+    the child is gone, so this does nothing there.
+    """
+    if IS_WINDOWS or proc.returncode is None:
+        return
+    _signal_group(proc.pid, force=True)
 
 
 _reap_lock = real_threading.Lock()

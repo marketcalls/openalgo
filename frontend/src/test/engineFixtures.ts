@@ -83,7 +83,10 @@ export function listing(
   }
 }
 
-/** A model row as `GET /agent/api/models` lists it, an API model unless told otherwise. */
+/**
+ * A model row as `GET /agent/api/models` lists it, an API model unless told
+ * otherwise: tested and passed, with a key stored for its provider.
+ */
 export function modelRow(overrides: Partial<AgentModel> = {}): AgentModel {
   return {
     id: 1,
@@ -97,12 +100,12 @@ export function modelRow(overrides: Partial<AgentModel> = {}): AgentModel {
     default_reasoning_effort: 'off',
     supports_vision: false,
     tools_unreliable: false,
-    last_tested_at: null,
+    last_tested_at: '2026-12-04T09:00:00+00:00',
     last_test_ok: true,
     last_test_error: null,
     has_api_key: true,
-    api_key_fingerprint: null,
-    api_key_source: null,
+    api_key_fingerprint: '...wxyz sha256:0123456789ab',
+    api_key_source: 'provider:openai',
     created_at: '2026-12-04T09:00:00+00:00',
     updated_at: '2026-12-04T09:00:00+00:00',
     ...overrides,
@@ -120,6 +123,8 @@ export function engineModelRow(
     model_name: `${kind}/default`,
     display_name: `${title}: its default model`,
     has_api_key: false,
+    api_key_fingerprint: null,
+    api_key_source: null,
     ...overrides,
   })
 }

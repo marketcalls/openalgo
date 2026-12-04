@@ -30,7 +30,6 @@ utils/stream_registry.py::thread_budget::_headroom_warned  # benign: warn-once f
 broker/groww/api/data.py::BrokerData.fix_timestamps::df.index  # benign: a DataFrame built inside this call, never shared
 broker/groww/api/data.py::BrokerData.get_history::df.index  # benign: a DataFrame built inside this call, never shared
 broker/kotak/api/data.py::BrokerData.__init__::self.base_url  # benign: set once while the object is being constructed
-services/agent/engines/run.py::_StderrLog._put::self._room  # benign: each engine turn has its own stderr log, written only by that turn's engine-<kind>-out thread
 utils/logging.py::SensitiveDataFilter.filter::record.exc_text  # benign: each log record belongs to the one call that emits it
 utils/logging.py::SensitiveDataFilter.filter::record.stack_info  # benign: each log record belongs to the one call that emits it
 upgrade/migrate_smtp_simple.py::setup_unicode_output::sys.stdout  # benign: a one-shot command line migration, single threaded

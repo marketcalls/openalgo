@@ -10,9 +10,16 @@
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import type { AgentModel } from '@/api/agent'
-import { engineQueryKeys, getEngines } from '@/api/agentEngines'
+import {
+  type EngineKind,
+  type EngineSnapshot,
+  engineQueryKeys,
+  getEngines,
+} from '@/api/agentEngines'
 
 type ModelIdentity = Pick<AgentModel, 'provider_kind' | 'model_name'>
+
+type EngineRowIdentity = Pick<AgentModel, 'provider_kind' | 'model_name' | 'display_name'>
 
 /** Engine kind to its plain-text title. */
 export type EngineTitles = ReadonlyMap<string, string>
@@ -27,6 +34,9 @@ export type EngineTitles = ReadonlyMap<string, string>
 export type ConversationPin = { engine: string } | 'api' | null
 
 const API_MODELS = 'API models'
+
+/** The chat route's sentence for an engine turn with an attachment or off the Agent chat. */
+export const ENGINE_CHAT_ONLY = 'Engines answer in the Agent chat, without attachments, for now.'
 
 const UNKNOWN_ENGINE = 'an engine'
 
@@ -77,20 +87,104 @@ export function pinRefusal(
   return `This conversation runs on ${current}. Start a new conversation to use ${runsOn(model, titles)}.`
 }
 
+/** The engines the chat route lets answer in this release; the others' chats come later. */
+export const CHAT_ENGINES: ReadonlySet<EngineKind> = new Set<EngineKind>(['claude_code'])
+
+/**
+ * Each engine as the listing last saw it; null until it answers, so no row is
+ * refused on a guess.
+ */
+export type EngineReadiness = {
+  engines: ReadonlyMap<string, EngineSnapshot>
+} | null
+
+function useEngineListing(enabled: boolean) {
+  return useQuery({
+    queryKey: engineQueryKeys.list(),
+    queryFn: getEngines,
+    enabled,
+    staleTime: 60_000,
+  }).data
+}
+
 /**
  * Every engine's title, from the listing the Engines panel reads.
  *
  * @param enabled - False skips the request, for a page with no engine rows.
  */
 export function useEngineTitles(enabled: boolean): EngineTitles {
-  const { data } = useQuery({
-    queryKey: engineQueryKeys.list(),
-    queryFn: getEngines,
-    enabled,
-    staleTime: 60_000,
-  })
+  const data = useEngineListing(enabled)
   return useMemo(
     () => new Map((data?.engines ?? []).map((engine) => [engine.kind, engine.title])),
     [data]
   )
+}
+
+/** Every engine, from the listing the Engines panel reads. */
+export function useEngineReadiness(enabled: boolean): EngineReadiness {
+  const data = useEngineListing(enabled)
+  return useMemo(
+    () =>
+      data
+        ? { engines: new Map(data.engines.map((engine) => [engine.kind, engine])) }
+        : null,
+    [data]
+  )
+}
+
+/** Why the engine's program cannot answer now, in the chat route's own sentence, or null. */
+function programRefusal(engine: EngineSnapshot): string | null {
+  const { title } = engine
+  if (engine.checked_at === null) {
+    return `OpenAlgo has not checked ${title} yet. Choose Check again in the Engines panel, then try once more.`
+  }
+  if (!engine.available) {
+    return engine.unavailable_reason?.trim() || `${title} is not available on this server.`
+  }
+  if (!engine.installed || engine.version === null) {
+    return `${title} is not installed on the machine running OpenAlgo. Install it, choose Check again in the Engines panel, then try once more.`
+  }
+  if (engine.needs_update) {
+    return (
+      engine.reason?.trim() || `Update ${title} on the machine running OpenAlgo, then try again.`
+    )
+  }
+  if (engine.signed_in === false) {
+    return `${title} is signed out on the machine running OpenAlgo. Sign in to it as the Engines panel shows, then choose Check again.`
+  }
+  return null
+}
+
+/**
+ * Why the chat route would refuse a turn on an engine row now, in its own
+ * sentence: its chats come later, it is kept off after using its own tools, it
+ * is switched off or has not passed its safety test (the listing shows a
+ * program changed since its test as untested), or its program is not checked,
+ * not available, not installed, outdated or signed out.
+ *
+ * @returns The sentence, or null for an API model, an engine that can answer,
+ *   or while the listing has not answered.
+ */
+export function turnRefusal(
+  model: EngineRowIdentity | null | undefined,
+  readiness: EngineReadiness
+): string | null {
+  if (!model || !readiness || !isEngineModel(model)) return null
+  const kind = engineKindOf(model)
+  const engine = kind === null ? undefined : readiness.engines.get(kind)
+  if (!engine) {
+    return `${model.display_name} does not name an engine OpenAlgo knows. Remove it from the model list and add the engine again from Settings, Engines.`
+  }
+  const { title } = engine
+  if (!CHAT_ENGINES.has(engine.kind)) return `${title} chats come in a later update.`
+  if (engine.confinement === 'cannot_confine') {
+    return `${title} used one of its own tools, so OpenAlgo keeps it switched off for chats.`
+  }
+  if (!engine.enabled) {
+    return `${title} is switched off for chats. Turn it on in Settings, Engines.`
+  }
+  if (engine.confinement !== 'confined') {
+    return `Run the safety test for ${title} in Settings, Engines, before chatting with it.`
+  }
+  return programRefusal(engine)
 }

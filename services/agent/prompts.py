@@ -66,6 +66,7 @@ __all__ = [
     "ENGINE_CHAT_SURFACE_SECTION",
     "ENGINE_BRIDGE_EXCLUDED_KEYS",
     "ENGINE_EXCLUDED_KEYS",
+    "ENGINE_SDK_SECTION",
     "INDICATORS_SECTION",
     "LIVE_SECTION",
     "PromptSection",
@@ -563,22 +564,13 @@ each one as soon as its fence closes. Emit them in exactly this shape.
 """,
 )
 
-OPENALGO_SDK_SECTION = PromptSection(
-    key="openalgo_sdk",
-    title="WRITING PYTHON AGAINST OPENALGO",
-    order=45,
-    body="""
-This section is about code you WRITE FOR THE OPERATOR TO RUN. It is not how
-you read the platform yourself.
-
-- **To answer a question, use your tools.** They call OpenAlgo's service layer
-  directly, in this process, and they are the only correct way for you to read
-  funds, positions, quotes, history or a chain. Never write a script to answer a
-  question you have a tool for, and never tell the operator to run one instead.
+_SDK_CODE_TO_RUN = """
 - **To give the operator something to run, write SDK code.** A strategy, an
   indicator, a snippet: that code executes later, in its own process, so it
   reaches OpenAlgo over the `openalgo` SDK.
+"""
 
+_SDK_REFERENCE = """
 For that generated code the SDK is the only supported way. It is already
 installed. Never build a URL, never import `requests` or `httpx`, and never post
 to `/api/v1/...` by hand: the SDK owns the endpoints, the payload shapes and the
@@ -665,7 +657,22 @@ is one more thing the operator has to read before they can trust it.
 Every response is a dict carrying `status`, except `history` and `instruments`,
 which return DataFrames. Check `response["status"] == "success"` before trusting
 a result, and report the `message` when it is not.
-""",
+"""
+
+OPENALGO_SDK_SECTION = PromptSection(
+    key="openalgo_sdk",
+    title="WRITING PYTHON AGAINST OPENALGO",
+    order=45,
+    body="""
+This section is about code you WRITE FOR THE OPERATOR TO RUN. It is not how
+you read the platform yourself.
+
+- **To answer a question, use your tools.** They call OpenAlgo's service layer
+  directly, in this process, and they are the only correct way for you to read
+  funds, positions, quotes, history or a chain. Never write a script to answer a
+  question you have a tool for, and never tell the operator to run one instead."""
+    + _SDK_CODE_TO_RUN
+    + _SDK_REFERENCE,
 )
 
 
@@ -1322,6 +1329,23 @@ answer is shown as markdown, with code and files as described above.
 """,
 )
 
+#: The SDK section of an engine turn: the same reference for code the operator
+#: runs, without the agno turn's instruction to read the platform with tools.
+ENGINE_SDK_SECTION = replace(
+    OPENALGO_SDK_SECTION,
+    body="""
+This section is about code you WRITE FOR THE OPERATOR TO RUN.
+
+- **You cannot read the platform here.** You have no tools in this chat, so
+  funds, positions, quotes, history and option chains are out of your reach.
+  Say so when the operator asks for one, and never present what a script would
+  print as something you read."""
+    + _SDK_CODE_TO_RUN
+    + _SDK_REFERENCE,
+)
+
+_ENGINE_REPLACEMENTS: Mapping[str, PromptSection] = {ENGINE_SDK_SECTION.key: ENGINE_SDK_SECTION}
+
 
 #: Left out of an engine turn that has the bridge's read tools: the live card
 #: and ``render_ui`` toolkits are not offered to engines.
@@ -1330,6 +1354,10 @@ ENGINE_BRIDGE_EXCLUDED_KEYS: frozenset[str] = frozenset({LIVE_SECTION.key, OPENU
 
 def engine_runtime_section(read_tools: bool = False) -> PromptSection:
     """The session section for an engine turn.
+
+    Pinned, so an operator prompt long enough to fill the budget cannot trim
+    away what the engine can and cannot do here, and that it must never answer
+    as though it had placed an order.
 
     Args:
         read_tools: The turn has OpenAlgo's read tools through the bridge.
@@ -1354,7 +1382,7 @@ def engine_runtime_section(read_tools: bool = False) -> PromptSection:
             "asks for any of that, or another section tells you to use a tool, say plainly "
             "that it cannot be done here yet and never answer as though you had done it."
         )
-    return PromptSection(key="runtime", title="THIS SESSION", order=15, body=body)
+    return PromptSection(key="runtime", title="THIS SESSION", pinned=True, order=15, body=body)
 
 
 def build_engine_system_prompt(
@@ -1369,8 +1397,9 @@ def build_engine_system_prompt(
 
     The same assembly an agno chat turn gets, with :func:`engine_runtime_section`
     in place of the trading and analyzer lines. Without ``read_tools`` the
-    sections in :data:`ENGINE_EXCLUDED_KEYS` are left out; with them, only
-    those in :data:`ENGINE_BRIDGE_EXCLUDED_KEYS`.
+    sections in :data:`ENGINE_EXCLUDED_KEYS` are left out and
+    :data:`ENGINE_SDK_SECTION` stands in for the SDK section; with them, only
+    the sections in :data:`ENGINE_BRIDGE_EXCLUDED_KEYS` are left out.
 
     Args:
         now: Current time in the operator's timezone, or None to omit it.
@@ -1385,8 +1414,9 @@ def build_engine_system_prompt(
         The system prompt text, with the anti-injection rule first.
     """
     excluded = ENGINE_BRIDGE_EXCLUDED_KEYS if read_tools else ENGINE_EXCLUDED_KEYS
+    replacements: Mapping[str, PromptSection] = {} if read_tools else _ENGINE_REPLACEMENTS
     sections = [
-        section
+        replacements.get(section.key, section)
         for section in sections_for(
             "chat",
             extra_sections=(

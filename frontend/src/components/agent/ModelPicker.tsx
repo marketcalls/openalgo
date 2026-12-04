@@ -54,11 +54,14 @@ import {
 import { Input } from '@/components/ui/input'
 import {
   type ConversationPin,
+  type EngineReadiness,
   type EngineTitles,
   engineKindOf,
   engineTitle,
   isEngineModel,
   pinRefusal,
+  turnRefusal,
+  useEngineReadiness,
   useEngineTitles,
 } from '@/lib/agent/engines'
 import { isSubscriptionModel, SUBSCRIPTION_BADGE } from '@/lib/agent/subscription'
@@ -103,10 +106,11 @@ interface ModelOptionProps {
   model: AgentModel
   pin: ConversationPin
   titles: EngineTitles
+  readiness: EngineReadiness
 }
 
-function ModelOption({ model, pin, titles }: ModelOptionProps) {
-  const refusal = pinRefusal(model, pin, titles)
+function ModelOption({ model, pin, titles, readiness }: ModelOptionProps) {
+  const refusal = pinRefusal(model, pin, titles) ?? turnRefusal(model, readiness)
   const engine = isEngineModel(model)
   return (
     <DropdownMenuRadioItem
@@ -155,7 +159,7 @@ interface ModelRowsProps extends Omit<ModelOptionProps, 'model'> {
   onChange: (id: number | null) => void
 }
 
-function ModelRows({ rows, selectedId, onChange, pin, titles }: ModelRowsProps) {
+function ModelRows({ rows, selectedId, onChange, pin, titles, readiness }: ModelRowsProps) {
   const enginesLabelId = useId()
   const apiRows = rows.filter((model) => !isEngineModel(model))
   const engineRows = rows.filter(isEngineModel)
@@ -168,7 +172,7 @@ function ModelRows({ rows, selectedId, onChange, pin, titles }: ModelRowsProps) 
       }}
     >
       {apiRows.map((model) => (
-        <ModelOption key={model.id} model={model} pin={pin} titles={titles} />
+        <ModelOption key={model.id} model={model} pin={pin} titles={titles} readiness={readiness} />
       ))}
       {engineRows.length > 0 && (
         <DropdownMenuGroup aria-labelledby={enginesLabelId}>
@@ -180,7 +184,13 @@ function ModelRows({ rows, selectedId, onChange, pin, titles }: ModelRowsProps) 
             Engines
           </DropdownMenuLabel>
           {engineRows.map((model) => (
-            <ModelOption key={model.id} model={model} pin={pin} titles={titles} />
+            <ModelOption
+              key={model.id}
+              model={model}
+              pin={pin}
+              titles={titles}
+              readiness={readiness}
+            />
           ))}
         </DropdownMenuGroup>
       )}
@@ -228,7 +238,9 @@ export function ModelPicker({
     () => (data ?? []).filter((model) => model.enabled && !(hideEngines && isEngineModel(model))),
     [data, hideEngines]
   )
-  const titles = useEngineTitles(models.some(isEngineModel))
+  const hasEngineRows = models.some(isEngineModel)
+  const titles = useEngineTitles(hasEngineRows)
+  const readiness = useEngineReadiness(hasEngineRows)
   const defaultModel = models.find((model) => model.is_default) ?? null
   // Null means "whatever the server calls default", so the trigger shows that
   // row rather than an empty box the operator has to interpret.
@@ -250,7 +262,7 @@ export function ModelPicker({
 
   const selectedLabel = selected?.display_name || selected?.model_name || 'Select a model'
   const selectedOnPlan = isSubscriptionModel(selected?.model_name)
-  const selectedRefusal = pinRefusal(selected, pin, titles)
+  const selectedRefusal = pinRefusal(selected, pin, titles) ?? turnRefusal(selected, readiness)
   const showSearch = models.length > SEARCH_THRESHOLD
   // Not every model thinks. GPT-4 and GPT-4o take no reasoning effort, and the
   // backend refuses to send one for them whatever is asked, so offering the
@@ -283,6 +295,7 @@ export function ModelPicker({
         onChange={onChange}
         pin={pin}
         titles={titles}
+        readiness={readiness}
       />
     </>
   )

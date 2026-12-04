@@ -392,7 +392,13 @@ class AgEngineSession(Base):
     A conversation is pinned to one engine for its whole life: the row exists
     from the moment that turn is claimed, and ``engine_session_id`` is filled
     in once the engine reports the session it resumes from (Claude Code's
-    ``session_id``). A conversation with no row has had no engine turn.
+    ``session_id``). A conversation with no row has had no engine turn, and
+    one has at most one row.
+
+    Removing messages clears ``engine_session_id`` and raises ``generation``.
+    A turn stores the session its engine reports only while the generation
+    is still the one it read, so a turn that started before the edit cannot
+    bring the old session back.
     """
 
     __tablename__ = "ag_engine_session"
@@ -402,10 +408,10 @@ class AgEngineSession(Base):
         Integer,
         ForeignKey("ag_conversation.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     engine_kind: Mapped[str] = mapped_column(String(32), nullable=False)
     engine_session_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    generation: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
@@ -417,11 +423,7 @@ class AgEngineSession(Base):
         onupdate=lambda: datetime.now(UTC).replace(tzinfo=None),
     )
 
-    __table_args__ = (
-        UniqueConstraint(
-            "conversation_id", "engine_kind", name="uq_ag_engine_session_conversation_kind"
-        ),
-    )
+    __table_args__ = (Index("uq_ag_engine_session_conversation", "conversation_id", unique=True),)
 
 
 class AgMcpServer(Base):
@@ -1212,22 +1214,35 @@ def is_configured() -> bool:
 
 
 def has_ready_engine_model() -> bool:
-    """Whether an enabled engine row passed its last check, so the Agent chat can answer.
+    """Whether an enabled engine row passed its last check and its engine is still
+    on and saved as having passed its safety Test, so the Agent chat can answer.
 
     An engine answers only in the Agent chat, so this opens that gate and no
     other surface's.
     """
     try:
-        return (
-            db_session.query(AgProviderModel.id)
+        model_names = (
+            db_session.query(AgProviderModel.model_name)
             .filter(
                 AgProviderModel.provider_kind == ENGINE_PROVIDER_KIND,
                 AgProviderModel.enabled.is_(True),
                 AgProviderModel.last_test_ok.is_(True),
             )
-            .first()
-            is not None
+            .all()
         )
+        kinds = {str(name).partition("/")[0] for (name,) in model_names}
+        if not kinds:
+            return False
+        usable = (
+            db_session.query(AgEngine.kind)
+            .filter(
+                AgEngine.kind.in_(sorted(kinds)),
+                AgEngine.enabled.is_(True),
+                AgEngine.confinement == "confined",
+            )
+            .first()
+        )
+        return usable is not None
     except Exception:
         logger.exception("Could not read the agent engine models")
         return False
@@ -1888,6 +1903,10 @@ def truncate_messages_from(conversation_id: int, message_id: int) -> list[dict]:
     can share a timestamp to the resolution stored, and an ordering that ties is
     an ordering that can drop the wrong row.
 
+    A conversation that runs on an engine forgets the engine's session in the
+    same commit, because the engine's own copy of the chat cannot be cut:
+    either both happen or neither does.
+
     Args:
         conversation_id: The conversation to truncate.
         message_id: The first message to remove, kept in the removal.
@@ -1908,6 +1927,17 @@ def truncate_messages_from(conversation_id: int, message_id: int) -> list[dict]:
         removed = [message_to_dict(row) for row in rows]
         for row in rows:
             db_session.delete(row)
+        if rows:
+            db_session.query(AgEngineSession).filter(
+                AgEngineSession.conversation_id == conversation_id
+            ).update(
+                {
+                    "engine_session_id": None,
+                    "generation": AgEngineSession.generation + 1,
+                    "updated_at": utcnow(),
+                },
+                synchronize_session=False,
+            )
         db_session.commit()
         return removed
     except Exception:

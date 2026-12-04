@@ -31,11 +31,13 @@ from agent_engines_harness import (
     signed_in,
     wait_until,
 )
+from sqlalchemy.exc import OperationalError
 
 import blueprints.agent as agent_routes
 from database import agent_db, agent_engines_db
 from limiter import limiter
 from services.agent.engines import bridge_host, confinement, discovery, procs
+from services.agent.engines import chat as engine_chat
 from services.agent.engines import run as engine_run
 from services.agent.engines.run import BUSY, breach_sentence
 from utils import stream_registry
@@ -74,11 +76,13 @@ def engines(monkeypatch, tmp_path, store):
     for name in SECRET_NAMES:
         monkeypatch.setenv(name, CANARY)
     engine_run.reset_state()
+    engine_chat.reset_state()
     stream_registry._reset_for_tests()
     bridge_host.stop()
     refresh()
     yield iso
     engine_run.reset_state()
+    engine_chat.reset_state()
     bridge_host.stop()
     discovery.reset_state()
     stream_registry._reset_for_tests()
@@ -271,9 +275,13 @@ def test_editing_a_question_starts_a_new_engine_session(client, engines, ready):
     pinned = pin(conversation_id)
     assert pinned.engine_kind == "claude_code" and pinned.session_id is None
 
-    send(client, ready["id"], message="Asked again", conversation_id=conversation_id)
+    status, _response, text = send(
+        client, ready["id"], message="Asked again", conversation_id=conversation_id
+    )
+    assert status == 200 and parse(text)[-1] == {"type": "done", "reason": "stop"}
     argv = turn_dumps(engines.home)[-1]["argv"]
     assert "--resume" not in argv and "--session-id" in argv
+    assert pin(conversation_id).session_id == argv[argv.index("--session-id") + 1]
 
 
 def test_stop_ends_the_turn_and_the_process_is_gone(app, client, engines, ready):
@@ -291,9 +299,10 @@ def test_stop_ends_the_turn_and_the_process_is_gone(app, client, engines, ready)
 
     def gone() -> bool:
         try:
-            return psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
+            psutil.Process(pid)
         except psutil.NoSuchProcess:
             return True
+        return False
 
     assert wait_until(gone, 15)
     assert engine_run.running() == []
@@ -405,6 +414,121 @@ def test_an_engine_is_refused_in_a_conversation_with_api_model_turns(client, eng
     )
     assert turn_dumps(engines.home) == []
     assert agent_engines_db.conversation_engine(created["id"]) is None
+
+
+def test_a_session_that_could_not_be_stored_is_resumed_and_stored_by_the_next_turn(
+    client, engines, ready, monkeypatch
+):
+    store = agent_engines_db.store_session_id
+
+    def fail(*_args, **_kwargs):
+        raise OperationalError("UPDATE ag_engine_session", {}, Exception("database is locked"))
+
+    monkeypatch.setattr(agent_engines_db, "store_session_id", fail)
+    status, _response, text = send(client, ready["id"])
+    assert status == 200 and parse(text)[-1]["reason"] == "stop"
+    conversation_id = parse(text)[0]["conversation_id"]
+    first = turn_dumps(engines.home)[-1]["argv"]
+    session_id = first[first.index("--session-id") + 1]
+    assert pin(conversation_id).session_id is None
+    monkeypatch.setattr(agent_engines_db, "store_session_id", store)
+
+    status, _response, text = send(
+        client, ready["id"], message="And BANKNIFTY?", conversation_id=conversation_id
+    )
+
+    assert status == 200 and parse(text)[-1]["reason"] == "stop"
+    second = turn_dumps(engines.home)[-1]["argv"]
+    assert second[second.index("--resume") + 1] == session_id
+    assert pin(conversation_id).session_id == session_id
+
+
+def _turn_whose_session_is_not_stored(client, ready, monkeypatch) -> tuple[dict, str]:
+    store = agent_engines_db.store_session_id
+
+    def fail(*_args, **_kwargs):
+        raise OperationalError("UPDATE ag_engine_session", {}, Exception("database is locked"))
+
+    monkeypatch.setattr(agent_engines_db, "store_session_id", fail)
+    status, _response, text = send(client, ready["id"])
+    monkeypatch.setattr(agent_engines_db, "store_session_id", store)
+    assert status == 200 and parse(text)[-1]["reason"] == "stop"
+    start = parse(text)[0]
+    assert start["conversation_id"] in engine_chat._unsaved
+    return start, engine_chat._unsaved[start["conversation_id"]][1]
+
+
+def test_an_edit_drops_the_session_that_could_not_be_stored(client, engines, ready, monkeypatch):
+    start, session_id = _turn_whose_session_is_not_stored(client, ready, monkeypatch)
+    conversation_id = start["conversation_id"]
+    status, _body = ask(
+        client,
+        "delete",
+        f"{API}/conversations/{conversation_id}/messages/{start['user_message_id']}",
+    )
+    assert status == 200
+
+    status, _response, text = send(
+        client, ready["id"], message="Asked again", conversation_id=conversation_id
+    )
+
+    assert status == 200 and parse(text)[-1]["reason"] == "stop"
+    argv = turn_dumps(engines.home)[-1]["argv"]
+    assert "--resume" not in argv
+    assert pin(conversation_id).session_id != session_id
+    assert conversation_id not in engine_chat._unsaved
+
+
+def test_deleting_a_conversation_drops_the_session_that_could_not_be_stored(
+    client, engines, ready, monkeypatch
+):
+    start, _session_id = _turn_whose_session_is_not_stored(client, ready, monkeypatch)
+    conversation_id = start["conversation_id"]
+
+    status, _body = ask(client, "delete", f"{API}/conversations/{conversation_id}")
+
+    assert status == 200
+    assert conversation_id not in engine_chat._unsaved
+
+
+def test_a_session_that_fails_to_store_after_its_conversation_is_deleted_is_not_kept(
+    monkeypatch,
+):
+    def fail(*_args, **_kwargs):
+        raise OperationalError("UPDATE ag_engine_session", {}, Exception("database is locked"))
+
+    monkeypatch.setattr(agent_engines_db, "store_session_id", fail)
+    engine_chat.forget_conversation(41)
+
+    engine_chat._store_session(41, 0, "session-of-a-deleted-conversation")
+    engine_chat._store_session(42, 0, "session-of-a-live-conversation")
+
+    assert 41 not in engine_chat._unsaved
+    assert engine_chat._unsaved[42] == (0, "session-of-a-live-conversation")
+    engine_chat.reset_state()
+
+
+def test_a_question_that_cannot_be_stored_starts_no_turn(client, engines, ready, monkeypatch):
+    store = agent_db.add_message
+
+    def refuse_the_question(conversation_id, role, *args, **kwargs):
+        if role == "user":
+            return None, "Could not save the message"
+        return store(conversation_id, role, *args, **kwargs)
+
+    monkeypatch.setattr(agent_db, "add_message", refuse_the_question)
+
+    status, _response, text = send(client, ready["id"])
+
+    assert status == 500
+    assert json.loads(text)["message"] == "OpenAlgo could not save your message. Try again."
+    assert turn_dumps(engines.home) == []
+    assert engine_run.running() == [] and open_streams() == 0
+    assert agent_db.list_conversations(USER) == []
+
+    monkeypatch.setattr(agent_db, "add_message", store)
+    status, _response, text = send(client, ready["id"])
+    assert status == 200 and parse(text)[-1]["reason"] == "stop"
 
 
 def test_deleting_a_conversation_removes_its_engine_session(client, engines, ready):
@@ -618,7 +742,7 @@ def test_adding_its_default_and_a_listed_model(client):
     _status, models = ask(client, "get", f"{API}/models")
     by_id = {row["id"]: row for row in models["data"]}
     assert by_id[default["id"]] == default
-    assert set(by_id[listed["data"]["id"]]) == set(default)
+    assert by_id[listed["data"]["id"]] == listed["data"]
 
 
 @pytest.mark.parametrize(
@@ -749,6 +873,24 @@ def test_the_tripwire_switches_the_engine_off_and_audits_it(client, engines, rea
     assert status == 400 and "keeps it switched off" in body["message"]
     status, _response, text = send(client, ready["id"])
     assert status == 400 and "keeps it switched off" in json.loads(text)["message"]
+
+
+def test_a_breach_saved_after_the_enable_check_keeps_the_engine_off(client, engines, monkeypatch):
+    confine()
+    checked = engine_chat.enable_refusal
+
+    def check_then_trip(spec):
+        refusal = checked(spec)
+        assert agent_engines_db.switch_off_unconfined(spec.kind, breach_sentence(spec.title))
+        return refusal
+
+    monkeypatch.setattr(engine_chat, "enable_refusal", check_then_trip)
+
+    status, body = ask(client, "put", f"{ENGINES}/claude_code", {"enabled": True})
+
+    assert status == 400 and body["message"] == engine_run.kept_off_sentence("Claude Code")
+    saved = saved_engine()
+    assert saved["enabled"] is False and saved["confinement"] == "cannot_confine"
 
 
 def test_saving_the_program_path_again_does_not_clear_a_breach(client, engines, ready):
@@ -918,6 +1060,47 @@ def test_an_engine_row_that_fails_its_test_leaves_the_install_not_configured(
     set_knobs(engines.home, "claude", turn="test-foreign")
     status, body = ask(client, "post", f"{API}/models/{ready['id']}/test")
     assert status == 200 and body["ok"] is False
+
+    status, body = ask(client, "get", f"{API}/status")
+    assert status == 200 and body["configured"] is False
+
+    status, _response, text = send(client, None, surface="chart")
+    assert status == 409 and json.loads(text)["configured"] is False
+
+
+@pytest.mark.parametrize("kept_off", [False, True])
+def test_an_engine_only_install_is_not_configured_once_its_engine_is_off(client, ready, kept_off):
+    if kept_off:
+        assert agent_engines_db.switch_off_unconfined("claude_code", "It used a tool.")
+    else:
+        saved = agent_engines_db.set_enabled("claude_code", False)
+        assert saved is agent_engines_db.SwitchSaved.SAVED
+    row = agent_db.get_model(ready["id"])
+    assert row is not None and bool(row.last_test_ok)
+
+    status, body = ask(client, "get", f"{API}/status")
+    assert status == 200 and body["configured"] is False
+
+    status, _response, text = send(client, None)
+    assert status == 409 and json.loads(text)["configured"] is False
+
+
+def test_an_engine_on_without_a_passed_test_is_not_added_as_a_model(client):
+    """As an engine switched on under the M3 preview is: on, with no safety test."""
+    switch_on(client)
+    assert agent_engines_db.mark_untested("claude_code")
+
+    status, body = ask(client, "post", f"{ENGINES}/claude_code/models", {"model": None})
+
+    assert status == 400
+    assert body["message"] == confinement.test_first_sentence("Claude Code")
+    assert agent_db.list_models() == []
+
+
+def test_an_engine_only_install_is_not_configured_while_its_engine_is_untested(client, ready):
+    assert agent_engines_db.mark_untested("claude_code")
+    row = agent_db.get_model(ready["id"])
+    assert row is not None and bool(row.last_test_ok)
 
     status, body = ask(client, "get", f"{API}/status")
     assert status == 200 and body["configured"] is False

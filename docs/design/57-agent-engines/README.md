@@ -560,7 +560,7 @@ sign-outs, and turns.
 
   | Child | stdin | stdout | stderr |
   | --- | --- | --- | --- |
-  | turn | PIPE (protocol) | PIPE (protocol) | `log/engines/<kind>-<date>.log`, appended, capped |
+  | turn | PIPE (protocol) | PIPE (protocol) | `log/engines/<kind>-<date>.log`, appended, capped at 8 MiB a day per engine however many turns write to it |
   | ACP sign-in probe | PIPE (protocol) | PIPE (protocol) | the same log |
   | version or status command | DEVNULL | PIPE, read as it arrives, 64 KiB cap; past it the tree is stopped and the answer is unknown | PIPE, same cap (a version may print there) |
   | login-shell PATH probe | DEVNULL | PIPE, 1 MiB cap | DEVNULL |
@@ -1621,8 +1621,9 @@ SQL CHECKs (`database/agent_db.py:95-103`).
 | | `confined_fingerprint` text null | path, version, size and mtime of the program that passed the Test |
 | | `confined_at`, `created_at`, `updated_at` | |
 | `ag_engine_session` | `id` PK | |
-| | `conversation_id` FK `ag_conversation` | unique together with `engine_kind` |
+| | `conversation_id` FK `ag_conversation` | unique: one engine per conversation |
 | | `engine_kind`, `engine_session_id` | Claude `session_id`, Codex `threadId`, ACP `sessionId` |
+| | `generation` int | default 0; raised, and `engine_session_id` cleared, in the same commit that removes messages; a turn stores its session only in the generation it was claimed in |
 | | `created_at`, `updated_at` | |
 | `ag_mcp_server` | `id` PK, `key` unique | `^[a-z][a-z0-9_]{1,31}$`; `openalgo`, `nse_bhavcopy` and `nse_cm_market` reserved for their owners |
 | | `builtin` bool | true for the two NSE rows; title, URL and tools then come from code |
@@ -1642,18 +1643,20 @@ Changes to existing data:
     (`blueprints/agent.py:605`); only "Add as model" on a confined engine
     creates one, with `model_name = "<kind>/<model or default>"`.
   - `resolve_model` re-checks `ag_engine.enabled` and the fingerprint at turn
-    time.
+    time; the chat route re-checks the switch, the Test, `cannot_confine`,
+    the program and the fingerprint (`engine_chat.turn_refusal`).
   - The engine row's `last_test_ok` mirrors the engine Test, so the setup gate
     (`database/agent_db.py:1007-1027`) works unchanged, and `POST
-    /models/<id>/test` on an engine row runs the engine Test.
+    /models/<id>/test` on an engine row runs the engine Test. The gate also
+    needs the row's engine to be on and `confined`.
 - **`ag_secret`:** new names `oauth:chatgpt_plan` and
   `mcp:<key>:header:<name>`; `oauth:chatgpt` is retired and deleted by the M7 migration (decision 4).
 - **`ag_setting`:** new key `chatgpt_host_id`.
 - **A conversation is pinned to one engine.** The first engine turn writes
-  `ag_engine_session`. The chat route refuses a model from another engine, or
-  an agno model, in that conversation with 409 "This conversation runs on
-  Claude Code. Start a new conversation to use API models." The reverse
-  holds too.
+  `ag_engine_session`, and only in a conversation with no messages yet. The
+  chat route refuses a model from another engine, or an agno model, in that
+  conversation with 409 "This conversation runs on Claude Code. Start a new
+  conversation to use API models." The reverse holds too.
 - **Deleting a conversation** asks an ACP engine that advertises
   `session/delete` to delete its session. Every other engine keeps its own
   history, and the confirmation says so.
@@ -1667,8 +1670,8 @@ are module constants, as today (`blueprints/agent.py:80-102`).
 | --- | --- |
 | `GET /engines` | snapshots plus `refreshing`; never waits on a probe |
 | `POST /engines/refresh` | start the single-flight refresh; 202 |
-| `PUT /engines/<kind>` | `{enabled?, cli_path?, command?}`; enabling needs installed, signed in (or not reported) and `confined` for the current fingerprint |
-| `POST /engines/<kind>/models` | "Add as model": `{model}` (null for the engine's default); 201 with the row as `GET /models` lists it |
+| `PUT /engines/<kind>` | `{enabled?, cli_path?, command?}`, one at a time; enabling needs installed, signed in (or not reported) and `confined` for the current fingerprint |
+| `POST /engines/<kind>/models` | "Add as model": `{model}` (null for the engine's default); 201 with the row as `GET /models` lists it; 400 for an engine that is off or not `confined` |
 | `POST /engines/<kind>/test` | the confinement Test; 200 `{result: pass|inconclusive|fail, message}` |
 | `POST /engines/<kind>/sign-in` | specs with a started login: `{force?}` -> `{flow_id, verification_url, user_code?, expires_at}` |
 | `GET /engines/<kind>/sign-in` | flow status; polled every 2 s while pending |
@@ -1836,7 +1839,11 @@ This is the boundary that has bitten the project before (`CLAUDE.md:498-564`).
     <pid> /T /F`, both polled rather than waited on. `taskkill` is
     asynchronous, which is why the conversation claim waits for the reap. A
     Job object is listed under **Later**.
-  - **Orphans:** every CLI exits on stdin EOF, and the fakes test that.
+  - **Orphans:** every CLI exits on stdin EOF, and the fakes test that. On
+    Linux and macOS, once a turn has reaped its CLI it also `SIGKILL`s what
+    is left of the CLI's process group; a member still alive keeps the group
+    id from being reused. Windows has no group to signal once the CLI is
+    gone, which the Job object would cover.
 - **Shutdown.** `utils.shutdown.register_shutdown_hook` (`utils/shutdown.py:222`)
   denies every pending request, stops every run, closes the bridge listener
   and joins with `real_threading.join`.
@@ -2091,26 +2098,32 @@ filled in, with its confinement verdict beside it; and these cases:
     `preview`, and each snapshot `enabled`.
   - **No confinement Test yet.** Enabling does not wait for `confined`, since
     the Test arrives in M4; the launch check and the tripwire guard every
-    turn instead. A breach switches the engine off, saves `cannot_confine`
-    with the sentence, clears the fingerprint and writes an `ag_audit`
-    `decision` row (`tool` `engine:<kind>`, `risk_verdict`
+    turn instead. This is why the route and data-model descriptions above
+    name `confined` only from M4. A breach switches the engine off, saves
+    `cannot_confine` with the sentence, clears the fingerprint and writes an
+    `ag_audit` `decision` row (`tool` `engine:<kind>`, `risk_verdict`
     `tripwire:<reason>`). Enabling is then refused until M4's Test passes;
     saving the program path again does not clear it, since the path can name
-    the same program. The breach is also kept in the process before it is
-    saved, so a failed write still refuses every later turn and enable, and
-    the next request saves it again.
+    the same program. The breach is kept in the process, under the registry
+    lock, before the CLI's tree is killed and before it is saved, so a claim
+    made during the kill is refused, a failed write still refuses every later
+    turn and enable, and the next request saves it again. Switching on is a
+    conditional update that refuses a row already marked `cannot_confine`,
+    so a breach saved after the route's check still wins, and the route
+    answers with the kept-off sentence.
   - **`PUT /engines/<kind>` takes `{enabled}` or `{cli_path}`, one at a
     time;** both together is a 400.
   - **"Add as model" is `POST /engines/<kind>/models {model}`**, with `null`
     for the engine's own default (`<kind>/default`, shown as "<title>: its
-    default model"). The engine must be on and the model in its list; a
-    second add of the same model is a 409. The row's check runs at once and is
-    recorded as its test, but an engine row never becomes the default: the
-    default is what every surface runs on, and an engine answers only in the
-    Agent chat. Setting one is a 409, and a passing check promotes nothing. A
-    surface other than the Agent chat, the confirm route and anything else
-    that builds an agno agent refuse an engine row through
-    `builder.EngineOnlyInChat`.
+    default model"). The preview must be on (a 400 before any row is written
+    otherwise, even for an engine still saved as on), the engine on and the
+    model in its list; a second add of the same model is a 409. The row's
+    check runs at once and is recorded as its test, but an engine row never
+    becomes the default: the default is what every surface runs on, and an
+    engine answers only in the Agent chat. Setting one is a 409, and a
+    passing check promotes nothing. A surface other than the Agent chat, the
+    confirm route and anything else that builds an agno agent refuse an
+    engine row through `builder.EngineOnlyInChat`.
   - **`POST /models/<id>/test` on an engine row** checks the preview, the
     switch, the install, the version and the sign-in, until M4's Test.
     `PATCH /models/<id>` on an engine row changes only `enabled`,
@@ -2125,14 +2138,39 @@ filled in, with its confinement verdict beside it; and these cases:
     reaped and stored, and holds the conversation until this turn's answer is
     stored too (`claim_turn(until_recorded=True)`, freed by `run.recorded()`
     from the stream's end), so a message sent right after Stop lands after
-    the stopped answer. The engine slot is freed at the reap; a turn whose
-    stream never stores it gives the conversation up after 60 seconds.
-  - **Editing a question** (truncation) clears `engine_session_id`, because
-    Claude Code's own session cannot be cut; the next turn starts a new
-    session.
+    the stopped answer. That wait is `CLAIM_WAIT_S`, ten seconds, and only
+    for a turn that is already stopping or has sent its last frame; past it,
+    or for a turn still running, the message gets the 409 "A reply is still
+    running in this conversation". The engine slot is freed at the reap; a
+    turn whose stream never stores it gives the conversation up after 60
+    seconds.
+  - **One admission per conversation decides what it runs on.** An
+    in-process `KeyedLocks` per conversation (green under eventlet, taken by
+    request handlers only, held across the pin's reads and one write) covers
+    an API-model turn's pin check together with storing its question, and an
+    engine turn's pin, which is refused once the conversation has any
+    message. So an API-model question and an engine's first turn cannot both
+    land; one worker makes an in-process lock enough.
+  - **Editing a question** (truncation) clears `engine_session_id` and raises
+    `generation` in the commit that removes the messages, because Claude
+    Code's own session cannot be cut; the next turn starts a new session. A
+    turn stores the session its engine reports only while the generation is
+    still the one it was claimed in, so a turn that started before the edit
+    cannot bring the old session back. A turn whose pin or session changed
+    between its checks and its claim (an edit, or the session of the turn it
+    waited for) is refused with the 409 "This conversation changed while your
+    message was on its way. Send your message again."
+  - **A session that cannot be written** is kept in the process, keyed by
+    conversation and generation; the next turn of that generation resumes
+    from it and writes it again once it is claimed. The reply's own frames
+    are not affected.
+  - **A question that cannot be stored** releases the claim before the
+    stream opens, discards a conversation the request opened, and answers
+    500 "OpenAlgo could not save your message. Try again." No CLI is started.
   - **The setup gate opens for an engine.** With the preview on, an enabled
     engine row whose check passed opens `/agent` (`GET /status` reports
-    `configured` with `default_model_id` null). An API-model turn still needs
+    `configured` with `default_model_id` null), while the row's engine is
+    still switched on and not `cannot_confine`. An API-model turn still needs
     an API-model default, and its 409 says to pick the engine in the Agent
     chat or, on the chart panel, that engines answer only there. The OpenAlgo
     API key the M4 bridge will need is still required.
@@ -2145,12 +2183,46 @@ filled in, with its confinement verdict beside it; and these cases:
     `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` in the turn environment.
   - **The tripwire reads content blocks as an allowlist.** After `init` only
     `text`, `thinking` and `redacted_thinking` blocks pass; a tool block is
-    `tool_use` and any other block `content_block`. `--include-hook-events`
-    makes every hook that runs show, and a hook, background task or agent,
-    local command, MCP elicitation, tool permission, file snapshot, plugin or
-    memory `system` line (before `init` too), a `tool_progress`,
-    `tool_use_summary` or `control_request` line, and a task-notification
-    result are all breaches. Benign status lines pass.
+    `tool_use` and any other block `content_block`, a content entry that is
+    not an object included. `--include-hook-events` makes every hook that
+    runs show, and a hook, background task or agent, local command, MCP
+    elicitation, tool permission, file snapshot, plugin or memory `system`
+    line (before `init` too), a `tool_progress`, `tool_use_summary` or
+    `control_request` line, and a task-notification result are all breaches.
+    Line types and `system` subtypes are a denylist: benign status lines
+    pass, and so does a line type or subtype the parser does not know. A
+    line that is not a JSON object is skipped, the first one logged. The
+    tripwire is the second layer behind the switched-off tools, hooks and
+    MCP, not a guarantee on its own.
+  - **The engine prompt** (`prompts.build_engine_system_prompt`) leaves out
+    the tool, indicator, visualization, live and OpenUI sections, keeps the
+    SDK reference for code the operator runs without the agno turn's
+    instruction to read the platform with tools, and pins its no-tools
+    session line, so an operator prompt that fills the 40,000-character
+    budget cannot trim it away.
+  - **Provider errors** reach the trader as the sentences an agno turn gets
+    (`error_messages.trader_message`); the provider's own text, redacted, goes
+    to the server log only.
+  - **The stderr log** keeps at most 8 MiB a day per engine however many
+    turns write to it: each append reads the file's size and writes under
+    one process-wide real lock, taken only by `-out` threads.
+  - **What outlives the CLI.** On Linux and macOS, the first time a turn sees
+    its CLI exit it reaps it and then `SIGKILL`s what is left of the CLI's
+    process group (**Threading under eventlet and gthread**, Orphans). On
+    Windows nothing is done once the CLI has exited; that needs the Job
+    object under **Later, not planned**.
+  - **The picker and the Engines panel follow the chat route.** The picker
+    disables an engine row the route would refuse (preview off, chats that
+    come later, kept off after a breach, switched off, not checked yet, not
+    available, not installed, outdated or signed out), with the route's own
+    sentence. The panel offers "Use for chats (preview)" only for an engine
+    whose chats this release serves, and always for one that is on, so it
+    can be turned off from any state. An engine row takes no attachments,
+    and its Edit offers only the name, the switch and the reasoning effort.
+    `frontend/src/lib/agent/engines.ts` keeps its own `CHAT_ENGINES` and
+    those sentences, so a change to either in `services/agent/engines/chat.py`
+    changes the frontend in the same commit, until the engines listing
+    carries a per-engine flag for it.
   - **A page that stops reading.** The turn's `-out` thread never waits for
     the page while the CLI runs: frames the pump's queue has no room for wait
     in the run, so every stdout line is still checked at once. Past 4096
@@ -2209,6 +2281,21 @@ filled in, with its confinement verdict beside it; and these cases:
     turn it off, and each turn on it is refused with "Run the safety test for
     <title> in Settings, Engines, before chatting with it." Codex and Grok
     Build answer "<title> chats come in a later update." for Enable and Test.
+  - **The M3 safeguards under the Test.** "Add as model" needs the engine on
+    and `confined` (a 400 before any row is written otherwise, even for an
+    engine switched on under the preview), and the setup gate needs a row's
+    engine to be on and `confined`. The engine prompt pins its session
+    section, now the read tools and the rule that there are no order tools;
+    the SDK section is the agno turn's when the turn has the read tools and
+    the no-tools variant otherwise. A content entry that is not an object is
+    a breach in an assistant message and in a stream event whatever the
+    bridge offers. The picker and the panel follow the M4 refusals: kept off,
+    switched off, not tested ("Run the safety test for <title> in Settings,
+    Engines, before chatting with it."; the listing shows a program changed
+    since its Test as untested), then the program; the panel offers the
+    switch only for an engine whose chats this release serves, and always
+    for one that is on. Test is offered on every engine that can be tested,
+    and a later engine's Test answers with the route's sentence.
   - **The fingerprint** is a SHA-256 of discovery's resolved path, the
     version, and the link target, size and `mtime_ns` of the program and of
     every absolute file in its command (a launcher's script). The listing reads a `confined`

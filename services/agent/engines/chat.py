@@ -20,10 +20,13 @@ title only.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import time
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
+
+from sqlalchemy.exc import SQLAlchemyError
 
 from database import agent_db, agent_engines_db
 from database.agent_db import AgProviderModel
@@ -36,6 +39,8 @@ from services.agent.engines.turn import TurnRequest
 from services.agent.frames import ErrorKind
 from services.agent.safety import audit
 from services.agent.tools import ToolContext
+from utils import real_threading
+from utils.keyed_locks import KeyedLocks
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -57,6 +62,25 @@ CHAT_ENGINES = frozenset({"claude_code"})
 TAKES_EFFORT = frozenset({"claude_code"})
 
 TRIPWIRE_TOOL_PREFIX = "engine:"
+
+CHANGED_MEANWHILE = (
+    "This conversation changed while your message was on its way. Send your message again."
+)
+
+#: Held while a turn decides what the conversation runs on and writes it: an
+#: API-model turn's check and its question, an engine turn's pin. Green under
+#: eventlet; only request handlers take it.
+_admission = KeyedLocks(name="agent-conversation-admission")
+
+_unsaved_lock = real_threading.Lock()
+#: Sessions an engine reported that could not be written, by conversation:
+#: ``(generation, session_id)``. The next turn of that generation resumes from
+#: it and writes it again.
+_unsaved: dict[int, tuple[int, str]] = {}
+#: Conversations deleted lately, by the monotonic time of the delete. A turn
+#: claimed before the delete may still fail to write its session; it must not
+#: keep it, because SQLite can give the deleted conversation's id to a new one.
+_deleted: dict[int, float] = {}
 
 
 class EngineRefusal(Exception):
@@ -346,9 +370,9 @@ def add_engine_model(kind: str, model: Any) -> tuple[dict[str, Any], str]:
 
     Raises:
         UnknownEngine: ``kind`` names no engine.
-        EngineRefusal: 400 for an engine that is off or a model it does not
-            list, 409 for a model already added, 500 when the row could not be
-            written.
+        EngineRefusal: 400 for an engine that is off or has not passed its
+            safety Test, or a model it does not list; 409 for a model already
+            added; 500 when the row could not be written.
         SQLAlchemyError: The engine's saved switch could not be read.
     """
     spec = get_spec(kind)
@@ -357,8 +381,11 @@ def add_engine_model(kind: str, model: Any) -> tuple[dict[str, Any], str]:
     )
     if model is not None and not isinstance(model, str):
         raise not_listed
-    if not agent_engines_db.engine_switch(kind).enabled:
+    switch = agent_engines_db.engine_switch(kind)
+    if not switch.enabled:
         raise EngineRefusal(f"Turn {spec.title} on for chats first, then add it as a model.")
+    if switch.confinement != "confined":
+        raise EngineRefusal(confinement.test_first_sentence(spec.title))
 
     if model is None:
         display_name = f"{spec.title}: its default model"
@@ -459,6 +486,25 @@ def api_turn_refusal(conversation_id: int, model_id: Any) -> EngineRefusal | Non
     return EngineRefusal(pin_sentence(pinned.engine_kind, None), status=409, kind=ErrorKind.INPUT)
 
 
+def admit_api_turn[Stored](
+    conversation_id: int, model_id: Any, store_question: Callable[[], Stored]
+) -> Stored:
+    """Store an API-model turn's question unless the conversation runs on an engine.
+
+    The check and the store hold the conversation's admission, which an
+    engine's first turn holds to pin it, so the two cannot both land.
+
+    Raises:
+        EngineRefusal: 409 for a conversation that runs on an engine.
+        SQLAlchemyError: The pin could not be read.
+    """
+    with _admission.hold(conversation_id):
+        refusal = api_turn_refusal(conversation_id, model_id)
+        if refusal is not None:
+            raise refusal
+        return store_question()
+
+
 @dataclass(frozen=True)
 class EngineTurn:
     """An engine turn that passed every check that needs no claim.
@@ -468,12 +514,15 @@ class EngineTurn:
         target: The engine and model the row names.
         session_id: The engine session to resume, or None for a new one.
         confinement: The engine's saved confinement state.
+        generation: The pin's generation ``session_id`` was read in, or None
+            for a conversation not pinned yet.
     """
 
     spec: EngineSpec
     target: EngineModelName
     session_id: str | None
     confinement: str = "untested"
+    generation: int | None = None
 
 
 def check_turn(
@@ -504,7 +553,7 @@ def check_turn(
     if refusal is not None:
         raise EngineRefusal(refusal)
 
-    session_id = None
+    pinned = None
     if conversation_id is not None:
         pinned = agent_engines_db.conversation_engine(conversation_id)
         if pinned is None and agent_engines_db.has_messages(conversation_id):
@@ -513,13 +562,59 @@ def check_turn(
             raise EngineRefusal(
                 pin_sentence(pinned.engine_kind, spec.kind), status=409, kind=ErrorKind.INPUT
             )
-        session_id = pinned.session_id if pinned is not None else None
     return EngineTurn(
         spec=spec,
         target=target,
-        session_id=session_id,
+        session_id=_session_to_resume(conversation_id, pinned),
         confinement=agent_engines_db.engine_switch(spec.kind).confinement,
+        generation=pinned.generation if pinned is not None else None,
     )
+
+
+def _session_to_resume(
+    conversation_id: int | None, pinned: agent_engines_db.EngineSession | None
+) -> str | None:
+    if conversation_id is None or pinned is None:
+        return None
+    if pinned.session_id is not None:
+        return pinned.session_id
+    return _unsaved_for(conversation_id, pinned.generation)
+
+
+def _unsaved_for(conversation_id: int, generation: int) -> str | None:
+    """The session kept in memory for this generation; one kept for an earlier generation is dropped."""
+    with _unsaved_lock:
+        unsaved = _unsaved.get(conversation_id)
+        if unsaved is None:
+            return None
+        if unsaved[0] < generation:
+            del _unsaved[conversation_id]
+            return None
+        return unsaved[1] if unsaved[0] == generation else None
+
+
+def forget_conversation(conversation_id: int) -> None:
+    """Drop the session this process keeps for a deleted conversation, and keep none
+    that a turn still running in it reports afterwards."""
+    now = time.monotonic()
+    with _unsaved_lock:
+        _unsaved.pop(conversation_id, None)
+        _deleted[conversation_id] = now
+        _prune_deleted(now)
+
+
+def reset_state() -> None:
+    """Forget every kept session and every delete. For tests."""
+    with _unsaved_lock:
+        _unsaved.clear()
+        _deleted.clear()
+
+
+def _prune_deleted(now: float) -> None:
+    """Forget deletes older than any turn claimed before them can run. Call under ``_unsaved_lock``."""
+    horizon = now - 2 * engine_run.MAX_ENGINE_TURN_SECONDS
+    for conversation_id in [c for c, at in _deleted.items() if at < horizon]:
+        del _deleted[conversation_id]
 
 
 def system_prompt(
@@ -582,11 +677,53 @@ def effort_for(turn: EngineTurn, requested: str | None, row: AgProviderModel) ->
     return effort if effort in agent_db.REASONING_EFFORTS and effort != "off" else None
 
 
-def on_session(report: engine_run.SessionReport) -> None:
-    """Store the session the engine reported, so the next turn resumes it."""
-    agent_engines_db.store_session_id(
-        int(report.conversation_id), report.engine_kind, report.session_id
-    )
+class _SessionStore:
+    """A turn's ``on_session`` hook: stores the session its engine reports in the
+    pin's generation the turn was claimed in, set by :func:`claim` before the
+    turn starts.
+
+    A write that fails is kept in this process, so the next turn still resumes
+    the conversation, and written again by that turn's claim.
+    """
+
+    def __init__(self) -> None:
+        self.generation: int | None = None
+
+    def __call__(self, report: engine_run.SessionReport) -> None:
+        generation = self.generation
+        if generation is None:
+            logger.error("Engine reply %s reported a session before its pin", report.run_id)
+            return
+        _store_session(int(report.conversation_id), generation, report.session_id)
+
+
+def _store_session(conversation_id: int, generation: int, session_id: str) -> None:
+    try:
+        stored = agent_engines_db.store_session_id(conversation_id, generation, session_id)
+    except SQLAlchemyError:
+        logger.exception(
+            "Could not store the engine session of conversation %s; the next turn stores it again",
+            conversation_id,
+        )
+        with _unsaved_lock:
+            _prune_deleted(time.monotonic())
+            if conversation_id not in _deleted:
+                _unsaved[conversation_id] = (generation, session_id)
+        return
+    with _unsaved_lock:
+        if _unsaved.get(conversation_id, (None, None))[0] == generation:
+            del _unsaved[conversation_id]
+    if not stored:
+        logger.info(
+            "The engine session of conversation %s was not stored: it was edited or deleted",
+            conversation_id,
+        )
+
+
+def _store_unsaved(conversation_id: int, generation: int) -> None:
+    session_id = _unsaved_for(conversation_id, generation)
+    if session_id is not None:
+        _store_session(conversation_id, generation, session_id)
 
 
 def on_breach(breach: engine_run.Breach) -> None:
@@ -613,9 +750,6 @@ def on_breach(breach: engine_run.Breach) -> None:
         ok=False,
         response={"engine": title, "message": breach.sentence, "switched_off": saved},
     )
-
-
-TURN_HOOKS = engine_run.TurnHooks(on_session=on_session, on_breach=on_breach)
 
 
 def claim(
@@ -646,20 +780,18 @@ def claim(
     """
     bridge = tools.bridge if tools is not None else None
     try:
-        run = _claim(turn, conversation_id, message, effort, sign_in_command, tools)
+        run, store = _claim(turn, conversation_id, message, effort, sign_in_command, tools)
     except BaseException:
         if bridge is not None:
             bridge.close()
         raise
 
     try:
-        pinned = agent_engines_db.pin_conversation(conversation_id, turn.spec.kind)
+        store.generation = _pin(turn, conversation_id)
     except BaseException:
         run.abandon()
         raise
-    if pinned != turn.spec.kind:
-        run.abandon()
-        raise EngineRefusal(pin_sentence(pinned, turn.spec.kind), status=409, kind=ErrorKind.INPUT)
+    _store_unsaved(conversation_id, store.generation)
     return run
 
 
@@ -670,7 +802,7 @@ def _claim(
     effort: str | None,
     sign_in_command: str | None,
     tools: TurnTools | None,
-) -> engine_run.EngineRun:
+) -> tuple[engine_run.EngineRun, _SessionStore]:
     title = turn.spec.title
     try:
         request = TurnRequest(
@@ -693,9 +825,33 @@ def _claim(
             f"OpenAlgo cannot pass this model or conversation to {title}. Start a new "
             "conversation, or add the engine again from Settings, Engines."
         ) from None
+    store = _SessionStore()
+    hooks = engine_run.TurnHooks(on_session=store, on_breach=on_breach)
     try:
-        return engine_run.claim_turn(request, TURN_HOOKS, wait=CLAIM_WAIT_S, until_recorded=True)
+        run = engine_run.claim_turn(request, hooks, wait=CLAIM_WAIT_S, until_recorded=True)
     except engine_run.EngineUnavailable as exc:
         raise EngineRefusal(exc.sentence) from None
     except engine_run.TurnRefused as exc:
         raise EngineRefusal(exc.sentence, status=exc.status_code, kind=ERROR_KIND_BUSY) from None
+    return run, store
+
+
+def _pin(turn: EngineTurn, conversation_id: int) -> int:
+    """Pin the conversation to ``turn``'s engine under its admission; the pin's generation.
+
+    Raises:
+        EngineRefusal: 409 for a conversation that runs on something else, or
+            whose pin or session changed since ``turn`` read them (an edit, or
+            the session of the turn this one waited for).
+        SQLAlchemyError: The pin could not be read or written.
+    """
+    kind = turn.spec.kind
+    with _admission.hold(conversation_id):
+        pinned = agent_engines_db.pin_conversation(conversation_id, kind)
+    if pinned is None or pinned.engine_kind != kind:
+        current = None if pinned is None else pinned.engine_kind
+        raise EngineRefusal(pin_sentence(current, kind), status=409, kind=ErrorKind.INPUT)
+    edited = turn.generation is not None and pinned.generation != turn.generation
+    if edited or _session_to_resume(conversation_id, pinned) != turn.session_id:
+        raise EngineRefusal(CHANGED_MEANWHILE, status=409, kind=ErrorKind.INPUT)
+    return pinned.generation

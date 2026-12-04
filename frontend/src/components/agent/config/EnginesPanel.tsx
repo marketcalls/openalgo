@@ -268,15 +268,22 @@ function RowBody({
   switch (state) {
     case 'loading':
       return (
-        <p className="text-sm text-muted-foreground">
-          Checking whether {engine.title} is installed on the machine running OpenAlgo.
-        </p>
+        <>
+          <p className="text-sm text-muted-foreground">
+            Checking whether {engine.title} is installed on the machine running OpenAlgo.
+          </p>
+          <EngineChats engine={engine} state={state} />
+        </>
       )
     case 'unavailable':
       return (
-        <p className="text-sm text-muted-foreground">
-          {engine.unavailable_reason?.trim() || `${engine.title} is not available on this server.`}
-        </p>
+        <>
+          <p className="text-sm text-muted-foreground">
+            {engine.unavailable_reason?.trim() ||
+              `${engine.title} is not available on this server.`}
+          </p>
+          <EngineChats engine={engine} state={state} />
+        </>
       )
     case 'not_installed':
       return (

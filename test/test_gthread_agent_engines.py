@@ -369,6 +369,69 @@ def test_a_record_racing_the_reap_frees_the_conversation_exactly_once(claims):
         assert claims.running() == []
 
 
+def test_a_claim_racing_the_kill_of_a_breached_turn_is_refused(claims, monkeypatch):
+    from services.agent.engines import procs
+    from services.agent.engines.turn import Violation
+
+    breached = _claim(claims, "breached")
+    breached._proc = types.SimpleNamespace(pid=0, returncode=None, poll=lambda: None)
+    barrier = threading.Barrier(READERS + 1)
+    results: list = []
+    lock = threading.Lock()
+
+    def race(turn: int) -> None:
+        barrier.wait()
+        outcome = _claim(claims, f"racer-{turn}")
+        with lock:
+            results.append(outcome)
+
+    racers = [threading.Thread(target=race, args=(n,), daemon=True) for n in range(READERS)]
+    for racer in racers:
+        racer.start()
+
+    def slow_kill(proc, **kwargs) -> bool:
+        barrier.wait()
+        for racer in racers:
+            racer.join(30)
+        return True
+
+    monkeypatch.setattr(procs, "kill_tree", slow_kill)
+    breached._breach(Violation("tool_use", ("Bash",)))
+
+    assert len(results) == READERS
+    assert all(isinstance(r, claims.EngineUnavailable) for r in results), results
+    assert [run.run_id for run in claims.running()] == [breached.run_id]
+    assert claims.tripped("claude_code")
+
+
+def test_turns_writing_stderr_at_once_share_one_days_log_cap(claims, monkeypatch, tmp_path):
+    from datetime import date
+
+    cap = 4096
+    monkeypatch.setenv("LOG_DIR", str(tmp_path))
+    monkeypatch.setattr(claims, "ENGINE_LOG_CAP_BYTES", cap)
+    logs = [claims._StderrLog("claude_code", f"run-{n}") for n in range(READERS)]
+    for log in logs:
+        log.write(b"opened.")
+    barrier = threading.Barrier(READERS)
+
+    def write(log) -> None:
+        barrier.wait()
+        for _ in range(8):
+            log.write(b"x" * (cap // 8))
+
+    threads = [threading.Thread(target=write, args=(log,)) for log in logs]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+    for log in logs:
+        log.close()
+
+    path = tmp_path / "engines" / f"claude_code-{date.today().isoformat()}.log"
+    assert path.stat().st_size == cap
+
+
 # --- The bridge: its token registry and its per-turn call counter ------------
 
 
@@ -634,6 +697,7 @@ def chat(monkeypatch, tmp_path):
     """The chat route as a gthread worker runs it, with Claude Code on and added as a model."""
     import blueprints.agent as agent_routes
     from limiter import limiter
+    from services.agent.engines import chat as engine_chat
     from services.agent.engines import run as engine_run
     from utils import runtime, stream_registry
 
@@ -652,6 +716,7 @@ def chat(monkeypatch, tmp_path):
     monkeypatch.setattr(limiter, "enabled", False)
     monkeypatch.setattr(agent_routes, "_openalgo_api_key", lambda _username: "oa-test-key")
     engine_run.reset_state()
+    engine_chat.reset_state()
     discovery.request_refresh()
     assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
     confine()
@@ -665,6 +730,7 @@ def chat(monkeypatch, tmp_path):
         app=app, client=client, model_id=added.get_json()["data"]["id"], home=iso.home
     )
     engine_run.reset_state()
+    engine_chat.reset_state()
     discovery.reset_state()
     stream_registry._reset_for_tests()
     cleanup()
@@ -699,11 +765,13 @@ def _post_in_thread(chat, body: dict) -> tuple[threading.Thread, dict]:
 
 
 def _process_gone(pid: int) -> bool:
+    """The CLI is the turn's own child and the turn reaps it, so a zombie is not gone."""
     psutil = pytest.importorskip("psutil")
     try:
-        return psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
+        psutil.Process(pid)
     except psutil.NoSuchProcess:
         return True
+    return False
 
 
 def test_a_turn_and_a_cancel_leave_no_slot_thread_or_child(chat):

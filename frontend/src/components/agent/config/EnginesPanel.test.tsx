@@ -831,6 +831,50 @@ describe('EnginesPanel chats', () => {
     expect(within(claude).getByRole('button', { name: 'Test' })).toBeVisible()
   })
 
+  it('offers the safety test only on a usable engine whose chats this release serves', async () => {
+    served = listing([
+      claudeSnapshot(),
+      codexSnapshot({ signed_in: false }),
+      grokSnapshot({ installed: false, path: null, candidates: [], version: null }),
+    ])
+    renderPanel()
+
+    const claude = await row('Claude Code')
+    expect(chatSwitch(claude)).toBeNull()
+    expect(within(claude).getByRole('button', { name: 'Test' })).toBeVisible()
+    expect(within(claude).queryByRole('button', { name: 'Add as model' })).toBeNull()
+
+    for (const name of ['Codex', 'Grok Build']) {
+      const engine = await row(name)
+      expect(chatSwitch(engine)).toBeNull()
+      expect(within(engine).queryByRole('button', { name: /^Test/ })).toBeNull()
+    }
+  })
+
+  it('offers no switch on a usable engine whose chats come in a later update', async () => {
+    served = listing([
+      claudeSnapshot({ confinement: 'confined' }),
+      codexSnapshot(),
+      grokSnapshot({ confinement: 'confined' }),
+    ])
+    renderPanel()
+
+    expect(chatSwitch(await row('Claude Code'))).not.toBeNull()
+    for (const name of ['Codex', 'Grok Build']) {
+      expect(chatSwitch(await row(name))).toBeNull()
+    }
+  })
+
+  it('keeps the off switch on an engine whose chats come later but is on', async () => {
+    served = listing([codexSnapshot({ enabled: true, confinement: 'confined' })])
+    renderPanel()
+
+    const codex = await row('Codex')
+    expect(chatSwitch(codex)).toBeChecked()
+    expect(chatSwitch(codex)).toBeEnabled()
+    expect(within(codex).queryByRole('button', { name: 'Add as model' })).toBeNull()
+  })
+
   it('turns a ready engine on, shows the server sentence and offers Add as model', async () => {
     served = listing([claudeSnapshot({ confinement: 'confined', models: claudeModels })])
     api.setEngineEnabled.mockImplementation(async () => {
@@ -852,19 +896,18 @@ describe('EnginesPanel chats', () => {
     expect(within(claude).getByRole('button', { name: 'Add as model' })).toBeVisible()
   })
 
-  it("shows the server's refusal when a ready engine cannot be turned on", async () => {
+  it.each([
+    'Claude Code changed since its safety test. Run Test again',
+    'Claude Code is signed out on the machine running OpenAlgo. Sign in to it as the Engines panel shows, then choose Check again.',
+  ])("shows the server's refusal when a ready engine cannot be turned on: %s", async (refusal) => {
     served = listing([claudeSnapshot({ confinement: 'confined' })])
-    api.setEngineEnabled.mockRejectedValue(
-      serverRefusal('Claude Code changed since its safety test. Run Test again')
-    )
+    api.setEngineEnabled.mockRejectedValue(serverRefusal(refusal))
     renderPanel()
 
     const claude = await row('Claude Code')
     await userEvent.click(chatSwitch(claude) as HTMLElement)
 
-    expect(
-      await within(claude).findByText('Claude Code changed since its safety test. Run Test again')
-    ).toBeVisible()
+    expect(await within(claude).findByText(refusal)).toBeVisible()
     expect(chatSwitch(claude)).not.toBeChecked()
     expect(claude.textContent).not.toContain('status code')
   })
@@ -904,6 +947,53 @@ describe('EnginesPanel chats', () => {
     expect(chatSwitch(claude)).toBeEnabled()
     expect(within(claude).getByText(/answers none until the problem above is fixed/)).toBeVisible()
     expect(within(claude).queryByRole('button', { name: /^Test/ })).toBeNull()
+  })
+
+  it('turns off an engine that is on but no longer usable', async () => {
+    served = listing([claudeSnapshot({ enabled: true, signed_in: false, confinement: 'confined' })])
+    api.setEngineEnabled.mockImplementation(async () => {
+      served = listing([
+        claudeSnapshot({ enabled: false, signed_in: false, confinement: 'confined' }),
+      ])
+      return { data: served.engines[0], message: '' }
+    })
+    renderPanel()
+
+    const claude = await row('Claude Code')
+    expect(chatSwitch(claude)).toBeChecked()
+    await userEvent.click(chatSwitch(claude) as HTMLElement)
+
+    expect(api.setEngineEnabled).toHaveBeenCalledWith('claude_code', false)
+    await waitFor(() => expect(chatSwitch(claude)).toBeNull())
+    expect(within(claude).queryByRole('button', { name: 'Add as model' })).toBeNull()
+  })
+
+  const offStates: Array<[string, Partial<EngineSnapshot>]> = [
+    ['still being checked', { checked_at: null }],
+    [
+      'not available on this server',
+      {
+        available: false,
+        unavailable_reason:
+          "Engines do not run inside OpenAlgo's Docker image. Install OpenAlgo directly on the machine to use them.",
+      },
+    ],
+    ['not installed', { installed: false, path: null, candidates: [], version: null }],
+  ]
+
+  it.each(offStates)('keeps the switch on an engine that is on and %s', async (_name, state) => {
+    served = listing([claudeSnapshot({ enabled: true, confinement: 'confined', ...state })])
+    api.setEngineEnabled.mockResolvedValue({
+      data: claudeSnapshot({ enabled: false, confinement: 'confined', ...state }),
+      message: '',
+    })
+    renderPanel()
+
+    const claude = await row('Claude Code')
+    expect(chatSwitch(claude)).toBeChecked()
+    await userEvent.click(chatSwitch(claude) as HTMLElement)
+
+    expect(api.setEngineEnabled).toHaveBeenCalledWith('claude_code', false)
   })
 
   it("adds the engine's own default model", async () => {

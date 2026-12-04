@@ -18,6 +18,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { CHAT_ENGINES } from '@/lib/agent/engines'
 import { type Outcome, OutcomeLine } from './EngineOutcome'
 import { EngineSafetyTest } from './EngineSafetyTest'
 import { storeSnapshot } from './engineListing'
@@ -185,13 +186,14 @@ export interface EngineChatsProps {
 
 /**
  * What a row offers for chats: the safety test while the engine can be
- * tested, the chat switch once it passed (or to turn off one already on),
- * and "Add as model" once it is on.
+ * tested, the chat switch once it passed and its chats are in this release
+ * (or to turn off one already on, whatever its state), and "Add as model"
+ * once it is on.
  */
 export function EngineChats({ engine, state }: EngineChatsProps) {
   const [switchOutcome, setSwitchOutcome] = useState<Outcome | null>(null)
   const testable = TESTABLE.has(state)
-  const ready = state === 'ready'
+  const ready = state === 'ready' && CHAT_ENGINES.has(engine.kind)
   const offersSwitch = ready || engine.enabled
   const onNote = switchedOnNote(engine, state)
 

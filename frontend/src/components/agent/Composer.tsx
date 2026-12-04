@@ -172,10 +172,12 @@ export function Composer({
   const dragDepthRef = useRef(0)
   const [dragging, setDragging] = useState(false)
 
-  const { canSee, label } = useVisionCapable(modelId)
-  const visionRefusal = label
-    ? `${label} cannot read images. Pick a model that supports vision to attach a file.`
-    : 'This model cannot read images.'
+  const { canSee, label, refusal } = useVisionCapable(modelId)
+  const visionRefusal =
+    refusal ??
+    (label
+      ? `${label} cannot read images. Pick a model that supports vision to attach a file.`
+      : 'This model cannot read images.')
 
   const total = useMemo(() => attachmentTotal(attachments), [attachments])
 
