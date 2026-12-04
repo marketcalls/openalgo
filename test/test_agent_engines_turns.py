@@ -56,6 +56,7 @@ from services.agent.engines.run import (
     kept_off_sentence,
 )
 from services.agent.engines.turn import TurnRequest
+from utils import stream_registry
 
 MESSAGE = "What moved NIFTY today?"
 SYSTEM = "SYSTEM PROMPT FIXTURE"
@@ -69,6 +70,7 @@ def engines(monkeypatch, tmp_path):
     bound_marker_walk(monkeypatch, tmp_path)
     monkeypatch.setenv("LOG_DIR", str(tmp_path / "log"))
     engine_run.reset_state()
+    stream_registry._reset_for_tests()
     discovery.request_refresh()
     assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
     state = discovery.current_state("claude_code")
@@ -76,6 +78,7 @@ def engines(monkeypatch, tmp_path):
     yield iso
     engine_run.reset_state()
     discovery.reset_state()
+    stream_registry._reset_for_tests()
 
 
 class Recorder:
