@@ -35,6 +35,9 @@ export type ConversationPin = { engine: string } | 'api' | null
 
 const API_MODELS = 'API models'
 
+/** The chat route's sentence for an engine turn with an attachment or off the Agent chat. */
+export const ENGINE_CHAT_ONLY = 'Engines answer in the Agent chat, without attachments, for now.'
+
 const UNKNOWN_ENGINE = 'an engine'
 
 export function isEngineModel(

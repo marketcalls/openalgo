@@ -48,6 +48,7 @@ import {
   listModels,
   type ProviderKind,
 } from '@/api/agent'
+import { ENGINE_CHAT_ONLY, isEngineModel } from './engines'
 
 /**
  * The LiteLLM provider prefix each kind resolves to.
@@ -100,6 +101,8 @@ export interface VisionCapability {
   canSee: boolean
   /** The model the answer is about, for a message that names it. */
   label: string
+  /** The sentence for a model that takes no attachment at all, whatever it can see. */
+  refusal?: string
 }
 
 /**
@@ -131,6 +134,7 @@ export function useVisionCapable(modelId: number | null | undefined): VisionCapa
   if (!row) return { canSee: true, label: '' }
 
   const label = row.display_name || row.model_name
+  if (isEngineModel(row)) return { canSee: false, label, refusal: ENGINE_CHAT_ONLY }
 
   // Nothing to check against yet, so nothing is refused. The row's own column
   // is **not** the fallback here: it is the fallback for a model the catalogue
