@@ -1,4 +1,5 @@
 import json
+import math
 import threading
 import time
 from collections import OrderedDict
@@ -62,6 +63,25 @@ def _as_int(value, default=0):
         return default
 
 
+def _candle_price(value: object) -> float:
+    """A TPSeries/EOD price, or NaN when it is absent, blank or not finite.
+
+    Reading an absent price as 0.0 made a real-looking candle with a zero open
+    or low; NaN lets _repair_candles drop the bar instead.
+    """
+    price = _as_float(value, math.nan)
+    return price if math.isfinite(price) else math.nan
+
+
+def _candle_count(value: object) -> int:
+    """A volume or OI as an int; absent, blank or non-finite reads as 0.
+
+    int(float("inf")) raises OverflowError, which failed the whole history.
+    """
+    count = _as_float(value, 0.0)
+    return int(count) if math.isfinite(count) else 0
+
+
 # Index tsym as /GetSecurityInfo reports it, keyed (exchange, token). The scrip
 # master's TradingSymbol for an NSE index ('NIFTY INDEX', 'FINNIFTY') is not the
 # name /EODChartData accepts ('Nifty 50', 'Nifty Fin Service'), and neither file
@@ -122,6 +142,63 @@ def _drop_preopen_bars(df: pd.DataFrame) -> pd.DataFrame:
     if preopen.any():
         logger.debug(f"Dropped {int(preopen.sum())} pre-open bar(s) from TPSeries history")
     return df[~preopen].reset_index(drop=True)
+
+
+def _repair_candles(df: pd.DataFrame, exchange: str, symbol: str, interval: str) -> pd.DataFrame:
+    """Make every candle satisfy low <= open, close <= high with volume >= 0.
+
+    Chart clients validate that invariant and reject the whole series over one
+    bad bar ("History contains an invalid candle" on /trading).
+
+    TPSeries reports a bar's volume (``intv``) as the change in the running day
+    volume, and on NSE that running total drops back at 15:20 for the closing
+    session. Observed on NSE BHEL 1m: 30-11-2026 15:20 intv=-6,740,114, then
+    -707, -68 and -193 at 15:22, 15:23 and 15:28; the 15:20 bar of 01-12,
+    02-12 and 03-12 is negative too. Same Noren behaviour and the same repair as
+    broker/shoonya/api/data.py::_repair_candles: the open and the close are
+    prices that traded, so the wick is widened to cover them, and a volume that
+    cannot be true is zeroed rather than costing the bar its prices. Rows still
+    missing an OHLC value are dropped: a NaN reaches the client as an invalid
+    candle too, and there is no honest repair.
+    """
+    if df.empty:
+        return df
+
+    ohlc = ["open", "high", "low", "close"]
+
+    # notna() accepts infinities, which the chart rejects as well.
+    df = df.copy()
+    df[ohlc] = df[ohlc].replace([math.inf, -math.inf], math.nan)
+    usable = df[ohlc].notna().all(axis=1)
+    if not usable.all():
+        logger.warning(
+            f"HISTORY API - Dropping {int((~usable).sum())} candle(s) with missing "
+            f"OHLC for {exchange}:{symbol} {interval}"
+        )
+        df = df[usable].reset_index(drop=True)
+        if df.empty:
+            return df
+
+    high = df[ohlc].max(axis=1)
+    low = df[ohlc].min(axis=1)
+    broken = (high != df["high"]) | (low != df["low"])
+    if broken.any():
+        logger.info(
+            f"HISTORY API - Widened {int(broken.sum())} candle(s) whose high/low "
+            f"excluded their own open/close for {exchange}:{symbol} {interval}"
+        )
+        df["high"] = high
+        df["low"] = low
+
+    volume = pd.to_numeric(df["volume"], errors="coerce")
+    invalid = ~(volume.abs() < math.inf) | (volume < 0)
+    if invalid.any():
+        logger.warning(
+            f"HISTORY API - Zeroing {int(invalid.sum())} negative or unreadable volume(s) "
+            f"for {exchange}:{symbol} {interval}"
+        )
+        df["volume"] = volume.where(~invalid, 0).astype("int64")
+    return df
 
 
 def _normalize_data_exchange(exchange):
@@ -828,26 +905,26 @@ class BrokerData:
                                 timestamp = int(candle["ssboe"])
                             else:
                                 continue
-                        if (
-                            float(candle.get("into", 0)) == 0
-                            and float(candle.get("inth", 0)) == 0
-                            and float(candle.get("intl", 0)) == 0
-                            and float(candle.get("intc", 0)) == 0
+                        # _as_float: a null price must reach _candle_price and be
+                        # dropped there; float(None) failed the whole history.
+                        if all(
+                            _as_float(candle.get(key)) == 0
+                            for key in ("into", "inth", "intl", "intc")
                         ):
                             continue
 
                     data.append(
                         {
                             "timestamp": timestamp,
-                            "open": float(candle.get("into", 0)),
-                            "high": float(candle.get("inth", 0)),
-                            "low": float(candle.get("intl", 0)),
-                            "close": float(candle.get("intc", 0)),
-                            "volume": int(float(candle.get("intv", 0))),
-                            "oi": int(float(candle.get("oi", 0))),
+                            "open": _candle_price(candle.get("into")),
+                            "high": _candle_price(candle.get("inth")),
+                            "low": _candle_price(candle.get("intl")),
+                            "close": _candle_price(candle.get("intc")),
+                            "volume": _candle_count(candle.get("intv")),
+                            "oi": _candle_count(candle.get("oi")),
                         }
                     )
-                except (KeyError, ValueError) as e:
+                except (KeyError, TypeError, ValueError) as e:
                     logger.error(f"Error parsing candle: {e}, Candle: {candle}")
                     continue
 
@@ -886,8 +963,9 @@ class BrokerData:
                         logger.info(f"Error fetching today's candle from quotes: {e}")
 
             df = df.sort_values("timestamp")
+            df = _repair_candles(df, exchange, symbol, interval)
             df = df[["close", "high", "low", "open", "timestamp", "volume", "oi"]]
-            return df
+            return df.reset_index(drop=True)
 
         except BrokerBusyError:
             # Refused by the pacer (gthread only): keep its sentence and type.
