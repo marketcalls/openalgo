@@ -68,6 +68,26 @@ earlier sign-in, which borrowed another tool's device flow, is removed.
 - OpenAlgo's own model list stays as the fallback until a real account has
   confirmed the live list.
 
+### Agent engines list their models
+
+Agent settings have an Engines section that finds the coding-agent programs
+installed on the machine running OpenAlgo (Claude Code, Codex and Grok Build)
+and shows each one's version, install folder and sign-in, as the program itself
+reports it, with the vendor's own install and sign-in commands. Each engine row
+now also lists the models it can run. Engines cannot answer in the agent chat
+yet; that comes in a later release.
+
+- **Codex lists its own.** Codex is asked for the models its signed-in account
+  offers, and its default is marked. A signed-out Codex, or one that does not
+  answer, says so instead of showing a list.
+- **Claude Code and Grok Build show OpenAlgo's list.** Claude Code has no
+  command that lists models, and Grok Build's `grok models` names only its
+  default, so the row says the list is OpenAlgo's and that your account may
+  not offer every model on it.
+- **Check again asks afresh.** Codex is asked again on Check again, Rescan, a
+  sign-in or a sign-out; in between, its last answer is kept for up to 30
+  minutes. OpenAlgo never reads a program's sign-in files to list models.
+
 ### Agent connectors: NSE built in, vendor modules and your own MCP servers
 
 The agent reaches external data through connectors, listed in a Connectors

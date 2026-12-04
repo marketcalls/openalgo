@@ -80,6 +80,8 @@ SNAPSHOT_KEYS = {
     "can_sign_out",
     "link_hosts",
     "docs_url",
+    "models",
+    "models_note",
     "checked_at",
 }
 FLOW_KEYS = {"kind", "flow_id", "state", "verification_url", "user_code", "expires_at", "message"}
@@ -316,6 +318,48 @@ def test_the_listing_says_how_an_engine_is_signed_in(client, engines, status, me
 
     assert codex["sign_in_method"] == method
     assert codex["signed_in"] is (method is not None)
+
+
+def test_the_listing_carries_each_engines_models(client, engines):
+    by_kind = rows(checked(client))
+
+    assert by_kind["codex"]["models"] == {
+        "source": "cli",
+        "default": "gpt-6-luna",
+        "options": [
+            {"id": "gpt-6-luna", "label": "GPT-6-Luna"},
+            {"id": "gpt-5.6-luna", "label": "GPT-5.6-Luna"},
+        ],
+    }
+    assert by_kind["codex"]["models_note"] is None
+    claude = by_kind["claude_code"]
+    assert claude["models"]["source"] == "openalgo" and claude["models"]["default"] is None
+    assert claude["models_note"] is None
+
+
+def test_a_signed_out_engine_says_why_it_has_no_models(client, engines):
+    set_knobs(engines.home, "codex", status="out")
+
+    codex = rows(checked(client))["codex"]
+
+    assert codex["models"] is None
+    assert codex["models_note"] == "Sign in to Codex to see its models."
+
+
+def test_check_again_asks_codex_for_its_models_afresh(client, engines):
+    def listings() -> int:
+        return sum(1 for call in calls(engines.home, "codex") if call["argv"][:1] == ["app-server"])
+
+    checked(client)
+    assert listings() == 1
+
+    status, _ = ask(client, "post", f"{ENGINES}/refresh")
+    assert status == 202
+    assert wait_until(lambda: not discovery._in_flight, timeout=90)
+    assert listings() == 2
+
+    ask(client, "get", ENGINES)
+    assert listings() == 2
 
 
 def test_grok_build_is_unavailable_on_windows(client, monkeypatch, engines):

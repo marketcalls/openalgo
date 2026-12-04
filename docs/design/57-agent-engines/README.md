@@ -400,9 +400,10 @@ services/agent/engines/
   procs.py             child_env for every child, scratch root, spawn, tree kill, bounded reap
   discovery.py         search path, candidates, Windows shims, probes, snapshot cache
   status.py            sign-in status: status commands and the ACP probe (engines.md 4)
+  models.py            each engine's models: the CLI's own list (Codex model/list) or the spec's
   run.py               EngineRun: one turn's threads and queue; registry by run_id and conversation
   confinement.py       the Test, canaries, the tripwire, the program fingerprint
-  jsonrpc.py           NDJSON JSON-RPC 2.0 framing for codex.py and acp/core.py
+  jsonrpc.py           NDJSON JSON-RPC 2.0 framing for codex.py, acp/core.py and models.py
   claude.py            Claude Code: spec and stream-json protocol
   codex.py             Codex: spec and app-server protocol, ambient-server check
   acp/
@@ -1729,6 +1730,19 @@ either.
 
   - The copy says "on the machine running OpenAlgo" wherever a command is
     shown, and that the engine keeps its own history in its CLI.
+  - Models: each row lists the models its engine can run. A CLI that can
+    list them is asked: Codex's `app-server` answers `model/list` for the
+    signed-in account, started with `-c model_provider="openai"` so no
+    provider from `config.toml` runs, and marks its default. Claude Code has
+    no such command and Grok Build's `grok models` names only its default, so
+    the spec's `ModelList.listed` is shown, labelled as OpenAlgo's list that
+    the signed-in account may not fully offer. A signed-out, unknown, outdated
+    or failed listing shows a sentence, never an empty list. The answer is kept 30 minutes per engine
+    and asked afresh on any forced refresh; the M3 picker group reuses it.
+  - No plan usage meters for now. When they come, they are asked of the CLI
+    only (Codex `account/rateLimits/read`, Claude Code's turn
+    `rate_limit_event`), never read from a token as OpenMausBot's
+    `plan-usage.ts` does.
 - **`DeviceCodeCard`.** Extracted from `ChatGptSubscriptionPanel.tsx:397-453`:
   code, copy with the plain-http fallback, link opened with `noopener`,
   countdown, anti-phishing line, Cancel. Reused by every started login.

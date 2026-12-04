@@ -189,6 +189,7 @@ describe('EnginesPanel', () => {
         version: '0.140.0',
         needs_update: true,
         reason: 'Update Codex on the machine running OpenAlgo: 0.140.0 is older than 0.146.0.',
+        models_note: 'Update Codex to see its models.',
       }),
     ])
     renderPanel()
@@ -196,6 +197,7 @@ describe('EnginesPanel', () => {
     const codex = await row('Codex')
     expect(within(codex).getByText('Needs an update')).toBeInTheDocument()
     expect(within(codex).getByText(/older than 0.146.0/)).toBeInTheDocument()
+    expect(within(codex).getByText('Update Codex to see its models.')).toBeInTheDocument()
     expect(within(codex).getByText('npm install -g @openai/codex')).toBeInTheDocument()
   })
 
@@ -365,6 +367,79 @@ describe('EnginesPanel', () => {
       'Run the sign-in command below'
     )
     expect(within(claude).getByText('/home/trader/.local/bin/claude auth login')).toBeVisible()
+  })
+
+  it('lists the models Codex reported for its account, marking its default', async () => {
+    served = listing([
+      codexSnapshot({
+        models: {
+          source: 'cli',
+          default: 'gpt-6-luna',
+          options: [
+            { id: 'gpt-6-luna', label: 'GPT-6-Luna' },
+            { id: 'gpt-5.6-luna', label: 'GPT-5.6-Luna' },
+          ],
+        },
+      }),
+    ])
+    renderPanel()
+
+    const codex = await row('Codex')
+    const list = within(codex).getByRole('list', { name: 'Models' })
+    const items = within(list).getAllByRole('listitem')
+    expect(items.map((item) => item.textContent)).toEqual(['GPT-6-Luna (default)', 'GPT-5.6-Luna'])
+    expect(within(codex).getByText(/as Codex listed them for the account/i)).toBeVisible()
+  })
+
+  it("shows OpenAlgo's list for Claude Code and says the account decides", async () => {
+    served = listing([
+      claudeSnapshot({
+        models: {
+          source: 'openalgo',
+          default: null,
+          options: [
+            { id: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
+            { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' },
+          ],
+        },
+      }),
+    ])
+    renderPanel()
+
+    const claude = await row('Claude Code')
+    const list = within(claude).getByRole('list', { name: 'Models' })
+    expect(
+      within(list)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent)
+    ).toEqual(['Claude Opus 5.5', 'Claude Sonnet 5.5'])
+    expect(within(claude).getByText(/your account may not offer every one/)).toHaveTextContent(
+      "OpenAlgo's list: Claude Code has no command that lists its models"
+    )
+  })
+
+  it('says why an engine has no model list instead of showing an empty one', async () => {
+    served = listing([
+      codexSnapshot({
+        signed_in: false,
+        sign_in_method: null,
+        models: null,
+        models_note: 'Sign in to Codex to see its models.',
+      }),
+    ])
+    renderPanel()
+
+    const codex = await row('Codex')
+    expect(within(codex).getByText('Sign in to Codex to see its models.')).toBeVisible()
+    expect(within(codex).queryByRole('list', { name: 'Models' })).not.toBeInTheDocument()
+  })
+
+  it('shows no models section when the server sends neither a list nor a note', async () => {
+    served = listing([codexSnapshot()])
+    renderPanel()
+
+    const codex = await row('Codex')
+    expect(within(codex).queryByText('Models')).not.toBeInTheDocument()
   })
 
   it('says nothing about billing for a subscription sign-in', async () => {

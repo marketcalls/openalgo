@@ -1,6 +1,6 @@
 # Partly ported from OpenMausBot (server/testing/fake-codex-login-cli.ts, fake-codex-app-server.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
 """Offline stand-in for the ``codex`` CLI: ``--version``, ``login status``,
-``login --device-auth`` and ``logout``.
+``login --device-auth``, ``logout`` and the ``model/list`` part of ``app-server``.
 
 ``status`` knob, with the outputs codex-cli 0.160.1 and 0.165.0 print (to
 stderr, as the CLI does):
@@ -16,10 +16,25 @@ stderr, as the CLI does):
 The login prints the page and code the way codex-cli 0.16x does, with its
 terminal colours, to stderr; ``fake_device_login.py`` has the ``login`` and
 ``logout`` knobs.
+
+``app-server`` speaks NDJSON JSON-RPC on stdin and stdout, as codex-cli 0.169.0
+does, and appends every message it receives to ``$HOME/.oa-fake/codex-rpc.jsonl``.
+``models`` knob, for ``model/list``:
+
+- ``pages`` (default): two pages, the first with a hidden model
+- ``error``: a JSON-RPC error
+- ``hang``: never answers
+- ``exit``: exits after answering ``initialize``
+- ``noise``: before its first page, a line that is not JSON, a notification,
+  an answer to no request, a request of its own and a line over 1 MiB
+- ``loop``: a cursor that never ends
+- ``empty``: no models
 """
 
 from __future__ import annotations
 
+import json
+import os
 import sys
 
 import _fake_common as fake
@@ -67,6 +82,93 @@ def login_status(settings: dict) -> int:
     return 0
 
 
+MODEL_PAGES = {
+    None: {
+        "data": [
+            {"id": "gpt-6-luna", "displayName": "GPT-6-Luna", "isDefault": True, "hidden": False},
+            {"id": "codex-review", "displayName": "Review", "isDefault": False, "hidden": True},
+        ],
+        "nextCursor": "page-2",
+    },
+    "page-2": {
+        "data": [
+            {
+                "id": "gpt-5.6-luna",
+                "displayName": "GPT-5.6-Luna",
+                "isDefault": False,
+                "hidden": False,
+            }
+        ],
+        "nextCursor": None,
+    },
+}
+
+
+def send(message: dict) -> None:
+    fake.out(json.dumps(message) + "\n")
+
+
+def keep(message: dict) -> None:
+    os.makedirs(fake.knob_dir(), exist_ok=True)
+    with open(os.path.join(fake.knob_dir(), "codex-rpc.jsonl"), "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(message) + "\n")
+
+
+def play_noise() -> None:
+    fake.out("this is not json\n")
+    send({"jsonrpc": "2.0", "method": "remoteControl/status/changed", "params": {}})
+    send({"jsonrpc": "2.0", "id": 999, "result": {}})
+    send({"jsonrpc": "2.0", "id": "server-1", "method": "item/tool/requestUserInput", "params": {}})
+    fake.out("x" * (1024 * 1024 + 16) + "\n")
+
+
+def model_page(mode: str, cursor: object) -> dict:
+    if mode == "loop":
+        return {"data": MODEL_PAGES[None]["data"], "nextCursor": "again"}
+    if mode == "empty":
+        return {"data": [], "nextCursor": None}
+    return MODEL_PAGES.get(cursor, {"data": [], "nextCursor": None})
+
+
+def app_server(settings: dict) -> int:
+    mode = settings.get("models", "pages")
+    for line in sys.stdin:
+        try:
+            message = json.loads(line)
+        except ValueError:
+            continue
+        keep(message)
+        method = message.get("method")
+        if method == "initialize":
+            send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": message["id"],
+                    "result": {"userAgent": "codex_cli_rs/0.169.0"},
+                }
+            )
+            if mode == "exit":
+                return 0
+        elif method == "model/list":
+            if mode == "hang":
+                fake.hang()
+            if mode == "error":
+                send(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": message["id"],
+                        "error": {"code": -32603, "message": "failed"},
+                    }
+                )
+                continue
+            cursor = (message.get("params") or {}).get("cursor")
+            if mode == "noise" and cursor is None:
+                play_noise()
+            page = model_page(mode, cursor)
+            send({"jsonrpc": "2.0", "id": message["id"], "result": page})
+    return 0
+
+
 def main(argv: list[str]) -> int:
     fake.record(CLI, argv)
     settings = fake.knobs(CLI)
@@ -85,6 +187,8 @@ def main(argv: list[str]) -> int:
         )
     if argv == ["logout"]:
         return fake_device_login.logout(CLI, settings)
+    if argv[:1] == ["app-server"]:
+        return app_server(settings)
     return fake.unsupported()
 
 

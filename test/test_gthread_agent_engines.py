@@ -28,12 +28,12 @@ def stubbed(monkeypatch):
     monkeypatch.setattr(discovery, "SNAPSHOT_TTL_S", 3600.0)
     gate = threading.Event()
     gate.set()
-    probes: list[tuple[dict, bool]] = []
+    probes: list[tuple[dict, bool, bool]] = []
     lock = threading.Lock()
 
-    def probe_all(cli_paths, rescan):
+    def probe_all(cli_paths, rescan, forced):
         with lock:
-            probes.append((dict(cli_paths), rescan))
+            probes.append((dict(cli_paths), rescan, forced))
             generation = len(probes)
         assert gate.wait(30)
         states = []
@@ -102,7 +102,7 @@ def test_check_again_during_a_refresh_queues_exactly_one_more(stubbed):
     assert wait_until(lambda: len(probes) == 2)
     assert wait_until(idle)
     time.sleep(0.2)
-    assert [rescan for _, rescan in probes] == [False, True]
+    assert [(rescan, forced) for _, rescan, forced in probes] == [(False, True), (True, True)]
     assert {state.version for state in discovery.snapshot().states} == {"2.0.0"}
 
 
@@ -168,13 +168,14 @@ def test_ttl_invalidate_and_saved_paths_each_start_a_refresh(stubbed, monkeypatc
     monkeypatch.setattr(discovery, "SNAPSHOT_TTL_S", 0.0)
     discovery.snapshot({"codex": "/opt/codex/bin/codex"})
     assert wait_until(lambda: len(probes) == 4 and idle())
+    assert [forced for *_, forced in probes] == [False] * 4
 
 
 def test_a_refresh_that_fails_does_not_wedge_the_next(monkeypatch):
     discovery.reset_state()
     calls = []
 
-    def broken(cli_paths, rescan):
+    def broken(cli_paths, rescan, forced):
         calls.append(1)
         raise RuntimeError("probe blew up")
 

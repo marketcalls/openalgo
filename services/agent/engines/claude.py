@@ -1,4 +1,4 @@
-# Partly ported from OpenMausBot (server/drivers/claude.ts, server/drivers/claude-cli-version.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
+# Partly ported from OpenMausBot (server/drivers/claude.ts, server/drivers/claude-cli-version.ts, server/model-manifest/model-manifest.json), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
 """Claude Code: its spec.
 
 Claude Code is signed in only in a terminal, with ``claude auth login`` run by
@@ -11,13 +11,31 @@ import re
 
 from services.agent.engines.spec import (
     Confinement,
+    EngineModel,
     EngineSpec,
     Install,
+    ModelList,
     SignIn,
     StatusCheck,
     npm,
 )
 from services.agent.engines.status import parse_claude_auth_status
+
+#: Claude Code has no command that lists models, so OpenAlgo keeps this list.
+MODELS = ModelList(
+    listed=(
+        EngineModel("claude-fable-5-2", "Claude Fable 5.2"),
+        EngineModel("claude-fable-5-1", "Claude Fable 5.1"),
+        EngineModel("claude-fable-5", "Claude Fable 5"),
+        EngineModel("claude-opus-5-5", "Claude Opus 5.5"),
+        EngineModel("claude-opus-5-5[1m]", "Claude Opus 5.5 (1M)"),
+        EngineModel("claude-opus-5", "Claude Opus 5"),
+        EngineModel("claude-sonnet-5-5", "Claude Sonnet 5.5"),
+        EngineModel("claude-sonnet-5", "Claude Sonnet 5"),
+        EngineModel("claude-haiku-5-5", "Claude Haiku 5.5"),
+        EngineModel("claude-haiku-4-5", "Claude Haiku 4.5"),
+    )
+)
 
 SPEC = EngineSpec(
     kind="claude_code",
@@ -76,4 +94,5 @@ SPEC = EngineSpec(
     confinement=Confinement(
         lever='--tools "", --strict-mcp-config and hooks off; the init tool list is checked every turn',
     ),
+    models=MODELS,
 )

@@ -28,7 +28,7 @@ from services.agent.engines.spec import EngineSpec
 STATUS_TIMEOUT_S = 8.0
 
 _EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
-_CONTROL = re.compile("[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
+_CONTROL = re.compile("[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
 
 
 @dataclass(frozen=True)
@@ -47,7 +47,9 @@ class SignInStatus:
     detail: str | None = None
 
 
-def _bounded_text(value: object, limit: int) -> str | None:
+def bounded_text(value: object, limit: int) -> str | None:
+    """``value`` stripped, when it is text of at most ``limit`` characters with no
+    control or direction character; else None. For what a CLI reports."""
     if not isinstance(value, str):
         return None
     value = value.strip()
@@ -72,10 +74,10 @@ def parse_claude_auth_status(out: ProbeOutput) -> SignInStatus:
     if payload["loggedIn"] is False:
         return SignInStatus(False)
     account: dict[str, str] = {}
-    email = _bounded_text(payload.get("email"), 254)
+    email = bounded_text(payload.get("email"), 254)
     if email and _EMAIL.fullmatch(email):
         account["email"] = email
-    organization = _bounded_text(payload.get("orgName"), 160)
+    organization = bounded_text(payload.get("orgName"), 160)
     if organization:
         account["organization"] = organization
     account["method"] = "api_key" if payload.get("authMethod") == "api_key" else "subscription"

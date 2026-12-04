@@ -67,6 +67,31 @@ export interface EngineRunAs {
   home: string
 }
 
+/** One model an engine can run. */
+export interface EngineModel {
+  /** What the engine's program takes as its model. */
+  id: string
+  /** Plain-text name, shown as is. */
+  label: string
+}
+
+/**
+ * Who listed an engine's models.
+ *
+ * - `cli`: the program itself, for the account it is signed in to (Codex).
+ * - `openalgo`: OpenAlgo's own list, for a program that cannot list its
+ *   models (Claude Code, Grok Build). The account's plan decides which of
+ *   them it can use.
+ */
+export type EngineModelSource = 'cli' | 'openalgo'
+
+export interface EngineModelList {
+  source: EngineModelSource
+  /** The model the program uses when none is chosen, when it said which; one of `options`. */
+  default: string | null
+  options: EngineModel[]
+}
+
 /** One engine as discovery last saw it. */
 export interface EngineSnapshot {
   kind: EngineKind
@@ -115,6 +140,10 @@ export interface EngineSnapshot {
   link_hosts: string[]
   /** The vendor's install page. */
   docs_url: string | null
+  /** The engine's models, or null when there is no list. */
+  models: EngineModelList | null
+  /** Why an installed engine has no list (signed out, no answer), or null. */
+  models_note: string | null
   /** Unix seconds of the last probe; null before the first one finishes. */
   checked_at: number | null
 }
