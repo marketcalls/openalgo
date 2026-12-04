@@ -2374,6 +2374,10 @@ filled in, with its confinement verdict beside it; and these cases:
     only the bridge answers that name, and it refuses the call. The launch
     check still requires exactly the bridge's tools. A streamed bridge block and its `input_json_delta` pass, and
     `tool_progress` and `tool_use_summary` pass only for bridge call ids.
+    Claude Code 2.1.336 writes a `tool_progress` heartbeat every 30 seconds
+    while an MCP call runs, with the call as its `parent_tool_use_id` and
+    `<call id>-heartbeat-<n>` as its own id; one for a bridge call passes,
+    and any other line that names a parent call is a `subagent` breach.
     Any other tool block, and a `tool_result` for a call never started, is a
     breach.
   - **The engine system prompt** has the read tools: it names them, says
