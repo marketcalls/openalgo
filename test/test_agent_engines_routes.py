@@ -73,6 +73,7 @@ SNAPSHOT_KEYS = {
     "account",
     "sign_in_method",
     "confinement",
+    "changed_since_test",
     "confinement_reason",
     "loads_personal_instructions",
     "enabled",
@@ -294,7 +295,8 @@ def test_the_listing_has_the_engine_snapshot_shape(client, engines):
     assert [row["kind"] for row in listing["engines"]] == ["claude_code", "codex", "grok"]
     for row in listing["engines"]:
         assert set(row) == SNAPSHOT_KEYS, row["kind"]
-        assert row["confinement"] == "untested" and row["cli_path"] is None
+        assert row["confinement"] == "untested" and row["changed_since_test"] is False
+        assert row["cli_path"] is None
         assert row["enabled"] is False
         assert isinstance(row["checked_at"], int) and row["checked_at"] >= int(started) - 1
         assert row["account"] is None or isinstance(row["account"], str)

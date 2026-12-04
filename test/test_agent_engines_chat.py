@@ -678,13 +678,35 @@ def test_a_program_that_changed_since_its_test_cannot_be_switched_on(client, eng
     assert saved_engine()["enabled"] is False
 
 
+def listed_claude(client) -> dict[str, Any]:
+    _status, body = ask(client, "get", ENGINES)
+    return {row["kind"]: row for row in body["data"]["engines"]}["claude_code"]
+
+
 def test_the_listing_reads_a_changed_program_as_untested(client, engines, ready):
+    row = listed_claude(client)
+    assert row["confinement"] == "confined" and row["changed_since_test"] is False
+
     set_knobs(engines.home, "claude", version="2.1.301")
     refresh()
 
-    _status, body = ask(client, "get", ENGINES)
-    row = {row["kind"]: row for row in body["data"]["engines"]}["claude_code"]
+    row = listed_claude(client)
     assert row["confinement"] == "untested" and row["enabled"] is True
+    assert saved_engine()["confinement"] == "confined"
+
+
+def test_the_listing_says_the_program_changed_until_a_turn_sets_it_untested(client, engines, ready):
+    set_knobs(engines.home, "claude", version="2.1.301")
+    refresh()
+
+    assert listed_claude(client)["changed_since_test"] is True
+    _status, _response, text = send(client, ready["id"])
+    assert json.loads(text)["message"] == confinement.changed_sentence("Claude Code")
+
+    row = listed_claude(client)
+    assert row["confinement"] == "untested" and row["changed_since_test"] is False
+    _status, _response, text = send(client, ready["id"])
+    assert json.loads(text)["message"] == confinement.untested_turn_sentence("Claude Code")
 
 
 @pytest.mark.parametrize("kind,title", [("codex", "Codex"), ("grok", "Grok Build")])

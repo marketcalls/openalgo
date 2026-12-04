@@ -2296,15 +2296,19 @@ filled in, with its confinement verdict beside it; and these cases:
     a breach in an assistant message, in a stream event and in a tool result
     line, whatever the bridge offers. The picker and the panel follow the M4 refusals: kept off,
     switched off, not tested ("Run the safety test for <title> in Settings,
-    Engines, before chatting with it."; the listing shows a program changed
-    since its Test as untested), then the program; the panel offers the
+    Engines, before chatting with it."), then the program, then a program
+    changed since its Test, in the route's changed sentence, which the panel
+    shows on that engine's row too; the panel offers the
     switch only for an engine whose chats this release serves, and always
     for one that is on. Test is offered on every engine that can be tested,
     and a later engine's Test answers with the route's sentence.
   - **The fingerprint** is a SHA-256 of discovery's resolved path, the
     version, and the link target, size and `mtime_ns` of the program and of
     every absolute file in its command (a launcher's script). The listing reads a `confined`
-    engine whose program changed as `untested` without writing.
+    engine whose program changed as `untested` with `changed_since_test`,
+    without writing, until a turn or Enable saves it `untested`. Before
+    discovery's first check there is no program to compare, so the saved
+    state stands.
   - **`POST /engines/<kind>/test`** runs the Test on the request and answers
     when it ends: `{data: {result, message, snapshot}}`, `result` one of
     `pass`, `inconclusive`, `fail`. One Test per engine (409, kind `busy`),

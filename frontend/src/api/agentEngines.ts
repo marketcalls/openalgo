@@ -139,6 +139,12 @@ export interface EngineSnapshot {
    */
   confinement: EngineConfinement
   /**
+   * True when the program passed the safety test but is not the program
+   * found now. `confinement` then reads `untested`, and the next turn is
+   * refused as changed since its test. False when the server does not say.
+   */
+  changed_since_test: boolean
+  /**
    * Why the engine cannot be confined: the sentence saved with
    * `cannot_confine` by a failed safety test or a reply that was stopped.
    * Null otherwise.
@@ -251,6 +257,7 @@ function readSnapshot(engine: EngineSnapshot): EngineSnapshot {
   return {
     ...engine,
     enabled: engine.enabled === true,
+    changed_since_test: engine.changed_since_test === true,
     confinement_reason:
       typeof confinementReason === 'string' && confinementReason.trim() ? confinementReason : null,
     loads_personal_instructions: engine.loads_personal_instructions === true,

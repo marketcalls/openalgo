@@ -155,12 +155,17 @@ function programRefusal(engine: EngineSnapshot): string | null {
   return null
 }
 
+/** The chat route's sentence for an engine whose program changed since its safety test. */
+export function changedSinceTestSentence(title: string): string {
+  return `${title} changed since its safety test. Run Test again in Settings, Engines.`
+}
+
 /**
  * Why the chat route would refuse a turn on an engine row now, in its own
  * sentence: its chats come later, it is kept off after using its own tools, it
- * is switched off or has not passed its safety test (the listing shows a
- * program changed since its test as untested), or its program is not checked,
- * not available, not installed, outdated or signed out.
+ * is switched off or has not passed its safety test, or its program is not
+ * checked, not available, not installed, outdated or signed out, or changed
+ * since its test.
  *
  * @returns The sentence, or null for an API model, an engine that can answer,
  *   or while the listing has not answered.
@@ -182,6 +187,9 @@ export function turnRefusal(
   }
   if (!engine.enabled) {
     return `${title} is switched off for chats. Turn it on in Settings, Engines.`
+  }
+  if (engine.changed_since_test) {
+    return programRefusal(engine) ?? changedSinceTestSentence(title)
   }
   if (engine.confinement !== 'confined') {
     return `Run the safety test for ${title} in Settings, Engines, before chatting with it.`

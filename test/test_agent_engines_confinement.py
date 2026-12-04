@@ -710,6 +710,24 @@ class TestFingerprint:
         assert confinement.program_fingerprint(missing) is None
         assert not confinement.fingerprint_matches("claude_code", None)
 
+    def test_a_program_reads_as_changed_only_once_discovery_has_seen_it(
+        self, tmp_path, monkeypatch
+    ):
+        program = tmp_path / "claude"
+        program.write_text("one", encoding="utf-8")
+        saved = confinement.program_fingerprint(self.state(program))
+        seen: dict[str, EngineState | None] = {}
+        monkeypatch.setattr(discovery, "current_state", seen.get)
+
+        assert not confinement.program_changed("claude_code", saved)
+        seen["claude_code"] = self.state(program)
+        assert not confinement.program_changed("claude_code", saved)
+        assert confinement.program_changed("claude_code", None)
+        seen["claude_code"] = self.state(program, "2.1.301")
+        assert confinement.program_changed("claude_code", saved)
+        seen["claude_code"] = self.state(tmp_path / "gone")
+        assert confinement.program_changed("claude_code", saved)
+
 
 def test_claude_codes_mcp_tool_timeout_outlasts_the_bridges_longest_call():
     turn_env = SPEC.env_switches["turn"]

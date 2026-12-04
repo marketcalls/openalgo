@@ -68,6 +68,7 @@ describe('engine routes', () => {
   it('reads each engine as off, and its flags as unset, unless the server says otherwise', async () => {
     const {
       enabled: _enabled,
+      changed_since_test: _changed,
       confinement_reason: _reason,
       loads_personal_instructions: _instructions,
       ...older
@@ -79,6 +80,7 @@ describe('engine routes', () => {
           engines: [
             claudeSnapshot({
               enabled: true,
+              changed_since_test: true,
               confinement: 'cannot_confine',
               confinement_reason: 'Claude Code ran a shell command during the test.',
               loads_personal_instructions: true,
@@ -102,6 +104,7 @@ describe('engine routes', () => {
       false,
       false,
     ])
+    expect(read.engines.map((engine) => engine.changed_since_test)).toEqual([true, false, false])
   })
 
   it('runs the safety test and reads its result, sentence and snapshot', async () => {

@@ -18,7 +18,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import { CHAT_ENGINES } from '@/lib/agent/engines'
+import { CHAT_ENGINES, changedSinceTestSentence } from '@/lib/agent/engines'
 import { type Outcome, OutcomeLine } from './EngineOutcome'
 import { EngineSafetyTest } from './EngineSafetyTest'
 import { storeSnapshot } from './engineListing'
@@ -33,6 +33,9 @@ function Standing({ engine, state }: { engine: EngineSnapshot; state: EngineRowS
   const { title } = engine
   switch (state) {
     case 'untested':
+      if (engine.changed_since_test) {
+        return <p className="text-sm text-muted-foreground">{changedSinceTestSentence(title)}</p>
+      }
       return (
         <p className="text-sm text-muted-foreground">
           Before {title} answers any chat, OpenAlgo runs a safety test: it asks {title} to read a
@@ -202,7 +205,12 @@ export function EngineChats({ engine, state }: EngineChatsProps) {
   return (
     <div className="space-y-3 rounded-md border border-border p-3">
       <Standing engine={engine} state={state} />
-      {testable ? <EngineSafetyTest engine={engine} again={state !== 'untested'} /> : null}
+      {testable ? (
+        <EngineSafetyTest
+          engine={engine}
+          again={state !== 'untested' || engine.changed_since_test}
+        />
+      ) : null}
       {offersSwitch ? (
         <ChatSwitch engine={engine} ready={ready} onOutcome={setSwitchOutcome} />
       ) : null}

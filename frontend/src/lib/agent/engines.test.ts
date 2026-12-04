@@ -49,9 +49,19 @@ describe('turnRefusal', () => {
       'Claude Code used one of its own tools, so OpenAlgo keeps it switched off for chats.',
     ],
     [
-      'on without a passed safety test, or changed since it',
+      'on without a passed safety test',
       { confinement: 'untested', signed_in: false },
       'Run the safety test for Claude Code in Settings, Engines, before chatting with it.',
+    ],
+    [
+      'changed since its safety test',
+      { confinement: 'untested', changed_since_test: true },
+      'Claude Code changed since its safety test. Run Test again in Settings, Engines.',
+    ],
+    [
+      'changed since its safety test and signed out, which the route names first',
+      { confinement: 'untested', changed_since_test: true, signed_in: false },
+      'Claude Code is signed out on the machine running OpenAlgo. Sign in to it as the Engines panel shows, then choose Check again.',
     ],
     [
       'switched off before its program is looked at',

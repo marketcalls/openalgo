@@ -1897,7 +1897,7 @@ def _engine_snapshot(
     saved = saved or {}
     unavailable = _engine_unavailable(spec)
     sign_in = spec.sign_in
-    confinement = _engine_confinement(spec, saved)
+    confinement, changed = _engine_confinement(spec, saved)
     device_login = _device_login()
     outdated = bool(row["outdated"])
     install = (
@@ -1919,6 +1919,7 @@ def _engine_snapshot(
         "account": _account_label(row["account"]),
         "sign_in_method": _sign_in_method(row),
         "confinement": confinement,
+        "changed_since_test": changed,
         "confinement_reason": (
             saved.get("confinement_reason") if confinement == "cannot_confine" else None
         ),
@@ -1937,14 +1938,18 @@ def _engine_snapshot(
     }
 
 
-def _engine_confinement(spec: EngineSpec, saved: Mapping[str, Any]) -> str:
-    """The saved confinement, read as ``untested`` for a program that changed since its Test."""
+def _engine_confinement(spec: EngineSpec, saved: Mapping[str, Any]) -> tuple[str, bool]:
+    """The saved confinement and whether the program changed since its Test.
+
+    A ``confined`` engine whose program changed reads as ``untested``; nothing
+    is written, so a turn still refuses it as changed before it is tested.
+    """
     confinement = saved.get("confinement") or "untested"
-    if confinement == "confined" and not engine_confinement.fingerprint_matches(
+    if confinement == "confined" and engine_confinement.program_changed(
         spec.kind, saved.get("confined_fingerprint")
     ):
-        return "untested"
-    return confinement
+        return "untested", True
+    return confinement, False
 
 
 def _engine_listing(settings: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:

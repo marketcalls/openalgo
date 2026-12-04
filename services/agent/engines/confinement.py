@@ -233,6 +233,19 @@ def fingerprint_matches(kind: str, saved: str | None) -> bool:
     return bool(saved) and current_fingerprint(kind) == saved
 
 
+def program_changed(kind: str, saved: str | None) -> bool:
+    """Whether the program discovery last saw for ``kind`` is not the one whose
+    fingerprint was saved.
+
+    False before discovery has checked ``kind``: there is no program to compare
+    yet, and every turn is refused until it is checked.
+    """
+    state = discovery.current_state(kind)
+    if state is None:
+        return False
+    return not saved or program_fingerprint(state) != saved
+
+
 class SafetyTestRefused(Exception):
     """A Test that could not run. ``sentence`` is for the trader, ``status`` the HTTP status."""
 

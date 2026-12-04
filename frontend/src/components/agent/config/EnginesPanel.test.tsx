@@ -793,6 +793,20 @@ describe('EnginesPanel safety test', () => {
     expect(within(codex).queryByRole('switch')).toBeNull()
   })
 
+  it('says an engine changed since its safety test in the chat route sentence, with Test again', async () => {
+    served = listing([claudeSnapshot({ enabled: true, changed_since_test: true })])
+    renderPanel()
+
+    const claude = await row('Claude Code')
+    expect(
+      within(claude).getByText(
+        'Claude Code changed since its safety test. Run Test again in Settings, Engines.'
+      )
+    ).toBeVisible()
+    expect(within(claude).queryByText(/Before Claude Code answers any chat/)).toBeNull()
+    expect(within(claude).getByRole('button', { name: 'Test again' })).toBeEnabled()
+  })
+
   it('says when the personal instructions file still loads', async () => {
     served = listing([
       claudeSnapshot({ confinement: 'confined', loads_personal_instructions: true }),
