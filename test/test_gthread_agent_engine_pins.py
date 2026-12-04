@@ -192,16 +192,19 @@ def test_an_engine_first_turn_landing_at_an_api_question_store_is_refused(chat, 
         STREAM,
         json={"message": "Ask GPT", "model_id": chat.api_id, "conversation_id": conversation_id},
     )
-    racer["thread"].join(60)
+    try:
+        racer["thread"].join(60)
 
-    assert not racer["thread"].is_alive()
-    assert api.status_code == 200, api.get_data(as_text=True)
-    assert racer["outcome"]["status"] == 409, racer["outcome"]
-    assert json.loads(racer["outcome"]["text"])["message"] == RUNS_ON_API
-    assert agent_engines_db.conversation_engine(conversation_id) is None
-    assert _contents(conversation_id) == [("user", "Ask GPT")]
-    assert _turns(chat.home) == []
-    assert engine_run.running() == []
+        assert not racer["thread"].is_alive()
+        assert api.status_code == 200
+        assert racer["outcome"]["status"] == 409, racer["outcome"]
+        assert json.loads(racer["outcome"]["text"])["message"] == RUNS_ON_API
+        assert agent_engines_db.conversation_engine(conversation_id) is None
+        assert _contents(conversation_id) == [("user", "Ask GPT")]
+        assert _turns(chat.home) == []
+        assert engine_run.running() == []
+    finally:
+        api.close()
 
 
 def test_an_api_question_landing_at_an_engine_first_pin_is_refused(chat, monkeypatch):
