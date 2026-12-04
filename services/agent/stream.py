@@ -112,6 +112,7 @@ from services.agent.frames import (
     sse,
 )
 from services.agent.safety.audit import redact
+from services.agent.tools.mcp import MCP_ACTION_TOOL, approval_arguments
 from utils import real_threading, runtime, stream_registry
 from utils.db_sessions import remove_all_scoped_sessions
 from utils.logging import get_logger
@@ -1131,7 +1132,8 @@ def _requirement_payloads(event: Any) -> list[dict[str, Any]]:
     Returns:
         One dict per pending decision, with the tool name and the arguments the
         operator is being asked to approve. Arguments are redacted, because
-        this is model-supplied text on its way to a browser.
+        this is model-supplied text on its way to a browser, except for a
+        connector call, whose card shows exactly what would be sent.
     """
     payloads: list[dict[str, Any]] = []
 
@@ -1139,16 +1141,7 @@ def _requirement_payloads(event: Any) -> list[dict[str, Any]]:
         execution = getattr(requirement, "tool_execution", None)
         if execution is None:
             continue
-        payloads.append(
-            {
-                "id": str(getattr(requirement, "id", "") or ""),
-                "tool_call_id": str(getattr(execution, "tool_call_id", "") or ""),
-                "tool_name": str(getattr(execution, "tool_name", "") or ""),
-                "args": _safe_args(getattr(execution, "tool_args", None)),
-                "missing": _missing_args(execution),
-                "kind": _requirement_kind(execution),
-            }
-        )
+        payloads.append(_requirement_payload(str(getattr(requirement, "id", "") or ""), execution))
 
     if payloads:
         return payloads
@@ -1156,17 +1149,36 @@ def _requirement_payloads(event: Any) -> list[dict[str, Any]]:
     for execution in getattr(event, "tools", None) or ():
         if not getattr(execution, "is_paused", False):
             continue
-        payloads.append(
-            {
-                "id": "",
-                "tool_call_id": str(getattr(execution, "tool_call_id", "") or ""),
-                "tool_name": str(getattr(execution, "tool_name", "") or ""),
-                "args": _safe_args(getattr(execution, "tool_args", None)),
-                "missing": _missing_args(execution),
-                "kind": _requirement_kind(execution),
-            }
-        )
+        payloads.append(_requirement_payload("", execution))
     return payloads
+
+
+def _requirement_payload(requirement_id: str, execution: Any) -> dict[str, Any]:
+    """One pending decision for the confirm frame."""
+    name = str(getattr(execution, "tool_name", "") or "")
+    args, unshown = _display_args(name, execution)
+    missing = _missing_args(execution)
+    return {
+        "id": requirement_id,
+        "tool_call_id": str(getattr(execution, "tool_call_id", "") or ""),
+        "tool_name": name,
+        "args": args,
+        "missing": missing + [field for field in unshown if field not in missing],
+        "kind": _requirement_kind(execution),
+    }
+
+
+def _display_args(name: str, execution: Any) -> tuple[dict[str, Any], list[str]]:
+    """A paused call's arguments for the card, and the fields that cannot be sent.
+
+    A connector call (``request_mcp_action``) is shown exactly as it would be
+    sent, so the trader approves what leaves the machine; anything else is
+    redacted and bounded.
+    """
+    raw = getattr(execution, "tool_args", None)
+    if name == MCP_ACTION_TOOL:
+        return approval_arguments(raw)
+    return _safe_args(raw), []
 
 
 def _requirement_kind(execution: Any) -> str:

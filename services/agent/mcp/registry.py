@@ -38,6 +38,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
+from services.agent.mcp import tool_names as tool_rules
 from services.agent.tools import ALL_SURFACES
 from utils import real_threading
 from utils.logging import get_logger
@@ -228,12 +229,18 @@ class McpServerSpec:
     def offers(self, tool: str) -> bool:
         """Whether this server's allowlist and denylist let a tool through.
 
+        Security invariant: a name that is not a plain tool name, or that reads
+        as a trading or money action, is never offered or called, whoever
+        added the connector (:mod:`services.agent.mcp.tool_names`).
+
         Args:
             tool: The tool name as the server lists it.
 
         Returns:
             True when the tool may be listed and called.
         """
+        if not tool_rules.is_plain_tool_name(tool) or tool_rules.is_trading_action(tool):
+            return False
         if tool in self.deny_tools:
             return False
         return not self.allow_tools or tool in self.allow_tools
@@ -347,7 +354,25 @@ def _module_connectors(
     return found, keys
 
 
-def _custom_connectors(rows: Any, taken: set[str]) -> list[Connector]:
+def _hidden_at(modules: Any, url: str) -> frozenset[str]:
+    """The tools the modules pinned to ``url``'s host never expose.
+
+    A connector the trader adds at a reviewed module's host gets no tool the
+    module's review kept hidden, such as a maintenance tool.
+    """
+    try:
+        host = (urlsplit(url or "").hostname or "").lower()
+    except ValueError:
+        return frozenset()
+    hidden: set[str] = set()
+    for module in modules:
+        for server in module.servers:
+            if server.host == host:
+                hidden.update(server.hidden_tools)
+    return frozenset(hidden)
+
+
+def _custom_connectors(rows: Any, taken: set[str], modules: Any) -> list[Connector]:
     found: list[Connector] = []
     for row in rows:
         if row.source != SOURCE_CUSTOM or row.key in taken:
@@ -359,6 +384,7 @@ def _custom_connectors(rows: Any, taken: set[str]) -> list[Connector]:
                 url=row.url,
                 description=row.description,
                 use_for=row.use_for,
+                deny_tools=_hidden_at(modules, row.url),
                 loopback_http=True,
                 header_names=row.header_names,
                 revision=row.config_rev,
@@ -399,7 +425,7 @@ def _load_connectors() -> tuple[tuple[Connector, ...], bool]:
         readable = False
     by_key = {row.key: row for row in rows}
     from_modules, taken = _module_connectors(modules, by_key, readable)
-    found = from_modules + _custom_connectors(rows, taken)
+    found = from_modules + _custom_connectors(rows, taken, modules)
     found.sort(key=lambda item: _SOURCE_ORDER.get(item.source, 3))
     return tuple(found), readable
 

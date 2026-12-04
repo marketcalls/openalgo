@@ -128,12 +128,19 @@ class FakeServer:
         }
         self.sse = False
 
-    # The transport: post(url, headers, body, timeout) -> _Reply
     def __call__(
-        self, url: str, headers: Mapping[str, str], body: bytes, timeout: httpx.Timeout
+        self,
+        url: str,
+        headers: Mapping[str, str],
+        body: bytes,
+        timeout: httpx.Timeout,
+        *,
+        budget_s: float | None = None,
     ) -> _Reply:
         payload = json.loads(body.decode("utf-8"))
-        self.requests.append({"url": url, "headers": dict(headers), "payload": payload})
+        self.requests.append(
+            {"url": url, "headers": dict(headers), "payload": payload, "budget_s": budget_s}
+        )
         method = payload.get("method")
         handler = self.handlers.get(method)
         if handler is not None:
@@ -485,7 +492,7 @@ class TestTheHubWait:
         sent: list[int] = []
 
         class StillWaiting:
-            def post(self, *_args, **_kwargs):
+            def stream(self, *_args, **_kwargs):
                 sent.append(1)
                 raise _StopBeforeNetwork()
 

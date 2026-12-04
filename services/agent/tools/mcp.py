@@ -78,7 +78,14 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 
 logger = get_logger(__name__)
 
-__all__ = ["MCP_ACTION_TOOL", "McpToolkit", "PAGE_CHARS"]
+__all__ = [
+    "MCP_ACTION_TOOL",
+    "ArgumentsRefused",
+    "McpToolkit",
+    "PAGE_CHARS",
+    "approval_arguments",
+    "parse_arguments",
+]
 
 #: The tool that runs a call only after the trader approves it.
 MCP_ACTION_TOOL = "request_mcp_action"
@@ -107,6 +114,9 @@ RESULT_CACHE_CHARS = 1_000_000
 #: Ceiling on the serialised arguments the model may send.
 MAX_ARGUMENT_CHARS = 4000
 
+#: Longest tool name a call may carry.
+MAX_TOOL_NAME_CHARS = 128
+
 #: Caps in a tool listing. The catalogue gives each tool a one-line summary and
 #: its argument names, which keeps a 21-tool server inside one result; asking
 #: for one tool returns its full description and argument details.
@@ -121,6 +131,115 @@ _results: LockedTTLCache = LockedTTLCache(
 )
 
 _UNTRUSTED = "third-party"
+
+
+class ArgumentsRefused(ValueError):
+    """Arguments a connector tool will not send.
+
+    Attributes:
+        reason: Why, for the model.
+        fix: What to send instead.
+    """
+
+    def __init__(self, reason: str, fix: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.fix = fix
+
+
+def parse_arguments(arguments: Any) -> dict[str, Any]:
+    """The arguments a connector call sends: an object, a JSON string of one, or nothing.
+
+    Args:
+        arguments: The ``arguments`` value the model wrote.
+
+    Returns:
+        The object, its keys as strings, exactly as it is sent.
+
+    Raises:
+        ArgumentsRefused: It is not a JSON object of plain JSON values, or its
+            JSON is longer than :data:`MAX_ARGUMENT_CHARS`.
+    """
+    if arguments is None:
+        return {}
+    value = arguments
+    if isinstance(value, str):
+        text = strip_code_fence(value).strip()
+        if not text:
+            return {}
+        try:
+            value = json.loads(text)
+        except ValueError:
+            raise ArgumentsRefused(
+                "it is not valid JSON.", 'Pass a JSON object, for example {"symbol": "SBIN"}.'
+            ) from None
+    if not isinstance(value, Mapping):
+        raise ArgumentsRefused(
+            "it must be a JSON object of argument names to values.",
+            'For example {"symbol": "SBIN", "months": 3}, or omit it.',
+        )
+    args = {str(key): item for key, item in value.items()}
+    try:
+        size = len(json.dumps(args, ensure_ascii=False, allow_nan=False))
+    except (TypeError, ValueError):
+        raise ArgumentsRefused(
+            "it holds a value that is not plain JSON.",
+            "Use strings, numbers, true, false, null, lists and objects only.",
+        ) from None
+    if size > MAX_ARGUMENT_CHARS:
+        raise ArgumentsRefused(
+            f"they exceed {MAX_ARGUMENT_CHARS} characters.",
+            "Pass only the arguments the tool lists.",
+        )
+    return args
+
+
+def _server_key(server: Any) -> str:
+    return str(server or "").strip().lower()
+
+
+def _tool_name(tool: Any) -> str | None:
+    name = str(tool or "").strip()
+    if not name or len(name) > MAX_TOOL_NAME_CHARS or any(ch.isspace() for ch in name):
+        return None
+    return name
+
+
+def approval_arguments(tool_args: Any) -> tuple[dict[str, Any], list[str]]:
+    """What the approval card shows for one ``request_mcp_action`` call.
+
+    Security invariant: the trader approves exactly what leaves the machine.
+    The card shows the server, the tool and the arguments as the tool will
+    send them, parsed and never redacted, shortened or dropped. A call the
+    tool would refuse is shown as it arrived and named in the second value,
+    which keeps Approve disabled; the tool refuses it after any approval too.
+
+    Args:
+        tool_args: The paused call's arguments as the model wrote them.
+
+    Returns:
+        ``({"server", "tool", "arguments"}, the fields that cannot be sent)``.
+    """
+    raw = tool_args if isinstance(tool_args, Mapping) else {}
+    missing: list[str] = []
+    server = _server_key(raw.get("server"))
+    if not isinstance(raw.get("server"), str) or not server:
+        missing.append("server")
+    tool = _tool_name(raw.get("tool"))
+    if not isinstance(raw.get("tool"), str) or tool is None:
+        missing.append("tool")
+    try:
+        arguments: Any = parse_arguments(raw.get("arguments"))
+    except ArgumentsRefused:
+        given = raw.get("arguments")
+        arguments = given[:MAX_ARGUMENT_CHARS] if isinstance(given, str) else {}
+        missing.append("arguments")
+    shown = {
+        "server": server[:MAX_TOOL_NAME_CHARS],
+        "tool": tool if tool is not None else str(raw.get("tool") or "")[:MAX_TOOL_NAME_CHARS],
+        "arguments": arguments,
+    }
+    return shown, missing
 
 
 def _summary(description: Any) -> str:
@@ -441,9 +560,8 @@ class McpToolkit(OpenAlgoToolkit):
         connector = self._server(server)
         spec = connector.spec
         wanted = str(tool or "").strip()
-        client = mcp_client.get_client(spec.key)
         try:
-            tools = client.list_tools()
+            tools = mcp_client.client_for(connector).list_tools()
         except mcp_client.McpError as exc:
             return self._failure("list_mcp_tools", spec, exc)
 
@@ -547,7 +665,7 @@ class McpToolkit(OpenAlgoToolkit):
                 f"Call {MCP_ACTION_TOOL} with the same server, tool and arguments; the operator "
                 "will see them and decide.",
             )
-        return self._run("call_mcp_tool", spec, name, args, page_number)[0]
+        return self._run("call_mcp_tool", connector, name, args, page_number)[0]
 
     def request_mcp_action(
         self,
@@ -587,7 +705,7 @@ class McpToolkit(OpenAlgoToolkit):
         with self.audited(
             MCP_ACTION_TOOL, {"server": spec.key, "tool": name, "arguments": args}
         ) as audit:
-            result, ok = self._run(MCP_ACTION_TOOL, spec, name, args, 1)
+            result, ok = self._run(MCP_ACTION_TOOL, connector, name, args, 1)
             audit.record(ok=ok, response={"server": spec.key, "tool": name, "ok": ok})
         return result
 
@@ -603,9 +721,8 @@ class McpToolkit(OpenAlgoToolkit):
             RetryAgentRun: The connector lists no tool of that name.
         """
         spec = connector.spec
-        client = mcp_client.get_client(spec.key)
         try:
-            listed = client.list_tools()
+            listed = mcp_client.client_for(connector).list_tools()
         except mcp_client.McpError as exc:
             return self._failure(label, spec, exc, mcp_tool=name)
         names = sorted(item["name"] for item in listed)
@@ -618,16 +735,16 @@ class McpToolkit(OpenAlgoToolkit):
         return None
 
     def _run(
-        self, label: str, spec: McpServerSpec, name: str, args: dict[str, Any], page_number: int
+        self, label: str, connector: Connector, name: str, args: dict[str, Any], page_number: int
     ) -> tuple[str, bool]:
         """Call the server, keep the whole answer for paging, and return one page.
 
         Returns:
             The wrapped result, and whether the server ran the tool successfully.
         """
-        client = mcp_client.get_client(spec.key)
+        spec = connector.spec
         try:
-            result = client.call_tool(name, args)
+            result = mcp_client.client_for(connector).call_tool(name, args)
         except mcp_client.McpToolError as exc:
             return self._tool_error(spec, name, exc, label), False
         except mcp_client.McpError as exc:
@@ -705,7 +822,7 @@ class McpToolkit(OpenAlgoToolkit):
         Raises:
             RetryAgentRun: The key names no connector offered here.
         """
-        wanted = str(server or "").strip().lower()
+        wanted = _server_key(server)
         for connector in self.connectors:
             if connector.key == wanted:
                 return connector
@@ -722,8 +839,8 @@ class McpToolkit(OpenAlgoToolkit):
         Raises:
             RetryAgentRun: It is empty or not a short identifier.
         """
-        name = str(tool or "").strip()
-        if not name or len(name) > 128 or any(ch.isspace() for ch in name):
+        name = _tool_name(tool)
+        if name is None:
             self.invalid_argument(
                 "tool",
                 "it must be one tool's exact name.",
@@ -732,40 +849,15 @@ class McpToolkit(OpenAlgoToolkit):
         return name
 
     def _arguments(self, arguments: Any) -> dict[str, Any]:
-        """Accept the arguments as an object, a JSON string of one, or nothing.
+        """The arguments to send, through :func:`parse_arguments`.
 
         Raises:
-            RetryAgentRun: The value is not an object, or is too large.
+            RetryAgentRun: They cannot be sent.
         """
-        if arguments is None:
-            return {}
-        value = arguments
-        if isinstance(value, str):
-            text = strip_code_fence(value).strip()
-            if not text:
-                return {}
-            try:
-                value = json.loads(text)
-            except ValueError:
-                self.invalid_argument(
-                    "arguments",
-                    "it is not valid JSON.",
-                    'Pass a JSON object, for example {"symbol": "SBIN"}.',
-                )
-        if not isinstance(value, Mapping):
-            self.invalid_argument(
-                "arguments",
-                "it must be a JSON object of argument names to values.",
-                'For example {"symbol": "SBIN", "months": 3}, or omit it.',
-            )
-        args = {str(key): item for key, item in value.items()}
-        if len(json.dumps(args, ensure_ascii=False, default=str)) > MAX_ARGUMENT_CHARS:
-            self.invalid_argument(
-                "arguments",
-                f"they exceed {MAX_ARGUMENT_CHARS} characters.",
-                "Pass only the arguments the tool lists.",
-            )
-        return args
+        try:
+            return parse_arguments(arguments)
+        except ArgumentsRefused as exc:
+            self.invalid_argument("arguments", exc.reason, exc.fix)
 
     def _page(self, page: Any) -> int:
         """Check the ``page`` argument is a positive whole number.

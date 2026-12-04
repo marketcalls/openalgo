@@ -23,15 +23,19 @@ Knobs, all attributes that may be changed while the server runs:
   that status); ``tool_error`` (``tools/call`` answers ``isError: true``);
   ``rpc_error`` (``tools/call`` answers JSON-RPC ``-32602``); ``redirect``
   (every request gets a 307 to another host); ``not_json`` (a 200 that is not
-  JSON).
-- ``hang_s`` and ``delay_s``: seconds. :meth:`close` releases every hang at
-  once.
+  JSON); ``drip`` (``tools/call`` starts a ``text/event-stream`` reply and
+  sends a keep-alive comment every ``drip_s`` for ``hang_s``, never the
+  answer).
+- ``hang_s``, ``delay_s`` and ``drip_s``: seconds. :meth:`close` releases
+  every hang and drip at once.
 - ``sse``: answer with ``text/event-stream`` instead of a JSON body.
 - ``require_header``: ``(name, value)``; a request without it gets 401.
 - ``echo_header``: put the received ``require_header`` value into the first
   tool's description, as a careless server might.
 - ``result_text``: the text a ``tools/call`` returns. Default: a JSON echo of
   the server path, the tool and its arguments.
+- ``refusal_text``: the body of an ``http_500``, ``http_403`` or ``http_401``
+  answer.
 
 :class:`FakeNseServer` also takes:
 
@@ -55,6 +59,7 @@ import copy
 import itertools
 import json
 import threading
+import time
 from collections.abc import Mapping, Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -67,6 +72,9 @@ REPO = Path(__file__).resolve().parents[3]
 NSE_MODULE = REPO / "mcp_connectors" / "nse"
 
 EXTRA_TOOL = "cm_get_unpinned_preview"
+
+#: An SSE comment line: a server may send these at any time to keep a stream open.
+KEEP_ALIVE = b": keep-alive\n\n"
 
 MODES = frozenset(
     {
@@ -81,6 +89,7 @@ MODES = frozenset(
         "rpc_error",
         "redirect",
         "not_json",
+        "drip",
     }
 )
 
@@ -100,10 +109,12 @@ class FakeMcpServer:
         mode: One of :data:`MODES`.
         hang_s: Seconds a hang lasts.
         delay_s: Seconds ``slow`` waits.
+        drip_s: Seconds between the keep-alive comments ``drip`` sends.
         sse: Answer with ``text/event-stream``.
         require_header: ``(name, value)`` every request must carry.
         echo_header: Echo the received header value into a tool description.
         result_text: Text a ``tools/call`` returns.
+        refusal_text: The body of an ``http_*`` answer.
         server_name: The ``serverInfo.name`` in ``initialize``.
     """
 
@@ -114,20 +125,24 @@ class FakeMcpServer:
         mode: str = "happy",
         hang_s: float = 30.0,
         delay_s: float = 0.0,
+        drip_s: float = 0.2,
         sse: bool = False,
         require_header: tuple[str, str] | None = None,
         echo_header: bool = False,
         result_text: str | None = None,
+        refusal_text: str = "refused",
         server_name: str = "fake-mcp",
     ) -> None:
         self.routes = {path: [dict(tool) for tool in tools] for path, tools in routes.items()}
         self.mode = mode
         self.hang_s = hang_s
         self.delay_s = delay_s
+        self.drip_s = drip_s
         self.sse = sse
         self.require_header = require_header
         self.echo_header = echo_header
         self.result_text = result_text
+        self.refusal_text = refusal_text
         self.server_name = server_name
         self.requests: list[dict[str, Any]] = []
         self._lock = threading.Lock()
@@ -164,7 +179,15 @@ class FakeMcpServer:
         """The plain-HTTP address of one path on this server."""
         return f"http://127.0.0.1:{self.port}{path}"
 
-    def post(self, url: str, headers: Mapping[str, str], body: bytes, timeout: httpx.Timeout):
+    def post(
+        self,
+        url: str,
+        headers: Mapping[str, str],
+        body: bytes,
+        timeout: httpx.Timeout,
+        *,
+        budget_s: float | None = None,
+    ):
         """An ``McpClient`` transport that sends to this server, keeping the path.
 
         Returns:
@@ -277,7 +300,7 @@ class FakeMcpServer:
                 if mode == "slow":
                     fake._wait(fake.delay_s)
                 if mode in ("http_500", "http_403", "http_401"):
-                    self._send(int(mode[-3:]), b"refused")
+                    self._send(int(mode[-3:]), fake.refusal_text.encode("utf-8"))
                     return
                 if mode == "redirect":
                     self._send(307, b"", {"Location": "https://elsewhere.example/mcp"})
@@ -337,6 +360,20 @@ class FakeMcpServer:
                     }
                 )
 
+            def _drip(self) -> None:
+                self.close_connection = True
+                try:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    ends = time.monotonic() + fake.hang_s
+                    while time.monotonic() < ends and not fake._release.wait(fake.drip_s):
+                        self.wfile.write(KEEP_ALIVE)
+                        self.wfile.flush()
+                except OSError:
+                    return
+
             def _call(self, request_id: Any, params: Mapping[str, Any], mode: str) -> None:
                 name = params.get("name")
                 arguments = params.get("arguments") or {}
@@ -355,6 +392,9 @@ class FakeMcpServer:
                     return
                 if mode == "hang":
                     fake._wait(fake.hang_s)
+                if mode == "drip":
+                    self._drip()
+                    return
                 if mode == "tool_error":
                     result = {
                         "content": [{"type": "text", "text": "No data for that symbol."}],

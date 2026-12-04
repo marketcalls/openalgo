@@ -922,12 +922,14 @@ def _effective_mcp_enabled(context_flag: Any, surface: str) -> bool:
     """
     from services.agent.mcp.registry import servers_for_surface
 
-    if not bool(context_flag) or not servers_for_surface(surface):
+    if not bool(context_flag):
         return False
     try:
+        if not servers_for_surface(surface):
+            return False
         return bool(settings.is_mcp_enabled(fresh=True))
     except Exception:
-        logger.exception("Could not read the agent MCP setting; withholding the MCP tools")
+        logger.exception("Could not read the MCP connectors or switch; withholding the MCP tools")
         return False
 
 

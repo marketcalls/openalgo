@@ -83,7 +83,13 @@ class TimedPost:
     timings: list[tuple[str, int, bool]] = field(default_factory=list)
 
     def __call__(
-        self, url: str, headers: Mapping[str, str], body: bytes, timeout: httpx.Timeout
+        self,
+        url: str,
+        headers: Mapping[str, str],
+        body: bytes,
+        timeout: httpx.Timeout,
+        *,
+        budget_s: float | None = None,
     ) -> _Reply:
         try:
             method = str(json.loads(body.decode("utf-8")).get("method") or "")
@@ -95,7 +101,7 @@ class TimedPost:
         started = time.monotonic()
         ok = False
         try:
-            reply = self.inner(url, sent, body, timeout)
+            reply = self.inner(url, sent, body, timeout, budget_s=budget_s)
             ok = reply.status < 400
             return reply
         finally:

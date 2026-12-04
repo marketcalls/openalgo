@@ -706,6 +706,11 @@ VECTORS: list[tuple[str, Any, str]] = [
     (
         "a read tool placing an order",
         lambda f, d: _servers(d, tools=_tools(("place_order", "read"))),
+        "trading or money",
+    ),
+    (
+        "a read tool named for an action on the vendor's own data",
+        lambda f, d: _servers(d, tools=_tools(("cancel_alert", "read"))),
         "only be a write tool",
     ),
     (
@@ -746,12 +751,12 @@ VECTORS: list[tuple[str, Any, str]] = [
     (
         "a read tool about withdrawals",
         lambda f, d: _servers(d, tools=_tools(("get_withdrawals", "read"))),
-        "only be a write",
+        "trading or money",
     ),
     (
         "an order verb in camel case",
         lambda f, d: _servers(d, tools=_tools(("placeOrder", "read"))),
-        "only be a write tool",
+        "trading or money",
     ),
     (
         "an order verb with dashes",
@@ -761,8 +766,32 @@ VECTORS: list[tuple[str, Any, str]] = [
     (
         "a hidden order tool",
         lambda f, d: _servers(d, tools=_tools(("get_quote", "read"), ("place_order", "hidden"))),
-        "only be a write tool",
+        "trading or money",
     ),
+    *[
+        (
+            f"a {access} tool called {name}",
+            lambda f, d, name=name, access=access: _servers(d, tools=_tools((name, access))),
+            "trading or money",
+        )
+        for name, access in (
+            ("kite_place_order", "read"),
+            ("broker.place_order", "read"),
+            ("vendor_cancel_order", "read"),
+            ("submit_order", "read"),
+            ("create_order", "read"),
+            ("close_position", "read"),
+            ("buy_stock", "read"),
+            ("sell", "read"),
+            ("placeorder", "read"),
+            ("exitall", "read"),
+            ("api_modify_order", "write"),
+            ("gtt_place_order", "write"),
+            ("place-order", "write"),
+            ("cancel_all", "write"),
+            ("execute_trade", "write"),
+        )
+    ],
     # Slug and keys
     ("a one-letter slug", lambda f, d: d.update(slug="a"), "slug must be 2 to 24"),
     ("a slug over 24 characters", lambda f, d: d.update(slug="a" * 25), "slug must be 2 to 24"),

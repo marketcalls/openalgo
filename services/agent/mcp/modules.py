@@ -87,6 +87,7 @@ from types import MappingProxyType
 from typing import Any
 from urllib.parse import urlsplit
 
+from services.agent.mcp import tool_names as tool_rules
 from services.agent.tools import ALL_SURFACES
 from utils import real_threading
 from utils.logging import get_logger
@@ -168,7 +169,6 @@ _MAX_EXAMPLES_BYTES = 64 * 1024
 
 _SLUG = re.compile(r"\A[a-z][a-z0-9]{1,23}\Z")
 _SERVER_KEY = re.compile(r"\A[a-z][a-z0-9_]{1,31}\Z")
-_TOOL_NAME = re.compile(r"\A[A-Za-z][A-Za-z0-9_.-]{0,63}\Z")
 _HEADER_NAME = re.compile(r"\A[A-Za-z][A-Za-z0-9-]{0,63}\Z")
 _HOST_LABEL = re.compile(r"\A(?!-)[a-z0-9-]{1,63}(?<!-)\Z")
 _SEMVER = re.compile(
@@ -217,10 +217,6 @@ def is_reserved_header(name: str) -> bool:
     """Whether ``name`` is a header OpenAlgo's client sets itself or that frames the request."""
     return str(name).strip().lower() in _RESERVED_HEADERS
 
-
-_ORDER_VERB = re.compile(r"\A(?:place|modify|cancel|exit)_|square_?off|transfer_|withdraw")
-_ALWAYS_TRADING = re.compile(r"square_?off|withdraw")
-_TRADING_OBJECT = re.compile(r"order|position|holding|fund|margin|trade|payout")
 
 #: Shapes of keys, tokens and passwords. Matched against every string in the
 #: manifest, the readme and the fixtures; the matched text is never logged.
@@ -651,23 +647,15 @@ def _limits(value: Any, where: str) -> Mapping[str, float | int]:
     return MappingProxyType(limits)
 
 
-def _normalised_tool_name(name: str) -> str:
-    snake = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name)
-    return re.sub(r"[.-]", "_", snake).lower()
-
-
 def _check_order_verbs(name: str, access: str, where: str) -> None:
-    normalised = _normalised_tool_name(name)
-    if not _ORDER_VERB.search(normalised):
-        return
-    if access != ACCESS_WRITE:
-        raise ModuleInvalid(
-            f"{where} {name} is named for an action, so it can only be a write tool"
-        )
-    if _ALWAYS_TRADING.search(normalised) or _TRADING_OBJECT.search(normalised):
+    if tool_rules.is_trading_action(name):
         raise ModuleInvalid(
             f"{where} {name} looks like a trading or money action; orders go only through "
             "OpenAlgo's own order tools"
+        )
+    if tool_rules.is_named_for_action(name) and access != ACCESS_WRITE:
+        raise ModuleInvalid(
+            f"{where} {name} is named for an action, so it can only be a write tool"
         )
 
 
@@ -683,7 +671,7 @@ def _tools(value: Any, where: str) -> tuple[tuple[ModuleTool, ...], frozenset[st
         place = f"{where}[{index}]"
         _fields(item, place, ("name", "access"), ())
         name = item["name"]
-        if not isinstance(name, str) or not _TOOL_NAME.match(name):
+        if not tool_rules.is_plain_tool_name(name):
             raise ModuleInvalid(
                 f"{place}.name must be 1 to 64 letters, digits, '_', '.' or '-', starting "
                 "with a letter"
@@ -1211,6 +1199,7 @@ def load_modules(root: Path | None = None) -> tuple[ConnectorModule, ...]:
 
 _loaded_lock = real_threading.Lock()
 _loaded: tuple[ConnectorModule, ...] | None = None
+_unreadable_logged = False
 
 
 def loaded_modules() -> tuple[ConnectorModule, ...]:
@@ -1218,16 +1207,26 @@ def loaded_modules() -> tuple[ConnectorModule, ...]:
 
     The folders are read with no lock held; the result is published under the
     lock only if no other caller published first, and only the caller that
-    published logs the skips, so each is logged once.
+    published logs the skips, so each is logged once. A modules folder that
+    cannot be listed gives no modules, logged once and not kept, so the next
+    call reads it again.
 
     Returns:
         The loaded modules, maintainer modules first, then by slug.
     """
-    global _loaded
+    global _loaded, _unreadable_logged
     current = _loaded
     if current is not None:
         return current
-    scan = scan_modules()
+    try:
+        scan = scan_modules()
+    except Exception:
+        with _loaded_lock:
+            first = not _unreadable_logged
+            _unreadable_logged = True
+        if first:
+            logger.exception("The connector modules folder could not be read; none is loaded")
+        return ()
     with _loaded_lock:
         published = _loaded is None
         if published:
@@ -1240,9 +1239,10 @@ def loaded_modules() -> tuple[ConnectorModule, ...]:
 
 def reset_loaded_modules() -> None:
     """Forget the loaded modules so the next call reads the folders again. For tests."""
-    global _loaded
+    global _loaded, _unreadable_logged
     with _loaded_lock:
         _loaded = None
+        _unreadable_logged = False
 
 
 def module_by_slug(slug: str) -> ConnectorModule | None:

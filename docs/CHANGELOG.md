@@ -89,7 +89,10 @@ MCP servers of your own.
 - **Approvals.** A tool you have not trusted, and any vendor tool that changes
   something, runs only through `request_mcp_action`: you see the server, the
   tool and the exact arguments, and approve or decline. No connector can place
-  an order.
+  an order: a tool named for an order or money action is never offered, and
+  OpenAlgo's own MCP server cannot be added as a connector.
+- **Changes apply at once.** A connector you edit, switch off or delete while
+  the agent is answering is not called again in that answer.
 - **Keys stay hidden.** A header value is saved encrypted and never shown
   again, in the page, in a test result or in an error. Deleting a connector
   deletes its keys.

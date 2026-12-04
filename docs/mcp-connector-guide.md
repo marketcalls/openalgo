@@ -117,12 +117,15 @@ connectors page. A slow server costs a trader one deadline, not one per call.
 - Give each tool a clear name, a description of one or two sentences, and an
   `inputSchema` with a description on each property. OpenAlgo cuts a tool
   description at 2,500 characters and a property description at 300.
-- Keep arguments small. OpenAlgo refuses a call whose arguments exceed 4,000
-  characters.
+- Keep arguments small. OpenAlgo refuses a call whose arguments, as JSON,
+  exceed 4,000 characters.
 - Return results as `text` content, or as an embedded resource with `text`.
   JSON text is best: OpenAlgo pages a large JSON array by rows. Images and binary
   content are ignored. Results are paged at about 7,000 characters of text or
   9,000 of JSON, up to 20 pages, and a body over 2,000,000 characters is refused.
+  A reply is read as it arrives and abandoned when the call's deadline passes,
+  so a `text/event-stream` that sends keep-alive comments or progress events
+  but no answer in time counts as a timeout.
 - Report a failed call with `isError: true` and a sentence a trader can
   understand. Use JSON-RPC error `-32602` for bad arguments, so the model can
   correct itself.
@@ -296,21 +299,37 @@ Rules:
   manifest tool the recording lacks.
 - **Annotations are not used for trust.** OpenAlgo ignores `readOnlyHint` and
   similar hints from your server. The manifest, after review, is the only source.
-- **No trading actions.** A connector tool must not place, modify or cancel an
-  order, change a position, or move money or securities, whatever it is called.
-  Orders go only through OpenAlgo's own order tools, the trader's approval and
-  OpenAlgo's risk checks. Validation reads a tool name in snake case, so
-  `placeOrder` and `place-order` count as `place_order`:
-  - A name that starts with `place_`, `modify_`, `cancel_` or `exit_`, or
-    contains `square_off`, `transfer_` or `withdraw`, fails validation unless
-    it is marked `write` and the pull request explains that it acts only on
-    your own data (for example `cancel_alert`).
-  - Such a name fails whatever its access when it also names an order, a
-    position, holdings, funds, margin, a trade or a payout (`cancel_order`,
-    `exit_position`, `transfer_funds`), or contains `square_off` or
-    `withdraw`.
-  - `hidden` does not help: a server that lists a trading tool at all is not
-    accepted as a module.
+- **Tool names are plain.** A name is a letter followed by up to 63 letters,
+  digits, `_`, `.` or `-`. OpenAlgo never offers or calls a tool whose name has
+  any other shape, from a module or from a custom connector.
+- **No trading actions.** A connector tool must not place, modify, cancel or
+  exit an order, change or square off a position, or move money or securities,
+  whatever it is called. Orders go only through OpenAlgo's own order tools, the
+  trader's approval and OpenAlgo's risk checks. OpenAlgo reads a tool name in
+  snake case, so `placeOrder`, `place-order` and `broker.place_order` count as
+  `place_order` and `broker_place_order`, and applies these rules to every
+  connector, modules and custom connectors alike. A name is a **trading
+  action** when:
+  - it contains `square_off`, `squareoff` or `withdraw`;
+  - one of its parts is an action word (`place`, `modify`, `cancel`, `exit`,
+    `transfer`, `amend`, `buy`, `close`, `convert`, `create`, `delete`, `edit`,
+    `execute`, `new`, `replace`, `sell`, `square`, `submit`, `update`) and the
+    name mentions an order, a position, holdings, funds, margin, a trade or a
+    payout (`kite_place_order`, `submit_order`, `close_position`,
+    `transfer_funds`, `get_withdrawals`);
+  - one of its parts is an action word run together with one of those, or with
+    `all` (`placeorder`, `neworder`, `exitall`);
+  - every part is an action word or `all` (`sell`, `cancel_all`); or
+  - its first or last part is `buy` or `sell` (`buy_stock`, `kite_buy`).
+
+  A trading action fails validation whatever its access, `hidden` included: a
+  server that lists one is not accepted as a module. A custom connector's
+  trading action is never listed, offered, called or tickable.
+- **Action verbs on your own data are `write`.** A name with a part `place`,
+  `modify`, `cancel`, `exit` or `transfer` that is not a trading action fails
+  validation unless it is marked `write`, and the pull request explains that
+  it acts only on your own data (for example `cancel_alert` or
+  `transfer_watchlist`).
 - **Be honest about `read`.** A `read` tool that turns out to change state is a
   reason to remove the module.
 
@@ -522,6 +541,10 @@ A connector added that way:
 - fills in the title, URL, header name and description from your manifest;
 - shows your `read` marks as suggestions, but trusts no tool until the trader
   ticks it;
+- sends any other tool only after the trader approves a card showing the exact
+  arguments;
+- never offers a trading action (section 6), and once your module is
+  released, no tool it marks `hidden` on the same host;
 - shows no logo.
 
 Your logo and your manifest's `read` trust apply only once the module is merged
@@ -547,7 +570,9 @@ version.
 
 If your server echoes the trader's key back, in a tool description, a result or
 an error, OpenAlgo replaces it with `[hidden]` before the model or the page sees
-it. Do not rely on that: never echo a key.
+it. That covers the whole header value, the credential after a scheme such as
+`Bearer`, each long part of the value, and for `Basic` the decoded user and
+password. Do not rely on that: never echo a key.
 
 The body of `tools/call` holds the arguments the model wrote: symbols, dates,
 numbers and similar. OpenAlgo never sends broker credentials, account ids or

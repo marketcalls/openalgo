@@ -1238,14 +1238,18 @@ documents.
   confirm card (or the engine approval card). A tool the server lists but the
   manifest does not is never exposed. The server's annotations are never read
   for trust. Changing the tool list needs a new pull request.
-- **No trading actions.** A module tool must not place, modify or cancel an
+- **No trading actions.** A connector tool must not place, modify or cancel an
   order, change a position, or move money or securities. Orders go only
   through OpenAlgo's own order tools, the trader's approval and RiskGuard.
-  Review refuses a module that offers such a tool, and validation refuses a
-  tool name matching the order-verb list (`place_`, `modify_`, `cancel_`,
-  `exit_`, `square_off`, `transfer_`, `withdraw`) unless the manifest marks it
-  `write` and the reviewer confirms in the pull request that it acts only on
-  the vendor's own data (an alert, a watchlist, a note).
+  Review refuses a module that offers such a tool. `mcp/tool_names.py` reads
+  a name in snake case (`broker.place_order`, `placeOrder` and `placeorder`
+  included): a trading action (an action word with an order, position,
+  holding, funds, margin, trade or payout; `square_off`; `withdraw`; a bare
+  `buy` or `sell`) fails module validation whatever its access, and no
+  connector, custom ones included, ever lists, calls or trusts one. A name
+  with `place`, `modify`, `cancel`, `exit` or `transfer` that is not a trading
+  action must be `write`, and the reviewer confirms in the pull request that
+  it acts only on the vendor's own data (an alert, a watchlist, a note).
 - **Switching on tests first.** Switching a module connector on (or saving
   its header value) runs `initialize` and `tools/list`; a failure leaves it
   off and the row says why. NSE's built-ins skip this, as above.

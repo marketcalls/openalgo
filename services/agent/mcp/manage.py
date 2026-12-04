@@ -75,10 +75,11 @@ def _auth(connector: Connector) -> dict[str, Any]:
 
 
 def _status(connector: Connector) -> tuple[str, str | None]:
+    """The most recent evidence: the client's last operation, else the row's last test."""
     client = mcp_client.peek_client(connector.key)
     if client is not None and client.spec == connector.spec:
         state, message = client.status()
-        if state != "available":
+        if state != "available" or client.answered_last() is True:
             return state, message
     row = connector.row
     if row is not None and row.last_test_ok is False and row.tested_rev == row.config_rev:
@@ -108,6 +109,7 @@ def _tools(connector: Connector) -> list[dict[str, Any]]:
                 "read_only_hint": _read_only_hint(tool),
             }
             for name, tool in tested.items()
+            if connector.spec.offers(name)
         ]
     server = _module_server(connector)
     if server is None:

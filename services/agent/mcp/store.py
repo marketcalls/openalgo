@@ -27,20 +27,25 @@ Security invariants
 
 from __future__ import annotations
 
+import ipaddress
+import os
+import posixpath
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from sqlalchemy import delete, insert, select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm.attributes import flag_modified
 
 from database import agent_db
 from database.auth_db import encrypt_token, safe_decrypt_token
 from services.agent.mcp import modules as mcp_modules
+from services.agent.mcp import tool_names as tool_rules
 from services.agent.mcp.registry import (
     SOURCE_BUILTIN,
     SOURCE_CUSTOM,
@@ -58,6 +63,7 @@ __all__ = [
     "SOURCE_BUILTIN",
     "SOURCE_CUSTOM",
     "SOURCE_MODULE",
+    "ConnectorChanged",
     "ConnectorRow",
     "SeedReport",
     "StoreError",
@@ -115,6 +121,10 @@ class StoreError(Exception):
     def __init__(self, message: str, status: int = 400) -> None:
         super().__init__(message)
         self.status = status
+
+
+class ConnectorChanged(StoreError):
+    """The row is gone, or was edited after the caller read it."""
 
 
 @dataclass(frozen=True)
@@ -236,7 +246,7 @@ def _secret_prefix(key: str) -> str:
     return f"{agent_db.SECRET_MCP_PREFIX}{key}:"
 
 
-def header_values(key: str, names: Sequence[str]) -> dict[str, str]:
+def header_values(key: str, names: Sequence[str], *, revision: int | None = None) -> dict[str, str]:
     """The decrypted values to send, for the headers that have one.
 
     Only the MCP client calls this, once per operation. The values are never
@@ -245,16 +255,43 @@ def header_values(key: str, names: Sequence[str]) -> dict[str, str]:
     Args:
         key: The connector key.
         names: The header names the connector sends.
+        revision: The ``config_rev`` the caller's address belongs to. When
+            given, the values are returned only while the row is still at it.
 
     Returns:
         Header name to value. A header with no stored value is left out.
+
+    Raises:
+        ConnectorChanged: ``revision`` was given and the row is gone or has
+            moved on.
     """
     values: dict[str, str] = {}
     for name in names:
         value = agent_db.get_secret(secret_name(key, name))
         if value:
             values[name] = value
+    if revision is not None and _current_revision(key) != int(revision):
+        raise ConnectorChanged("The connector was changed.", 409)
     return values
+
+
+def _current_revision(key: str) -> int | None:
+    """The row's ``config_rev`` as stored now, read past the session's identity map.
+
+    Read after the values: an edit writes both in one commit, so a value read
+    before it is caught by the revision read after it.
+    """
+    session = agent_db.db_session
+    try:
+        stored = (
+            session.query(agent_db.AgMcpServer.config_rev)
+            .filter(agent_db.AgMcpServer.key == str(key))
+            .scalar()
+        )
+    except Exception:
+        session.rollback()
+        raise
+    return None if stored is None else int(stored)
 
 
 def header_states(key: str, names: Sequence[str]) -> list[dict[str, Any]]:
@@ -334,7 +371,66 @@ def check_url(raw: Any) -> str:
         raise StoreError("Put a key in a header, not in the address.")
     if parts.fragment or url.endswith("#"):
         raise StoreError("The address must not end with a # part.")
+    if _is_this_apps_mcp(parts):
+        raise StoreError(
+            "That address is OpenAlgo's own MCP server. The agent already has OpenAlgo's "
+            "tools, with your approval for orders; add a different server."
+        )
     return url
+
+
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _port(scheme: str, port: int | None) -> int | None:
+    return port if port is not None else _DEFAULT_PORTS.get(scheme.lower())
+
+
+def _on_this_computer(host: str) -> bool:
+    if is_loopback_host(host):
+        return True
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_unspecified
+    except ValueError:
+        return False
+
+
+def _is_this_apps_mcp(parts: Any) -> bool:
+    """Whether an address reaches this app's own ``/mcp`` endpoint.
+
+    Security invariant: that endpoint offers OpenAlgo's order tools, so a
+    connector pointed at it would let the agent trade outside the order
+    tools' approval and RiskGuard. It is matched on this computer at the app's
+    own port or a reverse proxy's default port, and at the addresses
+    ``HOST_SERVER`` and ``MCP_LOOPBACK_URL`` name.
+    """
+    path = posixpath.normpath("/" + unquote(parts.path or "").lstrip("/")).lower()
+    if path != "/mcp" and not path.startswith("/mcp/"):
+        return False
+    try:
+        address = _host_and_port(parts)
+    except ValueError:
+        return False
+    if _on_this_computer(address[0]):
+        app_port = os.getenv("FLASK_PORT", "5000").strip()
+        return address[1] in {80, 443} or str(address[1]) == app_port
+    return address in _served_addresses()
+
+
+def _host_and_port(parts: Any) -> tuple[str, int | None]:
+    return (parts.hostname or "").lower().rstrip("."), _port(parts.scheme, parts.port)
+
+
+def _served_addresses() -> set[tuple[str, int | None]]:
+    served: set[tuple[str, int | None]] = set()
+    for name in ("HOST_SERVER", "MCP_LOOPBACK_URL"):
+        try:
+            address = _host_and_port(urlsplit((os.getenv(name) or "").strip()))
+        except ValueError:
+            continue
+        if address[0]:
+            served.add(address)
+    return served
 
 
 def _line(raw: Any, label: str, limit: int, *, required: bool = False) -> str:
@@ -494,11 +590,59 @@ def _require_custom(key: str, verb: str) -> agent_db.AgMcpServer:
 
 
 def _clear_test(model: agent_db.AgMcpServer) -> None:
-    model.config_rev = int(model.config_rev or 0) + 1
+    """Retire the row's test and switch it off, written whatever this session last read.
+
+    ``config_rev`` moves in SQL and ``enabled`` is always written, so a switch
+    or a test another request committed since this row was read cannot
+    survive the edit.
+    """
+    model.config_rev = agent_db.AgMcpServer.config_rev + 1
     model.tested_rev = None
     model.last_test_ok = None
     model.last_tested_at = None
     model.last_test_message = None
+    for name in ("tested_rev", "last_test_ok"):
+        flag_modified(model, name)
+
+
+def _switch_off(model: agent_db.AgMcpServer) -> None:
+    model.enabled = False
+    flag_modified(model, "enabled")
+
+
+def _compare_and_set(
+    key: str, rev: int, values: Mapping[str, Any], *, action: str, tested: bool = False
+) -> bool:
+    """Write ``values`` to a row only while its ``config_rev`` is still ``rev``.
+
+    Security invariant: the check is part of the one UPDATE, so an edit, a
+    new key or a test committed between the caller's read and this write
+    makes it write nothing. With ``tested`` the row must also hold a passing
+    test of its current revision.
+
+    Returns:
+        True when the row was written.
+
+    Raises:
+        StoreError: The database refused the write (500).
+    """
+    table = agent_db.AgMcpServer
+    session = agent_db.db_session
+    query = session.query(table).filter(table.key == key, table.config_rev == int(rev))
+    if tested:
+        query = query.filter(table.last_test_ok.is_(True), table.tested_rev == table.config_rev)
+    try:
+        updated = query.update(
+            {**values, "updated_at": agent_db.utcnow()}, synchronize_session=False
+        )
+    except Exception as exc:
+        session.rollback()
+        logger.error("Could not %s MCP connector %s: %s", action, key, type(exc).__name__)
+        raise StoreError("OpenAlgo could not save the connector. Try again.", 500) from None
+    _commit(action, key)
+    if updated:
+        _changed()
+    return bool(updated)
 
 
 def create_custom(
@@ -621,12 +765,14 @@ def update_custom(
     if checked_url != (model.url or ""):
         model.trusted_tools = []
         model.last_test_tools = []
+        flag_modified(model, "trusted_tools")
+        flag_modified(model, "last_test_tools")
     model.title = clean_title
     model.url = checked_url
     model.description = clean_description
     model.use_for = clean_use_for
     model.header_names = names
-    model.enabled = False
+    _switch_off(model)
     _clear_test(model)
     _commit("edit", model.key)
     _changed()
@@ -661,14 +807,29 @@ def set_enabled(key: str, enabled: bool) -> ConnectorRow:
         StoreError: The row is missing (404), or switching on is refused (409).
     """
     model = _require(str(key))
-    if enabled and model.source != SOURCE_BUILTIN and not _snapshot(model).test_current:
-        name = model.title or model.key
+    connector_key = model.key
+    if not enabled:
+        if model.enabled:
+            _switch_off(model)
+            _commit("switch", connector_key)
+            _changed()
+        return _snapshot(_require(connector_key))
+    name = model.title or connector_key
+    builtin = model.source == SOURCE_BUILTIN
+    if not builtin and not _snapshot(model).test_current:
         raise StoreError(f"Test {name} and see it pass before switching it on.", 409)
-    if bool(model.enabled) != bool(enabled):
-        model.enabled = bool(enabled)
-        _commit("switch", model.key)
-        _changed()
-    return _snapshot(_require(model.key))
+    if not model.enabled and not _compare_and_set(
+        connector_key,
+        int(model.config_rev or 0),
+        {"enabled": True},
+        action="switch",
+        tested=not builtin,
+    ):
+        raise StoreError(
+            f"{name} was changed while it was being switched on. Test it again, then switch it on.",
+            409,
+        )
+    return _snapshot(_require(connector_key))
 
 
 def set_trusted_tools(key: str, tools: Any) -> ConnectorRow:
@@ -687,16 +848,30 @@ def set_trusted_tools(key: str, tools: Any) -> ConnectorRow:
         )
     if not isinstance(tools, list) or not all(isinstance(tool, str) for tool in tools):
         raise StoreError("Trusted tools must be a list of tool names.")
+    trading = sorted({tool for tool in tools if tool_rules.is_trading_action(tool)})
+    if trading:
+        raise StoreError(
+            f"{trading[0][:64]} looks like an order or money action. Orders go only through "
+            "OpenAlgo's own order tools, so a connector's tool of that kind is never offered.",
+            409,
+        )
     known = set(_snapshot(model).tested_tool_names)
     unknown = sorted({tool for tool in tools if tool not in known})
     if unknown:
         raise StoreError(
             f"{unknown[0][:64]} is not a tool the last test listed. Test the connector again."
         )
-    model.trusted_tools = sorted(set(tools))
-    _commit("trust", model.key)
-    _changed()
-    return _snapshot(_require(model.key))
+    connector_key = model.key
+    if not _compare_and_set(
+        connector_key,
+        int(model.config_rev or 0),
+        {"trusted_tools": sorted(set(tools))},
+        action="trust",
+    ):
+        raise StoreError(
+            "This connector was changed meanwhile. Test it again, then tick its tools.", 409
+        )
+    return _snapshot(_require(connector_key))
 
 
 def set_module_header(key: str, value: str | None) -> ConnectorRow:
@@ -722,7 +897,7 @@ def set_module_header(key: str, value: str | None) -> ConnectorRow:
     session = agent_db.db_session
     if value is None:
         _drop_all_secrets(session, model.key)
-        model.enabled = False
+        _switch_off(model)
     else:
         _put_secret(session, secret_name(model.key, header), _check_header_value(header, value))
     model.header_names = [header]
@@ -753,16 +928,14 @@ def record_test(
         The row as recorded, or None when the row is gone or changed since
         the test began, in which case nothing is written.
     """
-    session = agent_db.db_session
-    model = _model(str(key))
-    if model is None or int(model.config_rev or 0) != int(rev):
-        return None
-    model.tested_rev = int(rev)
-    model.last_test_ok = bool(ok)
-    model.last_tested_at = agent_db.utcnow()
-    model.last_test_message = str(message or "")[:MAX_TEST_MESSAGE_CHARS] or None
+    values: dict[str, Any] = {
+        "tested_rev": int(rev),
+        "last_test_ok": bool(ok),
+        "last_tested_at": agent_db.utcnow(),
+        "last_test_message": str(message or "")[:MAX_TEST_MESSAGE_CHARS] or None,
+    }
     if ok:
-        model.last_test_tools = [
+        values["last_test_tools"] = [
             {
                 "name": str(tool.get("name"))[:128],
                 "description": str(tool.get("description") or "")[:MAX_TESTED_DESCRIPTION_CHARS],
@@ -774,13 +947,10 @@ def record_test(
             if tool.get("name")
         ]
     try:
-        session.commit()
-    except Exception as exc:
-        session.rollback()
-        logger.error("Could not record the MCP test of %s: %s", key, type(exc).__name__)
+        written = _compare_and_set(str(key), int(rev), values, action="record the test of")
+    except StoreError:
         return None
-    _changed()
-    return _snapshot(model)
+    return get_row(str(key)) if written else None
 
 
 # ---------------------------------------------------------------------------
@@ -849,10 +1019,27 @@ def plan_seed(
     base = mcp_modules.MODULES_DIR if modules_dir is None else Path(modules_dir)
     present = {row.key for row in existing}
     to_add = [row for row in _wanted_rows(modules) if row["key"] not in present]
-    to_remove = [
-        row.key for row in existing if _gone(row, modules, lambda slug: (base / slug).is_dir())
-    ]
+    folders = _module_folders(base)
+    if folders is None:
+        return to_add, []
+    to_remove = [row.key for row in existing if _gone(row, modules, folders.__contains__)]
     return to_add, to_remove
+
+
+def _module_folders(base: Path) -> frozenset[str] | None:
+    """The folder names under ``base``; empty when it does not exist, None when unreadable.
+
+    A row is removed only on proof that its module's folder is gone, so a
+    folder that cannot be listed removes nothing.
+    """
+    try:
+        with os.scandir(base) as entries:
+            return frozenset(entry.name for entry in entries if entry.is_dir())
+    except FileNotFoundError:
+        return frozenset()
+    except OSError:
+        logger.warning("The connector modules folder could not be listed; no row is removed")
+        return None
 
 
 def seed_connector_rows(
