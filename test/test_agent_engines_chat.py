@@ -1136,6 +1136,25 @@ def test_an_engine_only_install_is_not_configured_once_its_engine_is_off(client,
     assert status == 409 and json.loads(text)["configured"] is False
 
 
+def test_an_engine_only_install_is_not_configured_once_its_program_changed(client, engines, ready):
+    set_knobs(engines.home, "claude", version="2.1.301")
+    refresh()
+
+    status, body = ask(client, "get", f"{API}/status")
+    assert status == 200 and body["configured"] is False
+    assert saved_engine()["confinement"] == "confined"
+
+    status, _response, text = send(client, None, surface="chart")
+    assert status == 409 and json.loads(text)["configured"] is False
+
+
+def test_an_engine_only_install_stays_configured_before_its_program_is_checked(client, ready):
+    discovery.reset_state()
+
+    status, body = ask(client, "get", f"{API}/status")
+    assert status == 200 and body["configured"] is True
+
+
 def test_an_engine_on_without_a_passed_test_is_not_added_as_a_model(client):
     """As an engine switched on under the M3 preview is: on, with no safety test."""
     switch_on(client)

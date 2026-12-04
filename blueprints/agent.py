@@ -3248,8 +3248,14 @@ def _persist_turn(recorder: _TurnRecorder, conversation_id: int, username: str) 
 
 
 def _engine_chat_ready() -> bool:
-    """Whether a ready engine row lets the Agent chat answer with no API default."""
-    return agent_db.has_ready_engine_model()
+    """Whether a ready engine row lets the Agent chat answer with no API default.
+
+    Its engine's program must still be the one that passed the safety Test.
+    """
+    return any(
+        not engine_confinement.program_changed(kind, fingerprint)
+        for kind, fingerprint in agent_db.ready_engine_fingerprints().items()
+    )
 
 
 def _not_configured():

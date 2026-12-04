@@ -2288,7 +2288,8 @@ filled in, with its confinement verdict beside it; and these cases:
     otherwise. "Add as model" needs the engine on
     and `confined` (a 400 before any row is written otherwise, even for an
     engine switched on under the preview), and the setup gate needs a row's
-    engine to be on and `confined`. The engine prompt pins its session
+    engine to be on and `confined` with its program unchanged since its Test,
+    compared as the listing does and without writing. The engine prompt pins its session
     section, now the read tools and the rule that there are no order tools;
     the SDK section is the agno turn's when the turn has the read tools,
     worded for tools that run in OpenAlgo's server rather than in the
