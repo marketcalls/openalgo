@@ -709,6 +709,34 @@ def test_the_listing_says_the_program_changed_until_a_turn_sets_it_untested(clie
     assert json.loads(text)["message"] == confinement.untested_turn_sentence("Claude Code")
 
 
+def test_a_turn_that_finds_the_program_changed_records_it_on_the_model_row(client, engines, ready):
+    set_knobs(engines.home, "claude", version="2.1.301")
+    refresh()
+
+    send(client, ready["id"])
+
+    row = agent_db.get_model(ready["id"])
+    assert row is not None and not row.last_test_ok
+    assert row.last_test_error == confinement.untested_turn_sentence("Claude Code")
+
+
+def test_in_docker_every_step_names_docker_before_the_first_check(client, monkeypatch, ready):
+    monkeypatch.setattr(discovery, "in_docker", lambda: True)
+    discovery.reset_state()
+
+    status, body = ask(client, "get", f"{API}/status")
+    assert status == 200 and body["configured"] is False
+    for method, path, payload in (
+        ("put", f"{ENGINES}/claude_code", {"enabled": True}),
+        ("post", f"{ENGINES}/claude_code/test", {}),
+        ("post", f"{ENGINES}/claude_code/models", {"model": None}),
+    ):
+        status, body = ask(client, method, path, payload)
+        assert (status, body["message"]) == (400, discovery.DOCKER_REASON), path
+    _status, _response, text = send(client, ready["id"])
+    assert json.loads(text)["message"] == discovery.DOCKER_REASON
+
+
 @pytest.mark.parametrize("kind,title", [("codex", "Codex"), ("grok", "Grok Build")])
 def test_codex_and_grok_chats_come_later(client, kind, title):
     status, body = ask(client, "put", f"{ENGINES}/{kind}", {"enabled": True})

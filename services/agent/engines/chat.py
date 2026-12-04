@@ -210,11 +210,13 @@ def _unconfined(spec: EngineSpec, switch: agent_engines_db.EngineSwitch) -> bool
 def _changed(spec: EngineSpec, switch: agent_engines_db.EngineSwitch) -> str | None:
     """The refusal for a program that is not the one that passed the Test, or None.
 
-    A mismatch sets the engine back to ``untested``, so the panel offers the Test.
+    A mismatch sets the engine back to ``untested``, so the panel offers the
+    Test, and records that on its model rows.
     """
     if confinement.fingerprint_matches(spec.kind, switch.confined_fingerprint):
         return None
-    agent_engines_db.mark_untested(spec.kind)
+    if agent_engines_db.mark_untested(spec.kind):
+        record_engine_rows(spec)
     return confinement.changed_sentence(spec.title)
 
 
@@ -229,6 +231,9 @@ def enable_refusal(spec: EngineSpec) -> str | None:
     """
     if spec.kind not in CHAT_ENGINES:
         return later_update(spec)
+    never = discovery.never_runs_here(spec)
+    if never is not None:
+        return never
     switch = agent_engines_db.engine_switch(spec.kind)
     if _unconfined(spec, switch):
         return engine_run.kept_off_sentence(spec.title)
@@ -283,7 +288,10 @@ def record_engine_rows(spec: EngineSpec) -> None:
     Raises:
         SQLAlchemyError: The engine's saved switch could not be read.
     """
-    refusal = turn_refusal(spec)
+    _record_rows(spec, turn_refusal(spec))
+
+
+def _record_rows(spec: EngineSpec, refusal: str | None) -> None:
     for row in agent_db.list_models():
         if row.get("provider_kind") != ENGINE_PROVIDER_KIND:
             continue
@@ -381,6 +389,9 @@ def add_engine_model(kind: str, model: Any) -> tuple[dict[str, Any], str]:
     )
     if model is not None and not isinstance(model, str):
         raise not_listed
+    never = discovery.never_runs_here(spec)
+    if never is not None:
+        raise EngineRefusal(never)
     switch = agent_engines_db.engine_switch(kind)
     if not switch.enabled:
         raise EngineRefusal(f"Turn {spec.title} on for chats first, then add it as a model.")

@@ -77,7 +77,7 @@ from services.agent.engines import confinement as engine_confinement
 from services.agent.engines import discovery as engine_discovery
 from services.agent.engines import run as engine_run
 from services.agent.engines.chat import ENGINE_MODEL_REFUSED, ENGINE_PROVIDER_KIND
-from services.agent.engines.spec import EngineSpec, UnknownEngine, current_platform, get_spec
+from services.agent.engines.spec import EngineSpec, UnknownEngine, get_spec
 from services.agent.frames import SSE_HEADERS
 from services.agent.providers import litellm_model_id, reasoning_capable
 from services.agent.safety import audit
@@ -1830,9 +1830,7 @@ def _browser_is_remote() -> bool:
 
 def _engine_unavailable(spec: EngineSpec) -> str | None:
     """Why the engine cannot run on this server at all, or None."""
-    if engine_discovery.in_docker():
-        return engine_discovery.DOCKER_REASON
-    return engine_discovery.unavailable_reason(spec, current_platform())
+    return engine_discovery.never_runs_here(spec)
 
 
 def _saved_engines() -> tuple[dict[str, dict[str, Any]] | None, Any]:
@@ -1909,7 +1907,7 @@ def _engine_snapshot(
         "title": spec.title,
         "available": unavailable is None,
         "unavailable_reason": unavailable,
-        "installed": row["installed"] is not False,
+        "installed": row["installed"] is True or (row["installed"] is None and unavailable is None),
         "path": row["path"],
         "candidates": list(row["candidates"]),
         "cli_path": saved.get("cli_path"),
@@ -3250,10 +3248,12 @@ def _persist_turn(recorder: _TurnRecorder, conversation_id: int, username: str) 
 def _engine_chat_ready() -> bool:
     """Whether a ready engine row lets the Agent chat answer with no API default.
 
-    Its engine's program must still be the one that passed the safety Test.
+    Its engine must run on this server, and its program must still be the one
+    that passed the safety Test.
     """
     return any(
-        not engine_confinement.program_changed(kind, fingerprint)
+        engine_discovery.never_runs_here(get_spec(kind)) is None
+        and not engine_confinement.program_changed(kind, fingerprint)
         for kind, fingerprint in agent_db.ready_engine_fingerprints().items()
     )
 

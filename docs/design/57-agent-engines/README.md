@@ -2305,6 +2305,15 @@ filled in, with its confinement verdict beside it; and these cases:
     engine in the same set; a later engine's row shows the routes'
     "<title> chats come in a later update." instead, which the Test route
     still answers for one.
+  - **Run folders left behind.** A process that stops without its shutdown
+    hooks (the eventlet worker exits at once on SIGTERM) or crashes cannot
+    remove its run folder, which holds that turn's launch files. Each turn
+    start removes the `r-*` and `canary-*` folders in the scratch root that
+    are older than twice the longest turn; conversation folders stay.
+  - **Docker and platforms first.** Inside Docker, or on a platform with no
+    vendor installer, Enable, Add as model, the Test and a turn answer that
+    sentence before any other check, and the setup gate does not count the
+    engine, without waiting for discovery's first check.
   - **The fingerprint** is a SHA-256 of discovery's resolved path, the
     version, and the link target, size and `mtime_ns` of the program and of
     every absolute file in its command (a launcher's script). The listing reads a `confined`

@@ -59,6 +59,7 @@ _os = runtime.original("os")
 
 MAX_ENGINE_PROCESSES = 2
 MAX_ENGINE_TURN_SECONDS = 900.0
+LEFT_BEHIND_AFTER_S = 2 * MAX_ENGINE_TURN_SECONDS
 #: Bytes one turn's stdout may hold before the turn ends incomplete.
 MAX_ENGINE_OUTPUT_BYTES = 64 * 1024 * 1024
 #: Bytes of engine stderr kept per engine per day in ``<LOG_DIR>/engines``.
@@ -244,6 +245,9 @@ def clear_trip(kind: str, saved_at: int | None = None) -> None:
 
 
 def _program(spec: EngineSpec) -> tuple[str, ...]:
+    never = discovery.never_runs_here(spec)
+    if never is not None:
+        raise EngineUnavailable(never)
     state = discovery.current_state(spec.kind)
     title = spec.title
     if state is None:
@@ -698,6 +702,7 @@ class EngineRun:
             cwd = procs.conversation_dir(self.request.conversation_id)
             folder = procs.run_dir(self.run_id)
             self._run_folder = folder
+            procs.remove_left_behind(folder.parent, older_than_s=LEFT_BEHIND_AFTER_S)
             tmp = folder / "tmp"
             tmp.mkdir(mode=0o700, exist_ok=True)
             env = discovery.env_for(self.spec, "turn", tmp_dir=tmp)

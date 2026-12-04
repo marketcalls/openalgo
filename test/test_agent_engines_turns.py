@@ -361,6 +361,17 @@ class TestSpawnLine:
                 assert dump["run_files"][name] == oct(0o600), name
         assert not folder.exists(), "the run folder outlived the turn"
 
+    def test_a_turn_removes_a_run_folder_a_stopped_process_left(self, engines):
+        left = procs.scratch_root(check_markers=False) / "r-left"
+        left.mkdir()
+        (left / "mcp.json").write_text("{}", encoding="utf-8")
+        old = time.time() - engine_run.LEFT_BEHIND_AFTER_S - 60
+        os.utime(left, (old, old))
+
+        play(request())
+
+        assert not left.exists()
+
     def test_a_chosen_model_and_effort_are_passed(self, engines):
         play(request(model="claude-opus-5-5[1m]", effort="high"))
         play(request(model="claude-haiku-4-5", effort="off"))

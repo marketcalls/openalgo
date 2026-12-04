@@ -30,6 +30,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shutil
 import signal
 import stat
 import sys
@@ -380,6 +381,36 @@ def run_dir(run_id: str) -> Path:
     if not _RUN_ID.fullmatch(run_id or ""):
         raise ValueError("bad run id")
     return _private_child(f"r-{run_id}", check_markers=True)
+
+
+_LEFT_BEHIND = re.compile(r"(?:r|canary)-[A-Za-z0-9_-]{1,64}")
+
+
+def remove_left_behind(root: Path, *, older_than_s: float, now: float | None = None) -> None:
+    """Remove the run and canary folders in ``root`` that a stopped process never cleaned up.
+
+    A process stopped by a signal, a crash or a power cut cannot remove its
+    run folder, and the folder still holds that turn's launch files. Only a
+    folder older than ``older_than_s`` goes, which is longer than any turn or
+    safety test lasts, so a folder in use by another OpenAlgo on this machine
+    is never touched. A conversation's working folder is never removed.
+    """
+    horizon = (time.time() if now is None else now) - older_than_s
+    try:
+        entries = list(os.scandir(root))
+    except OSError:
+        return
+    for entry in entries:
+        if not _LEFT_BEHIND.fullmatch(entry.name):
+            continue
+        try:
+            if not entry.is_dir(follow_symlinks=False):
+                continue
+            if entry.stat(follow_symlinks=False).st_mtime > horizon:
+                continue
+            shutil.rmtree(entry.path)
+        except OSError:
+            logger.warning(f"Could not remove the left-behind folder {entry.path}")
 
 
 def private_dir(name: str) -> Path:
