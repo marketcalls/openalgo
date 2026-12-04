@@ -34,6 +34,12 @@ _FAKE_SCRIPTS = {
 }
 
 
+#: Windows PowerShell 5.1 drops an empty argument when it calls a native
+#: program, so ``--tools ""`` would reach a fake as ``--tools`` alone; passed
+#: as ``'""'`` it arrives as the empty string.
+_PS_KEEP_EMPTY_ARGS = "$a = @($args | ForEach-Object { if ($_ -eq '') { '\"\"' } else { $_ } })"
+
+
 def write_launcher(bin_dir: Path, name: str, script: str, args: tuple[str, ...] = ()) -> Path:
     """A launcher called ``name`` in ``bin_dir`` that runs a fixture script with this
     interpreter: an ``sh`` script on POSIX, a ``.cmd`` and ``.ps1`` pair on Windows,
@@ -45,7 +51,7 @@ def write_launcher(bin_dir: Path, name: str, script: str, args: tuple[str, ...] 
         (bin_dir / f"{name}.cmd").write_bytes(cmd)
         quoted = " ".join([f"'{sys.executable}'", f"'{target}'", *(f"'{a}'" for a in args)])
         (bin_dir / f"{name}.ps1").write_text(
-            f"& {quoted} @args\r\nexit $LASTEXITCODE\r\n", encoding="utf-8"
+            f"{_PS_KEEP_EMPTY_ARGS}\r\n& {quoted} @a\r\nexit $LASTEXITCODE\r\n", encoding="utf-8"
         )
         return bin_dir / f"{name}.cmd"
     words = shlex.join([sys.executable, str(target), *args])
@@ -180,6 +186,78 @@ def isolate(
     foreign = guard_children(monkeypatch, tmp_path)
     discovery.reset_state()
     return Isolated(root=tmp_path, home=home, bin=bin_dir, scratch=scratch, foreign=foreign)
+
+
+def scratch_agent_db(monkeypatch, tmp_path: Path):
+    """Every agent table in a scratch SQLite file, as ``agent_db``'s session.
+
+    Returns:
+        ``(session, cleanup)``.
+    """
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import scoped_session, sessionmaker
+    from sqlalchemy.pool import NullPool
+
+    from database import agent_db
+    from services.agent import settings as agent_settings
+
+    engine = create_engine(f"sqlite:///{(tmp_path / 'agent.db').as_posix()}", poolclass=NullPool)
+    agent_db.Base.metadata.create_all(engine)
+    session = scoped_session(sessionmaker(autocommit=False, autoflush=False, bind=engine))
+    monkeypatch.setattr(agent_db, "db_session", session)
+    monkeypatch.setattr(agent_db, "engine", engine)
+    agent_settings.invalidate_cache()
+
+    def cleanup() -> None:
+        agent_settings.invalidate_cache()
+        session.remove()
+        engine.dispose()
+
+    return session, cleanup
+
+
+def agent_app():
+    """A Flask app with the agent blueprint and a stub ``auth.login`` for its redirect."""
+    from flask import Blueprint, Flask
+
+    import blueprints.agent as agent_routes
+
+    app = Flask(__name__)
+    app.config.update(TESTING=True, SECRET_KEY="agent-engines-tests", WTF_CSRF_ENABLED=False)
+    app.register_blueprint(agent_routes.agent_bp)
+    auth_stub = Blueprint("auth", __name__)
+    auth_stub.add_url_rule("/login", "login", lambda: "login")
+    app.register_blueprint(auth_stub)
+    return app
+
+
+def signed_in(app, user: str):
+    """A test client whose session cookie is signed in as ``user``."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    client = app.test_client()
+    with client.session_transaction() as cookie:
+        cookie["logged_in"] = True
+        cookie["user"] = user
+        cookie["login_time"] = datetime.now(ZoneInfo("Asia/Kolkata")).isoformat()
+    return client
+
+
+def bound_marker_walk(monkeypatch, stop: Path) -> None:
+    """Stop the project-marker walk at ``stop``: the folders above a pytest
+    temporary folder belong to the person running the tests."""
+    from services.agent.engines import procs
+
+    stop_at = Path(os.path.normcase(str(stop)))
+
+    def walk(folder):
+        for candidate in (folder, *folder.parents):
+            yield candidate
+            if Path(os.path.normcase(str(candidate))) == stop_at:
+                return
+
+    monkeypatch.setattr(procs, "_ancestor_dirs", walk)
 
 
 def wait_until(predicate, timeout: float = 30.0, poll: float = 0.05) -> bool:

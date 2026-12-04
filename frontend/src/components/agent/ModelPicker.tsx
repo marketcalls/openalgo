@@ -26,16 +26,22 @@
  * The configured default is marked rather than assumed: leaving the picker
  * alone sends no `model_id` and the server resolves its own default, so the
  * label has to say which row that is.
+ *
+ * Engine rows are listed apart, under "Engines", each naming the engine it
+ * runs on. A conversation takes one engine, or API models, for its whole
+ * life, so a row the open conversation would refuse stays listed but disabled,
+ * with the chat route's own sentence as its tooltip.
  */
 
 import { useQuery } from '@tanstack/react-query'
 import { ChevronDown, Search } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { type AgentModel, agentQueryKeys, listModels, type ReasoningEffort } from '@/api/agent'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
@@ -46,6 +52,15 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
+import {
+  type ConversationPin,
+  type EngineTitles,
+  engineKindOf,
+  engineTitle,
+  isEngineModel,
+  pinRefusal,
+  useEngineTitles,
+} from '@/lib/agent/engines'
 import { isSubscriptionModel, SUBSCRIPTION_BADGE } from '@/lib/agent/subscription'
 import { cn } from '@/lib/utils'
 
@@ -75,7 +90,107 @@ export interface ModelPickerProps {
   effort?: ReasoningEffort
   onEffortChange?: (effort: ReasoningEffort) => void
   disabled?: boolean
+  /** Leave engine rows out, on a surface engines do not answer on. */
+  hideEngines?: boolean
+  /** What the open conversation can still take; null or absent takes any model. */
+  pin?: ConversationPin
   className?: string
+}
+
+const BADGE = 'shrink-0 rounded bg-muted px-1 py-px text-[10px] text-muted-foreground'
+
+interface ModelOptionProps {
+  model: AgentModel
+  pin: ConversationPin
+  titles: EngineTitles
+}
+
+function ModelOption({ model, pin, titles }: ModelOptionProps) {
+  const refusal = pinRefusal(model, pin, titles)
+  const engine = isEngineModel(model)
+  return (
+    <DropdownMenuRadioItem
+      value={String(model.id)}
+      disabled={refusal !== null}
+      title={refusal ?? undefined}
+      // The shared item drops pointer events while disabled, which would hide the reason's tooltip.
+      className="text-xs data-[disabled]:pointer-events-auto data-[disabled]:cursor-not-allowed"
+    >
+      <span className="flex min-w-0 flex-1 items-center gap-2">
+        <span className="flex min-w-0 flex-col">
+          <span className="truncate">{model.display_name || model.model_name}</span>
+          {engine && (
+            <span className="truncate text-[10px] text-muted-foreground">
+              runs on {engineTitle(titles, engineKindOf(model))}
+            </span>
+          )}
+        </span>
+        {/* Two rows here can carry the same display name and bill to
+            different places, because eight of the ten chatgpt/ models
+            share a bare name with an openai/ one. A turn should never be
+            ambiguous about which billing path it took, and this is the
+            moment the operator chooses it. */}
+        {isSubscriptionModel(model.model_name) && (
+          <span
+            className={BADGE}
+            title="Runs on your ChatGPT Plus or Pro plan, not on API credits."
+          >
+            {SUBSCRIPTION_BADGE}
+          </span>
+        )}
+        {model.is_default && <span className={BADGE}>default</span>}
+        {/* Each row carries its own configured effort, so switching model
+            does not silently change how hard the next answer thinks. */}
+        <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">
+          {effortLabel(model.default_reasoning_effort)}
+        </span>
+      </span>
+    </DropdownMenuRadioItem>
+  )
+}
+
+interface ModelRowsProps extends Omit<ModelOptionProps, 'model'> {
+  rows: AgentModel[]
+  selectedId: number | null
+  onChange: (id: number | null) => void
+}
+
+function ModelRows({ rows, selectedId, onChange, pin, titles }: ModelRowsProps) {
+  const enginesLabelId = useId()
+  const apiRows = rows.filter((model) => !isEngineModel(model))
+  const engineRows = rows.filter(isEngineModel)
+  return (
+    <DropdownMenuRadioGroup
+      value={selectedId === null ? '' : String(selectedId)}
+      onValueChange={(next) => {
+        const parsed = Number(next)
+        onChange(Number.isFinite(parsed) ? parsed : null)
+      }}
+    >
+      {apiRows.map((model) => (
+        <ModelOption key={model.id} model={model} pin={pin} titles={titles} />
+      ))}
+      {engineRows.length > 0 && (
+        <DropdownMenuGroup aria-labelledby={enginesLabelId}>
+          {apiRows.length > 0 && <DropdownMenuSeparator />}
+          <DropdownMenuLabel
+            id={enginesLabelId}
+            className="text-[11px] tracking-wide text-muted-foreground uppercase"
+          >
+            Engines
+          </DropdownMenuLabel>
+          {engineRows.map((model) => (
+            <ModelOption key={model.id} model={model} pin={pin} titles={titles} />
+          ))}
+        </DropdownMenuGroup>
+      )}
+      {rows.length === 0 && (
+        <p className="px-2 py-3 text-center text-xs text-muted-foreground">
+          No model matches that.
+        </p>
+      )}
+    </DropdownMenuRadioGroup>
+  )
 }
 
 function Placeholder({ text, className }: { text: string; className?: string }) {
@@ -97,6 +212,8 @@ export function ModelPicker({
   effort = 'off',
   onEffortChange,
   disabled = false,
+  hideEngines = false,
+  pin = null,
   className,
 }: ModelPickerProps) {
   const [query, setQuery] = useState('')
@@ -107,7 +224,11 @@ export function ModelPicker({
     staleTime: 60_000,
   })
 
-  const models: AgentModel[] = useMemo(() => (data ?? []).filter((model) => model.enabled), [data])
+  const models: AgentModel[] = useMemo(
+    () => (data ?? []).filter((model) => model.enabled && !(hideEngines && isEngineModel(model))),
+    [data, hideEngines]
+  )
+  const titles = useEngineTitles(models.some(isEngineModel))
   const defaultModel = models.find((model) => model.is_default) ?? null
   // Null means "whatever the server calls default", so the trigger shows that
   // row rather than an empty box the operator has to interpret.
@@ -129,6 +250,7 @@ export function ModelPicker({
 
   const selectedLabel = selected?.display_name || selected?.model_name || 'Select a model'
   const selectedOnPlan = isSubscriptionModel(selected?.model_name)
+  const selectedRefusal = pinRefusal(selected, pin, titles)
   const showSearch = models.length > SEARCH_THRESHOLD
   // Not every model thinks. GPT-4 and GPT-4o take no reasoning effort, and the
   // backend refuses to send one for them whatever is asked, so offering the
@@ -155,49 +277,13 @@ export function ModelPicker({
           />
         </div>
       )}
-      <DropdownMenuRadioGroup
-        value={selectedId === null ? '' : String(selectedId)}
-        onValueChange={(next) => {
-          const parsed = Number(next)
-          onChange(Number.isFinite(parsed) ? parsed : null)
-        }}
-      >
-        {filtered.map((model) => (
-          <DropdownMenuRadioItem key={model.id} value={String(model.id)} className="text-xs">
-            <span className="flex min-w-0 flex-1 items-center gap-2">
-              <span className="truncate">{model.display_name || model.model_name}</span>
-              {/* Two rows here can carry the same display name and bill to
-                  different places, because eight of the ten chatgpt/ models
-                  share a bare name with an openai/ one. A turn should never be
-                  ambiguous about which billing path it took, and this is the
-                  moment the operator chooses it. */}
-              {isSubscriptionModel(model.model_name) && (
-                <span
-                  className="shrink-0 rounded bg-muted px-1 py-px text-[10px] text-muted-foreground"
-                  title="Runs on your ChatGPT Plus or Pro plan, not on API credits."
-                >
-                  {SUBSCRIPTION_BADGE}
-                </span>
-              )}
-              {model.is_default && (
-                <span className="shrink-0 rounded bg-muted px-1 py-px text-[10px] text-muted-foreground">
-                  default
-                </span>
-              )}
-              {/* Each row carries its own configured effort, so switching model
-                  does not silently change how hard the next answer thinks. */}
-              <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">
-                {effortLabel(model.default_reasoning_effort)}
-              </span>
-            </span>
-          </DropdownMenuRadioItem>
-        ))}
-        {filtered.length === 0 && (
-          <p className="px-2 py-3 text-center text-xs text-muted-foreground">
-            No model matches that.
-          </p>
-        )}
-      </DropdownMenuRadioGroup>
+      <ModelRows
+        rows={filtered}
+        selectedId={selectedId}
+        onChange={onChange}
+        pin={pin}
+        titles={titles}
+      />
     </>
   )
 
@@ -215,9 +301,10 @@ export function ModelPicker({
               : `Model ${selectedLabel}, reasoning ${effortLabel(effort)}. Change either.`
           }
           title={
-            selectedOnPlan
+            selectedRefusal ??
+            (selectedOnPlan
               ? 'The next turn runs on your ChatGPT Plus or Pro plan rather than on API credits.'
-              : undefined
+              : undefined)
           }
         >
           <span className="max-w-[12rem] truncate">{selectedLabel}</span>

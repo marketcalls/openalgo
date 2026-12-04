@@ -166,7 +166,7 @@ def test_under_gthread_a_turn_past_its_limit_ends_cleanly(monkeypatch):
     agent = _IdleAgent()
     translator = agent_stream.EventTranslator(1)
     started = time.monotonic()
-    chunks = list(agent_stream._pump(agent, _idle_events, translator, label="test"))
+    chunks = list(agent_stream._pump_agent(agent, _idle_events, translator, label="test"))
     took = time.monotonic() - started
 
     frames = "".join(chunks)
@@ -181,7 +181,7 @@ def test_a_turn_ends_when_the_server_begins_shutting_down():
     translator = agent_stream.EventTranslator(1)
     timer = threading.Timer(0.3, stream_registry.request_drain)
     timer.start()
-    chunks = list(agent_stream._pump(agent, _idle_events, translator, label="test"))
+    chunks = list(agent_stream._pump_agent(agent, _idle_events, translator, label="test"))
     timer.join()
     assert agent_stream.SERVER_STOPPING_MESSAGE in "".join(chunks)
 

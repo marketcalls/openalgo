@@ -109,13 +109,14 @@ const COLUMN_COUNT = 8
 /** How many placeholder rows the first load shows. */
 const SKELETON_ROWS = 3
 
-/** Brand names for the five kinds `ag_provider_model.provider_kind` accepts. */
+/** Names for the kinds `ag_provider_model.provider_kind` accepts. */
 const PROVIDER_LABELS: Record<ProviderKind, string> = {
   openai: 'OpenAI',
   anthropic: 'Anthropic',
   ollama: 'Ollama',
   openai_compatible: 'OpenAI compatible',
   litellm: 'LiteLLM',
+  engine: 'Engine',
 }
 
 /** The kinds whose model reaches an operator-supplied endpoint. */
@@ -586,26 +587,33 @@ export function RegisteredModelsTable() {
                           size="sm"
                           disabled={testing}
                           onClick={() => test.mutate(model.id)}
-                          title={`Send one capped completion to ${providerLabel(model.provider_kind)}`}
+                          title={
+                            model.provider_kind === 'engine'
+                              ? 'Check that this engine is on, installed, up to date and signed in'
+                              : `Send one capped completion to ${providerLabel(model.provider_kind)}`
+                          }
                         >
                           {testing ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
                           ) : null}
                           {testing ? 'Testing' : 'Test'}
                         </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={`Edit ${model.display_name}`}
-                          title="Edit this model"
-                          onClick={() => {
-                            setEditing(model)
-                            setEditKey((value) => value + 1)
-                          }}
-                        >
-                          <Pencil className="h-4 w-4" aria-hidden />
-                        </Button>
+                        {/* An engine row is made and named in the Engines panel; the model routes refuse to change it. */}
+                        {model.provider_kind === 'engine' ? null : (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={`Edit ${model.display_name}`}
+                            title="Edit this model"
+                            onClick={() => {
+                              setEditing(model)
+                              setEditKey((value) => value + 1)
+                            }}
+                          >
+                            <Pencil className="h-4 w-4" aria-hidden />
+                          </Button>
+                        )}
                         <Button
                           type="button"
                           variant="ghost"

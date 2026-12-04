@@ -41,6 +41,7 @@ import blueprints.agent as agent_routes
 from database import agent_db
 from limiter import limiter
 from services.agent.engines import device_login, discovery
+from services.agent.engines.preview import PREVIEW_ENV
 
 SECRET_KEY = "agent-engines-routes-tests"
 USER = "engines-routes-tests"
@@ -73,6 +74,7 @@ SNAPSHOT_KEYS = {
     "account",
     "sign_in_method",
     "confinement",
+    "enabled",
     "reason",
     "install_command",
     "sign_in_kind",
@@ -106,6 +108,7 @@ def engines(monkeypatch, tmp_path, store):
     iso = isolate(monkeypatch, tmp_path)
     for name in SECRET_NAMES:
         monkeypatch.setenv(name, CANARY)
+    monkeypatch.delenv(PREVIEW_ENV, raising=False)
     yield iso
     device_login.reset_state()
     assert wait_until(lambda: not discovery._in_flight, timeout=90)
@@ -284,7 +287,8 @@ def test_the_listing_has_the_engine_snapshot_shape(client, engines):
 
     listing = checked(client)
 
-    assert set(listing) == {"engines", "refreshing", "run_as", "command_shell"}
+    assert set(listing) == {"engines", "refreshing", "run_as", "command_shell", "preview"}
+    assert listing["preview"] is False
     assert listing["command_shell"] == ("powershell" if IS_WINDOWS else "sh")
     assert listing["refreshing"] is False
     assert listing["run_as"] is None or set(listing["run_as"]) == {"user", "home"}
@@ -292,6 +296,7 @@ def test_the_listing_has_the_engine_snapshot_shape(client, engines):
     for row in listing["engines"]:
         assert set(row) == SNAPSHOT_KEYS, row["kind"]
         assert row["confinement"] == "untested" and row["cli_path"] is None
+        assert row["enabled"] is False
         assert isinstance(row["checked_at"], int) and row["checked_at"] >= int(started) - 1
         assert row["account"] is None or isinstance(row["account"], str)
 
@@ -487,7 +492,8 @@ def test_null_or_empty_goes_back_to_the_automatic_search(client, engines, cleare
     "body,expected",
     [
         ({"enabled": True}, "Codex cannot be turned on for chats yet."),
-        ({"cli_path": None, "confinement": "confined"}, "Only the program path can be saved"),
+        ({"cli_path": None, "confinement": "confined"}, "Send either the chat switch or"),
+        ({"cli_path": None, "enabled": False}, "Send either the chat switch or"),
         ({}, "Nothing to update"),
         ({"cli_path": 5}, "Enter the full path to Codex's program"),
         (["cli_path"], "The request body must be a JSON object"),

@@ -424,6 +424,8 @@ export interface MessageProps {
   onRetry?: () => void
   /** True while any turn is streaming. Editing mid-run would race the answer. */
   busy?: boolean
+  /** The plain-text name of the engine the conversation runs on, for the usage line. */
+  engineTitle?: string | null
   className?: string
 }
 
@@ -438,6 +440,7 @@ export const Message = memo(function Message({
   onEdit,
   onRetry,
   busy = false,
+  engineTitle,
   className,
 }: MessageProps) {
   const [editing, setEditing] = useState(false)
@@ -524,7 +527,7 @@ export const Message = memo(function Message({
       {message.pending && onConfirm && (
         <PendingConfirm pending={message.pending} onConfirm={onConfirm} />
       )}
-      {message.usage && <UsageBadge usage={message.usage} />}
+      {message.usage && <UsageBadge usage={message.usage} engineTitle={engineTitle} />}
       {/* Actions last, so they sit under the answer rather than over it. Not
           offered mid-stream: copying half an answer is rarely what was meant. */}
       {!message.streaming && (

@@ -3,7 +3,7 @@
 Persistence for the /agent module: the LLM agent with a chat surface and a
 docked chart surface.
 
-Eight tables, all ``ag_`` prefixed. The prefix is not decoration: this codebase
+Nine tables, all ``ag_`` prefixed. The prefix is not decoration: this codebase
 already carries ``strategy_``, ``sm_`` and ``flow_`` prefixes for unrelated
 things, and "model" and "message" are words several of them would otherwise
 want.
@@ -15,6 +15,7 @@ want.
 - ``ag_message``         what the UI renders
 - ``ag_audit``           append-only record of every mutating tool call
 - ``ag_engine``          per engine CLI: the program path override and its switches
+- ``ag_engine_session``  the engine a conversation runs on, and the engine's session id
 - ``ag_mcp_server``      per MCP connector: its switch, test state and tool trust
 
 Three rules this module exists to hold:
@@ -106,7 +107,11 @@ _settings_cache: LockedTTLCache = LockedTTLCache(maxsize=64, ttl=300)
 # and at the API boundary, where it can return a useful error.
 # ---------------------------------------------------------------------------
 
-PROVIDER_KINDS = ("openai", "anthropic", "ollama", "openai_compatible", "litellm")
+PROVIDER_KINDS = ("openai", "anthropic", "ollama", "openai_compatible", "litellm", "engine")
+
+#: A model row that runs on a coding-agent CLI engine rather than through LiteLLM.
+#: Only the Engines section creates one; ``model_name`` is ``<kind>/<model id>``.
+ENGINE_PROVIDER_KIND = "engine"
 
 # Kinds that address a private endpoint and therefore cannot work without one.
 PROVIDER_KINDS_REQUIRING_BASE_URL = ("ollama", "openai_compatible")
@@ -377,6 +382,44 @@ class AgEngine(Base):
     )
 
 
+class AgEngineSession(Base):
+    """The engine a conversation runs on, written by its first engine turn.
+
+    A conversation is pinned to one engine for its whole life: the row exists
+    from the moment that turn is claimed, and ``engine_session_id`` is filled
+    in once the engine reports the session it resumes from (Claude Code's
+    ``session_id``). A conversation with no row has had no engine turn.
+    """
+
+    __tablename__ = "ag_engine_session"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    conversation_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("ag_conversation.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    engine_kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    engine_session_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        nullable=False,
+        default=lambda: datetime.now(UTC).replace(tzinfo=None),
+        onupdate=lambda: datetime.now(UTC).replace(tzinfo=None),
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "conversation_id", "engine_kind", name="uq_ag_engine_session_conversation_kind"
+        ),
+    )
+
+
 class AgMcpServer(Base):
     """One MCP connector's per-install state.
 
@@ -621,17 +664,40 @@ def secret_to_dict(row: AgSecret) -> dict:
     }
 
 
-def conversation_to_dict(row: AgConversation) -> dict:
-    """One conversation row as plain JSON-safe data."""
+def conversation_to_dict(row: AgConversation, engine_kind: str | None = None) -> dict:
+    """One conversation row as plain JSON-safe data.
+
+    Args:
+        row: The conversation.
+        engine_kind: The engine it runs on (:func:`conversation_engine_kinds`),
+            or None for a conversation that has had no engine turn.
+    """
     return {
         "id": row.id,
         "user_id": row.user_id,
         "title": row.title,
         "surface": row.surface,
         "agno_session_id": row.agno_session_id,
+        "engine_kind": engine_kind,
         "created_at": _iso(row.created_at),
         "updated_at": _iso(row.updated_at),
     }
+
+
+def conversation_engine_kinds(conversation_ids: Sequence[int]) -> dict[int, str]:
+    """The engine each of these conversations runs on; one missing has had no engine turn."""
+    if not conversation_ids:
+        return {}
+    rows = (
+        db_session.query(AgEngineSession.conversation_id, AgEngineSession.engine_kind)
+        .filter(AgEngineSession.conversation_id.in_(list(conversation_ids)))
+        .order_by(AgEngineSession.id.asc())
+        .all()
+    )
+    kinds: dict[int, str] = {}
+    for conversation_id, engine_kind in rows:
+        kinds.setdefault(int(conversation_id), str(engine_kind))
+    return kinds
 
 
 def message_to_dict(row: AgMessage) -> dict:
@@ -1586,7 +1652,8 @@ def list_conversations(
             .limit(limit)
             .all()
         )
-        return [conversation_to_dict(row) for row in rows]
+        kinds = conversation_engine_kinds([row.id for row in rows])
+        return [conversation_to_dict(row, kinds.get(row.id)) for row in rows]
     except Exception:
         logger.exception("Could not list agent conversations for %s", user_id)
         return []
@@ -1623,7 +1690,7 @@ def update_conversation(
             row.agno_session_id = agno_session_id
         row.updated_at = utcnow()
         db_session.commit()
-        return conversation_to_dict(row), None
+        return conversation_to_dict(row, conversation_engine_kinds([row.id]).get(row.id)), None
     except Exception:
         db_session.rollback()
         logger.exception("Could not update agent conversation %s", conversation_id)
@@ -1667,7 +1734,9 @@ def delete_conversation(conversation_id: int, user_id: str) -> tuple[bool, str |
     module offers and growing without bound in a process that never restarts.
 
     The audit rows stay. They are a trade record and they outlive the
-    conversation the trade was typed into.
+    conversation the trade was typed into. The ``ag_engine_session`` row goes,
+    for the same reason as the messages; the engine keeps its own copy of the
+    chat in its own folder.
 
     Args:
         conversation_id: The row id.
@@ -1684,6 +1753,9 @@ def delete_conversation(conversation_id: int, user_id: str) -> tuple[bool, str |
         db_session.query(AgMessage).filter(AgMessage.conversation_id == conversation_id).delete(
             synchronize_session=False
         )
+        db_session.query(AgEngineSession).filter(
+            AgEngineSession.conversation_id == conversation_id
+        ).delete(synchronize_session=False)
         db_session.delete(row)
         db_session.commit()
         return True, None

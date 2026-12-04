@@ -18,15 +18,18 @@ import json
 import time
 from typing import Any
 
-from services.agent.engines.procs import PROBE_POLL_S, PipeReader
+from services.agent.engines.lines import (
+    MAX_LINE_BYTES,
+    LineReader,
+    OutputOverflow,
+    decode_object,
+)
+from services.agent.engines.procs import PROBE_POLL_S
 from utils import real_threading
-from utils.logging import get_logger
 
-logger = get_logger(__name__)
+__all__ = ["MAX_LINE_BYTES", "METHOD_NOT_FOUND", "Channel", "ChannelClosed", "RpcError"]
 
-MAX_LINE_BYTES = 1024 * 1024
 METHOD_NOT_FOUND = -32601
-_READ_CHUNK = 64 * 1024
 
 
 class ChannelClosed(Exception):
@@ -41,14 +44,6 @@ class RpcError(Exception):
         super().__init__(f"JSON-RPC error {self.code}")
 
 
-def _decode(line: bytes) -> dict[str, Any] | None:
-    try:
-        message = json.loads(line)
-    except (ValueError, RecursionError):
-        return None
-    return message if isinstance(message, dict) else None
-
-
 class Channel:
     """One child's stdin and stdout as a JSON-RPC connection.
 
@@ -60,12 +55,7 @@ class Channel:
 
     def __init__(self, proc: Any, *, output_cap: int) -> None:
         self._proc = proc
-        self._reader = PipeReader(proc.stdout)
-        self._pending = bytearray()
-        self._read_total = 0
-        self._output_cap = output_cap
-        self._dropping_line = False
-        self._warned_long_line = False
+        self._lines = LineReader(proc.stdout, output_cap=output_cap)
         self._next_id = 1
 
     def notify(self, method: str, params: object = None) -> None:
@@ -117,13 +107,13 @@ class Channel:
 
     def _next_message(self, deadline: float) -> dict[str, Any]:
         while True:
-            line = self._take_line()
+            line = self._lines.take()
             if line is not None:
-                message = _decode(line)
+                message = decode_object(line)
                 if message is not None:
                     return message
                 continue
-            if self._reader.eof:
+            if self._lines.eof:
                 raise ChannelClosed("the child closed its output")
             if time.monotonic() >= deadline:
                 raise TimeoutError
@@ -131,33 +121,7 @@ class Channel:
                 real_threading.sleep(PROBE_POLL_S)
 
     def _pull(self) -> bool:
-        data = self._reader.read(_READ_CHUNK)
-        if not data:
-            return False
-        self._read_total += len(data)
-        if self._read_total > self._output_cap:
-            raise ChannelClosed("the child wrote more than the channel keeps")
-        self._pending += data
-        return True
-
-    def _take_line(self) -> bytes | None:
-        """The next whole line, ``b""`` for a dropped one, or None until more arrives."""
-        end = self._pending.find(b"\n")
-        if end < 0:
-            if len(self._pending) > MAX_LINE_BYTES:
-                self._pending.clear()
-                self._dropping_line = True
-                self._warn_long_line()
-            return None
-        line = bytes(self._pending[:end])
-        del self._pending[: end + 1]
-        if self._dropping_line or end > MAX_LINE_BYTES:
-            self._dropping_line = False
-            self._warn_long_line()
-            return b""
-        return line
-
-    def _warn_long_line(self) -> None:
-        if not self._warned_long_line:
-            self._warned_long_line = True
-            logger.warning(f"An engine wrote a line over {MAX_LINE_BYTES} bytes; it was dropped")
+        try:
+            return self._lines.pull()
+        except OutputOverflow as exc:
+            raise ChannelClosed("the child wrote more than the channel keeps") from exc

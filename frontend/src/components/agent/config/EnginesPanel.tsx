@@ -15,6 +15,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { CopyButton } from './CopyButton'
+import { EngineChatPreview } from './EngineChatPreview'
 import { EngineDeviceSignIn } from './EngineDeviceSignIn'
 import { EnginePathOverride } from './EnginePathOverride'
 import { type EngineRowState, engineRowState } from './engineRowState'
@@ -273,13 +274,28 @@ function ConfinementNote({ state, title }: { state: EngineRowState; title: strin
   return null
 }
 
+/**
+ * Whether the row offers the chat switch: a usable engine while this server
+ * allows the preview, or one already on, so it can be switched off.
+ */
+function offersChats(preview: boolean, state: EngineRowState, engine: EngineSnapshot): boolean {
+  return preview && (state === 'untested' || state === 'ready' || engine.enabled)
+}
+
+interface RowProps extends RescanProps {
+  engine: EngineSnapshot
+  preview: boolean
+}
+
 function RowBody({
   state,
   engine,
+  preview,
   onRescan,
   rescanBusy,
   commandShell,
-}: { state: EngineRowState; engine: EngineSnapshot } & RescanProps) {
+}: { state: EngineRowState } & RowProps) {
+  const chats = offersChats(preview, state, engine)
   switch (state) {
     case 'loading':
       return (
@@ -312,6 +328,7 @@ function RowBody({
           <Facts engine={engine} />
           <EngineModels engine={engine} />
           <NeedsAttention engine={engine} onRescan={onRescan} rescanBusy={rescanBusy} />
+          {chats ? <EngineChatPreview engine={engine} /> : null}
           <EnginePathOverride engine={engine} />
         </>
       )
@@ -332,19 +349,17 @@ function RowBody({
               commandShell={commandShell}
             />
           )}
-          <ConfinementNote state={state} title={engine.title} />
+          {chats && state === 'untested' ? null : (
+            <ConfinementNote state={state} title={engine.title} />
+          )}
+          {chats ? <EngineChatPreview engine={engine} /> : null}
           <EnginePathOverride engine={engine} />
         </>
       )
   }
 }
 
-function EngineRow({
-  engine,
-  onRescan,
-  rescanBusy,
-  commandShell,
-}: { engine: EngineSnapshot } & RescanProps) {
+function EngineRow({ engine, preview, onRescan, rescanBusy, commandShell }: RowProps) {
   const headingId = useId()
   const state = engineRowState(engine)
 
@@ -359,6 +374,7 @@ function EngineRow({
       <RowBody
         state={state}
         engine={engine}
+        preview={preview}
         onRescan={onRescan}
         rescanBusy={rescanBusy}
         commandShell={commandShell}
@@ -468,6 +484,7 @@ export function EnginesPanel() {
             <EngineRow
               key={engine.kind}
               engine={engine}
+              preview={data?.preview === true}
               onRescan={onRescan}
               rescanBusy={rescanBusy}
               commandShell={data?.command_shell ?? 'sh'}

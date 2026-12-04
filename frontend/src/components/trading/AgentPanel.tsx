@@ -111,9 +111,10 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
   const { configured, loading } = useAgentConfigured()
   const threadRef = useRef<HTMLDivElement>(null)
 
-  // The same model as /agent, remembered in this browser. Effort belongs to
-  // the question, so it is per turn and not remembered.
-  const [modelId, setModelId] = useModelChoice()
+  // The same model as /agent, remembered in this browser, except an engine,
+  // which answers only there. Effort belongs to the question, so it is per
+  // turn and not remembered.
+  const [modelId, setModelId, engineSetAside] = useModelChoice({ engines: false })
   const [effort, setEffort] = useState<ReasoningEffort>('off')
 
   // The trading switch lives on the config page; the panel only reads it, and
@@ -226,6 +227,12 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
                 <AlertDescription className="text-xs">{error}</AlertDescription>
               </Alert>
             )}
+            {engineSetAside && (
+              <p className="text-[11px] leading-snug text-muted-foreground">
+                The engine picked in the Agent chat answers only there, so this panel uses your
+                default model.
+              </p>
+            )}
             {/* Above the box, and withheld while a turn runs: a chip that
                 appeared under a streaming answer would move the composer down
                 mid-read for a suggestion that cannot be acted on yet. */}
@@ -262,6 +269,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
                   effort={effort}
                   onEffortChange={setEffort}
                   disabled={running}
+                  hideEngines
                 />
               }
               onCaptureChart={onCaptureChart}

@@ -63,6 +63,8 @@ __all__ = [
     "CHART_SURFACE_SECTION",
     "CHAT_SURFACE_SECTION",
     "DATA_NOT_INSTRUCTIONS",
+    "ENGINE_CHAT_SURFACE_SECTION",
+    "ENGINE_EXCLUDED_KEYS",
     "INDICATORS_SECTION",
     "LIVE_SECTION",
     "PromptSection",
@@ -74,7 +76,9 @@ __all__ = [
     "TAG_TOOL_RESULT",
     "TAG_USER_TEXT",
     "TAG_WEB_RESULT",
+    "build_engine_system_prompt",
     "build_system_prompt",
+    "engine_runtime_section",
     "escape_attribute",
     "render_sections",
     "runtime_section",
@@ -1288,6 +1292,84 @@ def build_system_prompt(
     sections = sections_for(surface, extra_sections=extra_sections, override=override)
     sections.append(runtime_section(trading_enabled=trading_enabled, analyzer_mode=analyzer_mode))
     volatile = volatile_section(now=now, extra_lines=extra_runtime_lines)
+    if volatile is not None:
+        sections.append(volatile)
+    sections.sort(key=lambda item: item.order)
+    return render_sections(sections, max_chars=max_chars)
+
+
+#: Sections an engine turn leaves out: each teaches a tool or a renderer that
+#: an engine turn does not have.
+ENGINE_EXCLUDED_KEYS: frozenset[str] = frozenset(
+    {
+        TOOL_USE_SECTION.key,
+        INDICATORS_SECTION.key,
+        VISUALIZATION_SECTION.key,
+        LIVE_SECTION.key,
+        OPENUI_LANG_SECTION.key,
+    }
+)
+
+ENGINE_CHAT_SURFACE_SECTION = PromptSection(
+    key="surface",
+    title="THIS SURFACE: THE CHAT PAGE",
+    order=70,
+    body="""
+You are on the full conversation page, running inside the coding agent program
+the operator installed and signed in to on the machine that runs OpenAlgo. Your
+answer is shown as markdown, with code and files as described above.
+""",
+)
+
+
+def engine_runtime_section() -> PromptSection:
+    """The session section for an engine turn, which has no tools in this preview."""
+    return PromptSection(
+        key="runtime",
+        title="THIS SESSION",
+        order=15,
+        body=(
+            "- This is a preview of engine replies, and here you have no tools at all: "
+            "you cannot read market data, quotes, history, positions, holdings, funds or "
+            "orders, and you cannot place, modify or cancel an order, so when the operator "
+            "asks for any of that, or another section tells you to use a tool, say plainly "
+            "that it cannot be done here yet and never answer as though you had done it."
+        ),
+    )
+
+
+def build_engine_system_prompt(
+    *,
+    now: datetime | None = None,
+    override: str | None = None,
+    max_chars: int | None = None,
+) -> str:
+    """Compose the system prompt for one engine turn on the chat surface.
+
+    The same assembly an agno chat turn gets, without the sections in
+    :data:`ENGINE_EXCLUDED_KEYS` and the agno-only sections a caller adds
+    (skills, connectors, web sources), with :func:`engine_runtime_section` in
+    place of the trading and analyzer lines.
+
+    Args:
+        now: Current time in the operator's timezone, or None to omit it.
+        override: The operator's replacement prompt from agent settings. The
+            pinned security rules are kept regardless.
+        max_chars: Character budget. Unpinned sections are dropped to fit.
+
+    Returns:
+        The system prompt text, with the anti-injection rule first.
+    """
+    sections = [
+        section
+        for section in sections_for(
+            "chat",
+            extra_sections=(ENGINE_CHAT_SURFACE_SECTION, engine_runtime_section()),
+            override=override,
+        )
+        if section.key not in ENGINE_EXCLUDED_KEYS
+    ]
+    volatile = volatile_section(now=now)
     if volatile is not None:
         sections.append(volatile)
     sections.sort(key=lambda item: item.order)

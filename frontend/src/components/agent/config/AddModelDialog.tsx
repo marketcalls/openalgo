@@ -28,13 +28,13 @@ import { useId, useState } from 'react'
 import {
   type AgentModel,
   type ApiKeyScope,
+  type ApiProviderKind,
   agentErrorMessage,
   agentQueryKeys,
   type CreateModelPayload,
   createModel,
   listModels,
   type ModelTestResult,
-  type ProviderKind,
   testModel,
 } from '@/api/agent'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -72,7 +72,7 @@ import { cn } from '@/lib/utils'
  * schema change, not a silent addition.
  */
 interface ProviderKindSpec {
-  value: ProviderKind
+  value: ApiProviderKind
   label: string
   needsKey: boolean
   needsBaseUrl: boolean
@@ -135,7 +135,7 @@ const BLOCKED_BASE_URL_HOSTS = new Set([
  *   catalog serves it as one.
  * @returns The matching kind, or OpenAI when nothing was suggested.
  */
-function resolveKind(value: string | undefined): ProviderKind {
+function resolveKind(value: string | undefined): ApiProviderKind {
   const spec = KIND_BY_VALUE.get((value ?? '').trim())
   return spec ? spec.value : 'openai'
 }
@@ -225,7 +225,7 @@ export function AddModelDialog({
   // own field rather than to whichever instance rendered first.
   const fieldId = useId()
 
-  const [kind, setKind] = useState<ProviderKind>(() => resolveKind(providerKind))
+  const [kind, setKind] = useState<ApiProviderKind>(() => resolveKind(providerKind))
   const [modelId, setModelId] = useState(modelName ?? '')
   const [displayName, setDisplayName] = useState(() => suggestDisplayName(modelName ?? ''))
   const [baseUrl, setBaseUrl] = useState('')
@@ -454,7 +454,7 @@ export function AddModelDialog({
               <Select
                 value={kind}
                 onValueChange={(next) => {
-                  setKind(next as ProviderKind)
+                  setKind(next as ApiProviderKind)
                   setFormError(null)
                 }}
               >

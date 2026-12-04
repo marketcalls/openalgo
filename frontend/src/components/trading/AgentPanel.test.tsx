@@ -427,6 +427,49 @@ describe('AgentPanel model choice', () => {
     expect(streams[0].body).not.toHaveProperty('model_id')
   })
 
+  const engineRow = () =>
+    model(5, 'claude_code/default', {
+      provider_kind: 'engine',
+      display_name: 'Claude Code: its default model',
+    })
+
+  it('leaves engine rows out of the picker, because engines answer only in the Agent chat', async () => {
+    models = [...both(), engineRow()]
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+
+    await userEvent.click(await screen.findByRole('button', { name: /gpt-4\.1/ }))
+    await screen.findByRole('menu')
+    expect(screen.getAllByRole('menuitemradio')).toHaveLength(2)
+    expect(screen.queryByText(/Claude Code/)).toBeNull()
+    expect(screen.queryByText('Engines')).toBeNull()
+  })
+
+  it('runs on the default model, with a note, when an engine was picked on /agent', async () => {
+    models = [...both(), engineRow()]
+    localStorage.setItem('oa-agent-model', '5')
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+
+    expect(
+      await screen.findByText(
+        'The engine picked in the Agent chat answers only there, so this panel uses your default model.'
+      )
+    ).toBeVisible()
+    expect(screen.getByRole('button', { name: /gpt-4\.1/ })).toBeInTheDocument()
+    await userEvent.type(box(), 'read this chart{Enter}')
+    await waitFor(() => expect(streams).toHaveLength(1))
+    expect(streams[0].body).not.toHaveProperty('model_id')
+    expect(localStorage.getItem('oa-agent-model')).toBe('5')
+  })
+
+  it('shows no note while the remembered model is an API model', async () => {
+    models = [...both(), engineRow()]
+    localStorage.setItem('oa-agent-model', '2')
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+
+    expect(await screen.findByRole('button', { name: /claude-sonnet-5-5/ })).toBeInTheDocument()
+    expect(screen.queryByText(/answers only there/)).toBeNull()
+  })
+
   it('forgets a remembered model that is no longer enabled and runs the default', async () => {
     models = [model(1, 'gpt-4.1', { is_default: true }), model(2, 'old-model', { enabled: false })]
     localStorage.setItem('oa-agent-model', '2')

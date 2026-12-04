@@ -70,6 +70,10 @@ SSE_HEADERS: Mapping[str, str] = MappingProxyType(
     }
 )
 
+#: ``Usage.billing`` for a turn an engine (the operator's own coding-agent
+#: CLI) ran: it came out of that CLI's own sign-in, so ``cost_usd`` is None.
+BILLING_ENGINE = "engine"
+
 
 class DoneReason(StrEnum):
     """Why a run ended.
@@ -368,13 +372,16 @@ class Usage(Frame):
         cost_usd: Computed locally from LiteLLM's price table, or None when the
             model is absent from it. Showing tokens and admitting the price is
             unknown beats inventing a number. Always None when `billing` is
-            `subscription`: those tokens came out of a plan and have no
-            per-token price, so any figure here would be a false one.
+            `subscription` or `engine`: those tokens came out of a plan or the
+            engine's own sign-in and have no per-token price, so any figure
+            here would be a false one.
         billing: `metered` when the turn is billed per token, `subscription`
-            when it came out of a ChatGPT plan. The two are not distinguishable
-            from `model` alone: eight of the ten subscription models share a
-            bare name with an `openai` one, and a client rendering `$0.00` for a
-            plan turn would be saying it was free. A client that does not know
+            when it came out of a ChatGPT plan, `engine` when an engine CLI ran
+            it on its own sign-in (:data:`BILLING_ENGINE`). The first two are
+            not distinguishable from `model` alone: eight of the ten
+            subscription models share a bare name with an `openai` one, and a
+            client rendering `$0.00` for a plan turn would be saying it was
+            free. A client that does not know
             this field renders tokens and no cost, which is already correct.
         model: The model id the provider billed, as the provider reported it.
         ttft_ms: Milliseconds from the start of the run to its first token.

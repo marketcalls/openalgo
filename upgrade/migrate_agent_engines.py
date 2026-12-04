@@ -2,19 +2,24 @@
 """
 Migration: Agent engines (the Engines section of /agent/config)
 
-Adds ``ag_engine``: one row per coding-agent CLI the operator has saved
-something for, such as a program path override. An engine with no row uses the
-automatic search, is off and is untested. What discovery finds (installed,
-version, sign-in) is kept in memory and asked of the CLI again on every
-refresh, so nothing here is backfilled.
+Adds two tables:
+
+- ``ag_engine``: one row per coding-agent CLI the operator has saved something
+  for, such as a program path override or the chat switch. An engine with no
+  row uses the automatic search, is off and is untested.
+- ``ag_engine_session``: the engine a conversation runs on, written by its
+  first engine turn, with the session id the engine resumes from.
+
+What discovery finds (installed, version, sign-in) is kept in memory and asked
+of the CLI again on every refresh, so nothing here is backfilled.
 
 The DDL is read from the ORM metadata in database/agent_db.py through the
 helpers of migrate_agent.py, which creates and repairs every agent table this
-way, this one included. Arrival orders, all of which this survives:
+way, these two included. Arrival orders, all of which this survives:
 
-1. Fresh install: creates the table.
-2. App started first: ``ensure_agent_tables_exists`` already created it.
-3. migrate_agent.py ran first: it already created it.
+1. Fresh install: creates the tables.
+2. App started first: ``ensure_agent_tables_exists`` already created them.
+3. migrate_agent.py ran first: it already created them.
 4. Run twice: nothing to do the second time.
 
 A column added to the model later is added in place when SQLite allows it, and
@@ -39,7 +44,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
-ENGINE_TABLES = ("ag_engine",)
+ENGINE_TABLES = ("ag_engine", "ag_engine_session")
 #: What reading the agent models raises on a half-finished install: importing
 #: them needs every package and a valid API_KEY_PEPPER (RuntimeError), and
 #: builds an engine from DATABASE_URL; the database itself may be unreadable.

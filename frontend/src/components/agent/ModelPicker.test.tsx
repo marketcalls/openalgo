@@ -1,0 +1,155 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AgentModel } from '@/api/agent'
+import type { ConversationPin } from '@/lib/agent/engines'
+import {
+  claudeSnapshot,
+  codexSnapshot,
+  engineModelRow,
+  listing,
+  modelRow,
+} from '@/test/engineFixtures'
+import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
+import { ModelPicker } from './ModelPicker'
+
+let models: AgentModel[] = []
+
+const getEngines = vi.fn(async () => listing([claudeSnapshot(), codexSnapshot()]))
+
+vi.mock('@/api/agent', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/agent')>()),
+  listModels: async () => models,
+}))
+
+vi.mock('@/api/agentEngines', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/agentEngines')>()),
+  getEngines: () => getEngines(),
+}))
+
+const api = modelRow({ id: 1, is_default: true })
+const claude = engineModelRow('claude_code', 'Claude Code', { id: 2 })
+const codex = engineModelRow('codex', 'Codex', {
+  id: 3,
+  model_name: 'codex/gpt-6-luna',
+  display_name: 'Codex: GPT-6-Luna',
+})
+
+function renderPicker(
+  props: {
+    pin?: ConversationPin
+    hideEngines?: boolean
+    onChange?: (id: number | null) => void
+  } = {}
+) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={client}>
+      <ModelPicker value={null} onChange={props.onChange ?? vi.fn()} {...props} />
+    </QueryClientProvider>
+  )
+}
+
+async function openMenu() {
+  await userEvent.click(await screen.findByRole('button', { name: /^Model / }))
+  return screen.findByRole('menu')
+}
+
+function option(name: RegExp) {
+  return screen.getByRole('menuitemradio', { name })
+}
+
+beforeEach(() => {
+  models = [api, claude, codex]
+  getEngines.mockClear()
+})
+
+describe('ModelPicker engines group', () => {
+  it('lists engine rows under Engines, each naming the engine it runs on', async () => {
+    renderPicker()
+    await openMenu()
+
+    const group = await screen.findByRole('group', { name: 'Engines' })
+    const rows = within(group).getAllByRole('menuitemradio')
+    expect(rows).toHaveLength(2)
+    expect(await within(group).findByText('runs on Claude Code')).toBeInTheDocument()
+    expect(within(group).getByText('runs on Codex')).toBeInTheDocument()
+    expect(within(group).queryByText(/GPT-6\.1 Sol/)).toBeNull()
+    for (const row of [option(/GPT-6\.1 Sol/), ...rows]) {
+      expect(row).not.toHaveAttribute('aria-disabled')
+    }
+  })
+
+  it('disables API models and other engines in a conversation pinned to an engine', async () => {
+    const onChange = vi.fn()
+    renderPicker({ pin: { engine: 'claude_code' }, onChange })
+    await openMenu()
+    await screen.findByText('runs on Claude Code')
+
+    const apiRow = option(/GPT-6\.1 Sol/)
+    expect(apiRow).toHaveAttribute('aria-disabled', 'true')
+    expect(apiRow).toHaveAttribute(
+      'title',
+      'This conversation runs on Claude Code. Start a new conversation to use API models.'
+    )
+    const codexRow = option(/Codex: GPT-6-Luna/)
+    expect(codexRow).toHaveAttribute('aria-disabled', 'true')
+    expect(codexRow).toHaveAttribute(
+      'title',
+      'This conversation runs on Claude Code. Start a new conversation to use Codex.'
+    )
+    const claudeRow = option(/Claude Code: its default model/)
+    expect(claudeRow).not.toHaveAttribute('aria-disabled')
+    expect(claudeRow).not.toHaveAttribute('title')
+
+    await userEvent.click(apiRow)
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('disables every engine in a conversation that has API-model turns', async () => {
+    renderPicker({ pin: 'api' })
+    await openMenu()
+    await screen.findByText('runs on Claude Code')
+
+    expect(option(/GPT-6\.1 Sol/)).not.toHaveAttribute('aria-disabled')
+    expect(option(/Claude Code: its default model/)).toHaveAttribute(
+      'title',
+      'This conversation runs on API models. Start a new conversation to use Claude Code.'
+    )
+    expect(option(/Codex: GPT-6-Luna/)).toHaveAttribute('aria-disabled', 'true')
+  })
+
+  it('says on the trigger why the picked model cannot run in this conversation', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <ModelPicker value={2} onChange={vi.fn()} pin="api" />
+      </QueryClientProvider>
+    )
+
+    const trigger = await screen.findByRole('button', { name: /^Model Claude Code/ })
+    await waitFor(() =>
+      expect(trigger).toHaveAttribute(
+        'title',
+        'This conversation runs on API models. Start a new conversation to use Claude Code.'
+      )
+    )
+  })
+
+  it('leaves engine rows out where engines do not answer, and asks for no engine names', async () => {
+    renderPicker({ hideEngines: true })
+    await openMenu()
+
+    expect(screen.queryByRole('group', { name: 'Engines' })).toBeNull()
+    expect(screen.getAllByRole('menuitemradio')).toHaveLength(1)
+    expect(getEngines).not.toHaveBeenCalled()
+  })
+
+  it('asks for no engine names when no engine row is registered', async () => {
+    models = [api]
+    renderPicker()
+    await openMenu()
+
+    expect(screen.queryByText('Engines')).toBeNull()
+    expect(getEngines).not.toHaveBeenCalled()
+  })
+})

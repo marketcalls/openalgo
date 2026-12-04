@@ -1,0 +1,488 @@
+"""Engine model rows, and the Agent chat turns that run on them.
+
+An engine becomes a model through "Add as model" in the Engines section: an
+``ag_provider_model`` row whose ``provider_kind`` is ``engine`` and whose
+``model_name`` is ``<engine kind>/<model id>`` or ``<engine kind>/default``. It
+has no base URL and no key. A turn on it runs the trader's own signed-in CLI
+through :func:`services.agent.engines.run.claim_turn`, billed to the trader's
+own account with that engine's vendor.
+
+A conversation runs on one engine, or on API models, for its whole life: the
+first engine turn pins it in ``ag_engine_session``.
+
+Every sentence here is shown to the trader, and names an engine by its plain
+title only.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from database import agent_db, agent_engines_db
+from database.agent_db import AgProviderModel
+from services.agent import builder, prompts
+from services.agent import settings as agent_settings
+from services.agent.engines import discovery
+from services.agent.engines import run as engine_run
+from services.agent.engines.preview import preview_enabled
+from services.agent.engines.spec import EngineSpec, UnknownEngine, get_spec
+from services.agent.engines.turn import TurnRequest
+from services.agent.frames import ErrorKind
+from services.agent.safety import audit
+from utils.logging import get_logger
+
+logger = get_logger(__name__)
+
+ENGINE_PROVIDER_KIND = agent_db.ENGINE_PROVIDER_KIND
+DEFAULT_MODEL = "default"
+API_MODELS = "API models"
+ENGINE_MODEL_REFUSED = "Add an engine from Settings, Engines."
+CHAT_ONLY = builder.ENGINE_CHAT_ONLY
+ERROR_KIND_BUSY = "busy"
+
+#: Seconds a turn sent right after Stop waits for the previous turn's reap.
+CLAIM_WAIT_S = 10.0
+
+#: The engines that may be switched on for chats in this release.
+CHAT_ENGINES = frozenset({"claude_code"})
+
+#: The engines whose CLI takes the composer's reasoning effort.
+TAKES_EFFORT = frozenset({"claude_code"})
+
+TRIPWIRE_TOOL_PREFIX = "engine:"
+
+
+class EngineRefusal(Exception):
+    """A request about an engine, refused before anything ran.
+
+    Attributes:
+        sentence: What the trader reads.
+        status: The HTTP status the route answers with.
+        kind: The error ``kind`` the route answers with.
+    """
+
+    def __init__(self, sentence: str, *, status: int = 400, kind: str = ErrorKind.CONFIG) -> None:
+        super().__init__(sentence)
+        self.sentence = sentence
+        self.status = status
+        self.kind = str(kind)
+
+
+@dataclass(frozen=True)
+class EngineModelName:
+    """What an engine row's ``model_name`` names.
+
+    Attributes:
+        engine_kind: The engine's spec kind.
+        model: The engine's model id, or None for the engine's own default.
+    """
+
+    engine_kind: str
+    model: str | None
+
+    @property
+    def model_name(self) -> str:
+        """The row's ``model_name``: ``<engine kind>/<model id or default>``."""
+        return f"{self.engine_kind}/{self.model or DEFAULT_MODEL}"
+
+
+def parse_model_name(model_name: str | None) -> EngineModelName | None:
+    """Read an engine row's ``model_name``; None when it is not one."""
+    kind, slash, model = str(model_name or "").partition("/")
+    if not slash or not kind or not model:
+        return None
+    return EngineModelName(engine_kind=kind, model=None if model == DEFAULT_MODEL else model)
+
+
+def is_engine_row(row: AgProviderModel) -> bool:
+    """Whether a model row runs on an engine."""
+    return bool(row.provider_kind == ENGINE_PROVIDER_KIND)
+
+
+def _requested_row(model_id: Any) -> AgProviderModel | None:
+    if isinstance(model_id, bool):
+        return None
+    text = "" if model_id is None else str(model_id).strip()
+    if not text:
+        return agent_db.get_default_model()
+    try:
+        return agent_db.get_model(int(text))
+    except ValueError:
+        return None
+
+
+def engine_row(model_id: Any) -> AgProviderModel | None:
+    """The enabled engine row a chat request names, or resolves to by default.
+
+    None for an API model, and for anything ``builder.resolve_model`` refuses
+    (an unknown id, a disabled row), so its own answer is the one given.
+    """
+    row = _requested_row(model_id)
+    if row is None or not row.enabled or not is_engine_row(row):
+        return None
+    return row
+
+
+def runs_on(engine_kind: str | None) -> str:
+    """The plain-text name of what a conversation or a model runs on."""
+    if engine_kind is None:
+        return API_MODELS
+    try:
+        return get_spec(engine_kind).title
+    except UnknownEngine:
+        return "an engine"
+
+
+def pin_sentence(current: str | None, wanted: str | None) -> str:
+    """The 409 for a model from outside the engine (or API models) a conversation runs on."""
+    return (
+        f"This conversation runs on {runs_on(current)}. "
+        f"Start a new conversation to use {runs_on(wanted)}."
+    )
+
+
+def _signed_out(spec: EngineSpec) -> str | None:
+    state = discovery.current_state(spec.kind)
+    sign_in = state.sign_in if state is not None else None
+    if sign_in is None or sign_in.signed_in is not False:
+        return None
+    return (
+        f"{spec.title} is signed out on the machine running OpenAlgo. Sign in to it as the "
+        "Engines panel shows, then choose Check again."
+    )
+
+
+def program_refusal(spec: EngineSpec) -> str | None:
+    """Why ``spec``'s program cannot answer now: not checked, unavailable, not
+    installed, outdated, or signed out. None when it can."""
+    return engine_run.unavailable_sentence(spec) or _signed_out(spec)
+
+
+def _kept_off(spec: EngineSpec) -> str:
+    return (
+        f"{spec.title} used one of its own tools in a chat, so OpenAlgo keeps it switched off "
+        "for chats."
+    )
+
+
+def enable_refusal(spec: EngineSpec) -> str | None:
+    """Why ``spec`` may not be switched on for chats now, or None.
+
+    Raises:
+        SQLAlchemyError: The engine's saved switch could not be read.
+    """
+    if not preview_enabled():
+        return (
+            f"{spec.title} cannot be turned on for chats yet. OpenAlgo first has to check "
+            "that its own file and shell tools stay switched off."
+        )
+    if spec.kind not in CHAT_ENGINES:
+        return f"{spec.title} chats come in a later update."
+    if agent_engines_db.engine_switch(spec.kind).confinement == "cannot_confine":
+        return _kept_off(spec)
+    return program_refusal(spec)
+
+
+def turn_refusal(spec: EngineSpec) -> str | None:
+    """Why a chat turn on ``spec`` cannot run now, or None. Also the engine row's test.
+
+    Raises:
+        SQLAlchemyError: The engine's saved switch could not be read.
+    """
+    if not preview_enabled():
+        return (
+            f"Chats on {spec.title} are a preview, and the preview is switched off on this "
+            "server. Choose an API model in a new conversation."
+        )
+    if spec.kind not in CHAT_ENGINES:
+        return f"{spec.title} chats come in a later update."
+    switch = agent_engines_db.engine_switch(spec.kind)
+    if switch.confinement == "cannot_confine":
+        return _kept_off(spec)
+    if not switch.enabled:
+        return f"{spec.title} is switched off for chats. Turn it on in Settings, Engines."
+    return program_refusal(spec)
+
+
+def _spec_of(row: AgProviderModel) -> tuple[EngineSpec, EngineModelName]:
+    target = parse_model_name(str(row.model_name or ""))
+    try:
+        if target is None:
+            raise UnknownEngine(str(row.model_name))
+        return get_spec(target.engine_kind), target
+    except UnknownEngine:
+        raise EngineRefusal(
+            f"{row.display_name} does not name an engine OpenAlgo knows. Remove it from the "
+            "model list and add the engine again from Settings, Engines."
+        ) from None
+
+
+def _model_options(kind: str) -> dict[str, str]:
+    state = discovery.current_state(kind)
+    models = state.models if state is not None else None
+    return {option.id: option.label for option in (models.options if models else ())}
+
+
+def add_engine_model(kind: str, model: Any) -> tuple[dict[str, Any], str]:
+    """Add ``kind`` as a model, with ``model`` or with the engine's own default.
+
+    The row is checked as the engine row test checks it, and the result is
+    recorded, so a ready engine counts as a configured model at once.
+
+    Args:
+        kind: The engine kind.
+        model: A model id from the engine's listed models, or None.
+
+    Returns:
+        ``(row, message)``: the row as ``GET /models`` lists it, and a sentence.
+
+    Raises:
+        UnknownEngine: ``kind`` names no engine.
+        EngineRefusal: 400 for an engine that is off or a model it does not
+            list, 409 for a model already added, 500 when the row could not be
+            written.
+        SQLAlchemyError: The engine's saved switch could not be read.
+    """
+    spec = get_spec(kind)
+    not_listed = EngineRefusal(
+        f"Choose one of the models {spec.title} lists, or its default model."
+    )
+    if model is not None and not isinstance(model, str):
+        raise not_listed
+    if not agent_engines_db.engine_switch(kind).enabled:
+        raise EngineRefusal(f"Turn {spec.title} on for chats first, then add it as a model.")
+
+    if model is None:
+        display_name = f"{spec.title}: its default model"
+    else:
+        label = _model_options(kind).get(model)
+        if label is None:
+            raise not_listed
+        display_name = f"{spec.title}: {label}"
+
+    created, failure = agent_db.create_model(
+        {
+            "provider_kind": ENGINE_PROVIDER_KIND,
+            "model_name": EngineModelName(kind, model).model_name,
+            "display_name": display_name,
+            "base_url": None,
+            "default_reasoning_effort": "off",
+            "supports_reasoning": kind in TAKES_EFFORT,
+            "supports_vision": False,
+            "tools_unreliable": False,
+            "enabled": True,
+        }
+    )
+    if created is None:
+        if failure and "already registered" in failure:
+            raise EngineRefusal(f"{display_name} is already in the model list.", status=409)
+        raise EngineRefusal(
+            f"OpenAlgo could not add {display_name}. Try again.",
+            status=500,
+            kind=ErrorKind.INTERNAL,
+        )
+
+    row_id = int(created["id"])
+    refusal = turn_refusal(spec)
+    agent_db.record_model_test(row_id, refusal is None, refusal)
+    logger.info("Engine model added: %s", display_name)
+    row = agent_db.get_model(row_id)
+    data = agent_db.provider_model_to_dict(row) if row is not None else created
+    message = f"{display_name} is added. Pick it in the Agent chat."
+    return data, message if refusal is None else f"{message} {refusal}"
+
+
+def check_engine_model(row: AgProviderModel) -> tuple[bool, str]:
+    """The engine row's test: is its engine on, installed, current and not signed out.
+
+    The result is recorded as the row's last test, so the setup gate counts a
+    ready engine row like a tested API model.
+
+    Returns:
+        ``(ok, message)``.
+    """
+    try:
+        spec, _target = _spec_of(row)
+    except EngineRefusal as exc:
+        ok, message = False, exc.sentence
+    else:
+        refusal = turn_refusal(spec)
+        ok = refusal is None
+        message = refusal or f"{spec.title} is ready to answer in the Agent chat."
+    agent_db.record_model_test(int(row.id), ok, None if ok else message)
+    return ok, message
+
+
+def api_turn_refusal(conversation_id: int, model_id: Any) -> EngineRefusal | None:
+    """The 409 for an API-model turn in a conversation that runs on an engine, or None.
+
+    None for a request naming an engine row too: one that reaches the API-model
+    path is disabled, and ``builder.resolve_model`` says so.
+
+    Raises:
+        SQLAlchemyError: The pin could not be read.
+    """
+    requested = _requested_row(model_id)
+    if requested is not None and is_engine_row(requested):
+        return None
+    pinned = agent_engines_db.conversation_engine(conversation_id)
+    if pinned is None:
+        return None
+    return EngineRefusal(pin_sentence(pinned.engine_kind, None), status=409, kind=ErrorKind.INPUT)
+
+
+@dataclass(frozen=True)
+class EngineTurn:
+    """An engine turn that passed every check that needs no claim.
+
+    Attributes:
+        spec: The engine.
+        target: The engine and model the row names.
+        session_id: The engine session to resume, or None for a new one.
+    """
+
+    spec: EngineSpec
+    target: EngineModelName
+    session_id: str | None
+
+
+def check_turn(
+    row: AgProviderModel,
+    *,
+    surface: str,
+    has_attachments: bool,
+    conversation_id: int | None,
+) -> EngineTurn:
+    """Every refusal of an engine chat turn that comes before its claim.
+
+    Args:
+        row: The engine row the request resolved to.
+        surface: The request's surface.
+        has_attachments: Whether the request carries any attachment.
+        conversation_id: The existing conversation, or None for a new one.
+
+    Raises:
+        EngineRefusal: 400 ``input`` for another surface or an attachment;
+            400 ``config`` for an engine that is off, missing, outdated or
+            signed out; 409 for a conversation that runs on something else.
+        SQLAlchemyError: A saved switch or pin could not be read.
+    """
+    if surface != "chat" or has_attachments:
+        raise EngineRefusal(CHAT_ONLY, kind=ErrorKind.INPUT)
+    spec, target = _spec_of(row)
+    refusal = turn_refusal(spec)
+    if refusal is not None:
+        raise EngineRefusal(refusal)
+
+    session_id = None
+    if conversation_id is not None:
+        pinned = agent_engines_db.conversation_engine(conversation_id)
+        if pinned is None and agent_engines_db.has_messages(conversation_id):
+            raise EngineRefusal(pin_sentence(None, spec.kind), status=409, kind=ErrorKind.INPUT)
+        if pinned is not None and pinned.engine_kind != spec.kind:
+            raise EngineRefusal(
+                pin_sentence(pinned.engine_kind, spec.kind), status=409, kind=ErrorKind.INPUT
+            )
+        session_id = pinned.session_id if pinned is not None else None
+    return EngineTurn(spec=spec, target=target, session_id=session_id)
+
+
+def system_prompt(now: datetime | None = None) -> str:
+    """The engine turn's system prompt, under the same budget as an agno chat turn."""
+    return prompts.build_engine_system_prompt(
+        now=now or datetime.now(builder.IST),
+        override=agent_settings.get_system_prompt_override(),
+        max_chars=builder.DEFAULT_MAX_PROMPT_CHARS,
+    )
+
+
+def effort_for(turn: EngineTurn, requested: str | None, row: AgProviderModel) -> str | None:
+    """The composer's effort, else the row's default; None for an engine that takes none."""
+    if turn.spec.kind not in TAKES_EFFORT:
+        return None
+    effort = requested or str(row.default_reasoning_effort or "")
+    return effort if effort in agent_db.REASONING_EFFORTS and effort != "off" else None
+
+
+def on_session(report: engine_run.SessionReport) -> None:
+    """Store the session the engine reported, so the next turn resumes it."""
+    agent_engines_db.store_session_id(
+        int(report.conversation_id), report.engine_kind, report.session_id
+    )
+
+
+def on_breach(breach: engine_run.Breach) -> None:
+    """The tripwire fired: switch the engine off, mark it unconfined, and audit it."""
+    title = runs_on(breach.engine_kind)
+    saved = agent_engines_db.switch_off_unconfined(breach.engine_kind, breach.sentence)
+    if not saved:
+        logger.error("The %s tripwire fired but its switch could not be saved", title)
+    audit.append(
+        audit.PHASE_DECISION,
+        f"{TRIPWIRE_TOOL_PREFIX}{breach.engine_kind}",
+        {"reason": breach.reason, "names": list(breach.names)},
+        conversation_id=int(breach.conversation_id),
+        run_id=breach.run_id,
+        risk_verdict=f"tripwire:{breach.reason}",
+        ok=False,
+        response={"engine": title, "message": breach.sentence, "switched_off": saved},
+    )
+
+
+TURN_HOOKS = engine_run.TurnHooks(on_session=on_session, on_breach=on_breach)
+
+
+def claim(
+    turn: EngineTurn,
+    *,
+    conversation_id: int,
+    message: str,
+    user_message_id: int | str,
+    effort: str | None,
+    sign_in_command: str | None,
+) -> engine_run.EngineRun:
+    """Claim the turn, then pin the conversation to its engine under the claim.
+
+    Raises:
+        EngineRefusal: 400 ``config`` for an engine that cannot start a turn;
+            409 for a busy conversation, or one another turn pinned to a
+            different engine meanwhile; 429 when every engine slot is taken.
+        SQLAlchemyError: The pin could not be written; the claim is released.
+    """
+    title = turn.spec.title
+    try:
+        request = TurnRequest(
+            engine_kind=turn.spec.kind,
+            conversation_id=conversation_id,
+            message=message,
+            system_prompt=system_prompt(),
+            user_message_id=user_message_id,
+            model=turn.target.model,
+            effort=effort,
+            session_id=turn.session_id,
+            sign_in_command=sign_in_command,
+        )
+    except ValueError:
+        raise EngineRefusal(
+            f"OpenAlgo cannot pass this model or conversation to {title}. Start a new "
+            "conversation, or add the engine again from Settings, Engines."
+        ) from None
+
+    try:
+        run = engine_run.claim_turn(request, TURN_HOOKS, wait=CLAIM_WAIT_S)
+    except engine_run.EngineUnavailable as exc:
+        raise EngineRefusal(exc.sentence) from None
+    except engine_run.TurnRefused as exc:
+        raise EngineRefusal(exc.sentence, status=exc.status_code, kind=ERROR_KIND_BUSY) from None
+
+    try:
+        pinned = agent_engines_db.pin_conversation(conversation_id, turn.spec.kind)
+    except BaseException:
+        run.abandon()
+        raise
+    if pinned != turn.spec.kind:
+        run.abandon()
+        raise EngineRefusal(pin_sentence(pinned, turn.spec.kind), status=409, kind=ErrorKind.INPUT)
+    return run

@@ -1651,7 +1651,7 @@ Changes to existing data:
 - **A conversation is pinned to one engine.** The first engine turn writes
   `ag_engine_session`. The chat route refuses a model from another engine, or
   an agno model, in that conversation with 409 "This conversation runs on
-  Claude Code. Start a new conversation to use another model". The reverse
+  Claude Code. Start a new conversation to use API models." The reverse
   holds too.
 - **Deleting a conversation** asks an ACP engine that advertises
   `session/delete` to delete its session. Every other engine keeps its own
@@ -1667,6 +1667,7 @@ are module constants, as today (`blueprints/agent.py:80-102`).
 | `GET /engines` | snapshots plus `refreshing`; never waits on a probe |
 | `POST /engines/refresh` | start the single-flight refresh; 202 |
 | `PUT /engines/<kind>` | `{enabled?, cli_path?, command?}`; enabling needs installed, signed in (or not reported) and `confined` for the current fingerprint |
+| `POST /engines/<kind>/models` | "Add as model": `{model}` (null for the engine's default); 201 with the row as `GET /models` lists it |
 | `POST /engines/<kind>/test` | the confinement Test; 200 `{result: pass|inconclusive|fail, message}` |
 | `POST /engines/<kind>/sign-in` | specs with a started login: `{force?}` -> `{flow_id, verification_url, user_code?, expires_at}` |
 | `GET /engines/<kind>/sign-in` | flow status; polled every 2 s while pending |
@@ -2058,7 +2059,8 @@ filled in, with its confinement verdict beside it; and these cases:
   picker change; `ag_engine_session`, pinning and the conversation claim;
   cancel; the turn cap; `usage.billing = "engine"` and the `useAgentStream`
   billing fix; the picker group and `UsageBadge`. There is no bridge yet: the
-  turn has no tools, and enabling is allowed only in a test build.
+  turn has no tools, and enabling is allowed only behind the preview switch
+  (below).
 - **Demo:** a reply streams token by token; Stop ends it and the process is
   gone; reload shows the conversation; a second turn remembers the first
   through `--resume`; an API model in that conversation is refused with the
@@ -2076,6 +2078,48 @@ filled in, with its confinement verdict beside it; and these cases:
   - `test_gthread_agent_engines.py` under real gunicorn runs a turn and a
     cancel, and leaves no slot, no `engine-` thread and no child.
 - **Diagrams:** the agent architecture picture gains the engine path.
+- **Decisions taken in M3:**
+  - **The preview switch.** `AGENT_ENGINES_PREVIEW`, true only for `1` or
+    `true` in any case, read on every request by
+    `services/agent/engines/preview.py` and off by default; `.sample.env`
+    carries it commented out. While it is off, `PUT /engines/<kind>
+    {enabled: true}` keeps the M2 refusal and an engine turn is refused with a
+    `config` sentence. While it is on, Claude Code can be switched on when it
+    is available, installed, current and not signed out; Codex and Grok Build
+    answer "<title> chats come in a later update." The listing carries
+    `preview`, and each snapshot `enabled`.
+  - **No confinement Test yet.** Enabling does not wait for `confined`, since
+    the Test arrives in M4; the launch check and the tripwire guard every
+    turn instead. A breach switches the engine off, saves `cannot_confine`
+    with the sentence, clears the fingerprint and writes an `ag_audit`
+    `decision` row (`tool` `engine:<kind>`, `risk_verdict`
+    `tripwire:<reason>`). Enabling is then refused until M4's Test passes or
+    the program path changes.
+  - **`PUT /engines/<kind>` takes `{enabled}` or `{cli_path}`, one at a
+    time;** both together is a 400.
+  - **"Add as model" is `POST /engines/<kind>/models {model}`**, with `null`
+    for the engine's own default (`<kind>/default`, shown as "<title>: its
+    default model"). The engine must be on and the model in its list; a
+    second add of the same model is a 409. The row's check runs at once and is
+    recorded as its test, so an engine row may become the default. A surface
+    other than the Agent chat, the confirm route and anything else that builds
+    an agno agent refuse an engine row through `builder.EngineOnlyInChat`.
+  - **`POST /models/<id>/test` on an engine row** checks the preview, the
+    switch, the install, the version and the sign-in, until M4's Test.
+    `PATCH /models/<id>` on an engine row changes only `enabled`,
+    `display_name` and `default_reasoning_effort`.
+  - **The pin is written when the turn is claimed**, before the stream opens,
+    with `engine_session_id` empty until `init` reports it, so a first turn
+    that fails still pins the conversation. A conversation with messages and
+    no pin has API-model turns. The 409 names both sides: "This conversation
+    runs on Claude Code. Start a new conversation to use API models." and the
+    reverse. The question is stored before the claim and removed again when
+    the claim is refused.
+  - **Editing a question** (truncation) clears `engine_session_id`, because
+    Claude Code's own session cannot be cut; the next turn starts a new
+    session.
+  - **The setup gate still applies to engine turns**, including the OpenAlgo
+    API key the M4 bridge will need.
 
 ### M4. The bridge with read-only tools, and confinement
 

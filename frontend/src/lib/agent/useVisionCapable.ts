@@ -55,9 +55,9 @@ import {
  * Mirrors `PROVIDER_KINDS` in `services/agent/providers.py`: an
  * `openai_compatible` row is addressed as `openai/{name}` and is looked up in
  * OpenAI's table, and a `litellm` row carries its own prefix, which is why it
- * has none here.
+ * has none here. An engine row is in no catalogue at all.
  */
-const PROVIDER_PREFIX: Record<ProviderKind, string> = {
+const PROVIDER_PREFIX: Record<Exclude<ProviderKind, 'engine'>, string> = {
   openai: 'openai',
   anthropic: 'anthropic',
   ollama: 'ollama',
@@ -82,7 +82,7 @@ interface CatalogTarget {
  */
 function catalogTarget(model: AgentModel): CatalogTarget | null {
   const name = (model.model_name || '').trim()
-  if (!name) return null
+  if (!name || model.provider_kind === 'engine') return null
   const prefix = PROVIDER_PREFIX[model.provider_kind] ?? ''
   if (prefix) {
     return {

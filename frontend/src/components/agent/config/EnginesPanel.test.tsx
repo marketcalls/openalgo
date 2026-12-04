@@ -8,7 +8,7 @@ import {
   listing,
   signInFlow,
 } from '@/test/engineFixtures'
-import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
+import { fireEvent, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import { EnginesPanel } from './EnginesPanel'
 import { type EngineRowState, engineRowState } from './engineRowState'
 
@@ -20,6 +20,8 @@ const api = vi.hoisted(() => ({
   getEngineSignIn: vi.fn(),
   cancelEngineSignIn: vi.fn(),
   signOutEngine: vi.fn(),
+  setEngineEnabled: vi.fn(),
+  addEngineModel: vi.fn(),
 }))
 
 vi.mock('@/api/agentEngines', async (importOriginal) => ({
@@ -617,5 +619,157 @@ describe('EnginesPanel', () => {
     expect(await screen.findByText('OpenAlgo could not list the engines.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
     expect(container.textContent).not.toMatch(/404|status code/)
+  })
+})
+
+describe('EnginesPanel chat preview', () => {
+  const claudeModels = {
+    source: 'openalgo' as const,
+    default: 'claude-opus-5-5',
+    options: [
+      { id: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
+      { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' },
+    ],
+  }
+
+  function chatSwitch(region: HTMLElement) {
+    return within(region).queryByRole('switch', { name: 'Use for chats (preview)' })
+  }
+
+  it('looks exactly as before while the server does not allow the preview', async () => {
+    served = listing([claudeSnapshot({ enabled: true, models: claudeModels })])
+    renderPanel()
+
+    const claude = await row('Claude Code')
+    expect(chatSwitch(claude)).toBeNull()
+    expect(within(claude).queryByRole('button', { name: 'Add as model' })).toBeNull()
+    expect(within(claude).getByText(/cannot be used for chats yet/)).toBeVisible()
+  })
+
+  it('offers the switch on a usable engine only, with the safety sentence', async () => {
+    served = listing(
+      [
+        claudeSnapshot(),
+        codexSnapshot({ signed_in: false }),
+        grokSnapshot({ installed: false, path: null, candidates: [], version: null }),
+      ],
+      { preview: true }
+    )
+    renderPanel()
+
+    const claude = await row('Claude Code')
+    expect(chatSwitch(claude)).not.toBeChecked()
+    expect(
+      within(claude).getByText(
+        'The safety test for this arrives in a later update, so for now OpenAlgo starts Claude Code with its own tools switched off and checks its report on every reply.'
+      )
+    ).toBeVisible()
+    expect(within(claude).queryByText(/cannot be used for chats yet/)).toBeNull()
+    expect(within(claude).queryByRole('button', { name: 'Add as model' })).toBeNull()
+
+    expect(chatSwitch(await row('Codex'))).toBeNull()
+    expect(chatSwitch(await row('Grok Build'))).toBeNull()
+  })
+
+  it('turns an engine on and shows the server sentence', async () => {
+    served = listing([claudeSnapshot({ models: claudeModels })], { preview: true })
+    api.setEngineEnabled.mockImplementation(async () => {
+      served = listing([claudeSnapshot({ models: claudeModels, enabled: true })], { preview: true })
+      return { data: served.engines[0], message: 'Claude Code answers in the Agent chat now.' }
+    })
+    renderPanel()
+
+    const claude = await row('Claude Code')
+    await userEvent.click(chatSwitch(claude) as HTMLElement)
+
+    expect(api.setEngineEnabled).toHaveBeenCalledWith('claude_code', true)
+    expect(await within(claude).findByRole('status')).toHaveTextContent(
+      'Claude Code answers in the Agent chat now.'
+    )
+    expect(chatSwitch(claude)).toBeChecked()
+    expect(within(claude).getByRole('button', { name: 'Add as model' })).toBeVisible()
+  })
+
+  it("shows the server's refusal when an engine cannot be turned on", async () => {
+    served = listing([codexSnapshot()], { preview: true })
+    api.setEngineEnabled.mockRejectedValue(serverRefusal('Codex chats come in a later update.'))
+    renderPanel()
+
+    const codex = await row('Codex')
+    await userEvent.click(chatSwitch(codex) as HTMLElement)
+
+    expect(await within(codex).findByText('Codex chats come in a later update.')).toBeVisible()
+    expect(chatSwitch(codex)).not.toBeChecked()
+    expect(codex.textContent).not.toContain('status code')
+  })
+
+  it('keeps the switch on an engine that is on but no longer usable, so it can be turned off', async () => {
+    served = listing([claudeSnapshot({ enabled: true, signed_in: false })], { preview: true })
+    api.setEngineEnabled.mockResolvedValue({
+      data: claudeSnapshot({ enabled: false, signed_in: false }),
+      message: '',
+    })
+    renderPanel()
+
+    const claude = await row('Claude Code')
+    expect(chatSwitch(claude)).toBeChecked()
+    await userEvent.click(chatSwitch(claude) as HTMLElement)
+
+    expect(api.setEngineEnabled).toHaveBeenCalledWith('claude_code', false)
+    expect(await within(claude).findByRole('status')).toHaveTextContent(
+      'Claude Code is off for chats.'
+    )
+  })
+
+  it("adds the engine's own default model", async () => {
+    served = listing([claudeSnapshot({ enabled: true, models: claudeModels })], { preview: true })
+    api.addEngineModel.mockResolvedValue({
+      data: { id: 9, display_name: 'Claude Code: its default model' },
+      message: 'Added Claude Code: its default model. Pick it in the Agent chat.',
+    })
+    renderPanel()
+
+    const claude = await row('Claude Code')
+    expect(within(claude).getByRole('combobox', { name: 'Model to add' })).toHaveTextContent(
+      'Its default model'
+    )
+    await userEvent.click(within(claude).getByRole('button', { name: 'Add as model' }))
+
+    expect(api.addEngineModel).toHaveBeenCalledWith('claude_code', null)
+    expect(await within(claude).findByRole('status')).toHaveTextContent(
+      'Added Claude Code: its default model. Pick it in the Agent chat.'
+    )
+  })
+
+  it('adds a listed model, marks the default, and shows a refusal for one already added', async () => {
+    served = listing([claudeSnapshot({ enabled: true, models: claudeModels })], { preview: true })
+    api.addEngineModel.mockRejectedValue(
+      Object.assign(new Error('Request failed with status code 409'), {
+        response: {
+          status: 409,
+          data: { status: 'error', message: 'Claude Code: Claude Sonnet 5.5 is already added.' },
+        },
+      })
+    )
+    renderPanel()
+
+    const claude = await row('Claude Code')
+    fireEvent.keyDown(within(claude).getByRole('combobox', { name: 'Model to add' }), {
+      key: 'ArrowDown',
+    })
+    const options = await screen.findAllByRole('option')
+    expect(options.map((option) => option.textContent)).toEqual([
+      'Its default model',
+      'Claude Opus 5.5 (default)',
+      'Claude Sonnet 5.5',
+    ])
+    fireEvent.click(screen.getByRole('option', { name: 'Claude Sonnet 5.5' }))
+    await userEvent.click(within(claude).getByRole('button', { name: 'Add as model' }))
+
+    expect(api.addEngineModel).toHaveBeenCalledWith('claude_code', 'claude-sonnet-5-5')
+    expect(
+      await within(claude).findByText('Claude Code: Claude Sonnet 5.5 is already added.')
+    ).toBeVisible()
+    expect(claude.textContent).not.toContain('409')
   })
 })

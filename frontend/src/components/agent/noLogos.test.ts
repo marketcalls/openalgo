@@ -146,6 +146,7 @@ describe('no logos on vendor surfaces', () => {
       'components/agent/config/DeviceCodeCard.tsx',
       'components/agent/config/EngineDeviceSignIn.tsx',
       'components/agent/config/EnginePathOverride.tsx',
+      'components/agent/config/EngineChatPreview.tsx',
       'components/agent/config/CopyButton.tsx',
       'components/agent/config/ChatGptSubscriptionPanel.tsx',
       'components/agent/config/chatGptSignIn.ts',
@@ -170,6 +171,7 @@ describe('no logos on vendor surfaces', () => {
     expect(present).toContain('components/agent/config/ChatGptSubscriptionPanel.tsx')
     expect(present).toContain('components/agent/ChatGptSignInAgainBanner.tsx')
     expect(present).toContain('components/agent/UsageBadge.tsx')
+    expect(present).toContain('components/agent/ModelPicker.tsx')
 
     const found = present.flatMap((file) =>
       offences(readFileSync(join(SRC, file), 'utf8'), LOGO_RULES).map((name) => `${file}: ${name}`)

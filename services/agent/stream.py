@@ -81,6 +81,15 @@ open `scoped_session`s. Those are thread-local, so the Flask
 ones this thread opened. It calls `remove_all_scoped_sessions()` in its own
 `finally` for exactly the reason `utils/db_sessions.py` exists.
 
+Engine turns
+------------
+
+An engine turn crosses the same way. :func:`_pump` takes a `start` callable
+that starts the producer thread and a `cancel` callable, so the agno run and
+an engine CLI's `engine-<kind>-out` thread share the green half: heartbeats,
+the burst yield, the server-stopping end and the cancel on a dropped
+connection.
+
 None of this can be reproduced on the dev server: `uv run app.py` patches
 nothing, so every primitive here behaves correctly whatever it is made of.
 """
@@ -88,9 +97,9 @@ nothing, so every primitive here behaves correctly whatever it is made of.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from services.agent import chatgpt_oauth
 from services.agent.catalog import estimate_cost
@@ -116,6 +125,9 @@ from services.agent.tools.mcp import MCP_ACTION_TOOL, approval_arguments
 from utils import real_threading, runtime, stream_registry
 from utils.db_sessions import remove_all_scoped_sessions
 from utils.logging import get_logger
+
+if TYPE_CHECKING:
+    from services.agent.engines.run import EngineRun
 
 logger = get_logger(__name__)
 
@@ -1469,24 +1481,33 @@ def _ending_message(deadline: float | None) -> str | None:
     return None
 
 
+#: Starts a turn's producer: given the pump's real queue, its real stop event
+#: and its handle, it starts the real thread that fills the queue and returns
+#: that thread, or None when nothing could start (the queue then holds the
+#: frames that say so).
+StartTurn = Callable[[Any, Any, _RunHandle], Any]
+
+#: Asks a turn to stop. Called on the green side; it must not block.
+CancelTurn = Callable[[_RunHandle], None]
+
+
 def _pump(
-    agent: Any,
-    make_iterator: Callable[[], Iterator[Any]],
-    translator: EventTranslator,
+    start: StartTurn,
+    cancel: CancelTurn,
     *,
-    label: str,
+    max_seconds: float | None,
 ) -> Iterator[str]:
-    """Run an agno stream on a real thread and yield SSE text from the hub.
+    """Run a turn's producer on a real thread and yield SSE text from the hub.
 
     This generator is the green half of the crossing. It never blocks on the
     queue and never waits on anything the producer holds.
 
     Args:
-        agent: The agno agent, needed only to cancel the run.
-        make_iterator: Builds the agno event iterator. Called on the producer
-            thread.
-        translator: The per-run translator.
-        label: Short name for the thread, for a stack dump to be readable.
+        start: Starts the producer thread; called once, on the first read.
+        cancel: Stops the turn when the client leaves or the stream is cut
+            short before the turn finished.
+        max_seconds: How long the turn may run before the stream cuts it
+            short, or None for no limit here.
 
     Yields:
         SSE text: `data:` frames, and `:` heartbeat comments while quiet.
@@ -1494,15 +1515,9 @@ def _pump(
     queue = real_threading.Queue(maxsize=QUEUE_MAXSIZE)
     stop = real_threading.Event()
     handle = _RunHandle()
-    deadline = time.monotonic() + MAX_TURN_SECONDS if runtime.gthread_active() else None
+    deadline = time.monotonic() + max_seconds if max_seconds is not None else None
 
-    thread = real_threading.Thread(
-        target=_producer,
-        args=(agent, make_iterator, translator, queue, stop, handle),
-        name=f"agent-{label}",
-        daemon=True,
-    )
-    thread.start()
+    thread = start(queue, stop, handle)
 
     client_gone = False
     cut_short = False
@@ -1529,7 +1544,7 @@ def _pump(
             # Read liveness first. If the thread is already gone and the queue
             # then reads empty, nothing further can arrive; the other order
             # would let the sentinel land in the gap and be dropped.
-            alive = thread.is_alive()
+            alive = thread is not None and thread.is_alive()
             try:
                 item = queue.get_nowait()
             except real_threading.Empty:
@@ -1567,8 +1582,8 @@ def _pump(
                 "client disconnected" if client_gone else "reached its end",
                 handle.run_id or "unknown",
             )
-            request_cancel(agent, handle.run_id)
-        if not real_threading.join(thread, timeout=JOIN_TIMEOUT_SECONDS):
+            cancel(handle)
+        if thread is not None and not real_threading.join(thread, timeout=JOIN_TIMEOUT_SECONDS):
             # Daemon, so it cannot hold the process open, and it drops its work
             # the moment it looks at the stop event. Worth a line because a
             # thread outliving its stream is how a worker slowly fills up.
@@ -1577,6 +1592,44 @@ def _pump(
                 handle.run_id or "unknown",
                 JOIN_TIMEOUT_SECONDS,
             )
+
+
+def _pump_agent(
+    agent: Any,
+    make_iterator: Callable[[], Iterator[Any]],
+    translator: EventTranslator,
+    *,
+    label: str,
+) -> Iterator[str]:
+    """Run an agno stream through :func:`_pump`.
+
+    Args:
+        agent: The agno agent, needed only to cancel the run.
+        make_iterator: Builds the agno event iterator. Called on the producer
+            thread.
+        translator: The per-run translator.
+        label: Short name for the thread, for a stack dump to be readable.
+
+    Yields:
+        SSE text, as :func:`_pump` does.
+    """
+
+    def start(queue: Any, stop: Any, handle: _RunHandle) -> Any:
+        thread = real_threading.Thread(
+            target=_producer,
+            args=(agent, make_iterator, translator, queue, stop, handle),
+            name=f"agent-{label}",
+            daemon=True,
+        )
+        thread.start()
+        return thread
+
+    def cancel(handle: _RunHandle) -> None:
+        request_cancel(agent, handle.run_id)
+
+    yield from _pump(
+        start, cancel, max_seconds=MAX_TURN_SECONDS if runtime.gthread_active() else None
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1634,7 +1687,7 @@ def stream_run(
             **run_kwargs,
         )
 
-    return _pump(agent, _start, translator, label="run")
+    return _pump_agent(agent, _start, translator, label="run")
 
 
 def stream_continue(
@@ -1717,7 +1770,30 @@ def stream_continue(
             **continue_kwargs,
         )
 
-    return _pump(agent, _start, translator, label="continue")
+    return _pump_agent(agent, _start, translator, label="continue")
+
+
+def stream_engine_turn(run: EngineRun) -> Generator[str, None, None]:
+    """Stream one claimed engine turn as SSE text.
+
+    The run's own ``engine-<kind>-out`` thread is the producer, and it enforces
+    the engine turn cap in every runtime, so the pump sets none. Heartbeats,
+    the burst yield and the server-stopping end apply as for an agno turn.
+
+    Args:
+        run: From ``services.agent.engines.run.claim_turn``. Started on the
+            first read; a stream that is never read leaves the run unstarted,
+            for ``run.abandon`` to release.
+
+    Yields:
+        SSE text: ``start``, ``token``, ``reasoning``, ``usage``, ``error`` and
+        ``done`` frames, and heartbeat comments.
+    """
+
+    def cancel(_handle: _RunHandle) -> None:
+        run.cancel()
+
+    yield from _pump(run.start, cancel, max_seconds=None)
 
 
 def _resolve_requirements(
@@ -1796,5 +1872,6 @@ __all__ = [
     "EventTranslator",
     "request_cancel",
     "stream_continue",
+    "stream_engine_turn",
     "stream_run",
 ]

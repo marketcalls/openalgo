@@ -5,7 +5,10 @@ A version or status probe is a child process waited on with the unpatched
 worker, so a probe waited on from a greenlet freezes every request until the
 CLI answers (8 s at worst per probe, several probes per refresh). Discovery
 therefore probes only on the ``engine-probe`` real thread, and request code
-only reads the cached snapshot or waits with ``real_threading.wait_for``.
+only reads the cached snapshot or waits with ``real_threading.wait_for``. An
+engine turn's CLI is likewise spawned, written to and read on the turn's own
+``engine-<kind>-in`` and ``-out`` real threads, and its stream greenlet only
+drains a real queue.
 
 Each case runs in a subprocess, because ``eventlet.monkey_patch()`` cannot be
 undone, and asserts on elapsed time and hub ticks rather than return values,
@@ -78,6 +81,7 @@ def run_case(engines, body: str) -> subprocess.CompletedProcess:
         OA_TEST_REPO=str(REPO),
         OA_TEST_DIR=str(REPO / "test"),
         OA_TEST_SCRATCH=str(engines.scratch),
+        OA_TEST_ROOT=str(engines.root),
         LOG_TO_FILE="False",
         LOG_DIR=str(engines.root / "log"),
     )
@@ -396,6 +400,105 @@ def test_listing_codex_models_on_the_probe_thread_leaves_the_hub_ticking(engines
         assert stopped["source"] is None and "took longer" in stopped["note"], stopped
         gap = longest_gap(ticks, start, end)
         assert gap < 0.5, f"the hub stalled for {gap:.2f}s while Codex listed its models"
+        print("OK")
+        """,
+    )
+    assert_ok(result)
+
+
+TURN_PREAMBLE = """
+from services.agent import stream as agent_stream
+from services.agent.engines import run as engine_run
+from services.agent.engines.turn import TurnRequest
+
+stop_at = os.path.normcase(os.environ["OA_TEST_ROOT"])
+
+
+def walk(folder):
+    for candidate in (folder, *folder.parents):
+        yield candidate
+        if os.path.normcase(str(candidate)) == stop_at:
+            return
+
+
+procs._ancestor_dirs = walk
+
+discovery.request_refresh()
+while discovery.engine_rows()["refreshing"]:
+    eventlet.sleep(0.05)
+
+
+def claim():
+    return engine_run.claim_turn(
+        TurnRequest(engine_kind="claude_code", conversation_id=1, message="hi", system_prompt="S")
+    )
+"""
+
+
+def run_turn_case(engines, body: str) -> subprocess.CompletedProcess:
+    return run_case(engines, TURN_PREAMBLE + textwrap.dedent(body))
+
+
+def test_an_engine_turn_of_2000_deltas_streams_while_the_hub_ticks(engines):
+    """The CLI is spawned, written to and read on the turn's own real threads;
+    the greenlet only drains the queue, yielding every 64 frames."""
+    set_knobs(engines.home, "claude", turn="stream", deltas=2000)
+    result = run_turn_case(
+        engines,
+        """
+        g, ticks = hub_ticker()
+        eventlet.sleep(0.1)
+
+        start = time.monotonic()
+        run = claim()
+        chunks = list(agent_stream.stream_engine_turn(run))
+        end = time.monotonic()
+        g.kill()
+
+        text = "".join(chunks)
+        assert text.count('"type":"token"') == 2000, text[-2000:]
+        assert '"type":"done","reason":"stop"' in text, text[-2000:]
+        assert run.released.is_set()
+        gap = longest_gap(ticks, start, end)
+        assert gap < 0.5, f"the hub stalled for {gap:.2f}s while the turn streamed"
+        print("OK")
+        """,
+    )
+    assert_ok(result)
+
+
+def test_stopping_an_engine_turn_from_a_greenlet_leaves_the_hub_ticking(engines):
+    """Stop only sets a real Event; the tree kill and the reap run on the
+    turn's ``-out`` thread."""
+    set_knobs(engines.home, "claude", turn="hang")
+    result = run_turn_case(
+        engines,
+        """
+        run = claim()
+        chunks = []
+
+        def drain():
+            for chunk in agent_stream.stream_engine_turn(run):
+                chunks.append(chunk)
+
+        reader = eventlet.spawn(drain)
+        began = time.monotonic()
+        while '"type":"token"' not in "".join(chunks):
+            assert time.monotonic() - began < 60, "the turn never answered"
+            eventlet.sleep(0.05)
+
+        g, ticks = hub_ticker()
+        eventlet.sleep(0.1)
+        start = time.monotonic()
+        assert engine_run.cancel_run(run.run_id)
+        reader.wait()
+        end = time.monotonic()
+        g.kill()
+
+        assert '"type":"done","reason":"cancelled"' in "".join(chunks), chunks[-3:]
+        assert run.released.is_set()
+        gap = longest_gap(ticks, start, end)
+        assert gap < 0.5, f"the hub stalled for {gap:.2f}s while the turn was stopped"
         print("OK")
         """,
     )
