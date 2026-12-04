@@ -84,6 +84,24 @@ jobs:
             test/test_migrate_sandbox_charges.py \
             test/test_sandbox_charges_api.py \
             test/test_charges_api.py \
+            test/test_agent_engines_discovery.py \
+            test/test_agent_engines_procs.py \
+            test/test_agent_engines_status.py \
+            test/test_agent_engines_device_login.py \
+            test/test_agent_engines_routes.py \
+            test/test_agent_engines_eventlet.py \
+            test/test_migrate_agent_engines.py \
+            test/test_agent_chatgpt_models.py \
+            test/test_agent_chatgpt_oauth.py \
+            test/test_agent_chatgpt_wiring.py \
+            test/test_chatgpt_sign_in_tool.py \
+            test/test_agent_litellm_import_race.py \
+            test/test_migrate_chatgpt_plan_sign_in.py \
+            test/test_agent_mcp.py \
+            test/test_agent_mcp_connectors.py \
+            test/test_agent_mcp_tool_names.py \
+            test/test_agent_connector_modules.py \
+            test/test_migrate_agent_mcp_connectors.py \
             -v --timeout=60
 
   # The web server launcher, booted for real. install/openalgo-gunicorn.sh is
@@ -199,6 +217,7 @@ jobs:
             test/test_eventlet_cross_thread_locks.py \
             test/test_sqlite_lock_cooperative.py \
             test/test_agent_stream_eventlet.py \
+            test/test_agent_engines_eventlet.py \
             test/test_telegram_startup.py \
             test/test_telegram_startup_isolation.py \
             test/test_gthread_deploy_eventlet.py \
@@ -256,9 +275,11 @@ jobs:
         run: .venv/bin/python -m pytest test/test_gthread_*.py -o addopts="" --timeout=120 -rs
 
   # Windows (development installs), macOS and native Linux ARM64 run the
-  # portable runtime, lifecycle, session, shutdown and sandbox money tests.
-  # Shell launcher/systemd/Docker tests stay in the Linux migration job.
-  # The ARM64 cell installs eventlet so the default-worker lifecycle cases run.
+  # portable runtime, lifecycle, session, shutdown and sandbox money tests,
+  # and the agent engine, ChatGPT sign-in and MCP connector tests: finding a
+  # CLI, starting and stopping its processes and writing its files differ on
+  # each. Shell launcher/systemd/Docker tests stay in the Linux migration job.
+  # The ARM64 cell installs eventlet so the default-worker cases run.
   gthread-platforms:
     needs: backend-lint
     runs-on: ${{ matrix.runner }}
@@ -295,6 +316,24 @@ jobs:
           test/test_gthread_memory_streaming.py
           test/test_gthread_memory_flow.py
           test/test_broker_keys.py
+          test/test_gthread_agent_engines.py
+          test/test_gthread_agent_mcp_store.py
+          test/test_agent_engines_discovery.py
+          test/test_agent_engines_procs.py
+          test/test_agent_engines_status.py
+          test/test_agent_engines_device_login.py
+          test/test_agent_engines_routes.py
+          test/test_agent_engines_eventlet.py
+          test/test_migrate_agent_engines.py
+          test/test_agent_chatgpt_models.py
+          test/test_agent_chatgpt_oauth.py
+          test/test_agent_chatgpt_wiring.py
+          test/test_chatgpt_sign_in_tool.py
+          test/test_migrate_chatgpt_plan_sign_in.py
+          test/test_agent_mcp_connectors.py
+          test/test_agent_mcp_tool_names.py
+          test/test_agent_connector_modules.py
+          test/test_migrate_agent_mcp_connectors.py
           -o addopts="" --timeout=120 -rs
 
   # Frontend linting
