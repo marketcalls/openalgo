@@ -5,6 +5,45 @@ Guidance for Claude Code working in this repository. This file carries what is
 constraints, and conventions. Structure, commands, and config are discoverable —
 read them from the repo.
 
+## Rules at a glance
+
+One line per rule; the section in brackets holds the reason and the detail.
+Read that section before changing the area it covers.
+
+**Money and orders**
+
+1. An order path decides once, under the lock, and never on a global switch. [Invariants]
+2. Risk rules (stops, targets, trailing, combined limits) live in `services/risk/` and are never reimplemented. [Invariants]
+3. Sandbox charges come from `sandbox/charges.py` and land in the fill's own commit. [Invariants]
+4. Broker keys: `.env` first, one broker at a time, read when called. A broker login is started by the server and its answer is checked. [Invariants]
+5. A second device logging in never tears down the shared broker feed. The ZeroMQ bus: SUB binds, PUBs connect. [Invariants]
+
+**Runtime**
+
+6. Every change is correct under eventlet (the default), gthread and the dev server, and behaviour-neutral under eventlet. Use the shared helpers; no `asyncio` in request code. [Runtime Constraints]
+7. Nothing blocks, or is blocked, across the eventlet boundary. [Invariants]
+8. The gthread suite passes on Linux or WSL before every commit and pull request. [Runtime Constraints]
+9. Every session, file, socket, thread and subprocess is created the shared way; run `fd-audit` after touching one. SQLite uses `NullPool`. [Conventions, Invariants]
+
+**Data**
+
+10. Database access goes through the ORM, and every schema change ships an idempotent migration in `upgrade/`. [Conventions]
+
+**Code**
+
+11. Always `uv`. Log with `get_logger(__name__)` and `logger.exception()`; never `print` or `traceback`. [Conventions]
+12. Run `uv run python scripts/lint_changed.py` before every commit: new files are formatted and pass strict Ruff and mypy, changed lines pass the base Ruff rules. [Code quality]
+13. Comments say why, not what. Every new function is typed. Catch the narrowest exception. A fix ships with a test that fails without it. [Code quality]
+14. One concern per pull request, and a change is done only when the definition of done holds. [Code quality]
+
+**What traders see**
+
+15. Every message names the cause and the next action, never a status code or a protocol term. [Conventions]
+16. **Sandbox** and **Live**, never "paper trading"; never "arm" on any screen. [Conventions]
+17. No icons or emoji anywhere, the PR attribution line included. [Conventions]
+18. Nothing is published without its changelog stanza. [Conventions]
+19. A new page needs its three registrations, and an architecture change updates the docs diagrams. [Architecture]
+
 ## Overview
 
 OpenAlgo is a production algorithmic trading platform: Flask backend, React 19
@@ -910,10 +949,12 @@ Test it against a *copy of a real database forced back to the old schema*, not
 only a fresh one. A migration that works on an empty database and fails on a
 populated one is the common failure.
 
-**Style.** Python: Ruff (`uv run ruff check . --fix`, `uv run ruff format .`),
-config in `pyproject.toml`; 4 spaces, Google-style docstrings. React/TypeScript:
-Biome (`frontend/biome.json`), functional components with hooks, PascalCase
-component files, TanStack Query for server state.
+**Style.** Python: Ruff, config in `pyproject.toml` (base) and
+`ruff-strict.toml` (new files); 4 spaces, Google-style docstrings. Before every
+commit run `uv run python scripts/lint_changed.py` (see **Code quality**), not a
+whole-tree `ruff --fix` or `ruff format .`, which rewrites files you did not
+touch. React/TypeScript: Biome (`frontend/biome.json`), functional components
+with hooks, PascalCase component files, TanStack Query for server state.
 
 **Commits.** Conventional Commits: `feat:`, `fix:`, `docs:`, `refactor:`, `chore:`.
 
@@ -1014,6 +1055,144 @@ closed unmerged), and the agent only ever runs `stream=True` anyway.
 LiteLLM's entries win automatically once it ships a name, so drop that name from
 `SUPPLEMENTAL` in the bump that brings it. At 1.106.6 the map is empty; keep the
 file anyway, since the remote map is already a model ahead of the bundle.
+
+## Code quality
+
+These rules keep the code readable for the next person and safe for the trader
+whose orders run through it. A rule a tool can check is checked by the tool named
+here; the rest are for the author and the reviewer.
+
+### Lint what you change: scripts/lint_changed.py
+
+Run `uv run python scripts/lint_changed.py` before every commit (`--fix` formats
+and fixes new files first). CI runs it as `backend-lint-changed` on every pull
+request, and it blocks the merge.
+
+- **A file the branch adds** is formatted, passes mypy with the `[tool.mypy]`
+  settings in `pyproject.toml`, and passes `ruff-strict.toml` in full:
+  no unused imports, no `print`, no `except Exception` outside a boundary, no
+  function call in an argument default, no commented-out code, a type on every
+  argument and on every public return, at most complexity 12, 12 branches,
+  6 arguments and 60 statements per function, and no `traceback.print_exc`,
+  `format_exc` or `print_exception`. Files under `test/` may leave arguments
+  and returns unannotated and exceed the argument and statement limits; files
+  under `scripts/` and `upgrade/` may print.
+- **A file the branch modifies** passes the base rules in `pyproject.toml` on the
+  lines it changes, and stays formatted if it was formatted before. A one-line
+  fix is never turned into a reformat of an old file. Formatting an old file is
+  its own commit (`style: format <file>`), never mixed into a behaviour change.
+- **A file in a folder Ruff excludes** (`db/`, `strategies/`), new or modified,
+  is not linted or type-checked; the script lists each one it skips.
+- The whole-tree `ruff check .` and `ruff format --check .` jobs stay advisory
+  while the backlog is worked down (about 1,000 findings and 536 unformatted
+  files on 3 Dec 2026). Bring old files up to the strict set by cleaning them,
+  never by loosening the rules.
+- **Never silence a correctness rule** (`F`, `B`, `BLE`, `TID251`). A boundary
+  catch needs no `# noqa`: Ruff (0.16) does not flag `except Exception:` when
+  the handler calls `logger.exception(...)`. A `# noqa` on any other rule names
+  its code and its reason on the same line:
+  `# noqa: PLR0912 (one branch per broker status code, mirroring the broker's table)`.
+
+### Comments say what the code cannot
+
+Write a comment for: why a non-obvious choice was made; a fact forced from
+outside the code (a broker or exchange API quirk, with the broker and the date it
+was seen); a security invariant or a known open risk; a link to an upstream
+issue; and the Google-style docstring of a public module, class or function.
+
+Do not narrate what the next line does, restate a name, keep history for its own
+sake ("used to", "no longer", pull request or issue numbers: git has them), leave
+commented-out code, or draw banners. A past failure that explains why the code is
+the way it is belongs in the comment once, as the reason. When code needs a
+paragraph to explain a surprise, change the code instead: a better name, a type,
+an extracted function, one shared helper.
+
+### Types
+
+- Every function in a new file is annotated, and the file is type-checked by
+  mypy: a possible `None`, a wrong return type or a call with the wrong
+  arguments fails the commit. Test files under `test/` may leave arguments and
+  returns unannotated (the `test/**` ignores in `ruff-strict.toml` and the
+  `test.*` mypy override). A function changed in an old file is annotated by
+  its author; review checks that, not the tool. Imported old modules are read
+  for their types but their own errors are not reported. `Any` only where data
+  crosses a JSON or broker boundary, narrowed to a dataclass or `TypedDict` as
+  soon as it is parsed. A `# type: ignore` names its error code and the reason.
+- TypeScript is `strict`. No new `any`, `as unknown as` or `@ts-ignore`; a
+  `@ts-expect-error` carries the reason and is only for a library's own type bug.
+
+### Size and shape
+
+- A function does one thing. Past the strict limits, split it.
+- Routes stay thin: validate the request, call a function in `services/`, shape
+  the response. Business rules, broker calls and database writes live in
+  `services/` and `database/`, where they can be tested without Flask.
+- A file past about 1,000 lines is split by responsibility before more is added
+  to it. A new feature gets its own module rather than growing the largest files
+  (`blueprints/agent.py`, `database/agent_db.py`).
+- One definition of each thing. Search `utils/` and the shared helpers under
+  **Runtime Constraints** before writing a helper; a second copy drifts from the
+  first.
+- Names use the trader's terms and this platform's words (see **Conventions**).
+  No `data2`, `tmp`, `helper`, `mgr`, or abbreviations a newcomer must decode.
+
+### Errors
+
+- Catch the narrowest exception you can act on. `except Exception` belongs only
+  at a boundary (a route, a thread or job loop, a broker adapter's outermost
+  call) and always logs with `logger.exception()`.
+- Never swallow an error silently. If ignoring one is right, the comment says
+  why and the code logs it at debug level.
+- Validate input once, at the boundary (route, tool or API schema); the code
+  behind it trusts the validated type.
+- What a user reads follows the trader-message rule in **Conventions**.
+
+### Tests
+
+- A bug fix ships with a test that fails without the fix.
+- A new service function, route or agent tool gets tests for the normal path and
+  for each refusal.
+- Tests never touch a live broker account, a real `.env` or the operator's
+  databases: use fixtures, temporary directories and fakes. A test that needs the
+  network is skipped unless explicitly enabled.
+- A test's name states the behaviour it checks
+  (`test_order_refused_when_market_closed`), not the function it calls.
+
+### Dependencies
+
+Adding a package is a decision, and the pull request says why:
+
+- its licence is compatible with AGPL-3.0 (MIT, BSD, Apache-2.0, ISC, MPL-2.0 and
+  LGPL are; proprietary, unlicensed, SSPL and non-commercial licences are not);
+- it is maintained (a release within the last year) and does not duplicate a
+  package already in `uv.lock` or `frontend/package-lock.json`;
+- it is added with `uv add` (or `npm install` in `frontend/`), and the lock file
+  is committed with it. `pip-audit` in CI stays green.
+
+### Pull requests
+
+- One concern per pull request: a refactor, a dependency bump and a behaviour
+  change go separately.
+- Aim for under about 400 changed lines, not counting tests, lock files and
+  generated files. A larger change is split into steps that each leave main
+  working.
+- The description says what changed, why, how it was verified (the commands and
+  their results), and what is not covered.
+
+### Definition of done
+
+A change is done when all of these hold, and not before:
+
+1. `uv run python scripts/lint_changed.py` passes (Ruff and mypy).
+2. The change's tests pass, and the gthread suite passes on Linux or WSL (see
+   **Runtime Constraints**).
+3. If `frontend/` changed: `npm run lint`, `npm run test:run` and `npm run build`
+   pass there, and the **`react-audit`** skill has run.
+4. **`fd-audit`** has run for anything that opens a file descriptor or grows a
+   cache or registry, and **`verify`** backs every claim that something is fixed
+   or safe.
+5. A schema change has its migration, and a change a user can see has its
+   changelog stanza and docs (see **Conventions**).
 
 ## Frontend build
 

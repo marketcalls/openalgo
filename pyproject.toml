@@ -228,6 +228,27 @@ ignore = [
 [tool.ruff.lint.isort]
 known-first-party = ["broker", "blueprints", "database", "services", "utils", "restx_api", "extensions", "limiter", "cors", "csp"]
 
+# scripts/lint_changed.py runs mypy on the Python files a branch adds. Imported
+# modules are read for their types but their own errors are not reported, so a
+# new file is not held responsible for the code it calls.
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "."
+explicit_package_bases = true
+follow_imports = "silent"
+ignore_missing_imports = true
+check_untyped_defs = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+strict_equality = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = ["test.*"]
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+
 # This is not a distributable Python package — tell setuptools not to discover packages
 [tool.setuptools]
 packages = []
@@ -275,6 +296,7 @@ analysis = [
 dev = [
     "bandit[sarif]>=1.9.3",
     "detect-secrets>=1.5.0",
+    "mypy>=2.4.1",
     "pip-audit>=2.10.0",
     # Pulled in transitively via pip-api -> pip-audit; pinned here to satisfy
     # Dependabot's advisories on the lockfile (PYSEC-2026-196 -> >=26.1.2,
