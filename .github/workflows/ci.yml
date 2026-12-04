@@ -25,12 +25,47 @@ jobs:
           enable-cache: true
           python-version: "3.12"
       - run: uv sync --dev
+      # Blocking, unlike the checks below: an undefined name is a NameError
+      # waiting for its code path, and the tree has none.
+      - name: No undefined names
+        run: uv run ruff check . --select F821
       - name: Ruff lint check
         run: uv run ruff check .
         continue-on-error: true  # Pre-existing warnings in broker modules
       - name: Ruff format check
         run: uv run ruff format --check .
         continue-on-error: true  # Pre-existing formatting in broker modules
+
+  # Blocking: new Python files meet ruff-strict.toml in full, and modified files
+  # pass the base rules on the lines they change (scripts/lint_changed.py). The
+  # whole-tree checks above stay advisory until the backlog is cleared.
+  backend-lint-changed:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          python-version: "3.12"
+      - run: uv sync --dev
+      - name: Lint the changed Python files
+        # github.event.before is all zeros when a push creates the branch, and
+        # absent from the clone after a force push.
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            BASE="origin/$BASE_REF"
+          elif [[ ! "$BEFORE" =~ ^0*$ ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            BASE="$BEFORE"
+          else
+            BASE=HEAD~1
+          fi
+          uv run python scripts/lint_changed.py --base "$BASE"
 
   # Backend tests (CI-safe subset - no broker credentials needed)
   # Matrixed across every Python the project supports (pyproject requires-python >=3.12).
@@ -50,6 +85,7 @@ jobs:
       - name: Run CI-safe tests
         run: |
           uv run pytest test/test_log_location.py test/test_navigation_update.py \
+            test/test_lint_changed.py \
             test/test_history_service_source_validation.py \
             test/test_historify_custom_timeframes.py \
             test/test_gthread_historify_writes.py \
@@ -78,6 +114,7 @@ jobs:
             test/test_migrate_market_holidays.py \
             test/test_broker_keys.py \
             test/test_broker_callback_logging.py \
+            test/test_dhan_sandbox_reconnect.py \
             test/test_flow_scheduler_resilience.py \
             test/test_latency_groups.py \
             test/sandbox/test_charges.py \
@@ -586,7 +623,7 @@ jobs:
   # assembles them into a single Docker Hub manifest list under the
   # canonical tags (:latest, :<sha>).
   docker-build:
-    needs: [backend-lint, backend-test, frontend-build, security-scan, gunicorn-boot, eventlet-fallback, gthread-gates, gthread-migration, gthread-platforms]
+    needs: [backend-lint, backend-lint-changed, backend-test, frontend-build, security-scan, gunicorn-boot, eventlet-fallback, gthread-gates, gthread-migration, gthread-platforms]
     # Skip for fork PRs (secrets not available)
     if: github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'push'
     strategy:
