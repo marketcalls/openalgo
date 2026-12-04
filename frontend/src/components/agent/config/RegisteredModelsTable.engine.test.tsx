@@ -2,20 +2,24 @@
  * An engine row in the model list never offers to become the default. An
  * engine answers only in the Agent chat, so a default that names one would
  * leave every other surface with nothing to run on; the server refuses it too.
+ * Its Edit offers only what the server changes on one.
  */
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentModel } from '@/api/agent'
-import { render, screen } from '@/test/test-utils'
+import { render, screen, userEvent, within } from '@/test/test-utils'
 import { RegisteredModelsTable } from './RegisteredModelsTable'
 
 let models: AgentModel[] = []
 
+const updateModel = vi.hoisted(() => vi.fn())
+
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   listModels: async () => models,
+  updateModel,
   getChatGptStatus: async () => {
     throw new Error('Not Found')
   },
@@ -51,8 +55,19 @@ function wrap(node: ReactElement) {
   return render(<QueryClientProvider client={client}>{node}</QueryClientProvider>)
 }
 
+const claudeRow = (overrides: Partial<AgentModel> = {}) =>
+  model({
+    id: 2,
+    provider_kind: 'engine',
+    model_name: 'claude_code/default',
+    display_name: 'Claude Code: its default model',
+    has_api_key: false,
+    ...overrides,
+  })
+
 beforeEach(() => {
   models = []
+  updateModel.mockReset()
 })
 
 describe('RegisteredModelsTable and engine rows', () => {
@@ -74,5 +89,43 @@ describe('RegisteredModelsTable and engine rows', () => {
     })
     expect(engine).toBeDisabled()
     expect(screen.getByRole('radio', { name: 'Make GPT-5.4 the default model' })).toBeEnabled()
+  })
+
+  it('edits an engine row with only its name, its switch and its reasoning effort', async () => {
+    models = [model(), claudeRow({ supports_reasoning: true })]
+    updateModel.mockImplementation(async (id: number, payload: Partial<AgentModel>) => ({
+      ...claudeRow({ supports_reasoning: true }),
+      id,
+      ...payload,
+    }))
+    const user = userEvent.setup()
+    wrap(<RegisteredModelsTable />)
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Edit Claude Code: its default model' })
+    )
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('switch', { name: 'Enabled' })).toBeChecked()
+    expect(within(dialog).getByRole('combobox', { name: 'Default reasoning effort' })).toBeVisible()
+    for (const absent of [
+      'Supports reasoning',
+      'Supports vision',
+      'Unreliable at tool calling',
+      'API key',
+      'Base URL',
+    ]) {
+      expect(within(dialog).queryByText(absent)).toBeNull()
+    }
+
+    const name = within(dialog).getByLabelText('Display name')
+    await user.clear(name)
+    await user.type(name, 'Claude for markets')
+    await user.click(within(dialog).getByRole('switch', { name: 'Enabled' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Save changes' }))
+
+    expect(updateModel).toHaveBeenCalledWith(2, {
+      display_name: 'Claude for markets',
+      enabled: false,
+    })
   })
 })

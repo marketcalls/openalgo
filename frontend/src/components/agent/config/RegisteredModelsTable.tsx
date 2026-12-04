@@ -602,22 +602,19 @@ export function RegisteredModelsTable() {
                           ) : null}
                           {testing ? 'Testing' : 'Test'}
                         </Button>
-                        {/* An engine row is made and named in the Engines panel; the model routes refuse to change it. */}
-                        {model.provider_kind === 'engine' ? null : (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={`Edit ${model.display_name}`}
-                            title="Edit this model"
-                            onClick={() => {
-                              setEditing(model)
-                              setEditKey((value) => value + 1)
-                            }}
-                          >
-                            <Pencil className="h-4 w-4" aria-hidden />
-                          </Button>
-                        )}
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={`Edit ${model.display_name}`}
+                          title="Edit this model"
+                          onClick={() => {
+                            setEditing(model)
+                            setEditKey((value) => value + 1)
+                          }}
+                        >
+                          <Pencil className="h-4 w-4" aria-hidden />
+                        </Button>
                         <Button
                           type="button"
                           variant="ghost"
@@ -782,7 +779,9 @@ interface EditModelDialogProps {
  * The provider and the model id are read only, because the server refuses to
  * change either: a different model is a different row, not an edit. Everything
  * else is editable, and the payload carries only what actually changed, so a
- * save is never a blind overwrite of fields the operator did not touch.
+ * save is never a blind overwrite of fields the operator did not touch. An
+ * engine row offers only what the server changes on one: its name, whether it
+ * is on, and its reasoning effort when its engine takes one.
  *
  * The API key field is the subtle part. It starts empty even when a key is
  * configured, because no endpoint in this module ever returns a secret, and it
@@ -806,6 +805,7 @@ function EditModelDialog({ model, open, onOpenChange, onSaved }: EditModelDialog
   const [toolsUnreliable, setToolsUnreliable] = useState(model.tools_unreliable)
   const [error, setError] = useState<string | null>(null)
 
+  const engine = model.provider_kind === 'engine'
   const needsBaseUrl = NEEDS_BASE_URL.includes(model.provider_kind)
   // A plan model is registered as `litellm`, which normally does want a key.
   // This one cannot have one: it runs on the OAuth session from the
@@ -874,7 +874,9 @@ function EditModelDialog({ model, open, onOpenChange, onSaved }: EditModelDialog
         <DialogHeader>
           <DialogTitle>Edit model</DialogTitle>
           <DialogDescription>
-            The provider and the model id cannot change. Register the other model instead.
+            {engine
+              ? 'An engine model can be switched on or off, renamed or given a reasoning effort here. Its engine signs in on its own, in Settings, Engines.'
+              : 'The provider and the model id cannot change. Register the other model instead.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -985,13 +987,15 @@ function EditModelDialog({ model, open, onOpenChange, onSaved }: EditModelDialog
               checked={enabled}
               onCheckedChange={setEnabled}
             />
-            <ToggleRow
-              id="edit-model-reasoning"
-              label="Supports reasoning"
-              hint="Lets a turn ask for a thinking effort."
-              checked={supportsReasoning}
-              onCheckedChange={setSupportsReasoning}
-            />
+            {!engine && (
+              <ToggleRow
+                id="edit-model-reasoning"
+                label="Supports reasoning"
+                hint="Lets a turn ask for a thinking effort."
+                checked={supportsReasoning}
+                onCheckedChange={setSupportsReasoning}
+              />
+            )}
             {supportsReasoning && (
               <div className="space-y-1.5 pl-1">
                 <Label htmlFor="edit-model-effort">Default reasoning effort</Label>
@@ -1009,20 +1013,24 @@ function EditModelDialog({ model, open, onOpenChange, onSaved }: EditModelDialog
                 </Select>
               </div>
             )}
-            <ToggleRow
-              id="edit-model-vision"
-              label="Supports vision"
-              hint="Lets a turn attach an image."
-              checked={supportsVision}
-              onCheckedChange={setSupportsVision}
-            />
-            <ToggleRow
-              id="edit-model-tools"
-              label="Unreliable at tool calling"
-              hint="This agent is entirely tool driven, so mark a model that cannot be trusted with a function call."
-              checked={toolsUnreliable}
-              onCheckedChange={setToolsUnreliable}
-            />
+            {!engine && (
+              <>
+                <ToggleRow
+                  id="edit-model-vision"
+                  label="Supports vision"
+                  hint="Lets a turn attach an image."
+                  checked={supportsVision}
+                  onCheckedChange={setSupportsVision}
+                />
+                <ToggleRow
+                  id="edit-model-tools"
+                  label="Unreliable at tool calling"
+                  hint="This agent is entirely tool driven, so mark a model that cannot be trusted with a function call."
+                  checked={toolsUnreliable}
+                  onCheckedChange={setToolsUnreliable}
+                />
+              </>
+            )}
           </div>
 
           {error && (
