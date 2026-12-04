@@ -7,7 +7,7 @@ surface is never taught a tool it does not have.
 
 from __future__ import annotations
 
-from services.agent.mcp.registry import McpServerSpec, servers_for_surface
+from services.agent.mcp.registry import McpServerSpec, connectors_for_surface
 from services.agent.prompts import PromptSection
 
 __all__ = ["MCP_SECTION_KEY", "mcp_prompt_section"]
@@ -37,6 +37,20 @@ _RULES = """
 """
 
 
+_APPROVAL_RULE = (
+    "- A tool list_mcp_tools marks approval_required runs only through "
+    "request_mcp_action, with the same server, tool and arguments: the operator "
+    "sees the exact arguments and approves or declines. call_mcp_tool refuses it. "
+    "Say what the call will do before asking."
+)
+
+
+def _sentence(text: str) -> str:
+    """``text`` ending in exactly one full stop, or "" for empty text."""
+    text = " ".join(str(text or "").split()).rstrip(" .")
+    return f"{text}." if text else ""
+
+
 def _server_line(spec: McpServerSpec) -> str:
     """One bullet describing one server.
 
@@ -46,9 +60,13 @@ def _server_line(spec: McpServerSpec) -> str:
     Returns:
         ``- key (title): use for ... caveats``.
     """
-    line = f"- {spec.key} ({spec.title}): use for {spec.use_for}."
-    if spec.caveats:
-        line += f" {spec.caveats}"
+    purpose = _sentence(spec.use_for) or _sentence(spec.description)
+    line = f"- {spec.key} ({spec.title})"
+    if purpose:
+        line += f": use for {purpose}" if spec.use_for else f": {purpose}"
+    caveats = _sentence(spec.caveats)
+    if caveats:
+        line += f" {caveats}"
     return line
 
 
@@ -61,14 +79,19 @@ def mcp_prompt_section(surface: str) -> PromptSection | None:
     Returns:
         A :class:`PromptSection` keyed :data:`MCP_SECTION_KEY`, or None.
     """
-    servers = servers_for_surface(surface)
-    if not servers:
+    offered = connectors_for_surface(surface)
+    if not offered:
         return None
-    lines = [
-        "Read-only data services, reached with list_mcp_tools and call_mcp_tool.",
-        *(_server_line(spec) for spec in servers),
-        _RULES.strip(),
-    ]
+    servers = [connector.spec for connector in offered]
+    approval = any(connector.asks_approval for connector in offered)
+    intro = (
+        "External data services, reached with list_mcp_tools, call_mcp_tool and request_mcp_action."
+        if approval
+        else "Read-only data services, reached with list_mcp_tools and call_mcp_tool."
+    )
+    lines = [intro, *(_server_line(spec) for spec in servers), _RULES.strip()]
+    if approval:
+        lines.append(_APPROVAL_RULE)
     providers = sorted({spec.provider for spec in servers if spec.provider})
     if providers:
         # Once for every server rather than once per server: it is the

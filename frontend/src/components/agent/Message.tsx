@@ -54,6 +54,7 @@ import { type ComponentProps, Fragment, memo, useCallback, useMemo, useState } f
 import Markdown, { type Components, type ExtraProps } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { ConfirmRequirement } from '@/api/agent'
+import { isMcpActionRequirement } from '@/api/agentMcp'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
@@ -61,6 +62,7 @@ import type { AgentVizItem } from '@/lib/agent/viz'
 import { cn } from '@/lib/utils'
 import { AttachmentChip } from './AttachmentChip'
 import { CodeArtifact } from './CodeArtifact'
+import { McpActionRequest } from './McpActionRequest'
 import { MessageActions } from './MessageActions'
 import { MessageEditor } from './MessageEditor'
 import { ToolTimeline } from './ToolTimeline'
@@ -368,17 +370,24 @@ function PendingConfirm({
         This turn is waiting for your approval.
       </p>
       <ul className="space-y-1">
-        {pending.requirements.map((requirement: ConfirmRequirement) => (
-          <li
-            key={requirement.id || requirement.tool_call_id}
-            className="rounded-md border border-amber-500/40 bg-background/60 p-2 dark:border-amber-600/40"
-          >
-            <p className="text-xs font-medium text-foreground">{requirement.tool_name}</p>
-            <pre className="mt-1 max-h-40 overflow-auto font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words text-muted-foreground">
-              {JSON.stringify(requirement.args ?? {}, null, 2)}
-            </pre>
-          </li>
-        ))}
+        {pending.requirements.map((requirement: ConfirmRequirement) =>
+          isMcpActionRequirement(requirement) ? (
+            <McpActionRequest
+              key={requirement.id || requirement.tool_call_id}
+              requirement={requirement}
+            />
+          ) : (
+            <li
+              key={requirement.id || requirement.tool_call_id}
+              className="rounded-md border border-amber-500/40 bg-background/60 p-2 dark:border-amber-600/40"
+            >
+              <p className="text-xs font-medium text-foreground">{requirement.tool_name}</p>
+              <pre className="mt-1 max-h-40 overflow-auto font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words text-muted-foreground">
+                {JSON.stringify(requirement.args ?? {}, null, 2)}
+              </pre>
+            </li>
+          )
+        )}
       </ul>
       {incomplete && (
         <p className="text-xs text-amber-900 dark:text-amber-200">

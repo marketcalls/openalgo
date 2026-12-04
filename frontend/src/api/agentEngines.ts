@@ -1,0 +1,232 @@
+/**
+ * Wire contract for the engine routes under `/agent/api/engines`.
+ *
+ * The types in this file are the exact JSON the backend sends and accepts for
+ * the Engines section of /agent/config. The routes are written to match this
+ * file, so a change to one is a change to both. Every route is session
+ * authenticated and CSRF checked, and answers the agent envelope:
+ * `{status: 'success', data}` on success, `{status: 'error', message}` on
+ * failure, where `message` is a sentence written for the trader.
+ *
+ * | Call                 | Route                                   | Body              | `data`               |
+ * | -------------------- | --------------------------------------- | ----------------- | -------------------- |
+ * | getEngines           | GET    /agent/api/engines               |                   | EnginesListing       |
+ * | refreshEngines       | POST   /agent/api/engines/refresh (202) | `{}`              | `{refreshing: true}` |
+ * | updateEngine         | PUT    /agent/api/engines/<kind>        | EngineUpdate      | EngineSnapshot       |
+ * | startEngineSignIn    | POST   /agent/api/engines/<kind>/sign-in | `{force}`        | EngineSignInFlow     |
+ * | getEngineSignIn      | GET    /agent/api/engines/<kind>/sign-in |                  | EngineSignInFlow     |
+ * | cancelEngineSignIn   | DELETE /agent/api/engines/<kind>/sign-in |                  | EngineSignInFlow     |
+ * | signOutEngine        | POST   /agent/api/engines/<kind>/sign-out | `{}`            | EngineSnapshot       |
+ *
+ * Security invariants of this contract:
+ *
+ * - No field carries a token, a credential, or anything read from a CLI's own
+ *   files. Sign-in state is the CLI's own answer to its status command.
+ * - `user_code` and `verification_url` travel only in sign-in flow replies, to
+ *   the operator who started the flow. The browser keeps them in memory, never
+ *   in storage, and never logs them.
+ * - Every command string is text for the operator to run in their own
+ *   terminal. OpenAlgo never installs or wraps a CLI.
+ */
+
+import { agentQueryKeys } from './agent'
+import { webClient } from './client'
+
+/** The engines this release serves. */
+export type EngineKind = 'claude_code' | 'codex' | 'grok'
+
+/**
+ * How the operator signs an engine's CLI in.
+ *
+ * - `terminal`: OpenAlgo shows the command; the operator runs it. Claude Code
+ *   is always this kind.
+ * - `device`: OpenAlgo starts the vendor CLI's own device login and shows only
+ *   the vendor's link and code.
+ * - `acp_browser`, `pasted_code`, `none`: later engines.
+ */
+export type EngineSignInKind = 'terminal' | 'device' | 'acp_browser' | 'pasted_code' | 'none'
+
+/** Whether the exact installed program passed the confinement Test. */
+export type EngineConfinement = 'untested' | 'confined' | 'cannot_confine'
+
+/**
+ * How the CLI says it is signed in. `api_key` means what it runs is billed to
+ * that API account, never to a subscription.
+ */
+export type EngineSignInMethod = 'subscription' | 'api_key'
+
+/**
+ * The shell every shown command is written for: PowerShell on Windows (the
+ * call operator form), a POSIX shell elsewhere.
+ */
+export type EngineCommandShell = 'powershell' | 'sh'
+
+/** The account the server process runs as, when that is not the person at the keyboard. */
+export interface EngineRunAs {
+  user: string
+  home: string
+}
+
+/** One engine as discovery last saw it. */
+export interface EngineSnapshot {
+  kind: EngineKind
+  /** Plain-text name, shown as is. */
+  title: string
+  /** False when the engine cannot run on this server at all (Grok Build on Windows, the Docker image). */
+  available: boolean
+  /** The sentence shown when `available` is false. */
+  unavailable_reason: string | null
+  /** A program was found, by the search or at `cli_path`. */
+  installed: boolean
+  /** Absolute path of the program a turn would run. */
+  path: string | null
+  /** Every copy the search found, in search order. */
+  candidates: string[]
+  /** The operator's path override, or null for the automatic search. */
+  cli_path: string | null
+  /** Null when the program was found but did not answer `--version` as this CLI. */
+  version: string | null
+  /** True when the installed version is below the engine's floor. */
+  needs_update: boolean
+  /** The CLI's own answer; null when it could not be asked or does not report. */
+  signed_in: boolean | null
+  /** The account the CLI reported, for display only. */
+  account: string | null
+  /** How the CLI is signed in, as it reported it; null unless `signed_in` is true. */
+  sign_in_method: EngineSignInMethod | null
+  confinement: EngineConfinement
+  /** A trader-facing sentence about whatever is not right, or null. */
+  reason: string | null
+  /** The vendor's install command, complete and copyable, or null when there is none. */
+  install_command: string | null
+  sign_in_kind: EngineSignInKind
+  /**
+   * The command to sign in from a terminal, complete and copyable: the
+   * absolute resolved path, with the `sudo -u <user> env HOME=<home>` prefix
+   * when the server runs as another user.
+   */
+  sign_in_command: string | null
+  /** The sign-out route runs the CLI's own sign-out for this engine. */
+  can_sign_out: boolean
+  /**
+   * Hosts the engine's sign-in link may point at. The page shows a link only
+   * when it is https on one of these hosts or a subdomain of one.
+   */
+  link_hosts: string[]
+  /** The vendor's install page. */
+  docs_url: string | null
+  /** Unix seconds of the last probe; null before the first one finishes. */
+  checked_at: number | null
+}
+
+export interface EnginesListing {
+  engines: EngineSnapshot[]
+  /** A refresh is running; the page polls until it is false. */
+  refreshing: boolean
+  run_as: EngineRunAs | null
+  command_shell: EngineCommandShell
+}
+
+/** A partial update. Saving `cli_path` runs the version probe and is refused when the program is not this CLI. */
+export interface EngineUpdate {
+  /** A full path to the program, or null to go back to the automatic search. */
+  cli_path?: string | null
+}
+
+/**
+ * The states one device sign-in moves through. `starting` and `pending` are
+ * the live ones; `idle` means no flow has run since the server started.
+ */
+export type EngineSignInState =
+  | 'idle'
+  | 'starting'
+  | 'pending'
+  | 'signed_in'
+  | 'failed'
+  | 'expired'
+  | 'cancelled'
+
+/** One engine's device sign-in, as the polling route reports it. */
+export interface EngineSignInFlow {
+  kind: EngineKind
+  flow_id: string | null
+  state: EngineSignInState
+  /** The vendor's page, as the CLI printed it; null until it has. */
+  verification_url: string | null
+  /** The code to enter on that page; null when the link alone finishes the sign-in. */
+  user_code: string | null
+  /** Unix seconds the code stops being accepted, or null when the CLI names no deadline. */
+  expires_at: number | null
+  /** A trader-facing sentence for a terminal state; empty otherwise. */
+  message: string
+}
+
+const ENGINES_BASE = '/agent/api/engines'
+
+function engineUrl(kind: EngineKind, suffix = ''): string {
+  return `${ENGINES_BASE}/${encodeURIComponent(kind)}${suffix}`
+}
+
+export async function getEngines(): Promise<EnginesListing> {
+  const response = await webClient.get<{ data: EnginesListing }>(ENGINES_BASE)
+  const listing = response.data?.data
+  return {
+    engines: listing?.engines ?? [],
+    refreshing: listing?.refreshing === true,
+    run_as: listing?.run_as ?? null,
+    command_shell: listing?.command_shell === 'powershell' ? 'powershell' : 'sh',
+  }
+}
+
+export async function refreshEngines(): Promise<void> {
+  await webClient.post(`${ENGINES_BASE}/refresh`, {})
+}
+
+export async function updateEngine(
+  kind: EngineKind,
+  update: EngineUpdate
+): Promise<EngineSnapshot> {
+  const response = await webClient.put<{ data: EngineSnapshot }>(engineUrl(kind), update)
+  return response.data.data
+}
+
+export async function startEngineSignIn(
+  kind: EngineKind,
+  force = false
+): Promise<EngineSignInFlow> {
+  const response = await webClient.post<{ data: EngineSignInFlow }>(engineUrl(kind, '/sign-in'), {
+    force,
+  })
+  return response.data.data
+}
+
+export async function getEngineSignIn(kind: EngineKind): Promise<EngineSignInFlow> {
+  const response = await webClient.get<{ data: EngineSignInFlow }>(engineUrl(kind, '/sign-in'))
+  return response.data.data
+}
+
+export async function cancelEngineSignIn(kind: EngineKind): Promise<EngineSignInFlow> {
+  const response = await webClient.delete<{ data: EngineSignInFlow }>(engineUrl(kind, '/sign-in'))
+  return response.data.data
+}
+
+export async function signOutEngine(kind: EngineKind): Promise<EngineSnapshot> {
+  const response = await webClient.post<{ data: EngineSnapshot }>(engineUrl(kind, '/sign-out'), {})
+  return response.data.data
+}
+
+/** The server's own sentence for a failed call, else `fallback`; never a transport error or status code. */
+export function engineErrorMessage(error: unknown, fallback: string): string {
+  const message = (error as { response?: { data?: { message?: unknown } } } | null | undefined)
+    ?.response?.data?.message
+  return typeof message === 'string' && message.trim() ? message : fallback
+}
+
+export function isLiveSignIn(state: EngineSignInState | undefined): boolean {
+  return state === 'starting' || state === 'pending'
+}
+
+export const engineQueryKeys = {
+  list: () => [...agentQueryKeys.all, 'engines'] as const,
+  signIn: (kind: EngineKind) => [...agentQueryKeys.all, 'engine-sign-in', kind] as const,
+}

@@ -2,17 +2,19 @@
  * The /agent/config surface.
  *
  * Everything an operator sets for the agent lives here: the models already
- * registered, the provider catalog they are added from, and web search. None of
- * it is read from `.env`; it is all rows in this instance's own database, which
- * is why there is a screen for it at all.
+ * registered, the engines found on this machine, the provider catalog models
+ * are added from, and web search. None of it is read from `.env`; it is all
+ * rows in this instance's own database, which is why there is a screen for it
+ * at all.
  *
  * The order is deliberate, and it is ranked by what brought someone here. A
  * returning operator came to change a model that is already there, so the
- * registry is first. The two things they came to connect, a ChatGPT plan and
- * the trading switch, come next. The provider catalog follows, because it is
- * the only section that is browsed rather than read and it draws two dozen
- * cards before it stops. Web search is last: it works with nothing configured,
- * so it is the one section that is never the reason someone opened this page.
+ * registry is first. The things they came to connect, the engines on this
+ * machine, a ChatGPT plan and the trading switch, come next. The provider
+ * catalog follows, because it is the only section that is browsed rather than
+ * read and it draws two dozen cards before it stops. Web search is last: it
+ * works with nothing configured, so it is the one section that is never the
+ * reason someone opened this page.
  *
  * That ranking is not a preference. The catalog grid is a screen and a half
  * tall, and anything placed under it is effectively unfindable, which is how
@@ -42,6 +44,7 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 import { AddModelDialog } from '@/components/agent/config/AddModelDialog'
 import { ChatGptSubscriptionPanel } from '@/components/agent/config/ChatGptSubscriptionPanel'
+import { EnginesPanel } from '@/components/agent/config/EnginesPanel'
 import { McpPanel } from '@/components/agent/config/McpPanel'
 import { ProviderCatalogPanel } from '@/components/agent/config/ProviderCatalogPanel'
 import { RegisteredModelsTable } from '@/components/agent/config/RegisteredModelsTable'
@@ -100,8 +103,8 @@ export default function AgentConfig() {
             <div className="space-y-0.5">
               <h1 className="text-base font-semibold leading-none">Agent configuration</h1>
               <p className="text-xs text-muted-foreground">
-                Models, keys, web search and voice, stored encrypted in this instance's own
-                database.
+                Models, keys, connectors, web search and voice, stored encrypted in this instance's
+                own database.
               </p>
             </div>
           </div>
@@ -131,13 +134,16 @@ export default function AgentConfig() {
                 <RegisteredModelsTable />
               </section>
             </Section>
+            <Section name="Engines">
+              <EnginesPanel />
+            </Section>
             {/* Above the provider grid, not below it. The grid draws 24 cards
                 before it offers to show more, so anything under it starts a
                 screen and a half down: the trading switch was buried exactly
                 that way once. This panel is the answer to a question an
                 operator arrives with ("where is my ChatGPT plan"), so it sits
                 where they land. */}
-            <Section name="The ChatGPT subscription">
+            <Section name="The ChatGPT plan">
               <ChatGptSubscriptionPanel />
             </Section>
             <Section name="Trading">
@@ -152,14 +158,14 @@ export default function AgentConfig() {
             <Section name="Voice">
               <VoicePanel />
             </Section>
+            <Section name="Connectors">
+              <McpPanel />
+            </Section>
             <Section name="The provider catalog">
               <ProviderCatalogPanel />
             </Section>
             <Section name="Web search">
               <WebSearchPanel />
-            </Section>
-            <Section name="External data">
-              <McpPanel />
             </Section>
           </div>
         </div>

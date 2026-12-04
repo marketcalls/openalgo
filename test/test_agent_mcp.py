@@ -2,10 +2,11 @@
 
 No test here touches the network. The client takes its transport as an
 argument, so every test drives a scripted server through it; the toolkit tests
-install such a client into the module registry. Production ships with no
-server registered, so every test here runs against two stand-in servers the
-``_registered`` fixture puts in the registry. The opt-in live check against
-whatever is registered is ``scripts/mcp_live_check.py``.
+install such a client into the module registry. Every test here runs against
+two stand-in servers the ``_registered`` fixture puts in the registry in place
+of the connector modules and rows (``test/test_agent_mcp_connectors.py`` covers
+those). The opt-in live check against whatever is enabled is
+``scripts/mcp_live_check.py``.
 
 What is pinned, and why:
 
@@ -44,7 +45,12 @@ from services.agent.mcp.client import (
     parse_sse,
 )
 from services.agent.mcp.prompt import MCP_SECTION_KEY, mcp_prompt_section
-from services.agent.mcp.registry import McpServerSpec, registered_servers, server_by_key
+from services.agent.mcp.registry import (
+    Connector,
+    McpServerSpec,
+    registered_servers,
+    server_by_key,
+)
 from services.agent.tools import (
     CAPABILITY_MCP,
     SURFACE_CHART,
@@ -122,12 +128,19 @@ class FakeServer:
         }
         self.sse = False
 
-    # The transport: post(url, headers, body, timeout) -> _Reply
     def __call__(
-        self, url: str, headers: Mapping[str, str], body: bytes, timeout: httpx.Timeout
+        self,
+        url: str,
+        headers: Mapping[str, str],
+        body: bytes,
+        timeout: httpx.Timeout,
+        *,
+        budget_s: float | None = None,
     ) -> _Reply:
         payload = json.loads(body.decode("utf-8"))
-        self.requests.append({"url": url, "headers": dict(headers), "payload": payload})
+        self.requests.append(
+            {"url": url, "headers": dict(headers), "payload": payload, "budget_s": budget_s}
+        )
         method = payload.get("method")
         handler = self.handlers.get(method)
         if handler is not None:
@@ -192,8 +205,7 @@ def make_spec(**overrides: Any) -> McpServerSpec:
     return McpServerSpec(**values)
 
 
-#: Two stand-in servers. Production registers none (the NSE servers were removed
-#: because they kept timing out), so the framework is exercised against these.
+#: Two stand-in servers, so the framework is exercised without the network.
 DEMO_SERVERS: tuple[McpServerSpec, ...] = (
     McpServerSpec(
         key="demo_eod",
@@ -214,10 +226,30 @@ DEMO_SERVERS: tuple[McpServerSpec, ...] = (
 )
 
 
+#: Every stand-in tool runs without approval, as a module's ``read`` tools do.
+DEMO_READ_TOOLS = frozenset(tool["name"] for tool in TOOLS)
+
+REAL_LOAD = registry_module._load_connectors
+
+
+def demo_connectors() -> tuple[Connector, ...]:
+    return tuple(
+        Connector(spec=spec, source="builtin", read_tools=DEMO_READ_TOOLS) for spec in DEMO_SERVERS
+    )
+
+
+def register(monkeypatch, connectors: tuple[Connector, ...]) -> None:
+    """Make the registry answer with ``connectors`` until the test ends."""
+    monkeypatch.setattr(registry_module, "_load_connectors", lambda: (connectors, True))
+    registry_module.invalidate()
+
+
 @pytest.fixture(autouse=True)
 def _registered(monkeypatch):
     """Register the stand-in servers for the length of one test."""
-    monkeypatch.setattr(registry_module, "MCP_SERVERS", DEMO_SERVERS)
+    register(monkeypatch, demo_connectors())
+    yield
+    registry_module.invalidate()
 
 
 @pytest.fixture(autouse=True)
@@ -460,7 +492,7 @@ class TestTheHubWait:
         sent: list[int] = []
 
         class StillWaiting:
-            def post(self, *_args, **_kwargs):
+            def stream(self, *_args, **_kwargs):
                 sent.append(1)
                 raise _StopBeforeNetwork()
 
@@ -1229,16 +1261,30 @@ class TestTheBuiltAgentOffersTheToolkit:
         assert "mcp" not in self._kits(monkeypatch, mcp_on=True, asked=False)
 
 
-class TestNothingRegistered:
-    """What ships today: no server, so nothing reaches the model or the trader."""
+class TestNothingEnabled:
+    """With no connector enabled, nothing reaches the model or the prompt."""
 
-    def test_production_registers_no_server(self, monkeypatch):
-        monkeypatch.undo()
-        assert registry_module.MCP_SERVERS == ()
-        assert registered_servers() == ()
+    def test_nse_ships_built_in_and_on_before_any_row_is_written(self, monkeypatch):
+        from services.agent.mcp import store
+
+        monkeypatch.setattr(store, "read_rows", lambda: [])
+        found, readable = REAL_LOAD()
+        assert readable is True
+        nse = {item.key: item for item in found if item.source == "builtin"}
+        assert set(nse) == {"nse_bhavcopy", "nse_cm_market"}
+        assert all(item.enabled for item in nse.values())
+        assert all(item.source != "module" or not item.enabled for item in found)
 
     def test_no_prompt_section_without_a_server(self, monkeypatch):
-        monkeypatch.setattr(registry_module, "MCP_SERVERS", ())
+        register(monkeypatch, ())
+        assert mcp_prompt_section(SURFACE_CHAT) is None
+
+    def test_a_disabled_connector_is_not_registered(self, monkeypatch):
+        register(
+            monkeypatch,
+            tuple(Connector(spec=spec, source="builtin", enabled=False) for spec in DEMO_SERVERS),
+        )
+        assert registered_servers() == ()
         assert mcp_prompt_section(SURFACE_CHAT) is None
 
     @requires_agno
@@ -1248,7 +1294,7 @@ class TestNothingRegistered:
         from services.agent import builder
 
         captured = _stub_build(monkeypatch, mcp_on=True)
-        monkeypatch.setattr(registry_module, "MCP_SERVERS", ())
+        register(monkeypatch, ())
         builder.build_agent(ToolContext(api_key="k", surface="chat", mcp_enabled=True), model_id=1)
         kits = captured["tools"](run_context=SimpleNamespace(session_state={}))
         assert "mcp" not in [kit.name for kit in kits]

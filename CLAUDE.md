@@ -982,53 +982,50 @@ including drafts for Discord or Telegram. Use plain text labels. That covers the
 automated attribution line at the end of a PR description too: keep its text and
 link, drop the emoji in front of it.
 
-### The ChatGPT subscription model list is ours to maintain
+### The ChatGPT plan model list: OpenAI's live list first, ours as the fallback
 
-The `chatgpt/` provider authenticates with a ChatGPT Plus or Pro plan by OAuth
-device flow instead of an API key, and it reaches **Codex**, not the ChatGPT web
-app. Everything about the agent's provider catalogue is read live from LiteLLM
-precisely so a package bump brings new models with it. This provider is the one
-exception, and it needs a person.
+A `chatgpt/<slug>` row runs on the trader's ChatGPT plan through OpenAI's
+documented Sign in with ChatGPT (`services/agent/chatgpt_oauth.py`). The plan's
+access token is the bearer for `https://api.openai.com/v1/responses`, and the
+turn goes through LiteLLM as `openai/responses/<slug>`
+(`services/agent/chatgpt_plan.py`). Everything else in the agent's provider
+catalogue is read live from LiteLLM; this provider's model list is read live
+from OpenAI, and the list OpenAlgo keeps itself is only the fallback.
 
-**The symptom, if you do not know this.** LiteLLM's registry lags the backend:
-at 1.106.6 its bundled map carries nineteen `chatgpt/*` entries, newest the
-`gpt-6` and `gpt-6.1` models, while the map it fetches from GitHub at import
-already lists `gpt-6.1-terra` as well. The remote map is usually ahead of the
-bundled one, so check both. A model
-absent from that registry has no `mode`, so LiteLLM routes it through the
-chat-completions bridge instead of `/v1/responses`. The request never reaches
-the API: it lands on a Cloudflare interstitial and returns
-`403 Enable JavaScript and cookies to continue`. That reads like a network
-problem, an account problem or a bot block, and is none of them. Registering the
-entry with `mode: responses` is the entire fix.
+**The live list is the source.** `GET https://api.openai.com/v1/models` with the
+plan's bearer answers `{"models": [{"slug", "display_name", "visibility", ...}]}`.
+`chatgpt_models.live_models()` keeps the entries whose `visibility` is `list`,
+in the server's order, for five minutes per token, so a new sign-in brings a
+new list. The model picker (`/agent/api/catalog/models?provider=chatgpt`) and
+`/agent/api/chatgpt/models` both say which list they show, with
+`source: "live"` or `"fallback"` and a `message` when the live one failed.
 
-**The distinction that makes a candidate testable.** The backend refuses a model
-it does not serve in plain words:
+**The fallback is ours to maintain.** With no sign-in, or when the live list
+fails or answers in another shape, OpenAlgo offers LiteLLM's `chatgpt/*`
+registry entries plus `SUPPLEMENTAL` in `services/agent/chatgpt_models.py`. It
+stays until a real account has proved the live list, and after that it is what
+an install with no sign-in shows.
+
+**Where a model's details come from.** A live slug is the model id; its context
+window and its capabilities (`supports_reasoning`, `supports_vision`) come from
+LiteLLM's `chatgpt/<slug>` entry. A slug with no such entry is offered with
+unknown capabilities, never with the priced `openai/` entry of the same name.
+Routing does not depend on the registry: every plan turn is
+`openai/responses/<slug>` whatever LiteLLM knows.
+
+**Updating the fallback.** After a LiteLLM bump, compare the lists with a real
+account, on the machine running OpenAlgo:
 
 ```
-{"detail":"The 'gpt-5.6' model is not supported when using Codex with a ChatGPT account."}
+uv run python scripts/chatgpt_plan_probe.py --use-my-chatgpt-plan
 ```
 
-So a clean 400 naming the model means **not available**; a 403 HTML page means
-**not registered**, and is your bug, not OpenAI's. Anything else, read it.
-
-**Adding a model.** `services/agent/chatgpt_models.py` holds the supplement,
-registered into LiteLLM by `catalog._build()` and by `builder.build_model()`.
-Both are needed: a run resolving a stored row never touches the catalogue. It is
-deliberately NOT done in `chatgpt_oauth.ensure_ready()`, which runs inside a
-request and must import no LiteLLM and do no network work -- a hook placed there
-was caught by `test_the_gate_does_no_network_work`. To add a name, verify it
-first against a real
-subscription rather than guessing, because the set is not derivable from a
-pattern -- `gpt-5.6` is refused while `gpt-5.6-sol`, `-luna` and `-terra` all
-work:
-
-```python
-litellm.register_model({"chatgpt/<name>": {"litellm_provider": "chatgpt", "mode": "responses"}})
-litellm.responses(model="chatgpt/<name>", input=[{"role": "user", "content": "ok"}], stream=True)
-```
-
-Then add it to `SUPPLEMENTAL` with its context window.
+It prints the live slugs and sends one short request, and nothing secret. A
+slug the live list carries that LiteLLM's `chatgpt/*` entries lack goes into
+`SUPPLEMENTAL` with its context window; a slug LiteLLM now ships comes out.
+Never add a name because it appears upstream: only because a real plan listed
+it and answered. Tests never touch a real account; they run against the
+synthetic issuer in `test/chatgpt_siwc_fakes.py`.
 
 **Three rules for that file.**
 
@@ -1041,20 +1038,35 @@ Then add it to `SUPPLEMENTAL` with its context window.
   `"gpt-5.6-sol" in litellm.model_cost` is True because of *OpenAI's* entry. A
   guard written that way skips every model it exists to add. Match on
   `litellm_provider == "chatgpt"`.
-- **Fail quietly.** The supplement is a convenience; a LiteLLM whose registry
-  has a different shape should cost these models, not a working agent.
+- **Fail quietly.** The fallback is a convenience; a LiteLLM whose registry has
+  a different shape should cost these models, not a working agent.
 
-**Availability is per plan, not per provider.** These are the models the backend
-serves; which a given account may use is between the operator and OpenAI. The
-catalogue is advisory, and the model test on the config page is what answers for
-one account. That test **streams**, deliberately: LiteLLM's non-streaming reader
-for this provider raises `Unknown items in responses API response: []` on a
-reply that streams back perfectly (upstream #26179, open; its fix #27562 was
-closed unmerged), and the agent only ever runs `stream=True` anyway.
+**The request rules live in one place.** `chatgpt_plan.enforce` holds every plan
+request to OpenAI's preview limitations: `store` false, `stream` true, the
+system prompt as `instructions` and no system-role item, no
+`previous_response_id`, none of the unsupported fields (`temperature`, `top_p`,
+`max_output_tokens`, `metadata`, `service_tier` and the rest), function tools
+only, and no audio. It runs in the plan's LiteLLM HTTP handler, the last step
+before the bytes leave, and the handler sends the bearer to the Responses
+endpoint only. A field LiteLLM starts sending that the preview rejects comes
+back as `subscription_sharing_unsupported_capability`: add it to
+`UNSUPPORTED_FIELDS`, never work around it at a call site. The model test on
+the config page takes the same path, and it streams because the preview
+answers only streamed requests.
 
-LiteLLM's entries win automatically once it ships a name, so drop that name from
-`SUPPLEMENTAL` in the bump that brings it. At 1.106.6 the map is empty; keep the
-file anyway, since the remote map is already a model ahead of the bundle.
+**Remote and Docker installs sign in elsewhere.** The 127.0.0.1 callback
+reaches the computer running the browser, so `/agent/api/chatgpt/login` refuses
+anything but a loopback peer with no forwarding header. Those installs use
+`scripts/chatgpt_sign_in.py` (standard library only, served from
+`/agent/api/chatgpt/sign-in-tool`) on the trader's own computer. It runs the
+same documented sign-in with its own host id and uploads the record to
+`/agent/api/chatgpt/import` with a single-use import code that lives ten
+minutes and is made behind the admin login. The server verifies the record,
+keeps it with its own host id and renews it from then on.
+
+**Availability is per plan.** The live list is per account; the fallback can
+offer a model this plan cannot use, and the model test answers for one
+account.
 
 ## Code quality
 

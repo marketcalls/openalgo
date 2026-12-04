@@ -1,0 +1,217 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import {
+  cancelEngineSignIn,
+  type EngineSignInFlow,
+  type EngineSnapshot,
+  engineErrorMessage,
+  engineQueryKeys,
+  getEngineSignIn,
+  isLiveSignIn,
+  signOutEngine,
+  startEngineSignIn,
+} from '@/api/agentEngines'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { Button } from '@/components/ui/button'
+import { DeviceCodeCard } from './DeviceCodeCard'
+
+const POLL_MS = 2000
+
+export function EngineDeviceSignIn({ engine }: { engine: EngineSnapshot }) {
+  const queryClient = useQueryClient()
+  const { kind, title } = engine
+  const flowKey = engineQueryKeys.signIn(kind)
+  const [startedFlowId, setStartedFlowId] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [confirmingSignOut, setConfirmingSignOut] = useState(false)
+
+  const refreshListing = () => queryClient.invalidateQueries({ queryKey: engineQueryKeys.list() })
+
+  const flow = useQuery({
+    queryKey: flowKey,
+    queryFn: async () => {
+      const previous = queryClient.getQueryData<EngineSignInFlow>(flowKey)
+      const next = await getEngineSignIn(kind)
+      if (isLiveSignIn(previous?.state) && !isLiveSignIn(next.state)) void refreshListing()
+      return next
+    },
+    retry: false,
+    refetchInterval: (query) => (isLiveSignIn(query.state.data?.state) ? POLL_MS : false),
+    // The vendor's page is open in another tab for the whole wait, so this one
+    // is hidden exactly when the poll matters.
+    refetchIntervalInBackground: true,
+  })
+
+  const start = useMutation({
+    mutationFn: (force: boolean) => startEngineSignIn(kind, force),
+    onMutate: () => setActionError(null),
+    onSuccess: (next) => {
+      setStartedFlowId(next.flow_id)
+      queryClient.setQueryData(flowKey, next)
+      if (!isLiveSignIn(next.state)) void refreshListing()
+    },
+    onError: (cause) =>
+      setActionError(engineErrorMessage(cause, `${title}'s sign-in could not be started.`)),
+  })
+
+  const cancel = useMutation({
+    mutationFn: () => cancelEngineSignIn(kind),
+    onMutate: () => setActionError(null),
+    onSuccess: (next) => {
+      queryClient.setQueryData(flowKey, next)
+      void refreshListing()
+    },
+    onError: (cause) =>
+      setActionError(engineErrorMessage(cause, `${title}'s sign-in could not be cancelled.`)),
+  })
+
+  const signOut = useMutation({
+    mutationFn: () => signOutEngine(kind),
+    onMutate: () => setActionError(null),
+    onSuccess: () => {
+      void refreshListing()
+    },
+    onError: (cause) =>
+      setActionError(engineErrorMessage(cause, `${title} could not be signed out.`)),
+  })
+
+  const current = flow.data
+  const live = isLiveSignIn(current?.state)
+  const showCard =
+    current !== undefined &&
+    (live || (current.flow_id !== null && current.flow_id === startedFlowId))
+
+  return (
+    <div className="space-y-3">
+      {showCard && current ? (
+        <DeviceCodeCard
+          title={title}
+          flow={current}
+          linkHosts={engine.link_hosts}
+          onCancel={() => cancel.mutate()}
+          cancelling={cancel.isPending}
+        />
+      ) : null}
+
+      {live ? null : (
+        <SignInActions
+          engine={engine}
+          busy={start.isPending || cancel.isPending || signOut.isPending}
+          starting={start.isPending}
+          signingOut={signOut.isPending}
+          onStart={(force) => start.mutate(force)}
+          onSignOut={() => setConfirmingSignOut(true)}
+        />
+      )}
+
+      {actionError ? (
+        <Alert variant="destructive">
+          <AlertDescription>{actionError}</AlertDescription>
+        </Alert>
+      ) : null}
+
+      <SignOutDialog
+        title={title}
+        open={confirmingSignOut}
+        onClose={() => setConfirmingSignOut(false)}
+        onConfirm={() => {
+          setConfirmingSignOut(false)
+          signOut.mutate()
+        }}
+      />
+    </div>
+  )
+}
+
+interface SignInActionsProps {
+  engine: EngineSnapshot
+  busy: boolean
+  starting: boolean
+  signingOut: boolean
+  onStart: (force: boolean) => void
+  onSignOut: () => void
+}
+
+function SignInActions({
+  engine,
+  busy,
+  starting,
+  signingOut,
+  onStart,
+  onSignOut,
+}: SignInActionsProps) {
+  const { title } = engine
+  if (engine.signed_in !== true) {
+    return (
+      <div className="space-y-2">
+        <p className="text-sm text-muted-foreground">
+          This starts {title}'s own sign-in on the machine running OpenAlgo. OpenAlgo shows only the
+          link and code {title} prints, and never reads what {title} stores once it is signed in.
+        </p>
+        <Button type="button" size="sm" disabled={busy} onClick={() => onStart(false)}>
+          {starting ? 'Starting' : `Sign in to ${title}`}
+        </Button>
+      </div>
+    )
+  }
+  return (
+    <div className="flex flex-wrap gap-2">
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={busy}
+        onClick={() => onStart(true)}
+      >
+        {starting ? 'Starting' : 'Sign in again'}
+      </Button>
+      {engine.can_sign_out ? (
+        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onSignOut}>
+          {signingOut ? 'Signing out' : 'Sign out'}
+        </Button>
+      ) : null}
+    </div>
+  )
+}
+
+interface SignOutDialogProps {
+  title: string
+  open: boolean
+  onClose: () => void
+  onConfirm: () => void
+}
+
+function SignOutDialog({ title, open, onClose, onConfirm }: SignOutDialogProps) {
+  return (
+    <AlertDialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose()
+      }}
+    >
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Sign {title} out</AlertDialogTitle>
+          <AlertDialogDescription>
+            This runs {title}'s own sign-out on the machine running OpenAlgo. {title} is then signed
+            out for that machine's user everywhere it runs, a terminal included.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Keep signed in</AlertDialogCancel>
+          <AlertDialogAction onClick={onConfirm}>Sign out</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+}

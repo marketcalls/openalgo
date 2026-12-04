@@ -2204,8 +2204,11 @@ def is_mcp_enabled(*, fresh: bool = True) -> bool:
             effect on the next message rather than after the TTL.
 
     Returns:
-        True when the switch is on. An unreadable store yields the default,
-        which is on: the toolkit is read-only, so this is not a safety switch
-        that must fail closed.
+        True when the switch is on. False when the store cannot be read: a
+        connector may offer tools that change something on its service, so
+        this switch fails closed like the trading switch.
     """
-    return bool(_typed(_load_all(fresh=fresh), KEY_MCP_ENABLED))
+    values = _load_all(fresh=fresh)
+    if values is _EMPTY:
+        return False
+    return bool(_typed(values, KEY_MCP_ENABLED))

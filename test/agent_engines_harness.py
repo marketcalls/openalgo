@@ -1,0 +1,193 @@
+"""Shared set-up for the agent engine tests: an isolated HOME, PATH and scratch root,
+and the offline CLI fakes from ``test/fixtures/engines`` installed under their
+real names.
+
+No test here runs a real vendor CLI or touches the real profile: HOME,
+USERPROFILE, APPDATA and LOCALAPPDATA all point into the test's own folder,
+``PATH`` holds only the test's own folders (the launchers call this
+interpreter by its absolute path), the system install folders are switched
+off, and :func:`isolate` refuses to start any program that is not one of the
+test's own launchers.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import stat
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "engines"
+BIN = FIXTURES / "bin"
+SHIMS = FIXTURES / "shims"
+FAKE_NAMES = ("claude", "codex", "grok")
+IS_WINDOWS = os.name == "nt"
+
+_FAKE_SCRIPTS = {
+    "claude": ("fake_claude.py", ()),
+    "codex": ("fake_codex_app_server.py", ()),
+    "grok": ("fake_acp_agent.py", ("--oa-profile=grok",)),
+}
+
+
+def write_launcher(bin_dir: Path, name: str, script: str, args: tuple[str, ...] = ()) -> Path:
+    """A launcher called ``name`` in ``bin_dir`` that runs a fixture script with this
+    interpreter: an ``sh`` script on POSIX, a ``.cmd`` and ``.ps1`` pair on Windows,
+    in the same shape as the committed ``bin/`` launchers."""
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    target = FIXTURES / script
+    if IS_WINDOWS:
+        cmd = (BIN / "claude.cmd").read_bytes().replace(b"claude.ps1", f"{name}.ps1".encode())
+        (bin_dir / f"{name}.cmd").write_bytes(cmd)
+        quoted = " ".join([f"'{sys.executable}'", f"'{target}'", *(f"'{a}'" for a in args)])
+        (bin_dir / f"{name}.ps1").write_text(
+            f"& {quoted} @args\r\nexit $LASTEXITCODE\r\n", encoding="utf-8"
+        )
+        return bin_dir / f"{name}.cmd"
+    words = shlex.join([sys.executable, str(target), *args])
+    path = bin_dir / name
+    path.write_text(f'#!/bin/sh\nexec {words} "$@"\n', encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return path
+
+
+def install_fakes(bin_dir: Path, names=FAKE_NAMES) -> Path:
+    """Launchers for the engine fakes in ``names``, so a test controls which CLIs exist."""
+    for name in names:
+        script, args = _FAKE_SCRIPTS[name]
+        write_launcher(bin_dir, name, script, args)
+    return bin_dir
+
+
+def launcher(bin_dir: Path, name: str) -> Path:
+    """The file discovery should find for ``name`` in ``bin_dir``."""
+    return bin_dir / (f"{name}.cmd" if IS_WINDOWS else name)
+
+
+def set_knobs(home: Path, cli: str, **knobs) -> None:
+    folder = home / ".oa-fake"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{cli}.json").write_text(json.dumps(knobs), encoding="utf-8")
+
+
+def calls(home: Path, cli: str) -> list[dict]:
+    path = home / ".oa-fake" / f"{cli}-calls.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+
+
+def sample_env_names() -> set[str]:
+    """Every key name ``.sample.env`` defines. Names only; no value is read."""
+    sample = Path(__file__).resolve().parent.parent / ".sample.env"
+    names = set()
+    for line in sample.read_text(encoding="utf-8").splitlines():
+        match = re.match(r"\s*([A-Za-z_][A-Za-z0-9_]*)\s*=", line)
+        if match:
+            names.add(match.group(1))
+    return names
+
+
+#: Provider keys and switches no child may see, whatever the engine.
+PROVIDER_KEYS = (
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "OPENAI_API_KEY",
+    "CODEX_API_KEY",
+    "OPENAI_BASE_URL",
+    "XAI_API_KEY",
+    "AWS_SECRET_ACCESS_KEY",
+)
+
+
+@dataclass
+class Isolated:
+    root: Path
+    home: Path
+    bin: Path
+    scratch: Path
+    #: argv of every child the code under test tried to start that was not a
+    #: launcher of this test or a fixture; each was refused before it started.
+    foreign: list[list[str]] = field(default_factory=list)
+
+
+def _norm(path: str) -> str:
+    return os.path.normcase(os.path.normpath(path))
+
+
+def _is_fixture_child(argv: list[str], purpose: str, roots: tuple[str, ...]) -> bool:
+    if purpose == "kill":
+        return True
+    for word in argv:
+        if not os.path.isabs(word):
+            continue
+        target = _norm(word)
+        if any(target == root or target.startswith(root + os.sep) for root in roots):
+            return True
+    return False
+
+
+def guard_children(monkeypatch, root: Path) -> list[list[str]]:
+    """Refuse every child that is not a launcher under ``root`` or a fixture.
+
+    A refused child raises FileNotFoundError, as a missing program would, so
+    the code under test carries on and a real vendor CLI on the machine never
+    runs. Returns the list the refused argvs are recorded in.
+    """
+    from services.agent.engines import procs
+
+    roots = (_norm(str(root)), _norm(str(FIXTURES)))
+    foreign: list[list[str]] = []
+    real_spawn = procs.spawn
+
+    def spawn(argv, **kwargs):
+        args = list(argv)
+        if not _is_fixture_child(args, kwargs.get("purpose", ""), roots):
+            foreign.append(args)
+            raise FileNotFoundError(args[0] if args else "")
+        return real_spawn(args, **kwargs)
+
+    monkeypatch.setattr(procs, "spawn", spawn)
+    return foreign
+
+
+def isolate(
+    monkeypatch, tmp_path: Path, *, fakes=FAKE_NAMES, extra_path: tuple[Path, ...] = ()
+) -> Isolated:
+    """Point every home and search variable into ``tmp_path`` and reset discovery."""
+    from services.agent.engines import discovery, procs
+
+    home = tmp_path / "home"
+    home.mkdir()
+    bin_dir = install_fakes(tmp_path / "bin", fakes)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(home))
+    monkeypatch.setenv("APPDATA", str(home / "AppData" / "Roaming"))
+    monkeypatch.setenv("LOCALAPPDATA", str(home / "AppData" / "Local"))
+    for name in ("SHELL", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "INVOCATION_ID"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(bin_dir), *(str(p) for p in extra_path)]))
+    monkeypatch.setattr(discovery, "SYSTEM_FOLDERS", ())
+    monkeypatch.setattr(procs, "SCRATCH_BASE", scratch)
+    foreign = guard_children(monkeypatch, tmp_path)
+    discovery.reset_state()
+    return Isolated(root=tmp_path, home=home, bin=bin_dir, scratch=scratch, foreign=foreign)
+
+
+def wait_until(predicate, timeout: float = 30.0, poll: float = 0.05) -> bool:
+    import time
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(poll)
+    return bool(predicate())

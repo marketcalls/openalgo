@@ -167,6 +167,48 @@ _CATEGORY_STATUS: dict[int, str] = {
     529: _UNAVAILABLE,
 }
 
+_PLAN_SIGN_IN_AGAIN = (
+    "Your ChatGPT sign-in is no longer valid. Sign in with ChatGPT again in agent settings."
+)
+_PLAN_ANOTHER_MODEL = (
+    "A ChatGPT plan cannot run this request. Choose a model with an API key in agent settings "
+    "for it."
+)
+_PLAN_LIMIT = (
+    "Your ChatGPT plan has reached its usage limit for OpenAlgo. Check Usage in ChatGPT "
+    "Settings, or wait for the limit to reset."
+)
+
+# OpenAI's error codes for plan usage
+# (https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery,
+# read 4 Dec 2026). They arrive on an `openai` call, so they are matched before
+# the provider's own wording is read.
+_PLAN_MARKERS: tuple[tuple[str, str], ...] = (
+    ("subscription_sharing_usage_limit_exceeded", _PLAN_LIMIT),
+    (
+        "subscription_sharing_usage_unavailable",
+        "ChatGPT could not check your plan's usage right now. Try again in a few minutes.",
+    ),
+    (
+        "subscription_sharing_user_not_eligible",
+        "This ChatGPT account's plan cannot be used from OpenAlgo. Check the plan in ChatGPT "
+        "Settings, or choose a model with an API key in agent settings.",
+    ),
+    ("subscription_sharing_unsupported_capability", _PLAN_ANOTHER_MODEL),
+    ("subscription_sharing_route_not_supported", _PLAN_ANOTHER_MODEL),
+    ("subscription_sharing_invalid_user", _PLAN_SIGN_IN_AGAIN),
+    (
+        "subscription_sharing_user_unavailable",
+        "ChatGPT cannot serve this account right now. Try again in a few minutes.",
+    ),
+    (
+        "chatpass_v2_scope_not_authorized",
+        "This ChatGPT sign-in does not allow plan usage. Sign in with ChatGPT again in agent "
+        "settings and allow plan usage.",
+    ),
+    ("chatpass_v2_invalid_authorization_context", _PLAN_SIGN_IN_AGAIN),
+)
+
 INTERNAL_MESSAGE = (
     "Something went wrong while answering. The details are in the error log. Try again."
 )
@@ -237,6 +279,8 @@ def _sentence(category: str | None, label: str | None) -> str:
         # model OpenAlgo has not registered for the plan, not a refused key.
         if category == _AUTH:
             return "Your ChatGPT sign-in has expired or was removed. Sign in to ChatGPT again from agent settings."
+        if category == _QUOTA:
+            return _PLAN_LIMIT
         if category in (_PERMISSION, _NOT_FOUND):
             return "ChatGPT could not run the model chosen in agent settings. Choose another model there."
     sentences = {
@@ -263,6 +307,22 @@ def _sentence(category: str | None, label: str | None) -> str:
     )
 
 
+def plan_error_sentence(text: str) -> str | None:
+    """The sentence for one of OpenAI's documented plan usage errors, or None.
+
+    Args:
+        text: The failure's own text, already redacted.
+
+    Returns:
+        The sentence when the text carries a plan error code.
+    """
+    lowered = (text or "").lower()
+    for marker, sentence in _PLAN_MARKERS:
+        if marker in lowered:
+            return sentence
+    return None
+
+
 def trader_message(
     kind: str,
     names: Iterable[str],
@@ -286,6 +346,9 @@ def trader_message(
         trader already and which is kept as it is.
     """
     if kind == ErrorKind.PROVIDER:
+        plan = plan_error_sentence(text)
+        if plan is not None:
+            return plan
         code = status_code(text, status)
         return _sentence(_category(names, text, code), provider_label(text, provider))
     if kind == ErrorKind.INTERNAL:

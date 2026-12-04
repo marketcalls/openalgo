@@ -581,6 +581,11 @@ def setup_logging():
     # Suppress telegram-bot library logs
     logging.getLogger("telegram").setLevel(logging.WARNING)
     logging.getLogger("telegram.ext").setLevel(logging.WARNING)
+    # The mcp SDK's streamable-HTTP client logs a server's 501 to its session
+    # DELETE (NSE's MCP servers answer it that way) as an error with a
+    # traceback. OpenAlgo's own MCP client never sends that DELETE; this keeps
+    # the noise out should the SDK client ever be loaded.
+    logging.getLogger("mcp.client.streamable_http").setLevel(logging.ERROR)
 
 
 def highlight_url(url: str, text: str = None) -> str:

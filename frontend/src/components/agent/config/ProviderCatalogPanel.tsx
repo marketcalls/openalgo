@@ -528,9 +528,9 @@ function ProviderDetail({ provider, registered, onBack, onAdd }: ProviderDetailP
           <AlertDescription>
             Most of these models also exist under OpenAI with the same name and a per-token price.
             The two are told apart by the prefix, so a model added from here is stored as{' '}
-            <span className="font-mono">chatgpt/</span> and the suggested display name says so.
-            Connect the plan in the ChatGPT subscription panel above before adding one; without a
-            sign-in these models cannot run.
+            <span className="font-mono">chatgpt/</span> and the suggested display name says so. Sign
+            in to the plan in the ChatGPT plan section above before adding one; without a sign-in
+            these models cannot run.
           </AlertDescription>
         </Alert>
       ) : null}

@@ -39,9 +39,13 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import math
+import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from datetime import datetime
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -53,12 +57,22 @@ from database.auth_db import get_api_key_for_tradingview
 from database.settings_db import get_analyze_mode
 from limiter import limiter
 from services.agent import attachments as agent_attachments
-from services.agent import builder, catalog, chatgpt_oauth, providers
+from services.agent import (
+    builder,
+    catalog,
+    chatgpt_models,
+    chatgpt_oauth,
+    chatgpt_plan,
+    chatgpt_transfer,
+    providers,
+)
 from services.agent import settings as agent_settings
 from services.agent import stream as agent_stream
 from services.agent import tools as tools_module
 from services.agent import viz_sink as viz_sink_module
 from services.agent import voice as agent_voice
+from services.agent.engines import discovery as engine_discovery
+from services.agent.engines.spec import EngineSpec, UnknownEngine, current_platform, get_spec
 from services.agent.frames import SSE_HEADERS
 from services.agent.providers import litellm_model_id, reasoning_capable
 from services.agent.safety import audit
@@ -100,6 +114,25 @@ STREAMS_BUSY_MESSAGE = (
 _api_limit = limiter.shared_limit(AGENT_RATE_LIMIT, scope="agent_api")
 _stream_limit = limiter.shared_limit(AGENT_STREAM_RATE_LIMIT, scope="agent_stream")
 _test_limit = limiter.shared_limit(AGENT_TEST_RATE_LIMIT, scope="agent_test")
+
+CHATGPT_IMPORT_RATE_LIMIT = "10 per minute"
+_import_limit = limiter.shared_limit(CHATGPT_IMPORT_RATE_LIMIT, scope="agent_chatgpt_import")
+
+#: Views app.py exempts from CSRF. The ChatGPT sign-in tool runs on the
+#: trader's own computer with no OpenAlgo session; the single-use import code
+#: is its credential.
+CSRF_EXEMPT_VIEWS = ("agent_bp.chatgpt_import",)
+
+#: The largest ChatGPT sign-in upload. A credential record is a few kilobytes.
+MAX_CHATGPT_IMPORT_BYTES = 65_536
+
+CHATGPT_SIGN_IN_TOOL = Path(__file__).resolve().parents[1] / "scripts" / "chatgpt_sign_in.py"
+CHATGPT_SIGN_IN_TOOL_NAME = "chatgpt_sign_in.py"
+CHATGPT_IMPORT_CODE_REFUSED = (
+    "This import code is wrong, already used or expired. Make a new code in OpenAlgo's agent "
+    "settings and enter it in the sign-in tool."
+)
+CHATGPT_IMPORT_STORED = "ChatGPT is connected. OpenAlgo renews access on its own from now on."
 
 #: The longest prompt one turn may carry. A model's own context window is the
 #: real limit; this only stops a single request pinning memory before the run
@@ -183,6 +216,15 @@ MODEL_FLAG_FIELDS = (
 #: one pasted OpenAI key serve every GPT model the operator adds; `model` writes
 #: a per-model override, which covers two accounts with the same provider.
 SECRET_SCOPES = ("provider", "model")
+
+#: The provider kind of a model row that runs on an engine. Only the Engines
+#: section creates such a row, once the engine has passed its check, so the
+#: model routes refuse it whether or not ``PROVIDER_KINDS`` lists it.
+ENGINE_PROVIDER_KIND = "engine"
+ENGINE_MODEL_REFUSED = (
+    "An engine is not added here. It becomes a model from the Engines section, once "
+    "OpenAlgo has checked it."
+)
 
 
 @agent_bp.errorhandler(429)
@@ -392,26 +434,32 @@ def _validate_base_url(raw: Any, provider_kind: str) -> tuple[str | None, str | 
     if not host:
         return None, "The base URL must name a host"
 
-    host = host.strip().strip("[]").lower().rstrip(".")
-    if host in BLOCKED_BASE_URL_HOSTS:
-        return None, "That address is the cloud metadata endpoint and cannot be used"
+    if _is_metadata_host(host):
+        return None, METADATA_HOST_REFUSAL
 
+    return url, None
+
+
+METADATA_HOST_REFUSAL = "That address is the cloud metadata endpoint and cannot be used"
+
+
+def _is_metadata_host(raw_host: str | None) -> bool:
+    """Whether a URL's host is one of :data:`BLOCKED_BASE_URL_HOSTS`, however it is written."""
+    host = str(raw_host or "").strip().strip("[]").lower().rstrip(".")
+    if host in BLOCKED_BASE_URL_HOSTS:
+        return True
     try:
         address = ipaddress.ip_address(host)
     except ValueError:
-        address = None
-    if address is not None:
-        # An IPv4-mapped IPv6 literal is the same address written differently,
-        # and `str()` renders it as `::ffff:a9fe:a9fe`, which matches nothing in
-        # the set. `http://[::ffff:169.254.169.254]/` reached the metadata
-        # endpoint before this line existed.
-        mapped = getattr(address, "ipv4_mapped", None)
-        if mapped is not None:
-            address = mapped
-        if str(address) in BLOCKED_BASE_URL_HOSTS:
-            return None, "That address is the cloud metadata endpoint and cannot be used"
-
-    return url, None
+        return False
+    # An IPv4-mapped IPv6 literal is the same address written differently,
+    # and `str()` renders it as `::ffff:a9fe:a9fe`, which matches nothing in
+    # the set. `http://[::ffff:169.254.169.254]/` reached the metadata
+    # endpoint before this line existed.
+    mapped = getattr(address, "ipv4_mapped", None)
+    if mapped is not None:
+        address = mapped
+    return str(address) in BLOCKED_BASE_URL_HOSTS
 
 
 def _secret_scope(body: dict) -> tuple[str, str | None]:
@@ -554,6 +602,17 @@ def catalog_models():
 
     chat_only = (request.args.get("chat_only") or "true").strip().lower() != "false"
     info = catalog.get_provider(provider)
+    if provider.lower() == chatgpt_oauth.PROVIDER_ID:
+        listing, rows = chatgpt_models.catalog_rows()
+        return _ok(
+            {
+                "available": catalog.is_available(),
+                "provider": info.as_dict() if info is not None else None,
+                "source": listing.source,
+                "message": listing.message,
+                "data": rows,
+            }
+        )
     models = catalog.list_models(provider, chat_only=chat_only)
     return _ok(
         {
@@ -602,6 +661,8 @@ def create_model():
         return error
 
     provider_kind = str(body.get("provider_kind") or "").strip()
+    if provider_kind == ENGINE_PROVIDER_KIND:
+        return _error(ENGINE_MODEL_REFUSED, 400)
     if provider_kind not in agent_db.PROVIDER_KINDS:
         return _error(
             f"provider_kind must be one of: {', '.join(agent_db.PROVIDER_KINDS)}",
@@ -827,6 +888,7 @@ def test_model(model_id: int):
         agent_db.record_model_test(model_id, False, message)
         return _ok({"ok": False, "message": message, "latency_ms": 0})
 
+    target: dict[str, Any] = {}
     started = time.perf_counter()
     try:
         # Imported here rather than at module scope: importing litellm costs
@@ -840,23 +902,23 @@ def test_model(model_id: int):
         # Streamed, because streaming is the only way the agent ever runs a
         # model: `stream.py` calls `agent.run(stream=True)` and nothing else.
         # A test that takes a path the product never takes can fail on a defect
-        # no operator would ever meet, and can pass over one they would.
-        #
-        # It is not hypothetical. LiteLLM's non-streaming reader for the
-        # ChatGPT subscription raises "Unknown items in responses API
-        # response: []" on a reply that streams back perfectly, so a plan model
-        # that works in the chat reported Failed here. Measured on this
-        # install: both OpenAI rows pass either way, the subscription row only
-        # streamed.
+        # no operator would ever meet, and can pass over one they would. A
+        # ChatGPT plan answers only streamed requests.
+        if chatgpt_oauth.is_subscription_model(call_kwargs["id"]):
+            target = chatgpt_plan.completion_kwargs(call_kwargs["id"])
+        else:
+            target = {
+                "model": call_kwargs["id"],
+                "api_key": call_kwargs.get("api_key"),
+                "api_base": call_kwargs.get("api_base"),
+            }
         stream = litellm.completion(
-            model=call_kwargs["id"],
             messages=[{"role": "user", "content": "ping"}],
             max_tokens=1,
             timeout=TEST_TIMEOUT_SECONDS,
             num_retries=0,
             stream=True,
-            api_key=call_kwargs.get("api_key"),
-            api_base=call_kwargs.get("api_base"),
+            **target,
         )
         # Draining is the test. An iterator left unread would report success
         # on a credential the provider goes on to reject, which is the one
@@ -865,7 +927,8 @@ def test_model(model_id: int):
             pass
     except Exception as exc:
         latency_ms = int((time.perf_counter() - started) * 1000)
-        message = _redact_secret(str(exc), api_key)[:MAX_TEST_ERROR_CHARS]
+        message = _redact_secret(str(exc), api_key)
+        message = _redact_secret(message, target.get("api_key"))[:MAX_TEST_ERROR_CHARS]
         # logger.error, not logger.exception: this frame's locals hold the
         # decrypted provider key and exc_info would write it to errors.jsonl.
         logger.error(
@@ -888,6 +951,7 @@ def test_model(model_id: int):
         # The plaintext lives no longer than the call it was needed for.
         api_key = None
         call_kwargs = None
+        target = None
 
     latency_ms = int((time.perf_counter() - started) * 1000)
     agent_db.record_model_test(model_id, True, None)
@@ -1216,75 +1280,208 @@ def test_websearch_provider(provider: str):
 
 
 # ---------------------------------------------------------------------------
-# External data (MCP)
+# MCP connectors
 #
-# The on/off switch is the `mcp_enabled` row and travels through
-# `/api/settings` like the trading switch. These two routes add what that
-# payload cannot: the registered servers, and a real connection test.
+# The global switch is the `mcp_enabled` row and travels through
+# `/api/settings` like the trading switch. Security invariant: no answer from
+# these routes carries a header value, only its name, whether one is saved and
+# its fingerprint.
 # ---------------------------------------------------------------------------
+
+MCP_MODULE_SLUG = re.compile(r"\A[a-z][a-z0-9]{1,23}\Z")
+
+#: A module logo is part of the release, so it may be cached for a day.
+MCP_LOGO_CACHE_SECONDS = 86400
+
+
+def _mcp_refused(exc: Exception):
+    """A refused connector change, with the store's sentence and status."""
+    return _error(str(exc), int(getattr(exc, "status", 400) or 400))
+
+
+def _mcp_url_refusal(raw: Any) -> str | None:
+    """The metadata-host refusal for a connector address, else None."""
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        host = urlsplit(raw.strip()).hostname
+    except ValueError:
+        return None
+    return METADATA_HOST_REFUSAL if _is_metadata_host(host) else None
 
 
 @agent_bp.route("/api/mcp", methods=["GET"])
 @check_session_validity
 @_api_limit
 def get_mcp_servers():
-    """The registered external data servers and whether the switch is on.
+    """Every connector and whether the global switch is on. No server is contacted.
 
-    Reads the registry only; no server is contacted.
+    Returns:
+        ``{enabled, servers: [McpConnector], max_custom}``.
     """
-    from services.agent.mcp.registry import registered_servers
+    from services.agent.mcp import manage
 
     try:
         enabled = agent_settings.is_mcp_enabled(fresh=True)
+        listing = manage.listing()
     except Exception:
-        logger.exception("Could not read the agent MCP setting")
-        return _error("Could not read the external data setting", 500)
-    return _ok(
-        {
-            "enabled": enabled,
-            "servers": [
-                {
-                    "key": spec.key,
-                    "title": spec.title,
-                    "description": spec.description,
-                    "url": spec.url,
-                }
-                for spec in registered_servers()
-            ],
-        }
-    )
+        logger.exception("Could not list the MCP connectors")
+        return _error("OpenAlgo could not list the connectors. Try again in a moment.", 500)
+    return _ok({"enabled": enabled, **listing})
+
+
+@agent_bp.route("/api/mcp/servers", methods=["POST"])
+@check_session_validity
+@_api_limit
+def create_mcp_server():
+    """Add a custom connector, saved off and untested.
+
+    Returns:
+        201 ``{data: McpConnector}``.
+    """
+    from services.agent.mcp import manage
+
+    body, error = _json_body()
+    if error is not None:
+        return error
+    refusal = _mcp_url_refusal(body.get("url"))
+    if refusal is not None:
+        return _error(refusal, 400)
+    try:
+        data = manage.create(body)
+    except manage.StoreError as exc:
+        return _mcp_refused(exc)
+    except Exception:
+        logger.exception("Could not add an MCP connector")
+        return _error("OpenAlgo could not save the connector. Try again.", 500)
+    return _ok({"data": data}, 201)
+
+
+@agent_bp.route("/api/mcp/servers/<key>", methods=["PUT"])
+@check_session_validity
+@_api_limit
+def update_mcp_server(key: str):
+    """Edit a custom connector. It is switched off and has to pass a test again.
+
+    Returns:
+        ``{data: McpConnector}``; 409 for a builtin or module connector.
+    """
+    from services.agent.mcp import manage
+
+    body, error = _json_body()
+    if error is not None:
+        return error
+    refusal = _mcp_url_refusal(body.get("url"))
+    if refusal is not None:
+        return _error(refusal, 400)
+    try:
+        data = manage.update(key, body)
+    except manage.StoreError as exc:
+        return _mcp_refused(exc)
+    except Exception:
+        logger.exception("Could not edit MCP connector %s", key)
+        return _error("OpenAlgo could not save the connector. Try again.", 500)
+    return _ok({"data": data})
+
+
+@agent_bp.route("/api/mcp/servers/<key>", methods=["PATCH"])
+@check_session_validity
+@_api_limit
+def patch_mcp_server(key: str):
+    """Switch a connector, set a custom connector's trusted tools, or save a module's key.
+
+    Switching a custom connector on is refused without a current passing test;
+    switching a module connector on, or saving its key, runs the test first.
+
+    Returns:
+        ``{data: McpConnector}``.
+    """
+    from services.agent.mcp import manage
+
+    body, error = _json_body()
+    if error is not None:
+        return error
+    try:
+        data = manage.patch(key, body)
+    except manage.StoreError as exc:
+        return _mcp_refused(exc)
+    except Exception:
+        logger.exception("Could not change MCP connector %s", key)
+        return _error("OpenAlgo could not change the connector. Try again.", 500)
+    return _ok({"data": data})
+
+
+@agent_bp.route("/api/mcp/servers/<key>", methods=["DELETE"])
+@check_session_validity
+@_api_limit
+def delete_mcp_server(key: str):
+    """Delete a custom connector and every secret saved for it.
+
+    Returns:
+        ``{}``; 409 for a builtin or module connector.
+    """
+    from services.agent.mcp import manage
+
+    try:
+        manage.delete(key)
+    except manage.StoreError as exc:
+        return _mcp_refused(exc)
+    except Exception:
+        logger.exception("Could not delete MCP connector %s", key)
+        return _error("OpenAlgo could not delete the connector. Try again.", 500)
+    return _ok()
 
 
 @agent_bp.route("/api/mcp/test", methods=["POST"])
 @check_session_validity
 @_test_limit
 def test_mcp_servers():
-    """Test the connection to every registered server, or to the one named.
+    """Test one connector, or every enabled one, and record each result on its row.
 
-    The same rule as the model and web search tests: a server that fails is a
-    200 carrying ``ok: false`` and a sentence for the operator, not an HTTP
-    error. Each test starts a fresh session and lists the tools, ignoring the
-    circuit breaker, because the operator asked whether the server answers now.
+    A server that fails is a 200 carrying ``ok: false`` and a sentence for the
+    trader, not an HTTP error, as for the model and web search tests.
 
     Returns:
-        ``{results: [{key, title, ok, latency_ms, tool_count, message}]}``.
+        ``{results: [McpConnectorCheck]}``.
     """
-    from services.agent.mcp.client import check_servers
-    from services.agent.mcp.registry import server_by_key
+    from services.agent.mcp import manage
 
     body = request.get_json(silent=True)
     if body is not None and not isinstance(body, dict):
         return _error("The request body must be a JSON object", 400)
     server = (body or {}).get("server")
-    if server is not None and (not isinstance(server, str) or server_by_key(server) is None):
-        return _error("Unknown external data server", 400)
-
+    if server is not None and not isinstance(server, str):
+        return _error("Unknown connector", 400)
     try:
-        results = check_servers([server] if server else None)
+        results = manage.test(server or None)
+    except manage.StoreError as exc:
+        return _mcp_refused(exc)
     except Exception:
         logger.exception("The MCP connection test could not be run")
-        return _error("Could not run the external data test", 500)
+        return _error("OpenAlgo could not run the test. Try again.", 500)
     return _ok({"results": results})
+
+
+@agent_bp.route("/api/mcp/connectors/<slug>/logo", methods=["GET"])
+@check_session_validity
+@_api_limit
+def get_mcp_connector_logo(slug: str):
+    """A loaded module's own logo, PNG or WebP, exactly as validated.
+
+    The slug is matched against the loaded modules and never used as a path.
+    """
+    from services.agent.mcp.modules import module_by_slug
+
+    module = module_by_slug(slug) if MCP_MODULE_SLUG.match(slug or "") else None
+    logo = module.logo if module is not None else None
+    if logo is None:
+        return _error("That connector has no logo.", 404)
+    response = Response(logo.data, status=200)
+    response.headers["Content-Type"] = logo.media_type
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+    response.headers["Cache-Control"] = f"private, max-age={MCP_LOGO_CACHE_SECONDS}"
+    return response
 
 
 # ---------------------------------------------------------------------------
@@ -1296,17 +1493,18 @@ def test_mcp_servers():
 @check_session_validity
 @_api_limit
 def chatgpt_status():
-    """Whether a ChatGPT plan is authorised, and what any login in flight is doing.
+    """Whether a ChatGPT plan is signed in, and what any sign-in in flight is doing.
 
-    Carries a fingerprint and never a token, exactly as the model routes do for
-    an API key. The fingerprint is taken over the refresh token rather than over
-    the stored blob, so it survives an access-token refresh and stays the
-    identifier the operator saw when they signed in.
+    Carries a fingerprint of the issued client id and never a token, a code or
+    a state.
 
     Returns:
-        ``{data: {provider, authorised, fingerprint, account_id,
-        access_token_expires_at, access_token_expired, stored_in_database,
-        token_dir, login: {...}}}``.
+        ``{data: {provider, authorised, signed_in, account_saved,
+        plan_usage_allowed, email, fingerprint, transferred, access_token_expires_at,
+        access_token_expired, reconnect_required, message, direct_sign_in,
+        old_sign_in_removed, login: {state, flow_id, started_at, expires_at,
+        message}}}``. ``direct_sign_in`` is whether this request may start the
+        direct sign-in.
     """
     try:
         data = chatgpt_oauth.status()
@@ -1318,6 +1516,10 @@ def chatgpt_status():
         logger.error("Could not read the ChatGPT subscription status")
         return _error("Could not read the ChatGPT subscription status", 500)
 
+    data["direct_sign_in"] = (
+        chatgpt_oauth.direct_sign_in_refusal(request.remote_addr, request.headers) is None
+    )
+    data["old_sign_in_removed"] = bool(data.get("reconnect_required"))
     return _ok({"data": data})
 
 
@@ -1325,26 +1527,25 @@ def chatgpt_status():
 @check_session_validity
 @_test_limit
 def chatgpt_login():
-    """Start the OAuth device flow and return the code to show the operator.
+    """Start Sign in with ChatGPT and return OpenAI's page for this browser to open.
 
-    Returns as soon as the device code has been issued, which is one bounded
-    HTTP request; the poll that waits for the operator to approve it runs on a
-    real OS thread and nothing green ever waits on it. On ``_test_limit`` rather
-    than the shared budget because it reaches upstream.
+    No upstream call: it opens the loopback listener and builds the
+    authorization URL. A sign-in already pending is returned as it stands;
+    ``{"force": true}`` cancels it and starts again.
 
-    A login already in flight is returned as it stands rather than replaced: the
-    device endpoint applies a cooldown after issuing a code, and the first code
-    may already be half typed at the verification URL. ``{"force": true}``,
-    which is what a "start over" control sends, cancels it and begins again.
-
-    The user code is in the response and deliberately in no log line: it is a
-    standing phishing target and belongs on the authenticated operator's screen.
+    Security invariant: the callback goes to 127.0.0.1 on this machine, so only
+    a loopback request with no forwarding header may start it.
 
     Returns:
-        ``{data: {state, user_code, verification_url, started_at, expires_at,
-        message}, reused: bool}``. ``501`` when LiteLLM has no chatgpt provider,
-        ``502`` when the device code could not be issued.
+        ``{data: {state, flow_id, started_at, expires_at, message},
+        authorization_url, flow_id, expires_at, reused: bool}``. ``403`` with
+        the sentence pointing at the transfer for a remote or proxied request,
+        ``500`` with the trader's sentence when it could not start.
     """
+    refusal = chatgpt_oauth.direct_sign_in_refusal(request.remote_addr, request.headers)
+    if refusal is not None:
+        return _error(refusal, 403)
+
     body = request.get_json(silent=True)
     if body is not None and not isinstance(body, dict):
         return _error("The request body must be a JSON object", 400)
@@ -1353,40 +1554,34 @@ def chatgpt_login():
     before = chatgpt_oauth.login_status()
     try:
         snapshot = chatgpt_oauth.start_login(force=force)
-    except chatgpt_oauth.ChatGptOAuthUnavailable as exc:
-        logger.error("ChatGPT subscription login is unavailable: %s", exc)
-        return _error(str(exc), 501, {"data": chatgpt_oauth.login_status().as_dict()})
     except chatgpt_oauth.ChatGptOAuthError as exc:
-        logger.error("ChatGPT subscription login could not start: %s", exc)
-        return _error(str(exc), 502, {"data": chatgpt_oauth.login_status().as_dict()})
-    except Exception:
-        logger.exception("Could not start the ChatGPT subscription login")
+        logger.error("Sign in with ChatGPT could not start: %s", exc)
+        return _error(str(exc), 500, {"data": chatgpt_oauth.login_status().as_dict()})
+    except Exception as exc:
+        logger.error("Could not start Sign in with ChatGPT: %s", type(exc).__name__)
         return _error("Could not start the ChatGPT sign-in", 500)
 
-    reused = (
-        before.pending
-        and snapshot.started_at == before.started_at
-        and snapshot.user_code == before.user_code
+    reused = before.pending and bool(before.flow_id) and snapshot.flow_id == before.flow_id
+    return _ok(
+        {
+            "data": snapshot.as_dict(),
+            "authorization_url": snapshot.authorization_url,
+            "flow_id": snapshot.flow_id,
+            "expires_at": snapshot.expires_at,
+            "reused": reused,
+        }
     )
-    return _ok({"data": snapshot.as_dict(), "reused": reused})
 
 
 @agent_bp.route("/api/chatgpt/cancel", methods=["POST"])
 @check_session_validity
 @_api_limit
 def chatgpt_cancel():
-    """Stop a login in flight.
-
-    Idempotent: cancelling when nothing is running succeeds with ``stopped``
-    false, because the operator asked for no login to be running and none is.
-
-    The snapshot is read back through ``login_status``, which is a frozen copy
-    taken under a real lock and costs nothing. ``status()`` is deliberately not
-    used here: it decrypts the stored credential to build a fingerprint, and a
-    UI polling this while a code is on screen would pay for that every second.
+    """Stop a sign-in in flight and close its listener. Idempotent.
 
     Returns:
-        ``{data: {state, ...}, stopped: bool}``.
+        ``{data: {state, flow_id, started_at, expires_at, message},
+        stopped: bool}``.
     """
     try:
         stopped = chatgpt_oauth.cancel_login()
@@ -1401,25 +1596,650 @@ def chatgpt_cancel():
 @check_session_validity
 @_api_limit
 def chatgpt_forget():
-    """Sign the subscription out: drop the stored secret and the cached file.
+    """Disconnect ChatGPT: revoke the refresh token, then clear it either way.
 
-    Idempotent, and it cancels a login in flight first, so signing out during a
-    half-finished sign-in leaves nothing behind polling for a code nobody will
-    enter.
+    Idempotent, and it cancels a sign-in in flight first. ``{"forget_account":
+    true}`` also removes the saved registration and account.
 
     Returns:
-        ``{removed: bool}``, true when either copy of the credential was there
-        to remove.
+        ``{removed: bool, revoked: bool, transferred: bool, message}``.
+        ``revoked`` is false when ChatGPT did not confirm, and ``message`` then
+        tells the trader to remove the access in ChatGPT Settings.
+    """
+    body = request.get_json(silent=True)
+    if body is not None and not isinstance(body, dict):
+        return _error("The request body must be a JSON object", 400)
+    forget_account = bool((body or {}).get("forget_account"))
+    try:
+        result = chatgpt_oauth.forget(forget_account=forget_account)
+    except chatgpt_oauth.ChatGptOAuthError as exc:
+        logger.error("Could not disconnect ChatGPT: %s", exc)
+        return _error(str(exc), 500)
+    except Exception as exc:
+        logger.error("Could not disconnect ChatGPT: %s", type(exc).__name__)
+        return _error("Could not disconnect ChatGPT", 500)
+
+    return _ok(result.as_dict())
+
+
+@agent_bp.route("/api/chatgpt/models", methods=["GET"])
+@check_session_validity
+@_api_limit
+def chatgpt_model_list():
+    """The models the signed-in ChatGPT plan offers.
+
+    Returns:
+        ``{source: "live" | "fallback", message, data: [{id, slug,
+        display_name}]}``. ``live`` is OpenAI's list for this account;
+        ``fallback`` is OpenAlgo's own, with ``message`` saying why when the
+        live list failed.
+    """
+    listing = chatgpt_models.plan_models()
+    return _ok(
+        {
+            "source": listing.source,
+            "message": listing.message,
+            "data": [model.as_dict() for model in listing.models],
+        }
+    )
+
+
+@agent_bp.route("/api/chatgpt/import-code", methods=["POST"])
+@check_session_validity
+@_api_limit
+def chatgpt_import_code():
+    """Make the single-use code the sign-in tool uploads a ChatGPT sign-in with.
+
+    Behind the admin login and CSRF. A new code replaces the previous one.
+
+    Returns:
+        ``{data: {code, expires_at}}``; the code is valid for ten minutes and
+        one upload, and appears in no other response or log.
+    """
+    code, expires_at = chatgpt_transfer.new_import_code()
+    logger.info("A ChatGPT sign-in import code was made")
+    response, status = _ok({"data": {"code": code, "expires_at": int(expires_at)}})
+    response.headers["Cache-Control"] = "no-store"
+    return response, status
+
+
+@agent_bp.route("/api/chatgpt/import", methods=["POST"])
+@_import_limit
+def chatgpt_import():
+    """Store a ChatGPT sign-in the sign-in tool made on the trader's computer.
+
+    No session and no CSRF token: the tool has neither. The import code is the
+    credential, spent by the first upload that presents it. The record is
+    verified by ``chatgpt_oauth.verify_and_store_record`` and kept with this
+    server's own host id.
+
+    Security invariant: neither the code nor the record is logged or returned.
+
+    Returns:
+        ``{message, data: {plan_usage_allowed}}``. ``403`` for a wrong, used or
+        expired code; ``400`` with the trader's sentence for a record that
+        does not verify; ``503`` with the trader's sentence when ChatGPT or
+        this server could not check or keep it right now, so the tool may try
+        again with a new code; ``413`` for an oversized upload.
+    """
+    declared = request.content_length
+    if declared is None or declared > MAX_CHATGPT_IMPORT_BYTES:
+        return _error("The ChatGPT sign-in upload is too large or has no length.", 413)
+    request.max_content_length = MAX_CHATGPT_IMPORT_BYTES
+    try:
+        body = request.get_json(silent=True)
+    except RequestEntityTooLarge:
+        return _error("The ChatGPT sign-in upload is too large or has no length.", 413)
+    if not isinstance(body, dict):
+        return _error("The ChatGPT sign-in upload must be a JSON object.", 400)
+
+    if not chatgpt_transfer.claim_import_code(body.get("code")):
+        logger.warning("A ChatGPT sign-in upload was refused: the import code did not match")
+        return _error(CHATGPT_IMPORT_CODE_REFUSED, 403)
+    try:
+        result = chatgpt_oauth.verify_and_store_record(body.get("record"))
+    except chatgpt_oauth.ChatGptOAuthError as exc:
+        logger.warning("A ChatGPT sign-in upload was refused: %s", exc)
+        return _error(str(exc), 503 if exc.transient else 400)
+    except Exception as exc:
+        logger.error("A ChatGPT sign-in upload failed: %s", type(exc).__name__)
+        return _error("OpenAlgo could not store the ChatGPT sign-in. Try again.", 500)
+
+    return _ok(
+        {
+            "message": CHATGPT_IMPORT_STORED,
+            "data": {"plan_usage_allowed": bool(result.get("plan_usage_allowed"))},
+        }
+    )
+
+
+@agent_bp.route("/api/chatgpt/sign-in-tool", methods=["GET"])
+@check_session_validity
+@_api_limit
+def chatgpt_sign_in_tool():
+    """Serve the ChatGPT sign-in tool from this server, as a file to save.
+
+    Returns:
+        ``chatgpt_sign_in.py``, or ``404`` when this install does not carry it.
     """
     try:
-        removed = bool(chatgpt_oauth.forget())
-    except Exception:
-        # logger.error and no traceback for the same reason as the status route:
-        # this path handles a credential.
-        logger.error("Could not remove the ChatGPT subscription authorisation")
-        return _error("Could not sign out of ChatGPT", 500)
+        data = CHATGPT_SIGN_IN_TOOL.read_bytes()
+    except OSError as exc:
+        logger.error("The ChatGPT sign-in tool could not be read: %s", type(exc).__name__)
+        return _error("This OpenAlgo install does not include the ChatGPT sign-in tool.", 404)
+    return Response(
+        data,
+        mimetype="text/x-python",
+        headers={
+            "Content-Disposition": f'attachment; filename="{CHATGPT_SIGN_IN_TOOL_NAME}"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
-    return _ok({"removed": removed, "message": "ChatGPT subscription signed out"})
+
+# ---------------------------------------------------------------------------
+# Engines
+#
+# Coding-agent CLIs on the machine running OpenAlgo. The wire shapes are
+# `frontend/src/api/agentEngines.ts`. Discovery keeps what it found in memory
+# and never makes a request wait on a probe; `ag_engine` holds what the
+# operator saved. Sign-in state only ever comes from asking the CLI, and a
+# device sign-in is the vendor CLI's own, run by `services/agent/engines/
+# device_login.py`, whose refusals carry the trader's sentence in `.sentence`.
+# Every flow it reports is checked again here before it is sent.
+# ---------------------------------------------------------------------------
+
+ENGINE_SETTINGS_UNREADABLE = "OpenAlgo could not read the engine settings. Try again."
+MAX_SIGN_IN_FLOW_ID_CHARS = 128
+MAX_SIGN_IN_MESSAGE_CHARS = 500
+
+#: Headers a reverse proxy adds. A request carrying one came through a proxy,
+#: so the browser may be on another machine whatever the peer address says.
+_FORWARDING_HEADERS = ("Forwarded", "X-Forwarded-For", "X-Real-IP")
+
+
+def _engine_spec_or_404(kind: str) -> tuple[EngineSpec | None, Any]:
+    try:
+        return get_spec(kind), None
+    except UnknownEngine:
+        return None, _error("Unknown engine.", 404)
+
+
+def _browser_is_remote() -> bool:
+    """False only for a request straight from this machine, with no proxy between."""
+    if any(request.headers.get(name) for name in _FORWARDING_HEADERS):
+        return True
+    try:
+        peer = ipaddress.ip_address(request.remote_addr or "")
+    except ValueError:
+        return True
+    mapped = getattr(peer, "ipv4_mapped", None)
+    return not (mapped or peer).is_loopback
+
+
+def _engine_unavailable(spec: EngineSpec) -> str | None:
+    """Why the engine cannot run on this server at all, or None."""
+    if engine_discovery.in_docker():
+        return engine_discovery.DOCKER_REASON
+    return engine_discovery.unavailable_reason(spec, current_platform())
+
+
+def _saved_engines() -> tuple[dict[str, dict[str, Any]] | None, Any]:
+    settings = agent_db.engine_settings()
+    if settings is None:
+        return None, _error(ENGINE_SETTINGS_UNREADABLE, 500)
+    return settings, None
+
+
+def _cli_paths(settings: Mapping[str, Mapping[str, Any]]) -> dict[str, str]:
+    return {kind: saved["cli_path"] for kind, saved in settings.items() if saved.get("cli_path")}
+
+
+def _account_label(account: Mapping[str, Any] | None) -> str | None:
+    for key in ("email", "organization"):
+        value = (account or {}).get(key)
+        if isinstance(value, str) and value:
+            return value
+    return None
+
+
+def _sign_in_method(row: Mapping[str, Any]) -> str | None:
+    """``subscription`` or ``api_key`` as the CLI reported it, only while it is signed in."""
+    method = (row.get("account") or {}).get("method")
+    if row.get("signed_in") is True and method in ("subscription", "api_key"):
+        return method
+    return None
+
+
+def _where_to_run(ctx: Any) -> str:
+    """Where a shown command is typed, in the words of a trader's sentence."""
+    shell = "PowerShell" if ctx.shell == "powershell" else "a terminal"
+    return f"in {shell} on the machine running OpenAlgo"
+
+
+def _unix_seconds(stamp: str | None) -> int | None:
+    if not stamp:
+        return None
+    return int(datetime.fromisoformat(stamp).timestamp())
+
+
+def _engine_snapshot(
+    spec: EngineSpec, row: Mapping[str, Any], saved: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """One discovery row in the shape of ``EngineSnapshot``.
+
+    ``installed`` is False only when discovery found no program: an engine it
+    could not ask (a timeout, a permission) is installed with no version, so
+    the panel asks for attention instead of offering an install.
+    """
+    saved = saved or {}
+    unavailable = _engine_unavailable(spec)
+    sign_in = spec.sign_in
+    device_login = _device_login()
+    outdated = bool(row["outdated"])
+    install = (
+        row["update_command"] if outdated and row["update_command"] else row["install_command"]
+    )
+    started = sign_in.started_by_openalgo
+    return {
+        "kind": spec.kind,
+        "title": spec.title,
+        "available": unavailable is None,
+        "unavailable_reason": unavailable,
+        "installed": row["installed"] is not False,
+        "path": row["path"],
+        "candidates": list(row["candidates"]),
+        "cli_path": saved.get("cli_path"),
+        "version": row["version"],
+        "needs_update": outdated,
+        "signed_in": row["signed_in"],
+        "account": _account_label(row["account"]),
+        "sign_in_method": _sign_in_method(row),
+        "confinement": saved.get("confinement") or "untested",
+        "reason": row["reason"],
+        "install_command": install,
+        "sign_in_kind": sign_in.kind,
+        "sign_in_command": row["sign_in_command"],
+        "can_sign_out": device_login.can_sign_out(spec.kind) and unavailable is None,
+        "link_hosts": device_login.link_hosts(spec.kind) if started else [],
+        "docs_url": row["docs_url"],
+        "checked_at": _unix_seconds(row["checked_at"]),
+    }
+
+
+def _engine_listing(settings: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """``EnginesListing``: every engine, whether a refresh runs, and who runs commands."""
+    remote = _browser_is_remote()
+    data = engine_discovery.engine_rows(_cli_paths(settings), remote_client=remote)
+    ctx = engine_discovery.command_context(remote_client=remote)
+    engines = [
+        _engine_snapshot(get_spec(row["kind"]), row, settings.get(row["kind"]))
+        for row in data["engines"]
+    ]
+    run_as = {"user": ctx.run_as, "home": ctx.home} if ctx.run_as else None
+    return {
+        "engines": engines,
+        "refreshing": bool(data["refreshing"]),
+        "run_as": run_as,
+        "command_shell": ctx.shell,
+    }
+
+
+def _one_engine(settings: Mapping[str, Mapping[str, Any]], kind: str) -> dict[str, Any]:
+    return next(row for row in _engine_listing(settings)["engines"] if row["kind"] == kind)
+
+
+def _refusal_response(exc: BaseException):
+    """The trader's sentence a device-login refusal carries, as a 400 or 409; else None."""
+    sentence = getattr(exc, "sentence", None)
+    if not isinstance(sentence, str) or not sentence.strip():
+        return None
+    code = getattr(exc, "status_code", 400)
+    return _error(sentence, code if code in (400, 409) else 400)
+
+
+def _flow_fields(raw: Any) -> dict[str, Any]:
+    if raw is None:
+        return {}
+    if isinstance(raw, Mapping):
+        return dict(raw)
+    as_dict = getattr(raw, "as_dict", None)
+    return dict(as_dict()) if callable(as_dict) else {}
+
+
+def _sign_in_flow(spec: EngineSpec, raw: Any) -> dict[str, Any]:
+    """The device login's flow as ``EngineSignInFlow``, checked again here.
+
+    The code and the link leave only together, only while the flow is live,
+    and only when the code matches the spec's pattern and the link passes its
+    allowlist. A message that quotes either is replaced, so no reply carries
+    a code once the flow has ended.
+    """
+    device_login = _device_login()
+    fields = _flow_fields(raw)
+    state = fields.get("state")
+    if state not in device_login.STATES:
+        state = "failed" if fields else "idle"
+    live = state in device_login.LIVE_STATES
+
+    raw_code = fields.get("user_code")
+    raw_url = fields.get("verification_url")
+    code = (
+        raw_code
+        if live and isinstance(raw_code, str) and spec.sign_in.accept_code(raw_code)
+        else None
+    )
+    url = spec.sign_in.accept_link(raw_url, code) if code and isinstance(raw_url, str) else None
+    if url is None:
+        code = None
+
+    expires = fields.get("expires_at")
+    if (
+        isinstance(expires, bool)
+        or not isinstance(expires, (int, float))
+        or not math.isfinite(expires)
+    ):
+        expires = None
+    else:
+        expires = int(expires)
+
+    flow_id = fields.get("flow_id")
+    if not isinstance(flow_id, str) or not flow_id or len(flow_id) > MAX_SIGN_IN_FLOW_ID_CHARS:
+        flow_id = None
+
+    message = fields.get("message")
+    message = message.strip() if isinstance(message, str) and not live else ""
+    quoted = [value for value in (raw_code, raw_url) if isinstance(value, str) and len(value) >= 4]
+    if len(message) > MAX_SIGN_IN_MESSAGE_CHARS or any(value in message for value in quoted):
+        message = f"{spec.title}'s sign-in ended. Check the engine's status, then try again."
+
+    return {
+        "kind": spec.kind,
+        "flow_id": flow_id,
+        "state": state,
+        "verification_url": url,
+        "user_code": code,
+        "expires_at": expires,
+        "message": message,
+    }
+
+
+def _device_login():
+    from services.agent.engines import device_login
+
+    return device_login
+
+
+@agent_bp.route("/api/engines", methods=["GET"])
+@check_session_validity
+@_api_limit
+def list_engines():
+    """Every engine as discovery last saw it. Never waits on a probe.
+
+    A stale snapshot starts one refresh in the background and the reply says
+    ``refreshing: true``; the panel polls every 2 s until it is false.
+
+    Returns:
+        ``{data: {engines: [EngineSnapshot], refreshing, run_as}}``.
+    """
+    settings, refusal = _saved_engines()
+    if refusal:
+        return refusal
+    try:
+        listing = _engine_listing(settings)
+    except Exception:
+        logger.exception("Could not list the agent engines")
+        return _error("OpenAlgo could not list the engines. Try again.", 500)
+    return _ok({"data": listing})
+
+
+@agent_bp.route("/api/engines/refresh", methods=["POST"])
+@check_session_validity
+@_api_limit
+def refresh_engines():
+    """Look for every engine again, the search path and login shell included.
+
+    Returns at once. While a refresh runs, one more is queued behind it
+    however many times this is called.
+
+    Returns:
+        202 ``{data: {refreshing: true}}``.
+    """
+    settings, refusal = _saved_engines()
+    if refusal:
+        return refusal
+    try:
+        engine_discovery.request_refresh(_cli_paths(settings))
+    except Exception:
+        logger.exception("Could not start an engine refresh")
+        return _error("OpenAlgo could not start a new check. Try again.", 500)
+    return _ok({"data": {"refreshing": True}}, 202)
+
+
+@agent_bp.route("/api/engines/<kind>", methods=["PUT"])
+@check_session_validity
+@_test_limit
+def update_engine(kind: str):
+    """Save or clear the program path OpenAlgo uses for one engine.
+
+    A path is saved only when the program there answers ``--version`` as this
+    engine, which refuses another program and a pasted install line. ``null``
+    or an empty path goes back to the automatic search. On ``_test_limit``
+    because the check starts the program.
+
+    Returns:
+        ``{data: EngineSnapshot, message}``; 400 with the trader's sentence
+        for a path that is refused.
+    """
+    spec, refusal = _engine_spec_or_404(kind)
+    if refusal:
+        return refusal
+    body, refusal = _json_body()
+    if refusal:
+        return refusal
+    if body.get("enabled") is True:
+        return _error(
+            f"{spec.title} cannot be turned on for chats yet. OpenAlgo first has to check that "
+            "its own file and shell tools stay switched off.",
+            400,
+        )
+    if set(body) - {"cli_path"}:
+        return _error("Only the program path can be saved for an engine.", 400)
+    if "cli_path" not in body:
+        return _error("Nothing to update", 400)
+    raw = body["cli_path"]
+    if raw is not None and not isinstance(raw, str):
+        return _error(f"Enter the full path to {spec.title}'s program on this machine.", 400)
+
+    settings, refusal = _saved_engines()
+    if refusal:
+        return refusal
+
+    message = f"{spec.title} goes back to the automatic search."
+    new_path = None
+    if raw is not None and raw.strip():
+        unavailable = _engine_unavailable(spec)
+        if unavailable:
+            return _error(unavailable, 400)
+        check = engine_discovery.validate_cli_path(kind, raw)
+        if not check.ok:
+            return _error(check.message, 400)
+        new_path, message = check.path, check.message
+
+    saved, failure = agent_db.set_engine_cli_path(kind, new_path)
+    if not saved:
+        return _error(failure or "OpenAlgo could not save the program path. Try again.", 500)
+    logger.info("Engine %s program path %s", kind, "saved" if new_path else "cleared")
+
+    settings[kind] = {**settings.get(kind, {}), "cli_path": new_path}
+    try:
+        engine_discovery.request_refresh(_cli_paths(settings), rescan=False)
+        snapshot = _one_engine(settings, kind)
+    except Exception:
+        logger.exception("Could not refresh the engines after a program path change")
+        return _error(
+            "The program path was saved, but OpenAlgo could not check it again. Check again.",
+            500,
+        )
+    return _ok({"data": snapshot, "message": message})
+
+
+@agent_bp.route("/api/engines/<kind>/sign-in", methods=["POST"])
+@check_session_validity
+@_test_limit
+def start_engine_sign_in(kind: str):
+    """Start the vendor CLI's own device login and return its link and code.
+
+    Only for an engine whose CLI has one (Codex, Grok Build); Claude Code is
+    signed in only in a terminal. A login already in flight is returned as it
+    stands unless ``{"force": true}`` asks to start over, which is also what
+    replaces a working sign-in.
+
+    Returns:
+        ``{data: EngineSignInFlow}``; 400 or 409 with the trader's sentence
+        when the login cannot start.
+    """
+    spec, refusal = _engine_spec_or_404(kind)
+    if refusal:
+        return refusal
+    body = request.get_json(silent=True)
+    if body is not None and not isinstance(body, dict):
+        return _error("The request body must be a JSON object", 400)
+    force = (body or {}).get("force") is True
+
+    if not spec.sign_in.started_by_openalgo:
+        return _error(
+            f"Sign in to {spec.title} yourself, in a terminal on the machine running OpenAlgo, "
+            f"then check again. OpenAlgo never signs in to {spec.title} for you.",
+            400,
+        )
+    unavailable = _engine_unavailable(spec)
+    if unavailable:
+        return _error(unavailable, 400)
+    settings, refusal = _saved_engines()
+    if refusal:
+        return refusal
+
+    try:
+        flow = _device_login().start(kind, force=force, cli_paths=_cli_paths(settings))
+    except Exception as exc:
+        refused = _refusal_response(exc)
+        if refused:
+            return refused
+        logger.exception("Could not start the %s sign-in", spec.title)
+        return _error(f"{spec.title}'s sign-in could not be started. Try again.", 500)
+    return _ok({"data": _sign_in_flow(spec, flow)})
+
+
+@agent_bp.route("/api/engines/<kind>/sign-in", methods=["GET"])
+@check_session_validity
+@_api_limit
+def engine_sign_in_status(kind: str):
+    """The engine's device login as it stands; ``idle`` when none has run.
+
+    Polled every 2 s while the flow is live. The code is in the reply only
+    while it is, and in no log line.
+
+    Returns:
+        ``{data: EngineSignInFlow}``.
+    """
+    spec, refusal = _engine_spec_or_404(kind)
+    if refusal:
+        return refusal
+    if not spec.sign_in.started_by_openalgo:
+        return _ok({"data": _sign_in_flow(spec, None)})
+    try:
+        flow = _device_login().status(kind)
+    except Exception:
+        logger.exception("Could not read the %s sign-in", spec.title)
+        return _error(f"OpenAlgo could not read {spec.title}'s sign-in. Try again.", 500)
+    return _ok({"data": _sign_in_flow(spec, flow)})
+
+
+@agent_bp.route("/api/engines/<kind>/sign-in", methods=["DELETE"])
+@check_session_validity
+@_api_limit
+def cancel_engine_sign_in(kind: str):
+    """Stop a device login in flight and its process tree. Idempotent.
+
+    Returns:
+        ``{data: EngineSignInFlow}``.
+    """
+    spec, refusal = _engine_spec_or_404(kind)
+    if refusal:
+        return refusal
+    if not spec.sign_in.started_by_openalgo:
+        return _ok({"data": _sign_in_flow(spec, None)})
+    try:
+        flow = _device_login().cancel(kind)
+    except Exception as exc:
+        refused = _refusal_response(exc)
+        if refused:
+            return refused
+        logger.exception("Could not cancel the %s sign-in", spec.title)
+        return _error(f"{spec.title}'s sign-in could not be cancelled. Try again.", 500)
+    return _ok({"data": _sign_in_flow(spec, flow)})
+
+
+@agent_bp.route("/api/engines/<kind>/sign-out", methods=["POST"])
+@check_session_validity
+@_test_limit
+def sign_out_engine(kind: str):
+    """Run the CLI's own sign-out, then ask it for its status again.
+
+    Only where OpenAlgo starts the CLI's sign-in too (Codex, Grok Build). For
+    Claude Code the refusal names the command to run in a terminal.
+
+    Returns:
+        ``{data: EngineSnapshot}``, refreshing until the CLI has answered;
+        409 with the trader's sentence when the sign-out did not happen.
+    """
+    spec, refusal = _engine_spec_or_404(kind)
+    if refusal:
+        return refusal
+    if not _device_login().can_sign_out(kind):
+        state = engine_discovery.current_state(kind)
+        ctx = engine_discovery.command_context(remote_client=_browser_is_remote())
+        command = None
+        if state is not None and state.installed:
+            command = engine_discovery.sign_out_command(spec, state.path, ctx)
+        where = _where_to_run(ctx)
+        return _error(
+            f"Sign {spec.title} out yourself, {where}: {command}"
+            if command
+            else f"Sign {spec.title} out yourself, {where}.",
+            400,
+        )
+    unavailable = _engine_unavailable(spec)
+    if unavailable:
+        return _error(unavailable, 400)
+    settings, refusal = _saved_engines()
+    if refusal:
+        return refusal
+
+    try:
+        result = _device_login().sign_out(kind, cli_paths=_cli_paths(settings))
+    except Exception as exc:
+        refused = _refusal_response(exc)
+        if refused:
+            return refused
+        logger.exception("Could not sign %s out", spec.title)
+        return _error(f"{spec.title} could not be signed out. Try again.", 500)
+    if getattr(result, "ok", None) is False:
+        message = getattr(result, "message", None)
+        return _error(
+            message
+            if isinstance(message, str) and message.strip()
+            else f"{spec.title} could not be signed out. Try again.",
+            409,
+        )
+    try:
+        snapshot = _one_engine(settings, kind)
+    except Exception:
+        logger.exception("Could not list the agent engines after a sign-out")
+        return _error("OpenAlgo could not list the engines. Try again.", 500)
+    return _ok({"data": snapshot})
 
 
 # ---------------------------------------------------------------------------

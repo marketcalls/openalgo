@@ -3,7 +3,7 @@
 Persistence for the /agent module: the LLM agent with a chat surface and a
 docked chart surface.
 
-Six tables, all ``ag_`` prefixed. The prefix is not decoration: this codebase
+Eight tables, all ``ag_`` prefixed. The prefix is not decoration: this codebase
 already carries ``strategy_``, ``sm_`` and ``flow_`` prefixes for unrelated
 things, and "model" and "message" are words several of them would otherwise
 want.
@@ -14,6 +14,8 @@ want.
 - ``ag_conversation``    what the UI lists
 - ``ag_message``         what the UI renders
 - ``ag_audit``           append-only record of every mutating tool call
+- ``ag_engine``          per engine CLI: the program path override and its switches
+- ``ag_mcp_server``      per MCP connector: its switch, test state and tool trust
 
 Three rules this module exists to hold:
 
@@ -47,6 +49,7 @@ OS thread, which is where the audit rows are written) releases it by calling
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -63,8 +66,9 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import scoped_session, sessionmaker
+from sqlalchemy.orm import Mapped, mapped_column, scoped_session, sessionmaker
 
 from database.auth_db import encrypt_token, safe_decrypt_token
 from database.engine_factory import create_db_engine
@@ -115,6 +119,10 @@ MESSAGE_ROLES = ("user", "assistant", "system", "tool")
 
 AUDIT_PHASES = ("attempt", "result", "decision")
 
+ENGINE_CONFINEMENTS = ("untested", "confined", "cannot_confine")
+
+MAX_ENGINE_CLI_PATH_CHARS = 4096
+
 # Setting keys. Named constants rather than string literals at the call sites so
 # a typo is an ImportError instead of a silently missing setting.
 SETTING_SYSTEM_PROMPT = "system_prompt"
@@ -126,6 +134,9 @@ SETTING_KILL_SWITCH = "kill_switch"
 
 SECRET_PROVIDER_PREFIX = "provider:"
 SECRET_MODEL_PREFIX = "model:"
+SECRET_MCP_PREFIX = "mcp:"
+
+MCP_SOURCES = ("builtin", "module", "custom")
 
 
 # ---------------------------------------------------------------------------
@@ -206,9 +217,10 @@ class AgSecret(Base):
     derived from ``API_KEY_PEPPER`` and ``FERNET_SALT``, both auto-provisioned
     per install). No second secret outside the database, and no second cipher.
 
-    ``name`` is ``provider:{provider_kind}`` or ``model:{id}``. The value itself
-    never leaves this module: everything that renders a secret renders the
-    fingerprint and a boolean.
+    ``name`` is ``provider:{provider_kind}``, ``model:{id}``,
+    ``oauth:chatgpt_plan`` or ``mcp:{connector_key}:header:{header_name}``.
+    The value itself never leaves this module: everything that renders a secret
+    renders the fingerprint and a boolean.
     """
 
     __tablename__ = "ag_secret"
@@ -335,13 +347,96 @@ class AgAudit(Base):
     )
 
 
+class AgEngine(Base):
+    """What the operator saved for one coding-agent CLI engine.
+
+    ``kind`` is a kind from ``services.agent.engines.spec.ENGINE_KINDS``. An
+    engine with no row uses the automatic search, is off and is untested.
+    Discovery's findings are never stored here: they live in memory and are
+    asked of the CLI again on every refresh.
+    """
+
+    __tablename__ = "ag_engine"
+
+    kind: Mapped[str] = mapped_column(String(32), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    cli_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    confinement: Mapped[str] = mapped_column(String(20), nullable=False, default="untested")
+    confinement_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    confined_fingerprint: Mapped[str | None] = mapped_column(Text, nullable=True)
+    confined_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        nullable=False,
+        default=lambda: datetime.now(UTC).replace(tzinfo=None),
+        onupdate=lambda: datetime.now(UTC).replace(tzinfo=None),
+    )
+
+
+class AgMcpServer(Base):
+    """One MCP connector's per-install state.
+
+    ``source`` is ``builtin`` (shipped and on by default, such as NSE),
+    ``module`` (a reviewed vendor module under ``mcp_connectors/``) or
+    ``custom`` (added by the trader). A builtin or module row holds only what
+    the trader chose: the switch, the test result and, through ``ag_secret``,
+    the key. Its title, address and tools always come from the module. A custom
+    row holds its own title, address and header names; the header values live
+    in ``ag_secret`` as ``mcp:<key>:header:<Header-Name>`` and never here.
+
+    ``config_rev`` moves on every change to the address or a header value, and
+    a test counts as current only while ``tested_rev`` equals it, so a test that
+    finished after an edit can never switch on the edited connector.
+    """
+
+    __tablename__ = "ag_mcp_server"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    key: Mapped[str] = mapped_column(String(32), nullable=False, unique=True, index=True)
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    module_slug: Mapped[str | None] = mapped_column(String(24), nullable=True)
+
+    title: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    use_for: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    header_names: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    trusted_tools: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+
+    config_rev: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    tested_rev: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_test_ok: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    last_tested_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_test_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_test_tools: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        nullable=False,
+        default=lambda: datetime.now(UTC).replace(tzinfo=None),
+        onupdate=lambda: datetime.now(UTC).replace(tzinfo=None),
+    )
+
+
 # ---------------------------------------------------------------------------
 # Init
 # ---------------------------------------------------------------------------
 
 
 def init_db() -> None:
-    """Create the agent tables if they do not exist.
+    """Create the agent tables if they do not exist, then add any missing connector row.
+
+    The connector rows are the ones ``upgrade/migrate_agent_mcp_connectors.py``
+    adds too, through the same function, so either may run first.
 
     Failures are logged and swallowed. The agent is optional, and a platform
     that will not boot because the agent could not create its tables is worse
@@ -355,6 +450,14 @@ def init_db() -> None:
     except Exception:
         logger.exception("Agent DB: failed to initialize")
         db_session.rollback()
+        db_session.remove()
+        return
+    try:
+        from services.agent.mcp.store import seed_connector_rows
+
+        seed_connector_rows(engine)
+    except Exception:
+        logger.exception("Agent DB: could not add the MCP connector rows")
     finally:
         db_session.remove()
 
@@ -1118,6 +1221,22 @@ def get_secret(name: str) -> str | None:
         return None
 
 
+def has_secret(name: str) -> bool:
+    """Whether a secret is stored under ``name``, without decrypting it.
+
+    Args:
+        name: The secret name.
+
+    Returns:
+        True when a row exists.
+    """
+    try:
+        return db_session.query(AgSecret.id).filter_by(name=name).first() is not None
+    except Exception:
+        logger.exception("Could not check for agent secret %s", name)
+        return False
+
+
 def resolve_api_key(model_id: int, provider_kind: str) -> tuple[str | None, str | None]:
     """The key a model should use, and which stored secret it came from.
 
@@ -1805,3 +1924,90 @@ def list_audit(
     except Exception:
         logger.exception("Could not list the agent audit trail")
         return []
+
+
+# ---------------------------------------------------------------------------
+# Engines
+# ---------------------------------------------------------------------------
+
+_ENGINE_KIND_SHAPE = re.compile(r"[a-z][a-z0-9_]{0,31}")
+
+
+def engine_settings() -> dict[str, dict[str, Any]] | None:
+    """Every saved engine row, by kind.
+
+    Returns:
+        ``{kind: {cli_path, enabled, confinement, confinement_reason}}``, or
+        None when the table cannot be read. A stored confinement outside
+        ``ENGINE_CONFINEMENTS`` reads as ``untested``.
+    """
+    try:
+        rows = db_session.query(AgEngine).all()
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the agent engine settings")
+        return None
+    return {
+        row.kind: {
+            "cli_path": row.cli_path or None,
+            "enabled": bool(row.enabled),
+            "confinement": (
+                row.confinement if row.confinement in ENGINE_CONFINEMENTS else "untested"
+            ),
+            "confinement_reason": row.confinement_reason,
+        }
+        for row in rows
+    }
+
+
+def set_engine_cli_path(kind: str, cli_path: str | None) -> tuple[bool, str | None]:
+    """Save one engine's program path, or clear it with None.
+
+    The caller has already checked the program with its version probe. A path
+    that changes turns the engine off and clears its confinement result,
+    because that result was for the program at the old path.
+
+    Args:
+        kind: An engine kind from ``services.agent.engines.spec.ENGINE_KINDS``.
+        cli_path: An absolute path, or None for the automatic search.
+
+    Returns:
+        ``(True, None)`` once saved, else ``(False, sentence)``.
+    """
+    if not isinstance(kind, str) or not _ENGINE_KIND_SHAPE.fullmatch(kind):
+        return False, "Unknown engine."
+    if cli_path is not None and (
+        not isinstance(cli_path, str)
+        or not cli_path.strip()
+        or len(cli_path) > MAX_ENGINE_CLI_PATH_CHARS
+    ):
+        return False, "Enter the full path to the program on the machine running OpenAlgo."
+    value = cli_path.strip() if cli_path is not None else None
+
+    for attempt in range(2):
+        try:
+            row = db_session.query(AgEngine).filter_by(kind=kind).first()
+            if row is None:
+                if value is None:
+                    return True, None
+                db_session.add(AgEngine(kind=kind, cli_path=value))
+            elif row.cli_path == value:
+                return True, None
+            else:
+                row.cli_path = value
+                row.enabled = False
+                row.confinement = "untested"
+                row.confinement_reason = None
+                row.confined_fingerprint = None
+                row.confined_at = None
+            db_session.commit()
+            return True, None
+        except IntegrityError:
+            db_session.rollback()
+            if attempt:
+                logger.exception("Could not save the program path for engine %s", kind)
+        except Exception:
+            db_session.rollback()
+            logger.exception("Could not save the program path for engine %s", kind)
+            break
+    return False, "OpenAlgo could not save the program path. Try again."

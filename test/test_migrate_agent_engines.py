@@ -1,0 +1,155 @@
+"""The Agent Engines migration, in every order it can meet an installation.
+
+``ag_engine`` is created by three paths: the app's own ``init_db`` at start,
+``migrate_agent.py`` (which builds every agent table from the metadata) and
+``migrate_agent_engines.py``. Each must leave the same table, and a run that
+finds the work already done must change nothing.
+"""
+
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+from sqlalchemy import inspect
+
+from database.engine_factory import create_db_engine
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "upgrade"))
+
+import migrate_agent
+import migrate_agent_engines as migration
+
+
+def _engine(tmp_path, name):
+    return create_db_engine(f"sqlite:///{(tmp_path / name).as_posix()}")
+
+
+def _columns(engine):
+    return {column["name"] for column in inspect(engine).get_columns("ag_engine")}
+
+
+def _declared():
+    return {column.name for column in migrate_agent.load_metadata().tables["ag_engine"].columns}
+
+
+def _schema(engine):
+    with engine.connect() as connection:
+        return connection.exec_driver_sql(
+            "SELECT type, name, sql FROM sqlite_master WHERE tbl_name = 'ag_engine' "
+            "ORDER BY type, name"
+        ).all()
+
+
+def test_a_fresh_database_gets_the_table_and_a_second_run_is_a_no_op(tmp_path, capsys):
+    engine = _engine(tmp_path, "fresh.db")
+    try:
+        assert migration.apply(engine)
+        first = _schema(engine)
+        capsys.readouterr()
+
+        assert migration.apply(engine)
+
+        assert _columns(engine) == _declared()
+        assert _schema(engine) == first
+        assert "Nothing to do" in capsys.readouterr().out
+        assert migration.status(engine, "postgresql://x") is True
+    finally:
+        engine.dispose()
+
+
+def test_after_the_app_created_it_there_is_nothing_to_do(tmp_path, capsys):
+    engine = _engine(tmp_path, "app-first.db")
+    try:
+        migrate_agent.load_metadata().create_all(bind=engine)
+        first = _schema(engine)
+        capsys.readouterr()
+
+        assert migration.apply(engine)
+
+        assert "Nothing to do" in capsys.readouterr().out
+        assert _schema(engine) == first
+    finally:
+        engine.dispose()
+
+
+def test_either_agent_migration_may_run_first(tmp_path):
+    for name, order in (
+        ("agent-first.db", (migrate_agent.apply, migration.apply)),
+        ("engines-first.db", (migration.apply, migrate_agent.apply)),
+    ):
+        engine = _engine(tmp_path, name)
+        try:
+            for step in order:
+                assert step(engine), f"{step.__module__} failed in {name}"
+            assert _columns(engine) == _declared()
+            assert migrate_agent.missing_tables(engine) == []
+            assert migrate_agent.schema_drift(engine) == ([], [], [])
+        finally:
+            engine.dispose()
+
+
+def test_a_table_that_predates_a_column_gets_it_and_keeps_its_rows(tmp_path):
+    engine = _engine(tmp_path, "drifted.db")
+    try:
+        assert migration.apply(engine)
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO ag_engine (kind, enabled, cli_path, confinement, created_at, "
+                "updated_at) VALUES ('codex', 0, '/opt/codex', 'untested', "
+                "'2026-12-01 00:00:00', '2026-12-01 00:00:00')"
+            )
+            connection.exec_driver_sql("ALTER TABLE ag_engine DROP COLUMN confined_at")
+
+        assert migration.status(engine, "postgresql://x") is False
+        assert migration.apply(engine)
+
+        assert _columns(engine) == _declared()
+        with engine.connect() as connection:
+            kept = connection.exec_driver_sql("SELECT kind, cli_path FROM ag_engine").all()
+        assert kept == [("codex", "/opt/codex")]
+    finally:
+        engine.dispose()
+
+
+def test_status_does_not_create_a_missing_sqlite_file(tmp_path, capsys):
+    target = tmp_path / "absent.db"
+    url = f"sqlite:///{target.as_posix()}"
+    engine = create_db_engine(url)
+    try:
+        assert migration.status(engine, url) is False
+
+        assert "--status changes nothing" in capsys.readouterr().out
+        assert not target.exists()
+    finally:
+        engine.dispose()
+
+
+def test_status_previews_a_missing_table_without_creating_it(tmp_path, capsys):
+    engine = _engine(tmp_path, "preview.db")
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql("CREATE TABLE auth (id INTEGER PRIMARY KEY)")
+        capsys.readouterr()
+
+        assert migration.status(engine, "postgresql://x") is False
+
+        assert "Would create 1 table(s)" in capsys.readouterr().out
+        assert migration.missing_tables(engine) == ["ag_engine"]
+    finally:
+        engine.dispose()
+
+
+def test_the_table_is_in_the_agent_table_list():
+    assert set(migration.ENGINE_TABLES) <= set(migrate_agent.TABLES)
+
+
+def test_the_migration_runs_once_and_after_the_agent_migration():
+    # On win32 the runner replaces sys.stdout at import, which breaks pytest's capture.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    with patch.object(sys, "platform", "test"):
+        from upgrade import migrate_all
+
+    names = [script for script, _description in migrate_all.MIGRATIONS]
+
+    assert names.count("migrate_agent_engines.py") == 1
+    assert names.index("migrate_agent_engines.py") > names.index("migrate_agent.py")

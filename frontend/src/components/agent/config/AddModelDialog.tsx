@@ -587,9 +587,9 @@ export function AddModelDialog({
               // takes no key but every token still reaches OpenAI, so saying
               // "nothing leaves this machine" here would be false.
               <p className="text-xs text-muted-foreground">
-                This model runs on your ChatGPT Plus or Pro plan, so it takes no API key. Connect
-                the plan in the ChatGPT subscription panel on this page; turns on it are covered by
-                the plan rather than billed against API credits.
+                This model runs on your ChatGPT plan, so it takes no API key. Sign in to the plan in
+                the ChatGPT plan section on this page; turns on it are covered by the plan rather
+                than billed against API credits.
               </p>
             ) : (
               <p className="text-xs text-muted-foreground">

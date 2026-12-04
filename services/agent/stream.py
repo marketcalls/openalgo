@@ -94,7 +94,7 @@ from typing import Any
 
 from services.agent import chatgpt_oauth
 from services.agent.catalog import estimate_cost
-from services.agent.error_messages import trader_message
+from services.agent.error_messages import plan_error_sentence, trader_message
 from services.agent.frames import (
     Confirm,
     Done,
@@ -112,6 +112,7 @@ from services.agent.frames import (
     sse,
 )
 from services.agent.safety.audit import redact
+from services.agent.tools.mcp import MCP_ACTION_TOOL, approval_arguments
 from utils import real_threading, runtime, stream_registry
 from utils.db_sessions import remove_all_scoped_sessions
 from utils.logging import get_logger
@@ -236,6 +237,33 @@ _INPUT_ERROR_NAMES: frozenset[str] = frozenset(
     {"InputCheckError", "LookupError", "OutputCheckError", "ValueError"}
 )
 
+_CONFIG_ERROR_NAMES: frozenset[str] = frozenset({"ChatGptOAuthError", "ChatGptPlanRequestError"})
+
+# agno 3.0.5 names a failure on its RunError event by the exception's `.type`
+# slug when it has one, and by its class name otherwise
+# (agno/utils/events.py error_type_of). LiteLLM and agno set these slugs on
+# their own exceptions (litellm/exceptions.py, agno/exceptions.py), so a
+# LiteLLM RateLimitError arrives as "throttling_error".
+_ERROR_SLUG_NAMES: dict[str, str] = {
+    "throttling_error": "RateLimitError",
+    "internal_server_error": "InternalServerError",
+    "invalid_request_error": "BadRequestError",
+    "model_provider_error": "ModelProviderError",
+    "model_authentication_error": "ModelAuthenticationError",
+    "remote_server_unavailable_error": "RemoteServerUnavailableError",
+    "agent_run_error": "AgentRunException",
+    "input_check_error": "InputCheckError",
+    "output_check_error": "OutputCheckError",
+}
+
+
+def _names_for_error_type(error_type: str) -> list[str]:
+    """The names a RunError event's `error_type` stands for, the slug's class name included."""
+    names = [error_type]
+    if error_type in _ERROR_SLUG_NAMES:
+        names.append(_ERROR_SLUG_NAMES[error_type])
+    return names
+
 
 def _kind_for_name(*names: str) -> str:
     """Classify a failure from the names of the exception classes involved.
@@ -251,6 +279,8 @@ def _kind_for_name(*names: str) -> str:
         most likely a bug in this module rather than the provider's fault.
     """
     for name in names:
+        if name in _CONFIG_ERROR_NAMES:
+            return ErrorKind.CONFIG
         if name in _PROVIDER_ERROR_NAMES:
             return ErrorKind.PROVIDER
         if name in _TOOL_ERROR_NAMES:
@@ -651,7 +681,11 @@ class EventTranslator:
         kind = _kind_for_name(*(cls.__name__ for cls in type(exc).__mro__))
         provider, status = _provider_status(exc)
         message = _message_for_trader(
-            kind, _exception_names(exc), exc, provider=provider, status=status
+            kind,
+            _exception_names(exc),
+            exc,
+            provider=self._plan_provider() or provider,
+            status=status,
         )
         return [
             Error(message=message, kind=kind),
@@ -972,10 +1006,24 @@ class EventTranslator:
         class knows, and :meth:`finalise` writes `done(incomplete)` when it
         ends, which keeps "how did this turn end" answered by exactly one place.
         """
-        error_type = str(getattr(event, "error_type", "") or "")
-        kind = _kind_for_name(error_type)
-        message = _message_for_trader(kind, [error_type], getattr(event, "content", None))
+        names = _names_for_error_type(str(getattr(event, "error_type", "") or ""))
+        kind = _kind_for_name(*names)
+        content = getattr(event, "content", None)
+        plan = self._plan_provider()
+        if (
+            plan is not None
+            and kind == ErrorKind.INTERNAL
+            and plan_error_sentence(_message_for_wire(content)) is not None
+        ):
+            kind = ErrorKind.PROVIDER
+        message = _message_for_trader(kind, names, content, provider=plan)
         return [Error(message=message, kind=kind)]
+
+    def _plan_provider(self) -> str | None:
+        """``chatgpt`` when this turn runs on a ChatGPT plan, whose calls report ``openai``."""
+        if chatgpt_oauth.is_subscription_model(self._resolved_model):
+            return chatgpt_oauth.PROVIDER_ID
+        return None
 
     def _on_run_cancelled(self, event: Any) -> list[Frame]:
         """End a run that was cancelled, by the client or by an operator."""
@@ -1084,7 +1132,8 @@ def _requirement_payloads(event: Any) -> list[dict[str, Any]]:
     Returns:
         One dict per pending decision, with the tool name and the arguments the
         operator is being asked to approve. Arguments are redacted, because
-        this is model-supplied text on its way to a browser.
+        this is model-supplied text on its way to a browser, except for a
+        connector call, whose card shows exactly what would be sent.
     """
     payloads: list[dict[str, Any]] = []
 
@@ -1092,16 +1141,7 @@ def _requirement_payloads(event: Any) -> list[dict[str, Any]]:
         execution = getattr(requirement, "tool_execution", None)
         if execution is None:
             continue
-        payloads.append(
-            {
-                "id": str(getattr(requirement, "id", "") or ""),
-                "tool_call_id": str(getattr(execution, "tool_call_id", "") or ""),
-                "tool_name": str(getattr(execution, "tool_name", "") or ""),
-                "args": _safe_args(getattr(execution, "tool_args", None)),
-                "missing": _missing_args(execution),
-                "kind": _requirement_kind(execution),
-            }
-        )
+        payloads.append(_requirement_payload(str(getattr(requirement, "id", "") or ""), execution))
 
     if payloads:
         return payloads
@@ -1109,17 +1149,36 @@ def _requirement_payloads(event: Any) -> list[dict[str, Any]]:
     for execution in getattr(event, "tools", None) or ():
         if not getattr(execution, "is_paused", False):
             continue
-        payloads.append(
-            {
-                "id": "",
-                "tool_call_id": str(getattr(execution, "tool_call_id", "") or ""),
-                "tool_name": str(getattr(execution, "tool_name", "") or ""),
-                "args": _safe_args(getattr(execution, "tool_args", None)),
-                "missing": _missing_args(execution),
-                "kind": _requirement_kind(execution),
-            }
-        )
+        payloads.append(_requirement_payload("", execution))
     return payloads
+
+
+def _requirement_payload(requirement_id: str, execution: Any) -> dict[str, Any]:
+    """One pending decision for the confirm frame."""
+    name = str(getattr(execution, "tool_name", "") or "")
+    args, unshown = _display_args(name, execution)
+    missing = _missing_args(execution)
+    return {
+        "id": requirement_id,
+        "tool_call_id": str(getattr(execution, "tool_call_id", "") or ""),
+        "tool_name": name,
+        "args": args,
+        "missing": missing + [field for field in unshown if field not in missing],
+        "kind": _requirement_kind(execution),
+    }
+
+
+def _display_args(name: str, execution: Any) -> tuple[dict[str, Any], list[str]]:
+    """A paused call's arguments for the card, and the fields that cannot be sent.
+
+    A connector call (``request_mcp_action``) is shown exactly as it would be
+    sent, so the trader approves what leaves the machine; anything else is
+    redacted and bounded.
+    """
+    raw = getattr(execution, "tool_args", None)
+    if name == MCP_ACTION_TOOL:
+        return approval_arguments(raw)
+    return _safe_args(raw), []
 
 
 def _requirement_kind(execution: Any) -> str:

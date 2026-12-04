@@ -6,6 +6,109 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
+## [Unreleased]
+
+### Sign in with ChatGPT replaces the borrowed device flow
+
+The agent's ChatGPT plan provider now uses OpenAI's documented Sign in with
+ChatGPT for open-source tools: you sign in on OpenAI's page, and plan turns go
+to `https://api.openai.com/v1/responses` with your plan's access token. The
+earlier sign-in, which borrowed another tool's device flow, is removed.
+
+### Action needed
+
+- **Everyone signed in to ChatGPT with the old flow must sign in again.** The
+  old sign-in is deleted on upgrade, and plan models answer with a sentence
+  asking you to sign in until you do: agent settings, ChatGPT, Sign in with
+  ChatGPT.
+- **Remote servers and Docker installs sign in with the local tool.** The
+  sign-in returns to 127.0.0.1, which is the computer running your browser, so
+  starting it from a browser on another computer or behind a proxy is refused.
+  In agent settings, download the sign-in tool and make an import code, then on
+  your own computer run `python3 chatgpt_sign_in.py --server
+  https://your-openalgo-address` and enter the code when it asks. The tool
+  needs only Python 3.8 or newer, uploads over HTTPS (plain http only to the
+  same computer), and the server renews the sign-in itself from then on. To
+  copy it over another channel instead, `--save FILE` writes it to a file only
+  you can read, and `--upload FILE` sends it later. A saved file can be uploaded
+  for up to 30 days: if its sign-in has expired by then, the server renews it
+  once and checks it is still the same account before keeping it.
+- **To use a different ChatGPT account, remove the saved one first.** OpenAlgo
+  keeps the account it was last signed in to, even after Disconnect, and
+  refuses a sign-in for any other. After disconnecting, agent settings show
+  Remove saved ChatGPT account, which clears it so the next sign-in can be any
+  account.
+
+### Changed
+
+- The ChatGPT model picker lists the models OpenAI offers your account. With
+  no sign-in, or when that list does not answer, it shows OpenAlgo's own list
+  and says so.
+- Plan turns follow OpenAI's preview limits: no temperature, top-p or output
+  token cap is sent, the system prompt goes as instructions, and an audio
+  attachment on a plan model is refused with a sentence instead of being sent.
+- The Test button on a plan model sends one short streamed request through the
+  same path as a chat turn.
+- Plan errors (usage limit reached, plan not eligible, a capability the plan
+  does not support, a sign-in ChatGPT no longer accepts) are reported in plain
+  words naming ChatGPT rather than as an OpenAI API key problem.
+- If ChatGPT or your server cannot check an uploaded sign-in right then, the
+  sign-in tool says so and asks for a new import code to try again.
+- `scripts/chatgpt_plan_probe.py` never renews the sign-in. When less than ten
+  minutes of the access token remain it stops and asks for one chat message
+  first, so only the OpenAlgo server spends ChatGPT's rotating refresh token.
+
+### Not yet modelled
+
+- OpenAI cannot yet revoke a sign-in transferred from another computer.
+  Disconnect clears it on the server and tells you to remove OpenAlgo's access
+  in ChatGPT Settings as well.
+- An import code lives in memory for ten minutes and admits one upload;
+  restarting OpenAlgo voids an unused one.
+- OpenAlgo's own model list stays as the fallback until a real account has
+  confirmed the live list.
+
+### Agent connectors: NSE built in, vendor modules and your own MCP servers
+
+The agent reaches external data through connectors, listed in a Connectors
+section of agent settings. NSE's two public servers (end-of-day bhavcopy and
+the cash market) ship built in and switched on, with the 26 tools OpenAlgo has
+reviewed. Reviewed vendor modules ship switched off, and you can add up to 20
+MCP servers of your own.
+
+- **NSE.** Built in and on, on `mcp.nseindia.in` only, with tight time limits.
+  You can switch either server off; it cannot be edited or deleted. A tool NSE
+  adds later is neither offered to the model nor callable until a release
+  reviews it.
+- **Vendor modules.** Off until you switch one on. Switching one on, or saving
+  its API key, runs a connection test first, and a failed test leaves it off
+  with the reason on its row. A module's own logo is the only logo shown.
+- **Your own servers.** Saved off. Test one and see it pass before switching it
+  on; changing its address or a header clears the test and switches it off. No
+  tool runs on its own until you tick it as trusted.
+- **Approvals.** A tool you have not trusted, and any vendor tool that changes
+  something, runs only through `request_mcp_action`: you see the server, the
+  tool and the exact arguments, and approve or decline. No connector can place
+  an order: a tool named for an order or money action is never offered, and
+  OpenAlgo's own MCP server cannot be added as a connector.
+- **Changes apply at once.** A connector you edit, switch off or delete while
+  the agent is answering is not called again in that answer.
+- **Keys stay hidden.** A header value is saved encrypted and never shown
+  again, in the page, in a test result or in an error. Deleting a connector
+  deletes its keys.
+- **A slow server costs one wait.** A call that runs past its deadline pauses
+  that server at once, so the next call is answered straight away as
+  unavailable and the connector shows as unavailable until it recovers.
+- Results from a connector are labelled third-party text before the model
+  reads them, and OpenAlgo never follows a redirect from one.
+
+### Action needed
+
+- **Run the migration**, or start OpenAlgo once:
+  `cd upgrade && uv run migrate_agent_mcp_connectors.py` adds the connectors
+  table and NSE's two rows. `--status` reports what it would change without
+  changing anything. `migrate_all.py` runs it for you.
+
 ## [2.0.4.0] - 2026-12-02
 
 ### Frontend Hardening Release
