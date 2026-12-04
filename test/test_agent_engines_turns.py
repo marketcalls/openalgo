@@ -56,6 +56,7 @@ from services.agent.engines.run import (
     kept_off_sentence,
 )
 from services.agent.engines.turn import TurnRequest
+from services.agent.frames import Error
 from utils import stream_registry
 
 MESSAGE = "What moved NIFTY today?"
@@ -143,15 +144,23 @@ def turns(home: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
 
 
-def process_gone(pid: int | None, timeout: float = 15) -> bool:
+def process_gone(pid: int | None, timeout: float = 15, *, reaped_here: bool = True) -> bool:
+    """Whether ``pid`` is gone within ``timeout``.
+
+    The CLI is this process's child and the run reaps it, so a zombie still
+    counts as running. A grandchild is reparented when its parent dies and is
+    reaped by init, which in a container may never happen, so for one
+    (``reaped_here=False``) a zombie counts as gone.
+    """
     psutil = pytest.importorskip("psutil")
     assert pid is not None, "no process was started"
 
     def check() -> bool:
         try:
-            return psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
+            status = psutil.Process(pid).status()
         except psutil.NoSuchProcess:
             return True
+        return not reaped_here and status == psutil.STATUS_ZOMBIE
 
     return wait_until(check, timeout)
 
@@ -261,9 +270,35 @@ class TestFrames:
         assert kinds(frames) == ["start", "error", "done"]
         assert frames[1] == {
             "type": "error",
-            "message": "Claude Code answered with an error: API Error: 529 overloaded",
+            "message": "The AI provider is having trouble right now. Try again in a few minutes.",
             "kind": "provider",
         }
+
+    def test_the_provider_text_of_an_error_stays_in_the_log(self, caplog):
+        caplog.set_level(logging.WARNING)
+        stream = ClaudeStream(SPEC, request())
+        init = {"type": "system", "subtype": "init", "tools": [], "mcp_servers": []}
+        stream.on_line(json.dumps(init).encode())
+        said = (
+            'API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":'
+            '"Overloaded at https://internal.example/v1 for sk-ant-api03-abcdefghijklmnopqrstuvwxyz"}}'
+        )
+
+        step = stream.on_line(
+            json.dumps({"type": "result", "is_error": True, "errors": [said]}).encode()
+        )
+
+        error = step.frames[0]
+        assert isinstance(error, Error)
+        assert error.kind == "provider"
+        assert (
+            error.message
+            == "The AI provider is having trouble right now. Try again in a few minutes."
+        )
+        (logged,) = [
+            r.getMessage() for r in caplog.records if "answered with an error" in r.getMessage()
+        ]
+        assert "internal.example" in logged and "abcdefghijklmnopqrstuvwxyz" not in logged
 
     def test_only_the_wire_vocabulary_is_used(self, engines):
         for mode in ("happy", "reasoning", "exit-early", "not-logged-in", "tool-calls"):
@@ -280,6 +315,7 @@ class TestSpawnLine:
             monkeypatch.setenv(name, f"leak-{name}")
         frames, run = play(request())
         assert kinds(frames)[-1] == "done"
+        assert engines.foreign == []
 
         (dump,) = turns(engines.home)
         argv = dump["argv"]
@@ -576,6 +612,13 @@ class TestConfinement:
                     "message": {"content": [{"type": "mcp_tool_use", "name": "x"}]},
                 },
                 "tool_use",
+            ),
+            (
+                {
+                    "type": "assistant",
+                    "message": {"content": ["tool_use", {"type": "text", "text": "Here."}]},
+                },
+                "content_block",
             ),
         ],
     )
@@ -1043,9 +1086,31 @@ class TestClaim:
         thread.join(30)
 
         assert parse(chunks)[-1] == {"type": "done", "reason": "cancelled"}
-        for pid in (run.pid, fake, grandchild):
-            assert process_gone(pid), pid
+        assert process_gone(run.pid)
+        for pid in (fake, grandchild):
+            assert process_gone(pid, reaped_here=False), pid
         assert not engine_run.is_engine_run(run.run_id)
+
+    @pytest.mark.skipif(
+        IS_WINDOWS, reason="Windows has no process group to signal once the CLI has exited"
+    )
+    def test_what_outlives_the_cli_is_stopped_when_it_exits(self, engines):
+        set_knobs(engines.home, "claude", turn="exit-leaves-grandchild")
+        pid_file = engines.home / ".oa-fake" / "claude-grandchild.pid"
+        grandchild = None
+        try:
+            frames, run = play(request())
+            grandchild = int(pid_file.read_text())
+
+            assert frames[-1] == {"type": "done", "reason": "stop"}
+            assert process_gone(run.pid)
+            assert process_gone(grandchild, timeout=5, reaped_here=False)
+        finally:
+            if grandchild is not None:
+                try:
+                    os.kill(grandchild, 9)
+                except OSError:
+                    pass
 
     def test_a_client_that_leaves_cancels_the_turn(self, engines):
         set_knobs(engines.home, "claude", turn="hang")

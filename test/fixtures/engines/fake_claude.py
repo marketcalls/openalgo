@@ -35,8 +35,12 @@ arrives (every mode exits on stdin EOF, as the real CLI does):
   the happy answer
 - ``resume-exit``: with ``--resume``, "No conversation found" on stderr and
   exit 1 before ``init``; without it, the happy answer
-- ``inject``: the ``line`` knob (a JSON object) written before ``init`` when
-  the ``at`` knob is ``before-init``, else just after it, then the happy answer
+- ``inject``: the ``line`` knob (a JSON object, or its JSON text) written
+  before ``init`` when the ``at`` knob is ``before-init``, else just after it,
+  then the happy answer
+- ``exit-leaves-grandchild``: starts a sleeping grandchild that keeps stdout
+  open, writes its pid to ``$HOME/.oa-fake/claude-grandchild.pid``, plays the
+  happy answer and exits at once
 
 Every turn appends a dump to ``$HOME/.oa-fake/claude-turns.jsonl``: argv, the
 environment's variable names (never values), cwd, the run folder's file names
@@ -179,11 +183,11 @@ def wait_for_eof() -> int:
     return 0
 
 
-def grandchild() -> None:
+def grandchild(*, holds_stdout: bool = False) -> None:
     child = subprocess.Popen(
         [sys.executable, "-c", "import time; time.sleep(600)"],
         stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
+        stdout=None if holds_stdout else subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
     path = os.path.join(fake.knob_dir(), "claude-grandchild.pid")
@@ -324,6 +328,12 @@ def play(mode: str, session: str, settings: dict) -> int | None:
     return None
 
 
+def injected_line(settings: dict) -> object:
+    """The ``line`` knob: an object from the knob file, or JSON text from a variable or launcher."""
+    line = settings.get("line")
+    return json.loads(line) if isinstance(line, str) else line
+
+
 def turn(argv: list[str], settings: dict) -> int:
     first = sys.stdin.readline()
     if not first:
@@ -344,7 +354,12 @@ def turn(argv: list[str], settings: dict) -> int:
         return 1
     if mode == "spawns-grandchild":
         grandchild()
-    injected = settings.get("line") if mode == "inject" else None
+    if mode == "exit-leaves-grandchild":
+        grandchild(holds_stdout=True)
+        init(session, arg_after(argv, "--model") or DEFAULT_MODEL, mode)
+        answer(session)
+        return 0
+    injected = injected_line(settings) if mode == "inject" else None
     if injected is not None and settings.get("at") == "before-init":
         send(injected)
     init(session, arg_after(argv, "--model") or DEFAULT_MODEL, mode)

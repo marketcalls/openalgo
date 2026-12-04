@@ -18,8 +18,8 @@ Knobs, all optional:
   login and sign-out, described in ``fake_device_login.py``.
 - ``models``: what ``codex app-server`` answers to ``model/list``; see
   ``fake_codex_app_server.py``.
-- ``turn``, ``deltas``: what a Claude Code stream-json turn plays; see
-  ``fake_claude.py``.
+- ``turn``, ``deltas``, ``line``, ``at``: what a Claude Code stream-json turn
+  plays; see ``fake_claude.py``.
 
 Every call appends one JSON line to ``$HOME/.oa-fake/<cli>-calls.jsonl``: argv,
 the environment's variable **names** (never values), cwd, pid, and whether the
@@ -49,6 +49,8 @@ KNOBS = (
     "models",
     "turn",
     "deltas",
+    "line",
+    "at",
 )
 
 

@@ -384,18 +384,22 @@ def running() -> list[EngineRun]:
         return list(_runs.values())
 
 
+#: Held by ``-out`` threads only, across the size check and the append, so
+#: turns that run at once share one day's :data:`ENGINE_LOG_CAP_BYTES`.
+_log_lock = real_threading.Lock()
+
+
 class _StderrLog:
     """A turn's stderr, appended to ``<LOG_DIR>/engines/<kind>-<date>.log``.
 
-    At most :data:`ENGINE_LOG_CAP_BYTES` a day per engine and per turn: two
-    turns that run at once each count from the size they found.
+    At most :data:`ENGINE_LOG_CAP_BYTES` a day per engine, however many turns
+    write to it at once.
     """
 
     def __init__(self, kind: str, run_id: str) -> None:
         self._kind = kind
         self._run_id = run_id
         self._handle: Any = None
-        self._room = 0
         self._full = False
 
     def write(self, chunk: bytes) -> None:
@@ -406,20 +410,22 @@ class _StderrLog:
     def _put(self, chunk: bytes) -> None:
         if self._full or self._handle is None:
             return
-        if len(chunk) > self._room:
-            chunk = chunk[: self._room]
+        try:
+            with _log_lock:
+                room = max(0, ENGINE_LOG_CAP_BYTES - _os.fstat(self._handle.fileno()).st_size)
+                kept = chunk[:room]
+                self._handle.write(kept)
+                self._handle.flush()
+        except OSError:
+            self._full = True
+            logger.warning(f"Could not write the {self._kind} stderr log")
+            return
+        if len(kept) < len(chunk):
             self._full = True
             logger.warning(
                 f"The {self._kind} stderr log reached {ENGINE_LOG_CAP_BYTES} bytes today; "
                 "the rest of this turn's stderr was dropped"
             )
-        try:
-            self._handle.write(chunk)
-            self._handle.flush()
-        except OSError:
-            self._full = True
-            logger.warning(f"Could not write the {self._kind} stderr log")
-        self._room -= len(chunk)
 
     def _open(self) -> None:
         folder = Path(os.getenv("LOG_DIR", "log")) / "engines"
@@ -429,12 +435,10 @@ class _StderrLog:
             folder.mkdir(parents=True, exist_ok=True)
             fd = _os.open(path, flags, 0o600)
             self._handle = open(fd, "ab")
-            size = _os.fstat(fd).st_size
         except OSError:
             self._full = True
             logger.warning(f"Could not open the {self._kind} stderr log in {folder}")
             return
-        self._room = max(0, ENGINE_LOG_CAP_BYTES - size)
         stamp = datetime.now().isoformat(timespec="seconds")
         self._put(f"--- {stamp} run {self._run_id}\n".encode())
 
@@ -485,6 +489,9 @@ class EngineRun:
         self._feeder: Any = None
         self._outbox: Any = real_threading.Queue()
         self._proc: Any = None
+        self._tree_stopped = False
+        self._exited_at: float | None = None
+        self._closing_at: float | None = None
         self._queue: Any = None
         self._stop: Any = None
         self._handle: PumpHandle | None = None
@@ -722,8 +729,6 @@ class EngineRun:
         self._start_feeder(proc)
         lines = LineReader(proc.stdout, output_cap=MAX_ENGINE_OUTPUT_BYTES)
         errors = procs.PipeReader(proc.stderr)
-        exited_at: float | None = None
-        closing_at: float | None = None
         while True:
             try:
                 busy = lines.pull()
@@ -747,21 +752,29 @@ class EngineRun:
                 self._log.write(chunk)
                 busy = True
             now = time.monotonic()
-            if self._interrupted(now):
+            if self._interrupted(now) or self._settled(proc, now, lines.eof and errors.eof):
                 return
-            if proc.poll() is not None:
-                exited_at = now if exited_at is None else exited_at
-                if (lines.eof and errors.eof) or now - exited_at >= procs.EXIT_DRAIN_S:
-                    self._end(self._protocol.on_exit(proc.returncode))
-                    return
-            elif self._ended:
-                closing_at = now if closing_at is None else closing_at
-                if now - closing_at >= EXIT_WAIT_S:
-                    logger.warning(f"{self.spec.title} did not exit after its reply; stopping it")
-                    self._kill()
-                    return
             if not busy:
                 real_threading.sleep(READ_POLL_S)
+
+    def _settled(self, proc: Any, now: float, drained: bool) -> bool:
+        """End the turn once the CLI has exited and its pipes are drained, or stop a CLI
+        still running :data:`EXIT_WAIT_S` after its reply. True when the watch is over."""
+        if proc.poll() is not None:
+            if self._exited_at is None:
+                self._exited_at = now
+                self._kill()
+            if drained or now - self._exited_at >= procs.EXIT_DRAIN_S:
+                self._end(self._protocol.on_exit(proc.returncode))
+                return True
+        elif self._ended:
+            if self._closing_at is None:
+                self._closing_at = now
+            if now - self._closing_at >= EXIT_WAIT_S:
+                logger.warning(f"{self.spec.title} did not exit after its reply; stopping it")
+                self._kill()
+                return True
+        return False
 
     def _start_feeder(self, proc: Any) -> None:
         feeder = real_threading.Thread(
@@ -827,9 +840,9 @@ class EngineRun:
             f"{title} broke confinement in reply {self.run_id}: {violation.reason} "
             f"{list(violation.names)}"
         )
-        self._kill()
         with _lock:
             _tripped.add(self.spec.kind)
+        self._kill()
         self._call_hook(
             self._hooks.on_breach,
             Breach(
@@ -868,9 +881,15 @@ class EngineRun:
                 pass
 
     def _kill(self) -> None:
+        """Stop the CLI's process tree, once: all of it while the CLI runs, else what outlived it."""
         proc = self._proc
-        if proc is not None and proc.poll() is None:
+        if proc is None or self._tree_stopped:
+            return
+        if proc.poll() is None:
             procs.kill_tree(proc)
+        else:
+            procs.kill_leftover_group(proc)
+        self._tree_stopped = True
 
     def _reap(self, proc: Any) -> None:
         deadline = time.monotonic() + REAP_LIMIT_S

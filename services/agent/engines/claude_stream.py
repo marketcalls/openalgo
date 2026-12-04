@@ -33,6 +33,7 @@ from services.agent.engines import procs
 from services.agent.engines.lines import decode_object
 from services.agent.engines.spec import EngineSpec
 from services.agent.engines.turn import Step, TurnRequest, Violation
+from services.agent.error_messages import trader_message
 from services.agent.frames import (
     BILLING_ENGINE,
     Done,
@@ -44,6 +45,7 @@ from services.agent.frames import (
     Token,
     Usage,
 )
+from services.agent.safety.audit import redact
 from utils import runtime
 from utils.logging import get_logger
 
@@ -257,11 +259,13 @@ def block_violation(blocks: Iterable[Mapping[str, Any]]) -> Violation | None:
 
 
 def _blocks(message: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The message's content blocks; an entry that is not an object reads as a block of no type,
+    which the tripwire refuses."""
     body = message.get("message")
     content = body.get("content") if isinstance(body, dict) else None
     if not isinstance(content, list):
         return []
-    return [block for block in content if isinstance(block, dict)]
+    return [block if isinstance(block, dict) else {} for block in content]
 
 
 def _text_of(blocks: Iterable[Mapping[str, Any]]) -> str:
@@ -505,7 +509,11 @@ class ClaudeStream:
         )
 
     def _cli_error(self, text: str) -> Error:
-        return Error(
-            message=f"{self._spec.title} answered with an error: {bounded_text(text)}",
-            kind=ErrorKind.PROVIDER,
+        """The trader's sentence for an error the provider reported; its redacted text goes to the log."""
+        detail = str(redact(text))
+        sentence = trader_message(ErrorKind.PROVIDER, (), detail) or ""
+        logger.warning(
+            f"{self._spec.title} answered with an error; shown to the trader as: {sentence} | "
+            f"it said: {bounded_text(detail)}"
         )
+        return Error(message=sentence, kind=ErrorKind.PROVIDER)
