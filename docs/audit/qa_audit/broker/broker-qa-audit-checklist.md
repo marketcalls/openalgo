@@ -45,6 +45,8 @@ master behind them:
 - WebSocket: authenticate, ping, subscribe/unsubscribe (LTP / Quote / Depth),
   batch subscription, mode switching, unsubscribe-all, order updates
 - Master contract / `symtoken` integrity
+- The `/trading` chart terminal and `/historify`, through the history they
+  read (§5.1, §5.2)
 
 ### 0.2 Explicitly out of scope
 
@@ -356,6 +358,60 @@ not just the presence of a value.
 | HS-23 | No bar outside the session, bars on the grid | No intraday bar starts at or after the exchange's close from the market calendar (Dhan #2308) or before the open (no 09:14 pre-open bar); every 1m and 5m bar starts on the 09:15 grid, and /trading derived 45m and 2h load without a boundary error (Nuvama #2461) |
 | HS-24 | Failure vs empty | An invalid symbol, or a request under a revoked token, is a clean error, never an empty success. A holiday-only window is an empty success, returned quickly with no retries visible in the latency (Fyers #2438) |
 | HS-25 | Lookback horizon | A range starting beyond the broker's maximum lookback returns the available part or an empty success, never a 400 or 500 (Kotak #2094) |
+
+### 5.1 `/trading` chart terminal
+
+`/trading` draws whatever `/history` returns, so it is audited through
+`/history` (`source=api`), one sample per exchange in `supported_exchanges`
+(the §1.3 slots `EQ_LIQUID`, `EQ_BSE`, `IDX_NSE`, `IDX_BSE`, `FUT_<exchange>`,
+`OPT_ATM_CE_NFO`). The dropdown offers 17 intervals: `1m 2m 3m 5m 10m 15m 30m
+45m 1h 2h 3h 4h D W M 3M 12M`. The broker serves the ones `/intervals` lists;
+the chart builds the rest from the largest native interval that divides them
+(for a broker serving `1m 3m 5m 10m 15m 30m 1h 2h D`: 2m from 1m, 45m from 15m,
+3h from 1h, 4h from 2h, and W, M, 3M, 12M from D). A built interval refuses
+the **whole series** when one source bar is outside the market calendar's
+session for its day ("Unknown source candle boundaries"), and any interval
+refuses a series holding one undrawable candle ("History contains an invalid
+candle"). Each check fetches the range the chart itself loads
+(`lookbackDays` in `frontend/src/lib/trading/intervals.ts`: 1m 7 days, up to
+5m 30, up to 15m 60, other minutes 120, hours 180, D three years), and for a
+built interval, the source over the built interval's range (2m reads 30 days
+of 1m).
+
+| ID | Check | Pass criteria |
+| --- | --- | --- |
+| TR-01 | Page route | `GET /trading` answers 200 (the React shell) or a sign-in redirect, never a 404 |
+| TR-02 | Interval coverage | Every dropdown interval is native or buildable from a native one, and `D` is native. The native and built sets are recorded in the report |
+| TR-03 | Drawable candles, per exchange | Every native interval over the chart's range: sorted, unique timestamps, no zero price, `low <= open,close <= high`, `volume >= 0`. An interval with no bars is a WARN (the chart shows "No data"), correct only for a contract that has not traded |
+| TR-04 | Built-interval sources in session, per exchange | No source bar of 2m, 45m, 3h or 4h lies outside the calendar session for its day, **special sessions included**: on Muhurat day the session is only the hours the calendar gives it (2026: 14:20 to 15:30, F&O to 15:40). A failure names every interval `/trading` will refuse. TradeSmart failed on NSE, BSE and their indices (Muhurat 1m bars from 14:05; BSE 15m and 1h bars at 14:15), BFO (09:09 to 09:12 and 15:41 bars) and CDS (Muhurat bars to 15:39) until its history kept bars inside the session (the fix Flattrade made in #2482) |
+| TR-05 | Session and grid, every native interval | No bar before the open or at or after the close on any native intraday interval; 1m and 5m bars start on the session open's grid (HS-23). A native 3m, 10m or 15m bar on the broker's own clock is drawn as sent and is not asserted on the grid |
+| TR-06 | Newest daily candle | Drawable (an untraded contract's quote has open and low 0: copying them into today's candle draws a bar from 0 that flattens the scale), and today's close within 2% of `ltp` |
+
+The visual pass is not automated: each interval drawn, the price label moving
+on a liquid contract, and the console clean. Two behaviours are correct and
+not findings: volume on the forming bar stays 0 until the chart's history
+refresh (the stream carries none), and the header OHLC follows the bar under
+the pointer. One UI defect to watch for: a "Could not load" message must not
+leave the previous symbol's chart, header and order buttons live beneath it.
+
+### 5.2 `/historify`
+
+Historify stores 1m and D in `historify.duckdb` and computes every other
+interval from them. A download is started from the signed-in page, which the
+API key cannot do, so these checks audit **what is already stored**, read back
+with `/history` `source=db`. A sample that has not been downloaded is a SKIP
+naming it; extra stored symbols are passed as
+`QA_HISTORIFY="SYMBOL:EXCHANGE,..."`. Checks work on the newest stored
+sessions, not the last calendar days, since a stored range is often weeks old.
+
+| ID | Check | Pass criteria |
+| --- | --- | --- |
+| HF-01 | Page route | `GET /historify` answers 200 or a sign-in redirect, never a 404 |
+| HF-02 | Unknown symbol from the store | `source=db` for a symbol never stored is a clean error, never a 500 or an empty success |
+| HF-03 | Invalid source | `source` other than `api` or `db` is a clean 400 |
+| HF-04 | Stored integrity, per sample | Every stored D and 1m bar is drawable (TR-03 rules); every stored 1m bar is inside the calendar session and starts on a whole minute of the open's grid. A timestamp with seconds (13:32:20) is a fault |
+| HF-05 | Parity with the broker | Over the three newest stored sessions still within 60 days, and D over 60 days, today excluded: no broker bar missing inside the stored range, and OHLC equal. Differences of under 0.5% on many bars are a WARN: Historify does not record which broker a range came from, and two brokers' 1m candles differ by a tick at a minute's edges, so the range was most likely downloaded under another broker. Larger differences FAIL |
+| HF-06 | Computed intervals | 5m, 15m and 1h computed from stored 1m, and W and M from stored D, are drawable, and a completed 5m, 15m and 1h bucket equals the aggregation of its stored 1m bars (first open, max high, min low, last close) |
 
 ---
 
@@ -832,6 +888,8 @@ Rules the report must follow:
 3. Symbol services (§3) — resolves the test symbol matrix.
 4. Market data (§4, §5) — read-only, safe, and the fastest way to find the
    deep bugs (index quote vocabulary, price scaling, timestamp offsets).
+   `/trading` (§5.1) and `/historify` (§5.2) follow history, reusing its
+   fetches.
 5. Options services (§6) — exercises the batch quote path under real load.
 6. WebSocket market data (§11) — start the order-update subscription here and
    leave it open for the rest of the run.
@@ -880,4 +938,10 @@ Carry these into the report's summary sheet verbatim:
   run on those dates.
 - **Read-only checks do not evidence order correctness.** Only a placed,
   modified, cancelled and squared-off order does.
+- **Passing §5.1 does not prove the chart draws.** TR-* find the data a chart
+  refuses; a run in the browser still has to see each interval drawn and the
+  price moving.
+- **Passing §5.2 covers only what was already stored.** A sample nobody
+  downloaded is skipped, and a range stored under another broker is compared
+  only loosely.
 
