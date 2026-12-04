@@ -28,6 +28,7 @@ from agent_engines_harness import (
     signed_in,
     wait_until,
 )
+from sqlalchemy.exc import OperationalError
 
 import blueprints.agent as agent_routes
 from database import agent_db, agent_engines_db
@@ -267,9 +268,13 @@ def test_editing_a_question_starts_a_new_engine_session(client, engines, ready):
     pinned = pin(conversation_id)
     assert pinned.engine_kind == "claude_code" and pinned.session_id is None
 
-    send(client, ready["id"], message="Asked again", conversation_id=conversation_id)
+    status, _response, text = send(
+        client, ready["id"], message="Asked again", conversation_id=conversation_id
+    )
+    assert status == 200 and parse(text)[-1] == {"type": "done", "reason": "stop"}
     argv = turn_dumps(engines.home)[-1]["argv"]
     assert "--resume" not in argv and "--session-id" in argv
+    assert pin(conversation_id).session_id == argv[argv.index("--session-id") + 1]
 
 
 def test_stop_ends_the_turn_and_the_process_is_gone(app, client, engines, ready):
@@ -287,9 +292,10 @@ def test_stop_ends_the_turn_and_the_process_is_gone(app, client, engines, ready)
 
     def gone() -> bool:
         try:
-            return psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
+            psutil.Process(pid)
         except psutil.NoSuchProcess:
             return True
+        return False
 
     assert wait_until(gone, 15)
     assert engine_run.running() == []
@@ -401,6 +407,56 @@ def test_an_engine_is_refused_in_a_conversation_with_api_model_turns(client, eng
     )
     assert turn_dumps(engines.home) == []
     assert agent_engines_db.conversation_engine(created["id"]) is None
+
+
+def test_a_session_that_could_not_be_stored_is_resumed_and_stored_by_the_next_turn(
+    client, engines, ready, monkeypatch
+):
+    store = agent_engines_db.store_session_id
+
+    def fail(*_args, **_kwargs):
+        raise OperationalError("UPDATE ag_engine_session", {}, Exception("database is locked"))
+
+    monkeypatch.setattr(agent_engines_db, "store_session_id", fail)
+    status, _response, text = send(client, ready["id"])
+    assert status == 200 and parse(text)[-1]["reason"] == "stop"
+    conversation_id = parse(text)[0]["conversation_id"]
+    first = turn_dumps(engines.home)[-1]["argv"]
+    session_id = first[first.index("--session-id") + 1]
+    assert pin(conversation_id).session_id is None
+    monkeypatch.setattr(agent_engines_db, "store_session_id", store)
+
+    status, _response, text = send(
+        client, ready["id"], message="And BANKNIFTY?", conversation_id=conversation_id
+    )
+
+    assert status == 200 and parse(text)[-1]["reason"] == "stop"
+    second = turn_dumps(engines.home)[-1]["argv"]
+    assert second[second.index("--resume") + 1] == session_id
+    assert pin(conversation_id).session_id == session_id
+
+
+def test_a_question_that_cannot_be_stored_starts_no_turn(client, engines, ready, monkeypatch):
+    store = agent_db.add_message
+
+    def refuse_the_question(conversation_id, role, *args, **kwargs):
+        if role == "user":
+            return None, "Could not save the message"
+        return store(conversation_id, role, *args, **kwargs)
+
+    monkeypatch.setattr(agent_db, "add_message", refuse_the_question)
+
+    status, _response, text = send(client, ready["id"])
+
+    assert status == 500
+    assert json.loads(text)["message"] == "OpenAlgo could not save your message. Try again."
+    assert turn_dumps(engines.home) == []
+    assert engine_run.running() == [] and open_streams() == 0
+    assert agent_db.list_conversations(USER) == []
+
+    monkeypatch.setattr(agent_db, "add_message", store)
+    status, _response, text = send(client, ready["id"])
+    assert status == 200 and parse(text)[-1]["reason"] == "stop"
 
 
 def test_deleting_a_conversation_removes_its_engine_session(client, engines, ready):
@@ -602,7 +658,7 @@ def test_adding_its_default_and_a_listed_model(client):
     _status, models = ask(client, "get", f"{API}/models")
     by_id = {row["id"]: row for row in models["data"]}
     assert by_id[default["id"]] == default
-    assert set(by_id[listed["data"]["id"]]) == set(default)
+    assert by_id[listed["data"]["id"]] == listed["data"]
 
 
 @pytest.mark.parametrize(
@@ -721,6 +777,23 @@ def test_the_tripwire_switches_the_engine_off_and_audits_it(client, engines, rea
     assert status == 400 and "keeps it switched off" in body["message"]
     status, _response, text = send(client, ready["id"])
     assert status == 400 and "keeps it switched off" in json.loads(text)["message"]
+
+
+def test_a_breach_saved_after_the_enable_check_keeps_the_engine_off(client, engines, monkeypatch):
+    checked = engine_chat.enable_refusal
+
+    def check_then_trip(spec):
+        refusal = checked(spec)
+        assert agent_engines_db.switch_off_unconfined(spec.kind, breach_sentence(spec.title))
+        return refusal
+
+    monkeypatch.setattr(engine_chat, "enable_refusal", check_then_trip)
+
+    status, body = ask(client, "put", f"{ENGINES}/claude_code", {"enabled": True})
+
+    assert status == 400 and body["message"] == engine_run.kept_off_sentence("Claude Code")
+    saved = saved_engine()
+    assert saved["enabled"] is False and saved["confinement"] == "cannot_confine"
 
 
 def test_saving_the_program_path_again_does_not_clear_a_breach(client, engines, ready):
@@ -881,6 +954,36 @@ def test_with_only_an_engine_the_chat_opens_and_other_surfaces_say_why(client, e
 
     status, _response, text = send(client, ready["id"])
     assert status == 200 and parse(text)[-1]["reason"] == "stop"
+
+
+@pytest.mark.parametrize("kept_off", [False, True])
+def test_an_engine_only_install_is_not_configured_once_its_engine_is_off(client, ready, kept_off):
+    if kept_off:
+        assert agent_engines_db.switch_off_unconfined("claude_code", "It used a tool.")
+    else:
+        status, _body = ask(client, "put", f"{ENGINES}/claude_code", {"enabled": False})
+        assert status == 200
+    row = agent_db.get_model(ready["id"])
+    assert row is not None and bool(row.last_test_ok)
+
+    status, body = ask(client, "get", f"{API}/status")
+    assert status == 200 and body["configured"] is False
+
+    status, _response, text = send(client, None)
+    assert status == 409 and json.loads(text)["configured"] is False
+
+
+def test_with_the_preview_off_an_engine_is_not_added_as_a_model(client, monkeypatch):
+    switch_on(client)
+    monkeypatch.delenv(PREVIEW_ENV)
+
+    status, body = ask(client, "post", f"{ENGINES}/claude_code/models", {"model": None})
+
+    assert status == 400
+    assert body["message"] == (
+        "Claude Code chats are a preview, and the preview is switched off on this server."
+    )
+    assert agent_db.list_models() == []
 
 
 def test_with_the_preview_off_an_engine_only_install_is_not_configured(client, ready, monkeypatch):

@@ -2147,7 +2147,10 @@ def _switch_engine(spec: EngineSpec, enabled: Any) -> tuple[Response, int]:
         return _error(ENGINE_SETTINGS_UNREADABLE, 500)
     if refusal:
         return _error(refusal, 400)
-    if not agent_engines_db.set_enabled(spec.kind, enabled):
+    saved = agent_engines_db.set_enabled(spec.kind, enabled)
+    if saved is agent_engines_db.SwitchSaved.KEPT_OFF:
+        return _error(engine_run.kept_off_sentence(spec.title), 400)
+    if saved is not agent_engines_db.SwitchSaved.SAVED:
         return _error(f"OpenAlgo could not switch {spec.title}. Try again.", 500)
     logger.info("Engine %s %s for chats", spec.kind, "on" if enabled else "off")
 
@@ -2812,8 +2815,6 @@ def truncate_conversation(conversation_id: int, message_id: int):
     ]
 
     forgotten = _forget_agno_runs(run_ids)
-    if removed:
-        agent_engines_db.clear_session_id(conversation_id)
 
     logger.info(
         "Truncated conversation %s from message %s: %d messages, %d runs forgotten",
@@ -3800,14 +3801,26 @@ def _chat_stream_body(ticket: stream_registry.StreamTicket):
     # boundary. Folding a file's contents in here would make every word of an
     # attached document a token the model is allowed to send to a search
     # provider, which is exactly the exfiltration path that boundary exists for.
-    stored_user, _store_error = agent_db.add_message(
-        conversation_id,
-        "user",
-        message,
-        notices=_run_options_notice(
-            effort, runtime_lines, web_search, agent_attachments.stored_metadata(files)
-        ),
-    )
+    try:
+        stored_user, _store_error = engine_chat.admit_api_turn(
+            conversation_id,
+            body.get("model_id"),
+            lambda: agent_db.add_message(
+                conversation_id,
+                "user",
+                message,
+                notices=_run_options_notice(
+                    effort, runtime_lines, web_search, agent_attachments.stored_metadata(files)
+                ),
+            ),
+        )
+    except engine_chat.EngineRefusal as exc:
+        _discard_empty_conversation(opened_here, conversation_id, username)
+        return _engine_refusal(exc)
+    except Exception:
+        _discard_empty_conversation(opened_here, conversation_id, username)
+        logger.exception("Could not read the engine of conversation %s", conversation_id)
+        return _error("Could not start the agent", 500)
     # The client addresses a truncation by database id, and its own message ids
     # are local counters, so the row it just created has to travel back in the
     # start frame. Without it an edit has nothing to name and fails silently.
@@ -3944,7 +3957,11 @@ def _engine_chat_turn(
         stored_user, _store_error = agent_db.add_message(
             conversation_id, "user", ask.message, notices=_run_options_notice(ask.effort, [], True)
         )
-        run.set_question((stored_user or {}).get("id") or "")
+        if stored_user is None:
+            run.abandon()
+            _discard_empty_conversation(opened_here, conversation_id, username)
+            return _error("OpenAlgo could not save your message. Try again.", 500)
+        run.set_question(stored_user.get("id") or "")
         response = _stream_response(
             agent_stream.stream_engine_turn(run),
             _TurnRecorder(),

@@ -15,9 +15,11 @@ of the CLI again on every refresh, so nothing here is backfilled.
 
 The DDL is read from the ORM metadata in database/agent_db.py through the
 helpers of migrate_agent.py, which creates and repairs every agent table this
-way, these two included. Arrival orders, all of which this survives:
+way, these two included. ``ag_engine_session`` references ``ag_conversation``,
+which PostgreSQL needs to exist first, so a missing table they reference is
+created with them. Arrival orders, all of which this survives:
 
-1. Fresh install: creates the tables.
+1. Fresh install: creates the tables, and ``ag_conversation`` before them.
 2. App started first: ``ensure_agent_tables_exists`` already created them.
 3. migrate_agent.py ran first: it already created them.
 4. Run twice: nothing to do the second time.
@@ -39,7 +41,7 @@ UPGRADE_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, UPGRADE_DIR)
 
 import migrate_agent
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import MetaData, create_engine, inspect
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
@@ -60,6 +62,25 @@ def missing_tables(engine: Engine) -> list[str]:
     return [table for table in ENGINE_TABLES if table not in present]
 
 
+def tables_to_create(metadata: MetaData, absent: list[str], present: set[str]) -> list[str]:
+    """``absent`` and every table they reference that is not in ``present``, parents first."""
+    wanted: set[str] = set()
+    pending = list(absent)
+    while pending:
+        name = pending.pop()
+        if name in wanted or name in present:
+            continue
+        wanted.add(name)
+        pending.extend(key.column.table.name for key in metadata.tables[name].foreign_keys)
+    return [table.name for table in metadata.sorted_tables if table.name in wanted]
+
+
+def _to_create(engine: Engine) -> list[str]:
+    present = set(inspect(engine).get_table_names())
+    absent = [table for table in ENGINE_TABLES if table not in present]
+    return tables_to_create(migrate_agent.load_metadata(), absent, present)
+
+
 def status(engine: Engine, db_url: str) -> bool:
     """Report what would change, without changing anything.
 
@@ -76,6 +97,7 @@ def status(engine: Engine, db_url: str) -> bool:
 
     try:
         absent = missing_tables(engine)
+        to_create = _to_create(engine)
         columns, indexes, rebuilds = migrate_agent.schema_drift(engine, ENGINE_TABLES)
     except MODEL_READ_ERRORS as exc:
         print("-" * 46)
@@ -87,10 +109,10 @@ def status(engine: Engine, db_url: str) -> bool:
         print(f"  {table:<22} {'MISSING' if table in absent else 'present'}")
     print("-" * 46)
 
-    if not absent and not columns and not indexes and not rebuilds:
+    if not to_create and not columns and not indexes and not rebuilds:
         print("Up to date. Nothing to do.")
         return True
-    _report_pending(absent, columns, indexes, rebuilds)
+    _report_pending(to_create, columns, indexes, rebuilds)
     return False
 
 
@@ -99,7 +121,7 @@ def _report_no_database_file() -> None:
         print(f"  {table:<22} MISSING")
     print("-" * 46)
     print("Database file does not exist yet. Not created: --status changes nothing.")
-    print(f"Migration needed. Would create {len(ENGINE_TABLES)} table(s).")
+    print("Migration needed. Would create the engine tables and the tables they reference.")
 
 
 def _report_pending(
@@ -132,7 +154,7 @@ def apply(engine: Engine) -> bool:
     """
     try:
         metadata = migrate_agent.load_metadata()
-        absent = missing_tables(engine)
+        absent = _to_create(engine)
     except MODEL_READ_ERRORS as exc:
         print(f"  [FAIL] Could not read the agent models: {type(exc).__name__}: {exc}")
         return False
@@ -147,7 +169,7 @@ def apply(engine: Engine) -> bool:
         except SQLAlchemyError as exc:
             print(f"  [FAIL] Could not create the agent engine tables: {exc}")
             return False
-        still_missing = missing_tables(engine)
+        still_missing = _to_create(engine)
         if still_missing:
             print(f"  [FAIL] These tables were not created: {', '.join(still_missing)}")
             return False
