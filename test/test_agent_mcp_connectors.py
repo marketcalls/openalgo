@@ -740,6 +740,9 @@ class TestTestThenEnable:
             ("https://[::ffff:169.254.169.254]/mcp", "metadata"),
             ("https://user:pw@mcp.acme.example/mcp", "user name"),
             ("https://mcp.acme.example/mcp?api_key=abc123", "header"),
+            ("https://mcp.acme.example/mcp?api%5Fkey=abc123", "header"),
+            ("https://mcp.acme.example/mcp?region=eu&Access%2DToken=abc123", "header"),
+            ("https://mcp.acme.example/mcp?%20token=abc123", "header"),
             ("ftp://mcp.acme.example/mcp", "https"),
             ("", "address"),
         ],
@@ -749,6 +752,10 @@ class TestTestThenEnable:
             client, "POST", f"{MCP}/servers", {"key": "acme", "title": "Acme", "url": url}
         )
         assert status == 400 and words in body["message"]
+
+    def test_a_name_that_only_contains_a_key_word_is_allowed(self):
+        url = "https://mcp.acme.example/mcp?monkey=1&keyword=rates&tokens_per_page=50"
+        assert store.check_url(url) == url
 
     @pytest.mark.parametrize("key", ["openalgo", "nse_bhavcopy", "nse_cm_market", MODULE_KEY])
     def test_a_reserved_key_is_refused(self, client, key):

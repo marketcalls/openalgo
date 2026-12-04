@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 from sqlalchemy import delete, insert, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -105,10 +105,18 @@ RESERVED_KEYS = frozenset({"openalgo", "nse_bhavcopy", "nse_cm_market"})
 
 _SLUG = re.compile(r"\A[a-z][a-z0-9]{1,23}\Z")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-_SECRET_QUERY = re.compile(
-    r"(?i)(?:\A|&)(?:api[_-]?key|apikey|key|token|access[_-]?token|auth|secret|password)="
+_SECRET_QUERY_NAME = re.compile(
+    r"(?i)\A(?:api[_-]?key|apikey|key|token|access[_-]?token|auth|secret|password)\Z"
 )
 _HEADER_SECRET = "header"
+
+
+def _names_a_secret(query: str) -> bool:
+    """Whether a query string carries a key-like parameter, by its decoded name."""
+    return any(
+        _SECRET_QUERY_NAME.match(name.strip())
+        for name, _value in parse_qsl(query, keep_blank_values=True)
+    )
 
 
 class StoreError(Exception):
@@ -367,7 +375,7 @@ def check_url(raw: Any) -> str:
         raise StoreError(
             "Use an https address. Plain http is allowed only for a server on this computer."
         )
-    if parts.query and _SECRET_QUERY.search(parts.query):
+    if parts.query and _names_a_secret(parts.query):
         raise StoreError("Put a key in a header, not in the address.")
     if parts.fragment or url.endswith("#"):
         raise StoreError("The address must not end with a # part.")
