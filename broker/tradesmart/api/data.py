@@ -5,7 +5,7 @@ import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import nullcontext
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import pandas as pd
 
@@ -17,6 +17,7 @@ from broker.tradesmart.api.rate_limiter import (
     is_rate_limit_error,
     retry_delay,
 )
+from database.market_calendar_db import get_market_timings_for_date
 from database.token_db import get_br_symbol, get_token
 from utils import runtime
 from utils.broker_backpressure import BrokerBusyError
@@ -144,6 +145,25 @@ def _drop_preopen_bars(df: pd.DataFrame) -> pd.DataFrame:
     return df[~preopen].reset_index(drop=True)
 
 
+def _today_candle(quotes: dict, today_ts: int) -> dict | None:
+    """Today's daily candle from a quote, or None when a price is not usable.
+
+    The quote reads an absent price as 0, and a 0 open or low passes
+    _repair_candles (it is finite) and is charted as a drop to zero, so the
+    candle is left out until the quote carries all four prices.
+    """
+    prices = {
+        "open": _candle_price(quotes.get("open")),
+        "high": _candle_price(quotes.get("high")),
+        "low": _candle_price(quotes.get("low")),
+        "close": _candle_price(quotes.get("ltp")),
+    }
+    if not all(price > 0 for price in prices.values()):
+        logger.info("HISTORY API - Leaving out today's daily candle: the quote has no full OHLC")
+        return None
+    return {"timestamp": today_ts, **prices, "volume": _candle_count(quotes.get("volume")), "oi": 0}
+
+
 def _repair_candles(df: pd.DataFrame, exchange: str, symbol: str, interval: str) -> pd.DataFrame:
     """Make every candle satisfy low <= open, close <= high with volume >= 0.
 
@@ -199,6 +219,117 @@ def _repair_candles(df: pd.DataFrame, exchange: str, symbol: str, interval: str)
         )
         df["volume"] = volume.where(~invalid, 0).astype("int64")
     return df
+
+
+#: Index history follows its exchange's session in the market calendar.
+_CALENDAR_EXCHANGE = {"NSE_INDEX": "NSE", "BSE_INDEX": "BSE"}
+
+
+def _session_window(day: date, exchange: str, cache: dict) -> tuple[int, int] | None:
+    """The exchange's session on `day` as epoch seconds, from OpenAlgo's market calendar.
+
+    A special session answers its own window (Muhurat 2026: 14:20 to 15:30).
+    None when the calendar has no session that day or cannot be read: no
+    session time is assumed here. `cache` holds one answer per day for one
+    history request.
+    """
+    key = (day, exchange)
+    if key not in cache:
+        window = None
+        calendar_exchange = _CALENDAR_EXCHANGE.get(exchange, exchange)
+        try:
+            for row in get_market_timings_for_date(day) or []:
+                if row.get("exchange") == calendar_exchange and row.get("start_time") and row.get("end_time"):
+                    window = (int(row["start_time"]) // 1000, int(row["end_time"]) // 1000)
+                    break
+        except Exception:
+            logger.exception(f"Market timings for {day} could not be read")
+        cache[key] = window
+    return cache[key]
+
+
+def _merge_same_time(rows: list[dict]) -> list[dict]:
+    """Fold rows that now share a timestamp, in the order they traded."""
+    merged: dict[int, dict] = {}
+    for row in rows:
+        same = merged.get(row["timestamp"])
+        if same is None:
+            merged[row["timestamp"]] = dict(row)
+            continue
+        same["high"] = max(same["high"], row["high"])
+        same["low"] = min(same["low"], row["low"])
+        same["close"] = row["close"]
+        same["volume"] += row["volume"]
+        same["oi"] = row["oi"]
+    return sorted(merged.values(), key=lambda r: r["timestamp"])
+
+
+def _fit_to_session(df: pd.DataFrame, exchange: str, bar_seconds: int) -> pd.DataFrame:
+    """Keep every intraday bar inside the exchange session the chart resamples against.
+
+    /trading builds 2m, 45m, 3h and 4h from TradeSmart's 1m, 15m, 1h and 2h
+    bars by session, and refuses the whole history over one bar outside it
+    ("Unknown source candle boundaries"). TPSeries sends such bars: on Muhurat
+    2026 (session 14:20 to 15:30) BSE 15m and 1h start at 14:15 and CDS 15m,
+    1h and 2h run to a 15:30 bar; BFO 1m has bars from 09:09 and at 15:41 on
+    ordinary days.
+
+    As for Flattrade (broker/flattrade/api/data.py::_open_at_discovered_price),
+    a bar wholly before the open is a pre-open bar: it is left out and the
+    day's first session bar opens at its close, the discovered price. A bar
+    that starts before the open but runs past it is moved to the open. A bar
+    at or after the close holds trades the calendar does not show, so it is
+    folded into the day's last session bar rather than thrown away; with no
+    session bar that day it is left out, since stamping it at the open would
+    show after-hours trades as the opening. A day the calendar does not cover
+    keeps every bar as sent. A bar without a finite price is left out before
+    any of this, as _repair_candles would drop it: merged into a session bar it
+    would take that bar's close, and the session bar with it.
+    """
+    if df.empty:
+        return df
+    days = pd.to_datetime(df["timestamp"], unit="s", utc=True).dt.tz_convert("Asia/Kolkata").dt.date
+    windows: dict = {}
+    pre_open_close: dict = {}
+    last_in_session: dict = {}
+    rows: list[dict] = []
+    outside = 0
+    for row, day in zip(df.to_dict("records"), days, strict=True):
+        if not all(math.isfinite(row[key]) for key in ("open", "high", "low", "close")):
+            continue
+        window = _session_window(day, exchange, windows)
+        stamp = int(row["timestamp"])
+        if window is None or window[0] <= stamp < window[1]:
+            rows.append(row)
+            if window is not None:
+                last_in_session[day] = stamp
+            continue
+        outside += 1
+        opens, closes = window
+        if stamp + bar_seconds <= opens:
+            pre_open_close[day] = row["close"]
+        elif stamp < opens:
+            rows.append({**row, "timestamp": opens})
+            last_in_session[day] = opens
+        elif day in last_in_session:
+            rows.append({**row, "timestamp": last_in_session[day]})
+    if not outside:
+        return df
+
+    fitted = _merge_same_time(rows)
+    first_of_day: dict = {}
+    for row in fitted:
+        first_of_day.setdefault(pd.Timestamp(row["timestamp"], unit="s", tz="UTC").tz_convert("Asia/Kolkata").date(), row)
+    for day, price in pre_open_close.items():
+        first = first_of_day.get(day)
+        if first is not None:
+            first["open"] = price
+            first["high"] = max(first["high"], price)
+            first["low"] = min(first["low"], price)
+    logger.info(
+        f"HISTORY API - Fitted {outside} bar(s) outside the {exchange} session into it"
+    )
+    return pd.DataFrame(fitted, columns=df.columns)
 
 
 def _normalize_data_exchange(exchange):
@@ -935,6 +1066,7 @@ class BrokerData:
                 )
             elif interval != "D":
                 df = _drop_preopen_bars(df)
+                df = _fit_to_session(df, exchange, int(self.timeframe_map[interval]) * 60)
 
             # For daily data, append today's candle from quotes if missing. Use an
             # IST-midnight epoch (+5:30) to match the cross-broker daily convention.
@@ -948,16 +1080,8 @@ class BrokerData:
                 ):
                     try:
                         quotes = self.get_quotes(symbol, exchange)
-                        if quotes:
-                            today_data = {
-                                "timestamp": today_ts,
-                                "open": float(quotes.get("open", 0)),
-                                "high": float(quotes.get("high", 0)),
-                                "low": float(quotes.get("low", 0)),
-                                "close": float(quotes.get("ltp", 0)),
-                                "volume": int(float(quotes.get("volume", 0))),
-                                "oi": 0,
-                            }
+                        today_data = _today_candle(quotes, today_ts) if quotes else None
+                        if today_data:
                             df = pd.concat([df, pd.DataFrame([today_data])], ignore_index=True)
                     except Exception as e:
                         logger.info(f"Error fetching today's candle from quotes: {e}")
