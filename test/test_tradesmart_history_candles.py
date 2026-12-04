@@ -118,3 +118,20 @@ def test_history_drops_a_bar_with_a_null_price():
     )
     assert len(df) == 1
     assert df.iloc[0]["open"] == 100.0
+
+
+def test_today_candle_left_out_when_the_quote_lacks_a_price():
+    quote = {"open": 100.0, "high": 101.0, "low": 99.0, "ltp": 100.5, "volume": 1200}
+    assert tradesmart_data._today_candle(quote, 7) == {
+        "timestamp": 7,
+        "open": 100.0,
+        "high": 101.0,
+        "low": 99.0,
+        "close": 100.5,
+        "volume": 1200,
+        "oi": 0,
+    }
+    for missing in ("open", "high", "low", "ltp"):
+        assert tradesmart_data._today_candle({**quote, missing: 0.0}, 7) is None
+        assert tradesmart_data._today_candle({**quote, missing: None}, 7) is None
+    assert tradesmart_data._today_candle({**quote, "low": math.inf}, 7) is None

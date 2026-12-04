@@ -144,6 +144,25 @@ def _drop_preopen_bars(df: pd.DataFrame) -> pd.DataFrame:
     return df[~preopen].reset_index(drop=True)
 
 
+def _today_candle(quotes: dict, today_ts: int) -> dict | None:
+    """Today's daily candle from a quote, or None when a price is not usable.
+
+    The quote reads an absent price as 0, and a 0 open or low passes
+    _repair_candles (it is finite) and is charted as a drop to zero, so the
+    candle is left out until the quote carries all four prices.
+    """
+    prices = {
+        "open": _candle_price(quotes.get("open")),
+        "high": _candle_price(quotes.get("high")),
+        "low": _candle_price(quotes.get("low")),
+        "close": _candle_price(quotes.get("ltp")),
+    }
+    if not all(price > 0 for price in prices.values()):
+        logger.info("HISTORY API - Leaving out today's daily candle: the quote has no full OHLC")
+        return None
+    return {"timestamp": today_ts, **prices, "volume": _candle_count(quotes.get("volume")), "oi": 0}
+
+
 def _repair_candles(df: pd.DataFrame, exchange: str, symbol: str, interval: str) -> pd.DataFrame:
     """Make every candle satisfy low <= open, close <= high with volume >= 0.
 
@@ -948,16 +967,8 @@ class BrokerData:
                 ):
                     try:
                         quotes = self.get_quotes(symbol, exchange)
-                        if quotes:
-                            today_data = {
-                                "timestamp": today_ts,
-                                "open": float(quotes.get("open", 0)),
-                                "high": float(quotes.get("high", 0)),
-                                "low": float(quotes.get("low", 0)),
-                                "close": float(quotes.get("ltp", 0)),
-                                "volume": int(float(quotes.get("volume", 0))),
-                                "oi": 0,
-                            }
+                        today_data = _today_candle(quotes, today_ts) if quotes else None
+                        if today_data:
                             df = pd.concat([df, pd.DataFrame([today_data])], ignore_index=True)
                     except Exception as e:
                         logger.info(f"Error fetching today's candle from quotes: {e}")
