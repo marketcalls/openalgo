@@ -9,7 +9,7 @@
 
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
-import type { AgentModel } from '@/api/agent'
+import { type AgentModel, agentQueryKeys, listModels } from '@/api/agent'
 import {
   type EngineKind,
   type EngineSnapshot,
@@ -200,4 +200,31 @@ export function turnRefusal(
     return `Run the safety test for ${title} in Settings, Engines, before chatting with it.`
   }
   return programRefusal(engine)
+}
+
+/**
+ * Why the Agent chat cannot answer on any of its engine rows, in the chat
+ * route's sentence, for the setup screen of an install whose models are all
+ * engines; undefined when there is no engine row or the listing has not
+ * answered.
+ *
+ * @param enabled - False skips both requests, for an instance that is configured.
+ */
+export function useEngineSetupReason(enabled: boolean): string | undefined {
+  const models = useQuery({
+    queryKey: agentQueryKeys.models(),
+    queryFn: listModels,
+    enabled,
+  }).data
+  const rows = useMemo(
+    () => (models ?? []).filter((model) => model.enabled && isEngineModel(model)),
+    [models]
+  )
+  const readiness = useEngineReadiness(enabled && rows.length > 0)
+  if (!enabled) return undefined
+  for (const row of rows) {
+    const refusal = turnRefusal(row, readiness)
+    if (refusal) return refusal
+  }
+  return undefined
 }

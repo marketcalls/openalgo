@@ -29,6 +29,7 @@ import type { ReactNode } from 'react'
 import { AgentSetupGate, useAgentConfigured } from '@/components/agent/AgentSetupGate'
 import { ChatGptSignInAgainBanner } from '@/components/agent/ChatGptSignInAgainBanner'
 import { Navbar } from '@/components/layout/Navbar'
+import { useEngineSetupReason } from '@/lib/agent/engines'
 import AgentChat from './AgentChat'
 
 /**
@@ -53,6 +54,7 @@ function AgentShell({ children }: { children: ReactNode }) {
 
 export default function AgentIndex() {
   const { configured, loading } = useAgentConfigured()
+  const engineReason = useEngineSetupReason(!loading && !configured)
 
   if (loading) {
     return (
@@ -70,7 +72,7 @@ export default function AgentIndex() {
         {/* Scrolls on a short viewport rather than clipping, which the
             layout's overflow-hidden would otherwise do. */}
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <AgentSetupGate />
+          <AgentSetupGate reason={engineReason} />
         </div>
       </AgentShell>
     )

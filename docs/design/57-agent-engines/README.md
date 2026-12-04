@@ -2299,7 +2299,9 @@ filled in, with its confinement verdict beside it; and these cases:
     switched off, not tested ("Run the safety test for <title> in Settings,
     Engines, before chatting with it."), then the program, then a program
     changed since its Test, in the route's changed sentence, which the panel
-    shows on that engine's row too; the panel offers the
+    shows on that engine's row too, and the `/agent` setup screen shows in
+    place of its first-run text when every model is an engine row that cannot
+    answer; the panel offers the
     switch only for an engine whose chats this release serves, and always
     for one that is on. Test and its cost sentence are offered only on an
     engine in the same set; a later engine's row shows the routes'

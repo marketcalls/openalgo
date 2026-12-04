@@ -94,7 +94,8 @@ for an API model, and a chart draws in the chat.
   that passed (its path, version, size and time) and checks it at the start of
   every reply. After an update a reply is refused with "Claude Code changed
   since its safety test. Run Test again in Settings, Engines." and the panel
-  offers Test.
+  offers Test. When Claude Code rows are the only models, the Agent page
+  shows that sentence in place of the first-run setup text.
 - **A reply that shows a tool of Claude Code's own** is still stopped, Claude
   Code is switched off for chats until a new test passes, and the audit trail
   records it, as does every test. If OpenAlgo's tools did not start for a
