@@ -21,6 +21,7 @@ from agent_engines_harness import (
     agent_app,
     bound_marker_walk,
     isolate,
+    launcher,
     sample_env_names,
     scratch_agent_db,
     set_knobs,
@@ -32,7 +33,7 @@ import blueprints.agent as agent_routes
 from database import agent_db, agent_engines_db
 from limiter import limiter
 from services.agent.engines import chat as engine_chat
-from services.agent.engines import discovery
+from services.agent.engines import discovery, procs
 from services.agent.engines import run as engine_run
 from services.agent.engines.preview import PREVIEW_ENV
 from services.agent.engines.run import BUSY, breach_sentence
@@ -356,7 +357,7 @@ def test_confirm_is_refused_for_an_engine_run(app, client, engines, ready):
 # ---------------------------------------------------------------------------
 
 
-def _api_model() -> dict:
+def _api_model(*, tested: bool = False) -> dict:
     created, failure = agent_db.create_model(
         {
             "provider_kind": "openai",
@@ -366,6 +367,8 @@ def _api_model() -> dict:
         }
     )
     assert created is not None, failure
+    if tested:
+        assert agent_db.record_model_test(created["id"], True) == (True, None)
     return created
 
 
@@ -374,7 +377,7 @@ def test_an_api_model_is_refused_in_an_engine_conversation(client, engines, read
     conversation_id = parse(text)[0]["conversation_id"]
 
     status, _response, text = send(
-        client, _api_model()["id"], message="Now GPT", conversation_id=conversation_id
+        client, _api_model(tested=True)["id"], message="Now GPT", conversation_id=conversation_id
     )
 
     assert status == 409
@@ -591,7 +594,7 @@ def test_adding_its_default_and_a_listed_model(client):
     assert default["model_name"] == "claude_code/default"
     assert default["display_name"] == "Claude Code: its default model"
     assert default["base_url"] is None and default["has_api_key"] is False
-    assert default["last_test_ok"] is True and default["is_default"] is True
+    assert default["last_test_ok"] is True and default["is_default"] is False
     assert listed["data"]["model_name"] == "claude_code/claude-haiku-4-5"
     assert listed["data"]["display_name"].startswith("Claude Code: ")
     assert listed["data"]["is_default"] is False
@@ -718,3 +721,173 @@ def test_the_tripwire_switches_the_engine_off_and_audits_it(client, engines, rea
     assert status == 400 and "keeps it switched off" in body["message"]
     status, _response, text = send(client, ready["id"])
     assert status == 400 and "keeps it switched off" in json.loads(text)["message"]
+
+
+def test_saving_the_program_path_again_does_not_clear_a_breach(client, engines, ready):
+    set_knobs(engines.home, "claude", turn="tool-calls")
+    send(client, ready["id"])
+    assert saved_engine()["confinement"] == "cannot_confine"
+
+    for path in (str(launcher(engines.bin, "claude")), None):
+        status, body = ask(client, "put", f"{ENGINES}/claude_code", {"cli_path": path})
+        assert status == 200, body
+        saved = saved_engine()
+        assert saved["confinement"] == "cannot_confine" and saved["enabled"] is False
+        assert saved["confinement_reason"] == breach_sentence("Claude Code")
+
+    status, body = ask(client, "put", f"{ENGINES}/claude_code", {"enabled": True})
+    assert status == 400 and "keeps it switched off" in body["message"]
+
+
+def test_a_breach_that_cannot_be_saved_keeps_the_engine_off_until_it_is(
+    client, engines, ready, monkeypatch
+):
+    save = agent_engines_db.switch_off_unconfined
+    monkeypatch.setattr(agent_engines_db, "switch_off_unconfined", lambda _kind, _reason: False)
+    set_knobs(engines.home, "claude", turn="tool-calls")
+    send(client, ready["id"])
+    set_knobs(engines.home, "claude", turn="happy")
+    assert saved_engine()["enabled"] is True, "the failed write was not simulated"
+
+    status, _response, text = send(client, ready["id"])
+    assert status == 400 and "keeps it switched off" in json.loads(text)["message"]
+    status, body = ask(client, "put", f"{ENGINES}/claude_code", {"enabled": True})
+    assert status == 400 and "keeps it switched off" in body["message"]
+    assert len(turn_dumps(engines.home)) == 1
+
+    monkeypatch.setattr(agent_engines_db, "switch_off_unconfined", save)
+    status, _response, text = send(client, ready["id"])
+
+    assert status == 400 and "keeps it switched off" in json.loads(text)["message"]
+    saved = saved_engine()
+    assert saved["enabled"] is False and saved["confinement"] == "cannot_confine"
+    assert not engine_run.tripped("claude_code")
+    assert len(turn_dumps(engines.home)) == 1
+
+
+# ---------------------------------------------------------------------------
+# Stop, then send at once
+# ---------------------------------------------------------------------------
+
+
+def test_a_message_sent_right_after_stop_is_stored_after_the_stopped_answer(
+    app, client, engines, ready, monkeypatch
+):
+    set_knobs(engines.home, "claude", turn="hang")
+    kill_tree = procs.kill_tree
+
+    def slow_kill(proc, **kwargs):
+        threading.Event().wait(1.0)
+        return kill_tree(proc, **kwargs)
+
+    monkeypatch.setattr(procs, "kill_tree", slow_kill)
+    first: list[dict] = []
+    answering = threading.Event()
+
+    def read_first() -> None:
+        response = signed_in(app, USER).post(
+            STREAM, json={"message": "Wait for me", "model_id": ready["id"]}, buffered=False
+        )
+        text = ""
+        for chunk in response.response:
+            text += chunk.decode() if isinstance(chunk, bytes) else chunk
+            if not answering.is_set() and "token" in kinds(parse(text)):
+                first.extend(parse(text))
+                answering.set()
+        response.close()
+        first[:] = parse(text)
+
+    reader = threading.Thread(target=read_first, daemon=True)
+    reader.start()
+    assert answering.wait(30)
+    start = first[0]
+    conversation_id = start["conversation_id"]
+
+    status, _body = ask(client, "post", f"{API}/chat/{start['run_id']}/cancel")
+    assert status == 200
+    set_knobs(engines.home, "claude", turn="happy")
+    status, _response, text = send(
+        client, ready["id"], message="Right after Stop", conversation_id=conversation_id
+    )
+    reader.join(30)
+
+    assert status == 200, text
+    assert first[-1] == {"type": "done", "reason": "cancelled"}
+    second = parse(text)
+    assert second[-1]["reason"] == "stop"
+    stored = agent_db.list_messages(conversation_id)
+    assert [(row["role"], row["content"]) for row in stored] == [
+        ("user", "Wait for me"),
+        ("assistant", "Working"),
+        ("user", "Right after Stop"),
+        ("assistant", ANSWER),
+    ]
+    assert second[0]["user_message_id"] == stored[2]["id"]
+    assert wait_until(lambda: engine_run.running() == [] and open_streams() == 0, 15)
+
+
+def test_a_refused_claim_stores_no_question(app, client, engines, ready):
+    set_knobs(engines.home, "claude", turn="hang")
+    response, chunks, start = open_stream(app, ready["id"])
+
+    status, _response, _text = send(
+        client, ready["id"], message="Too soon", conversation_id=start["conversation_id"]
+    )
+
+    assert status == 409
+    contents = [row["content"] for row in agent_db.list_messages(start["conversation_id"])]
+    assert "Too soon" not in contents
+    ask(client, "post", f"{API}/chat/{start['run_id']}/cancel")
+    drain(response, chunks)
+
+
+# ---------------------------------------------------------------------------
+# The default model
+# ---------------------------------------------------------------------------
+
+
+def test_an_engine_row_never_becomes_the_default(client, ready):
+    assert agent_db.get_default_model() is None
+
+    status, body = ask(client, "post", f"{API}/models/{ready['id']}/default")
+    assert status == 409 and body["message"] == agent_db.ENGINE_NOT_DEFAULT
+
+    status, body = ask(client, "post", f"{API}/models/{ready['id']}/test")
+    assert status == 200 and body["ok"] is True
+    assert agent_db.get_default_model() is None
+
+    api = _api_model(tested=True)
+    promoted = agent_db.get_default_model()
+    assert promoted is not None and promoted.id == api["id"]
+    agent_db.delete_model(api["id"])
+    assert agent_db.get_default_model() is None
+
+
+def test_with_only_an_engine_the_chat_opens_and_other_surfaces_say_why(client, engines, ready):
+    status, body = ask(client, "get", f"{API}/status")
+    assert status == 200 and body["configured"] is True and body["default_model_id"] is None
+
+    status, _response, text = send(client, None, surface="chart")
+    assert status == 409
+    assert json.loads(text)["message"] == (
+        "Engines answer only in the Agent chat. To ask here, add an API model and make it "
+        "the default."
+    )
+    status, _response, text = send(client, None)
+    assert status == 409
+    assert json.loads(text)["message"].startswith("No API model is the default yet.")
+    assert agent_db.list_conversations(USER) == []
+    assert turn_dumps(engines.home) == []
+
+    status, _response, text = send(client, ready["id"])
+    assert status == 200 and parse(text)[-1]["reason"] == "stop"
+
+
+def test_with_the_preview_off_an_engine_only_install_is_not_configured(client, ready, monkeypatch):
+    monkeypatch.delenv(PREVIEW_ENV)
+
+    status, body = ask(client, "get", f"{API}/status")
+    assert status == 200 and body["configured"] is False
+
+    status, _response, text = send(client, None, surface="chart")
+    assert status == 409 and json.loads(text)["configured"] is False

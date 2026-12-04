@@ -33,6 +33,10 @@ arrives (every mode exits on stdin EOF, as the real CLI does):
 - ``resume-missing``: with ``--resume``, 2.1.295's "No conversation found"
   error result with no ``init``, then nothing until stdin closes; without it,
   the happy answer
+- ``resume-exit``: with ``--resume``, "No conversation found" on stderr and
+  exit 1 before ``init``; without it, the happy answer
+- ``inject``: the ``line`` knob (a JSON object) written before ``init`` when
+  the ``at`` knob is ``before-init``, else just after it, then the happy answer
 
 Every turn appends a dump to ``$HOME/.oa-fake/claude-turns.jsonl``: argv, the
 environment's variable names (never values), cwd, the run folder's file names
@@ -335,9 +339,17 @@ def turn(argv: list[str], settings: dict) -> int:
     if mode == "resume-missing" and "--resume" in argv:
         no_conversation(session)
         return wait_for_eof()
+    if mode == "resume-exit" and "--resume" in argv:
+        fake.err(f"No conversation found with session ID: {session}\n")
+        return 1
     if mode == "spawns-grandchild":
         grandchild()
+    injected = settings.get("line") if mode == "inject" else None
+    if injected is not None and settings.get("at") == "before-init":
+        send(injected)
     init(session, arg_after(argv, "--model") or DEFAULT_MODEL, mode)
+    if injected is not None and settings.get("at") != "before-init":
+        send(injected)
     code = play(mode, session, settings)
     if code is not None:
         return code

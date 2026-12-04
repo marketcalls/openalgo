@@ -12,15 +12,26 @@ spawned there; the program lookup is stubbed.
 
 Through the chat route, with the worker registered as gthread and the offline
 ``claude`` fake: a turn and a Stop leave no stream slot, no turn thread and no
-child, and requests racing into one conversation start one turn.
+child, and requests racing into one conversation start one turn. The same runs
+once more over HTTP against a real gunicorn gthread worker (Linux only), with a
+message sent right after Stop stored after the stopped answer.
 """
 
 from __future__ import annotations
 
+import http.client
+import importlib.util
 import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import textwrap
 import threading
 import time
 import types
+from pathlib import Path
 
 import pytest
 from agent_engines_harness import (
@@ -291,6 +302,54 @@ def test_releases_racing_new_claims_never_lose_or_double_a_slot(claims):
     assert claims.running() == []
 
 
+def test_a_record_racing_the_reap_frees_the_conversation_exactly_once(claims):
+    from services.agent.engines.turn import TurnRequest
+
+    for attempt in range(20):
+        request = TurnRequest(
+            engine_kind="claude_code",
+            conversation_id=f"record-{attempt}",
+            message="hi",
+            system_prompt="S",
+        )
+        run = claims.claim_turn(request, until_recorded=True)
+        sets: list[int] = []
+        real_set = run.released.set
+
+        def counted_set(real_set=real_set, sets=sets) -> None:
+            sets.append(1)
+            real_set()
+
+        run.released.set = counted_set
+        counter = iter(range(READERS))
+        lock = threading.Lock()
+
+        def act(run=run, request=request, counter=counter, lock=lock):
+            with lock:
+                turn = next(counter)
+            if turn == 0:
+                claims._release(run)
+                return None
+            if turn == 1:
+                run.recorded()
+                return None
+            try:
+                return claims.claim_turn(request)
+            except claims.TurnRefused as refused:
+                return refused
+
+        results = run_together(act)
+
+        won = [r for r in results if isinstance(r, claims.EngineRun)]
+        assert sets == [1], f"attempt {attempt}: released {len(sets)} times"
+        assert len(won) <= 1, results
+        assert claims._conversations.get(str(request.conversation_id)) is (won[0] if won else None)
+        assert claims.running() == won
+        for winner in won:
+            winner.abandon()
+        assert claims.running() == []
+
+
 # --- Engine turns through the chat route, under the gthread worker -----------
 
 CHAT_USER = "engines-gthread-tests"
@@ -456,3 +515,275 @@ def test_requests_racing_into_one_conversation_start_one_turn(chat):
     users = [m for m in agent_db.list_messages(conversation_id) if m["role"] == "user"]
     assert [m["content"] for m in users] == ["race"]
     assert _open_streams() == 0 and engine_run.running() == []
+
+
+# --- A real gunicorn gthread worker over HTTP ------------------------------
+
+ROOT = Path(__file__).resolve().parents[1]
+HOOKS = ROOT / "install" / "lib" / "gunicorn_hooks.py"
+GUNICORN_USER = "engines-gunicorn-tests"
+
+#: The worker's app: the agent blueprint over scratch databases and the offline
+#: ``claude`` fake, with a sign-in route and a route that reports turn state.
+GUNICORN_APP = textwrap.dedent(
+    """
+    import os, sys, threading
+    from datetime import datetime
+    from pathlib import Path
+    from zoneinfo import ZoneInfo
+
+    ROOT = os.environ["OA_ROOT"]
+    BASE = Path(os.environ["OA_BASE"])
+    os.environ.setdefault("API_KEY_PEPPER", "0" * 64)
+    os.environ.setdefault("APP_KEY", "test-only-app-key")
+    import dotenv
+
+    dotenv.load_dotenv = lambda *args, **kwargs: False
+    dotenv.main.load_dotenv = dotenv.load_dotenv
+    for name in ("DATABASE_URL", "SANDBOX_DATABASE_URL", "LOGS_DATABASE_URL", "LATENCY_DATABASE_URL"):
+        os.environ[name] = "sqlite:///" + (BASE / (name.lower() + ".db")).as_posix()
+    os.environ["LOG_DIR"] = str(BASE / "log")
+    sys.path[:0] = [ROOT, os.path.join(ROOT, "test")]
+
+    import pytest
+    from flask import jsonify, session
+    from agent_engines_harness import agent_app, bound_marker_walk, isolate, scratch_agent_db, wait_until
+
+    import blueprints.agent as agent_routes
+    from database import auth_db
+    from limiter import limiter
+    from services.agent.engines import discovery
+    from services.agent.engines import run as engine_run
+    from services.agent.engines.preview import PREVIEW_ENV
+    from utils import runtime, stream_registry
+
+    auth_db.Base.metadata.create_all(auth_db.engine)
+    patch = pytest.MonkeyPatch()
+    scratch_agent_db(patch, BASE)
+    isolate(patch, BASE, fakes=("claude",))
+    bound_marker_walk(patch, BASE)
+    patch.setenv(PREVIEW_ENV, "1")
+    patch.setattr(limiter, "enabled", False)
+    patch.setattr(agent_routes, "_openalgo_api_key", lambda _username: "oa-test-key")
+    discovery.request_refresh()
+    wait_until(lambda: not discovery.snapshot().refreshing, 20)
+
+    app = agent_app()
+
+    @app.route("/ping")
+    def ping():
+        return "ok"
+
+    @app.route("/test/sign-in", methods=["POST"])
+    def sign_in():
+        session["logged_in"] = True
+        session["user"] = os.environ["OA_USER"]
+        session["login_time"] = datetime.now(ZoneInfo("Asia/Kolkata")).isoformat()
+        return "ok"
+
+    @app.route("/test/engine-state")
+    def engine_state():
+        runs = engine_run.running()
+        open_streams = stream_registry.snapshot().get(agent_routes.AGENT_STREAM_KIND, {"open": 0})
+        return jsonify(
+            worker=runtime.worker_class(),
+            running=[run.run_id for run in runs],
+            pids=[run.pid for run in runs],
+            streams=open_streams["open"],
+            threads=[t.name for t in threading.enumerate() if t.name.startswith("engine-claude_code-")],
+        )
+    """
+)
+
+
+def _free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+class GthreadServer:
+    """gunicorn with OpenAlgo's hooks and one gthread worker, on a free port."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        app_dir = tmp_path / "app"
+        app_dir.mkdir()
+        (app_dir / "engine_app.py").write_text(GUNICORN_APP, encoding="utf-8")
+        base = tmp_path / "base"
+        base.mkdir()
+        self.home = base / "home"
+        self.port = _free_port()
+        self.log = tmp_path / "gunicorn.log"
+        environ = dict(os.environ)
+        environ.pop("GUNICORN_CMD_ARGS", None)
+        environ.update(
+            PYTHONPATH=str(app_dir), OA_ROOT=str(ROOT), OA_BASE=str(base), OA_USER=GUNICORN_USER
+        )
+        options = {
+            "-c": str(HOOKS),
+            "--worker-class": "gthread",
+            "--threads": "8",
+            "--workers": "1",
+            "--bind": f"127.0.0.1:{self.port}",
+            "--timeout": "120",
+            "--graceful-timeout": "10",
+            "--log-level": "info",
+        }
+        args = [sys.executable, "-m", "gunicorn"]
+        for flag, value in options.items():
+            args += [flag, value]
+        args.append("engine_app:app")
+        self.process = subprocess.Popen(
+            args, cwd=app_dir, env=environ, stdout=self.log.open("w"), stderr=subprocess.STDOUT
+        )
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:
+            try:
+                if self.request("GET", "/ping")[0] == 200:
+                    break
+            except OSError:
+                time.sleep(0.2)
+        else:
+            self.stop()
+            raise AssertionError("gunicorn did not start:\n" + self.log.read_text())
+        status, _headers, _body = self.request("POST", "/test/sign-in")
+        assert status == 200
+        self.cookie = self._cookie
+
+    def request(self, method: str, path: str, body: dict | None = None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+        headers = {"Content-Type": "application/json"}
+        if getattr(self, "cookie", None):
+            headers["Cookie"] = self.cookie
+        conn.request(
+            method, path, body=json.dumps(body) if body is not None else None, headers=headers
+        )
+        response = conn.getresponse()
+        data = response.read()
+        cookie = response.getheader("Set-Cookie")
+        if cookie:
+            self._cookie = cookie.split(";", 1)[0]
+        conn.close()
+        return response.status, response.headers, data
+
+    def stream(self, body: dict, until: str | None = None):
+        """POST a chat turn; read frames until one of type ``until``, or to the end."""
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+        conn.request(
+            "POST",
+            "/agent/api/chat/stream",
+            body=json.dumps(body),
+            headers={"Content-Type": "application/json", "Cookie": self.cookie},
+        )
+        response = conn.getresponse()
+        frames: list[dict] = []
+        if response.status != 200:
+            body = response.read().decode(errors="replace")
+            conn.close()
+            raise AssertionError(
+                f"chat stream answered {response.status}: {body}\n{self.log_tail()}"
+            )
+
+        def read(stop_at: str | None) -> list[dict]:
+            while True:
+                line = response.readline()
+                if not line:
+                    conn.close()
+                    return frames
+                text = line.decode()
+                if text.startswith("data: "):
+                    frames.append(json.loads(text[6:]))
+                    if stop_at is not None and frames[-1]["type"] == stop_at:
+                        return frames
+
+        read(until)
+        return response.status, frames, read
+
+    def state(self) -> dict:
+        status, _headers, body = self.request("GET", "/test/engine-state")
+        assert status == 200, f"{status}: {body!r}\n{self.log_tail()}"
+        return json.loads(body)
+
+    def log_tail(self, lines: int = 80) -> str:
+        return "\n".join(self.log.read_text(errors="replace").splitlines()[-lines:])
+
+    def stop(self) -> None:
+        self.process.send_signal(signal.SIGTERM)
+        try:
+            self.process.wait(timeout=40)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait(timeout=10)
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32"
+    or importlib.util.find_spec("gunicorn") is None
+    or importlib.util.find_spec("psutil") is None,
+    reason="needs gunicorn and psutil on Linux (the production server)",
+)
+def test_a_real_gthread_worker_runs_a_turn_a_stop_and_a_send_right_after(tmp_path):
+    from agent_engines_harness import set_knobs
+
+    server = GthreadServer(tmp_path)
+    try:
+        assert server.state()["worker"] == "gthread"
+        status, _headers, body = server.request(
+            "PUT", "/agent/api/engines/claude_code", {"enabled": True}
+        )
+        assert status == 200, body
+        status, _headers, body = server.request(
+            "POST", "/agent/api/engines/claude_code/models", {"model": None}
+        )
+        assert status == 201, body
+        model_id = json.loads(body)["data"]["id"]
+
+        status, frames, _read = server.stream({"message": "hi", "model_id": model_id})
+        assert status == 200 and frames[-1] == {"type": "done", "reason": "stop"}
+        assert wait_until(lambda: server.state()["threads"] == [], 15)
+
+        set_knobs(server.home, "claude", turn="hang")
+        status, first, read_rest = server.stream(
+            {"message": "Wait for me", "model_id": model_id}, until="token"
+        )
+        assert status == 200
+        start = first[0]
+        running = server.state()
+        assert running["running"] == [start["run_id"]] and running["streams"] == 1
+        (pid,) = running["pids"]
+
+        rest: list[dict] = []
+        reader = threading.Thread(target=lambda: rest.extend(read_rest(None)), daemon=True)
+        reader.start()
+        status, _headers, _body = server.request(
+            "POST", f"/agent/api/chat/{start['run_id']}/cancel"
+        )
+        assert status == 200
+        set_knobs(server.home, "claude", turn="happy")
+        status, second, _read = server.stream(
+            {
+                "message": "Right after Stop",
+                "model_id": model_id,
+                "conversation_id": start["conversation_id"],
+            }
+        )
+        reader.join(30)
+
+        assert status == 200 and second[-1] == {"type": "done", "reason": "stop"}
+        assert rest[-1] == {"type": "done", "reason": "cancelled"}
+        status, _headers, body = server.request(
+            "GET", f"/agent/api/conversations/{start['conversation_id']}"
+        )
+        stored = [(m["role"], m["content"]) for m in json.loads(body)["messages"]]
+        assert stored == [
+            ("user", "Wait for me"),
+            ("assistant", "Working"),
+            ("user", "Right after Stop"),
+            ("assistant", "Hello from fake Claude."),
+        ]
+
+        assert wait_until(lambda: _process_gone(pid), 15)
+        idle = {"worker": "gthread", "running": [], "pids": [], "streams": 0, "threads": []}
+        assert wait_until(lambda: server.state() == idle, 15), server.state()
+    finally:
+        server.stop()

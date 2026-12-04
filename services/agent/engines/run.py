@@ -1,10 +1,11 @@
 """One engine turn: its process, its two threads, and the registry of running turns.
 
-The chat route calls :func:`claim_turn` before it opens the stream: that is
-where a busy conversation (409), full engine slots (429) or a missing engine
-(409) is refused. ``stream.stream_engine_turn(run)`` then starts the run and
-drains it as SSE. The route wires ``run.abandon`` to the response's close, so
-a claim whose stream never started is still released.
+The chat route calls :func:`claim_turn` before it stores the question and
+opens the stream: that is where a busy conversation (409), full engine slots
+(429) or a missing engine (409) is refused. ``stream.stream_engine_turn(run)``
+then starts the run and drains it as SSE. The route wires ``run.abandon`` to
+the response's close, so a claim whose stream never started is still released,
+and ``run.recorded`` to the end of the stream, after the turn is stored.
 
 Each started run has two real threads:
 
@@ -12,12 +13,15 @@ Each started run has two real threads:
   stdout and stderr, maps each line through the protocol module, enforces the
   launch check, the tripwire, the output cap and :data:`MAX_ENGINE_TURN_SECONDS`,
   calls the hooks, kills and reaps the process tree, deletes the run folder,
-  and only then releases the claim.
+  and only then releases its engine slot.
 - ``engine-<kind>-in`` owns the CLI's stdin: it writes the queued lines and
   closes stdin once the turn's result has arrived.
 
 No green code waits on either: cancelling sets a real Event, and the frames
-reach the hub on the pump's real queue.
+reach the hub on the pump's real queue. The ``-out`` thread never waits for
+the page while the CLI runs: frames the queue has no room for wait in the
+run, so every stdout line is checked as soon as it arrives, and a page that
+stops reading ends the turn once :data:`MAX_PENDING_FRAMES` are waiting.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ import os
 import shutil
 import time
 import uuid
+from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -59,24 +64,40 @@ MAX_ENGINE_OUTPUT_BYTES = 64 * 1024 * 1024
 #: Bytes of engine stderr kept per engine per day in ``<LOG_DIR>/engines``.
 ENGINE_LOG_CAP_BYTES = 8 * 1024 * 1024
 READ_POLL_S = 0.02
-BACKPRESSURE_WAIT_S = 0.1
+#: Frames a running turn may hold for a page that is not reading them before
+#: the turn is stopped. The pump's own queue holds as many again.
+MAX_PENDING_FRAMES = 4096
+#: How long the last frames of an ended turn wait for the page to read them.
+DELIVER_LIMIT_S = 30.0
 #: How long a CLI may take to exit on its own once its result has arrived.
 EXIT_WAIT_S = 5.0
 #: How long a killed tree is polled for after ``kill_tree`` gives up, before
 #: the claim is released anyway.
 REAP_LIMIT_S = 30.0
+#: How long a reaped turn's conversation waits for its stream to store the
+#: turn before another turn may take the conversation anyway.
+RECORD_WAIT_LIMIT_S = 60.0
 FEED_JOIN_S = 5.0
 STOP_ALL_WAIT_S = 20.0
 
 BUSY = "A reply is still running in this conversation"
 SLOTS_FULL = "Two engine replies are already running. Try again when one finishes."
 TURN_TOO_LONG = "This reply ran past 15 minutes and was stopped."
+PAGE_STALLED = (
+    "The page stopped reading this reply, so OpenAlgo stopped it. Send your message again."
+)
 
 
 def breach_sentence(title: str) -> str:
     return (
         f"{title} used one of its own tools, which OpenAlgo does not allow. "
         "It has been switched off."
+    )
+
+
+def kept_off_sentence(title: str) -> str:
+    return (
+        f"{title} used one of its own tools in a chat, so OpenAlgo keeps it switched off for chats."
     )
 
 
@@ -107,7 +128,8 @@ class EngineSlotsFull(TurnRefused):
 
 
 class EngineUnavailable(TurnRefused):
-    """The engine is not checked, not installed, outdated, or has no runner."""
+    """The engine is not checked, not installed, outdated, has no runner, or
+    broke confinement in this process."""
 
 
 @dataclass(frozen=True)
@@ -125,8 +147,11 @@ class Breach:
     """The engine showed a tool of its own; its tree is already killed.
 
     ``reason`` is ``init_tools``, ``init_mcp``, ``no_init``, ``tool_use``,
-    ``tool_result`` or ``subagent``. ``names`` are tool or server names only,
-    bounded, safe for an audit row.
+    ``content_block``, ``tool_result``, ``subagent``, ``hook``, ``task``,
+    ``local_command``, ``mcp``, ``tool``, ``files``, ``plugin``, ``memory``,
+    ``tool_progress``, ``tool_use_summary`` or ``control_request``. ``names``
+    are tool, server, block or event names only, bounded, safe for an audit
+    row.
     """
 
     engine_kind: str
@@ -148,7 +173,8 @@ class TurnHooks:
         on_session: The engine reported a session id this conversation has
             not stored: the first turn's, once ``init`` confirms it.
         on_breach: The launch check failed or the tripwire fired. Called after
-            the tree is killed and before the error frame is sent.
+            the tree is killed and the engine is marked tripped in this
+            process (see :func:`tripped`), and before the error frame is sent.
     """
 
     on_session: Callable[[SessionReport], None] | None = None
@@ -163,10 +189,26 @@ PROTOCOLS: Mapping[str, ProtocolFactory] = {"claude_stream": ClaudeStream}
 _lock = real_threading.Lock()
 _runs: dict[str, EngineRun] = {}
 _conversations: dict[str, EngineRun] = {}
+#: Security invariant: an engine whose tripwire fired in this process answers
+#: no turn here until the breach is saved, so a failed write cannot leave it
+#: on.
+_tripped: set[str] = set()
 
 
 def _conversation_key(conversation_id: int | str) -> str:
     return str(conversation_id)
+
+
+def tripped(kind: str) -> bool:
+    """Whether ``kind`` broke confinement in this process and the breach is not saved yet."""
+    with _lock:
+        return kind in _tripped
+
+
+def clear_trip(kind: str) -> None:
+    """The breach of ``kind`` is saved; the saved switch refuses its turns from now on."""
+    with _lock:
+        _tripped.discard(kind)
 
 
 def _program(spec: EngineSpec) -> tuple[str, ...]:
@@ -208,7 +250,11 @@ def unavailable_sentence(spec: EngineSpec) -> str | None:
 
 
 def claim_turn(
-    request: TurnRequest, hooks: TurnHooks | None = None, *, wait: float = 0.0
+    request: TurnRequest,
+    hooks: TurnHooks | None = None,
+    *,
+    wait: float = 0.0,
+    until_recorded: bool = False,
 ) -> EngineRun:
     """Claim the conversation and an engine slot for one turn. Never spawns.
 
@@ -219,13 +265,17 @@ def claim_turn(
             already stopping or has sent its last frame, so a message sent
             right after Stop waits for the reap instead of being refused.
             Polled with ``real_threading.wait_for``, so a greenlet may wait.
+        until_recorded: Keep the conversation claimed after the reap until
+            :meth:`EngineRun.recorded` says the turn is stored, so the next
+            turn's question is stored after this turn's answer.
 
     Raises:
         UnknownEngine: ``request.engine_kind`` names no engine.
         EngineUnavailable: The engine has no runner, has not been checked, is
-            not installed or is outdated (409).
-        ConversationBusy: A turn of this conversation is still running or
-            being reaped (409).
+            not installed, is outdated, or broke confinement in this process
+            (409).
+        ConversationBusy: A turn of this conversation is still running, being
+            reaped or being stored (409).
         EngineSlotsFull: :data:`MAX_ENGINE_PROCESSES` turns are (429).
     """
     spec = get_spec(request.engine_kind)
@@ -233,32 +283,83 @@ def claim_turn(
     if factory is None:
         raise EngineUnavailable(f"OpenAlgo cannot run {spec.title} replies yet.")
     program = _program(spec)
-    run = EngineRun(spec, request, hooks or TurnHooks(), program, factory(spec, request))
+    run = EngineRun(
+        spec,
+        request,
+        hooks or TurnHooks(),
+        program,
+        factory(spec, request),
+        until_recorded=until_recorded,
+    )
     key = _conversation_key(request.conversation_id)
     deadline = time.monotonic() + wait
     while True:
-        with _lock:
-            holder = _conversations.get(key)
-            if holder is None:
-                if len(_runs) >= MAX_ENGINE_PROCESSES:
-                    raise EngineSlotsFull()
-                _runs[run.run_id] = run
-                _conversations[key] = run
-                return run
+        holder, displaced = _try_claim(run, key)
+        if displaced is not None:
+            logger.warning(
+                f"{spec.title} reply {displaced.run_id} was never stored; its conversation "
+                "is taken by the next reply"
+            )
+        if holder is None:
+            return run
         remaining = deadline - time.monotonic()
         if not holder.finishing or remaining <= 0:
             raise ConversationBusy()
         real_threading.wait_for(holder.released, remaining)
 
 
-def _release(run: EngineRun) -> None:
+def _try_claim(run: EngineRun, key: str) -> tuple[EngineRun | None, EngineRun | None]:
+    """Claim ``key`` and a slot for ``run`` under the registry lock.
+
+    Returns:
+        ``(holder, displaced)``: the run still holding ``key``, or None once
+        ``run`` holds it; and a reaped run whose stream never stored it within
+        :data:`RECORD_WAIT_LIMIT_S`, which ``run`` replaced.
+    """
+    displaced = None
+    with _lock:
+        if run.spec.kind in _tripped:
+            raise EngineUnavailable(kept_off_sentence(run.spec.title))
+        holder = _conversations.get(key)
+        if holder is not None and holder.record_overdue(time.monotonic()):
+            displaced, holder = holder, None
+        if holder is not None:
+            return holder, None
+        if len(_runs) >= MAX_ENGINE_PROCESSES:
+            raise EngineSlotsFull()
+        _runs[run.run_id] = run
+        _conversations[key] = run
+    if displaced is not None:
+        displaced.released.set()
+    return None, displaced
+
+
+def _release(run: EngineRun, *, recorded: bool = False) -> None:
+    """Free ``run``'s engine slot once its tree is reaped, and its conversation
+    too unless the turn still has to be stored (``until_recorded``)."""
     key = _conversation_key(run.request.conversation_id)
     with _lock:
         if _runs.get(run.run_id) is run:
             del _runs[run.run_id]
-        if _conversations.get(key) is run:
+        run.reaped_at = time.monotonic()
+        if recorded:
+            run.awaiting_record = False
+        free = not run.awaiting_record
+        if free and _conversations.get(key) is run:
             del _conversations[key]
-    run.released.set()
+    if free:
+        run.released.set()
+
+
+def _record(run: EngineRun) -> None:
+    key = _conversation_key(run.request.conversation_id)
+    with _lock:
+        run.awaiting_record = False
+        free = run.reaped_at is not None
+        if free and _conversations.get(key) is run:
+            del _conversations[key]
+    if free:
+        run.released.set()
 
 
 def cancel_run(run_id: str) -> bool:
@@ -351,8 +452,11 @@ class EngineRun:
 
     Made by :func:`claim_turn`; started once by ``stream.stream_engine_turn``
     through :meth:`start`, or released unstarted by :meth:`abandon`.
-    ``released`` is set once the claim is gone, which for a started run is
-    after its process tree is reaped and its run folder deleted.
+    ``released`` is set once the conversation's claim is gone: for a started
+    run, after its process tree is reaped and its run folder deleted, and for
+    one claimed ``until_recorded`` also after :meth:`recorded`.
+    ``reaped_at`` and ``awaiting_record`` are read and written under the
+    registry lock only.
     """
 
     def __init__(
@@ -362,14 +466,19 @@ class EngineRun:
         hooks: TurnHooks,
         program: Sequence[str],
         protocol: TurnProtocol,
+        *,
+        until_recorded: bool = False,
     ) -> None:
         self.run_id = uuid.uuid4().hex
         self.spec = spec
         self.request = request
         self.released = real_threading.Event()
+        self.reaped_at: float | None = None
+        self.awaiting_record = until_recorded
         self._hooks = hooks
         self._program = tuple(program)
         self._protocol = protocol
+        self._question: int | str = request.user_message_id
         self._cancel = real_threading.Event()
         self._launched = False
         self._out_thread: Any = None
@@ -379,6 +488,7 @@ class EngineRun:
         self._queue: Any = None
         self._stop: Any = None
         self._handle: PumpHandle | None = None
+        self._pending: deque[Frame] = deque()
         self._deadline = 0.0
         self._ended = False
         self._run_folder: Path | None = None
@@ -391,7 +501,8 @@ class EngineRun:
 
     @property
     def finishing(self) -> bool:
-        """Stop was asked for, or the last frame is sent: only the reap is left."""
+        """Stop was asked for, or the last frame is sent: only the reap, and for a
+        run claimed ``until_recorded`` storing the turn, are left."""
         return self._cancel.is_set() or self._ended
 
     @property
@@ -399,6 +510,23 @@ class EngineRun:
         """The CLI's process id once spawned."""
         proc = self._proc
         return None if proc is None else int(proc.pid)
+
+    def record_overdue(self, now: float) -> bool:
+        """Reaped, still waiting to be stored, past :data:`RECORD_WAIT_LIMIT_S`."""
+        reaped_at = self.reaped_at
+        return (
+            self.awaiting_record
+            and reaped_at is not None
+            and now - reaped_at >= RECORD_WAIT_LIMIT_S
+        )
+
+    def set_question(self, user_message_id: int | str) -> None:
+        """The stored question's id, for the ``start`` frame. Before the stream starts."""
+        self._question = user_message_id
+
+    def recorded(self) -> None:
+        """The route stored this turn; once its tree is reaped too, the conversation is free."""
+        _record(self)
 
     def start(self, queue: Any, stop: Any, handle: PumpHandle) -> Any:
         """Start the ``-out`` thread. Called once, from ``stream._pump``.
@@ -444,14 +572,14 @@ class EngineRun:
             if self._launched:
                 return
             self._launched = True
-        _release(self)
+        _release(self, recorded=True)
 
     def _start_frame(self) -> Start:
         return Start(
             run_id=self.run_id,
             session_id="",
             conversation_id=self.request.conversation_id,
-            user_message_id=self.request.user_message_id,
+            user_message_id=self._question,
         )
 
     def _failed(self) -> list[Frame]:
@@ -475,24 +603,44 @@ class EngineRun:
         finally:
             self._finish()
 
-    def _emit(self, frame: Frame) -> bool:
-        queue, stop = self._queue, self._stop
-        while not stop.is_set():
-            if not queue.full():
-                queue.put_nowait(frame)
-                return True
-            if self._cancel.is_set() or time.monotonic() >= self._deadline:
-                return False
-            stop.wait(BACKPRESSURE_WAIT_S)
-        return False
+    def _emit(self, frame: Frame) -> None:
+        self._pending.append(frame)
+        self._flush()
+
+    def _flush(self) -> bool:
+        """Hand waiting frames to the pump while its queue has room; never waits.
+
+        This thread is the queue's only producer, so ``full()`` then
+        ``put_nowait()`` cannot race. Returns True once no frame waits; frames
+        for a stream that has ended are dropped.
+        """
+        queue, stop, pending = self._queue, self._stop, self._pending
+        if stop is None or stop.is_set():
+            pending.clear()
+            return True
+        while pending and not queue.full():
+            queue.put_nowait(pending.popleft())
+        return not pending
+
+    def _deliver_pending(self) -> None:
+        """Once the tree is gone, wait up to :data:`DELIVER_LIMIT_S` for the page to
+        take the last frames."""
+        stop = self._stop
+        give_up = time.monotonic() + DELIVER_LIMIT_S
+        while not self._flush():
+            if time.monotonic() >= give_up:
+                logger.warning(
+                    f"The page did not read the end of {self.spec.title} reply {self.run_id}"
+                )
+                return
+            stop.wait(READ_POLL_S)
 
     def _end(self, frames: Sequence[Frame]) -> None:
         if self._ended:
             return
         self._ended = True
-        for frame in frames:
-            if not self._emit(frame):
-                break
+        self._pending.extend(frames)
+        self._flush()
         if self._handle is not None:
             self._handle.finished = True
 
@@ -557,7 +705,18 @@ class EngineRun:
             self._end([Error(message=sentence, kind=ErrorKind.CONFIG), _incomplete()])
             return None
         self._proc = proc
+        self._log_start(argv)
         return proc
+
+    def _log_start(self, argv: Sequence[str]) -> None:
+        """The audit line every engine start writes. The argv holds paths, the model,
+        the effort and the session id only; the message and the prompt never."""
+        state = discovery.current_state(self.spec.kind)
+        version = state.version if state is not None else None
+        logger.info(
+            f"Started {self.spec.kind} for reply {self.run_id}: version {version}, "
+            f"confinement {self.request.confinement}, argv {list(argv)}"
+        )
 
     def _watch(self, proc: Any) -> None:
         self._start_feeder(proc)
@@ -579,6 +738,10 @@ class EngineRun:
                 return
             if self._take_lines(lines):
                 return
+            if len(self._pending) > MAX_PENDING_FRAMES:
+                self._stop_with(Error(message=PAGE_STALLED, kind=ErrorKind.INTERNAL))
+                return
+            self._flush()
             chunk = errors.read()
             if chunk:
                 self._log.write(chunk)
@@ -665,6 +828,8 @@ class EngineRun:
             f"{list(violation.names)}"
         )
         self._kill()
+        with _lock:
+            _tripped.add(self.spec.kind)
         self._call_hook(
             self._hooks.on_breach,
             Breach(
@@ -740,6 +905,7 @@ class EngineRun:
         finally:
             remove_all_scoped_sessions()
             _release(self)
+            self._deliver_pending()
 
     def _remove_run_folder(self) -> None:
         folder = self._run_folder
@@ -777,6 +943,7 @@ def reset_state() -> None:
     with _lock:
         _runs.clear()
         _conversations.clear()
+        _tripped.clear()
 
 
 def _register_shutdown() -> None:

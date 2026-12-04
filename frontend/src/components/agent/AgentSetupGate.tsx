@@ -31,6 +31,12 @@ export interface AgentStatusGate {
   configured: boolean
   /** True while the answer is unknown. Render nothing rather than guessing. */
   loading: boolean
+  /**
+   * The model a request that names none resolves to. Null when only an engine
+   * is set up, because an engine is never the default: it answers only in the
+   * Agent chat.
+   */
+  defaultModelId: number | null
 }
 
 /**
@@ -52,16 +58,22 @@ export function useAgentConfigured(): AgentStatusGate {
     },
     staleTime: 30_000,
   })
-  return { configured: Boolean(data?.configured), loading: isLoading }
+  return {
+    configured: Boolean(data?.configured),
+    loading: isLoading,
+    defaultModelId: data?.default_model_id ?? null,
+  }
 }
 
 export interface AgentSetupGateProps {
   /** Narrow form, for a rail panel rather than a page. */
   compact?: boolean
+  /** Why this surface cannot answer yet, in place of the first-run sentence. */
+  reason?: string
   className?: string
 }
 
-export function AgentSetupGate({ compact = false, className }: AgentSetupGateProps) {
+export function AgentSetupGate({ compact = false, reason, className }: AgentSetupGateProps) {
   return (
     <div
       className={cn(
@@ -77,9 +89,10 @@ export function AgentSetupGate({ compact = false, className }: AgentSetupGatePro
         Set up your agent
       </h2>
       <p className={cn('leading-relaxed text-muted-foreground', compact ? 'text-xs' : 'text-sm')}>
-        {compact
-          ? 'Add a model and its API key before the agent can answer. Keys are stored encrypted in your own database.'
-          : 'Choose a model provider and add its API key to start using the agent. Keys are stored encrypted in your own database and are never written to a configuration file. A local provider is supported if you would rather nothing left this machine.'}
+        {reason ??
+          (compact
+            ? 'Add a model and its API key before the agent can answer. Keys are stored encrypted in your own database.'
+            : 'Choose a model provider and add its API key to start using the agent. Keys are stored encrypted in your own database and are never written to a configuration file. A local provider is supported if you would rather nothing left this machine.')}
       </p>
       {/* The whole first-run path. A fresh install lands here, so it has to
           lead somewhere rather than describe a screen the operator cannot

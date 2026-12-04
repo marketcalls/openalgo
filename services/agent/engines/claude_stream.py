@@ -4,9 +4,19 @@
 The turn has no tools at all. ``--tools ""`` turns the built-in tools off,
 ``--strict-mcp-config`` with an empty ``mcp.json`` loads no MCP server, and
 ``disableAllHooks`` in ``settings.json`` keeps the operator's hooks, which are
-shell commands, from running. The ``init`` line must then list no tool and no
-MCP server, and any sign of a tool after it is a
-:class:`~services.agent.engines.turn.Violation`.
+shell commands, from running. Three things the CLI does with the trader's text
+outside its tool system are off too: ``--disable-slash-commands`` (a message
+starting with ``/`` would run a command or skill from ``~/.claude``, a project
+or a plugin), ``disableSkillShellExecution`` (such a file's inline shell), and
+``CLAUDE_CODE_DISABLE_FILE_MENTIONS`` in the spec's environment (an ``@path``
+would be read into the prompt). ``CLAUDE_CODE_DISABLE_AUTO_MEMORY`` keeps the
+CLI from reading or writing its memory files around the turn.
+
+Security invariant: the ``init`` line must list no tool and no MCP server, and
+after it only text and thinking content blocks may appear. Any other block,
+and any hook, background task or agent, slash command, MCP, tool, permission,
+file or memory event, is a :class:`~services.agent.engines.turn.Violation`.
+``--include-hook-events`` makes every hook that runs show on stdout.
 """
 
 from __future__ import annotations
@@ -48,7 +58,31 @@ SYSTEM_FILE = "system.md"
 #: The composer's efforts Claude Code takes as ``--effort``. ``off`` sends none.
 EFFORTS: Mapping[str, str] = {"low": "low", "medium": "medium", "high": "high"}
 
+#: The only content blocks a turn with no tools may carry.
+TEXT_BLOCKS = frozenset({"text", "thinking", "redacted_thinking"})
 TOOL_BLOCKS = frozenset({"tool_use", "server_tool_use", "mcp_tool_use"})
+#: Line types that only a tool, a background task or a permission prompt writes.
+TOOL_LINES = frozenset({"tool_progress", "tool_use_summary", "control_request"})
+#: ``system`` subtypes, as Claude Code 2.1.257 writes them, that only a hook, a
+#: background task or agent, a slash command, an MCP server, a tool, or a file
+#: or memory read or write produces, with the violation reason each gives.
+UNCONFINED_SUBTYPES: Mapping[str, str] = {
+    "stop_hook_summary": "hook",
+    "scheduled_task_fire": "task",
+    "agents_killed": "subagent",
+    "local_command": "local_command",
+    "elicitation_complete": "mcp",
+    "tool_host_result": "tool",
+    "permission_denied": "tool",
+    "permission_retry": "tool",
+    "file_snapshot": "files",
+    "code_change_published": "files",
+    "plugin_install": "plugin",
+    "memory_recall": "memory",
+    "memory_saved": "memory",
+}
+#: Every ``system`` subtype with one of these prefixes, now or in a later version.
+UNCONFINED_PREFIXES: Mapping[str, str] = {"hook_": "hook", "task_": "task"}
 MAX_ERROR_CHARS = 400
 MAX_NAMES = 16
 MAX_NAME_CHARS = 64
@@ -80,7 +114,11 @@ def settings_for(spec: EngineSpec, env: Mapping[str, str]) -> dict[str, Any]:
         for pattern in (str(folder / "CLAUDE.md"), str(folder / "rules" / "**")):
             if pattern not in excludes:
                 excludes.append(pattern)
-    return {"disableAllHooks": True, "claudeMdExcludes": excludes}
+    return {
+        "disableAllHooks": True,
+        "disableSkillShellExecution": True,
+        "claudeMdExcludes": excludes,
+    }
 
 
 def turn_args(request: TurnRequest, run_folder: Path, *, session_id: str) -> list[str]:
@@ -97,6 +135,8 @@ def turn_args(request: TurnRequest, run_folder: Path, *, session_id: str) -> lis
         "default",
         "--tools",
         "",
+        "--disable-slash-commands",
+        "--include-hook-events",
         "--strict-mcp-config",
         "--mcp-config",
         str(run_folder / MCP_FILE),
@@ -186,6 +226,36 @@ def _count(value: object) -> int:
     return value if type(value) is int and value > 0 else 0
 
 
+def _incomplete() -> Done:
+    return Done(reason=DoneReason.INCOMPLETE)
+
+
+def unconfined_reason(message: Mapping[str, Any]) -> str | None:
+    """The violation reason of a ``system`` line that only a tool, hook or task writes."""
+    subtype = message.get("subtype")
+    if not isinstance(subtype, str):
+        return None
+    if subtype in UNCONFINED_SUBTYPES:
+        return UNCONFINED_SUBTYPES[subtype]
+    for prefix, reason in UNCONFINED_PREFIXES.items():
+        if subtype.startswith(prefix):
+            return reason
+    if subtype == "background_tasks_changed" and message.get("tasks"):
+        return "task"
+    return None
+
+
+def block_violation(blocks: Iterable[Mapping[str, Any]]) -> Violation | None:
+    """A tool block, or any block that is not text or thinking, as a violation."""
+    others = [block for block in blocks if block.get("type") not in TEXT_BLOCKS]
+    if not others:
+        return None
+    tools = [block for block in others if block.get("type") in TOOL_BLOCKS]
+    if tools:
+        return Violation("tool_use", tool_names(tools))
+    return Violation("content_block", tool_names([block.get("type") for block in others]))
+
+
 def _blocks(message: Mapping[str, Any]) -> list[dict[str, Any]]:
     body = message.get("message")
     content = body.get("content") if isinstance(body, dict) else None
@@ -251,6 +321,10 @@ class ClaudeStream:
         if self._ended:
             return []
         self._ended = True
+        if self._resuming and not self._saw_init and not self._explained:
+            # Claude Code refuses a --resume it no longer has either by exiting
+            # before init or, as 2.1.295 does, with an error result.
+            return [Error(message=SESSION_GONE, kind=ErrorKind.PROVIDER), _incomplete()]
         frames: list[Frame] = []
         if not self._explained:
             code = f" (exit code {returncode})" if returncode is not None else ""
@@ -261,13 +335,15 @@ class ClaudeStream:
                     kind=ErrorKind.PROVIDER,
                 )
             )
-        frames.append(Done(reason=DoneReason.INCOMPLETE))
+        frames.append(_incomplete())
         return frames
 
     def _read(self, message: dict[str, Any]) -> Step:
         if message.get("parent_tool_use_id"):
             return Step(violation=Violation("subagent"))
         kind = message.get("type")
+        if kind in TOOL_LINES:
+            return Step(violation=Violation(str(kind)))
         if kind == "system":
             return self._system(message)
         if kind == "stream_event":
@@ -282,7 +358,13 @@ class ClaudeStream:
         return Step()
 
     def _system(self, message: dict[str, Any]) -> Step:
-        if message.get("subtype") != "init":
+        subtype = message.get("subtype")
+        reason = unconfined_reason(message)
+        if reason is not None:
+            return Step(
+                violation=Violation(reason, tool_names([subtype, message.get("hook_name")]))
+            )
+        if subtype != "init":
             return Step()
         tools, servers = message.get("tools"), message.get("mcp_servers")
         if not isinstance(tools, list) or tools:
@@ -309,9 +391,8 @@ class ClaudeStream:
             return Step()
         if event.get("type") == "content_block_start":
             block = event.get("content_block")
-            if isinstance(block, dict) and block.get("type") in TOOL_BLOCKS:
-                return Step(violation=Violation("tool_use", tool_names([block])))
-            return Step()
+            violation = block_violation([block if isinstance(block, dict) else {}])
+            return Step(violation=violation) if violation is not None else Step()
         delta = event.get("delta") if event.get("type") == "content_block_delta" else None
         if not isinstance(delta, dict):
             return Step()
@@ -337,9 +418,9 @@ class ClaudeStream:
 
     def _assistant(self, message: dict[str, Any]) -> Step:
         blocks = _blocks(message)
-        tools = [block for block in blocks if block.get("type") in TOOL_BLOCKS]
-        if tools:
-            return Step(violation=Violation("tool_use", tool_names(tools)))
+        violation = block_violation(blocks)
+        if violation is not None:
+            return Step(violation=violation)
         text = _text_of(blocks)
         if message.get("is_api_error_message") is True or isinstance(message.get("error"), str):
             if self._explained or not text.strip():
@@ -360,7 +441,7 @@ class ClaudeStream:
     def _result(self, message: dict[str, Any]) -> Step:
         origin = message.get("origin")
         if isinstance(origin, dict) and origin.get("kind") == "task-notification":
-            return Step()
+            return Step(violation=Violation("task", ("task-notification",)))
         self._ended = True
         if message.get("is_error") is True:
             return Step(self._error_end(message), finished=True)

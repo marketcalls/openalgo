@@ -37,6 +37,8 @@ class TurnRequest:
             None on its first turn.
         sign_in_command: The sign-in command the Engines panel shows, named in
             the not-signed-in error.
+        confinement: The engine's saved confinement state when the turn was
+            claimed, for the start log.
 
     Raises:
         ValueError: A model or session id that could be read as a flag.
@@ -51,6 +53,7 @@ class TurnRequest:
     effort: str | None = None
     session_id: str | None = None
     sign_in_command: str | None = None
+    confinement: str = "untested"
 
     def __post_init__(self) -> None:
         if self.model is not None and not _MODEL_ID.fullmatch(self.model):

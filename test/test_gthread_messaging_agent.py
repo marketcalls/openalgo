@@ -109,7 +109,7 @@ def test_under_gthread_a_stream_over_the_cap_is_refused_before_any_work(app, mon
         for _ in range(agent_bp.MAX_CONCURRENT_STREAMS)
     ]
 
-    def must_not_run():
+    def must_not_run(**_gate):
         raise AssertionError("a refused turn reached the preconditions")
 
     monkeypatch.setattr(agent_bp, "_chat_preconditions", must_not_run)
@@ -131,7 +131,7 @@ def test_off_gthread_streams_are_counted_but_never_refused(app, monkeypatch):
     monkeypatch.setattr(
         agent_bp,
         "_chat_preconditions",
-        lambda: calls.append(1) or (None, None, agent_bp._error("Not authenticated", 401)),
+        lambda **_gate: calls.append(1) or (None, None, agent_bp._error("Not authenticated", 401)),
     )
     with app.test_request_context("/agent/api/chat/stream", method="POST", json={}):
         _body, status = inspect.unwrap(agent_bp.chat_stream)()

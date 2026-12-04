@@ -199,6 +199,9 @@ function subscriptionFingerprint(status: ChatGptStatus | undefined): string | nu
 /** Why the default radio is or is not available, said in the tooltip. */
 function defaultReason(model: AgentModel): string {
   if (model.is_default) return 'This is the default model'
+  if (model.provider_kind === 'engine') {
+    return 'An engine answers only in the Agent chat, so it cannot be the default model'
+  }
   if (!model.enabled) return 'Enable this model before making it the default'
   if (model.last_test_ok !== true) return 'Test this model before making it the default'
   return `Make ${model.display_name} the default model`
@@ -383,7 +386,8 @@ export function RegisteredModelsTable() {
               const detailOpen = Boolean(openDetails[model.id])
               const storedError = model.last_test_error?.trim() ?? ''
               const hasDetail = Boolean(rowError) || Boolean(fresh) || Boolean(storedError)
-              const canPromote = model.enabled && model.last_test_ok === true
+              const canPromote =
+                model.enabled && model.last_test_ok === true && model.provider_kind !== 'engine'
               const onPlan = isSubscriptionModel(model.model_name)
               const needsKey = !onPlan && NEEDS_KEY.includes(model.provider_kind)
 

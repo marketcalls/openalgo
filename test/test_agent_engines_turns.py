@@ -45,6 +45,7 @@ from services.agent.engines.claude_stream import SESSION_GONE, ClaudeStream
 from services.agent.engines.preview import PREVIEW_ENV, preview_enabled
 from services.agent.engines.run import (
     BUSY,
+    PAGE_STALLED,
     SLOTS_FULL,
     TURN_TOO_LONG,
     ConversationBusy,
@@ -52,6 +53,7 @@ from services.agent.engines.run import (
     EngineUnavailable,
     TurnHooks,
     breach_sentence,
+    kept_off_sentence,
 )
 from services.agent.engines.turn import TurnRequest
 
@@ -281,6 +283,7 @@ class TestSpawnLine:
         at = argv.index("--tools")
         assert argv[at + 1] == "", argv
         assert "--strict-mcp-config" in argv and "--allowedTools" not in argv
+        assert "--disable-slash-commands" in argv and "--include-hook-events" in argv
         assert argv[argv.index("--permission-mode") + 1] == "default"
         assert argv[argv.index("--output-format") + 1] == "stream-json"
         assert argv[argv.index("--input-format") + 1] == "stream-json"
@@ -292,6 +295,7 @@ class TestSpawnLine:
         claude_home = Path(engines.home) / ".claude"
         assert dump["settings"] == {
             "disableAllHooks": True,
+            "disableSkillShellExecution": True,
             "claudeMdExcludes": [str(claude_home / "CLAUDE.md"), str(claude_home / "rules" / "**")],
         }
         assert dump["system_prompt"] == SYSTEM
@@ -300,7 +304,12 @@ class TestSpawnLine:
         names = {name.upper() for name in dump["env_names"]}
         assert not names & {name.upper() for name in forbidden}, names & forbidden
         assert "ANTHROPIC_API_KEY" not in names
-        assert {"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "CLAUDE_CODE_DISABLE_CRON"} <= names
+        assert {
+            "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
+            "CLAUDE_CODE_DISABLE_CRON",
+            "CLAUDE_CODE_DISABLE_FILE_MENTIONS",
+            "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
+        } <= names
 
         assert under(dump["cwd"], engines.scratch)
         assert Path(dump["cwd"]).name.startswith("c-")
@@ -504,6 +513,173 @@ class TestConfinement:
         assert frames[-2]["message"] == BREACH and frames[-1]["reason"] == "incomplete"
         assert process_gone(run.pid)
 
+    @pytest.mark.parametrize(
+        ("line", "reason"),
+        [
+            ({"type": "system", "subtype": "hook_started", "hook_name": "SessionStart"}, "hook"),
+            ({"type": "system", "subtype": "hook_response", "hook_name": "Stop"}, "hook"),
+            ({"type": "system", "subtype": "hook_progress"}, "hook"),
+            ({"type": "system", "subtype": "stop_hook_summary"}, "hook"),
+            ({"type": "system", "subtype": "task_started", "task_id": "t"}, "task"),
+            ({"type": "system", "subtype": "task_notification", "task_id": "t"}, "task"),
+            (
+                {"type": "system", "subtype": "background_tasks_changed", "tasks": [{"id": "t"}]},
+                "task",
+            ),
+            ({"type": "system", "subtype": "local_command", "content": "/cost"}, "local_command"),
+            ({"type": "system", "subtype": "elicitation_complete"}, "mcp"),
+            ({"type": "system", "subtype": "permission_denied", "tool_name": "Bash"}, "tool"),
+            ({"type": "system", "subtype": "memory_recall", "memories": []}, "memory"),
+            ({"type": "tool_progress", "tool_name": "Bash"}, "tool_progress"),
+            ({"type": "tool_use_summary", "summary": "ran pwd"}, "tool_use_summary"),
+            (
+                {"type": "control_request", "request": {"subtype": "can_use_tool"}},
+                "control_request",
+            ),
+            (
+                {
+                    "type": "result",
+                    "is_error": False,
+                    "origin": {"kind": "task-notification"},
+                    "usage": {},
+                },
+                "task",
+            ),
+            (
+                {
+                    "type": "stream_event",
+                    "event": {
+                        "type": "content_block_start",
+                        "content_block": {"type": "web_search_tool_result", "content": []},
+                    },
+                },
+                "content_block",
+            ),
+            (
+                {
+                    "type": "assistant",
+                    "message": {
+                        "content": [
+                            {"type": "text", "text": "Here."},
+                            {"type": "code_execution_tool_result", "content": {}},
+                        ]
+                    },
+                },
+                "content_block",
+            ),
+            (
+                {
+                    "type": "assistant",
+                    "message": {"content": [{"type": "mcp_tool_use", "name": "x"}]},
+                },
+                "tool_use",
+            ),
+        ],
+    )
+    def test_hooks_tasks_tool_events_and_other_blocks_trip_it(self, line, reason):
+        stream = self._stream()
+        assert stream.on_line(self._init()).violation is None
+
+        step = stream.on_line(self._line(line))
+
+        assert step.violation is not None and step.violation.reason == reason
+        assert not step.frames
+
+    def test_a_hook_event_before_init_trips_it_too(self):
+        step = self._stream().on_line(
+            self._line({"type": "system", "subtype": "hook_started", "hook_name": "SessionStart"})
+        )
+
+        assert step.violation is not None and step.violation.reason == "hook"
+        assert step.violation.names == ("hook_started", "SessionStart")
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            {"type": "system", "subtype": "status", "status": "compacting"},
+            {"type": "system", "subtype": "api_retry", "attempt": 1},
+            {"type": "system", "subtype": "background_tasks_changed", "tasks": []},
+            {"type": "rate_limit_event", "rate_limit_info": {}},
+            {
+                "type": "stream_event",
+                "event": {"type": "content_block_start", "content_block": {"type": "thinking"}},
+            },
+            {
+                "type": "stream_event",
+                "event": {
+                    "type": "content_block_delta",
+                    "delta": {"type": "signature_delta", "signature": "abc"},
+                },
+            },
+            {
+                "type": "assistant",
+                "message": {
+                    "content": [
+                        {"type": "thinking", "thinking": "hmm"},
+                        {"type": "redacted_thinking", "data": "x"},
+                        {"type": "text", "text": "Answer."},
+                    ]
+                },
+            },
+        ],
+    )
+    def test_text_thinking_and_status_lines_pass(self, line):
+        stream = self._stream()
+        stream.on_line(self._init())
+
+        assert stream.on_line(self._line(line)).violation is None
+
+    @pytest.mark.parametrize(
+        ("line", "at", "reason"),
+        [
+            (
+                {"type": "system", "subtype": "hook_started", "hook_name": "SessionStart"},
+                "before-init",
+                "hook",
+            ),
+            (
+                {"type": "tool_progress", "tool_name": "Bash", "tool_use_id": "t"},
+                "after-init",
+                "tool_progress",
+            ),
+            (
+                {
+                    "type": "system",
+                    "subtype": "task_notification",
+                    "task_id": "t",
+                    "status": "completed",
+                },
+                "after-init",
+                "task",
+            ),
+        ],
+    )
+    def test_the_fake_cli_writing_one_trips_the_turn(self, engines, line, at, reason):
+        set_knobs(engines.home, "claude", turn="inject", line=line, at=at)
+        hooks = Recorder()
+        frames, run = play(request(), hooks.hooks())
+
+        assert kinds(frames) == ["start", "error", "done"]
+        assert frames[1] == {"type": "error", "message": BREACH, "kind": "config"}
+        (breach,) = hooks.breaches
+        assert breach.reason == reason
+        assert process_gone(run.pid)
+
+    def test_a_breach_keeps_the_engine_off_in_this_process_until_cleared(self, engines):
+        set_knobs(engines.home, "claude", turn="tool-calls")
+        play(request())
+        set_knobs(engines.home, "claude", turn="happy")
+
+        assert engine_run.tripped("claude_code")
+        with pytest.raises(EngineUnavailable) as refused:
+            engine_run.claim_turn(request(2))
+        assert refused.value.sentence == kept_off_sentence("Claude Code")
+        assert refused.value.status_code == 409
+
+        engine_run.clear_trip("claude_code")
+        frames, _ = play(request(2))
+        assert text(frames) == ANSWER
+
 
 class TestSessions:
     def test_the_first_turn_stores_its_session_and_the_next_resumes_it(self, engines):
@@ -535,6 +711,31 @@ class TestSessions:
         assert not hooks.sessions
         assert "--session-id" not in turns(engines.home)[0]["argv"]
         assert process_gone(run.pid)
+
+    def test_a_resume_the_cli_refuses_by_exiting_before_init_ends_with_the_sentence(self, engines):
+        set_knobs(engines.home, "claude", turn="resume-exit")
+        hooks = Recorder()
+        frames, run = play(request(session_id=str(uuid.uuid4())), hooks.hooks())
+
+        assert kinds(frames) == ["start", "error", "done"]
+        assert frames[1] == {"type": "error", "message": SESSION_GONE, "kind": "provider"}
+        assert frames[2]["reason"] == "incomplete"
+        assert not hooks.sessions and not hooks.breaches
+        assert process_gone(run.pid)
+
+    def test_only_a_resumed_turn_reads_an_exit_before_init_as_a_lost_session(self):
+        resumed = ClaudeStream(SPEC, request(session_id="s-1"))
+        fresh = ClaudeStream(SPEC, request())
+
+        gone = [frame.to_dict() for frame in resumed.on_exit(1)]
+        crashed = [frame.to_dict() for frame in fresh.on_exit(1)]
+
+        assert gone == [
+            {"type": "error", "message": SESSION_GONE, "kind": "provider"},
+            {"type": "done", "reason": "incomplete"},
+        ]
+        assert crashed[0]["message"] != SESSION_GONE
+        assert "exit code 1" in crashed[0]["message"]
 
     def test_a_hook_that_raises_does_not_stop_the_turn(self, engines):
         def explode(_report) -> None:
@@ -597,16 +798,179 @@ class TestLimits:
         assert engine_run.running() == []
 
 
+class TestStalledPage:
+    """A page that stops reading must not blind the tripwire or hold the CLI open."""
+
+    @staticmethod
+    def _start_unread(run, maxsize: int = 1):
+        from utils import real_threading
+
+        queue = real_threading.Queue(maxsize=maxsize)
+        stop = real_threading.Event()
+        handle = SimpleNamespace(run_id="", finished=False)
+        thread = run.start(queue, stop, handle)
+        return queue, stop, handle, thread
+
+    @staticmethod
+    def _drain(queue, thread, timeout: float = 30) -> list[dict]:
+        from utils import real_threading
+
+        frames: list[dict] = []
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                frame = queue.get(timeout=0.2)
+            except real_threading.Empty:
+                if not thread.is_alive():
+                    break
+                continue
+            frames.append(frame.to_dict() if hasattr(frame, "to_dict") else frame)
+        return frames
+
+    def test_the_tripwire_fires_while_the_page_reads_nothing(self, engines):
+        set_knobs(engines.home, "claude", turn="tool-calls")
+        hooks = Recorder()
+        run = engine_run.claim_turn(request(), hooks.hooks())
+        queue, stop, _handle, thread = self._start_unread(run)
+
+        assert wait_until(lambda: hooks.breaches, 30), "a full queue blinded the tripwire"
+        assert hooks.breaches[0].reason == "tool_use"
+        assert process_gone(run.pid)
+        assert run.released.wait(30)
+        assert queue.qsize() == 1
+
+        stop.set()
+        thread.join(30)
+        assert not thread.is_alive()
+
+    def test_a_page_that_stops_reading_ends_the_turn(self, engines, monkeypatch):
+        monkeypatch.setattr(engine_run, "MAX_PENDING_FRAMES", 8)
+        set_knobs(engines.home, "claude", turn="stream", deltas=5000)
+        run = engine_run.claim_turn(request())
+        queue, _stop, handle, thread = self._start_unread(run, maxsize=64)
+
+        assert run.released.wait(30), "the turn kept running for a page that read nothing"
+        assert process_gone(run.pid)
+        assert handle.finished
+
+        frames = self._drain(queue, thread)
+        assert frames[0]["type"] == "start"
+        assert frames[-2:] == [
+            {"type": "error", "message": PAGE_STALLED, "kind": "internal"},
+            {"type": "done", "reason": "incomplete"},
+        ]
+        assert "usage" not in kinds(frames)
+        thread.join(30)
+
+    def test_the_last_frames_wait_for_a_slow_page(self, engines):
+        set_knobs(engines.home, "claude", turn="stream", deltas=50)
+        run = engine_run.claim_turn(request())
+        queue, _stop, _handle, thread = self._start_unread(run, maxsize=4)
+
+        assert run.released.wait(30)
+        frames = self._drain(queue, thread)
+
+        assert frames[-1] == {"type": "done", "reason": "stop"}
+        assert "".join(f["delta"] for f in frames if f["type"] == "token") == "".join(
+            f"d{index} " for index in range(50)
+        )
+
+
+class TestStartLog:
+    def test_every_start_logs_the_engine_version_confinement_and_argv(self, engines, caplog):
+        caplog.set_level(logging.DEBUG)
+        frames, run = play(request(confinement="confined"))
+        assert frames[-1]["reason"] == "stop"
+
+        (line,) = [r for r in caplog.records if r.getMessage().startswith("Started claude_code")]
+        message = line.getMessage()
+        assert line.levelno == logging.INFO
+        assert run.run_id in message and "version 2.1.300" in message
+        assert "confinement confined" in message and "--disable-slash-commands" in message
+        for record in caplog.records:
+            assert MESSAGE not in record.getMessage() and SYSTEM not in record.getMessage()
+
+
+class TestUntilRecorded:
+    """The conversation stays claimed after the reap until its turn is stored."""
+
+    def test_the_conversation_waits_for_the_record_and_the_slot_does_not(self, engines):
+        run = engine_run.claim_turn(request(), until_recorded=True)
+        frames = parse(list(agent_stream.stream_engine_turn(run)))
+        assert frames[-1]["reason"] == "stop"
+
+        assert engine_run.running() == []
+        assert not run.released.is_set()
+        with pytest.raises(ConversationBusy):
+            engine_run.claim_turn(request())
+        other = engine_run.claim_turn(request(2))
+        other.abandon()
+
+        run.recorded()
+        assert run.released.is_set()
+        engine_run.claim_turn(request()).abandon()
+
+    def test_a_record_before_the_reap_waits_for_the_reap(self, engines):
+        set_knobs(engines.home, "claude", turn="hang")
+        run = engine_run.claim_turn(request(), until_recorded=True)
+        thread, chunks = stream_in_thread(run)
+        assert wait_until(lambda: "token" in kinds(parse(list(chunks))), 30)
+
+        run.recorded()
+        assert not run.released.is_set()
+
+        assert engine_run.cancel_run(run.run_id)
+        assert run.released.wait(30)
+        assert process_gone(run.pid, timeout=0)
+        thread.join(30)
+
+    def test_a_waiting_claim_takes_the_conversation_once_the_turn_is_stored(self, engines):
+        run = engine_run.claim_turn(request(), until_recorded=True)
+        list(agent_stream.stream_engine_turn(run))
+        timer = threading.Timer(0.5, run.recorded)
+        timer.start()
+
+        began = time.monotonic()
+        second = engine_run.claim_turn(request(), wait=10, until_recorded=True)
+
+        assert time.monotonic() - began >= 0.4
+        assert run.released.is_set()
+        second.abandon()
+        assert second.released.is_set()
+
+    def test_a_turn_never_stored_gives_the_conversation_up_after_the_limit(
+        self, engines, monkeypatch, caplog
+    ):
+        caplog.set_level(logging.WARNING)
+        monkeypatch.setattr(engine_run, "RECORD_WAIT_LIMIT_S", 0.0)
+        run = engine_run.claim_turn(request(), until_recorded=True)
+        list(agent_stream.stream_engine_turn(run))
+
+        second = engine_run.claim_turn(request())
+
+        assert run.released.is_set()
+        assert any("was never stored" in r.getMessage() for r in caplog.records)
+        second.abandon()
+
+    def test_an_unstarted_claim_is_released_whole_by_abandon(self, engines):
+        run = engine_run.claim_turn(request(), until_recorded=True)
+
+        run.abandon()
+
+        assert run.released.is_set()
+        engine_run.claim_turn(request()).abandon()
+
+
 class TestClaim:
     def test_a_second_turn_in_a_conversation_is_refused_until_the_reap(self, engines, monkeypatch):
         set_knobs(engines.home, "claude", turn="hang")
         reaped_at_release: list[bool] = []
         release = engine_run._release
 
-        def watched(run) -> None:
+        def watched(run, **kwargs) -> None:
             proc = run._proc
             reaped_at_release.append(proc is None or proc.poll() is not None)
-            release(run)
+            release(run, **kwargs)
 
         monkeypatch.setattr(engine_run, "_release", watched)
         run = engine_run.claim_turn(request())

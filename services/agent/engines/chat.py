@@ -160,11 +160,24 @@ def program_refusal(spec: EngineSpec) -> str | None:
     return engine_run.unavailable_sentence(spec) or _signed_out(spec)
 
 
-def _kept_off(spec: EngineSpec) -> str:
-    return (
-        f"{spec.title} used one of its own tools in a chat, so OpenAlgo keeps it switched off "
-        "for chats."
-    )
+def save_breach(kind: str, sentence: str) -> bool:
+    """Switch ``kind`` off as unconfined; once saved, the in-process trip is cleared.
+
+    Returns:
+        True once saved.
+    """
+    if not agent_engines_db.switch_off_unconfined(kind, sentence):
+        return False
+    engine_run.clear_trip(kind)
+    return True
+
+
+def _unconfined(spec: EngineSpec, switch: agent_engines_db.EngineSwitch) -> bool:
+    """Whether a breach keeps ``spec`` off; a breach not saved yet is saved again."""
+    if engine_run.tripped(spec.kind):
+        save_breach(spec.kind, engine_run.breach_sentence(spec.title))
+        return True
+    return switch.confinement == "cannot_confine"
 
 
 def enable_refusal(spec: EngineSpec) -> str | None:
@@ -180,8 +193,8 @@ def enable_refusal(spec: EngineSpec) -> str | None:
         )
     if spec.kind not in CHAT_ENGINES:
         return f"{spec.title} chats come in a later update."
-    if agent_engines_db.engine_switch(spec.kind).confinement == "cannot_confine":
-        return _kept_off(spec)
+    if _unconfined(spec, agent_engines_db.engine_switch(spec.kind)):
+        return engine_run.kept_off_sentence(spec.title)
     return program_refusal(spec)
 
 
@@ -199,8 +212,8 @@ def turn_refusal(spec: EngineSpec) -> str | None:
     if spec.kind not in CHAT_ENGINES:
         return f"{spec.title} chats come in a later update."
     switch = agent_engines_db.engine_switch(spec.kind)
-    if switch.confinement == "cannot_confine":
-        return _kept_off(spec)
+    if _unconfined(spec, switch):
+        return engine_run.kept_off_sentence(spec.title)
     if not switch.enabled:
         return f"{spec.title} is switched off for chats. Turn it on in Settings, Engines."
     return program_refusal(spec)
@@ -341,11 +354,13 @@ class EngineTurn:
         spec: The engine.
         target: The engine and model the row names.
         session_id: The engine session to resume, or None for a new one.
+        confinement: The engine's saved confinement state.
     """
 
     spec: EngineSpec
     target: EngineModelName
     session_id: str | None
+    confinement: str = "untested"
 
 
 def check_turn(
@@ -386,7 +401,12 @@ def check_turn(
                 pin_sentence(pinned.engine_kind, spec.kind), status=409, kind=ErrorKind.INPUT
             )
         session_id = pinned.session_id if pinned is not None else None
-    return EngineTurn(spec=spec, target=target, session_id=session_id)
+    return EngineTurn(
+        spec=spec,
+        target=target,
+        session_id=session_id,
+        confinement=agent_engines_db.engine_switch(spec.kind).confinement,
+    )
 
 
 def system_prompt(now: datetime | None = None) -> str:
@@ -414,11 +434,19 @@ def on_session(report: engine_run.SessionReport) -> None:
 
 
 def on_breach(breach: engine_run.Breach) -> None:
-    """The tripwire fired: switch the engine off, mark it unconfined, and audit it."""
+    """The tripwire fired: switch the engine off, mark it unconfined, and audit it.
+
+    A switch that cannot be saved now is kept in this process
+    (``engine_run.tripped``) and saved again by the next refusal.
+    """
     title = runs_on(breach.engine_kind)
-    saved = agent_engines_db.switch_off_unconfined(breach.engine_kind, breach.sentence)
+    saved = save_breach(breach.engine_kind, breach.sentence)
     if not saved:
-        logger.error("The %s tripwire fired but its switch could not be saved", title)
+        logger.error(
+            "The %s tripwire fired but its switch could not be saved; it stays off in this "
+            "process and is saved again on the next request",
+            title,
+        )
     audit.append(
         audit.PHASE_DECISION,
         f"{TRIPWIRE_TOOL_PREFIX}{breach.engine_kind}",
@@ -439,11 +467,16 @@ def claim(
     *,
     conversation_id: int,
     message: str,
-    user_message_id: int | str,
     effort: str | None,
     sign_in_command: str | None,
 ) -> engine_run.EngineRun:
     """Claim the turn, then pin the conversation to its engine under the claim.
+
+    The claim waits for the conversation's previous turn to be reaped and
+    stored, and holds the conversation until this turn is stored too
+    (``run.recorded``), so the caller stores the question after this returns
+    and the transcript keeps its order. The caller gives the stored
+    question's id to ``run.set_question``.
 
     Raises:
         EngineRefusal: 400 ``config`` for an engine that cannot start a turn;
@@ -458,11 +491,11 @@ def claim(
             conversation_id=conversation_id,
             message=message,
             system_prompt=system_prompt(),
-            user_message_id=user_message_id,
             model=turn.target.model,
             effort=effort,
             session_id=turn.session_id,
             sign_in_command=sign_in_command,
+            confinement=turn.confinement,
         )
     except ValueError:
         raise EngineRefusal(
@@ -471,7 +504,7 @@ def claim(
         ) from None
 
     try:
-        run = engine_run.claim_turn(request, TURN_HOOKS, wait=CLAIM_WAIT_S)
+        run = engine_run.claim_turn(request, TURN_HOOKS, wait=CLAIM_WAIT_S, until_recorded=True)
     except engine_run.EngineUnavailable as exc:
         raise EngineRefusal(exc.sentence) from None
     except engine_run.TurnRefused as exc:

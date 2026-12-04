@@ -50,8 +50,11 @@ SPEC = EngineSpec(
     version_pattern=re.compile(
         r"^\s*(?P<version>\d+\.\d+\.\d+[0-9A-Za-z.+-]*)\s+\(Claude Code\)\s*$", re.M
     ),
-    # `--tools ""`, which turns the built-in tools off, needs 2.1.257.
-    min_version="2.1.257",
+    # `--tools ""`, which turns the built-in tools off, needs 2.1.257, and
+    # CLAUDE_CODE_DISABLE_FILE_MENTIONS, which keeps an `@path` in the
+    # trader's message from being read into the prompt, needs 2.1.299 (its
+    # changelog). Below that, the variable is ignored and the file is read.
+    min_version="2.1.299",
     install=Install(
         steps={
             "posix": npm("@anthropic-ai/claude-code"),
@@ -88,11 +91,16 @@ SPEC = EngineSpec(
         "turn": {
             "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
             "CLAUDE_CODE_DISABLE_CRON": "1",
+            "CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1",
+            "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
         },
     },
     bridge_mount="claude_mcp_config",
     confinement=Confinement(
-        lever='--tools "", --strict-mcp-config and hooks off; the init tool list is checked every turn',
+        lever=(
+            '--tools "", --strict-mcp-config, slash commands, skill shell, file mentions, '
+            "memory and hooks off; the init report and every line after it are checked every turn"
+        ),
     ),
     models=MODELS,
 )

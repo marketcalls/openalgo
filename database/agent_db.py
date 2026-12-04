@@ -112,6 +112,10 @@ PROVIDER_KINDS = ("openai", "anthropic", "ollama", "openai_compatible", "litellm
 #: A model row that runs on a coding-agent CLI engine rather than through LiteLLM.
 #: Only the Engines section creates one; ``model_name`` is ``<kind>/<model id>``.
 ENGINE_PROVIDER_KIND = "engine"
+ENGINE_NOT_DEFAULT = (
+    "An engine answers only in the Agent chat, so it cannot be the default model. Pick it "
+    "in the Agent chat instead."
+)
 
 # Kinds that address a private endpoint and therefore cannot work without one.
 PROVIDER_KINDS_REQUIRING_BASE_URL = ("ollama", "openai_compatible")
@@ -803,6 +807,7 @@ def _promote_replacement_default(excluded_id: int) -> None:
             AgProviderModel.id != excluded_id,
             AgProviderModel.enabled.is_(True),
             AgProviderModel.last_test_ok.is_(True),
+            AgProviderModel.provider_kind != ENGINE_PROVIDER_KIND,
         )
         .order_by(AgProviderModel.id.asc())
         .first()
@@ -1036,7 +1041,9 @@ def get_default_model() -> AgProviderModel | None:
     The ``enabled`` filter is part of the query rather than a caller's
     responsibility: a disabled default is a contradiction the store already
     prevents, and reading it back would resolve a run onto a model the operator
-    switched off.
+    switched off. An engine row is never the default: every surface resolves
+    a request without a model to it, and an engine answers only in the Agent
+    chat.
     """
     try:
         return (
@@ -1044,6 +1051,7 @@ def get_default_model() -> AgProviderModel | None:
             .filter(
                 AgProviderModel.is_default.is_(True),
                 AgProviderModel.enabled.is_(True),
+                AgProviderModel.provider_kind != ENGINE_PROVIDER_KIND,
             )
             .order_by(AgProviderModel.id.asc())
             .first()
@@ -1085,6 +1093,7 @@ def set_default_model(model_id: int) -> tuple[bool, str | None]:
     Refuses an untested model. A model may be saved untested; it may not be made
     the default untested, because the default is what an unqualified request
     resolves to and a failure there surfaces mid-stream instead of at setup.
+    Refuses an engine row too, which answers only in the Agent chat.
 
     Args:
         model_id: The model to promote.
@@ -1098,6 +1107,8 @@ def set_default_model(model_id: int) -> tuple[bool, str | None]:
             return False, "Model not found"
         if not row.enabled:
             return False, "Enable the model before making it the default"
+        if row.provider_kind == ENGINE_PROVIDER_KIND:
+            return False, ENGINE_NOT_DEFAULT
         if not row.last_test_ok:
             return False, "Test the model's credentials before making it the default"
 
@@ -1121,7 +1132,8 @@ def record_model_test(model_id: int, ok: bool, error: str | None = None) -> tupl
     model holds it: the first model an operator tests successfully is the one
     they meant to use, and leaving the platform unconfigured after a passing
     test is a dead end with no obvious next click. Promotion happens in this
-    transaction, so there is never a committed state with two defaults.
+    transaction, so there is never a committed state with two defaults. An
+    engine row is never promoted.
 
     On failure the provider's own message is stored verbatim, and a model that
     was the default loses it: resolution must not send a run to credentials that
@@ -1145,13 +1157,14 @@ def record_model_test(model_id: int, ok: bool, error: str | None = None) -> tupl
         row.last_test_error = None if ok else (error or "The provider rejected the request")
 
         if ok:
-            if row.enabled:
+            if row.enabled and row.provider_kind != ENGINE_PROVIDER_KIND:
                 has_default = (
                     db_session.query(AgProviderModel.id)
                     .filter(
                         AgProviderModel.is_default.is_(True),
                         AgProviderModel.enabled.is_(True),
                         AgProviderModel.id != model_id,
+                        AgProviderModel.provider_kind != ENGINE_PROVIDER_KIND,
                     )
                     .first()
                     is not None
@@ -1176,9 +1189,10 @@ def record_model_test(model_id: int, ok: bool, error: str | None = None) -> tupl
 def is_configured() -> bool:
     """Whether ``/agent`` has a usable model, which is what the setup gate asks.
 
-    True only for an enabled default whose last credential test passed. Every
-    chat route returns 409 while this is False, so the frontend is not the only
-    thing enforcing it.
+    True only for an enabled API-model default whose last credential test
+    passed. Every chat route returns 409 while this is False, so the frontend
+    is not the only thing enforcing it; the Agent chat also accepts a ready
+    engine row (:func:`has_ready_engine_model`).
     """
     try:
         return (
@@ -1187,12 +1201,35 @@ def is_configured() -> bool:
                 AgProviderModel.is_default.is_(True),
                 AgProviderModel.enabled.is_(True),
                 AgProviderModel.last_test_ok.is_(True),
+                AgProviderModel.provider_kind != ENGINE_PROVIDER_KIND,
             )
             .first()
             is not None
         )
     except Exception:
         logger.exception("Could not read the agent configuration state")
+        return False
+
+
+def has_ready_engine_model() -> bool:
+    """Whether an enabled engine row passed its last check, so the Agent chat can answer.
+
+    An engine answers only in the Agent chat, so this opens that gate and no
+    other surface's.
+    """
+    try:
+        return (
+            db_session.query(AgProviderModel.id)
+            .filter(
+                AgProviderModel.provider_kind == ENGINE_PROVIDER_KIND,
+                AgProviderModel.enabled.is_(True),
+                AgProviderModel.last_test_ok.is_(True),
+            )
+            .first()
+            is not None
+        )
+    except Exception:
+        logger.exception("Could not read the agent engine models")
         return False
 
 
@@ -2036,8 +2073,12 @@ def set_engine_cli_path(kind: str, cli_path: str | None) -> tuple[bool, str | No
     """Save one engine's program path, or clear it with None.
 
     The caller has already checked the program with its version probe. A path
-    that changes turns the engine off and clears its confinement result,
+    that changes turns the engine off and clears a ``confined`` result,
     because that result was for the program at the old path.
+
+    Security invariant: ``cannot_confine`` survives a path change. The path
+    can name the same program again, so only a passing confinement Test
+    clears it.
 
     Args:
         kind: An engine kind from ``services.agent.engines.spec.ENGINE_KINDS``.
@@ -2068,8 +2109,9 @@ def set_engine_cli_path(kind: str, cli_path: str | None) -> tuple[bool, str | No
             else:
                 row.cli_path = value
                 row.enabled = False
-                row.confinement = "untested"
-                row.confinement_reason = None
+                if row.confinement != "cannot_confine":
+                    row.confinement = "untested"
+                    row.confinement_reason = None
                 row.confined_fingerprint = None
                 row.confined_at = None
             db_session.commit()

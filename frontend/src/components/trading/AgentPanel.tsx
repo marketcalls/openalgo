@@ -107,8 +107,11 @@ export interface AgentPanelProps {
   onCaptureChart?: () => Promise<File | null>
 }
 
+const ENGINE_ONLY =
+  'Engines answer only in the Agent chat. To ask about charts here, add an API model and make it the default.'
+
 export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: AgentPanelProps) {
-  const { configured, loading } = useAgentConfigured()
+  const { configured, loading, defaultModelId } = useAgentConfigured()
   const threadRef = useRef<HTMLDivElement>(null)
 
   // The same model as /agent, remembered in this browser, except an engine,
@@ -116,6 +119,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
   // turn and not remembered.
   const [modelId, setModelId, engineSetAside] = useModelChoice({ engines: false })
   const [effort, setEffort] = useState<ReasoningEffort>('off')
+  const engineOnly = configured && defaultModelId === null && modelId === null
 
   // The trading switch lives on the config page; the panel only reads it, and
   // shares the cache entry the chat page reads, so both agree.
@@ -181,8 +185,8 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
         </Button>
       </div>
 
-      {!loading && !configured ? (
-        <AgentSetupGate compact />
+      {!loading && (!configured || engineOnly) ? (
+        <AgentSetupGate compact reason={engineOnly ? ENGINE_ONLY : undefined} />
       ) : (
         <>
           {/* The one scrolling region. Positioned, because the pin reads

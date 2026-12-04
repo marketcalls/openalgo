@@ -209,7 +209,15 @@ def test_an_old_version_is_outdated_with_an_update_command(engines):
     state = probe("claude_code")
 
     assert state.installed is True and state.outdated
-    assert "older than 2.1.257" in state.reason
+    assert "older than 2.1.299" in state.reason
+
+
+@pytest.mark.parametrize(("version", "outdated"), [("2.1.298", True), ("2.1.299", False)])
+def test_claude_code_needs_the_version_that_turns_file_mentions_off(engines, version, outdated):
+    set_knobs(engines.home, "claude", version=version)
+    state = probe("claude_code")
+
+    assert state.installed is True and state.outdated is outdated
 
 
 def claude_at(folder: Path, version: str, **knobs: str) -> Path:
@@ -247,7 +255,7 @@ def test_when_every_copy_is_outdated_the_first_is_used(monkeypatch, tmp_path):
 
     assert norm(state.path) == norm(first)
     assert state.version == "1.0.62" and state.outdated
-    assert "older than 2.1.257" in state.reason
+    assert "older than 2.1.299" in state.reason
     assert len(state.candidates) == 2
 
 

@@ -523,8 +523,10 @@ def _websearch_spec_or_400(provider: str):
 def agent_status():
     """The setup gate: whether ``/agent`` has a usable model yet.
 
-    ``configured`` is true only for an enabled default model whose credential
-    test passed, which is the same condition every chat route enforces.
+    ``configured`` is true for an enabled API-model default whose credential
+    test passed, or, with the engine preview on, an enabled engine row whose
+    check passed, which is what the chat route accepts. ``default_model_id``
+    is then null, and a surface engines do not answer on says so.
     """
     username = _current_user()
     if not username:
@@ -550,7 +552,7 @@ def agent_status():
 
     return _ok(
         {
-            "configured": agent_db.is_configured(),
+            "configured": agent_db.is_configured() or _engine_chat_ready(),
             "model_count": len(agent_db.list_models(enabled_only=True)),
             "default_model_id": default_row.id if default_row is not None else None,
             "trading_enabled": trading_enabled,
@@ -3020,6 +3022,7 @@ def _record_stream(
     conversation_id: int,
     username: str,
     ticket: stream_registry.StreamTicket | None = None,
+    on_recorded: Callable[[], None] | None = None,
 ):
     """Pass SSE text through untouched while recording what it carried.
 
@@ -3036,6 +3039,8 @@ def _record_stream(
         ticket: The stream's slot, released once the turn is persisted. The
             route also releases it when the response closes, which covers a
             client that left before this generator ever started.
+        on_recorded: Called once the turn is persisted (an engine turn frees
+            its conversation then).
 
     Yields:
         Each chunk exactly as it arrived.
@@ -3054,6 +3059,8 @@ def _record_stream(
         try:
             _persist_turn(recorder, conversation_id, username)
         finally:
+            if on_recorded is not None:
+                on_recorded()
             if ticket is not None:
                 ticket.release()
 
@@ -3089,10 +3096,14 @@ def _with_stream_slot(body: Callable[[stream_registry.StreamTicket], Any]):
     return result
 
 
-def _stream_response(chunks, recorder, conversation_id, username, ticket) -> Response:
+def _stream_response(
+    chunks, recorder, conversation_id, username, ticket, on_recorded=None
+) -> Response:
     """The SSE response for one turn, holding ``ticket`` until it closes."""
     response = Response(
-        stream_with_context(_record_stream(chunks, recorder, conversation_id, username, ticket)),
+        stream_with_context(
+            _record_stream(chunks, recorder, conversation_id, username, ticket, on_recorded)
+        ),
         mimetype="text/event-stream",
     )
     response.call_on_close(ticket.release)
@@ -3131,29 +3142,55 @@ def _persist_turn(recorder: _TurnRecorder, conversation_id: int, username: str) 
 # ---------------------------------------------------------------------------
 
 
-def _chat_preconditions():
+def _engine_chat_ready() -> bool:
+    """Whether a ready engine row lets the Agent chat answer with no API default."""
+    return preview_enabled() and agent_db.has_ready_engine_model()
+
+
+def _not_configured():
+    return _error(
+        "No model is configured for the agent. Add a model, test its "
+        "credentials and set it as the default before chatting.",
+        409,
+        {"kind": "config", "configured": False},
+    )
+
+
+def _api_model_gate(surface: str):
+    """The 409 for an API-model turn with no API-model default, or None."""
+    if agent_db.is_configured():
+        return None
+    if not _engine_chat_ready():
+        return _not_configured()
+    if surface == "chat":
+        sentence = (
+            "No API model is the default yet. Pick the engine in the model menu to chat with "
+            "it, or add an API model and make it the default."
+        )
+    else:
+        sentence = (
+            "Engines answer only in the Agent chat. To ask here, add an API model and make it "
+            "the default."
+        )
+    return _error(sentence, 409, {"kind": "config"})
+
+
+def _chat_preconditions(*, api_model: bool = True):
     """``(username, api_key, error_response)`` shared by every chat route.
 
     The setup gate is enforced here rather than in the browser: a request that
     arrives with nothing configured is answered 409 before a response is opened,
     so a client that skipped the gate gets an error it can read instead of an
-    empty stream.
+    empty stream. A route that may serve an engine turn passes ``api_model``
+    False and holds its API-model turns to :func:`_api_model_gate` itself,
+    because an engine row is never the default and has checks of its own.
     """
     username = _current_user()
     if not username:
         return None, None, _error("Not authenticated", 401)
 
-    if not agent_db.is_configured():
-        return (
-            None,
-            None,
-            _error(
-                "No model is configured for the agent. Add a model, test its "
-                "credentials and set it as the default before chatting.",
-                409,
-                {"kind": "config", "configured": False},
-            ),
-        )
+    if api_model and not agent_db.is_configured():
+        return None, None, _not_configured()
 
     api_key = _openalgo_api_key(username)
     if not api_key:
@@ -3661,7 +3698,7 @@ def chat_stream():
 
 def _chat_stream_body(ticket: stream_registry.StreamTicket):
     """The work of :func:`chat_stream`, holding a stream slot."""
-    username, api_key, error = _chat_preconditions()
+    username, api_key, error = _chat_preconditions(api_model=False)
     if error:
         return error
 
@@ -3701,6 +3738,9 @@ def _chat_stream_body(ticket: stream_registry.StreamTicket):
             engine_model,
             _EngineAsk(message=message, surface=surface, effort=effort, has_files=bool(files)),
         )
+    gate = _api_model_gate(surface)
+    if gate is not None:
+        return gate
 
     conversation, opened_here, error = _open_conversation(
         username, body.get("conversation_id"), message, surface
@@ -3834,15 +3874,6 @@ def _engine_refusal(exc: engine_chat.EngineRefusal):
     return _error(exc.sentence, exc.status, {"kind": exc.kind})
 
 
-def _withdraw_question(
-    conversation_id: int, message_id: Any, opened_here: bool, username: str
-) -> None:
-    """Take back the question of an engine turn whose claim was refused."""
-    if message_id:
-        agent_engines_db.delete_message(conversation_id, int(message_id))
-    _discard_empty_conversation(opened_here, conversation_id, username)
-
-
 def _engine_chat_turn(
     ticket: stream_registry.StreamTicket,
     username: str,
@@ -3856,7 +3887,8 @@ def _engine_chat_turn(
     ``input``), an engine that is off, missing, outdated or signed out (400
     ``config``), a conversation that runs on something else (409), a turn
     already running in it (409) and full engine slots (429). The question is
-    stored as on an API-model turn, and taken back when the claim is refused.
+    stored once the claim holds, which waits for the previous turn's answer to
+    be stored, so the transcript stays in order.
     """
     conversation = None
     raw_id = body.get("conversation_id")
@@ -3886,10 +3918,6 @@ def _engine_chat_turn(
     if not conversation.title:
         agent_db.update_conversation(conversation_id, username, title=ask.message[:80])
 
-    stored_user, _store_error = agent_db.add_message(
-        conversation_id, "user", ask.message, notices=_run_options_notice(ask.effort, [], True)
-    )
-    user_message_id = (stored_user or {}).get("id") or ""
     state = engine_discovery.current_state(turn.spec.kind)
     sign_in = engine_discovery.sign_in_command(
         turn.spec,
@@ -3901,21 +3929,33 @@ def _engine_chat_turn(
             turn,
             conversation_id=conversation_id,
             message=ask.message,
-            user_message_id=user_message_id,
             effort=engine_chat.effort_for(turn, ask.effort, row),
             sign_in_command=sign_in,
         )
     except engine_chat.EngineRefusal as exc:
-        _withdraw_question(conversation_id, user_message_id, opened_here, username)
+        _discard_empty_conversation(opened_here, conversation_id, username)
         return _engine_refusal(exc)
     except Exception:
-        _withdraw_question(conversation_id, user_message_id, opened_here, username)
+        _discard_empty_conversation(opened_here, conversation_id, username)
         logger.exception("Could not claim the engine turn for conversation %s", conversation_id)
         return _error("Could not start the engine", 500)
 
-    response = _stream_response(
-        agent_stream.stream_engine_turn(run), _TurnRecorder(), conversation_id, username, ticket
-    )
+    try:
+        stored_user, _store_error = agent_db.add_message(
+            conversation_id, "user", ask.message, notices=_run_options_notice(ask.effort, [], True)
+        )
+        run.set_question((stored_user or {}).get("id") or "")
+        response = _stream_response(
+            agent_stream.stream_engine_turn(run),
+            _TurnRecorder(),
+            conversation_id,
+            username,
+            ticket,
+            on_recorded=run.recorded,
+        )
+    except BaseException:
+        run.abandon()
+        raise
     response.call_on_close(run.abandon)
     return response
 
@@ -3939,7 +3979,7 @@ def chat_confirm():
 
 def _chat_confirm_body(ticket: stream_registry.StreamTicket):
     """The work of :func:`chat_confirm`, holding a stream slot."""
-    username, api_key, error = _chat_preconditions()
+    username, api_key, error = _chat_preconditions(api_model=False)
     if error:
         return error
 
@@ -3952,6 +3992,8 @@ def _chat_confirm_body(ticket: stream_registry.StreamTicket):
         return _error("A run_id is required", 400)
     if engine_run.is_engine_run(run_id):
         return _error(ENGINE_RUN_HAS_NO_APPROVALS, 409, {"kind": "input"})
+    if not agent_db.is_configured():
+        return _not_configured()
 
     try:
         conversation_id = int(body.get("conversation_id"))

@@ -67,29 +67,6 @@ def has_messages(conversation_id: int) -> bool:
     return found is not None
 
 
-def delete_message(conversation_id: int, message_id: int) -> bool:
-    """Remove one stored message, such as the question of a turn refused after it was stored.
-
-    Returns:
-        True when the message was removed.
-    """
-    session = agent_db.db_session
-    try:
-        removed = (
-            session.query(AgMessage)
-            .filter(AgMessage.conversation_id == conversation_id, AgMessage.id == message_id)
-            .delete(synchronize_session=False)
-        )
-        session.commit()
-        return bool(removed)
-    except Exception:
-        session.rollback()
-        logger.exception(
-            "Could not remove message %s of conversation %s", message_id, conversation_id
-        )
-        return False
-
-
 def pin_conversation(conversation_id: int, engine_kind: str) -> str:
     """Pin ``conversation_id`` to ``engine_kind`` unless it is pinned already.
 

@@ -726,7 +726,8 @@ claude -p --output-format stream-json --input-format stream-json --verbose
        (--session-id <uuid> | --resume <session_id>)
 ```
 
-- **Built-ins off.** `--tools ""` from 2.1.257. OpenMausBot marks that floor
+- **Built-ins off.** `--tools ""` from 2.1.257 (M3 needs 2.1.299 for the
+  file-mention switch). OpenMausBot marks that floor
   "Not bisected" and passes the flag only on tool-free background calls
   (`omb/server/drivers/claude-cli-version.ts:18-19`,
   `omb/server/drivers/claude-background.ts:22-23`), so "built-ins off, MCP
@@ -2093,17 +2094,23 @@ filled in, with its confinement verdict beside it; and these cases:
     turn instead. A breach switches the engine off, saves `cannot_confine`
     with the sentence, clears the fingerprint and writes an `ag_audit`
     `decision` row (`tool` `engine:<kind>`, `risk_verdict`
-    `tripwire:<reason>`). Enabling is then refused until M4's Test passes or
-    the program path changes.
+    `tripwire:<reason>`). Enabling is then refused until M4's Test passes;
+    saving the program path again does not clear it, since the path can name
+    the same program. The breach is also kept in the process before it is
+    saved, so a failed write still refuses every later turn and enable, and
+    the next request saves it again.
   - **`PUT /engines/<kind>` takes `{enabled}` or `{cli_path}`, one at a
     time;** both together is a 400.
   - **"Add as model" is `POST /engines/<kind>/models {model}`**, with `null`
     for the engine's own default (`<kind>/default`, shown as "<title>: its
     default model"). The engine must be on and the model in its list; a
     second add of the same model is a 409. The row's check runs at once and is
-    recorded as its test, so an engine row may become the default. A surface
-    other than the Agent chat, the confirm route and anything else that builds
-    an agno agent refuse an engine row through `builder.EngineOnlyInChat`.
+    recorded as its test, but an engine row never becomes the default: the
+    default is what every surface runs on, and an engine answers only in the
+    Agent chat. Setting one is a 409, and a passing check promotes nothing. A
+    surface other than the Agent chat, the confirm route and anything else
+    that builds an agno agent refuse an engine row through
+    `builder.EngineOnlyInChat`.
   - **`POST /models/<id>/test` on an engine row** checks the preview, the
     switch, the install, the version and the sign-in, until M4's Test.
     `PATCH /models/<id>` on an engine row changes only `enabled`,
@@ -2113,13 +2120,48 @@ filled in, with its confinement verdict beside it; and these cases:
     that fails still pins the conversation. A conversation with messages and
     no pin has API-model turns. The 409 names both sides: "This conversation
     runs on Claude Code. Start a new conversation to use API models." and the
-    reverse. The question is stored before the claim and removed again when
-    the claim is refused.
+    reverse. The claim comes before the question is stored, so a refused
+    claim stores nothing. It waits for the conversation's previous turn to be
+    reaped and stored, and holds the conversation until this turn's answer is
+    stored too (`claim_turn(until_recorded=True)`, freed by `run.recorded()`
+    from the stream's end), so a message sent right after Stop lands after
+    the stopped answer. The engine slot is freed at the reap; a turn whose
+    stream never stores it gives the conversation up after 60 seconds.
   - **Editing a question** (truncation) clears `engine_session_id`, because
     Claude Code's own session cannot be cut; the next turn starts a new
     session.
-  - **The setup gate still applies to engine turns**, including the OpenAlgo
-    API key the M4 bridge will need.
+  - **The setup gate opens for an engine.** With the preview on, an enabled
+    engine row whose check passed opens `/agent` (`GET /status` reports
+    `configured` with `default_model_id` null). An API-model turn still needs
+    an API-model default, and its 409 says to pick the engine in the Agent
+    chat or, on the chart panel, that engines answer only there. The OpenAlgo
+    API key the M4 bridge will need is still required.
+  - **Floor 2.1.299.** `CLAUDE_CODE_DISABLE_FILE_MENTIONS`, which keeps an
+    `@path` in the trader's message from being read into the prompt, needs
+    2.1.299; an older CLI ignores it, so an older install is outdated.
+  - **Nothing in the trader's text runs.** `--disable-slash-commands` (a
+    leading `/` would run a command or a skill), `disableSkillShellExecution`
+    in the settings, `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1` and
+    `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` in the turn environment.
+  - **The tripwire reads content blocks as an allowlist.** After `init` only
+    `text`, `thinking` and `redacted_thinking` blocks pass; a tool block is
+    `tool_use` and any other block `content_block`. `--include-hook-events`
+    makes every hook that runs show, and a hook, background task or agent,
+    local command, MCP elicitation, tool permission, file snapshot, plugin or
+    memory `system` line (before `init` too), a `tool_progress`,
+    `tool_use_summary` or `control_request` line, and a task-notification
+    result are all breaches. Benign status lines pass.
+  - **A page that stops reading.** The turn's `-out` thread never waits for
+    the page while the CLI runs: frames the pump's queue has no room for wait
+    in the run, so every stdout line is still checked at once. Past 4096
+    waiting frames the turn ends with "The page stopped reading this reply";
+    after the reap the last frames wait up to 30 seconds.
+  - **A resume the CLI no longer has**, whether refused with an error result
+    or by exiting before `init`, ends with "Claude Code no longer has this
+    conversation. Start a new conversation."
+  - **Every start is logged** at INFO with the engine kind, the reply's run
+    id, the CLI version, the saved confinement state and the argv (paths, the
+    model, the effort and the session id); never the message or the prompt.
 
 ### M4. The bridge with read-only tools, and confinement
 
