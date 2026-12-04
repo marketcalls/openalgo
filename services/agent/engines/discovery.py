@@ -804,16 +804,15 @@ def probe_engine(
         reason = _outdated_reason(spec, chosen, in_place=in_place, saved=bool(cli_path))
     status_env = child_env(spec, "status", search_path=search, tmp_dir=tmp, source=source)
     sign_in = check_sign_in(spec, chosen.argv, env=status_env, cwd=cwd)
-    models = None
-    if not chosen.outdated:
-        models = engine_models(
-            spec,
-            chosen.argv,
-            signed_in=sign_in.signed_in,
-            env=child_env(spec, "models", search_path=search, tmp_dir=tmp, source=source),
-            cwd=cwd,
-            fresh=fresh_models,
-        )
+    models = engine_models(
+        spec,
+        chosen.argv,
+        signed_in=sign_in.signed_in,
+        env=child_env(spec, "models", search_path=search, tmp_dir=tmp, source=source),
+        cwd=cwd,
+        outdated=chosen.outdated,
+        fresh=fresh_models,
+    )
     return EngineState(
         spec.kind,
         installed=True,

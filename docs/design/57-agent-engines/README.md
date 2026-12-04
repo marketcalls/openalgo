@@ -1733,10 +1733,11 @@ either.
   - Models: each row lists the models its engine can run. A CLI that can
     list them is asked: Codex's `app-server` answers `model/list` for the
     signed-in account, started with `-c model_provider="openai"` so no
-    provider from `config.toml` runs, and marks its default. Claude Code and
-    Grok Build have no such command, so the spec's `ModelList.listed` is shown,
-    labelled as OpenAlgo's list. A signed-out, unknown or failed listing shows
-    a sentence, never an empty list. The answer is kept 30 minutes per engine
+    provider from `config.toml` runs, and marks its default. Claude Code has
+    no such command and Grok Build's `grok models` names only its default, so
+    the spec's `ModelList.listed` is shown, labelled as OpenAlgo's list that
+    the signed-in account may not fully offer. A signed-out, unknown, outdated
+    or failed listing shows a sentence, never an empty list. The answer is kept 30 minutes per engine
     and asked afresh on any forced refresh; the M3 picker group reuses it.
   - No plan usage meters for now. When they come, they are asked of the CLI
     only (Codex `account/rateLimits/read`, Claude Code's turn

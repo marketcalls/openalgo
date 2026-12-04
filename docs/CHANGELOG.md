@@ -80,9 +80,10 @@ yet; that comes in a later release.
 - **Codex lists its own.** Codex is asked for the models its signed-in account
   offers, and its default is marked. A signed-out Codex, or one that does not
   answer, says so instead of showing a list.
-- **Claude Code and Grok Build show OpenAlgo's list.** Neither program has a
-  command that lists models, so the row says the list is OpenAlgo's and that
-  your account may not offer every model on it.
+- **Claude Code and Grok Build show OpenAlgo's list.** Claude Code has no
+  command that lists models, and Grok Build's `grok models` names only its
+  default, so the row says the list is OpenAlgo's and that your account may
+  not offer every model on it.
 - **Check again asks afresh.** Codex is asked again on Check again, Rescan, a
   sign-in or a sign-out; in between, its last answer is kept for up to 30
   minutes. OpenAlgo never reads a program's sign-in files to list models.

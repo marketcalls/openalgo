@@ -20,7 +20,7 @@ from agent_engines_harness import calls, isolate, set_knobs, wait_until
 from services.agent.engines import discovery, models, procs
 from services.agent.engines.jsonrpc import Channel, ChannelClosed, RpcError
 from services.agent.engines.models import parse_codex_models
-from services.agent.engines.spec import EngineModel, get_spec
+from services.agent.engines.spec import EngineModel, ModelList, get_spec
 
 CODEX_MODELS = (
     EngineModel("gpt-6-luna", "GPT-6-Luna"),
@@ -105,8 +105,14 @@ def test_an_outdated_codex_is_not_asked_for_models(engines):
     set_knobs(engines.home, "codex", version="0.100.0")
     state = probe("codex")
 
-    assert state.outdated and state.models is None
+    assert state.outdated and state.models is not None and state.models.source is None
+    assert state.models.note == "Update Codex to see its models."
     assert app_server_calls(engines.home) == []
+
+
+def test_a_model_list_takes_one_source():
+    with pytest.raises(ValueError):
+        ModelList(listed=(EngineModel("a", "A"),), live_args=("app-server",))
 
 
 def test_a_kept_list_is_reused_until_a_fresh_one_is_asked_for(engines):
@@ -203,6 +209,7 @@ def test_only_visible_models_with_a_plain_id_are_kept():
         {"id": "gpt-b", "displayName": "GPT\u202eB", "isDefault": True},
         {"id": "gpt-c", "displayName": "C" * 81},
         {"id": "gpt-d", "isDefault": True},
+        {"id": "gpt-e", "displayName": "GPT⁦E⁩"},
     ]
 
     options, default = parse_codex_models(rows)
@@ -212,6 +219,7 @@ def test_only_visible_models_with_a_plain_id_are_kept():
         EngineModel("gpt-b", "gpt-b"),
         EngineModel("gpt-c", "gpt-c"),
         EngineModel("gpt-d", "gpt-d"),
+        EngineModel("gpt-e", "gpt-e"),
     )
     assert default == "gpt-b"
 

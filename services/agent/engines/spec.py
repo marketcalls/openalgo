@@ -259,6 +259,10 @@ class ModelList:
     listed: tuple[EngineModel, ...] = ()
     live_args: tuple[str, ...] = ()
 
+    def __post_init__(self) -> None:
+        if self.listed and self.live_args:
+            raise ValueError("A ModelList takes listed or live_args, not both.")
+
 
 @dataclass(frozen=True)
 class EngineSpec:

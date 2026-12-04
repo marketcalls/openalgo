@@ -25,6 +25,11 @@ The ported parts are:
   server/drivers/codex-device-auth.ts, server/drivers/acp/grok.ts and
   shared/device-sign-in.ts), and the device-login failure sentences in
   services/agent/engines/codex.py and services/agent/engines/acp/grok.py.
+- The engine model lists: reading Codex's model/list
+  (services/agent/engines/models.py, from server/drivers/codex-catalog.ts) and
+  the Claude Code and Grok Build model ids (services/agent/engines/claude.py
+  and services/agent/engines/acp/grok.py, from
+  server/model-manifest/model-manifest.json).
 - The offline CLI fakes used by the tests (test/fixtures/engines/, from
   server/testing/).
 - Sign in with ChatGPT: the loopback callback listener, PKCE, ID token

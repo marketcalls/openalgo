@@ -195,6 +195,7 @@ def engine_models(
     signed_in: bool | None,
     env: Mapping[str, str],
     cwd: Path,
+    outdated: bool = False,
     fresh: bool = False,
 ) -> EngineModels:
     """The models ``spec`` can run, for an installed program. Call from a real thread.
@@ -206,6 +207,8 @@ def engine_models(
             asked for its models only once it says it is signed in.
         env: ``child_env(spec, "models", ...)``: what a turn would get.
         cwd: The probe folder.
+        outdated: The program is older than the spec's floor; it is not asked,
+            since an older version may not answer the listing.
         fresh: Ask the program even when an answer is kept.
     """
     listing = spec.models
@@ -213,6 +216,8 @@ def engine_models(
         if not listing.listed:
             return EngineModels(None)
         return EngineModels("openalgo", listing.listed)
+    if outdated:
+        return EngineModels(None, note=f"Update {spec.title} to see its models.")
     if signed_in is False:
         return EngineModels(None, note=f"Sign in to {spec.title} to see its models.")
     if signed_in is None:

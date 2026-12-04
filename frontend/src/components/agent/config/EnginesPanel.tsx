@@ -310,6 +310,7 @@ function RowBody({
       return (
         <>
           <Facts engine={engine} />
+          <EngineModels engine={engine} />
           <NeedsAttention engine={engine} onRescan={onRescan} rescanBusy={rescanBusy} />
           <EnginePathOverride engine={engine} />
         </>

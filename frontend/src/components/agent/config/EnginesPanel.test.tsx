@@ -189,6 +189,7 @@ describe('EnginesPanel', () => {
         version: '0.140.0',
         needs_update: true,
         reason: 'Update Codex on the machine running OpenAlgo: 0.140.0 is older than 0.146.0.',
+        models_note: 'Update Codex to see its models.',
       }),
     ])
     renderPanel()
@@ -196,6 +197,7 @@ describe('EnginesPanel', () => {
     const codex = await row('Codex')
     expect(within(codex).getByText('Needs an update')).toBeInTheDocument()
     expect(within(codex).getByText(/older than 0.146.0/)).toBeInTheDocument()
+    expect(within(codex).getByText('Update Codex to see its models.')).toBeInTheDocument()
     expect(within(codex).getByText('npm install -g @openai/codex')).toBeInTheDocument()
   })
 
