@@ -1,5 +1,10 @@
-import { useMutation } from '@tanstack/react-query'
-import { answerEngineRequest, type EngineRequestDecision, isAlreadyAnswered } from '@/api/agent'
+import { useState } from 'react'
+import {
+  answerEngineRequest,
+  type EngineRequest,
+  type EngineRequestDecision,
+  isAlreadyAnswered,
+} from '@/api/agent'
 import { engineErrorMessage } from '@/api/agentEngines'
 import { Button } from '@/components/ui/button'
 import type { AgentEngineRequest, EngineRequestOutcome } from '@/lib/agent/engineRequests'
@@ -28,6 +33,85 @@ function closedSentence(outcome: EngineRequestOutcome): string {
   }
 }
 
+type AnswerState =
+  | { status: 'idle' }
+  | { status: 'sending' }
+  | { status: 'sent'; decision: EngineRequestDecision }
+  | { status: 'already_answered' }
+  | { status: 'failed'; message: string }
+
+function openSentence(answer: AnswerState, remaining: number | null): string {
+  switch (answer.status) {
+    case 'sent':
+      return answer.decision === 'allow' ? APPROVED : REJECTED
+    case 'already_answered':
+      return 'This request was already answered.'
+    case 'sending':
+      return 'Sending your answer.'
+    default:
+      return remaining ? `Expires in ${formatCountdown(remaining)}` : EXPIRED
+  }
+}
+
+function AnswerControls({ request }: { request: EngineRequest }) {
+  const appMode = useThemeStore((state) => state.appMode)
+  const remaining = useSecondsLeft(request.expires_at)
+  const [answer, setAnswer] = useState<AnswerState>({ status: 'idle' })
+
+  async function send(decision: EngineRequestDecision) {
+    setAnswer({ status: 'sending' })
+    try {
+      await answerEngineRequest(request.run_id, request.request_id, decision)
+      setAnswer({ status: 'sent', decision })
+    } catch (error) {
+      setAnswer(
+        isAlreadyAnswered(error)
+          ? { status: 'already_answered' }
+          : {
+              status: 'failed',
+              message: engineErrorMessage(error, 'Your answer did not reach OpenAlgo. Try again.'),
+            }
+      )
+    }
+  }
+
+  const canAnswer = Boolean(remaining) && (answer.status === 'idle' || answer.status === 'failed')
+
+  return (
+    <>
+      {request.kind === 'order' && appMode !== 'analyzer' && (
+        <p className="text-xs font-medium text-red-700 dark:text-red-300">
+          Analyzer mode is off. An approved order goes to your broker account.
+        </p>
+      )}
+      <MissingDetails missing={request.missing} />
+      <p className="text-xs tabular-nums text-muted-foreground">
+        {openSentence(answer, remaining)}
+      </p>
+      {answer.status === 'failed' && <p className="text-xs text-destructive">{answer.message}</p>}
+      <div className="flex gap-2">
+        <Button
+          type="button"
+          size="sm"
+          onClick={() => void send('allow')}
+          disabled={!canAnswer || request.missing.length > 0}
+        >
+          Approve
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => void send('deny')}
+          disabled={!canAnswer}
+        >
+          Reject
+        </Button>
+      </div>
+    </>
+  )
+}
+
 export interface EngineRequestCardProps {
   item: AgentEngineRequest
   /** True while the turn that parked this call is still streaming. */
@@ -36,29 +120,7 @@ export interface EngineRequestCardProps {
 
 export function EngineRequestCard({ item, live }: EngineRequestCardProps) {
   const { request, outcome } = item
-  const appMode = useThemeStore((state) => state.appMode)
   const open = live && outcome.status === 'pending'
-  const remaining = useSecondsLeft(open ? request.expires_at : null)
-  const answer = useMutation({
-    mutationFn: (decision: EngineRequestDecision) =>
-      answerEngineRequest(request.run_id, request.request_id, decision),
-  })
-
-  const alreadyAnswered = answer.isError && isAlreadyAnswered(answer.error)
-  const failure =
-    answer.isError && !alreadyAnswered
-      ? engineErrorMessage(answer.error, 'Your answer did not reach OpenAlgo. Try again.')
-      : null
-  const expired = remaining === 0
-  const canAnswer = open && !expired && !answer.isPending && !answer.isSuccess && !alreadyAnswered
-
-  let status: string
-  if (!open) status = closedSentence(outcome)
-  else if (answer.isSuccess) status = answer.variables === 'allow' ? APPROVED : REJECTED
-  else if (alreadyAnswered) status = 'This request was already answered.'
-  else if (answer.isPending) status = 'Sending your answer.'
-  else if (expired || remaining === null) status = EXPIRED
-  else status = `Expires in ${formatCountdown(remaining)}`
 
   return (
     <div
@@ -77,11 +139,6 @@ export function EngineRequestCard({ item, live }: EngineRequestCardProps) {
       <p className="text-sm font-medium text-foreground">
         {request.summary || `The engine asks to run ${request.tool || 'a tool'}.`}
       </p>
-      {open && request.kind === 'order' && appMode !== 'analyzer' && (
-        <p className="text-xs font-medium text-red-700 dark:text-red-300">
-          Analyzer mode is off. An approved order goes to your broker account.
-        </p>
-      )}
       <ul className="space-y-1">
         {request.kind === 'connector' ? (
           <McpActionRequest args={request.args} />
@@ -89,29 +146,10 @@ export function EngineRequestCard({ item, live }: EngineRequestCardProps) {
           <RequestedCall tool={request.tool} args={request.args} />
         )}
       </ul>
-      {open && <MissingDetails missing={request.missing} />}
-      <p className="text-xs tabular-nums text-muted-foreground">{status}</p>
-      {open && failure && <p className="text-xs text-destructive">{failure}</p>}
-      {open && (
-        <div className="flex gap-2">
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => answer.mutate('allow')}
-            disabled={!canAnswer || request.missing.length > 0}
-          >
-            Approve
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => answer.mutate('deny')}
-            disabled={!canAnswer}
-          >
-            Reject
-          </Button>
-        </div>
+      {open ? (
+        <AnswerControls request={request} />
+      ) : (
+        <p className="text-xs text-muted-foreground">{closedSentence(outcome)}</p>
       )}
     </div>
   )
