@@ -2180,6 +2180,8 @@ def _switch_engine(spec: EngineSpec, enabled: Any) -> tuple[Response, int]:
     saved = agent_engines_db.set_enabled(spec.kind, enabled)
     if saved is agent_engines_db.SwitchSaved.KEPT_OFF:
         return _error(engine_run.kept_off_sentence(spec.title), 400)
+    if saved is agent_engines_db.SwitchSaved.UNTESTED:
+        return _error(engine_confinement.test_first_sentence(spec.title), 400)
     if saved is not agent_engines_db.SwitchSaved.SAVED:
         return _error(f"OpenAlgo could not switch {spec.title}. Try again.", 500)
     logger.info("Engine %s %s for chats", spec.kind, "on" if enabled else "off")

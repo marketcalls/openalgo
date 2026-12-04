@@ -893,6 +893,35 @@ def test_a_breach_saved_after_the_enable_check_keeps_the_engine_off(client, engi
     assert saved["enabled"] is False and saved["confinement"] == "cannot_confine"
 
 
+def test_a_program_change_saved_after_the_enable_check_keeps_the_engine_off(
+    client, engines, monkeypatch
+):
+    confine()
+    checked = engine_chat.enable_refusal
+
+    def check_then_change(spec):
+        refusal = checked(spec)
+        assert agent_engines_db.mark_untested(spec.kind)
+        return refusal
+
+    monkeypatch.setattr(engine_chat, "enable_refusal", check_then_change)
+
+    status, body = ask(client, "put", f"{ENGINES}/claude_code", {"enabled": True})
+
+    assert status == 400 and body["message"] == confinement.test_first_sentence("Claude Code")
+    saved = saved_engine()
+    assert saved["enabled"] is False and saved["confinement"] == "untested"
+
+
+def test_an_engine_never_tested_is_not_switched_on_by_the_write(store):
+    assert agent_engines_db.engine_switch("claude_code").confinement == "untested"
+
+    saved = agent_engines_db.set_enabled("claude_code", True)
+
+    assert saved is agent_engines_db.SwitchSaved.UNTESTED
+    assert agent_engines_db.engine_switch("claude_code").enabled is False
+
+
 def test_saving_the_program_path_again_does_not_clear_a_breach(client, engines, ready):
     set_knobs(engines.home, "claude", turn="tool-calls")
     send(client, ready["id"])

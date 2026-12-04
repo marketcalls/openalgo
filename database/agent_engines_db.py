@@ -177,33 +177,33 @@ class SwitchSaved(StrEnum):
 
     SAVED = "saved"
     KEPT_OFF = "kept_off"
+    UNTESTED = "untested"
     FAILED = "failed"
 
 
 def _switch_on(kind: str) -> SwitchSaved:
-    """Part of :func:`set_enabled`'s transaction: the check that the engine is not
-    kept off is the write's own condition, so a tripwire saved after the
-    caller's check still wins."""
+    """Part of :func:`set_enabled`'s transaction: that the engine passed its safety
+    Test is the write's own condition, so a tripwire or a changed program saved
+    after the caller's check still wins."""
     session = agent_db.db_session
     updated = (
         session.query(AgEngine)
-        .filter(AgEngine.kind == kind, AgEngine.confinement != "cannot_confine")
+        .filter(AgEngine.kind == kind, AgEngine.confinement == "confined")
         .update({"enabled": True, "updated_at": agent_db.utcnow()}, synchronize_session=False)
     )
     if updated:
         return SwitchSaved.SAVED
-    if session.query(AgEngine.kind).filter(AgEngine.kind == kind).first() is not None:
-        return SwitchSaved.KEPT_OFF
-    session.add(AgEngine(kind=kind, enabled=True))
-    return SwitchSaved.SAVED
+    confinement = session.query(AgEngine.confinement).filter(AgEngine.kind == kind).scalar()
+    return SwitchSaved.KEPT_OFF if confinement == "cannot_confine" else SwitchSaved.UNTESTED
 
 
 def set_enabled(kind: str, enabled: bool) -> SwitchSaved:
     """Switch ``kind`` on or off for chats. The caller has checked that it may be on.
 
     Returns:
-        ``SAVED``; ``KEPT_OFF`` when it is to be switched on and a breach of
-        confinement is saved for it; ``FAILED`` when it could not be written.
+        ``SAVED``; when it is to be switched on, ``KEPT_OFF`` for a breach of
+        confinement saved for it and ``UNTESTED`` for an engine not saved as
+        having passed its safety Test; ``FAILED`` when it could not be written.
     """
     session = agent_db.db_session
     for attempt in range(2):
@@ -216,7 +216,7 @@ def set_enabled(kind: str, enabled: bool) -> SwitchSaved:
                     synchronize_session=False,
                 )
                 outcome = SwitchSaved.SAVED
-            if outcome is SwitchSaved.KEPT_OFF:
+            if outcome is not SwitchSaved.SAVED:
                 session.rollback()
             else:
                 session.commit()

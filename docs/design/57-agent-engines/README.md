@@ -2281,7 +2281,11 @@ filled in, with its confinement verdict beside it; and these cases:
     turn it off, and each turn on it is refused with "Run the safety test for
     <title> in Settings, Engines, before chatting with it." Codex and Grok
     Build answer "<title> chats come in a later update." for Enable and Test.
-  - **The M3 safeguards under the Test.** "Add as model" needs the engine on
+  - **The M3 safeguards under the Test.** Switching on is a conditional
+    update that needs the row saved as `confined`, so a breach or a changed
+    program saved after the route's check still wins: the route answers with
+    the kept-off sentence for `cannot_confine` and the run-the-test sentence
+    otherwise. "Add as model" needs the engine on
     and `confined` (a 400 before any row is written otherwise, even for an
     engine switched on under the preview), and the setup gate needs a row's
     engine to be on and `confined`. The engine prompt pins its session
