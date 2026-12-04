@@ -120,7 +120,9 @@ def test_a_reader_never_sees_two_refreshes_mixed(stubbed):
             if states and (len(versions) != 1 or len(states) != len(all_specs())):
                 problems.append(f"mixed snapshot {versions}")
             if states:
-                generation = int(next(iter(versions)).split(".")[0])
+                version = next(iter(versions))
+                assert version is not None
+                generation = int(version.split(".")[0])
                 if generation < last:
                     problems.append(f"went back from {last} to {generation}")
                 last = generation

@@ -15,6 +15,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 import pytz
@@ -187,7 +188,13 @@ def approve(home: Path, cli: str) -> None:
     (home / ".oa-fake" / f"{cli}-approve").write_text("", encoding="utf-8")
 
 
-def assert_sentence(message: str) -> None:
+def saved_engines() -> dict[str, dict[str, Any]]:
+    settings = agent_db.engine_settings()
+    assert settings is not None
+    return settings
+
+
+def assert_sentence(message: str | None) -> None:
     assert isinstance(message, str) and message.strip()
     assert message.rstrip().endswith((".", ")")) or ":" in message, message
     assert not re.search(r"Traceback|Exception|[{}\[\]]", message), message
@@ -378,7 +385,7 @@ def test_a_program_path_is_saved_once_it_answers_as_that_engine(client, engines)
     assert status == 200, body
     assert body["data"]["kind"] == "codex" and body["data"]["cli_path"] == str(other)
     assert body["message"] == f"Codex 0.167.0 found at {other}."
-    assert agent_db.engine_settings()["codex"]["cli_path"] == str(other)
+    assert saved_engines()["codex"]["cli_path"] == str(other)
 
     assert wait_until(lambda: not discovery._in_flight, timeout=90)
     codex = rows(ask(client, "get", ENGINES)[1]["data"])["codex"]
@@ -429,7 +436,7 @@ def test_null_or_empty_goes_back_to_the_automatic_search(client, engines, cleare
     assert status == 200
     assert body["message"] == "Codex goes back to the automatic search."
     assert body["data"]["cli_path"] is None
-    assert agent_db.engine_settings()["codex"]["cli_path"] is None
+    assert saved_engines()["codex"]["cli_path"] is None
 
 
 @pytest.mark.parametrize(
@@ -776,7 +783,7 @@ def test_the_store_keeps_one_row_per_engine_and_resets_it_on_a_new_path(store):
     row.enabled, row.confinement, row.confined_fingerprint = True, "confined", "abc"
     store.commit()
     assert agent_db.set_engine_cli_path("codex", "/opt/codex/bin/codex") == (True, None)
-    assert agent_db.engine_settings()["codex"]["enabled"] is True
+    assert saved_engines()["codex"]["enabled"] is True
 
     assert agent_db.set_engine_cli_path("codex", "/usr/local/bin/codex") == (True, None)
     store.expire_all()
@@ -785,10 +792,10 @@ def test_the_store_keeps_one_row_per_engine_and_resets_it_on_a_new_path(store):
 
     row.confinement = "something-else"
     store.commit()
-    assert agent_db.engine_settings()["codex"]["confinement"] == "untested"
+    assert saved_engines()["codex"]["confinement"] == "untested"
 
     assert agent_db.set_engine_cli_path("codex", None) == (True, None)
-    assert agent_db.engine_settings()["codex"]["cli_path"] is None
+    assert saved_engines()["codex"]["cli_path"] is None
 
 
 @pytest.mark.parametrize(

@@ -74,6 +74,9 @@ def _live_models(say: Callable[[str], None]) -> list[str]:
 
 
 def _one_turn(slug: str, say: Callable[[str], None]) -> bool:
+    import httpx
+    import openai
+
     from services.agent import chatgpt_plan, litellm_loader
 
     litellm = litellm_loader.load()
@@ -93,7 +96,7 @@ def _one_turn(slug: str, say: Callable[[str], None]) -> bool:
                 delta = getattr(choice, "delta", None)
                 if delta is not None and getattr(delta, "content", None):
                     pieces.append(delta.content)
-    except Exception as exc:
+    except (openai.OpenAIError, httpx.HTTPError, OSError, ValueError) as exc:
         detail = str(exc).replace(token, "[redacted]")[:300]
         say(f"Responses request:  failed ({type(exc).__name__}: {detail})")
         return False

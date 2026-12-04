@@ -461,7 +461,10 @@ def _record(
     expires_in = body.get("expires_in")
     token_type = body.get("token_type")
     if (
-        not all(isinstance(value, str) and value for value in (access, refresh, id_token))
+        not isinstance(access, str)
+        or not isinstance(refresh, str)
+        or not isinstance(id_token, str)
+        or not (access and refresh and id_token)
         or not isinstance(token_type, str)
         or token_type.lower() != "bearer"
         or isinstance(expires_in, bool)
@@ -469,7 +472,8 @@ def _record(
         or not 0 < expires_in <= 86_400
     ):
         raise ToolError(INCOMPLETE)
-    granted = body.get("scope") if isinstance(body.get("scope"), str) else params.get("scope", "")
+    scope = body.get("scope")
+    granted = scope if isinstance(scope, str) else params.get("scope", "")
     scopes = granted.split()
     if DIRECT_SCOPE not in scopes:
         raise ToolError(NO_PLAN)
@@ -556,7 +560,8 @@ def upload(
             UPLOAD_TIMEOUT_SECONDS,
             "your OpenAlgo server",
         )
-        message = body.get("message") if isinstance(body.get("message"), str) else ""
+        answered = body.get("message")
+        message = answered if isinstance(answered, str) else ""
         if status == 200 and body.get("status") == "success":
             say(message or "ChatGPT is connected to your OpenAlgo server.")
             return True

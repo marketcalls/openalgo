@@ -61,6 +61,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import sys
 import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
@@ -72,6 +73,7 @@ from typing import Any
 from services.agent.engines import procs
 from services.agent.engines.procs import (
     PATH_PROBE_OUTPUT_CAP,
+    ProbeCapture,
     ScratchRootError,
     child_env,
     probe_dirs,
@@ -243,8 +245,7 @@ def login_shell_path(source: Mapping[str, str] | None = None) -> list[str]:
         cwd=cwd,
         timeout=LOGIN_SHELL_TIMEOUT_S,
         purpose="path_probe",
-        cap=PATH_PROBE_OUTPUT_CAP,
-        capture_stderr=False,
+        capture=ProbeCapture(cap=PATH_PROBE_OUTPUT_CAP, stderr=False),
     )
     if out.returncode != 0:
         return []
@@ -934,20 +935,29 @@ def command_context(
     source = os.environ if source is None else source
     home = source.get("HOME") or str(Path.home())
     user = source.get("USER") or source.get("LOGNAME") or ""
-    account_home = None
-    try:
-        import pwd
-
-        entry = pwd.getpwuid(os.getuid())
-        user, account_home = entry.pw_name, entry.pw_dir
-    except (ImportError, KeyError):
-        pass
+    account_home: str | None = None
+    account = _process_account()
+    if account is not None:
+        user, account_home = account
     # systemd sets INVOCATION_ID in every unit it starts (systemd 232 and later).
     service = bool(source.get("INVOCATION_ID"))
     other_home = account_home is not None and _norm(account_home) != _norm(home)
     if user and (remote_client or service or other_home):
         return CommandContext(platform, run_as=user, home=home)
     return CommandContext(platform)
+
+
+def _process_account() -> tuple[str, str] | None:
+    """This process's account name and home from the password database, or None."""
+    if sys.platform == "win32":
+        return None
+    import pwd
+
+    try:
+        entry = pwd.getpwuid(os.getuid())
+    except KeyError:
+        return None
+    return entry.pw_name, entry.pw_dir
 
 
 def _join(words: list[str], platform: str) -> str:

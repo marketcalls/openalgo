@@ -83,6 +83,20 @@ def login(
     mode = settings.get("login", "happy")
     if settings.get("login_grandchild"):
         _grandchild(cli)
+    early = _before_prompt(mode, settings)
+    if early is not None:
+        return early
+    shown = page
+    if mode == "off-allowlist":
+        shown = off_allowlist
+    elif mode == "complete" and complete is not None:
+        shown = complete
+    fake.err(render(shown, code))
+    return _after_prompt(cli, mode, settings)
+
+
+def _before_prompt(mode: str, settings: dict) -> int | None:
+    """What ``mode`` does before the page and code: an exit code, or None to go on."""
     if mode == "old":
         fake.err(f"error: unexpected argument '--device-auth' found\n{LEAK_LINE}\n")
         return 2
@@ -98,12 +112,11 @@ def login(
         fake.hang()
     if mode == "slow":
         time.sleep(float(settings.get("sleep", 5)))
-    shown = page
-    if mode == "off-allowlist":
-        shown = off_allowlist
-    elif mode == "complete" and complete is not None:
-        shown = complete
-    fake.err(render(shown, code))
+    return None
+
+
+def _after_prompt(cli: str, mode: str, settings: dict) -> int:
+    """What ``mode`` does once the page and code are shown."""
     if mode in ("off-allowlist", "never-finishes"):
         fake.hang()
     if mode == "declined":

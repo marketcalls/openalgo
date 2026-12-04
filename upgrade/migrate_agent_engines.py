@@ -33,20 +33,29 @@ import sys
 UPGRADE_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, UPGRADE_DIR)
 
-import migrate_agent  # noqa: E402
-from sqlalchemy import create_engine, inspect  # noqa: E402
-from sqlalchemy.pool import NullPool  # noqa: E402
+import migrate_agent
+from sqlalchemy import create_engine, inspect
+from sqlalchemy.engine import Engine
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.pool import NullPool
 
 ENGINE_TABLES = ("ag_engine",)
+#: What reading the agent models raises on a half-finished install: importing
+#: them needs every package and a valid API_KEY_PEPPER (RuntimeError), and
+#: builds an engine from DATABASE_URL; the database itself may be unreadable.
+MODEL_READ_ERRORS = (ImportError, RuntimeError, OSError, SQLAlchemyError)
+
+#: ``(table, name, detail)`` rows, as ``migrate_agent.schema_drift`` reports them.
+type DriftRows = list[tuple[str, str, str]]
 
 
-def missing_tables(engine):
+def missing_tables(engine: Engine) -> list[str]:
     """The engine tables not in the database yet, in :data:`ENGINE_TABLES` order."""
     present = set(inspect(engine).get_table_names())
     return [table for table in ENGINE_TABLES if table not in present]
 
 
-def status(engine, db_url):
+def status(engine: Engine, db_url: str) -> bool:
     """Report what would change, without changing anything.
 
     Returns:
@@ -57,17 +66,13 @@ def status(engine, db_url):
 
     path = migrate_agent.sqlite_file(db_url)
     if path is not None and not os.path.exists(path):
-        for table in ENGINE_TABLES:
-            print(f"  {table:<22} MISSING")
-        print("-" * 46)
-        print("Database file does not exist yet. Not created: --status changes nothing.")
-        print(f"Migration needed. Would create {len(ENGINE_TABLES)} table(s).")
+        _report_no_database_file()
         return False
 
     try:
         absent = missing_tables(engine)
         columns, indexes, rebuilds = migrate_agent.schema_drift(engine, ENGINE_TABLES)
-    except Exception as exc:
+    except MODEL_READ_ERRORS as exc:
         print("-" * 46)
         print(f"Could not read the agent models: {type(exc).__name__}: {exc}")
         print("Nothing was changed. Fix the installation and run --status again.")
@@ -80,6 +85,21 @@ def status(engine, db_url):
     if not absent and not columns and not indexes and not rebuilds:
         print("Up to date. Nothing to do.")
         return True
+    _report_pending(absent, columns, indexes, rebuilds)
+    return False
+
+
+def _report_no_database_file() -> None:
+    for table in ENGINE_TABLES:
+        print(f"  {table:<22} MISSING")
+    print("-" * 46)
+    print("Database file does not exist yet. Not created: --status changes nothing.")
+    print(f"Migration needed. Would create {len(ENGINE_TABLES)} table(s).")
+
+
+def _report_pending(
+    absent: list[str], columns: DriftRows, indexes: DriftRows, rebuilds: DriftRows
+) -> None:
     if absent:
         print(f"Migration needed. Would create {len(absent)} table(s):")
         for table in absent:
@@ -96,10 +116,9 @@ def status(engine, db_url):
         print(f"Cannot be applied in place ({len(rebuilds)}); the table needs rebuilding:")
         for table, what, reason in rebuilds:
             print(f"  {table}: {what} - {reason}")
-    return False
 
 
-def apply(engine):
+def apply(engine: Engine) -> bool:
     """Create the engine tables that are missing and repair what has drifted.
 
     Returns:
@@ -109,7 +128,7 @@ def apply(engine):
     try:
         metadata = migrate_agent.load_metadata()
         absent = missing_tables(engine)
-    except Exception as exc:
+    except MODEL_READ_ERRORS as exc:
         print(f"  [FAIL] Could not read the agent models: {type(exc).__name__}: {exc}")
         return False
 
@@ -120,7 +139,7 @@ def apply(engine):
                 tables=[metadata.tables[name] for name in absent],
                 checkfirst=True,
             )
-        except Exception as exc:
+        except SQLAlchemyError as exc:
             print(f"  [FAIL] Could not create the agent engine tables: {exc}")
             return False
         still_missing = missing_tables(engine)
@@ -146,7 +165,7 @@ def apply(engine):
     return migrate_agent.apply_drift(engine, columns, indexes)
 
 
-def main():
+def main() -> int:
     """Entry point.
 
     Returns:

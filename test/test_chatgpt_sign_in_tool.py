@@ -36,6 +36,7 @@ TOOL_PATH = Path(__file__).resolve().parents[1] / "scripts" / "chatgpt_sign_in.p
 
 def _load_tool():
     spec = importlib.util.spec_from_file_location("chatgpt_sign_in_tool", TOOL_PATH)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -50,6 +51,7 @@ def query(url: str) -> dict[str, str]:
 
 def get(url: str) -> tuple[int, str | None]:
     parts = urlsplit(url)
+    assert parts.hostname is not None, url
     connection = http.client.HTTPConnection(parts.hostname, parts.port, timeout=10)
     try:
         target = parts.path + (f"?{parts.query}" if parts.query else "")

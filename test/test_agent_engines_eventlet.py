@@ -201,7 +201,7 @@ def test_a_flooding_probe_on_the_probe_thread_leaves_the_hub_ticking(engines):
                 cwd=cwd,
                 timeout=30,
                 purpose="path_probe",
-                cap=4096,
+                capture=procs.ProbeCapture(cap=4096),
             )
 
         start = time.monotonic()

@@ -24,8 +24,8 @@ Public functions
     Read and validate every folder under ``root`` now, logging each skip. Not
     cached.
 ``scan_modules(root=None) -> ModuleScan``
-    The same without logging: the valid modules and the skipped folders with
-    their reasons.
+    The same without logging the skips: the valid modules and the skipped
+    folders with their reasons.
 ``validate_module(path, *, require_fixture=True) -> ConnectorModule``
     Validate one folder. Raises :class:`ModuleInvalid` with the reason. The
     check script passes ``require_fixture=False`` while it records the fixture.
@@ -1020,6 +1020,79 @@ def _examples(folder: Path, servers: Sequence[ModuleServer]) -> Mapping[str, str
 # ---------------------------------------------------------------------------
 
 
+def _module_folder(path: Path) -> Path:
+    folder = Path(path)
+    if folder.is_symlink() or folder.is_junction() or not folder.is_dir():
+        raise ModuleInvalid("a module must be a plain folder")
+    if not _SLUG.match(folder.name):
+        raise ModuleInvalid(
+            "the folder name must be a slug of 2 to 24 lower-case letters and digits, "
+            "starting with a letter"
+        )
+    return folder
+
+
+def _manifest_slug(manifest: Mapping[str, Any], folder: Path) -> str:
+    version = manifest["schema_version"]
+    if isinstance(version, bool) or version != SCHEMA_VERSION or not isinstance(version, int):
+        raise ModuleInvalid(f"{MANIFEST} schema_version must be {SCHEMA_VERSION}")
+    slug = manifest["slug"]
+    if not isinstance(slug, str) or not _SLUG.match(slug):
+        raise ModuleInvalid(
+            f"{MANIFEST} slug must be 2 to 24 lower-case letters and digits, starting with a letter"
+        )
+    if slug in _RESERVED_SLUGS:
+        raise ModuleInvalid(f"{MANIFEST} slug {slug} is reserved for OpenAlgo itself")
+    if slug != folder.name:
+        raise ModuleInvalid(f"{MANIFEST} slug {slug} does not match the folder name")
+    return slug
+
+
+def _support_email(value: Any) -> str:
+    if not isinstance(value, str) or len(value) > 254 or not _EMAIL.match(value):
+        raise ModuleInvalid(f"{MANIFEST} support_email must be an email address")
+    return value
+
+
+def _module_version(value: Any) -> str:
+    if not isinstance(value, str) or not _SEMVER.match(value):
+        raise ModuleInvalid(f"{MANIFEST} module_version must be a semantic version such as 1.0.0")
+    return value
+
+
+def _default_enabled(value: Any, slug: str) -> bool:
+    if not isinstance(value, bool):
+        raise ModuleInvalid(f"{MANIFEST} default_enabled must be true or false")
+    if value and slug not in DEFAULT_ON_SLUGS:
+        raise ModuleInvalid(
+            f"{MANIFEST} default_enabled must be false; vendor modules start switched off"
+        )
+    return value
+
+
+def _logo_fields(manifest: Mapping[str, Any]) -> tuple[str | None, str]:
+    """The logo's file name, or None without one, and its notice ("" without one)."""
+    has_logo = "logo" in manifest
+    if has_logo != ("logo_notice" in manifest):
+        raise ModuleInvalid(f"{MANIFEST} must give logo and logo_notice together, or neither")
+    if not has_logo:
+        return None, ""
+    logo_name = manifest["logo"]
+    if logo_name not in LOGO_TYPES:
+        raise ModuleInvalid(f"{MANIFEST} logo must be logo.png or logo.webp")
+    return logo_name, _text(manifest["logo_notice"], f"{MANIFEST} logo_notice", 300)
+
+
+def _module_servers(raw_servers: Any, slug: str, vendor: str) -> tuple[ModuleServer, ...]:
+    if not isinstance(raw_servers, list) or not 1 <= len(raw_servers) <= MAX_SERVERS:
+        raise ModuleInvalid(f"{MANIFEST} servers must list 1 to {MAX_SERVERS} servers")
+    servers = tuple(_server(raw, index, slug, vendor) for index, raw in enumerate(raw_servers))
+    keys = [server.key for server in servers]
+    if len(set(keys)) != len(keys):
+        raise ModuleInvalid(f"{MANIFEST} gives two servers the same key")
+    return servers
+
+
 def validate_module(path: Path, *, require_fixture: bool = True) -> ConnectorModule:
     """Validate one module folder and return it as immutable data.
 
@@ -1034,67 +1107,22 @@ def validate_module(path: Path, *, require_fixture: bool = True) -> ConnectorMod
     Raises:
         ModuleInvalid: The first rule the folder breaks.
     """
-    folder = Path(path)
-    if folder.is_symlink() or folder.is_junction() or not folder.is_dir():
-        raise ModuleInvalid("a module must be a plain folder")
-    if not _SLUG.match(folder.name):
-        raise ModuleInvalid(
-            "the folder name must be a slug of 2 to 24 lower-case letters and digits, "
-            "starting with a letter"
-        )
+    folder = _module_folder(path)
     manifest = _read_json(folder / MANIFEST, MANIFEST, _MAX_MANIFEST_BYTES)
     _fields(manifest, MANIFEST, _TOP_REQUIRED, _TOP_OPTIONAL)
     _refuse_secrets(manifest, MANIFEST)
 
-    version = manifest["schema_version"]
-    if isinstance(version, bool) or version != SCHEMA_VERSION or not isinstance(version, int):
-        raise ModuleInvalid(f"{MANIFEST} schema_version must be {SCHEMA_VERSION}")
-    slug = manifest["slug"]
-    if not isinstance(slug, str) or not _SLUG.match(slug):
-        raise ModuleInvalid(
-            f"{MANIFEST} slug must be 2 to 24 lower-case letters and digits, starting with a letter"
-        )
-    if slug in _RESERVED_SLUGS:
-        raise ModuleInvalid(f"{MANIFEST} slug {slug} is reserved for OpenAlgo itself")
-    if slug != folder.name:
-        raise ModuleInvalid(f"{MANIFEST} slug {slug} does not match the folder name")
+    slug = _manifest_slug(manifest, folder)
     vendor = _text(manifest["vendor"], f"{MANIFEST} vendor", 100)
     homepage, _ = _https_url(manifest["homepage"], f"{MANIFEST} homepage")
     terms_url, _ = _https_url(manifest["terms_url"], f"{MANIFEST} terms_url")
     privacy_url, _ = _https_url(manifest["privacy_url"], f"{MANIFEST} privacy_url")
-    email = manifest["support_email"]
-    if not isinstance(email, str) or len(email) > 254 or not _EMAIL.match(email):
-        raise ModuleInvalid(f"{MANIFEST} support_email must be an email address")
+    email = _support_email(manifest["support_email"])
     disclaimer = _text(manifest["data_disclaimer"], f"{MANIFEST} data_disclaimer", 400)
-    module_version = manifest["module_version"]
-    if not isinstance(module_version, str) or not _SEMVER.match(module_version):
-        raise ModuleInvalid(f"{MANIFEST} module_version must be a semantic version such as 1.0.0")
-    default_enabled = manifest["default_enabled"]
-    if not isinstance(default_enabled, bool):
-        raise ModuleInvalid(f"{MANIFEST} default_enabled must be true or false")
-    if default_enabled and slug not in DEFAULT_ON_SLUGS:
-        raise ModuleInvalid(
-            f"{MANIFEST} default_enabled must be false; vendor modules start switched off"
-        )
-
-    has_logo = "logo" in manifest
-    if has_logo != ("logo_notice" in manifest):
-        raise ModuleInvalid(f"{MANIFEST} must give logo and logo_notice together, or neither")
-    logo_name: str | None = None
-    logo_notice = ""
-    if has_logo:
-        logo_name = manifest["logo"]
-        if logo_name not in LOGO_TYPES:
-            raise ModuleInvalid(f"{MANIFEST} logo must be logo.png or logo.webp")
-        logo_notice = _text(manifest["logo_notice"], f"{MANIFEST} logo_notice", 300)
-
-    raw_servers = manifest["servers"]
-    if not isinstance(raw_servers, list) or not 1 <= len(raw_servers) <= MAX_SERVERS:
-        raise ModuleInvalid(f"{MANIFEST} servers must list 1 to {MAX_SERVERS} servers")
-    servers = tuple(_server(raw, index, slug, vendor) for index, raw in enumerate(raw_servers))
-    keys = [server.key for server in servers]
-    if len(set(keys)) != len(keys):
-        raise ModuleInvalid(f"{MANIFEST} gives two servers the same key")
+    module_version = _module_version(manifest["module_version"])
+    default_enabled = _default_enabled(manifest["default_enabled"], slug)
+    logo_name, logo_notice = _logo_fields(manifest)
+    servers = _module_servers(manifest["servers"], slug, vendor)
 
     _check_layout(folder, logo_name)
     _check_readme(folder)
@@ -1135,7 +1163,7 @@ def scan_modules(
     *,
     validate: Callable[[Path], ConnectorModule] | None = None,
 ) -> ModuleScan:
-    """Read every folder under ``root`` without logging.
+    """Read every folder under ``root`` without logging the skips.
 
     Args:
         root: The modules folder. Defaults to :data:`MODULES_DIR`.
@@ -1160,6 +1188,9 @@ def scan_modules(
             skipped.append(SkippedModule(name=name, reason=str(exc)))
             continue
         except Exception as exc:
+            # One vendor folder must never cost the others. The error is kept, and
+            # logged at error level by the caller that publishes this scan.
+            logger.debug("Connector module %s could not be read", name, exc_info=True)
             skipped.append(SkippedModule(name=name, reason="it could not be read", error=exc))
             continue
         clash = sorted(keys & {server.key for server in module.servers})
@@ -1228,9 +1259,11 @@ def loaded_modules() -> tuple[ConnectorModule, ...]:
             logger.exception("The connector modules folder could not be read; none is loaded")
         return ()
     with _loaded_lock:
-        published = _loaded is None
-        if published:
+        if _loaded is None:
             _loaded = scan.modules
+            published = True
+        else:
+            published = False
         result = _loaded
     if published:
         _log_skipped(scan.skipped)

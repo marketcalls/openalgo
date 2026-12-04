@@ -31,6 +31,7 @@ import os
 import re
 import signal
 import stat
+import sys
 import time
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -212,7 +213,14 @@ def _default_scratch_root(source: Mapping[str, str]) -> Path:
             base = Path(local) / "OpenAlgo"
         return Path(base) / "engines"
     base = SCRATCH_BASE if SCRATCH_BASE is not None else Path("/tmp")
-    return Path(base) / f"openalgo-engines-{os.getuid()}"
+    return Path(base) / f"openalgo-engines-{_posix_uid()}"
+
+
+def _posix_uid() -> int:
+    """This process's user id, for the POSIX scratch root."""
+    if sys.platform == "win32":
+        raise ScratchRootError("a POSIX user id was asked for on Windows")
+    return os.getuid()
 
 
 def scratch_root_path(source: Mapping[str, str] | None = None) -> Path:
@@ -249,7 +257,7 @@ def _ensure_private_dir(path: Path, *, parents: bool = False) -> Path:
         raise ScratchRootError(f"cannot inspect {path}: {exc.strerror}") from None
     if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
         raise ScratchRootError(f"{path} is a link or not a folder")
-    if info.st_uid != os.getuid():
+    if info.st_uid != _posix_uid():
         raise ScratchRootError(f"{path} belongs to another user")
     if stat.S_IMODE(info.st_mode) != 0o700:
         raise ScratchRootError(f"{path} is open to other users")
@@ -376,13 +384,27 @@ def run_dir(run_id: str) -> Path:
 def check_argv(argv: Iterable[object]) -> list[str]:
     """The argv as a list of strings, or :class:`ArgvRefused`."""
     items = list(argv)
-    if not items or not all(isinstance(item, str) for item in items):
+    words = [item for item in items if isinstance(item, str)]
+    if not items or len(words) != len(items):
         raise ArgvRefused("argv must be a non-empty list of strings")
-    if any("\0" in item for item in items):
+    if any("\0" in word for word in words):
         raise ArgvRefused("argv holds a NUL")
-    if sum(len(item) + 1 for item in items) > ARGV_MAX_CHARS:
+    if sum(len(word) + 1 for word in words) > ARGV_MAX_CHARS:
         raise ArgvRefused(f"argv is longer than {ARGV_MAX_CHARS} characters")
-    return items
+    return words
+
+
+@dataclass(frozen=True)
+class Stdio:
+    """Where a child's standard streams go: :data:`PIPE` or :data:`DEVNULL`, and
+    :data:`STDOUT` for ``stderr`` to merge it into stdout."""
+
+    stdin: int = DEVNULL
+    stdout: int = PIPE
+    stderr: int = PIPE
+
+
+_OUTPUT_PIPED = Stdio()
 
 
 def spawn(
@@ -391,9 +413,7 @@ def spawn(
     env: Mapping[str, str],
     cwd: Path,
     purpose: str,
-    stdin: int = DEVNULL,
-    stdout: int = PIPE,
-    stderr: int = PIPE,
+    stdio: Stdio = _OUTPUT_PIPED,
 ) -> Any:
     """Start a child in its own process group, from a real thread.
 
@@ -406,9 +426,9 @@ def spawn(
     options: dict[str, Any] = {
         "env": dict(env),
         "cwd": str(cwd),
-        "stdin": stdin,
-        "stdout": stdout,
-        "stderr": stderr,
+        "stdin": stdio.stdin,
+        "stdout": stdio.stdout,
+        "stderr": stdio.stderr,
         "close_fds": True,
     }
     if IS_WINDOWS:
@@ -530,6 +550,18 @@ def _collect(proc: Any, pipes: list[_CappedPipe], deadline: float) -> str:
             real_threading.sleep(PROBE_POLL_S)
 
 
+@dataclass(frozen=True)
+class ProbeCapture:
+    """What a probe keeps: at most ``cap`` bytes per pipe, and stderr only
+    when ``stderr`` is True (otherwise it goes to :data:`DEVNULL`)."""
+
+    cap: int = PROBE_OUTPUT_CAP
+    stderr: bool = True
+
+
+_BOTH_STREAMS_CAPPED = ProbeCapture()
+
+
 def run_probe(
     argv: Iterable[str],
     *,
@@ -537,15 +569,14 @@ def run_probe(
     cwd: Path,
     timeout: float,
     purpose: str,
-    cap: int = PROBE_OUTPUT_CAP,
-    capture_stderr: bool = True,
+    capture: ProbeCapture = _BOTH_STREAMS_CAPPED,
 ) -> ProbeOutput:
     """Run a short command to completion, bounded in time and in memory.
 
-    Each pipe keeps at most ``cap`` bytes; a child that writes more has its
-    tree killed at once and comes back ``truncated``. A command still running
-    at ``timeout`` has its tree killed and comes back with ``timed_out``:
-    unknown, never "not installed". Call from a real thread.
+    Each pipe keeps at most ``capture.cap`` bytes; a child that writes more
+    has its tree killed at once and comes back ``truncated``. A command still
+    running at ``timeout`` has its tree killed and comes back with
+    ``timed_out``: unknown, never "not installed". Call from a real thread.
     """
     try:
         proc = spawn(
@@ -553,9 +584,7 @@ def run_probe(
             env=env,
             cwd=cwd,
             purpose=purpose,
-            stdin=DEVNULL,
-            stdout=PIPE,
-            stderr=PIPE if capture_stderr else DEVNULL,
+            stdio=Stdio(stderr=PIPE if capture.stderr else DEVNULL),
         )
     except ArgvRefused:
         logger.exception(f"Refused an engine {purpose} command line")
@@ -572,8 +601,8 @@ def run_probe(
     out: _CappedPipe | None = None
     err: _CappedPipe | None = None
     try:
-        out = _CappedPipe(proc.stdout, cap)
-        err = _CappedPipe(proc.stderr, cap) if capture_stderr else None
+        out = _CappedPipe(proc.stdout, capture.cap)
+        err = _CappedPipe(proc.stderr, capture.cap) if capture.stderr else None
         outcome = _collect(proc, [pipe for pipe in (out, err) if pipe], time.monotonic() + timeout)
         if outcome != "exited":
             kill_tree(proc)
@@ -610,9 +639,12 @@ def wait_exit(proc: Any, timeout: float) -> bool:
     return True
 
 
-def _signal_group(pid: int, sig: int) -> None:
+def _signal_group(pid: int, *, force: bool) -> None:
+    """``SIGTERM``, or ``SIGKILL`` with ``force``, to the child's process group."""
+    if sys.platform == "win32":
+        raise OSError("process groups are signalled on POSIX only")
     try:
-        os.killpg(pid, sig)
+        os.killpg(pid, signal.SIGKILL if force else signal.SIGTERM)
     except (ProcessLookupError, PermissionError):
         pass
 
@@ -624,13 +656,13 @@ def _kill_tree_posix(proc: Any, grace: float) -> bool:
     # follows the reap.
     if proc.returncode is not None:
         return True
-    _signal_group(proc.pid, signal.SIGTERM)
+    _signal_group(proc.pid, force=False)
     if not wait_exit(proc, grace):
-        _signal_group(proc.pid, signal.SIGKILL)
+        _signal_group(proc.pid, force=True)
         if not wait_exit(proc, grace):
             defer_reap(proc)
             return False
-    _signal_group(proc.pid, signal.SIGKILL)
+    _signal_group(proc.pid, force=True)
     return True
 
 
@@ -649,8 +681,7 @@ def _kill_tree_windows(proc: Any, grace: float) -> bool:
             env=child_env(None, "kill", search_path=str(Path(taskkill).parent), tmp_dir=None),
             cwd=Path(taskkill).parent,
             purpose="kill",
-            stdout=DEVNULL,
-            stderr=DEVNULL,
+            stdio=Stdio(stdout=DEVNULL, stderr=DEVNULL),
         )
     except OSError:
         logger.exception("Could not start taskkill to stop an engine process tree")
@@ -811,7 +842,7 @@ class ProbeWorker:
         def job() -> None:
             try:
                 box["value"] = fn()
-            except BaseException as exc:  # noqa: BLE001 - re-raised in the caller
+            except BaseException as exc:  # noqa: BLE001 (handed to the calling thread, which re-raises it)
                 box["error"] = exc
             finally:
                 done.set()

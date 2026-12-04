@@ -68,7 +68,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import scoped_session, sessionmaker
+from sqlalchemy.orm import Mapped, mapped_column, scoped_session, sessionmaker
 
 from database.auth_db import encrypt_token, safe_decrypt_token
 from database.engine_factory import create_db_engine
@@ -358,18 +358,18 @@ class AgEngine(Base):
 
     __tablename__ = "ag_engine"
 
-    kind = Column(String(32), primary_key=True)
-    enabled = Column(Boolean, nullable=False, default=False)
-    cli_path = Column(Text, nullable=True)
-    confinement = Column(String(20), nullable=False, default="untested")
-    confinement_reason = Column(Text, nullable=True)
-    confined_fingerprint = Column(Text, nullable=True)
-    confined_at = Column(DateTime, nullable=True)
+    kind: Mapped[str] = mapped_column(String(32), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    cli_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    confinement: Mapped[str] = mapped_column(String(20), nullable=False, default="untested")
+    confinement_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    confined_fingerprint: Mapped[str | None] = mapped_column(Text, nullable=True)
+    confined_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
-    created_at = Column(
+    created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
     )
-    updated_at = Column(
+    updated_at: Mapped[datetime] = mapped_column(
         DateTime,
         nullable=False,
         default=lambda: datetime.now(UTC).replace(tzinfo=None),
@@ -395,31 +395,31 @@ class AgMcpServer(Base):
 
     __tablename__ = "ag_mcp_server"
 
-    id = Column(Integer, primary_key=True)
-    key = Column(String(32), nullable=False, unique=True, index=True)
-    source = Column(String(16), nullable=False)
-    module_slug = Column(String(24), nullable=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    key: Mapped[str] = mapped_column(String(32), nullable=False, unique=True, index=True)
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    module_slug: Mapped[str | None] = mapped_column(String(24), nullable=True)
 
-    title = Column(String(120), nullable=True)
-    url = Column(Text, nullable=True)
-    description = Column(Text, nullable=True)
-    use_for = Column(Text, nullable=True)
+    title: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    use_for: Mapped[str | None] = mapped_column(Text, nullable=True)
 
-    enabled = Column(Boolean, nullable=False, default=False)
-    header_names = Column(JSON, nullable=True)
-    trusted_tools = Column(JSON, nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    header_names: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    trusted_tools: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
 
-    config_rev = Column(Integer, nullable=False, default=0)
-    tested_rev = Column(Integer, nullable=True)
-    last_test_ok = Column(Boolean, nullable=True)
-    last_tested_at = Column(DateTime, nullable=True)
-    last_test_message = Column(Text, nullable=True)
-    last_test_tools = Column(JSON, nullable=True)
+    config_rev: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    tested_rev: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_test_ok: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    last_tested_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_test_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_test_tools: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
 
-    created_at = Column(
+    created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
     )
-    updated_at = Column(
+    updated_at: Mapped[datetime] = mapped_column(
         DateTime,
         nullable=False,
         default=lambda: datetime.now(UTC).replace(tzinfo=None),

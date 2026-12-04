@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, override
 
 from services.agent import chatgpt_oauth
 from utils.lazy import LazyInit
@@ -235,6 +235,7 @@ def _build_handler_class() -> type:
     class PlanHTTPHandler(HTTPHandler):
         """LiteLLM's HTTP handler for plan turns: one endpoint, rules enforced."""
 
+        @override
         def post(
             self,
             url: str,

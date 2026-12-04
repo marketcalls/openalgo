@@ -12,6 +12,7 @@ import stat
 import sys
 import time
 from pathlib import Path
+from typing import IO
 
 import pytest
 from agent_engines_harness import PROVIDER_KEYS, sample_env_names
@@ -24,6 +25,7 @@ from services.agent.engines.procs import (
     TMP_ENV_NAMES,
     ArgvRefused,
     BoundedBuffer,
+    ProbeCapture,
     ProbeWorker,
     ScratchRootError,
     check_argv,
@@ -35,6 +37,13 @@ from services.agent.engines.spec import PURPOSES, all_specs, get_spec
 
 POSIX_ONLY = pytest.mark.skipif(os.name == "nt", reason="POSIX scratch root and signals")
 WINDOWS_ONLY = pytest.mark.skipif(os.name != "nt", reason="Windows process tree")
+
+
+def posix_uid() -> int:
+    """This process's uid, for the tests of the POSIX scratch root."""
+    if sys.platform == "win32":
+        pytest.skip("POSIX user ids")
+    return os.getuid()
 
 
 def leaky_source(tmp_path: Path) -> dict[str, str]:
@@ -174,7 +183,7 @@ def test_scratch_root_is_under_tmp_whatever_home_install_sh_sets(monkeypatch):
     monkeypatch.setattr(procs, "SCRATCH_BASE", None)
     systemd = {"HOME": "/var/python/openalgo-flask/demo/openalgo/tmp", "TMPDIR": "/x"}
 
-    assert procs.scratch_root_path(systemd) == Path(f"/tmp/openalgo-engines-{os.getuid()}")
+    assert procs.scratch_root_path(systemd) == Path(f"/tmp/openalgo-engines-{posix_uid()}")
 
 
 def test_windows_scratch_root_is_in_the_local_profile(monkeypatch):
@@ -211,7 +220,7 @@ def test_scratch_root_is_created_private(monkeypatch, tmp_path):
 
     assert root.is_dir()
     assert root.parent == tmp_path / "base"
-    if os.name != "nt":
+    if sys.platform != "win32":
         assert stat.S_IMODE(os.lstat(root).st_mode) == 0o700
         assert os.lstat(root).st_uid == os.getuid()
     cwd, tmp = procs.probe_dirs()
@@ -276,7 +285,7 @@ def test_a_linked_scratch_root_is_refused(monkeypatch, tmp_path):
     base.mkdir()
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir(mode=0o700)
-    (base / f"openalgo-engines-{os.getuid()}").symlink_to(elsewhere)
+    (base / f"openalgo-engines-{posix_uid()}").symlink_to(elsewhere)
     monkeypatch.setattr(procs, "SCRATCH_BASE", base)
 
     with pytest.raises(ScratchRootError) as refused:
@@ -284,8 +293,9 @@ def test_a_linked_scratch_root_is_refused(monkeypatch, tmp_path):
     assert refused.value.sentence == procs.SCRATCH_REFUSED
 
 
-@pytest.mark.skipif(os.name != "nt", reason="NTFS junction")
 def test_a_junction_scratch_root_is_refused_on_windows(monkeypatch, tmp_path):
+    if sys.platform != "win32":
+        pytest.skip("NTFS junction")
     import _winapi
 
     base = tmp_path / "base"
@@ -302,8 +312,9 @@ def test_a_junction_scratch_root_is_refused_on_windows(monkeypatch, tmp_path):
 @POSIX_ONLY
 def test_a_scratch_root_open_to_others_is_refused(monkeypatch, tmp_path):
     base = tmp_path / "base"
-    (base / f"openalgo-engines-{os.getuid()}").mkdir(parents=True, mode=0o755)
-    os.chmod(base / f"openalgo-engines-{os.getuid()}", 0o755)
+    root = base / f"openalgo-engines-{posix_uid()}"
+    root.mkdir(parents=True, mode=0o755)
+    os.chmod(root, 0o755)
     monkeypatch.setattr(procs, "SCRATCH_BASE", base)
 
     with pytest.raises(ScratchRootError, match="open to other users"):
@@ -312,7 +323,7 @@ def test_a_scratch_root_open_to_others_is_refused(monkeypatch, tmp_path):
 
 @POSIX_ONLY
 def test_a_scratch_root_owned_by_another_uid_is_refused(monkeypatch, tmp_path):
-    real_uid = os.getuid()
+    real_uid = posix_uid()
     other = real_uid + 1
     base = tmp_path / "base"
     (base / f"openalgo-engines-{other}").mkdir(parents=True, mode=0o700)
@@ -327,7 +338,7 @@ def test_a_scratch_root_owned_by_another_uid_is_refused(monkeypatch, tmp_path):
 def test_a_file_where_the_root_should_be_is_refused(monkeypatch, tmp_path):
     base = tmp_path / "base"
     base.mkdir()
-    name = "engines" if os.name == "nt" else f"openalgo-engines-{os.getuid()}"
+    name = "engines" if os.name == "nt" else f"openalgo-engines-{posix_uid()}"
     (base / name).write_text("not a folder", encoding="utf-8")
     monkeypatch.setattr(procs, "SCRATCH_BASE", base)
 
@@ -382,7 +393,7 @@ def test_run_probe_caps_kept_output(tmp_path):
         cwd=tmp_path,
         timeout=60,
         purpose="path_probe",
-        cap=1024,
+        capture=ProbeCapture(cap=1024),
     )
     assert out.returncode is not None
     assert len(out.stdout) == 1024 and out.truncated and not out.timed_out
@@ -418,7 +429,7 @@ def test_a_child_that_never_stops_writing_is_cut_off_at_the_cap(monkeypatch, tmp
         cwd=tmp_path,
         timeout=60,
         purpose="path_probe",
-        cap=4096,
+        capture=ProbeCapture(cap=4096),
     )
 
     assert out.truncated and not out.timed_out
@@ -444,7 +455,7 @@ def test_a_child_that_trickles_output_still_stops_at_the_deadline(tmp_path):
         cwd=tmp_path,
         timeout=1,
         purpose="path_probe",
-        cap=10_000_000,
+        capture=ProbeCapture(cap=10_000_000),
     )
     assert out.timed_out and not out.truncated
     assert out.returncode is not None
@@ -475,12 +486,12 @@ def test_run_probe_closes_every_pipe_however_the_child_ends(monkeypatch, tmp_pat
             cwd=tmp_path,
             timeout=0.5,
             purpose="path_probe",
-            cap=1024,
+            capture=ProbeCapture(cap=1024),
         )
 
     probe()
     before = open_handles()
-    pipes = []
+    pipes: list[IO[bytes]] = []
     real_spawn = procs.spawn
 
     def spawn(*args, **kwargs):
@@ -539,8 +550,7 @@ def test_kill_tree_stops_the_grandchildren_too(tmp_path):
         env=probe_env(tmp_path),
         cwd=tmp_path,
         purpose="path_probe",
-        stdout=procs.DEVNULL,
-        stderr=procs.DEVNULL,
+        stdio=procs.Stdio(stdout=procs.DEVNULL, stderr=procs.DEVNULL),
     )
     deadline = time.monotonic() + 30
     while not (pid_file.exists() and pid_file.read_text()) and time.monotonic() < deadline:
@@ -567,12 +577,11 @@ def test_kill_tree_on_a_reaped_child_signals_nothing(monkeypatch, tmp_path):
         env=probe_env(tmp_path),
         cwd=tmp_path,
         purpose="path_probe",
-        stdout=procs.DEVNULL,
-        stderr=procs.DEVNULL,
+        stdio=procs.Stdio(stdout=procs.DEVNULL, stderr=procs.DEVNULL),
     )
     proc.wait(timeout=30)
     signalled = []
-    monkeypatch.setattr(procs, "_signal_group", lambda *a: signalled.append(a))
+    monkeypatch.setattr(procs, "_signal_group", lambda *a, **k: signalled.append(a))
     monkeypatch.setattr(procs, "spawn", lambda *a, **k: signalled.append(a))
 
     assert kill_tree(proc)

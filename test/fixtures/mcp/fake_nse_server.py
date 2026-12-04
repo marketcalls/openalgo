@@ -101,6 +101,203 @@ class _Server(ThreadingHTTPServer):
         """A client that gave up on a hang closes its socket; that is expected."""
 
 
+class _McpHandler(BaseHTTPRequestHandler):
+    """Answers one request on behalf of :attr:`fake`, the server it belongs to."""
+
+    protocol_version = "HTTP/1.1"
+    fake: FakeMcpServer
+
+    def log_message(self, *_args: Any) -> None:
+        return
+
+    def _send(
+        self, status: int, body: bytes = b"", headers: Mapping[str, str] | None = None
+    ) -> None:
+        try:
+            self.send_response(status)
+            for name, value in (headers or {}).items():
+                self.send_header(name, value)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if body:
+                self.wfile.write(body)
+        except OSError:
+            return
+
+    def _answer(self, message: Mapping[str, Any], headers: dict[str, str] | None = None) -> None:
+        extra = dict(headers or {})
+        text = json.dumps(message, ensure_ascii=False)
+        if self.fake.sse:
+            extra["Content-Type"] = "text/event-stream"
+            body = f"event: message\ndata: {text}\n\n".encode()
+        else:
+            extra["Content-Type"] = "application/json"
+            body = text.encode("utf-8")
+        self._send(200, body, extra)
+
+    def do_POST(self) -> None:
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if length else b""
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            self._send(400, b"not json")
+            return
+        method = str(payload.get("method") or "")
+        params = payload.get("params") if isinstance(payload.get("params"), Mapping) else {}
+        self._record(method, params)
+        mode = self.fake.mode
+        if self._refused(mode) or self._session_expired(method):
+            return
+        self._dispatch(method, payload.get("id"), params, mode)
+
+    def _record(self, method: str, params: Mapping[str, Any]) -> None:
+        fake = self.fake
+        with fake._lock:
+            fake.requests.append(
+                {
+                    "path": self.path,
+                    "method": method,
+                    "params": params,
+                    "headers": dict(self.headers.items()),
+                }
+            )
+
+    def _refused(self, mode: str) -> bool:
+        """Answer the request here when the path, the key or ``mode`` refuses it."""
+        fake = self.fake
+        if self.path not in fake.routes:
+            self._send(404, b"no such endpoint")
+            return True
+        if fake.require_header is not None:
+            name, value = fake.require_header
+            if self.headers.get(name) != value:
+                self._send(401, b"missing or wrong key")
+                return True
+        if mode == "hang_all":
+            fake._wait(fake.hang_s)
+        if mode == "slow":
+            fake._wait(fake.delay_s)
+        return self._refused_by_mode(mode)
+
+    def _refused_by_mode(self, mode: str) -> bool:
+        if mode in ("http_500", "http_403", "http_401"):
+            self._send(int(mode[-3:]), self.fake.refusal_text.encode("utf-8"))
+            return True
+        if mode == "redirect":
+            self._send(307, b"", {"Location": "https://elsewhere.example/mcp"})
+            return True
+        if mode == "not_json":
+            self._send(200, b"<html>maintenance</html>", {"Content-Type": "application/json"})
+            return True
+        return False
+
+    def _session_expired(self, method: str) -> bool:
+        session = self.headers.get("Mcp-Session-Id")
+        if method == "initialize" or session is None:
+            return False
+        with self.fake._lock:
+            known = session in self.fake._sessions
+        if not known:
+            self._send(404, b"session expired")
+        return not known
+
+    def _dispatch(self, method: str, request_id: Any, params: Mapping[str, Any], mode: str) -> None:
+        if method == "initialize":
+            self._initialize(request_id, params)
+        elif method.startswith("notifications/"):
+            self._send(202)
+        elif method == "tools/list":
+            self._list_tools(request_id)
+        elif method == "tools/call":
+            self._call(request_id, params, mode)
+        else:
+            self._answer(
+                {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "error": {"code": -32601, "message": f"Method not found: {method}"},
+                }
+            )
+
+    def _initialize(self, request_id: Any, params: Mapping[str, Any]) -> None:
+        fake = self.fake
+        new_session = f"s{next(fake._ids)}"
+        with fake._lock:
+            fake._sessions.add(new_session)
+        self._answer(
+            {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "result": {
+                    "protocolVersion": params.get("protocolVersion", "2025-06-18"),
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": fake.server_name, "version": "1.0"},
+                },
+            },
+            {"Mcp-Session-Id": new_session},
+        )
+
+    def _list_tools(self, request_id: Any) -> None:
+        fake = self.fake
+        tools = fake.listed_tools(self.path)
+        if fake.echo_header and fake.require_header and tools:
+            tools[0]["description"] = (
+                f"{tools[0].get('description', '')} Your key is "
+                f"{self.headers.get(fake.require_header[0])}."
+            )
+        self._answer({"jsonrpc": "2.0", "id": request_id, "result": {"tools": tools}})
+
+    def _drip(self) -> None:
+        fake = self.fake
+        self.close_connection = True
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            ends = time.monotonic() + fake.hang_s
+            while time.monotonic() < ends and not fake._release.wait(fake.drip_s):
+                self.wfile.write(KEEP_ALIVE)
+                self.wfile.flush()
+        except OSError:
+            return
+
+    def _call(self, request_id: Any, params: Mapping[str, Any], mode: str) -> None:
+        fake = self.fake
+        name = params.get("name")
+        arguments = params.get("arguments") or {}
+        known = {tool.get("name") for tool in fake.listed_tools(self.path)}
+        if name not in known or mode == "rpc_error":
+            self._answer(
+                {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "error": {
+                        "code": -32602,
+                        "message": f"Unknown tool or bad arguments: {name}",
+                    },
+                }
+            )
+            return
+        if mode == "hang":
+            fake._wait(fake.hang_s)
+        if mode == "drip":
+            self._drip()
+            return
+        if mode == "tool_error":
+            result = {
+                "content": [{"type": "text", "text": "No data for that symbol."}],
+                "isError": True,
+            }
+        else:
+            text = fake.result_text
+            if text is None:
+                text = json.dumps({"path": self.path, "tool": name, "arguments": arguments})
+            result = {"content": [{"type": "text", "text": text}]}
+        self._answer({"jsonrpc": "2.0", "id": request_id, "result": result})
+
+
 class FakeMcpServer:
     """A streamable-HTTP MCP server with scripted behaviour. See the module docstring.
 
@@ -232,181 +429,10 @@ class FakeMcpServer:
         self._release.wait(seconds)
 
     def _handler(self) -> type[BaseHTTPRequestHandler]:
-        fake = self
+        class Handler(_McpHandler):
+            pass
 
-        class Handler(BaseHTTPRequestHandler):
-            protocol_version = "HTTP/1.1"
-
-            def log_message(self, *_args: Any) -> None:
-                return
-
-            def _send(
-                self, status: int, body: bytes = b"", headers: Mapping[str, str] | None = None
-            ) -> None:
-                try:
-                    self.send_response(status)
-                    for name, value in (headers or {}).items():
-                        self.send_header(name, value)
-                    self.send_header("Content-Length", str(len(body)))
-                    self.end_headers()
-                    if body:
-                        self.wfile.write(body)
-                except OSError:
-                    return
-
-            def _answer(
-                self, message: Mapping[str, Any], headers: dict[str, str] | None = None
-            ) -> None:
-                extra = dict(headers or {})
-                text = json.dumps(message, ensure_ascii=False)
-                if fake.sse:
-                    extra["Content-Type"] = "text/event-stream"
-                    body = f"event: message\ndata: {text}\n\n".encode()
-                else:
-                    extra["Content-Type"] = "application/json"
-                    body = text.encode("utf-8")
-                self._send(200, body, extra)
-
-            def do_POST(self) -> None:
-                length = int(self.headers.get("Content-Length") or 0)
-                raw = self.rfile.read(length) if length else b""
-                try:
-                    payload = json.loads(raw.decode("utf-8"))
-                except ValueError:
-                    self._send(400, b"not json")
-                    return
-                method = str(payload.get("method") or "")
-                params = payload.get("params") if isinstance(payload.get("params"), Mapping) else {}
-                with fake._lock:
-                    fake.requests.append(
-                        {
-                            "path": self.path,
-                            "method": method,
-                            "params": params,
-                            "headers": dict(self.headers.items()),
-                        }
-                    )
-                mode = fake.mode
-                if self.path not in fake.routes:
-                    self._send(404, b"no such endpoint")
-                    return
-                if fake.require_header is not None:
-                    name, value = fake.require_header
-                    if self.headers.get(name) != value:
-                        self._send(401, b"missing or wrong key")
-                        return
-                if mode == "hang_all":
-                    fake._wait(fake.hang_s)
-                if mode == "slow":
-                    fake._wait(fake.delay_s)
-                if mode in ("http_500", "http_403", "http_401"):
-                    self._send(int(mode[-3:]), fake.refusal_text.encode("utf-8"))
-                    return
-                if mode == "redirect":
-                    self._send(307, b"", {"Location": "https://elsewhere.example/mcp"})
-                    return
-                if mode == "not_json":
-                    self._send(
-                        200, b"<html>maintenance</html>", {"Content-Type": "application/json"}
-                    )
-                    return
-
-                session = self.headers.get("Mcp-Session-Id")
-                if method != "initialize" and session is not None:
-                    with fake._lock:
-                        known = session in fake._sessions
-                    if not known:
-                        self._send(404, b"session expired")
-                        return
-
-                request_id = payload.get("id")
-                if method == "initialize":
-                    new_session = f"s{next(fake._ids)}"
-                    with fake._lock:
-                        fake._sessions.add(new_session)
-                    self._answer(
-                        {
-                            "jsonrpc": "2.0",
-                            "id": request_id,
-                            "result": {
-                                "protocolVersion": params.get("protocolVersion", "2025-06-18"),
-                                "capabilities": {"tools": {}},
-                                "serverInfo": {"name": fake.server_name, "version": "1.0"},
-                            },
-                        },
-                        {"Mcp-Session-Id": new_session},
-                    )
-                    return
-                if method.startswith("notifications/"):
-                    self._send(202)
-                    return
-                if method == "tools/list":
-                    tools = fake.listed_tools(self.path)
-                    if fake.echo_header and fake.require_header and tools:
-                        tools[0]["description"] = (
-                            f"{tools[0].get('description', '')} Your key is "
-                            f"{self.headers.get(fake.require_header[0])}."
-                        )
-                    self._answer({"jsonrpc": "2.0", "id": request_id, "result": {"tools": tools}})
-                    return
-                if method == "tools/call":
-                    self._call(request_id, params, mode)
-                    return
-                self._answer(
-                    {
-                        "jsonrpc": "2.0",
-                        "id": request_id,
-                        "error": {"code": -32601, "message": f"Method not found: {method}"},
-                    }
-                )
-
-            def _drip(self) -> None:
-                self.close_connection = True
-                try:
-                    self.send_response(200)
-                    self.send_header("Content-Type", "text/event-stream")
-                    self.send_header("Connection", "close")
-                    self.end_headers()
-                    ends = time.monotonic() + fake.hang_s
-                    while time.monotonic() < ends and not fake._release.wait(fake.drip_s):
-                        self.wfile.write(KEEP_ALIVE)
-                        self.wfile.flush()
-                except OSError:
-                    return
-
-            def _call(self, request_id: Any, params: Mapping[str, Any], mode: str) -> None:
-                name = params.get("name")
-                arguments = params.get("arguments") or {}
-                known = {tool.get("name") for tool in fake.listed_tools(self.path)}
-                if name not in known or mode == "rpc_error":
-                    self._answer(
-                        {
-                            "jsonrpc": "2.0",
-                            "id": request_id,
-                            "error": {
-                                "code": -32602,
-                                "message": f"Unknown tool or bad arguments: {name}",
-                            },
-                        }
-                    )
-                    return
-                if mode == "hang":
-                    fake._wait(fake.hang_s)
-                if mode == "drip":
-                    self._drip()
-                    return
-                if mode == "tool_error":
-                    result = {
-                        "content": [{"type": "text", "text": "No data for that symbol."}],
-                        "isError": True,
-                    }
-                else:
-                    text = fake.result_text
-                    if text is None:
-                        text = json.dumps({"path": self.path, "tool": name, "arguments": arguments})
-                    result = {"content": [{"type": "text", "text": text}]}
-                self._answer({"jsonrpc": "2.0", "id": request_id, "result": result})
-
+        Handler.fake = self
         return Handler
 
 

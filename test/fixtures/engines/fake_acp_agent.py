@@ -22,6 +22,8 @@ def load_profile(name: str):
         raise SystemExit(f"bad profile {name!r}")
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "acp_profiles", f"{name}.py")
     spec = importlib.util.spec_from_file_location(f"acp_profile_{name}", path)
+    if spec is None or spec.loader is None:
+        raise SystemExit(f"no profile {name!r}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

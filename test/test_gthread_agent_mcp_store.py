@@ -12,7 +12,7 @@ Each thread uses its own scoped session on one scratch SQLite file.
 
 from __future__ import annotations
 
-import threading
+from concurrent.futures import ThreadPoolExecutor, wait
 
 import pytest
 from sqlalchemy import create_engine
@@ -50,21 +50,22 @@ def rows(monkeypatch, tmp_path):
 
 
 def _on_another_thread(work) -> None:
-    errors: list[BaseException] = []
+    """Run ``work`` as another request on its own thread; its exception fails the test."""
 
     def run() -> None:
         try:
             work()
-        except BaseException as exc:
-            errors.append(exc)
         finally:
             agent_db.db_session.remove()
 
-    thread = threading.Thread(target=run, name="other-request")
-    thread.start()
-    thread.join(30)
-    assert not thread.is_alive(), "the other request did not finish"
-    assert not errors, errors
+    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="other-request")
+    try:
+        request = pool.submit(run)
+        finished, _pending = wait([request], timeout=30)
+        assert finished, "the other request did not finish"
+        request.result()
+    finally:
+        pool.shutdown(wait=False)
 
 
 def _edit() -> None:
@@ -125,7 +126,9 @@ def test_a_switch_on_landing_while_an_edit_is_being_saved_is_undone(monkeypatch,
 
 
 def test_a_test_that_finished_after_an_edit_is_not_recorded(monkeypatch, rows):
-    rev = store.get_row("acme").config_rev
+    row = store.get_row("acme")
+    assert row is not None
+    rev = row.config_rev
     rows.remove()
     _on_another_thread(_edit)
 

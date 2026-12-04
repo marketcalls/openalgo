@@ -249,7 +249,9 @@ def test_codex_links_off_the_allowlist(url):
 def test_grok_links_a_browser_would_open_elsewhere_are_refused(url):
     """A browser reads a backslash as a path separator and decodes a percent-encoded
     host, so each of these would open a site off the allowlist (or an unreadable one)."""
-    assert get_spec("grok").sign_in.link.accept(url) is None
+    link = get_spec("grok").sign_in.link
+    assert link is not None
+    assert link.accept(url) is None
     assert get_spec("grok").sign_in.accept_link(url, "ABCD-1234") is None
 
 

@@ -48,6 +48,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def _load(name: str, path: Path):
     spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None, f"{path} cannot be loaded"
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)
@@ -300,6 +301,17 @@ def with_logo(folder: Path, data: dict[str, Any], name: str, content: bytes) -> 
     (folder / name).write_bytes(content)
 
 
+def _svg_logo(folder: Path, data: dict[str, Any]) -> None:
+    with_logo(folder, data, "logo.png", b"")
+    data.update(logo="logo.svg")
+    (folder / "logo.png").rename(folder / "logo.svg")
+
+
+def _logo_without_notice(folder: Path, data: dict[str, Any]) -> None:
+    with_logo(folder, data, "logo.png", png(256, 256))
+    data.pop("logo_notice")
+
+
 @pytest.fixture(autouse=True)
 def _fresh_modules():
     modules.reset_loaded_modules()
@@ -543,11 +555,7 @@ VECTORS: list[tuple[str, Any, str]] = [
     # Logos
     (
         "an SVG logo",
-        lambda f, d: (
-            with_logo(f, d, "logo.png", b""),
-            d.update(logo="logo.svg"),
-            (f / "logo.png").rename(f / "logo.svg"),
-        ),
+        _svg_logo,
         "logo must be logo.png or logo.webp",
     ),
     (
@@ -604,7 +612,7 @@ VECTORS: list[tuple[str, Any, str]] = [
     ),
     (
         "a logo without its notice",
-        lambda f, d: (with_logo(f, d, "logo.png", png(256, 256)), d.pop("logo_notice")),
+        _logo_without_notice,
         "logo and logo_notice together",
     ),
     (

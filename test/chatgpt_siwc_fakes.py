@@ -259,6 +259,129 @@ class Knobs:
     replies: list[list[dict[str, Any]]] = field(default_factory=list)
 
 
+class _IssuerServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, issuer: SyntheticIssuer) -> None:
+        self.issuer = issuer
+        super().__init__(("127.0.0.1", 0), _IssuerHandler)
+
+
+class _IssuerHandler(BaseHTTPRequestHandler):
+    server: _IssuerServer
+
+    def log_message(self, *_args: Any) -> None:
+        return None
+
+    def _send(self, status: int, body: Any = None) -> None:
+        data = b"" if body is None else json.dumps(body).encode("utf-8")
+        self.send_response(status)
+        if body is not None:
+            self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _bearer_known(self) -> bool:
+        issuer = self.server.issuer
+        header = self.headers.get("Authorization") or ""
+        token = header.removeprefix("Bearer ")
+        with issuer.lock:
+            return header.startswith("Bearer ") and token in issuer.access_tokens
+
+    def _record_inference(self, body: Any) -> None:
+        issuer = self.server.issuer
+        with issuer.lock:
+            issuer.inference.append(
+                {
+                    "method": self.command,
+                    "path": self.path,
+                    "authorization": self.headers.get("Authorization"),
+                    "body": body,
+                }
+            )
+
+    def _models(self) -> None:
+        knobs = self.server.issuer.knobs
+        self._record_inference(None)
+        if knobs.models_delay:
+            time.sleep(knobs.models_delay)
+        if not self._bearer_known():
+            self._send(401, {"detail": "Unauthorized"})
+        elif knobs.models_status != 200:
+            self._send(knobs.models_status, {"detail": "Unavailable"})
+        else:
+            self._send(200, knobs.models_body or {"models": LIVE_MODELS})
+
+    def _responses(self, raw: bytes) -> None:
+        issuer = self.server.issuer
+        body = json.loads(raw.decode("utf-8"))
+        self._record_inference(body)
+        if not self._bearer_known():
+            self._send(401, {"detail": "Unauthorized"})
+            return
+        if issuer.knobs.responses_status is not None:
+            self._send(issuer.knobs.responses_status, issuer.knobs.responses_error)
+            return
+        with issuer.lock:
+            output = issuer.knobs.replies.pop(0) if issuer.knobs.replies else text_reply()
+        data = "".join(
+            f"event: {event['type']}\ndata: {json.dumps(event)}\n\n"
+            for event in _stream_events(str(body.get("model")), output)
+        ).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self) -> None:
+        issuer = self.server.issuer
+        issuer._log("GET", self.path, {})
+        if self.path == "/v1/models":
+            self._models()
+        elif self.path == "/.well-known/jwks.json":
+            if issuer.knobs.jwks_status != 200:
+                self._send(issuer.knobs.jwks_status, {"error": "unavailable"})
+                return
+            self._send(200, issuer.jwks())
+        elif self.path == "/.well-known/openid-configuration":
+            self._send(
+                200,
+                {
+                    "issuer": issuer.origin,
+                    "jwks_uri": f"{issuer.origin}/.well-known/jwks.json",
+                    "revocation_endpoint": issuer.knobs.revocation_endpoint
+                    or f"{issuer.origin}/oauth/revoke",
+                },
+            )
+        else:
+            self._send(404, {"error": "not_found"})
+
+    def do_POST(self) -> None:
+        issuer = self.server.issuer
+        length = int(self.headers.get("Content-Length") or 0)
+        if self.path == "/v1/responses":
+            issuer._log("POST", self.path, {})
+            self._responses(self.rfile.read(length))
+            return
+        raw = self.rfile.read(length).decode("utf-8")
+        form = {key: values[0] for key, values in parse_qs(raw).items()}
+        issuer._log("POST", self.path, form)
+        if self.path == "/api/accounts/oauth/token":
+            status, body = issuer._token(form)
+            self._send(status, body)
+        elif self.path == "/oauth/revoke":
+            with issuer.lock:
+                issuer.revoked.append(form)
+                status = (
+                    issuer.knobs.revoke_statuses.pop(0) if issuer.knobs.revoke_statuses else 200
+                )
+            self._send(status)
+        else:
+            self._send(404, {"error": "not_found"})
+
+
 class SyntheticIssuer:
     """OpenAI's auth server, as far as the sign-in is concerned, on 127.0.0.1."""
 
@@ -275,118 +398,7 @@ class SyntheticIssuer:
         self.access_tokens: set[str] = set()
         self.inference: list[dict[str, Any]] = []
         self.lock = threading.Lock()
-        issuer = self
-
-        class Handler(BaseHTTPRequestHandler):
-            def log_message(self, *_args: Any) -> None:
-                return None
-
-            def _send(self, status: int, body: Any = None) -> None:
-                data = b"" if body is None else json.dumps(body).encode("utf-8")
-                self.send_response(status)
-                if body is not None:
-                    self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
-
-            def _bearer_known(self) -> bool:
-                header = self.headers.get("Authorization") or ""
-                token = header.removeprefix("Bearer ")
-                with issuer.lock:
-                    return header.startswith("Bearer ") and token in issuer.access_tokens
-
-            def _record_inference(self, body: Any) -> None:
-                with issuer.lock:
-                    issuer.inference.append(
-                        {
-                            "method": self.command,
-                            "path": self.path,
-                            "authorization": self.headers.get("Authorization"),
-                            "body": body,
-                        }
-                    )
-
-            def _models(self) -> None:
-                self._record_inference(None)
-                if issuer.knobs.models_delay:
-                    time.sleep(issuer.knobs.models_delay)
-                if not self._bearer_known():
-                    self._send(401, {"detail": "Unauthorized"})
-                elif issuer.knobs.models_status != 200:
-                    self._send(issuer.knobs.models_status, {"detail": "Unavailable"})
-                else:
-                    self._send(200, issuer.knobs.models_body or {"models": LIVE_MODELS})
-
-            def _responses(self, raw: bytes) -> None:
-                body = json.loads(raw.decode("utf-8"))
-                self._record_inference(body)
-                if not self._bearer_known():
-                    self._send(401, {"detail": "Unauthorized"})
-                    return
-                if issuer.knobs.responses_status is not None:
-                    self._send(issuer.knobs.responses_status, issuer.knobs.responses_error)
-                    return
-                with issuer.lock:
-                    output = issuer.knobs.replies.pop(0) if issuer.knobs.replies else text_reply()
-                data = "".join(
-                    f"event: {event['type']}\ndata: {json.dumps(event)}\n\n"
-                    for event in _stream_events(str(body.get("model")), output)
-                ).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "text/event-stream")
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
-
-            def do_GET(self) -> None:
-                issuer._log("GET", self.path, {})
-                if self.path == "/v1/models":
-                    self._models()
-                elif self.path == "/.well-known/jwks.json":
-                    if issuer.knobs.jwks_status != 200:
-                        self._send(issuer.knobs.jwks_status, {"error": "unavailable"})
-                        return
-                    self._send(200, issuer.jwks())
-                elif self.path == "/.well-known/openid-configuration":
-                    self._send(
-                        200,
-                        {
-                            "issuer": issuer.origin,
-                            "jwks_uri": f"{issuer.origin}/.well-known/jwks.json",
-                            "revocation_endpoint": issuer.knobs.revocation_endpoint
-                            or f"{issuer.origin}/oauth/revoke",
-                        },
-                    )
-                else:
-                    self._send(404, {"error": "not_found"})
-
-            def do_POST(self) -> None:
-                length = int(self.headers.get("Content-Length") or 0)
-                if self.path == "/v1/responses":
-                    issuer._log("POST", self.path, {})
-                    self._responses(self.rfile.read(length))
-                    return
-                raw = self.rfile.read(length).decode("utf-8")
-                form = {key: values[0] for key, values in parse_qs(raw).items()}
-                issuer._log("POST", self.path, form)
-                if self.path == "/api/accounts/oauth/token":
-                    status, body = issuer._token(form)
-                    self._send(status, body)
-                elif self.path == "/oauth/revoke":
-                    with issuer.lock:
-                        issuer.revoked.append(form)
-                        status = (
-                            issuer.knobs.revoke_statuses.pop(0)
-                            if issuer.knobs.revoke_statuses
-                            else 200
-                        )
-                    self._send(status)
-                else:
-                    self._send(404, {"error": "not_found"})
-
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.server.daemon_threads = True
+        self.server = _IssuerServer(self)
         self.port = self.server.server_address[1]
         self.origin = f"http://127.0.0.1:{self.port}"
         self.thread = threading.Thread(
@@ -451,7 +463,7 @@ class SyntheticIssuer:
         if key == "rogue":
             return jwt.encode(claims, self.rogue_key, algorithm="RS256", headers={"kid": "rsa-1"})
         if key == "none":
-            return jwt.encode(claims, None, algorithm="none", headers={"kid": "rsa-1"})
+            return jwt.encode(claims, "", algorithm="none", headers={"kid": "rsa-1"})
         return jwt.encode(claims, self.rsa_key, algorithm="RS256", headers={"kid": "rsa-1"})
 
     def access_token(self) -> str:

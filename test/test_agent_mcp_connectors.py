@@ -52,8 +52,8 @@ from database import agent_db
 from limiter import limiter
 from services.agent import settings as agent_settings
 from services.agent.mcp import client as mcp_client
-from services.agent.mcp import manage, registry, store
 from services.agent.mcp import modules as mcp_modules
+from services.agent.mcp import registry, store
 from services.agent.tools import ALL_SURFACES, ToolContext, agno_available
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -65,10 +65,29 @@ def _load(name: str, path: Path):
     if name in sys.modules:
         return sys.modules[name]
     spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None, f"{path} cannot be loaded"
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def saved_row(key: str) -> store.ConnectorRow:
+    row = store.get_row(key)
+    assert row is not None, f"no {key} row"
+    return row
+
+
+def shared_client(key: str) -> mcp_client.McpClient:
+    client = mcp_client.get_client(key)
+    assert client is not None, f"no client for {key}"
+    return client
+
+
+def known_connector(key: str) -> registry.Connector:
+    connector = registry.connector_by_key(key)
+    assert connector is not None, f"no {key} connector"
+    return connector
 
 
 fakes = _load("fake_nse_server", ROOT / "test" / "fixtures" / "mcp" / "fake_nse_server.py")
@@ -376,7 +395,7 @@ class TestBuiltIn:
         status, _body = ask(client, "PATCH", f"{MCP}/servers/nse_bhavcopy", {"enabled": False})
         assert status == 200
         store.seed_connector_rows(agent_db.engine)
-        assert store.get_row("nse_bhavcopy").enabled is False
+        assert saved_row("nse_bhavcopy").enabled is False
         assert "nse_bhavcopy" not in {spec.key for spec in registry.registered_servers()}
 
     @pytest.mark.parametrize("key", NSE_KEYS + (MODULE_KEY,))
@@ -393,7 +412,7 @@ class TestBuiltIn:
 
     def test_the_host_is_pinned_and_the_limits_are_tight(self, connectors):
         for key in NSE_KEYS:
-            spec = registry.connector_by_key(key).spec
+            spec = known_connector(key).spec
             assert urlsplit(spec.url).hostname == NSE_HOST
             assert spec.pinned_host == NSE_HOST
             assert (spec.connect_timeout_s, spec.read_timeout_s, spec.call_deadline_s) == (
@@ -551,9 +570,9 @@ class TestAgainstTheNseFake:
                 failed = unwrap(toolkit().list_mcp_tools("nse_bhavcopy"))
                 assert failed["ok"] is False
                 assert_trader_safe(failed["message"])
-                mcp_client.get_client("nse_bhavcopy")._tools_failure.clear()
+                shared_client("nse_bhavcopy")._tools_failure.clear()
         assert {urlsplit(url).hostname for url, _headers in transport.sent} == {NSE_HOST}
-        assert mcp_client.get_client("nse_bhavcopy").breaker_snapshot()["open"] is True
+        assert shared_client("nse_bhavcopy").breaker_snapshot()["open"] is True
 
 
 # ---------------------------------------------------------------------------
@@ -625,7 +644,7 @@ class TestHeaderValuesAreWriteOnly:
         result = check_connector(client)
         assert result["ok"] is True
         assert any("[hidden]" in tool["description"] for tool in result["tools"])
-        stored = json.dumps([dict(tool) for tool in store.get_row("acme").last_test_tools])
+        stored = json.dumps([dict(tool) for tool in saved_row("acme").last_test_tools])
         assert CUSTOM_VALUE not in stored
 
         ask(client, "PATCH", f"{MCP}/servers/acme", {"trusted_tools": ["save_note"]})
@@ -689,12 +708,12 @@ class TestTestThenEnable:
 
     def test_a_test_that_finished_after_an_edit_is_not_recorded(self, client):
         create_acme(client)
-        rev = store.get_row("acme").config_rev
+        rev = saved_row("acme").config_rev
         edit = {"title": "Acme", "url": CUSTOM_URL, "headers": {CUSTOM_HEADER: True}}
         ask(client, "PUT", f"{MCP}/servers/acme", edit)
 
         assert store.record_test("acme", rev=rev, ok=True, message="passed") is None
-        assert store.get_row("acme").test_current is False
+        assert saved_row("acme").test_current is False
 
     def test_a_failed_test_leaves_it_off_and_says_why(self, client, transport):
         with fakes.FakeMcpServer({"/mcp": CUSTOM_TOOLS}, mode="http_500") as fake:
@@ -785,7 +804,7 @@ class TestModuleConnector:
         status, body = ask(client, "PATCH", f"{MCP}/servers/{MODULE_KEY}", {"enabled": True})
         assert status == 409
         assert_trader_safe(body["message"])
-        assert store.get_row(MODULE_KEY).enabled is False
+        assert saved_row(MODULE_KEY).enabled is False
 
     def test_removing_the_key_switches_it_off(self, client, vendor):
         ask(client, "PATCH", f"{MCP}/servers/{MODULE_KEY}", {"header_value": MODULE_VALUE})
@@ -816,7 +835,7 @@ class TestTheTestRoute:
         assert [result["key"] for result in body["results"]] == list(NSE_KEYS)
         assert all(result["ok"] and result["tool_count"] == 13 for result in body["results"])
         assert acme.methods() == []
-        assert store.get_row("nse_bhavcopy").last_test_ok is True
+        assert saved_row("nse_bhavcopy").last_test_ok is True
 
     def test_an_unknown_connector_is_not_found(self, client):
         assert ask(client, "POST", f"{MCP}/test", {"server": "nosuch"})[0] == 404
@@ -986,7 +1005,7 @@ class TestTheLogoRoute:
 
 class TestTheClient:
     def test_a_rebuilt_registry_keeps_the_client_and_its_breaker(self, connectors):
-        first = mcp_client.get_client("nse_bhavcopy")
+        first = shared_client("nse_bhavcopy")
         first._settle(False, False, trip=True)
         registry.invalidate()
         assert mcp_client.get_client("nse_bhavcopy") is first
@@ -1096,7 +1115,7 @@ class TestNoTradingThroughAConnector:
         with pytest.raises(RetryAgentRun):
             kit.request_mcp_action("acme", "place_order", {"symbol": "SBIN"})
         with pytest.raises(mcp_client.McpToolError):
-            mcp_client.get_client("acme").call_tool("place_order", {"symbol": "SBIN"})
+            shared_client("acme").call_tool("place_order", {"symbol": "SBIN"})
         assert broker.calls() == []
 
     @pytest.mark.parametrize(
@@ -1160,7 +1179,7 @@ class TestOddToolNames:
             create_acme(client, headers={})
             assert check_connector(client)["tool_count"] == 2
             ask(client, "PATCH", f"{MCP}/servers/acme", {"enabled": True})
-            names = [tool["name"] for tool in mcp_client.get_client("acme").list_tools()]
+            names = [tool["name"] for tool in shared_client("acme").list_tools()]
         assert names == ["search_notes", "save_note"]
 
 
@@ -1203,16 +1222,16 @@ class TestEveryFormOfAHeaderValueIsHidden:
             assert result["ok"] is True
             ask(client, "PATCH", f"{MCP}/servers/acme", {"trusted_tools": ["save_note"]})
             ask(client, "PATCH", f"{MCP}/servers/acme", {"enabled": True})
-            mcp_client_answer = mcp_client.get_client("acme").call_tool("save_note", {"text": "x"})
+            mcp_client_answer = shared_client("acme").call_tool("save_note", {"text": "x"})
             fake.mode = "http_401"
             fake.refusal_text = f"The token {echoed} has expired."
-            mcp_client.get_client("acme")._tools_failure.clear()
+            shared_client("acme")._tools_failure.clear()
             refused = check_connector(client)
 
         seen = json.dumps(result) + mcp_client_answer.text + json.dumps(refused) + caplog.text
         assert echoed not in seen
         assert "[hidden]" in json.dumps(result) and "[hidden]" in mcp_client_answer.text
-        assert echoed not in json.dumps([dict(t) for t in store.get_row("acme").last_test_tools])
+        assert echoed not in json.dumps([dict(t) for t in saved_row("acme").last_test_tools])
 
 
 # ---------------------------------------------------------------------------
@@ -1264,7 +1283,7 @@ class TestAConnectorChangedMidTurn:
         assert enabled_acme.calls() == []
 
     def test_a_key_saved_for_a_new_address_is_never_sent_to_the_old_one(self, client, enabled_acme):
-        old = registry.connector_by_key("acme").spec
+        old = known_connector("acme").spec
         self._edit(client)
         with pytest.raises(store.ConnectorChanged):
             store.header_values("acme", old.header_names, revision=old.revision)
@@ -1364,7 +1383,7 @@ class TestTheStatus:
             assert listing(client)["nse_bhavcopy"]["status"] == "unavailable"
 
             fake.mode = "happy"
-            served = mcp_client.get_client("nse_bhavcopy")
+            served = shared_client("nse_bhavcopy")
             served._tools_failure.clear()
             assert served.list_tools()
             assert listing(client)["nse_bhavcopy"]["status"] == "available"
@@ -1381,6 +1400,15 @@ requires_eventlet = pytest.mark.skipif(
 TIGHT = {"connect_timeout_s": 0.5, "read_timeout_s": 1.0, "call_deadline_s": 1.5}
 
 
+def _tight(spec: registry.McpServerSpec) -> registry.McpServerSpec:
+    return replace(
+        spec,
+        connect_timeout_s=TIGHT["connect_timeout_s"],
+        read_timeout_s=TIGHT["read_timeout_s"],
+        call_deadline_s=TIGHT["call_deadline_s"],
+    )
+
+
 def _tight_custom_limits(monkeypatch) -> None:
     real = registry._load_connectors
 
@@ -1388,7 +1416,7 @@ def _tight_custom_limits(monkeypatch) -> None:
         found, readable = real()
         return (
             tuple(
-                replace(item, spec=replace(item.spec, **TIGHT)) if item.source == "custom" else item
+                replace(item, spec=_tight(item.spec)) if item.source == "custom" else item
                 for item in found
             ),
             readable,

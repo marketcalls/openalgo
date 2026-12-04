@@ -16,8 +16,8 @@ from database.engine_factory import create_db_engine
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "upgrade"))
 
-import migrate_agent  # noqa: E402
-import migrate_agent_engines as migration  # noqa: E402
+import migrate_agent
+import migrate_agent_engines as migration
 
 
 def _engine(tmp_path, name):

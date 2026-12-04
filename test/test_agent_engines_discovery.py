@@ -781,6 +781,7 @@ def test_grok_is_not_looked_for_or_started_on_windows(monkeypatch, engines):
     state = discovery.current_state("grok")
     check = discovery.validate_cli_path("grok", str(launcher(engines.bin, "grok")))
 
+    assert state is not None
     assert grok.folders_for("win32") == ()
     assert not any(".grok" in str(folder) for folder in discovery.known_folders(platform="win32"))
     assert state.available is False and state.installed is None
@@ -789,8 +790,9 @@ def test_grok_is_not_looked_for_or_started_on_windows(monkeypatch, engines):
     assert calls(engines.home, "grok") == []
 
 
-@POSIX_ONLY
 def test_the_server_prefix_applies_off_the_keyboard():
+    if sys.platform == "win32":
+        pytest.skip("POSIX accounts")
     import pwd
 
     entry = pwd.getpwuid(os.getuid())
@@ -882,6 +884,7 @@ def test_resolved_state_for_the_device_login(engines):
     refreshed_rows()
     state = discovery.current_state("codex")
 
+    assert state is not None
     assert state.installed is True and state.argv
     out = subprocess.run(
         [*state.argv, "--version"],

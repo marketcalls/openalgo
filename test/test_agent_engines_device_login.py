@@ -32,11 +32,12 @@ from agent_engines_harness import (
 from services.agent.engines import device_login, discovery
 from services.agent.engines.device_login import (
     LoginStatus,
+    Prompt,
     SignInRefused,
     scan_output,
     terminal_text,
 )
-from services.agent.engines.spec import ENGINE_KINDS, UnknownEngine, all_specs, get_spec
+from services.agent.engines.spec import ENGINE_KINDS, SignIn, UnknownEngine, all_specs, get_spec
 
 CODEX_PAGE = "https://auth.openai.com/codex/device"
 CODEX_CODE = "0CSG-0IXIM"
@@ -132,16 +133,22 @@ def grok_prompt(page: str = GROK_PAGE, code: str = GROK_CODE) -> str:
     )
 
 
+def shown_prompt(sign_in: SignIn, text: str) -> Prompt:
+    prompt = scan_output(sign_in, text).prompt
+    assert prompt is not None
+    return prompt
+
+
 def test_codex_page_and_code_are_read_from_whole_lines_only():
     sign_in = get_spec("codex").sign_in
 
     found = scan_output(sign_in, codex_prompt())
     assert found.prompt is not None and not found.refused
     assert (found.prompt.link, found.prompt.code) == (CODEX_PAGE, CODEX_CODE)
-    assert scan_output(sign_in, f"  {CODEX_PAGE}\r\n  {CODEX_CODE}\r\n").prompt.code == CODEX_CODE
+    assert shown_prompt(sign_in, f"  {CODEX_PAGE}\r\n  {CODEX_CODE}\r\n").code == CODEX_CODE
     assert scan_output(sign_in, codex_prompt().replace("0IXIM\x1b[0m\n", "0IXI")).prompt is None
     assert scan_output(sign_in, f"{CODEX_PAGE}\nsecret-token-value\n").prompt is None
-    assert scan_output(sign_in, f"{CODEX_PAGE}/\n{CODEX_CODE}\n").prompt.link == f"{CODEX_PAGE}/"
+    assert shown_prompt(sign_in, f"{CODEX_PAGE}/\n{CODEX_CODE}\n").link == f"{CODEX_PAGE}/"
 
 
 @pytest.mark.parametrize(
@@ -169,12 +176,12 @@ def test_a_codex_page_off_its_rules_is_refused(page):
 def test_grok_page_and_code_including_the_link_that_carries_the_code():
     sign_in = get_spec("grok").sign_in
 
-    found = scan_output(sign_in, grok_prompt())
-    assert (found.prompt.link, found.prompt.code) == (GROK_PAGE, GROK_CODE)
-    other = scan_output(sign_in, grok_prompt(page="https://auth.x.ai/device"))
-    assert other.prompt.link == "https://auth.x.ai/device"
+    found = shown_prompt(sign_in, grok_prompt())
+    assert (found.link, found.code) == (GROK_PAGE, GROK_CODE)
+    other = shown_prompt(sign_in, grok_prompt(page="https://auth.x.ai/device"))
+    assert other.link == "https://auth.x.ai/device"
     complete = f"{GROK_PAGE}?user_code={GROK_CODE}"
-    assert scan_output(sign_in, grok_prompt(page=complete)).prompt.link == complete
+    assert shown_prompt(sign_in, grok_prompt(page=complete)).link == complete
     mismatch = scan_output(sign_in, grok_prompt(page=f"{GROK_PAGE}?user_code=ZZZZ-ZZZZ"))
     assert mismatch.prompt is None and mismatch.refused
     assert scan_output(sign_in, f"{GROK_PAGE}\nWDJB-MJ").prompt is None
@@ -230,6 +237,7 @@ def test_terminal_styling_is_stripped():
 )
 def test_login_failures_are_sentences_that_never_repeat_the_output(kind, output, expected):
     sentence = get_spec(kind).hooks["login_failure"](output)
+    assert isinstance(sentence, str)
     assert expected in sentence
     assert LEAK not in sentence and "--device-auth" not in sentence
 
@@ -269,7 +277,8 @@ def test_codex_sign_in_shows_the_vendor_page_and_code_then_confirms_with_the_cli
 
     shown = until("codex", "pending")
     assert (shown.verification_url, shown.user_code) == (CODEX_PAGE, CODEX_CODE)
-    assert shown.flow_id == first.flow_id and shown.expires_at > time.time() + 14 * 60
+    assert shown.flow_id == first.flow_id
+    assert shown.expires_at is not None and shown.expires_at > time.time() + 14 * 60
     approve(engines.home, "codex")
 
     done = finished("codex")
@@ -324,8 +333,12 @@ def test_a_page_off_the_allowlist_is_refused_and_never_shown(engines, kind):
     refreshed()
     seen: list[LoginStatus] = []
 
+    def ended() -> bool:
+        seen.append(device_login.status(kind))
+        return not seen[-1].live
+
     device_login.start(kind)
-    assert wait_until(lambda: seen.append(device_login.status(kind)) or not seen[-1].live, 60)
+    assert wait_until(ended, 60)
 
     done = device_login.status(kind)
     assert done.state == "failed"

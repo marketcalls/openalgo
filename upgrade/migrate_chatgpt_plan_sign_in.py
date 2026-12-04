@@ -29,13 +29,17 @@ import os
 import shutil
 import stat
 import sys
+from collections.abc import Callable
+from typing import NamedTuple
 
 UPGRADE_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, UPGRADE_DIR)
 
-import migrate_agent  # noqa: E402
-from sqlalchemy import create_engine, inspect, text  # noqa: E402
-from sqlalchemy.pool import NullPool  # noqa: E402
+import migrate_agent
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.engine import Engine
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.pool import NullPool
 
 LEGACY_SECRET = "oauth:chatgpt"
 RECONNECT_SETTING = "chatgpt_reconnect_required"
@@ -43,11 +47,19 @@ LEGACY_TOKEN_DIR = os.path.join(migrate_agent.PROJECT_ROOT, "db", "chatgpt_oauth
 LEGACY_ENV_VARIABLE = "CHATGPT_TOKEN_DIR"
 
 
-def _tables(engine):
+class _Removal(NamedTuple):
+    removed: bool
+    ok: bool
+
+
+_NOTHING_REMOVED = _Removal(removed=False, ok=True)
+
+
+def _tables(engine: Engine) -> set[str]:
     return set(inspect(engine).get_table_names())
 
 
-def legacy_secret_present(engine):
+def legacy_secret_present(engine: Engine) -> bool:
     """Whether the retired sign-in's ``ag_secret`` row is still there."""
     if "ag_secret" not in _tables(engine):
         return False
@@ -58,17 +70,19 @@ def legacy_secret_present(engine):
     return row is not None
 
 
-def legacy_folder_present(folder):
+def legacy_folder_present(folder: str) -> bool:
     """Whether the retired sign-in's token folder (or a link by its name) is there."""
     return os.path.lexists(folder)
 
 
-def _make_writable_and_retry(function, path, _error):
+def _make_writable_and_retry(
+    function: Callable[[str], object], path: str, _error: BaseException
+) -> None:
     os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
     function(path)
 
 
-def remove_legacy_folder(folder):
+def remove_legacy_folder(folder: str) -> bool:
     """Delete the token folder. A link is removed without touching its target.
 
     Returns:
@@ -88,7 +102,7 @@ def remove_legacy_folder(folder):
     return True
 
 
-def _environment_note():
+def _environment_note() -> None:
     if os.environ.get(LEGACY_ENV_VARIABLE):
         print(
             f"  Note: {LEGACY_ENV_VARIABLE} is set. OpenAlgo no longer uses it: remove it from"
@@ -96,7 +110,7 @@ def _environment_note():
         )
 
 
-def status(engine, db_url, folder=LEGACY_TOKEN_DIR):
+def status(engine: Engine, db_url: str, folder: str = LEGACY_TOKEN_DIR) -> bool:
     """Report what would change, without changing anything.
 
     Returns:
@@ -112,7 +126,7 @@ def status(engine, db_url, folder=LEGACY_TOKEN_DIR):
     else:
         try:
             secret = legacy_secret_present(engine)
-        except Exception as exc:
+        except SQLAlchemyError as exc:
             print(f"  Could not read the agent tables: {type(exc).__name__}")
             print("  Nothing was changed. Fix the installation and run --status again.")
             return False
@@ -129,7 +143,64 @@ def status(engine, db_url, folder=LEGACY_TOKEN_DIR):
     return False
 
 
-def apply(engine, folder=LEGACY_TOKEN_DIR, database_exists=True):
+def _agent_tables(engine: Engine, database_exists: bool) -> set[str] | None:
+    """The tables there are, or None when they could not be read."""
+    if not database_exists:
+        return set()
+    try:
+        return _tables(engine)
+    except SQLAlchemyError as exc:
+        print(f"  [FAIL] Could not read the agent tables: {type(exc).__name__}")
+        return None
+
+
+def _remove_legacy_secret(engine: Engine) -> _Removal:
+    try:
+        with engine.begin() as connection:
+            result = connection.execute(
+                text("DELETE FROM ag_secret WHERE name = :name"), {"name": LEGACY_SECRET}
+            )
+    except SQLAlchemyError as exc:
+        print(f"  [FAIL] Could not remove the ag_secret row {LEGACY_SECRET}: {type(exc).__name__}")
+        return _Removal(removed=False, ok=False)
+    if not result.rowcount:
+        return _NOTHING_REMOVED
+    print(f"  [OK] Removed the ag_secret row {LEGACY_SECRET}")
+    return _Removal(removed=True, ok=True)
+
+
+def _remove_legacy_token_folder(folder: str) -> _Removal:
+    try:
+        removed = remove_legacy_folder(folder)
+    except OSError as exc:
+        print(f"  [FAIL] Could not remove db/chatgpt_oauth/: {type(exc).__name__}")
+        return _Removal(removed=False, ok=False)
+    if removed:
+        print("  [OK] Removed db/chatgpt_oauth/")
+    return _Removal(removed=removed, ok=True)
+
+
+def _ask_for_new_sign_in(engine: Engine) -> bool:
+    """Set the reconnect flag unless it is already there; False when it could not be saved."""
+    try:
+        with engine.begin() as connection:
+            present = connection.execute(
+                text("SELECT 1 FROM ag_setting WHERE key = :key"),
+                {"key": RECONNECT_SETTING},
+            ).first()
+            if present is None:
+                connection.execute(
+                    text("INSERT INTO ag_setting (key, value) VALUES (:key, 'true')"),
+                    {"key": RECONNECT_SETTING},
+                )
+    except SQLAlchemyError as exc:
+        print(f"  [FAIL] Could not save {RECONNECT_SETTING}: {type(exc).__name__}")
+        return False
+    print("  [OK] Agent settings will ask for a new Sign in with ChatGPT")
+    return True
+
+
+def apply(engine: Engine, folder: str = LEGACY_TOKEN_DIR, database_exists: bool = True) -> bool:
     """Remove the retired sign-in and flag that ChatGPT needs a new sign-in.
 
     Args:
@@ -141,56 +212,17 @@ def apply(engine, folder=LEGACY_TOKEN_DIR, database_exists=True):
     Returns:
         True on success, False when something could not be removed.
     """
-    tables = set()
-    if database_exists:
-        try:
-            tables = _tables(engine)
-        except Exception as exc:
-            print(f"  [FAIL] Could not read the agent tables: {type(exc).__name__}")
-            return False
+    tables = _agent_tables(engine, database_exists)
+    if tables is None:
+        return False
 
-    removed = False
-    ok = True
-    if "ag_secret" in tables:
-        try:
-            with engine.begin() as connection:
-                result = connection.execute(
-                    text("DELETE FROM ag_secret WHERE name = :name"), {"name": LEGACY_SECRET}
-                )
-            if result.rowcount:
-                removed = True
-                print(f"  [OK] Removed the ag_secret row {LEGACY_SECRET}")
-        except Exception as exc:
-            print(
-                f"  [FAIL] Could not remove the ag_secret row {LEGACY_SECRET}: {type(exc).__name__}"
-            )
+    secret = _remove_legacy_secret(engine) if "ag_secret" in tables else _NOTHING_REMOVED
+    token_folder = _remove_legacy_token_folder(folder)
+    ok = secret.ok and token_folder.ok
+
+    if secret.removed or token_folder.removed:
+        if "ag_setting" in tables and not _ask_for_new_sign_in(engine):
             ok = False
-
-    try:
-        if remove_legacy_folder(folder):
-            removed = True
-            print("  [OK] Removed db/chatgpt_oauth/")
-    except OSError as exc:
-        print(f"  [FAIL] Could not remove db/chatgpt_oauth/: {type(exc).__name__}")
-        ok = False
-
-    if removed:
-        if "ag_setting" in tables:
-            try:
-                with engine.begin() as connection:
-                    present = connection.execute(
-                        text("SELECT 1 FROM ag_setting WHERE key = :key"),
-                        {"key": RECONNECT_SETTING},
-                    ).first()
-                    if present is None:
-                        connection.execute(
-                            text("INSERT INTO ag_setting (key, value) VALUES (:key, 'true')"),
-                            {"key": RECONNECT_SETTING},
-                        )
-                print("  [OK] Agent settings will ask for a new Sign in with ChatGPT")
-            except Exception as exc:
-                print(f"  [FAIL] Could not save {RECONNECT_SETTING}: {type(exc).__name__}")
-                ok = False
     elif ok:
         print("  Nothing left from the retired ChatGPT sign-in. Nothing to do.")
 
@@ -198,7 +230,7 @@ def apply(engine, folder=LEGACY_TOKEN_DIR, database_exists=True):
     return ok
 
 
-def main():
+def main() -> int:
     """Entry point.
 
     Returns:

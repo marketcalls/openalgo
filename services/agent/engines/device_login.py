@@ -58,6 +58,7 @@ import time
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any
 
 from services.agent.engines import discovery, procs
@@ -568,7 +569,7 @@ def _show(op: _Op, prompt: Prompt) -> None:
     op.shown.set()
 
 
-def _dirs(op: _Op):
+def _dirs(op: _Op) -> tuple[Path, Path] | None:
     try:
         return procs.login_dirs(op.kind)
     except procs.ScratchRootError as exc:
@@ -577,13 +578,13 @@ def _dirs(op: _Op):
         return None
 
 
-def _ask(op: _Op, cwd, tmp) -> SignInStatus:
+def _ask(op: _Op, cwd: Path, tmp: Path) -> SignInStatus:
     env = discovery.env_for(op.spec, "status", tmp_dir=tmp)
     op.cli_ran = True
     return check_sign_in(op.spec, list(op.argv), env=env, cwd=cwd)
 
 
-def _spawn(op: _Op, args: tuple[str, ...], purpose: str, cwd, tmp) -> Any:
+def _spawn(op: _Op, args: tuple[str, ...], purpose: str, cwd: Path, tmp: Path) -> Any:
     spec = op.spec
     env = discovery.env_for(spec, purpose, tmp_dir=tmp)
     try:
@@ -592,9 +593,7 @@ def _spawn(op: _Op, args: tuple[str, ...], purpose: str, cwd, tmp) -> Any:
             env=env,
             cwd=cwd,
             purpose=purpose,
-            stdin=procs.DEVNULL,
-            stdout=procs.PIPE,
-            stderr=procs.STDOUT,
+            stdio=procs.Stdio(stdout=procs.PIPE, stderr=procs.STDOUT),
         )
     except FileNotFoundError:
         _fail(op, f"{spec.title} was not found. Choose Check again, then try once more.")
@@ -632,15 +631,9 @@ def _watch(op: _Op, proc: Any, *, deadline: float, prompt_deadline: float | None
     while True:
         chunk = output.read()
         if chunk:
-            op.buffer.append(chunk)
-            if op.buffer.dropped:
-                return _stop(proc, "overflow")
-            if prompt_deadline is not None:
-                found = scan_output(op.spec.sign_in, op.buffer.text())
-                if found.refused:
-                    return _stop(proc, "refused")
-                if found.prompt is not None and found.prompt != op.prompt:
-                    _show(op, found.prompt)
+            ended = _take_output(op, proc, chunk, scan=prompt_deadline is not None)
+            if ended is not None:
+                return ended
             continue
         now = time.monotonic()
         if op.cancel.is_set():
@@ -656,6 +649,22 @@ def _watch(op: _Op, proc: Any, *, deadline: float, prompt_deadline: float | None
         if prompt_deadline is not None and op.prompt is None and now >= prompt_deadline:
             return _stop(proc, "no_prompt")
         real_threading.sleep(READ_POLL_S)
+
+
+def _take_output(op: _Op, proc: Any, chunk: bytes, *, scan: bool) -> str | None:
+    """Keep a chunk of the child's output and, with ``scan``, show the page and
+    code once they pass. Returns the outcome when the chunk ends the login."""
+    op.buffer.append(chunk)
+    if op.buffer.dropped:
+        return _stop(proc, "overflow")
+    if not scan:
+        return None
+    found = scan_output(op.spec.sign_in, op.buffer.text())
+    if found.refused:
+        return _stop(proc, "refused")
+    if found.prompt is not None and found.prompt != op.prompt:
+        _show(op, found.prompt)
+    return None
 
 
 def _stop(proc: Any, outcome: str) -> str:

@@ -39,7 +39,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from sqlalchemy import delete, insert, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm.attributes import flag_modified
 
 from database import agent_db
@@ -566,7 +566,7 @@ def _commit(action: str, key: str) -> None:
     except IntegrityError:
         session.rollback()
         raise StoreError(f"A connector called {key} already exists.", 409) from None
-    except Exception as exc:
+    except SQLAlchemyError as exc:
         session.rollback()
         logger.error("Could not %s MCP connector %s: %s", action, key, type(exc).__name__)
         raise StoreError("OpenAlgo could not save the connector. Try again.", 500) from None
@@ -631,11 +631,11 @@ def _compare_and_set(
     query = session.query(table).filter(table.key == key, table.config_rev == int(rev))
     if tested:
         query = query.filter(table.last_test_ok.is_(True), table.tested_rev == table.config_rev)
+    # SQLAlchemy 2.0 types Query.update(values) as an invariant Dict that dict[str, Any] fails.
+    changes: dict[Any, Any] = {**values, "updated_at": agent_db.utcnow()}
     try:
-        updated = query.update(
-            {**values, "updated_at": agent_db.utcnow()}, synchronize_session=False
-        )
-    except Exception as exc:
+        updated = query.update(changes, synchronize_session=False)
+    except SQLAlchemyError as exc:
         session.rollback()
         logger.error("Could not %s MCP connector %s: %s", action, key, type(exc).__name__)
         raise StoreError("OpenAlgo could not save the connector. Try again.", 500) from None

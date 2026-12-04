@@ -188,6 +188,23 @@ def _missing_key(connector: Connector) -> str | None:
     return f"Enter your {server.auth.label} for {connector.title} first."
 
 
+def _check_now(connector: Connector) -> mcp_client.ServerCheck:
+    """Run the connection test; a connector deleted meanwhile, or a test that raised, fails."""
+    client = mcp_client.get_client(connector.key)
+    if client is not None:
+        try:
+            return client.check()
+        except Exception:
+            logger.exception("MCP connection test for %s raised", connector.key)
+    return mcp_client.ServerCheck(
+        key=connector.key,
+        title=connector.title,
+        ok=False,
+        latency_ms=0,
+        message=f"The test for {connector.title} could not be run. Try again in a moment.",
+    )
+
+
 def _test(connector: Connector) -> dict[str, Any]:
     """Test one connector now, record the outcome on its row, and describe it."""
     rev = connector.row.config_rev if connector.row is not None else 0
@@ -197,18 +214,7 @@ def _test(connector: Connector) -> dict[str, Any]:
             key=connector.key, title=connector.title, ok=False, latency_ms=0, message=missing
         )
     else:
-        client = mcp_client.get_client(connector.key)
-        try:
-            check = client.check()
-        except Exception:
-            logger.exception("MCP connection test for %s raised", connector.key)
-            check = mcp_client.ServerCheck(
-                key=connector.key,
-                title=connector.title,
-                ok=False,
-                latency_ms=0,
-                message=f"The test for {connector.title} could not be run. Try again in a moment.",
-            )
+        check = _check_now(connector)
     tools = [
         {
             "name": str(tool.get("name")),
