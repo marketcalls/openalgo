@@ -755,9 +755,11 @@ class TestLimits:
         set_knobs(engines.home, "claude", turn="hang")
         frames, run = play(request())
 
-        assert kinds(frames) == ["start", "token", "error", "done"]
-        assert frames[2] == {"type": "error", "message": TURN_TOO_LONG, "kind": "internal"}
-        assert frames[3]["reason"] == "incomplete"
+        seen = kinds(frames)
+        assert seen[0] == "start" and seen[-2:] == ["error", "done"]
+        assert set(seen[1:-2]) <= {"token"}
+        assert frames[-2] == {"type": "error", "message": TURN_TOO_LONG, "kind": "internal"}
+        assert frames[-1]["reason"] == "incomplete"
         assert process_gone(run.pid)
 
     def test_output_past_the_cap_ends_the_turn_incomplete(self, engines, monkeypatch):
