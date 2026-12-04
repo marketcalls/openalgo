@@ -1346,6 +1346,27 @@ This section is about code you WRITE FOR THE OPERATOR TO RUN.
 
 _ENGINE_REPLACEMENTS: Mapping[str, PromptSection] = {ENGINE_SDK_SECTION.key: ENGINE_SDK_SECTION}
 
+#: The SDK section of an engine turn with the bridge's read tools: the agno
+#: turn's, with the tools placed where they run, outside the engine's program.
+ENGINE_BRIDGE_SDK_SECTION = replace(
+    OPENALGO_SDK_SECTION,
+    body="""
+This section is about code you WRITE FOR THE OPERATOR TO RUN. It is not how
+you read the platform yourself.
+
+- **To answer a question, use OpenAlgo's tools.** They run inside OpenAlgo's
+  own server, which this program reaches through OpenAlgo's tool connection,
+  and they are the only correct way for you to read funds, positions, quotes,
+  history or a chain. Never write a script to answer a question you have a tool
+  for, and never tell the operator to run one instead."""
+    + _SDK_CODE_TO_RUN
+    + _SDK_REFERENCE,
+)
+
+_ENGINE_BRIDGE_REPLACEMENTS: Mapping[str, PromptSection] = {
+    ENGINE_BRIDGE_SDK_SECTION.key: ENGINE_BRIDGE_SDK_SECTION
+}
+
 
 #: Left out of an engine turn that has the bridge's read tools: the live card
 #: and ``render_ui`` toolkits are not offered to engines.
@@ -1376,11 +1397,11 @@ def engine_runtime_section(read_tools: bool = False) -> PromptSection:
         )
     else:
         body = (
-            "- This is a preview of engine replies, and here you have no tools at all: "
-            "you cannot read market data, quotes, history, positions, holdings, funds or "
-            "orders, and you cannot place, modify or cancel an order, so when the operator "
-            "asks for any of that, or another section tells you to use a tool, say plainly "
-            "that it cannot be done here yet and never answer as though you had done it."
+            "- In this conversation you have no tools at all: you cannot read market data, "
+            "quotes, history, positions, holdings, funds or orders, and you cannot place, "
+            "modify or cancel an order, so when the operator asks for any of that, or another "
+            "section tells you to use a tool, say plainly that it cannot be done here and "
+            "never answer as though you had done it."
         )
     return PromptSection(key="runtime", title="THIS SESSION", pinned=True, order=15, body=body)
 
@@ -1399,7 +1420,8 @@ def build_engine_system_prompt(
     in place of the trading and analyzer lines. Without ``read_tools`` the
     sections in :data:`ENGINE_EXCLUDED_KEYS` are left out and
     :data:`ENGINE_SDK_SECTION` stands in for the SDK section; with them, only
-    the sections in :data:`ENGINE_BRIDGE_EXCLUDED_KEYS` are left out.
+    the sections in :data:`ENGINE_BRIDGE_EXCLUDED_KEYS` are left out and
+    :data:`ENGINE_BRIDGE_SDK_SECTION` stands in for it.
 
     Args:
         now: Current time in the operator's timezone, or None to omit it.
@@ -1414,7 +1436,7 @@ def build_engine_system_prompt(
         The system prompt text, with the anti-injection rule first.
     """
     excluded = ENGINE_BRIDGE_EXCLUDED_KEYS if read_tools else ENGINE_EXCLUDED_KEYS
-    replacements: Mapping[str, PromptSection] = {} if read_tools else _ENGINE_REPLACEMENTS
+    replacements = _ENGINE_BRIDGE_REPLACEMENTS if read_tools else _ENGINE_REPLACEMENTS
     sections = [
         replacements.get(section.key, section)
         for section in sections_for(

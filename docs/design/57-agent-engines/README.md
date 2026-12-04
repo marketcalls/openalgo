@@ -2290,8 +2290,9 @@ filled in, with its confinement verdict beside it; and these cases:
     engine switched on under the preview), and the setup gate needs a row's
     engine to be on and `confined`. The engine prompt pins its session
     section, now the read tools and the rule that there are no order tools;
-    the SDK section is the agno turn's when the turn has the read tools and
-    the no-tools variant otherwise. A content entry that is not an object is
+    the SDK section is the agno turn's when the turn has the read tools,
+    worded for tools that run in OpenAlgo's server rather than in the
+    engine's process, and the no-tools variant otherwise. A content entry that is not an object is
     a breach in an assistant message, in a stream event and in a tool result
     line, whatever the bridge offers. The picker and the panel follow the M4 refusals: kept off,
     switched off, not tested ("Run the safety test for <title> in Settings,

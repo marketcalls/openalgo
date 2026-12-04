@@ -1443,8 +1443,23 @@ class TestPrompt:
     def test_an_engine_with_read_tools_is_told_to_use_them(self):
         engine = prompts.build_engine_system_prompt(read_tools=True)
 
-        assert "**To answer a question, use your tools.**" in engine
+        assert "**To answer a question, use OpenAlgo's tools.**" in engine
         assert "You have no tools in this chat" not in engine
+        assert "from openalgo import api" in engine and "from openalgo import ta" in engine
+        assert "You have no order tools" in engine
+
+    def test_an_engine_is_not_told_its_tools_run_in_its_own_process(self):
+        engine = prompts.build_engine_system_prompt(read_tools=True)
+
+        assert "in this process" not in engine
+        assert "They run inside OpenAlgo's\n  own server" in engine
+        assert "in this process" in prompts.build_system_prompt(surface="chat")
+
+    def test_the_engine_prompt_without_tools_does_not_call_itself_a_preview(self):
+        engine = prompts.build_engine_system_prompt()
+
+        assert "preview" not in engine.lower()
+        assert "In this conversation you have no tools at all" in engine
 
 
 ENGINE_MODULES = sorted(
