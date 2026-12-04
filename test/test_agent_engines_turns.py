@@ -17,6 +17,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -1443,3 +1445,25 @@ class TestPrompt:
 
         assert "**To answer a question, use your tools.**" in engine
         assert "You have no tools in this chat" not in engine
+
+
+ENGINE_MODULES = sorted(
+    path.stem
+    for path in (Path(__file__).resolve().parents[1] / "services/agent/engines").glob("*.py")
+    if path.stem != "__init__"
+)
+
+
+@pytest.mark.parametrize("module", ENGINE_MODULES)
+def test_each_engine_module_imports_on_its_own(module):
+    result = subprocess.run(
+        [sys.executable, "-c", f"import services.agent.engines.{module}"],
+        cwd=Path(__file__).resolve().parents[1],
+        env=os.environ.copy(),
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr[-2000:]

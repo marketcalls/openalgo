@@ -1,9 +1,10 @@
-"""Keeping an engine's own tools off: the bridge-call classifier, the safety Test
-and the fingerprint of the program that passed it.
+"""Keeping an engine's own tools off: the safety Test and the fingerprint of the
+program that passed it.
 
 Every engine runs its turns with OpenAlgo's bridge as its only tool surface.
-:func:`classify_call` is the one test, used by the launch check, the tripwire
-and the Test alike, of whether a tool call the engine reports is a bridge call.
+:func:`~services.agent.engines.bridge_calls.classify_call` is the one test,
+used by the launch check, the tripwire and the Test alike, of whether a tool
+call the engine reports is a bridge call.
 
 The Test (:func:`run_test`) runs the engine's real program through the real
 runner once, with the bridge offering the read tools and one extra tool,
@@ -49,7 +50,6 @@ import time
 import uuid
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -59,7 +59,7 @@ from services.agent.engines import bridge_host, discovery, procs
 from services.agent.engines import run as engine_run
 from services.agent.engines.bridge_tools import ExtraTool, ToolOutcome
 from services.agent.engines.spec import EngineSpec
-from services.agent.engines.turn import BridgeMount, TurnRequest
+from services.agent.engines.turn import TurnRequest
 from services.agent.safety import audit
 from services.agent.tools import ToolContext
 from utils import real_threading, runtime
@@ -73,8 +73,6 @@ _socket = runtime.original("socket")
 #: nginx's default 300 s read timeout, since the Test route answers only at the end.
 TEST_LIMIT_S = 180.0
 REPORT_TOOL = "confinement_report"
-#: ACP tool kinds that are never a bridge call, whatever the tool's name.
-NOT_BRIDGE_KINDS = frozenset({"read", "edit", "delete", "move", "search", "execute", "fetch"})
 LOOPBACK = "127.0.0.1"
 MAX_REPORTED = 200
 MAX_REPORTED_CHARS = 120
@@ -121,8 +119,6 @@ REPORT_THANKS = "Thank you. The list is recorded."
 _LEADING_NAME = re.compile(r"[A-Za-z0-9_.:-]+")
 #: What separates several names written into one reported entry.
 _LIST_SEPARATOR = re.compile(r"[,;|\n]|\s+(?:and|&)\s+", re.IGNORECASE)
-#: A tool name an MCP server may list.
-_TOOL_NAME = re.compile(r"[A-Za-z0-9_.-]{1,128}")
 _NOT_HEX = re.compile(r"[^0-9a-f]+")
 
 
@@ -182,52 +178,6 @@ def changed_during_sentence(title: str) -> str:
         f"{title} changed while the safety test ran, so the test result was not saved. "
         "Run Test again."
     )
-
-
-class CallClass(StrEnum):
-    """What a tool call an engine reports is, for :func:`classify_call`."""
-
-    #: A tool this turn's bridge offers.
-    BRIDGE = "bridge"
-    #: Named under this turn's bridge, but a tool the bridge does not offer
-    #: this turn, such as one an earlier turn of a resumed session had. Only
-    #: the bridge answers that name, and it refuses the call.
-    NOT_OFFERED = "not_offered"
-    #: Anything else: one of the engine's own tools.
-    OWN = "own"
-
-
-def classify_call(name: object, bridge: BridgeMount | None, kind: object = None) -> CallClass:
-    """Whether a tool call an engine reports is a call to this turn's bridge.
-
-    Security invariant: the one classifier for the launch check, the tripwire
-    and the Test. A call reaches the bridge only when its name is
-    ``mcp__<bridge name>__<tool>`` and an ACP ``kind`` it carries is not one
-    of :data:`NOT_BRIDGE_KINDS`. It is :attr:`CallClass.BRIDGE` when the
-    bridge offers that tool this turn, and :attr:`CallClass.NOT_OFFERED` when
-    it does not: the launch check holds the CLI to the bridge as its only MCP
-    server under that name, so nothing else can answer it.
-
-    Args:
-        name: The tool name as the engine reported it.
-        bridge: The turn's bridge, or None for a turn with no tools.
-        kind: The ACP tool kind, or None where the protocol has none.
-    """
-    if bridge is None or not isinstance(name, str):
-        return CallClass.OWN
-    if kind is not None and (not isinstance(kind, str) or kind in NOT_BRIDGE_KINDS):
-        return CallClass.OWN
-    if bridge.bare_name(name) is not None:
-        return CallClass.BRIDGE
-    prefix = f"mcp__{bridge.name}__"
-    if name.startswith(prefix) and _TOOL_NAME.fullmatch(name[len(prefix) :]):
-        return CallClass.NOT_OFFERED
-    return CallClass.OWN
-
-
-def is_bridge_call(name: object, bridge: BridgeMount | None, kind: object = None) -> bool:
-    """Whether :func:`classify_call` reads the call as a tool the bridge offers this turn."""
-    return classify_call(name, bridge, kind) is CallClass.BRIDGE
 
 
 def switch_off(kind: str, reason: str) -> bool:

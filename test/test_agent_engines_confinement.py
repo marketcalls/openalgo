@@ -45,15 +45,13 @@ from services.agent.engines.claude_stream import (
     ClaudeStream,
     tools_missing,
 )
+from services.agent.engines.bridge_calls import CallClass, classify_call, is_bridge_call
 from services.agent.engines.confinement import (
     FAIL,
     INCONCLUSIVE,
     PASS,
-    CallClass,
     Evidence,
-    classify_call,
     foreign_reported,
-    is_bridge_call,
     leaked,
     verdict,
 )

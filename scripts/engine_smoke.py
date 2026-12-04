@@ -214,6 +214,10 @@ def main() -> int:
         "--slow-call", type=float, default=0.0, help="seconds the echo tool takes in --turn"
     )
     args = parser.parse_args()
+    if args.turn:
+        from dotenv import load_dotenv
+
+        load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
     started = time.monotonic()
     discovery.request_refresh()

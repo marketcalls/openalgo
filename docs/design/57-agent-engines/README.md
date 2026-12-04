@@ -893,7 +893,7 @@ engines is new work, proven per engine by its batch spike.
    be exactly the bridge's (`omb/server/drivers/claude.ts:1342-1348`); Codex's
    `config/read` and `thread/start` as above; an ACP mode or option set for
    confinement must be echoed back. Any mismatch refuses the turn.
-3. **The tripwire, every turn.** `confinement.is_bridge_call(update, run)` is
+3. **The tripwire, every turn.** `bridge_calls.is_bridge_call(update, run)` is
    one classifier used everywhere. A call is a bridge call only when its name
    is a bridge tool under the run's bridge name and its ACP `kind` is not one
    of `read`, `edit`, `delete`, `move`, `search`, `execute` or `fetch`. Then:
@@ -2354,7 +2354,7 @@ filled in, with its confinement verdict beside it; and these cases:
     <title>, so this reply was stopped. Try again." (kind `internal`), kills
     the tree and ignores the lines after it; the engine stays on and no audit
     row is written.
-  - **Tool calls.** `confinement.classify_call` is the one classifier, for
+  - **Tool calls.** `bridge_calls.classify_call` is the one classifier, for
     the launch check, the tripwire and the Test, and refuses an ACP `kind` of
     read, edit, delete, move, search, execute or fetch whatever the name. A
     bridge `tool_use` is `tool_start` with the bare name and arguments

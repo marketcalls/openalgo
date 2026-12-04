@@ -20,7 +20,7 @@ the bridge as the only MCP server, connected, and after it only text and
 thinking content blocks and bridge tool calls with their results may appear.
 Any other block, and any hook, background task or agent, slash command, MCP,
 tool, permission, file or memory event, is a
-:class:`~services.agent.engines.turn.Violation`; ``confinement.classify_call``
+:class:`~services.agent.engines.turn.Violation`; ``bridge_calls.classify_call``
 is the one test of a tool call. A call named under the bridge for a tool it
 does not offer this turn (a resumed session remembers last turn's tools) is
 shown as a failed call, not a violation: only the bridge answers that name.
@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from services.agent import stream as agent_stream
-from services.agent.engines import confinement, procs
+from services.agent.engines import bridge_calls, procs
 from services.agent.engines.lines import decode_object
 from services.agent.engines.procs import write_private
 from services.agent.engines.spec import EngineSpec
@@ -477,7 +477,7 @@ class ClaudeStream:
         if not isinstance(servers, list):
             return Step(violation=Violation("init_mcp"))
         names = _names_of(tools)
-        own = [name for name in names if not confinement.is_bridge_call(name, self._bridge)]
+        own = [name for name in names if not bridge_calls.is_bridge_call(name, self._bridge)]
         if own:
             return Step(violation=Violation("init_tools", tool_names(own)))
         bridge = self._bridge
@@ -511,13 +511,13 @@ class ClaudeStream:
             kill=True,
         )
 
-    def _call_class(self, block: Mapping[str, Any]) -> confinement.CallClass:
+    def _call_class(self, block: Mapping[str, Any]) -> bridge_calls.CallClass:
         if block.get("type") != "tool_use":
-            return confinement.CallClass.OWN
-        return confinement.classify_call(block.get("name"), self._bridge)
+            return bridge_calls.CallClass.OWN
+        return bridge_calls.classify_call(block.get("name"), self._bridge)
 
     def _is_bridge_block(self, block: Mapping[str, Any]) -> bool:
-        return self._call_class(block) is not confinement.CallClass.OWN
+        return self._call_class(block) is not bridge_calls.CallClass.OWN
 
     def _stream_event(self, message: dict[str, Any]) -> Step:
         event = message.get("event")
@@ -606,7 +606,7 @@ class ClaudeStream:
         """``tool_start`` for a bridge call, once per call id, with its prefix stripped."""
         bridge = self._bridge
         kind = self._call_class(block)
-        if bridge is None or kind is confinement.CallClass.OWN or call_id in self._bridge_ids:
+        if bridge is None or kind is bridge_calls.CallClass.OWN or call_id in self._bridge_ids:
             return None
         qualified = str(block.get("name"))
         name = bridge.bare_name(qualified)
