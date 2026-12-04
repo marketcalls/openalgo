@@ -26,7 +26,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from services.agent.engines.approvals import RequestKind
+from services.agent.engines.approvals import Ask, RequestKind
 from utils.logging import get_logger
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -50,17 +50,6 @@ class ToolOutcome:
     def to_mcp(self) -> dict[str, Any]:
         """The MCP ``tools/call`` result."""
         return {"content": [{"type": "text", "text": self.text}], "isError": self.is_error}
-
-
-@dataclass(frozen=True)
-class RequestView:
-    """What the trader's card shows for one gated call."""
-
-    kind: RequestKind
-    server: str | None
-    args: dict[str, Any]
-    summary: str
-    missing: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -167,7 +156,7 @@ def _run_function(function: Function, arguments: dict[str, Any]) -> ToolOutcome:
     return ToolOutcome(value if isinstance(value, str) else str(value))
 
 
-def request_view(name: str, kind: RequestKind, arguments: Mapping[str, Any]) -> RequestView:
+def ask_for(name: str, kind: RequestKind, arguments: Mapping[str, Any]) -> Ask:
     """The card for a gated call: what is shown, what approving does, what is missing.
 
     An order's arguments are redacted and bounded as the agno confirm card's
@@ -183,16 +172,18 @@ def request_view(name: str, kind: RequestKind, arguments: Mapping[str, Any]) -> 
         shown, unsendable = approval_arguments(arguments)
         server = str(shown.get("server") or "")
         tool = str(shown.get("tool") or "")
-        return RequestView(
+        return Ask(
             kind=kind,
+            tool=name,
             server=server or None,
             args=shown,
             summary=connector_summary(server, tool),
             missing=tuple(unsendable),
         )
     safe = redact(dict(arguments))
-    return RequestView(
+    return Ask(
         kind=kind,
+        tool=name,
         server=None,
         args=safe if isinstance(safe, dict) else {},
         summary=order_summary(name, arguments),

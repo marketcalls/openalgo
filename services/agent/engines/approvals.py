@@ -66,6 +66,38 @@ class AlreadyAnswered(Exception):
 
 
 @dataclass(frozen=True)
+class Asker:
+    """The bridge session and engine turn a request comes from."""
+
+    session_id: str
+    run_id: str
+    user_id: str
+    conversation_id: int | str | None
+    engine_kind: str
+
+
+@dataclass(frozen=True)
+class Ask:
+    """What the trader's card shows for one gated call.
+
+    Attributes:
+        kind: Order or connector.
+        tool: The bare tool name the engine called.
+        server: The connector key for a connector request.
+        args: The arguments as the card shows them.
+        summary: One sentence saying what approving does.
+        missing: Arguments the call lacks.
+    """
+
+    kind: RequestKind
+    tool: str
+    server: str | None
+    args: Mapping[str, Any]
+    summary: str
+    missing: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class PendingRequest:
     """One call waiting for the trader.
 
@@ -166,36 +198,22 @@ _pending: dict[str, PendingRequest] = {}
 _answered: dict[str, tuple[str, str, float]] = {}
 
 
-def open_request(
-    *,
-    session_id: str,
-    run_id: str,
-    user_id: str,
-    conversation_id: int | str | None,
-    engine_kind: str,
-    kind: RequestKind,
-    tool: str,
-    server: str | None,
-    args: Mapping[str, Any],
-    summary: str,
-    missing: tuple[str, ...],
-    on_decided: Callable[[Decision], None],
-) -> PendingRequest:
+def open_request(asker: Asker, ask: Ask, on_decided: Callable[[Decision], None]) -> PendingRequest:
     """Register one parked call; its frame is :meth:`PendingRequest.frame`."""
     timeout_s = ENGINE_REQUEST_TIMEOUT_S
     request = PendingRequest(
         request_id=uuid.uuid4().hex,
-        session_id=session_id,
-        run_id=run_id,
-        user_id=user_id,
-        conversation_id=conversation_id,
-        engine_kind=engine_kind,
-        kind=kind,
-        tool=tool,
-        server=server,
-        args=dict(args),
-        summary=summary,
-        missing=tuple(missing),
+        session_id=asker.session_id,
+        run_id=asker.run_id,
+        user_id=asker.user_id,
+        conversation_id=asker.conversation_id,
+        engine_kind=asker.engine_kind,
+        kind=ask.kind,
+        tool=ask.tool,
+        server=ask.server,
+        args=dict(ask.args),
+        summary=ask.summary,
+        missing=tuple(ask.missing),
         expires_at=time.time() + timeout_s,
         deadline=time.monotonic() + timeout_s,
         on_decided=on_decided,

@@ -65,8 +65,8 @@ from services.agent.engines.bridge_tools import (
     BridgeTools,
     ExtraTool,
     ToolOutcome,
+    ask_for,
     engine_tools,
-    request_view,
 )
 from services.agent.frames import Frame
 from services.agent.tools import ToolContext
@@ -1020,10 +1020,10 @@ def _park(host: _Host, job: _Job, kind: RequestKind) -> ToolOutcome | None:
     Returns None once parked, or the refusal the engine reads instead.
     """
     session, call = job.session, job.call
-    view = request_view(call.tool, kind, call.arguments)
-    if view.missing:
+    ask = ask_for(call.tool, kind, call.arguments)
+    if ask.missing:
         return ToolOutcome(
-            MISSING_TEXT.format(name=call.tool[:80], missing=", ".join(view.missing)),
+            MISSING_TEXT.format(name=call.tool[:80], missing=", ".join(ask.missing)),
             is_error=True,
         )
     with _lock:
@@ -1036,19 +1036,15 @@ def _park(host: _Host, job: _Job, kind: RequestKind) -> ToolOutcome | None:
             return ToolOutcome(ONE_AT_A_TIME_TEXT[session._request[1]], is_error=True)
         session._request = ("", kind)
     try:
-        request = approvals.open_request(
+        asker = approvals.Asker(
             session_id=session.id,
             run_id=turn[0],
             user_id=session.user_id,
             conversation_id=session.conversation_id,
             engine_kind=turn[1],
-            kind=kind,
-            tool=call.tool,
-            server=view.server,
-            args=view.args,
-            summary=view.summary,
-            missing=view.missing,
-            on_decided=lambda decision: _decided(host, session, decision),
+        )
+        request = approvals.open_request(
+            asker, ask, lambda decision: _decided(host, session, decision)
         )
     except BaseException:
         with _lock:

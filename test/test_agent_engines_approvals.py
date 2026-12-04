@@ -66,23 +66,25 @@ def recorded(monkeypatch) -> list[dict[str, Any]]:
     return rows
 
 
-def _open(decided: list[Decision], **overrides: Any) -> approvals.PendingRequest:
-    values: dict[str, Any] = {
-        "session_id": "session-1",
-        "run_id": "run-1",
-        "user_id": USER,
-        "conversation_id": 7,
-        "engine_kind": "claude_code",
-        "kind": RequestKind.ORDER,
-        "tool": "place_order",
-        "server": None,
-        "args": ORDER,
-        "summary": approvals.order_summary("place_order", ORDER),
-        "missing": (),
-        "on_decided": decided.append,
-    }
-    values.update(overrides)
-    return approvals.open_request(**values)
+def _open(
+    decided: list[Decision], session_id: str = "session-1", run_id: str = "run-1"
+) -> approvals.PendingRequest:
+    asker = approvals.Asker(
+        session_id=session_id,
+        run_id=run_id,
+        user_id=USER,
+        conversation_id=7,
+        engine_kind="claude_code",
+    )
+    ask = approvals.Ask(
+        kind=RequestKind.ORDER,
+        tool="place_order",
+        server=None,
+        args=ORDER,
+        summary=approvals.order_summary("place_order", ORDER),
+        missing=(),
+    )
+    return approvals.open_request(asker, ask, decided.append)
 
 
 # ---------------------------------------------------------------------------
@@ -397,7 +399,12 @@ def _text(result: dict[str, Any]) -> str:
 
 def _opened(session, timeout: float = 30.0) -> EngineRequest:
     frames: list[Any] = []
-    assert wait_until(lambda: frames.extend(session.take_live_frames()) or frames, timeout)
+
+    def arrived() -> bool:
+        frames.extend(session.take_live_frames())
+        return bool(frames)
+
+    assert wait_until(arrived, timeout)
     (frame,) = frames
     assert isinstance(frame, EngineRequest)
     return frame
@@ -540,7 +547,7 @@ class TestGatedCalls:
         session, client = mounted
         real = approvals.open_request
 
-        def broken(**_kwargs):
+        def broken(*_args):
             raise RuntimeError("registry down")
 
         monkeypatch.setattr(approvals, "open_request", broken)
