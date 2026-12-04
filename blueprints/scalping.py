@@ -730,8 +730,25 @@ def _reducing_exit(symbol, exchange, product, action, quantity, auth_token, brok
     Bypasses the entry lot cap (a stop-loss / close must flatten any size), requires
     whole-lot quantities for derivatives, and splits into freeze-sized whole-lot
     chunks so no single order exceeds the exchange freeze limit. Used by both
-    close_leg (single) and close_all (per scalping position).
+    close_leg (single) and close_all (per scalping position), and by the server-side
+    risk monitor's stop-loss / target / trailing-stop exits.
+
+    Action Center is bypassed, as in services/strategy_module/order_dispatch.py.
+    place_order and split_order queue an api_key-only call for approval when the
+    key is in semi-auto mode; a stop-loss exit waiting for a human is not a stop
+    loss, and the queue answers success, so the caller would believe the position
+    closed. Passing the session's auth_token and broker (with the api_key, which
+    validation and the sandbox still need) takes the same path minus the queue.
+    The analyzer toggle is still honoured there: in analyze mode the exit goes to
+    the sandbox exactly as before.
     """
+    if not (auth_token and broker):
+        from services.strategy_module.order_dispatch import resolve_live_auth
+
+        auth_token, broker, auth_error = resolve_live_auth(api_key)
+        if auth_error:
+            return False, {"status": "error", "message": auth_error}, 403
+
     split_chunk = 0  # max whole-lot quantity per order (0 => no chunking)
     if _is_derivative(exchange):
         from database.symbol import SymToken
