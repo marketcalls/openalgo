@@ -1108,6 +1108,10 @@ section is bookkeeping only (`CLAUDE.md:535`).
   - **Who ended it.** The page leaving sets `disconnect` through the pump's
     handle (`run.cancel(page_left=True)`); Stop, a cap, a breach and the server
     stopping close the bridge with `turn_end`.
+  - **Claude Code waits the whole window.** With 2.1.337 and
+    `MCP_TOOL_TIMEOUT=540000`, a parked call waited 250 s for an allow and
+    300 s to its expiry, and the model read each result
+    (`scripts/engine_smoke.py --order allow|deny|expire`).
 
 ```
 engine (CLI)     bridge child     bridge host (engine-bridge, workers)     route / trader
