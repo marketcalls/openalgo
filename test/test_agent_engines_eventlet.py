@@ -650,7 +650,7 @@ def test_the_bridge_thread_never_calls_the_green_select(engines):
         from services.agent.engines.bridge_tools import BridgeTools
         from services.agent.tools import ToolContext
 
-        bridge_host.engine_tools = lambda _context, extras: BridgeTools({}, extras)
+        bridge_host.engine_tools = lambda _context, extras, **_kw: BridgeTools({}, extras)
         session = bridge_host.open_session(ToolContext(api_key="k", conversation_id=1))
         env = session.mcp_server["env"]
         link = bridge_child.connect(env[bridge_host.ADDR_ENV], env[bridge_host.TOKEN_ENV])

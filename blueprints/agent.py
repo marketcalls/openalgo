@@ -4064,7 +4064,7 @@ def _engine_chat_turn(
     try:
         effort = engine_chat.effort_for(turn, ask.effort, row)
         sign_in_command = _engine_sign_in_command(turn.spec.kind)
-        tools = engine_chat.open_tools(context)
+        tools = engine_chat.open_tools(context, turn.spec)
         run = engine_chat.claim(
             turn,
             conversation_id=conversation_id,

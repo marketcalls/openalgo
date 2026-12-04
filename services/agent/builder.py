@@ -1114,11 +1114,11 @@ def tool_factory(context: ToolContext) -> Callable[..., list[Any]]:
     return build_tools
 
 
-#: The toolkits an engine is offered through the bridge: reads, drawing and
-#: the connectors. No order toolkit, whatever the run asked for and whatever
-#: the trading switch says, until the bridge can ask the trader.
+#: The toolkits an engine is offered through the bridge: reads, drawing, the
+#: connectors and, only for a turn that can ask the trader, the order tools.
 ENGINE_TOOLKITS: frozenset[str] = frozenset(
     {
+        "orders",
         "market",
         "account",
         "symbols",
@@ -1132,16 +1132,19 @@ ENGINE_TOOLKITS: frozenset[str] = frozenset(
 )
 
 
-def run_toolkits(context: ToolContext, *, engine: bool = False) -> list[Any]:
+def run_toolkits(context: ToolContext, *, engine: bool = False, orders: bool = False) -> list[Any]:
     """Build the toolkits a run may use, once :func:`effective_tool_switches` has decided.
 
     The one place the agno tool factory and the engine bridge build toolkits.
     ``context`` carries what the run asked for; the switches AND it with the
-    database. An engine run is held to :data:`ENGINE_TOOLKITS` with trading off.
+    database. An engine run is held to :data:`ENGINE_TOOLKITS`, and gets the
+    order tools only with ``orders``: its bridge can ask the trader and its CLI
+    waits long enough for the answer.
 
     Args:
         context: The run's tool context.
         engine: Build for the engine bridge rather than an agno run.
+        orders: With ``engine``, offer the order tools while trading is on.
 
     Returns:
         The toolkit instances.
@@ -1151,7 +1154,9 @@ def run_toolkits(context: ToolContext, *, engine: bool = False) -> list[Any]:
     """
     switches = effective_tool_switches(context)
     per_run = replace(
-        context, trading_enabled=switches.trading and not engine, mcp_enabled=switches.mcp
+        context,
+        trading_enabled=switches.trading and (orders or not engine),
+        mcp_enabled=switches.mcp,
     )
     return agent_tools.build_toolkits(per_run, only=ENGINE_TOOLKITS if engine else None)
 

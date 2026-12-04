@@ -729,10 +729,12 @@ class TestFingerprint:
         assert confinement.program_changed("claude_code", saved)
 
 
-def test_claude_codes_mcp_tool_timeout_outlasts_the_bridges_longest_call():
+def test_claude_codes_mcp_tool_timeout_outlasts_an_approval_and_the_longest_call():
     turn_env = SPEC.env_switches["turn"]
-    assert int(turn_env["MCP_TOOL_TIMEOUT"]) == bridge_host.MCP_TOOL_TIMEOUT_MS
-    assert int(turn_env["MCP_TOOL_TIMEOUT"]) > bridge_host.LONGEST_CALL_S * 1000
+    assert int(turn_env["MCP_TOOL_TIMEOUT"]) == int(SPEC.mcp_call_timeout * 1000)
+    assert bridge_host.can_ask_trader(SPEC.mcp_call_timeout)
+    assert not bridge_host.can_ask_trader(bridge_host.MCP_TOOL_TIMEOUT_MS / 1000)
+    assert not bridge_host.can_ask_trader(None)
     assert turn_env["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] == "1"
     assert turn_env["CLAUDE_CODE_DISABLE_CRON"] == "1"
     assert SPEC.env_switches["*"]["DISABLE_AUTOUPDATER"] == "1"

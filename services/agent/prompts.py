@@ -1373,7 +1373,9 @@ _ENGINE_BRIDGE_REPLACEMENTS: Mapping[str, PromptSection] = {
 ENGINE_BRIDGE_EXCLUDED_KEYS: frozenset[str] = frozenset({LIVE_SECTION.key, OPENUI_LANG_SECTION.key})
 
 
-def engine_runtime_section(read_tools: bool = False) -> PromptSection:
+def engine_runtime_section(
+    read_tools: bool = False, *, order_tools: bool = False, analyzer_mode: bool = False
+) -> PromptSection:
     """The session section for an engine turn.
 
     Pinned, so an operator prompt long enough to fill the budget cannot trim
@@ -1383,8 +1385,32 @@ def engine_runtime_section(read_tools: bool = False) -> PromptSection:
     Args:
         read_tools: The turn has OpenAlgo's read tools through the bridge.
             Without them it has no tools at all.
+        order_tools: The bridge also offers the order tools, each of which
+            waits for the trader's approval.
+        analyzer_mode: The platform routes orders to the sandbox.
     """
-    if read_tools:
+    if read_tools and order_tools:
+        body = (
+            "- In this conversation you reach OpenAlgo only through its own tools: quotes, "
+            "history, depth, charts, symbols, expiries, option chains and Greeks, "
+            "indicators, funds, positions, holdings, the order book and the trade book, the "
+            "order tools, and the web search and data connectors when they are offered. You "
+            "have no other tool.\n"
+            "- Trading is enabled for this conversation. Every call to an order tool waits "
+            "until the trader approves or rejects it on a card in this chat, and a risk check "
+            "runs inside the tool after that approval. Make one order call at a time, wait "
+            "for its result, and report that result exactly. A rejected or expired request "
+            "means nothing was sent: say so, and do not ask again unless the trader asks you "
+            "to.\n"
+            + (
+                "- Analyzer mode is on. Any order goes to the sandbox, not to the broker. Say "
+                "so whenever you report an order as placed."
+                if analyzer_mode
+                else "- Analyzer mode is off. An order that is approved reaches the real broker "
+                "account and real money."
+            )
+        )
+    elif read_tools:
         body = (
             "- In this conversation you reach OpenAlgo only through its own tools: quotes, "
             "history, depth, charts, symbols, expiries, option chains and Greeks, "
@@ -1412,6 +1438,8 @@ def build_engine_system_prompt(
     override: str | None = None,
     max_chars: int | None = None,
     read_tools: bool = False,
+    order_tools: bool = False,
+    analyzer_mode: bool = False,
     extra_sections: Sequence[PromptSection] = (),
 ) -> str:
     """Compose the system prompt for one engine turn on the chat surface.
@@ -1429,6 +1457,9 @@ def build_engine_system_prompt(
             pinned security rules are kept regardless.
         max_chars: Character budget. Unpinned sections are dropped to fit.
         read_tools: The turn has OpenAlgo's read tools through the bridge.
+        order_tools: The bridge also offers the order tools, gated by the
+            trader's approval.
+        analyzer_mode: The platform routes orders to the sandbox.
         extra_sections: Sections the caller adds, such as the connector and
             web source sections of ``builder.tool_prompt_sections``.
 
@@ -1443,7 +1474,9 @@ def build_engine_system_prompt(
             "chat",
             extra_sections=(
                 ENGINE_CHAT_SURFACE_SECTION,
-                engine_runtime_section(read_tools),
+                engine_runtime_section(
+                    read_tools, order_tools=order_tools, analyzer_mode=analyzer_mode
+                ),
                 *extra_sections,
             ),
             override=override,
