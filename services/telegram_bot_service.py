@@ -7,7 +7,7 @@ import importlib.util
 import logging
 import os
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from utils.runtime import is_monkey_patched as _is_monkey_patched
 from utils.runtime import original as _original_module
@@ -45,6 +45,11 @@ from database.telegram_db import (
 from utils import real_threading
 from utils.constants import CRYPTO_BROKERS
 from utils.logging import get_logger
+
+if TYPE_CHECKING:
+    from openalgo import api as openalgo_api
+    from telegram import Update
+    from telegram.ext import ContextTypes
 
 logger = get_logger(__name__)
 
