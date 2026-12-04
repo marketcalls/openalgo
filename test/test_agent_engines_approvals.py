@@ -534,6 +534,26 @@ class TestGatedCalls:
         assert result["isError"] is True and "Trading was switched off" in _text(result)
         assert placed == []
 
+    def test_a_request_that_could_not_open_does_not_hold_the_turn(
+        self, mounted, placed, monkeypatch
+    ):
+        session, client = mounted
+        real = approvals.open_request
+
+        def broken(**_kwargs):
+            raise RuntimeError("registry down")
+
+        monkeypatch.setattr(approvals, "open_request", broken)
+        failed = _result(client, _send(client, "place_order", ORDER), 10)
+        assert failed["isError"] is True and approvals.pending() == []
+
+        monkeypatch.setattr(approvals, "open_request", real)
+        call = _send(client, "place_order", ORDER)
+        frame = _opened(session)
+        approvals.answer("run-1", frame.request_id, user_id=USER, allow=True)
+        assert _result(client, call)["isError"] is False
+        assert len(placed) == 1
+
     def test_a_session_with_no_turn_cannot_ask(self, bridge, placed):
         session = bridge.open_session(_context(), ask_trader=True)
         client = StdioMcpClient.from_entry(session.mcp_server)

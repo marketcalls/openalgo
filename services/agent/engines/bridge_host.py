@@ -1035,20 +1035,25 @@ def _park(host: _Host, job: _Job, kind: RequestKind) -> ToolOutcome | None:
         if session._request is not None:
             return ToolOutcome(ONE_AT_A_TIME_TEXT[session._request[1]], is_error=True)
         session._request = ("", kind)
-    request = approvals.open_request(
-        session_id=session.id,
-        run_id=turn[0],
-        user_id=session.user_id,
-        conversation_id=session.conversation_id,
-        engine_kind=turn[1],
-        kind=kind,
-        tool=call.tool,
-        server=view.server,
-        args=view.args,
-        summary=view.summary,
-        missing=view.missing,
-        on_decided=lambda decision: _decided(host, session, decision),
-    )
+    try:
+        request = approvals.open_request(
+            session_id=session.id,
+            run_id=turn[0],
+            user_id=session.user_id,
+            conversation_id=session.conversation_id,
+            engine_kind=turn[1],
+            kind=kind,
+            tool=call.tool,
+            server=view.server,
+            args=view.args,
+            summary=view.summary,
+            missing=view.missing,
+            on_decided=lambda decision: _decided(host, session, decision),
+        )
+    except BaseException:
+        with _lock:
+            session._request = None
+        raise
     with _lock:
         closed = session._closed
         session._request = (request.request_id, kind)
