@@ -671,6 +671,18 @@ describe('EnginesPanel chat preview', () => {
     expect(chatSwitch(await row('Grok Build'))).toBeNull()
   })
 
+  it('offers no switch on a usable engine whose chats come in a later update', async () => {
+    served = listing([claudeSnapshot(), codexSnapshot(), grokSnapshot()], { preview: true })
+    renderPanel()
+
+    expect(chatSwitch(await row('Claude Code'))).not.toBeNull()
+    for (const name of ['Codex', 'Grok Build']) {
+      const engine = await row(name)
+      expect(chatSwitch(engine)).toBeNull()
+      expect(within(engine).getByText(/cannot be used for chats yet/)).toBeVisible()
+    }
+  })
+
   it('turns an engine on and shows the server sentence', async () => {
     served = listing([claudeSnapshot({ models: claudeModels })], { preview: true })
     api.setEngineEnabled.mockImplementation(async () => {
@@ -691,22 +703,54 @@ describe('EnginesPanel chat preview', () => {
   })
 
   it("shows the server's refusal when an engine cannot be turned on", async () => {
-    served = listing([codexSnapshot()], { preview: true })
-    api.setEngineEnabled.mockRejectedValue(serverRefusal('Codex chats come in a later update.'))
+    const signedOut =
+      'Claude Code is signed out on the machine running OpenAlgo. Sign in to it as the Engines panel shows, then choose Check again.'
+    served = listing([claudeSnapshot()], { preview: true })
+    api.setEngineEnabled.mockRejectedValue(serverRefusal(signedOut))
     renderPanel()
 
-    const codex = await row('Codex')
-    await userEvent.click(chatSwitch(codex) as HTMLElement)
+    const claude = await row('Claude Code')
+    await userEvent.click(chatSwitch(claude) as HTMLElement)
 
-    expect(await within(codex).findByText('Codex chats come in a later update.')).toBeVisible()
-    expect(chatSwitch(codex)).not.toBeChecked()
-    expect(codex.textContent).not.toContain('status code')
+    expect(await within(claude).findByText(signedOut)).toBeVisible()
+    expect(chatSwitch(claude)).not.toBeChecked()
+    expect(claude.textContent).not.toContain('status code')
   })
 
   it('keeps the switch on an engine that is on but no longer usable, so it can be turned off', async () => {
     served = listing([claudeSnapshot({ enabled: true, signed_in: false })], { preview: true })
+    api.setEngineEnabled.mockImplementation(async () => {
+      served = listing([claudeSnapshot({ enabled: false, signed_in: false })], { preview: true })
+      return { data: served.engines[0], message: '' }
+    })
+    renderPanel()
+
+    const claude = await row('Claude Code')
+    expect(chatSwitch(claude)).toBeChecked()
+    await userEvent.click(chatSwitch(claude) as HTMLElement)
+
+    expect(api.setEngineEnabled).toHaveBeenCalledWith('claude_code', false)
+    await waitFor(() => expect(chatSwitch(claude)).toBeNull())
+    expect(within(claude).queryByRole('button', { name: 'Add as model' })).toBeNull()
+  })
+
+  const offStates: Array<[string, Partial<EngineSnapshot>]> = [
+    ['still being checked', { checked_at: null }],
+    [
+      'not available on this server',
+      {
+        available: false,
+        unavailable_reason:
+          "Engines do not run inside OpenAlgo's Docker image. Install OpenAlgo directly on the machine to use them.",
+      },
+    ],
+    ['not installed', { installed: false, path: null, candidates: [], version: null }],
+  ]
+
+  it.each(offStates)('keeps the switch on an engine that is on and %s', async (_name, state) => {
+    served = listing([claudeSnapshot({ enabled: true, ...state })], { preview: true })
     api.setEngineEnabled.mockResolvedValue({
-      data: claudeSnapshot({ enabled: false, signed_in: false }),
+      data: claudeSnapshot({ enabled: false, ...state }),
       message: '',
     })
     renderPanel()
@@ -716,9 +760,6 @@ describe('EnginesPanel chat preview', () => {
     await userEvent.click(chatSwitch(claude) as HTMLElement)
 
     expect(api.setEngineEnabled).toHaveBeenCalledWith('claude_code', false)
-    expect(await within(claude).findByRole('status')).toHaveTextContent(
-      'Claude Code is off for chats.'
-    )
   })
 
   it("adds the engine's own default model", async () => {

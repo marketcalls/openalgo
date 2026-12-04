@@ -14,6 +14,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { CHAT_ENGINES } from '@/lib/agent/engines'
 import { CopyButton } from './CopyButton'
 import { EngineChatPreview } from './EngineChatPreview'
 import { EngineDeviceSignIn } from './EngineDeviceSignIn'
@@ -275,11 +276,13 @@ function ConfinementNote({ state, title }: { state: EngineRowState; title: strin
 }
 
 /**
- * Whether the row offers the chat switch: a usable engine while this server
- * allows the preview, or one already on, so it can be switched off.
+ * Whether the row offers the chat switch: a usable engine whose chats this
+ * release serves, while this server allows the preview, or one already on,
+ * whatever its state, so it can be switched off.
  */
 function offersChats(preview: boolean, state: EngineRowState, engine: EngineSnapshot): boolean {
-  return preview && (state === 'untested' || state === 'ready' || engine.enabled)
+  const usable = state === 'untested' || state === 'ready'
+  return preview && (engine.enabled || (usable && CHAT_ENGINES.has(engine.kind)))
 }
 
 interface RowProps extends RescanProps {
@@ -299,15 +302,22 @@ function RowBody({
   switch (state) {
     case 'loading':
       return (
-        <p className="text-sm text-muted-foreground">
-          Checking whether {engine.title} is installed on the machine running OpenAlgo.
-        </p>
+        <>
+          <p className="text-sm text-muted-foreground">
+            Checking whether {engine.title} is installed on the machine running OpenAlgo.
+          </p>
+          {chats ? <EngineChatPreview engine={engine} /> : null}
+        </>
       )
     case 'unavailable':
       return (
-        <p className="text-sm text-muted-foreground">
-          {engine.unavailable_reason?.trim() || `${engine.title} is not available on this server.`}
-        </p>
+        <>
+          <p className="text-sm text-muted-foreground">
+            {engine.unavailable_reason?.trim() ||
+              `${engine.title} is not available on this server.`}
+          </p>
+          {chats ? <EngineChatPreview engine={engine} /> : null}
+        </>
       )
     case 'not_installed':
       return (
@@ -319,6 +329,7 @@ function RowBody({
             commandShell={commandShell}
           />
           <Reason text={engine.reason?.trim()} />
+          {chats ? <EngineChatPreview engine={engine} /> : null}
           <EnginePathOverride engine={engine} />
         </>
       )
