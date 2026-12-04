@@ -1,4 +1,5 @@
 import json
+import math
 import threading
 import time
 from collections import OrderedDict
@@ -60,6 +61,25 @@ def _as_int(value, default=0):
         return int(float(value))
     except (TypeError, ValueError):
         return default
+
+
+def _candle_price(value: object) -> float:
+    """A TPSeries/EOD price, or NaN when it is absent, blank or not finite.
+
+    Reading an absent price as 0.0 made a real-looking candle with a zero open
+    or low; NaN lets _repair_candles drop the bar instead.
+    """
+    price = _as_float(value, math.nan)
+    return price if math.isfinite(price) else math.nan
+
+
+def _candle_count(value: object) -> int:
+    """A volume or OI as an int; absent, blank or non-finite reads as 0.
+
+    int(float("inf")) raises OverflowError, which failed the whole history.
+    """
+    count = _as_float(value, 0.0)
+    return int(count) if math.isfinite(count) else 0
 
 
 # Index tsym as /GetSecurityInfo reports it, keyed (exchange, token). The scrip
@@ -146,6 +166,9 @@ def _repair_candles(df: pd.DataFrame, exchange: str, symbol: str, interval: str)
 
     ohlc = ["open", "high", "low", "close"]
 
+    # notna() accepts infinities, which the chart rejects as well.
+    df = df.copy()
+    df[ohlc] = df[ohlc].replace([math.inf, -math.inf], math.nan)
     usable = df[ohlc].notna().all(axis=1)
     if not usable.all():
         logger.warning(
@@ -164,18 +187,17 @@ def _repair_candles(df: pd.DataFrame, exchange: str, symbol: str, interval: str)
             f"HISTORY API - Widened {int(broken.sum())} candle(s) whose high/low "
             f"excluded their own open/close for {exchange}:{symbol} {interval}"
         )
-        df = df.copy()
         df["high"] = high
         df["low"] = low
 
-    negative = df["volume"] < 0
-    if negative.any():
+    volume = pd.to_numeric(df["volume"], errors="coerce")
+    invalid = ~(volume.abs() < math.inf) | (volume < 0)
+    if invalid.any():
         logger.warning(
-            f"HISTORY API - Zeroing {int(negative.sum())} negative volume(s) for "
-            f"{exchange}:{symbol} {interval}"
+            f"HISTORY API - Zeroing {int(invalid.sum())} negative or unreadable volume(s) "
+            f"for {exchange}:{symbol} {interval}"
         )
-        df = df.copy()
-        df.loc[negative, "volume"] = 0
+        df["volume"] = volume.where(~invalid, 0).astype("int64")
     return df
 
 
@@ -894,12 +916,12 @@ class BrokerData:
                     data.append(
                         {
                             "timestamp": timestamp,
-                            "open": float(candle.get("into", 0)),
-                            "high": float(candle.get("inth", 0)),
-                            "low": float(candle.get("intl", 0)),
-                            "close": float(candle.get("intc", 0)),
-                            "volume": int(float(candle.get("intv", 0))),
-                            "oi": int(float(candle.get("oi", 0))),
+                            "open": _candle_price(candle.get("into")),
+                            "high": _candle_price(candle.get("inth")),
+                            "low": _candle_price(candle.get("intl")),
+                            "close": _candle_price(candle.get("intc")),
+                            "volume": _candle_count(candle.get("intv")),
+                            "oi": _candle_count(candle.get("oi")),
                         }
                     )
                 except (KeyError, ValueError) as e:
