@@ -15,15 +15,15 @@ symptom.
 | Layer | What | Where |
 | --- | --- | --- |
 | 1 | Probe: quotes, depth, history, live ticks, out-of-session and zero candles | `scripts/probe.py` |
-| 2 | Audit rows for history: HS-23 (no bar outside the session, derived 45m and 2h load) and the other HS-* rows | `docs/audit/qa_audit/broker/broker-qa-audit-checklist.md` section 5, run by `qa_sandbox.py` |
+| 2 | Audit rows TR-01..06 (/trading) and HF-01..06 (/historify), after the history rows (HS-*) | `docs/audit/qa_audit/broker/broker-qa-audit-checklist.md` sections 5.1 and 5.2, run by `qa_sandbox.py` |
 | 3 | Visual: each exchange and interval drawn in Chrome, price moving | Claude in Chrome, below; `references/interval-runner.js`; `references/chrome-shortcut.md` for the extension's own shortcut |
 
 ## How /trading turns history into a chart
 
 Knowing this makes every failure readable.
 
-- The timeframe menu's presets (`TimeframeMenu.tsx`) run from 1s to 12M, and it offers the ones the broker serves or the chart can build, so the list is broker-dependent. The broker serves the ones `/api/v1/intervals` lists (its `BrokerData.timeframe_map`). openalgo-charts builds the rest from the largest native interval that divides them. TradeSmart's natives `1m 3m 5m 10m 15m 30m 1h 2h D` give 17: those plus 2m from 1m, 45m from 15m, 3h from 1h, 4h from 2h, and W, M, 3M and 12M from D. The probe prints the list for the logged-in broker.
-- How far back the chart loads is `lookbackDays` in `frontend/src/lib/trading/intervals.ts`: 1m 7 days, up to 5m 30, up to 15m 60, other minutes 120, hours 180, D three years, W five, M ten, 3M about ten, 12M thirty. A built interval fetches its source over the built interval's range, so 2m reads 30 days of 1m, 45m reads 120 days of 15m and 12M reads 30 years of D.
+- The timeframe menu's presets (`TimeframeMenu.tsx`) run from 1s to Y (Q and Y are a quarter and a year), and it offers the ones the broker serves or the chart can build, so the list is broker-dependent. The broker serves the ones `/api/v1/intervals` lists (its `BrokerData.timeframe_map`). openalgo-charts builds the rest from the largest native interval that divides them. TradeSmart's natives `1m 3m 5m 10m 15m 30m 1h 2h D` give 17: those plus 2m from 1m, 45m from 15m, 3h from 1h, 4h from 2h, and W, M, Q and Y from D. The probe prints the list for the logged-in broker.
+- How far back the chart loads is `lookbackDays` in `frontend/src/lib/trading/intervals.ts`: 1m 7 days, up to 5m 30, up to 15m 60, other minutes 120, hours 180, D three years, W five, M ten, Q about ten, Y thirty. A built interval fetches its source over the built interval's range, so 2m reads 30 days of 1m, 45m reads 120 days of 15m and Y reads 30 years of D.
 - **"Unknown source candle boundaries"**: a built interval refuses the whole series when one source bar lies outside the market calendar's session for its day (`market_timings`, plus `market_holidays` and `market_holiday_exchanges` for special sessions). Muhurat counts: its session is only the hours the calendar gives it (2026: 14:20 to 15:30, F&O to 15:40). The fix belongs in the broker's history (`broker/<name>/api/data.py`), keeping bars inside the calendar's session, as Flattrade did in #2482 and TradeSmart in #2568. Never relax the chart.
 - **"History contains an invalid candle"**: any interval refuses a series with one bar where the wick excludes the open or close, a price is zero or missing, or volume is negative.
 
@@ -55,13 +55,15 @@ layer 3.
 
 ## 2. Audit rows
 
-`qa_sandbox.py` runs the history rows (HS-*) of checklist section 5 against
-the broker. HS-23 is the one /trading depends on: no intraday bar before the
-open or at or after the close, 1m and 5m on the 09:15 grid, and derived 45m
-and 2h loading without a boundary error. Read the rows in the checklist before
-changing them. The probe covers the same ground for every built interval
-without running the order suites, which switch the platform into analyzer
-mode.
+`qa_sandbox.py` runs TR-01..06 and HF-01..06 right after the history rows
+(HS-*; HS-23 is the one /trading leans on most). Read the rows in checklist
+sections 5.1 and 5.2 before changing either. TR-* sample every supported
+exchange from the symbol matrix, fall back to the master contract, and record
+an exchange with nothing to sample as untested. HF-* read what Historify
+already stored (`source=db`): a download needs the signed-in page, so
+`QA_HISTORIFY="SYMBOL:EXCHANGE,..."` names stored symbols. The full run
+switches the platform into analyzer mode for its order suites; the probe
+covers the same chart ground without them.
 
 ## 3. Visual check in Chrome
 
@@ -92,7 +94,7 @@ Every interval on every exchange is too many to click (TradeSmart: 17 intervals 
 - Volume on the bar still forming stays 0 until the chart's history refresh: the depth stream carries none (`terminal.ts` reconciles on refresh). The forming bar's open can jump once at that refresh.
 - NSE and BSE cash and index bars go flat from 15:15 to 15:30 (closing session). NFO and BFO run to 15:40 in `market_timings`.
 - "No data for X on 1m" for a contract with zero volume and OI. The runner records it as the overlay's text; judge it against the contract.
-- W, M, 3M and 12M of a recently listed futures contract have only a few bars; an equity's monthly chart can show an unadjusted bonus or split.
+- W, M, Q and Y of a recently listed futures contract have only a few bars; an equity's monthly chart can show an unadjusted bonus or split.
 
 ## Defects to report
 

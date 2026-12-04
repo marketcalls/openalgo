@@ -8,9 +8,11 @@
 //
 // Each case loads /trading?symbol=..&exchange=.. in a same-origin iframe with
 // the interval set through local storage (the symbol must come from the URL:
-// a saved layout overwrites the stored symbol on reload). It reads the chart's
+// a saved layout overwrites the stored symbol on reload). It reads the first
+// pane (data-chart-pane="p0", the one the URL symbol and the p0 interval key
+// drive; a saved multi-pane layout keeps its other panes) and that pane's
 // state overlay (ChartStateOverlay, data-chart-state = loading | empty |
-// error) and records "ok" once the chart has drawn with no overlay and stays
+// error). It records "ok" once the pane has drawn with no overlay and stays
 // that way, else the overlay's first two lines, else "timeout". Read-only: it
 // never clicks a trading control.
 //
@@ -31,9 +33,10 @@ const SAMPLES = [
   // and CRUDEOIL18DEC26FUT on MCX.
 ];
 // The intervals the timeframe menu offers for this broker: the probe's native
-// plus built lists. These 17 are TradeSmart's.
+// plus built lists. These 17 are TradeSmart's. Q and Y are the menu's codes for
+// a quarter and a year.
 const INTERVALS = ['1m', '2m', '3m', '5m', '10m', '15m', '30m', '45m',
-  '1h', '2h', '3h', '4h', 'D', 'W', 'M', '3M', '12M'];
+  '1h', '2h', '3h', '4h', 'D', 'W', 'M', 'Q', 'Y'];
 
 if (!window.__qaSnapshot) {
   window.__qaSnapshot = {};
@@ -45,7 +48,10 @@ if (!window.__qaSnapshot) {
 
 window.__qaRestore = () => {
   document.getElementById('__qa')?.remove();
-  const snap = window.__qaSnapshot || {};
+  // Without a snapshot there is nothing to compare with: deleting keys then
+  // would wipe the trader's saved layout.
+  if (!window.__qaSnapshot) return 'nothing to restore';
+  const snap = window.__qaSnapshot;
   const keys = [];
   for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i));
   for (const k of keys) {
@@ -58,13 +64,17 @@ window.__qaRestore = () => {
 
 window.__qaRun = async (sym, ex, ivs) => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const pane = (d) => d.querySelector('[data-chart-pane="p0"]');
   const failure = (d) => {
-    const o = d.querySelector('[data-chart-state="error"],[data-chart-state="empty"]');
+    const o = pane(d)?.querySelector('[data-chart-state="error"],[data-chart-state="empty"]');
     return o ? o.innerText.split('\n').filter(Boolean).slice(0, 2).join(' / ') : null;
   };
-  // Drawn: a canvas, the requested symbol on the page, and no state overlay.
-  const drawn = (d) =>
-    !d.querySelector('[data-chart-state]') && d.querySelector('canvas') && d.body.innerText.includes(sym);
+  // Drawn: the first pane has a canvas and no state overlay, and the page names the symbol.
+  const drawn = (d) => {
+    const p = pane(d);
+    return p && !p.querySelector('[data-chart-state]') && p.querySelector('canvas')
+      && d.body.innerText.includes(sym);
+  };
   let f = document.getElementById('__qa');
   if (!f) {
     f = document.createElement('iframe');

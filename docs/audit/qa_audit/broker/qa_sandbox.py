@@ -1644,20 +1644,37 @@ def sec_history(run: Runner) -> None:
 # browser's job; these checks find the data that makes a chart refuse.
 # ==========================================================================
 
-#: Every interval the /trading dropdown offers. The broker serves its native
-#: ones (/api/v1/intervals); openalgo-charts builds the rest from a native
-#: source, and refuses the whole series ("Unknown source candle boundaries")
-#: when one source bar lies outside the calendar's session for its day.
-TRADING_INTERVALS = ("1m", "2m", "3m", "5m", "10m", "15m", "30m", "45m",
-                     "1h", "2h", "3h", "4h", "D", "W", "M", "3M", "12M")
+#: The /trading timeframe menu's presets (TimeframeMenu.tsx); Q and Y are a
+#: quarter and a year. The menu offers the ones the broker serves natively
+#: (/api/v1/intervals) or the chart can build from a native source; the chart
+#: refuses a built series ("Unknown source candle boundaries") when one source
+#: bar lies outside the calendar's session for its day.
+TRADING_INTERVALS = ("1s", "5s", "10s", "15s", "30s", "45s",
+                     "1m", "2m", "3m", "5m", "10m", "15m", "30m", "45m",
+                     "1h", "2h", "3h", "4h", "D", "W", "M", "Q", "Y")
+
+#: Built from D (or a native M): drawn from the daily candles TR-03 checks.
+_CALENDAR_INTERVALS = ("W", "M", "Q", "Y")
+
+#: Calendars that trade every day, so no weekend rule applies.
+_ALWAYS_OPEN = {"CRYPTO"}
 
 #: Calendar exchange for an exchange's session. Index pseudo-exchanges follow
 #: their cash exchange; GLOBAL_INDEX has no Indian session and is not checked.
 _CALENDAR_EXCHANGE = {"NSE_INDEX": "NSE", "BSE_INDEX": "BSE", "MCX_INDEX": "MCX"}
 
 #: One sample per exchange, from the run's symbol matrix.
-_CHART_SLOTS = ("EQ_LIQUID", "EQ_BSE", "IDX_NSE", "IDX_BSE", "IDX_MCX", "FUT_NFO",
-                "OPT_ATM_CE_NFO", "FUT_BFO", "FUT_CDS", "FUT_BCD", "FUT_MCX", "FUT_NCO")
+#: The matrix slots that sample each exchange (resolve_matrix in qa_common.py).
+#: An exchange with none of these, or none resolved, falls back to its nearest
+#: future or any listed symbol from the master contract, and is recorded as
+#: untested when the master contract has nothing either.
+_CHART_SLOTS = {
+    "NSE": ("EQ_LIQUID",), "BSE": ("EQ_BSE",),
+    "NSE_INDEX": ("IDX_NSE",), "BSE_INDEX": ("IDX_BSE",), "MCX_INDEX": ("IDX_MCX",),
+    "GLOBAL_INDEX": ("IDX_GLOBAL",),
+    "NFO": ("FUT_NFO", "OPT_ATM_CE_NFO"), "BFO": ("FUT_BFO", "OPT_ATM_CE_BFO"),
+    "CDS": ("FUT_CDS",), "BCD": ("FUT_BCD",), "MCX": ("FUT_MCX",), "NCO": ("FUT_NCO",),
+}
 
 
 def _interval_seconds(iv: str) -> int | None:
@@ -1678,7 +1695,10 @@ def _chart_lookback_days(iv: str) -> int:
         if unit == "m":
             return 7 if n <= 1 else 30 if n <= 5 else 60 if n <= 15 else 120
         return 180
-    return {"D": 3 * 365, "W": 5 * 365, "M": 10 * 365}.get(iv, 10 * 365)
+    months = {"Q": 3, "Y": 12}.get(iv)
+    if months:
+        return min(30 * 365, max(10 * 365, months * 31 * 40))
+    return {"D": 3 * 365, "W": 5 * 365, "M": 10 * 365}.get(iv, 30)
 
 
 def _native_intervals(run: Runner) -> list[str]:
@@ -1695,7 +1715,7 @@ def _derived_sources(native: list[str]) -> dict[str, tuple[str, int]]:
 
     The source is the largest native intraday interval that divides the
     target, which is how the chart builds it (2m from 1m, 45m from 15m, 4h
-    from 2h). Daily-derived ones (W, M, 3M, 12M) come from D and are covered
+    from 2h). Daily-derived ones (W, M, Q, Y) come from D and are covered
     by the candle checks on D.
     """
     out = {}
@@ -1734,7 +1754,7 @@ def _session_for(run: Runner, exchange: str, day: date) -> tuple[datetime, datet
     if row:
         sess = None if not row[0] or not row[1] else (
             datetime.fromtimestamp(row[1] / 1000, IST), datetime.fromtimestamp(row[2] / 1000, IST))
-    elif day.weekday() >= 5 or not regular:
+    elif not regular or (day.weekday() >= 5 and cal not in _ALWAYS_OPEN):
         sess = None
     else:
         mid = datetime(day.year, day.month, day.day, tzinfo=IST)
@@ -1763,9 +1783,25 @@ def _bars(run: Runner, sym: str, ex: str, iv: str, days: int, source: str = "api
             cache[key] = []
             return []
         raise AssertionError(f"{sym}@{ex} {iv} {days}d source={source}: {msg}")
-    rows = sorted(r.get("data") or [], key=lambda x: x["timestamp"])
+    raw = r.get("data") or []
+    # The chart needs ascending, unique timestamps. Record the first step back
+    # in the order the API sent, before sorting a copy for the range checks.
+    back = next((i for i in range(1, len(raw))
+                 if raw[i]["timestamp"] < raw[i - 1]["timestamp"]), None)
+    if back is not None:
+        t = datetime.fromtimestamp(raw[back]["timestamp"], IST)
+        run.env.setdefault("_order_faults", {})[key] = (
+            f"{t:%d-%b-%y %H:%M} out of order (row {back} is older than row {back - 1})")
+    rows = sorted(raw, key=lambda x: x["timestamp"])
     cache[key] = rows
     return rows
+
+
+def _order_fault(run: Runner, sym: str, ex: str, iv: str, days: int,
+                 source: str = "api") -> list[str]:
+    """The ordering fault _bars recorded for this read, if the API sent bars out of order."""
+    fault = run.env.get("_order_faults", {}).get((sym, ex, iv, days, source))
+    return [fault] if fault else []
 
 
 def _candle_faults(rows: list[dict]) -> list[str]:
@@ -1806,9 +1842,42 @@ def _session_faults(run: Runner, ex: str, rows: list[dict], iv: str) -> tuple[li
     return outside, off_grid
 
 
-def _chart_samples(run: Runner) -> list[tuple[str, str, str]]:
-    return [(slot, *run.matrix[slot]) for slot in _CHART_SLOTS if run.matrix.get(slot)
-            and run.matrix[slot][1] not in ("GLOBAL_INDEX",)]
+def _master_sample(run: Runner, ex: str) -> str | None:
+    """A sample for an exchange no matrix slot covers: its nearest future, else any symbol."""
+    today = datetime.now(IST).date()
+    with run.db() as c:
+        futs = c.execute("select symbol, expiry from symtoken where exchange = ? "
+                         "and instrumenttype like 'FUT%'", (ex,)).fetchall()
+        live = []
+        for sym, exp in futs:
+            try:
+                d = datetime.strptime(exp or "", "%d-%b-%y").date()
+            except ValueError:
+                continue
+            if d >= today:
+                live.append((d, sym))
+        if live:
+            return min(live)[1]
+        row = c.execute("select symbol from symtoken where exchange = ? "
+                        "and (expiry is null or expiry = '') order by symbol limit 1",
+                        (ex,)).fetchone()
+    return row[0] if row else None
+
+
+def _chart_samples(run: Runner) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """(slot, symbol, exchange) per supported exchange, and the exchanges left untested."""
+    samples, untested = [], []
+    for ex in run.env["exchanges"]:
+        found = [(slot, *run.matrix[slot]) for slot in _CHART_SLOTS.get(ex, ())
+                 if run.matrix.get(slot)]
+        if not found:
+            sym = _master_sample(run, ex)
+            found = [("MASTER", sym, ex)] if sym else []
+        if found:
+            samples += found
+        else:
+            untested.append(ex)
+    return samples, untested
 
 
 def sec_trading(run: Runner) -> None:
@@ -1830,22 +1899,26 @@ def sec_trading(run: Runner) -> None:
         native = _native_intervals(run)
         need(native, "broker reports no intervals - the chart has nothing to draw")
         derived = _derived_sources(native)
+        # Seconds are offered only by a broker that serves some natively.
         missing = [iv for iv in TRADING_INTERVALS
                    if iv not in native and iv not in derived
-                   and iv not in ("W", "M", "3M", "12M")]
+                   and iv not in _CALENDAR_INTERVALS and not iv.endswith("s")]
         run.note_limit("/trading native intervals", ", ".join(native))
         run.note_limit("/trading derived intervals",
                        ", ".join(f"{k}<-{s} ({d}d)" for k, (s, d) in derived.items()) or "none")
         need(not missing, f"no native source can build {missing}: those dropdown entries "
                           f"cannot load")
-        need("D" in native, "no daily interval: W, M, 3M and 12M cannot be built")
+        need("D" in native, "no daily interval: W, M, Q and Y cannot be built")
 
     run.check("TR-02", interval_split, endpoint="intervals",
               expected="every dropdown interval is native or buildable from a native one")
 
-    samples = _chart_samples(run)
+    samples, untested = _chart_samples(run)
+    for ex in untested:
+        run.record(f"TR-03.{ex}", SKIP, f"untested: no matrix slot and no {ex} symbol in "
+                                        f"the master contract", endpoint="history", exchange=ex)
     if not samples:
-        run.blocked("TR-03", "no symbol matrix slot resolved", endpoint="history")
+        run.blocked("TR-03", "no exchange could be sampled", endpoint="history")
         return
 
     for _slot, sym, ex in samples:
@@ -1855,7 +1928,9 @@ def sec_trading(run: Runner) -> None:
                 raise Skip("TR-02 did not resolve the native intervals")
             faults, empty = [], []
             for iv in native:
-                rows = _bars(run, sym, ex, iv, _chart_lookback_days(iv))
+                days = _chart_lookback_days(iv)
+                rows = _bars(run, sym, ex, iv, days)
+                faults += [f"{iv} {f}" for f in _order_fault(run, sym, ex, iv, days)]
                 if not rows:
                     empty.append(iv)
                     continue
@@ -1952,20 +2027,28 @@ def sec_historify(run: Runner) -> None:
     run.check("HF-01", page_served, endpoint="/historify",
               expected="route registered (React shell or sign-in redirect), never a 404")
 
-    run.check("HF-02", lambda: run.expect_error(
-        post("history", {"symbol": "QA_NO_SUCH_SYMBOL", "exchange": "NSE", "interval": "D",
-                         "start_date": str(date.today() - timedelta(days=5)),
-                         "end_date": str(date.today()), "source": "db"}), "db unknown symbol"),
-              endpoint="history source=db", expected="clean error, never a 500")
+    def refused(payload: dict, where: str, want: tuple[int, ...]) -> None:
+        r = httpx.post(f"{HOST}/api/v1/history", json={"apikey": API_KEY, **payload}, timeout=60)
+        need(r.status_code in want, f"{where}: HTTP {r.status_code}, expected {want}")
+        try:
+            body = r.json()
+        except ValueError:
+            body = None
+        run.expect_error(body, where)
 
-    run.check("HF-03", lambda: run.expect_error(
-        post("history", {"symbol": "RELIANCE", "exchange": "NSE", "interval": "D",
-                         "start_date": str(date.today() - timedelta(days=5)),
-                         "end_date": str(date.today()), "source": "warehouse"}), "bad source"),
+    window = {"start_date": str(date.today() - timedelta(days=5)), "end_date": str(date.today())}
+    run.check("HF-02", lambda: refused(
+        {"symbol": "QA_NO_SUCH_SYMBOL", "exchange": "NSE", "interval": "D", "source": "db",
+         **window}, "db unknown symbol", (400, 404)),
+              endpoint="history source=db", expected="clean 400 or 404 error, never a 500")
+
+    run.check("HF-03", lambda: refused(
+        {"symbol": "RELIANCE", "exchange": "NSE", "interval": "D", "source": "warehouse",
+         **window}, "bad source", (400,)),
               endpoint="history", expected="clean 400 naming api/db")
 
     extra = [tuple(p.split(":", 1)) for p in os.getenv("QA_HISTORIFY", "").split(",") if ":" in p]
-    samples = [(sym, ex) for _, sym, ex in _chart_samples(run)] + \
+    samples = [(sym, ex) for _, sym, ex in _chart_samples(run)[0]] + \
               [(s.strip().upper(), e.strip().upper()) for s, e in extra]
     # Historify keeps whatever range was downloaded, often weeks old, so every
     # HF check works on the newest stored sessions rather than the last few

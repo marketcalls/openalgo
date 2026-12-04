@@ -103,9 +103,11 @@ hard-code. One row per exchange in `supported_exchanges`:
 | `EQ_CHEAP` | Lowest-priced liquid equity — the order-placement instrument |
 | `EQ_SPECIAL` | Symbol with a hyphen, digit or renamed listing (e.g. `BAJAJ-AUTO`, `M&M`, a `-BE` series, a recently renamed scrip) |
 | `IDX_NSE` / `IDX_BSE` | `NIFTY`, `SENSEX` on `NSE_INDEX` / `BSE_INDEX` |
+| `EQ_BSE` | A liquid BSE cash equity, only if the broker claims BSE |
 | `IDX_MCX` | An `MCX_INDEX` symbol, only if the broker claims it |
-| `FUT_NEAR` | Near-month index future per exchange (NFO/BFO/CDS/BCD/MCX/NCO) |
-| `OPT_ATM_CE` / `OPT_ATM_PE` | Near-expiry ATM option per derivatives exchange |
+| `IDX_GLOBAL` | A `GLOBAL_INDEX` symbol, only if the broker claims it |
+| `FUT_NEAR` | Near-month index future per exchange (NFO/BFO/CDS/BCD/MCX/NCO); the harness names each `FUT_<exchange>`, e.g. `FUT_NFO` |
+| `OPT_ATM_CE` / `OPT_ATM_PE` | Near-expiry ATM option per derivatives exchange; the harness names each `OPT_ATM_CE_<exchange>`, e.g. `OPT_ATM_CE_NFO` |
 | `OPT_CHEAP` | **`OTM40`** — the option 40 strikes out of the money, resolved via `/optionsymbol`. Deep enough OTM to carry a near-zero premium, so it is the F&O order-placement instrument for every live order-placing case |
 | `OPT_DECIMAL_STRIKE` | An option whose strike has a decimal (e.g. `...292.5CE`) |
 | `HOLDING_SYM` | A symbol actually present in holdings, if any |
@@ -363,12 +365,16 @@ not just the presence of a value.
 
 `/trading` draws whatever `/history` returns, so it is audited through
 `/history` (`source=api`), one sample per exchange in `supported_exchanges`
-(the §1.3 slots `EQ_LIQUID`, `EQ_BSE`, `IDX_NSE`, `IDX_BSE`, `FUT_<exchange>`,
-`OPT_ATM_CE_NFO`). The dropdown offers 17 intervals: `1m 2m 3m 5m 10m 15m 30m
-45m 1h 2h 3h 4h D W M 3M 12M`. The broker serves the ones `/intervals` lists;
-the chart builds the rest from the largest native interval that divides them
-(for a broker serving `1m 3m 5m 10m 15m 30m 1h 2h D`: 2m from 1m, 45m from 15m,
-3h from 1h, 4h from 2h, and W, M, 3M, 12M from D). A built interval refuses
+(the §1.3 slots `EQ_LIQUID`, `EQ_BSE`, `IDX_NSE`, `IDX_BSE`, `IDX_MCX`,
+`IDX_GLOBAL`, `FUT_<exchange>`, `OPT_ATM_CE_<exchange>`). An exchange no slot
+covers is sampled from the master contract (its nearest future, else any listed
+symbol), and one with nothing to sample is recorded as untested, never as a
+pass. The timeframe menu's presets run from `1s` to `Y` (`Q` and `Y` are a
+quarter and a year), and it offers the ones the broker serves or the chart can
+build. The broker serves the ones `/intervals` lists; the chart builds the rest
+from the largest native interval that divides them (for a broker serving
+`1m 3m 5m 10m 15m 30m 1h 2h D`, 17 intervals: 2m from 1m, 45m from 15m, 3h from
+1h, 4h from 2h, and W, M, Q, Y from D). A built interval refuses
 the **whole series** when one source bar is outside the market calendar's
 session for its day ("Unknown source candle boundaries"), and any interval
 refuses a series holding one undrawable candle ("History contains an invalid
@@ -381,8 +387,8 @@ of 1m).
 | ID | Check | Pass criteria |
 | --- | --- | --- |
 | TR-01 | Page route | `GET /trading` answers 200 (the React shell) or a sign-in redirect, never a 404 |
-| TR-02 | Interval coverage | Every dropdown interval is native or buildable from a native one, and `D` is native. The native and built sets are recorded in the report |
-| TR-03 | Drawable candles, per exchange | Every native interval over the chart's range: sorted, unique timestamps, no zero price, `low <= open,close <= high`, `volume >= 0`. An interval with no bars is a WARN (the chart shows "No data"), correct only for a contract that has not traded |
+| TR-02 | Interval coverage | Every minute and hour preset is native or buildable from a native one (seconds only where the broker serves some), and `D` is native. The native and built sets are recorded in the report |
+| TR-03 | Drawable candles, per exchange | Every native interval over the chart's range: ascending as the API sends them, unique timestamps, no zero price, `low <= open,close <= high`, `volume >= 0`. An interval with no bars is a WARN (the chart shows "No data"), correct only for a contract that has not traded |
 | TR-04 | Built-interval sources in session, per exchange | No source bar of 2m, 45m, 3h or 4h lies outside the calendar session for its day, **special sessions included**: on Muhurat day the session is only the hours the calendar gives it (2026: 14:20 to 15:30, F&O to 15:40). A failure names every interval `/trading` will refuse. TradeSmart failed on NSE, BSE and their indices (Muhurat 1m bars from 14:05; BSE 15m and 1h bars at 14:15), BFO (09:09 to 09:12 and 15:41 bars) and CDS (Muhurat bars to 15:39) until its history kept bars inside the session (the fix Flattrade made in #2482) |
 | TR-05 | Session and grid, every native interval | No bar before the open or at or after the close on any native intraday interval; 1m and 5m bars start on the session open's grid (HS-23). A native 3m, 10m or 15m bar on the broker's own clock is drawn as sent and is not asserted on the grid |
 | TR-06 | Newest daily candle | Drawable (an untraded contract's quote has open and low 0: copying them into today's candle draws a bar from 0 that flattens the scale), and today's close within 2% of `ltp` |
@@ -407,8 +413,8 @@ sessions, not the last calendar days, since a stored range is often weeks old.
 | ID | Check | Pass criteria |
 | --- | --- | --- |
 | HF-01 | Page route | `GET /historify` answers 200 or a sign-in redirect, never a 404 |
-| HF-02 | Unknown symbol from the store | `source=db` for a symbol never stored is a clean error, never a 500 or an empty success |
-| HF-03 | Invalid source | `source` other than `api` or `db` is a clean 400 |
+| HF-02 | Unknown symbol from the store | `source=db` for a symbol never stored is a clean error with HTTP 400 or 404, never a 500 or an empty success |
+| HF-03 | Invalid source | `source` other than `api` or `db` is a clean error with HTTP 400 |
 | HF-04 | Stored integrity, per sample | Every stored D and 1m bar is drawable (TR-03 rules); every stored 1m bar is inside the calendar session and starts on a whole minute of the open's grid. A timestamp with seconds (13:32:20) is a fault |
 | HF-05 | Parity with the broker | Over the three newest stored sessions still within 60 days, and D over 60 days, today excluded: no broker bar missing inside the stored range, and OHLC equal. Differences of under 0.5% on many bars are a WARN: Historify does not record which broker a range came from, and two brokers' 1m candles differ by a tick at a minute's edges, so the range was most likely downloaded under another broker. Larger differences FAIL |
 | HF-06 | Computed intervals | 5m, 15m and 1h computed from stored 1m, and W and M from stored D, are drawable, and a completed 5m, 15m and 1h bucket equals the aggregation of its stored 1m bars (first open, max high, min low, last close) |

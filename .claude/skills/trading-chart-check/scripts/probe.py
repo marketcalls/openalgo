@@ -48,16 +48,18 @@ HOST = os.getenv("OPENALGO_HOST", "http://127.0.0.1:5000")
 WS_URL = os.getenv("OPENALGO_WS", "ws://127.0.0.1:8765")
 DB = "db/openalgo.db"
 
-# The timeframe menu's presets (TimeframeMenu.tsx), with Q and Y as the chart
-# stores them. Which of these a broker's menu offers depends on its native
-# intervals, so the probe works the list out instead of assuming one.
+# The timeframe menu's presets (TimeframeMenu.tsx). Q and Y are a quarter and a
+# year (3 and 12 months). Which of these a broker's menu offers depends on its
+# native intervals, so the probe works the list out instead of assuming one.
 PRESETS = [
     "1s", "5s", "10s", "15s", "30s", "45s",
     "1m", "2m", "3m", "5m", "10m", "15m", "30m", "45m",
     "1h", "2h", "3h", "4h",
-    "D", "W", "M", "3M", "12M",
+    "D", "W", "M", "Q", "Y",
 ]  # fmt: skip
-CALENDAR_SOURCE = {"W": ("D",), "M": ("D",), "3M": ("M", "D"), "12M": ("M", "D")}
+CALENDAR_SOURCE = {"W": ("D",), "M": ("D",), "Q": ("M", "D"), "Y": ("M", "D")}
+# Calendars that trade every day: no weekend rule.
+ALWAYS_OPEN = {"CRYPTO"}
 # Index exchanges use their cash market's session in the market calendar.
 CALENDAR_OF = {"NSE_INDEX": "NSE", "BSE_INDEX": "BSE", "MCX_INDEX": "MCX"}
 INDICES = {
@@ -110,7 +112,7 @@ def lookback_days(interval: str) -> int:
         if m.group(2) == "h":
             return 180
         return 7 if n <= 1 else 30 if n <= 5 else 60 if n <= 15 else 120
-    months = {"3M": 3, "12M": 12}.get(interval)
+    months = {"Q": 3, "Y": 12}.get(interval)
     if months:
         return min(30 * 365, max(10 * 365, months * 31 * 40))
     return {"D": 3 * 365, "W": 5 * 365, "M": 10 * 365}.get(interval, 30)
@@ -145,10 +147,25 @@ def read_plan(native: list[str]) -> tuple[dict[str, str], dict[str, int]]:
 # ---------------------------------------------------------------- calendar
 
 
+_SESSIONS: dict[tuple[str, date], Session | None] = {}
+
+
 def session_for(
     c: sqlite3.Connection, timings: dict[str, tuple[int, int]], cal: str, t: datetime
 ) -> Session | None:
-    """(open, close) of the calendar session on t's date, special sessions first; None if closed."""
+    """(open, close) of the calendar session on t's date, special sessions first; None if closed.
+
+    Looked up once per calendar and date.
+    """
+    key = (cal, t.date())
+    if key not in _SESSIONS:
+        _SESSIONS[key] = _lookup_session(c, timings, cal, t)
+    return _SESSIONS[key]
+
+
+def _lookup_session(
+    c: sqlite3.Connection, timings: dict[str, tuple[int, int]], cal: str, t: datetime
+) -> Session | None:
     row = c.execute(
         "select x.is_open, x.start_time, x.end_time from market_holidays h "
         "join market_holiday_exchanges x on x.holiday_id = h.id "
@@ -162,7 +179,7 @@ def session_for(
             datetime.fromtimestamp(row[1] / 1000, IST),
             datetime.fromtimestamp(row[2] / 1000, IST),
         )
-    if t.weekday() >= 5 or cal not in timings:
+    if cal not in timings or (t.weekday() >= 5 and cal not in ALWAYS_OPEN):
         return None
     mid = t.replace(hour=0, minute=0, second=0, microsecond=0)
     s, e = timings[cal]

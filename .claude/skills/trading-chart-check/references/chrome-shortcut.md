@@ -3,7 +3,7 @@
 The same check, saved as a shortcut inside the Claude in Chrome extension so
 it can run from the browser's side panel without Claude Code. The extension
 cannot run the probe script, so the shortcut covers the visual part only; the
-data checks are `scripts/probe.py` and the history rows (HS-*) of
+data checks are `scripts/probe.py` and the TR-* and HF-* rows (sections 5.1 and 5.2) of
 `docs/audit/qa_audit/broker/broker-qa-audit-checklist.md`, run by
 `qa_sandbox.py`.
 
@@ -37,7 +37,7 @@ For each symbol
 1. Move the mouse off the chart, onto the bottom status bar. The header OHLC follows the bar under the pointer, so a pointer over the chart gives false readings.
 2. Wait 5 seconds. Confirm candles render, the header shows the right symbol and exchange, and there is no "Could not load" or "invalid candle" message. "No data for <symbol> on 1m" is fine for a contract with no volume and no open interest.
 3. Read the live price label on the right price axis. Read it again 8 to 10 seconds later. It should change, or a new bar should form. A thinly traded contract (BSE equity, BFO, weekly CDS) may not move, and nothing moves outside market hours; say so instead of failing it.
-4. Check every interval the timeframe dropdown offers (it depends on the broker; for TradeSmart: 1m 2m 3m 5m 10m 15m 30m 45m 1h 2h 3h 4h D W M 3M 12M). The interval can be set with localStorage key oa-trading-p0-interval and a reload. An "Unknown source candle boundaries" message means a bar outside the market session in the history the chart builds that interval from.
+4. Check every interval the timeframe dropdown offers (it depends on the broker; for TradeSmart: 1m 2m 3m 5m 10m 15m 30m 45m 1h 2h 3h 4h D W M Q Y; Q and Y are a quarter and a year). The interval can be set with localStorage key oa-trading-p0-interval and a reload. An "Unknown source candle boundaries" message means a bar outside the market session in the history the chart builds that interval from.
 5. On D, look for a candle that runs down to 0, which flattens the whole price scale.
 6. Check the browser console for errors.
 
