@@ -46,6 +46,12 @@ import {
   attachmentPayload,
 } from './attachments'
 import {
+  type AgentEngineRequest,
+  readEngineRequest,
+  withPendingEnded,
+  withResolution,
+} from './engineRequests'
+import {
   type AgentChartCommand,
   type AgentFrame,
   type AgentStreamPath,
@@ -127,6 +133,8 @@ export interface AgentMessage {
   usage: AgentUsage | null
   /** Set when this turn paused for approval; null once it is decided. */
   pending: AgentPendingConfirm | null
+  /** Every call an engine parked for the trader in this turn, in arrival order. */
+  engineRequests: AgentEngineRequest[]
   /** True while the turn is still streaming into this message. */
   streaming: boolean
   runId: string | null
@@ -164,6 +172,7 @@ export function createAgentMessage(
     notices: [],
     usage: null,
     pending: null,
+    engineRequests: [],
     streaming: false,
     runId: null,
     sessionId: null,
@@ -304,6 +313,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
       // the other way round: the `ui` case assigns a **new** spec object, so
       // the payload that did change carries a new identity anyway.
       viz: draft.viz.map((item) => ({ ...item })),
+      engineRequests: [...draft.engineRequests],
     }
     setMessages((prev) => prev.map((item) => (item.id === snapshot.id ? snapshot : item)))
   }, [])
@@ -443,6 +453,22 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           draft.streaming = false
           scheduleFlush()
           break
+        case 'engine_request':
+          draft.engineRequests = [
+            ...draft.engineRequests,
+            {
+              request: readEngineRequest(frame),
+              outcome: { status: 'pending' },
+              at: draft.content.length,
+              vizBefore: draft.viz.length,
+            },
+          ]
+          scheduleFlush()
+          break
+        case 'engine_request_resolved':
+          draft.engineRequests = withResolution(draft.engineRequests, frame)
+          scheduleFlush()
+          break
         case 'notice':
           draft.notices = [...draft.notices, { level: frame.level, message: frame.message }]
           scheduleFlush()
@@ -510,6 +536,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
         setError(cause instanceof Error ? cause.message : 'The agent stream failed')
       } finally {
         draft.streaming = false
+        draft.engineRequests = withPendingEnded(draft.engineRequests)
         dirtyRef.current = true
         // Synchronous, not scheduled: an animation frame does not fire in a
         // background tab, and the tail of the answer must not wait for one.

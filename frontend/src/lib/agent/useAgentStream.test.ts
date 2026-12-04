@@ -1,15 +1,21 @@
-import { act, renderHook } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { UsageBilling } from '@/api/agent'
-import type { AgentFrame, UsageFrame } from './stream'
-import { useAgentStream } from './useAgentStream'
+import type { AgentFrame, EngineRequestFrame, UsageFrame } from './stream'
+import { type AgentMessage, useAgentStream } from './useAgentStream'
 
-let replies: AgentFrame[] = []
+/** A frame to deliver, or a wait the stream holds open on before the next one. */
+type Step = AgentFrame | (() => Promise<void>)
+
+let replies: Step[] = []
 
 vi.mock('./stream', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./stream')>()),
   streamAgentFrames: async ({ onFrame }: { onFrame: (frame: AgentFrame) => void }) => {
-    for (const frame of replies) onFrame(frame)
+    for (const step of replies) {
+      if (typeof step === 'function') await step()
+      else onFrame(step)
+    }
   },
 }))
 
@@ -63,5 +69,133 @@ describe('useAgentStream usage', () => {
 
     expect(answer?.usage).not.toBeNull()
     expect('billing' in (answer?.usage ?? {})).toBe(false)
+  })
+})
+
+const START: AgentFrame = {
+  type: 'start',
+  run_id: 'run-1',
+  session_id: 'session-1',
+  conversation_id: 7,
+}
+
+const ORDER_REQUEST: EngineRequestFrame = {
+  type: 'engine_request',
+  run_id: 'run-1',
+  request_id: 'req-1',
+  kind: 'order',
+  tool: 'place_order',
+  server: null,
+  args: { symbol: 'SBIN', exchange: 'NSE', quantity: 1 },
+  summary: 'Buy 1 SBIN on NSE at market (MIS).',
+  missing: [],
+  expires_at: 1_800_000_300,
+}
+
+function lastAnswer(messages: AgentMessage[]): AgentMessage | undefined {
+  return messages.filter((message) => message.role === 'assistant').at(-1)
+}
+
+describe('useAgentStream engine requests', () => {
+  it('keeps the turn streaming while a request waits, and folds its outcome in', async () => {
+    let release = () => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    replies = [
+      START,
+      { type: 'token', delta: 'Placing it.' },
+      ORDER_REQUEST,
+      () => held,
+      {
+        type: 'engine_request_resolved',
+        run_id: 'run-1',
+        request_id: 'req-1',
+        decision: 'allow',
+        source: 'user',
+      },
+      { type: 'token', delta: ' Order 42 is open.' },
+      { type: 'done', reason: 'stop' },
+    ]
+    const { result } = renderHook(() => useAgentStream())
+
+    let sending: Promise<void> = Promise.resolve()
+    act(() => {
+      sending = result.current.send('buy 1 SBIN at market')
+    })
+    await waitFor(() => expect(lastAnswer(result.current.messages)?.engineRequests).toHaveLength(1))
+
+    const waiting = lastAnswer(result.current.messages)
+    expect(waiting?.streaming).toBe(true)
+    expect(result.current.running).toBe(true)
+    expect(waiting?.engineRequests[0]).toMatchObject({
+      outcome: { status: 'pending' },
+      at: 'Placing it.'.length,
+      vizBefore: 0,
+    })
+    expect(waiting?.engineRequests[0].request).toMatchObject({
+      request_id: 'req-1',
+      kind: 'order',
+      summary: 'Buy 1 SBIN on NSE at market (MIS).',
+      missing: [],
+    })
+
+    await act(async () => {
+      release()
+      await sending
+    })
+
+    const answered = lastAnswer(result.current.messages)
+    expect(answered?.engineRequests[0].outcome).toEqual({
+      status: 'resolved',
+      decision: 'allow',
+      source: 'user',
+    })
+    expect(answered?.content).toBe('Placing it. Order 42 is open.')
+    expect(answered?.streaming).toBe(false)
+  })
+
+  it.each([
+    ['a done frame', [{ type: 'done', reason: 'stop' }]],
+    ['an error frame', [{ type: 'error', message: 'The engine stopped.', kind: 'provider' }]],
+    ['a dropped connection', []],
+  ] as Array<
+    [string, AgentFrame[]]
+  >)('marks a request still pending at %s as ended', async (_ending, tail) => {
+    replies = [START, ORDER_REQUEST, ...tail]
+    const { result } = renderHook(() => useAgentStream())
+
+    await act(async () => {
+      await result.current.send('buy 1 SBIN at market')
+    })
+
+    const answer = lastAnswer(result.current.messages)
+    expect(answer?.streaming).toBe(false)
+    expect(answer?.engineRequests.map((item) => item.outcome)).toEqual([{ status: 'ended' }])
+  })
+
+  it('leaves a decided request as it was when the stream ends', async () => {
+    replies = [
+      START,
+      ORDER_REQUEST,
+      {
+        type: 'engine_request_resolved',
+        run_id: 'run-1',
+        request_id: 'req-1',
+        decision: 'deny',
+        source: 'timeout',
+      },
+    ]
+    const { result } = renderHook(() => useAgentStream())
+
+    await act(async () => {
+      await result.current.send('buy 1 SBIN at market')
+    })
+
+    expect(lastAnswer(result.current.messages)?.engineRequests[0].outcome).toEqual({
+      status: 'resolved',
+      decision: 'deny',
+      source: 'timeout',
+    })
   })
 })
