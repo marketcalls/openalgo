@@ -2,7 +2,7 @@
 
 A turn is claimed (one per conversation, two engine slots), streamed as SSE
 through the same pump agno turns use, and runs ``claude -p`` in stream-json
-with no tools at all. These tests check the frames each fake mode produces,
+with no tools at all, or with the OpenAlgo bridge as its only tools. These tests check the frames each fake mode produces,
 the spawn line and run files the fake records, the launch check and the
 tripwire, the turn cap, Stop, sessions, and that the claim is released only
 after the process tree is reaped.
@@ -42,7 +42,6 @@ from services.agent.engines import discovery, procs
 from services.agent.engines import run as engine_run
 from services.agent.engines.claude import SPEC
 from services.agent.engines.claude_stream import SESSION_GONE, ClaudeStream
-from services.agent.engines.preview import PREVIEW_ENV, preview_enabled
 from services.agent.engines.run import (
     BUSY,
     PAGE_STALLED,
@@ -681,6 +680,99 @@ class TestConfinement:
         assert text(frames) == ANSWER
 
 
+@pytest.fixture
+def mounted(engines, monkeypatch):
+    """A real bridge session for conversation 1, with the read services stubbed."""
+    pytest.importorskip("agno")
+    from services import quotes_service
+    from services.agent import builder
+    from services.agent.engines import bridge_host
+    from services.agent.tools import ToolContext
+
+    monkeypatch.setattr(builder.settings, "is_trading_enabled", lambda **_k: False)
+    monkeypatch.setattr(builder.settings, "is_mcp_enabled", lambda **_k: False)
+    monkeypatch.setattr(
+        quotes_service,
+        "get_quotes",
+        lambda symbol, exchange, api_key=None: (
+            True,
+            {"status": "success", "data": {"ltp": 101.5}},
+            200,
+        ),
+    )
+    bridge_host.stop()
+    session = bridge_host.open_session(
+        ToolContext(api_key="k", conversation_id=1, web_search_enabled=False)
+    )
+    yield session
+    session.close()
+    bridge_host.stop()
+
+
+class TestBridgeTurns:
+    def test_a_bridge_call_is_tool_start_then_tool_end_and_the_bridge_closes(
+        self, engines, mounted
+    ):
+        set_knobs(
+            engines.home, "claude", turn="bridge-call", args={"symbol": "INFY", "exchange": "NSE"}
+        )
+
+        frames, _run = play(request(bridge=mounted))
+
+        assert kinds(frames) == [
+            "start",
+            "tool_start",
+            "tool_end",
+            "token",
+            "token",
+            "usage",
+            "done",
+        ]
+        start, end = frames[1], frames[2]
+        assert start["name"] == end["name"] == "get_quote" and start["id"] == end["id"]
+        assert end["ok"] is True and "101.5" in json.dumps(end["result"])
+        assert mounted.closed and mounted.calls_made == 1
+
+    def test_a_built_in_tool_use_beside_the_bridge_kills_the_tree(self, engines, mounted):
+        set_knobs(engines.home, "claude", turn="tool-calls")
+        hooks = Recorder()
+
+        frames, run = play(request(bridge=mounted), hooks.hooks())
+
+        assert frames[-2] == {"type": "error", "message": BREACH, "kind": "config"}
+        (breach,) = hooks.breaches
+        assert breach.reason == "tool_use" and breach.names == ("Bash",)
+        assert process_gone(run.pid)
+        assert mounted.closed
+
+    @pytest.mark.parametrize(
+        ("mode", "reason", "names"),
+        [("init-tools", "init_tools", ("Bash", "Read")), ("init-mcp", "init_mcp", ("github",))],
+    )
+    def test_an_init_beyond_the_bridge_fails_the_launch_check(
+        self, engines, mounted, mode, reason, names
+    ):
+        set_knobs(engines.home, "claude", turn=mode)
+        hooks = Recorder()
+
+        frames, run = play(request(bridge=mounted), hooks.hooks())
+
+        (breach,) = hooks.breaches
+        assert (breach.reason, breach.names) == (reason, names)
+        assert frames[-1]["reason"] == "incomplete"
+        assert process_gone(run.pid)
+
+    def test_the_dump_shows_only_the_bridge_and_its_tools(self, engines, mounted):
+        play(request(bridge=mounted))
+
+        (dump,) = turns(engines.home)
+        entry = {**mounted.mcp_server, "env": ["OA_BRIDGE_ADDR", "OA_BRIDGE_TOKEN"]}
+        assert dump["mcp_config"] == {"mcpServers": {mounted.name: entry}}
+        assert dump["allowed_tools"] == list(mounted.allowed_tools)
+        assert "MCP_TOOL_TIMEOUT" in dump["env_names"]
+        assert "ENABLE_TOOL_SEARCH" in dump["env_names"]
+
+
 class TestSessions:
     def test_the_first_turn_stores_its_session_and_the_next_resumes_it(self, engines):
         hooks = Recorder()
@@ -1106,25 +1198,3 @@ class TestPrompt:
         assert text_.startswith(prompts.DATA_NOT_INSTRUCTIONS.title)
         assert "Answer in one line." in text_ and "you have no tools at all" in text_
         assert prompts.SYMBOLS_SECTION.title not in text_
-
-
-@pytest.mark.parametrize(
-    ("value", "on"),
-    [
-        (None, False),
-        ("", False),
-        ("0", False),
-        ("false", False),
-        ("yes", False),
-        ("1", True),
-        ("true", True),
-        ("TRUE", True),
-        ("True", True),
-    ],
-)
-def test_the_preview_switch_is_read_on_every_call(monkeypatch, value, on):
-    if value is None:
-        monkeypatch.delenv(PREVIEW_ENV, raising=False)
-    else:
-        monkeypatch.setenv(PREVIEW_ENV, value)
-    assert preview_enabled() is on

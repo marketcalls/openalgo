@@ -41,7 +41,6 @@ import blueprints.agent as agent_routes
 from database import agent_db
 from limiter import limiter
 from services.agent.engines import device_login, discovery
-from services.agent.engines.preview import PREVIEW_ENV
 
 SECRET_KEY = "agent-engines-routes-tests"
 USER = "engines-routes-tests"
@@ -74,6 +73,8 @@ SNAPSHOT_KEYS = {
     "account",
     "sign_in_method",
     "confinement",
+    "confinement_reason",
+    "loads_personal_instructions",
     "enabled",
     "reason",
     "install_command",
@@ -108,7 +109,6 @@ def engines(monkeypatch, tmp_path, store):
     iso = isolate(monkeypatch, tmp_path)
     for name in SECRET_NAMES:
         monkeypatch.setenv(name, CANARY)
-    monkeypatch.delenv(PREVIEW_ENV, raising=False)
     yield iso
     device_login.reset_state()
     assert wait_until(lambda: not discovery._in_flight, timeout=90)
@@ -287,8 +287,7 @@ def test_the_listing_has_the_engine_snapshot_shape(client, engines):
 
     listing = checked(client)
 
-    assert set(listing) == {"engines", "refreshing", "run_as", "command_shell", "preview"}
-    assert listing["preview"] is False
+    assert set(listing) == {"engines", "refreshing", "run_as", "command_shell"}
     assert listing["command_shell"] == ("powershell" if IS_WINDOWS else "sh")
     assert listing["refreshing"] is False
     assert listing["run_as"] is None or set(listing["run_as"]) == {"user", "home"}
@@ -491,7 +490,7 @@ def test_null_or_empty_goes_back_to_the_automatic_search(client, engines, cleare
 @pytest.mark.parametrize(
     "body,expected",
     [
-        ({"enabled": True}, "Codex cannot be turned on for chats yet."),
+        ({"enabled": True}, "Codex chats come in a later update."),
         ({"cli_path": None, "confinement": "confined"}, "Send either the chat switch or"),
         ({"cli_path": None, "enabled": False}, "Send either the chat switch or"),
         ({}, "Nothing to update"),

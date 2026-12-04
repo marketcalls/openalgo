@@ -2046,7 +2046,8 @@ def engine_settings() -> dict[str, dict[str, Any]] | None:
     """Every saved engine row, by kind.
 
     Returns:
-        ``{kind: {cli_path, enabled, confinement, confinement_reason}}``, or
+        ``{kind: {cli_path, enabled, confinement, confinement_reason,
+        confined_fingerprint}}``, or
         None when the table cannot be read. A stored confinement outside
         ``ENGINE_CONFINEMENTS`` reads as ``untested``.
     """
@@ -2064,6 +2065,7 @@ def engine_settings() -> dict[str, dict[str, Any]] | None:
                 row.confinement if row.confinement in ENGINE_CONFINEMENTS else "untested"
             ),
             "confinement_reason": row.confinement_reason,
+            "confined_fingerprint": row.confined_fingerprint or None,
         }
         for row in rows
     }

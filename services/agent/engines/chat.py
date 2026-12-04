@@ -10,12 +10,17 @@ own account with that engine's vendor.
 A conversation runs on one engine, or on API models, for its whole life: the
 first engine turn pins it in ``ag_engine_session``.
 
+An engine answers only after it passed the safety Test
+(``services.agent.engines.confinement``) for the program installed now: every
+turn start compares the program against the fingerprint the Test saved.
+
 Every sentence here is shown to the trader, and names an engine by its plain
 title only.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -24,13 +29,13 @@ from database import agent_db, agent_engines_db
 from database.agent_db import AgProviderModel
 from services.agent import builder, prompts
 from services.agent import settings as agent_settings
-from services.agent.engines import discovery
+from services.agent.engines import bridge_host, confinement, discovery
 from services.agent.engines import run as engine_run
-from services.agent.engines.preview import preview_enabled
 from services.agent.engines.spec import EngineSpec, UnknownEngine, get_spec
 from services.agent.engines.turn import TurnRequest
 from services.agent.frames import ErrorKind
 from services.agent.safety import audit
+from services.agent.tools import ToolContext
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -180,43 +185,126 @@ def _unconfined(spec: EngineSpec, switch: agent_engines_db.EngineSwitch) -> bool
     return switch.confinement == "cannot_confine"
 
 
+def _changed(spec: EngineSpec, switch: agent_engines_db.EngineSwitch) -> str | None:
+    """The refusal for a program that is not the one that passed the Test, or None.
+
+    A mismatch sets the engine back to ``untested``, so the panel offers the Test.
+    """
+    if confinement.fingerprint_matches(spec.kind, switch.confined_fingerprint):
+        return None
+    agent_engines_db.mark_untested(spec.kind)
+    return confinement.changed_sentence(spec.title)
+
+
 def enable_refusal(spec: EngineSpec) -> str | None:
     """Why ``spec`` may not be switched on for chats now, or None.
 
+    Only an engine whose program passed the safety Test, and is still that
+    program, can be switched on.
+
     Raises:
         SQLAlchemyError: The engine's saved switch could not be read.
     """
-    if not preview_enabled():
-        return (
-            f"{spec.title} cannot be turned on for chats yet. OpenAlgo first has to check "
-            "that its own file and shell tools stay switched off."
-        )
     if spec.kind not in CHAT_ENGINES:
-        return f"{spec.title} chats come in a later update."
-    if _unconfined(spec, agent_engines_db.engine_switch(spec.kind)):
+        return later_update(spec)
+    switch = agent_engines_db.engine_switch(spec.kind)
+    if _unconfined(spec, switch):
         return engine_run.kept_off_sentence(spec.title)
-    return program_refusal(spec)
+    if switch.confinement != "confined":
+        return confinement.test_first_sentence(spec.title)
+    return program_refusal(spec) or _changed(spec, switch)
 
 
 def turn_refusal(spec: EngineSpec) -> str | None:
-    """Why a chat turn on ``spec`` cannot run now, or None. Also the engine row's test.
+    """Why a chat turn on ``spec`` cannot run now, or None. Also the engine row's check.
 
     Raises:
         SQLAlchemyError: The engine's saved switch could not be read.
     """
-    if not preview_enabled():
-        return (
-            f"Chats on {spec.title} are a preview, and the preview is switched off on this "
-            "server. Choose an API model in a new conversation."
-        )
     if spec.kind not in CHAT_ENGINES:
-        return f"{spec.title} chats come in a later update."
+        return later_update(spec)
     switch = agent_engines_db.engine_switch(spec.kind)
     if _unconfined(spec, switch):
         return engine_run.kept_off_sentence(spec.title)
     if not switch.enabled:
         return f"{spec.title} is switched off for chats. Turn it on in Settings, Engines."
+    if switch.confinement != "confined":
+        return confinement.untested_turn_sentence(spec.title)
+    return program_refusal(spec) or _changed(spec, switch)
+
+
+def later_update(spec: EngineSpec) -> str:
+    """The refusal for an engine whose chats are not in this release."""
+    return f"{spec.title} chats come in a later update."
+
+
+def test_refusal(spec: EngineSpec) -> str | None:
+    """Why the safety Test of ``spec`` cannot run now, or None.
+
+    A breach not saved yet is saved first, so a passing Test is what clears it.
+
+    Raises:
+        SQLAlchemyError: The engine's saved switch could not be read.
+    """
+    if spec.kind not in CHAT_ENGINES:
+        return later_update(spec)
+    _unconfined(spec, agent_engines_db.engine_switch(spec.kind))
     return program_refusal(spec)
+
+
+def _record_engine_rows(spec: EngineSpec) -> None:
+    """Record the engine's state now as the last test of each of its model rows."""
+    refusal = turn_refusal(spec)
+    for row in agent_db.list_models():
+        if row.get("provider_kind") != ENGINE_PROVIDER_KIND:
+            continue
+        target = parse_model_name(str(row.get("model_name") or ""))
+        if target is not None and target.engine_kind == spec.kind:
+            agent_db.record_model_test(int(row["id"]), refusal is None, refusal)
+
+
+def _refusal_kind(status: int) -> str:
+    if status in (409, 429):
+        return ERROR_KIND_BUSY
+    return str(ErrorKind.INTERNAL if status >= 500 else ErrorKind.CONFIG)
+
+
+def run_engine_test(
+    kind: str, *, api_key: str, sign_in_command: str | None
+) -> confinement.SafetyTestResult:
+    """Run the safety Test of ``kind`` and record what it means for its model rows.
+
+    Args:
+        kind: The engine kind.
+        api_key: The trader's OpenAlgo API key, for the bridge's read tools.
+        sign_in_command: The sign-in command the Engines panel shows.
+
+    Raises:
+        UnknownEngine: ``kind`` names no engine.
+        EngineRefusal: 400 for an engine whose chats are not in this release
+            or whose program cannot answer now, 409 while a Test of it runs,
+            429 when every engine slot is taken, 500 when it could not be
+            prepared.
+        SQLAlchemyError: The engine's saved switch could not be read.
+    """
+    spec = get_spec(kind)
+    refusal = test_refusal(spec)
+    if refusal is not None:
+        raise EngineRefusal(refusal)
+    switch = agent_engines_db.engine_switch(kind)
+    try:
+        result = confinement.run_test(
+            spec,
+            api_key=api_key,
+            sign_in_command=sign_in_command,
+            confinement=switch.confinement,
+        )
+    except confinement.SafetyTestRefused as exc:
+        raise EngineRefusal(
+            exc.sentence, status=exc.status, kind=_refusal_kind(exc.status)
+        ) from None
+    _record_engine_rows(spec)
+    return result
 
 
 def _spec_of(row: AgProviderModel) -> tuple[EngineSpec, EngineModelName]:
@@ -308,7 +396,7 @@ def add_engine_model(kind: str, model: Any) -> tuple[dict[str, Any], str]:
 
 
 def check_engine_model(row: AgProviderModel) -> tuple[bool, str]:
-    """The engine row's test: is its engine on, installed, current and not signed out.
+    """The engine row's check: is its engine tested, on, installed, current and signed in.
 
     The result is recorded as the row's last test, so the setup gate counts a
     ready engine row like a tested API model.
@@ -326,6 +414,26 @@ def check_engine_model(row: AgProviderModel) -> tuple[bool, str]:
         message = refusal or f"{spec.title} is ready to answer in the Agent chat."
     agent_db.record_model_test(int(row.id), ok, None if ok else message)
     return ok, message
+
+
+def test_engine_model(
+    row: AgProviderModel, *, api_key: str, sign_in_command: str | None
+) -> tuple[bool, str]:
+    """The engine row's test: the engine's safety Test, then the row's check.
+
+    Returns:
+        ``(ok, message)``; ``ok`` when the row can answer now.
+
+    Raises:
+        EngineRefusal: The row names no engine, or the Test could not run.
+        SQLAlchemyError: The engine's saved switch could not be read.
+    """
+    spec, _target = _spec_of(row)
+    result = run_engine_test(spec.kind, api_key=api_key, sign_in_command=sign_in_command)
+    ok, message = check_engine_model(row)
+    if result.result != confinement.PASS or not ok:
+        return False, result.message if result.result != confinement.PASS else message
+    return True, f"{result.message} {message}"
 
 
 def api_turn_refusal(conversation_id: int, model_id: Any) -> EngineRefusal | None:
@@ -409,13 +517,56 @@ def check_turn(
     )
 
 
-def system_prompt(now: datetime | None = None) -> str:
-    """The engine turn's system prompt, under the same budget as an agno chat turn."""
+def system_prompt(
+    now: datetime | None = None,
+    *,
+    read_tools: bool = True,
+    extra_sections: Sequence[prompts.PromptSection] = (),
+) -> str:
+    """The engine turn's system prompt, under the same budget as an agno chat turn.
+
+    Args:
+        now: The current time, or None for now.
+        read_tools: The turn has the bridge's read tools.
+        extra_sections: The connector and web source sections of the turn's tools.
+    """
     return prompts.build_engine_system_prompt(
         now=now or datetime.now(builder.IST),
         override=agent_settings.get_system_prompt_override(),
         max_chars=builder.DEFAULT_MAX_PROMPT_CHARS,
+        read_tools=read_tools,
+        extra_sections=extra_sections,
     )
+
+
+@dataclass(frozen=True)
+class TurnTools:
+    """The bridge a turn mounts and the prompt sections that teach its tools."""
+
+    bridge: bridge_host.BridgeSession
+    sections: tuple[prompts.PromptSection, ...]
+
+
+def open_tools(context: ToolContext) -> TurnTools:
+    """Open the turn's bridge and build the prompt sections for its tools.
+
+    Call it on the request, before the claim: the toolkits and the sections
+    read the database. The bridge is named after the conversation, so a
+    resumed session sees the same tool names.
+
+    Raises:
+        EngineRefusal: 500 when the bridge could not be opened.
+    """
+    try:
+        bridge = bridge_host.open_session(context)
+    except bridge_host.BridgeUnavailable as exc:
+        raise EngineRefusal(exc.sentence, status=500, kind=ErrorKind.INTERNAL) from None
+    try:
+        sections = tuple(builder.tool_prompt_sections(context))
+    except BaseException:
+        bridge.close()
+        raise
+    return TurnTools(bridge=bridge, sections=sections)
 
 
 def effort_for(turn: EngineTurn, requested: str | None, row: AgProviderModel) -> str | None:
@@ -469,8 +620,12 @@ def claim(
     message: str,
     effort: str | None,
     sign_in_command: str | None,
+    tools: TurnTools | None = None,
 ) -> engine_run.EngineRun:
     """Claim the turn, then pin the conversation to its engine under the claim.
+
+    The run owns ``tools.bridge`` once claimed; on any refusal here the bridge
+    is closed.
 
     The claim waits for the conversation's previous turn to be reaped and
     stored, and holds the conversation until this turn is stored too
@@ -484,31 +639,13 @@ def claim(
             different engine meanwhile; 429 when every engine slot is taken.
         SQLAlchemyError: The pin could not be written; the claim is released.
     """
-    title = turn.spec.title
+    bridge = tools.bridge if tools is not None else None
     try:
-        request = TurnRequest(
-            engine_kind=turn.spec.kind,
-            conversation_id=conversation_id,
-            message=message,
-            system_prompt=system_prompt(),
-            model=turn.target.model,
-            effort=effort,
-            session_id=turn.session_id,
-            sign_in_command=sign_in_command,
-            confinement=turn.confinement,
-        )
-    except ValueError:
-        raise EngineRefusal(
-            f"OpenAlgo cannot pass this model or conversation to {title}. Start a new "
-            "conversation, or add the engine again from Settings, Engines."
-        ) from None
-
-    try:
-        run = engine_run.claim_turn(request, TURN_HOOKS, wait=CLAIM_WAIT_S, until_recorded=True)
-    except engine_run.EngineUnavailable as exc:
-        raise EngineRefusal(exc.sentence) from None
-    except engine_run.TurnRefused as exc:
-        raise EngineRefusal(exc.sentence, status=exc.status_code, kind=ERROR_KIND_BUSY) from None
+        run = _claim(turn, conversation_id, message, effort, sign_in_command, tools)
+    except BaseException:
+        if bridge is not None:
+            bridge.close()
+        raise
 
     try:
         pinned = agent_engines_db.pin_conversation(conversation_id, turn.spec.kind)
@@ -519,3 +656,41 @@ def claim(
         run.abandon()
         raise EngineRefusal(pin_sentence(pinned, turn.spec.kind), status=409, kind=ErrorKind.INPUT)
     return run
+
+
+def _claim(
+    turn: EngineTurn,
+    conversation_id: int,
+    message: str,
+    effort: str | None,
+    sign_in_command: str | None,
+    tools: TurnTools | None,
+) -> engine_run.EngineRun:
+    title = turn.spec.title
+    try:
+        request = TurnRequest(
+            engine_kind=turn.spec.kind,
+            conversation_id=conversation_id,
+            message=message,
+            system_prompt=system_prompt(
+                read_tools=tools is not None,
+                extra_sections=tools.sections if tools is not None else (),
+            ),
+            model=turn.target.model,
+            effort=effort,
+            session_id=turn.session_id,
+            sign_in_command=sign_in_command,
+            confinement=turn.confinement,
+            bridge=tools.bridge if tools is not None else None,
+        )
+    except ValueError:
+        raise EngineRefusal(
+            f"OpenAlgo cannot pass this model or conversation to {title}. Start a new "
+            "conversation, or add the engine again from Settings, Engines."
+        ) from None
+    try:
+        return engine_run.claim_turn(request, TURN_HOOKS, wait=CLAIM_WAIT_S, until_recorded=True)
+    except engine_run.EngineUnavailable as exc:
+        raise EngineRefusal(exc.sentence) from None
+    except engine_run.TurnRefused as exc:
+        raise EngineRefusal(exc.sentence, status=exc.status_code, kind=ERROR_KIND_BUSY) from None

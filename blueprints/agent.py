@@ -28,9 +28,7 @@ Five rules the routes hold to, each of them load-bearing rather than stylistic:
   ``secret:`` style label -- do not match it.
 * **Nothing is read from the environment.** Provider, model, credential and
   policy all come from the database through ``services/agent/settings.py``. The
-  rate-limit budgets below are module constants for the same reason. The one
-  exception is the engines preview switch, which a test install sets to try
-  engine chats and which no trader setting can turn on.
+  rate-limit budgets below are module constants for the same reason.
 
 The streaming routes hand off to ``services/agent/stream.py``, which owns the
 eventlet crossing: the agent runs on a real OS thread and this greenlet only
@@ -75,10 +73,10 @@ from services.agent import tools as tools_module
 from services.agent import viz_sink as viz_sink_module
 from services.agent import voice as agent_voice
 from services.agent.engines import chat as engine_chat
+from services.agent.engines import confinement as engine_confinement
 from services.agent.engines import discovery as engine_discovery
 from services.agent.engines import run as engine_run
 from services.agent.engines.chat import ENGINE_MODEL_REFUSED, ENGINE_PROVIDER_KIND
-from services.agent.engines.preview import preview_enabled
 from services.agent.engines.spec import EngineSpec, UnknownEngine, current_platform, get_spec
 from services.agent.frames import SSE_HEADERS
 from services.agent.providers import litellm_model_id, reasoning_capable
@@ -524,8 +522,8 @@ def agent_status():
     """The setup gate: whether ``/agent`` has a usable model yet.
 
     ``configured`` is true for an enabled API-model default whose credential
-    test passed, or, with the engine preview on, an enabled engine row whose
-    check passed, which is what the chat route accepts. ``default_model_id``
+    test passed, or an enabled engine row whose check passed, which is what
+    the chat route accepts. ``default_model_id``
     is then null, and a surface engines do not answer on says so.
     """
     username = _current_user()
@@ -876,7 +874,7 @@ def test_model(model_id: int):
     if error:
         return error
     if engine_chat.is_engine_row(row):
-        return _test_engine_model(row)
+        return _test_engine_model(row, _current_user())
 
     provider_kind = row.provider_kind
     api_key, secret_name = agent_db.resolve_api_key(model_id, provider_kind)
@@ -987,10 +985,27 @@ def test_model(model_id: int):
     )
 
 
-def _test_engine_model(row: agent_db.AgProviderModel) -> tuple[Response, int]:
-    """The test of an engine row: its engine is on, installed, current and not signed out."""
+def _test_engine_model(row: agent_db.AgProviderModel, username: str | None) -> tuple[Response, int]:
+    """The test of an engine row: its engine's safety Test, then whether the row can answer.
+
+    A Test of the same engine already running answers 409, and full engine
+    slots 429; any other refusal is recorded as the row's failed test.
+    """
+    api_key = _openalgo_api_key(username) if username else None
+    if not api_key:
+        return _no_api_key()
+    target = engine_chat.parse_model_name(str(row.model_name or ""))
     try:
-        ok, message = engine_chat.check_engine_model(row)
+        ok, message = engine_chat.test_engine_model(
+            row,
+            api_key=api_key,
+            sign_in_command=_engine_sign_in_command(target.engine_kind) if target else None,
+        )
+    except engine_chat.EngineRefusal as exc:
+        if exc.status in (409, 429):
+            return _engine_refusal(exc)
+        agent_db.record_model_test(row.id, False, exc.sentence)
+        ok, message = False, exc.sentence
     except Exception:
         logger.exception("Could not test engine model %s", row.id)
         return _error("OpenAlgo could not check this engine model. Try again.", 500)
@@ -1882,6 +1897,7 @@ def _engine_snapshot(
     saved = saved or {}
     unavailable = _engine_unavailable(spec)
     sign_in = spec.sign_in
+    confinement = _engine_confinement(spec, saved)
     device_login = _device_login()
     outdated = bool(row["outdated"])
     install = (
@@ -1902,7 +1918,11 @@ def _engine_snapshot(
         "signed_in": row["signed_in"],
         "account": _account_label(row["account"]),
         "sign_in_method": _sign_in_method(row),
-        "confinement": saved.get("confinement") or "untested",
+        "confinement": confinement,
+        "confinement_reason": (
+            saved.get("confinement_reason") if confinement == "cannot_confine" else None
+        ),
+        "loads_personal_instructions": spec.confinement.loads_personal_instructions,
         "enabled": bool(saved.get("enabled")),
         "reason": row["reason"],
         "install_command": install,
@@ -1915,6 +1935,16 @@ def _engine_snapshot(
         "models_note": (row["models"] or {}).get("note"),
         "checked_at": _unix_seconds(row["checked_at"]),
     }
+
+
+def _engine_confinement(spec: EngineSpec, saved: Mapping[str, Any]) -> str:
+    """The saved confinement, read as ``untested`` for a program that changed since its Test."""
+    confinement = saved.get("confinement") or "untested"
+    if confinement == "confined" and not engine_confinement.fingerprint_matches(
+        spec.kind, saved.get("confined_fingerprint")
+    ):
+        return "untested"
+    return confinement
 
 
 def _engine_listing(settings: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
@@ -1932,7 +1962,6 @@ def _engine_listing(settings: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]
         "refreshing": bool(data["refreshing"]),
         "run_as": run_as,
         "command_shell": ctx.shell,
-        "preview": preview_enabled(),
     }
 
 
@@ -2074,9 +2103,10 @@ def update_engine(kind: str):
     """Switch an engine on or off for chats, or save or clear its program path.
 
     The body is ``{enabled}`` alone or ``{cli_path}`` alone. Turning an engine
-    on needs the engines preview on this server, an engine that answers chats
-    in this release, and a program that is installed, current and not signed
-    out. Turning it off leaves its model rows; a chat on one is refused.
+    on needs an engine that answers chats in this release, whose program
+    passed the safety Test and has not changed since, and is installed,
+    current and not signed out. Turning it off leaves its model rows; a chat
+    on one is refused.
 
     A path is saved only when the program there answers ``--version`` as this
     engine, which refuses another program and a pasted install line. ``null``
@@ -2165,6 +2195,68 @@ def _switch_engine(spec: EngineSpec, enabled: Any) -> tuple[Response, int]:
         else f"{spec.title} is off for chats."
     )
     return _ok({"data": snapshot, "message": message})
+
+
+@agent_bp.route("/api/engines/<kind>/test", methods=["POST"])
+@check_session_validity
+@_test_limit
+def test_engine(kind: str):
+    """Run an engine's safety Test: its real program, once, with a fixed short prompt.
+
+    The program runs on the account it is signed in to, which the request
+    costs, through the same runner as a chat turn with OpenAlgo's read tools,
+    and the request answers when the Test has finished. A pass saves the
+    engine as confined for the program installed now; a fail switches it off
+    with the reason; an inconclusive Test changes nothing.
+
+    Returns:
+        ``{data: {result, message, snapshot}, message}`` with ``result`` one
+        of ``pass``, ``inconclusive`` or ``fail``; 400 for an engine that
+        cannot be tested now, 409 while a Test of it runs or with no OpenAlgo
+        API key, 429 when every engine slot is taken.
+    """
+    spec, refusal = _engine_spec_or_404(kind)
+    if refusal:
+        return refusal
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    api_key = _openalgo_api_key(username)
+    if not api_key:
+        return _no_api_key()
+    try:
+        result = engine_chat.run_engine_test(
+            spec.kind, api_key=api_key, sign_in_command=_engine_sign_in_command(spec.kind)
+        )
+    except engine_chat.EngineRefusal as exc:
+        return _engine_refusal(exc)
+    except Exception:
+        logger.exception("Could not run the safety test of engine %s", spec.kind)
+        return _error(f"OpenAlgo could not run the safety test of {spec.title}. Try again.", 500)
+
+    snapshot = None
+    settings, refusal_response = _saved_engines()
+    if refusal_response is None:
+        try:
+            snapshot = _one_engine(settings, spec.kind)
+        except Exception:
+            logger.exception("Could not read engine %s after its safety test", spec.kind)
+    data = {"result": result.result, "message": result.message, "snapshot": snapshot}
+    return _ok({"data": data, "message": result.message})
+
+
+def _engine_sign_in_command(kind: str) -> str | None:
+    """The sign-in command the Engines panel shows for ``kind``, for an error sentence."""
+    try:
+        spec = get_spec(kind)
+    except UnknownEngine:
+        return None
+    state = engine_discovery.current_state(kind)
+    return engine_discovery.sign_in_command(
+        spec,
+        state.path if state is not None else None,
+        engine_discovery.command_context(remote_client=_browser_is_remote()),
+    )
 
 
 @agent_bp.route("/api/engines/<kind>/models", methods=["POST"])
@@ -3144,7 +3236,7 @@ def _persist_turn(recorder: _TurnRecorder, conversation_id: int, username: str) 
 
 def _engine_chat_ready() -> bool:
     """Whether a ready engine row lets the Agent chat answer with no API default."""
-    return preview_enabled() and agent_db.has_ready_engine_model()
+    return agent_db.has_ready_engine_model()
 
 
 def _not_configured():
@@ -3194,18 +3286,18 @@ def _chat_preconditions(*, api_model: bool = True):
 
     api_key = _openalgo_api_key(username)
     if not api_key:
-        return (
-            None,
-            None,
-            _error(
-                "This deployment has no OpenAlgo API key. Generate one at /apikey "
-                "so the agent's tools can reach the platform.",
-                409,
-                {"kind": "config"},
-            ),
-        )
+        return None, None, _no_api_key()
 
     return username, api_key, None
+
+
+def _no_api_key():
+    return _error(
+        "This deployment has no OpenAlgo API key. Generate one at /apikey "
+        "so the agent's tools can reach the platform.",
+        409,
+        {"kind": "config"},
+    )
 
 
 def _surface_of(body: dict) -> tuple[str, str | None]:
@@ -3734,9 +3826,16 @@ def _chat_stream_body(ticket: stream_registry.StreamTicket):
         return _engine_chat_turn(
             ticket,
             username,
+            api_key,
             body,
             engine_model,
-            _EngineAsk(message=message, surface=surface, effort=effort, has_files=bool(files)),
+            _EngineAsk(
+                message=message,
+                surface=surface,
+                effort=effort,
+                has_files=bool(files),
+                web_search=web_search,
+            ),
         )
     gate = _api_model_gate(surface)
     if gate is not None:
@@ -3868,6 +3967,7 @@ class _EngineAsk:
     surface: str
     effort: str | None
     has_files: bool
+    web_search: bool
 
 
 def _engine_refusal(exc: engine_chat.EngineRefusal):
@@ -3877,16 +3977,19 @@ def _engine_refusal(exc: engine_chat.EngineRefusal):
 def _engine_chat_turn(
     ticket: stream_registry.StreamTicket,
     username: str,
+    api_key: str,
     body: dict,
     row: agent_db.AgProviderModel,
     ask: _EngineAsk,
 ):
-    """A chat turn on an engine row: every refusal, then the claim, then the stream.
+    """A chat turn on an engine row: every refusal, the bridge, the claim, then the stream.
 
     Refused before the response opens: another surface or an attachment (400
-    ``input``), an engine that is off, missing, outdated or signed out (400
-    ``config``), a conversation that runs on something else (409), a turn
-    already running in it (409) and full engine slots (429). The question is
+    ``input``), an engine that is off, untested, changed since its safety
+    Test, missing, outdated or signed out (400 ``config``), a conversation
+    that runs on something else (409), a turn already running in it (409) and
+    full engine slots (429). The turn's bridge is opened here with the chat's
+    read tools, and the run closes it when the turn ends. The question is
     stored once the claim holds, which waits for the previous turn's answer to
     be stored, so the transcript stays in order.
     """
@@ -3918,19 +4021,24 @@ def _engine_chat_turn(
     if not conversation.title:
         agent_db.update_conversation(conversation_id, username, title=ask.message[:80])
 
-    state = engine_discovery.current_state(turn.spec.kind)
-    sign_in = engine_discovery.sign_in_command(
-        turn.spec,
-        state.path if state is not None else None,
-        engine_discovery.command_context(remote_client=_browser_is_remote()),
+    context = _build_context(
+        username,
+        api_key,
+        body,
+        conversation_id,
+        "chat",
+        ask.message,
+        web_search=ask.web_search,
     )
     try:
+        tools = engine_chat.open_tools(context)
         run = engine_chat.claim(
             turn,
             conversation_id=conversation_id,
             message=ask.message,
             effort=engine_chat.effort_for(turn, ask.effort, row),
-            sign_in_command=sign_in,
+            sign_in_command=_engine_sign_in_command(turn.spec.kind),
+            tools=tools,
         )
     except engine_chat.EngineRefusal as exc:
         _discard_empty_conversation(opened_here, conversation_id, username)

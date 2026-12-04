@@ -260,6 +260,20 @@ def bound_marker_walk(monkeypatch, stop: Path) -> None:
     monkeypatch.setattr(procs, "_ancestor_dirs", walk)
 
 
+def confine(kind: str = "claude_code") -> str:
+    """Save ``kind`` as having passed the safety Test for the program discovery found.
+
+    For tests about something other than the Test itself. Returns the fingerprint.
+    """
+    from database import agent_engines_db
+    from services.agent.engines import confinement
+
+    fingerprint = confinement.current_fingerprint(kind)
+    assert fingerprint is not None, f"{kind} has no program to fingerprint"
+    assert agent_engines_db.record_confined(kind, fingerprint)
+    return fingerprint
+
+
 def wait_until(predicate, timeout: float = 30.0, poll: float = 0.05) -> bool:
     import time
 

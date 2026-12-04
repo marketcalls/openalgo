@@ -381,6 +381,27 @@ def run_dir(run_id: str) -> Path:
     return _private_child(f"r-{run_id}", check_markers=True)
 
 
+def private_dir(name: str) -> Path:
+    """A private folder ``<root>/<name>`` for something other than a turn, such as a canary."""
+    if not _RUN_ID.fullmatch(name or ""):
+        raise ValueError("bad folder name")
+    return _private_child(name, check_markers=False)
+
+
+def write_private(path: Path, text: str) -> None:
+    """Create ``path`` 0600 with ``text``; an existing file or link is refused."""
+    flags = (
+        _os.O_WRONLY
+        | _os.O_CREAT
+        | _os.O_EXCL
+        | getattr(_os, "O_NOFOLLOW", 0)
+        | getattr(_os, "O_BINARY", 0)
+    )
+    fd = _os.open(path, flags, 0o600)
+    with open(fd, "wb") as handle:
+        handle.write(text.encode("utf-8"))
+
+
 def check_argv(argv: Iterable[object]) -> list[str]:
     """The argv as a list of strings, or :class:`ArgvRefused`."""
     items = list(argv)

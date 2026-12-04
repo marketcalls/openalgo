@@ -557,6 +557,7 @@ class EngineRun:
             for frame in (self._start_frame(), *self._failed()):
                 queue.put_nowait(frame)
             handle.finished = True
+            self._close_bridge()
             _release(self)
             return None
         self._out_thread = thread
@@ -572,7 +573,14 @@ class EngineRun:
             if self._launched:
                 return
             self._launched = True
+        self._close_bridge()
         _release(self, recorded=True)
+
+    def _close_bridge(self) -> None:
+        """Revoke the turn's bridge token: a tool call after the turn ends is refused."""
+        bridge = self.request.bridge
+        if bridge is not None:
+            bridge.close()
 
     def _start_frame(self) -> Start:
         return Start(
@@ -639,6 +647,7 @@ class EngineRun:
         if self._ended:
             return
         self._ended = True
+        self._close_bridge()
         self._pending.extend(frames)
         self._flush()
         if self._handle is not None:
@@ -813,6 +822,8 @@ class EngineRun:
                 ),
             )
         if step.finished:
+            if step.kill:
+                self._kill()
             self._end(step.frames)
             self._outbox.put(None)
             return
@@ -885,6 +896,7 @@ class EngineRun:
 
     def _finish(self) -> None:
         try:
+            self._close_bridge()
             self._kill()
             self._end([_incomplete()])
             proc = self._proc

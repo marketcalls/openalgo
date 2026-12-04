@@ -93,14 +93,22 @@ SPEC = EngineSpec(
             "CLAUDE_CODE_DISABLE_CRON": "1",
             "CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1",
             "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+            # Claude Code gives up on an MCP tool call after this many
+            # milliseconds; its default is shorter than a slow broker call.
+            "MCP_TOOL_TIMEOUT": "240000",
+            # With tool search on, Claude Code can defer MCP tools behind its
+            # own ToolSearch tool instead of listing them in init.
+            "ENABLE_TOOL_SEARCH": "false",
         },
     },
     bridge_mount="claude_mcp_config",
     confinement=Confinement(
         lever=(
-            '--tools "", --strict-mcp-config, slash commands, skill shell, file mentions, '
-            "memory and hooks off; the init report and every line after it are checked every turn"
+            '--tools "", --strict-mcp-config with only the OpenAlgo bridge, --allowedTools '
+            "for its tools, slash commands, skill shell, file mentions, memory and hooks off; "
+            "the init report and every line after it are checked every turn"
         ),
+        loads_personal_instructions=False,
     ),
     models=MODELS,
 )

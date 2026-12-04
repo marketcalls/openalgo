@@ -503,3 +503,215 @@ def test_stopping_an_engine_turn_from_a_greenlet_leaves_the_hub_ticking(engines)
         """,
     )
     assert_ok(result)
+
+
+def test_a_slow_service_call_through_the_bridge_leaves_the_hub_ticking(engines):
+    """A bridge call runs on an ``engine-bridge-call`` real thread and reaches the
+    service on the hub through ``run_on_hub``; the CLI side is a real thread
+    driving the real child, so no greenlet waits on a socket or a pipe."""
+    result = run_case(
+        engines,
+        """
+        import json
+
+        from utils import real_threading, runtime
+
+        real_threading.start_hub_worker()
+
+        from services import quotes_service
+        from services.agent import builder
+        from services.agent.engines import bridge_host
+        from services.agent.tools import ToolContext
+
+        builder.settings.is_trading_enabled = lambda **_k: False
+        builder.settings.is_mcp_enabled = lambda **_k: False
+        on_hub = []
+
+        def get_quotes(symbol, exchange, api_key=None):
+            on_hub.append(real_threading.on_hub_thread())
+            time.sleep(1.0)
+            return True, {"status": "success", "data": {"ltp": 7.0}}, 200
+
+        quotes_service.get_quotes = get_quotes
+        session = bridge_host.open_session(
+            ToolContext(api_key="k", conversation_id=1, web_search_enabled=False)
+        )
+        entry = session.mcp_server
+        done = real_threading.Event()
+        box = {}
+
+        def drive():
+            sp = runtime.original("subprocess")
+            env = dict(os.environ)
+            env.update(entry["env"])
+            proc = sp.Popen(
+                [entry["command"], *entry["args"]], stdin=sp.PIPE, stdout=sp.PIPE, env=env
+            )
+
+            def rpc(message):
+                proc.stdin.write(json.dumps(message).encode() + b"\\n")
+                proc.stdin.flush()
+                return json.loads(proc.stdout.readline())
+
+            try:
+                rpc({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+                box["answer"] = rpc(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 2,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "get_quote",
+                            "arguments": {"symbol": "INFY", "exchange": "NSE"},
+                        },
+                    }
+                )
+            finally:
+                proc.stdin.close()
+                box["code"] = proc.wait(30)
+                proc.stdout.close()
+                done.set()
+
+        g, ticks = hub_ticker()
+        eventlet.sleep(0.1)
+        start = time.monotonic()
+        real_threading.Thread(target=drive, daemon=True).start()
+        assert real_threading.wait_for(done, 120), "the bridge call never answered"
+        end = time.monotonic()
+        g.kill()
+
+        assert box["code"] == 0, box
+        assert box["answer"]["result"]["isError"] is False, box
+        assert "7.0" in box["answer"]["result"]["content"][0]["text"], box
+        assert on_hub == [True], on_hub
+        assert end - start >= 1.0
+        gap = longest_gap(ticks, start, end)
+        assert gap < 0.5, f"the hub stalled for {gap:.2f}s during the bridge call"
+        session.close()
+        bridge_host.stop()
+        left = [t.name for t in runtime.original("threading").enumerate()]
+        assert not [name for name in left if name.startswith("engine-bridge")], left
+        print("OK")
+        """,
+    )
+    assert_ok(result)
+
+
+BRIDGE_PREAMBLE = """
+from utils import real_threading, runtime
+
+real_threading.start_hub_worker()
+
+from services import quotes_service
+from services.agent import builder
+from services.agent.engines import bridge_host
+from services.agent.tools import ToolContext
+
+builder.settings.is_trading_enabled = lambda **_k: False
+builder.settings.is_mcp_enabled = lambda **_k: False
+
+
+def get_quotes(symbol, exchange, api_key=None):
+    time.sleep(1.0)
+    return True, {"status": "success", "data": {"ltp": 7.0}}, 200
+
+
+quotes_service.get_quotes = get_quotes
+"""
+
+
+def test_a_tool_calling_turn_streams_while_the_hub_ticks(engines):
+    """The fake CLI mounts the bridge from ``mcp.json`` and calls a slow tool;
+    the call runs on a bridge worker and the stream greenlet only drains."""
+    set_knobs(
+        engines.home,
+        "claude",
+        turn="bridge-call",
+        tool="get_quote",
+        args={"symbol": "INFY", "exchange": "NSE"},
+    )
+    result = run_turn_case(
+        engines,
+        BRIDGE_PREAMBLE
+        + textwrap.dedent(
+            """
+        session = bridge_host.open_session(
+            ToolContext(api_key="k", conversation_id=1, web_search_enabled=False)
+        )
+        g, ticks = hub_ticker()
+        eventlet.sleep(0.1)
+        start = time.monotonic()
+        run = engine_run.claim_turn(
+            TurnRequest(
+                engine_kind="claude_code",
+                conversation_id=1,
+                message="hi",
+                system_prompt="S",
+                bridge=session,
+            )
+        )
+        text = "".join(agent_stream.stream_engine_turn(run))
+        end = time.monotonic()
+        g.kill()
+
+        assert '"type":"tool_start"' in text and '"type":"tool_end"' in text, text[-2000:]
+        assert '"type":"done","reason":"stop"' in text, text[-2000:]
+        assert session.closed and run.released.is_set()
+        assert end - start >= 1.0
+        gap = longest_gap(ticks, start, end)
+        assert gap < 0.5, f"the hub stalled for {gap:.2f}s while the turn called a tool"
+        bridge_host.stop()
+        print("OK")
+        """
+        ),
+    )
+    assert_ok(result)
+
+
+def test_a_safety_test_runs_while_the_hub_ticks(engines):
+    """Once its tools are built, which happens on the request as an agno
+    agent's are, the Test drains its turn on the request greenlet like a chat
+    stream and waits for the reap with ``real_threading.wait_for``."""
+    set_knobs(engines.home, "claude", turn="test-report")
+    result = run_turn_case(
+        engines,
+        BRIDGE_PREAMBLE
+        + textwrap.dedent(
+            """
+        from database import agent_engines_db
+        from services.agent.engines import confinement
+        from services.agent.engines.claude import SPEC
+        from services.agent.safety import audit
+
+        saved = []
+        agent_engines_db.record_confined = lambda kind, fingerprint: saved.append(kind) or True
+        audit.append = lambda *args, **kwargs: None
+        opened = []
+        open_session = bridge_host.open_session
+
+        def timed_open(*args, **kwargs):
+            session = open_session(*args, **kwargs)
+            opened.append(time.monotonic())
+            return session
+
+        bridge_host.open_session = timed_open
+
+        g, ticks = hub_ticker()
+        eventlet.sleep(0.1)
+        start = time.monotonic()
+        outcome = confinement.run_test(SPEC, api_key="k")
+        end = time.monotonic()
+        g.kill()
+
+        assert outcome.result == confinement.PASS, outcome
+        assert saved == ["claude_code"]
+        assert not confinement.testing("claude_code")
+        assert bridge_host.open_sessions() == []
+        gap = longest_gap(ticks, opened[0], end)
+        assert gap < 0.5, f"the hub stalled for {gap:.2f}s during the safety test"
+        bridge_host.stop()
+        print("OK")
+        """
+        ),
+    )
+    assert_ok(result)

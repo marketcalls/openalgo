@@ -64,6 +64,7 @@ __all__ = [
     "CHAT_SURFACE_SECTION",
     "DATA_NOT_INSTRUCTIONS",
     "ENGINE_CHAT_SURFACE_SECTION",
+    "ENGINE_BRIDGE_EXCLUDED_KEYS",
     "ENGINE_EXCLUDED_KEYS",
     "INDICATORS_SECTION",
     "LIVE_SECTION",
@@ -1322,20 +1323,38 @@ answer is shown as markdown, with code and files as described above.
 )
 
 
-def engine_runtime_section() -> PromptSection:
-    """The session section for an engine turn, which has no tools in this preview."""
-    return PromptSection(
-        key="runtime",
-        title="THIS SESSION",
-        order=15,
-        body=(
+#: Left out of an engine turn that has the bridge's read tools: the live card
+#: and ``render_ui`` toolkits are not offered to engines.
+ENGINE_BRIDGE_EXCLUDED_KEYS: frozenset[str] = frozenset({LIVE_SECTION.key, OPENUI_LANG_SECTION.key})
+
+
+def engine_runtime_section(read_tools: bool = False) -> PromptSection:
+    """The session section for an engine turn.
+
+    Args:
+        read_tools: The turn has OpenAlgo's read tools through the bridge.
+            Without them it has no tools at all.
+    """
+    if read_tools:
+        body = (
+            "- In this conversation you reach OpenAlgo only through its own tools: quotes, "
+            "history, depth, charts, symbols, expiries, option chains and Greeks, "
+            "indicators, funds, positions, holdings, the order book and the trade book, and "
+            "the web search and data connectors when they are offered. You have no other "
+            "tool.\n"
+            "- You have no order tools: you cannot place, modify or cancel an order or close "
+            "a position, so when the operator asks for that, say plainly that it cannot be "
+            "done here and never answer as though you had done it."
+        )
+    else:
+        body = (
             "- This is a preview of engine replies, and here you have no tools at all: "
             "you cannot read market data, quotes, history, positions, holdings, funds or "
             "orders, and you cannot place, modify or cancel an order, so when the operator "
             "asks for any of that, or another section tells you to use a tool, say plainly "
             "that it cannot be done here yet and never answer as though you had done it."
-        ),
-    )
+        )
+    return PromptSection(key="runtime", title="THIS SESSION", order=15, body=body)
 
 
 def build_engine_system_prompt(
@@ -1343,31 +1362,41 @@ def build_engine_system_prompt(
     now: datetime | None = None,
     override: str | None = None,
     max_chars: int | None = None,
+    read_tools: bool = False,
+    extra_sections: Sequence[PromptSection] = (),
 ) -> str:
     """Compose the system prompt for one engine turn on the chat surface.
 
-    The same assembly an agno chat turn gets, without the sections in
-    :data:`ENGINE_EXCLUDED_KEYS` and the agno-only sections a caller adds
-    (skills, connectors, web sources), with :func:`engine_runtime_section` in
-    place of the trading and analyzer lines.
+    The same assembly an agno chat turn gets, with :func:`engine_runtime_section`
+    in place of the trading and analyzer lines. Without ``read_tools`` the
+    sections in :data:`ENGINE_EXCLUDED_KEYS` are left out; with them, only
+    those in :data:`ENGINE_BRIDGE_EXCLUDED_KEYS`.
 
     Args:
         now: Current time in the operator's timezone, or None to omit it.
         override: The operator's replacement prompt from agent settings. The
             pinned security rules are kept regardless.
         max_chars: Character budget. Unpinned sections are dropped to fit.
+        read_tools: The turn has OpenAlgo's read tools through the bridge.
+        extra_sections: Sections the caller adds, such as the connector and
+            web source sections of ``builder.tool_prompt_sections``.
 
     Returns:
         The system prompt text, with the anti-injection rule first.
     """
+    excluded = ENGINE_BRIDGE_EXCLUDED_KEYS if read_tools else ENGINE_EXCLUDED_KEYS
     sections = [
         section
         for section in sections_for(
             "chat",
-            extra_sections=(ENGINE_CHAT_SURFACE_SECTION, engine_runtime_section()),
+            extra_sections=(
+                ENGINE_CHAT_SURFACE_SECTION,
+                engine_runtime_section(read_tools),
+                *extra_sections,
+            ),
             override=override,
         )
-        if section.key not in ENGINE_EXCLUDED_KEYS
+        if section.key not in excluded
     ]
     volatile = volatile_section(now=now)
     if volatile is not None:

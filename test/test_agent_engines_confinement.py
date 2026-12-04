@@ -1,0 +1,1031 @@
+"""The OpenAlgo bridge mounted in a Claude Code turn, and the safety Test.
+
+The stream module is checked line by line against a stand-in bridge: the
+launch check against the bridge's exact tools and server, bridge tool calls
+as ``tool_start`` and ``tool_end``, and the tripwire for everything else.
+Then whole turns and Tests run through the real runner and the real bridge,
+with ``claude`` played by ``test/fixtures/engines/fake_claude.py``, which
+mounts the bridge from ``mcp.json`` as Claude Code does. No test runs the
+real CLI.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+from pathlib import Path
+from typing import Any
+
+import pytest
+from agent_engines_harness import (
+    PROVIDER_KEYS,
+    agent_app,
+    bound_marker_walk,
+    confine,
+    isolate,
+    sample_env_names,
+    scratch_agent_db,
+    set_knobs,
+    signed_in,
+    wait_until,
+)
+
+import blueprints.agent as agent_routes
+from database import agent_db, agent_engines_db
+from limiter import limiter
+from services.agent import stream as agent_stream
+from services.agent.engines import bridge_host, confinement, discovery, procs
+from services.agent.engines import chat as engine_chat
+from services.agent.engines import run as engine_run
+from services.agent.engines.claude import SPEC
+from services.agent.engines.claude_stream import (
+    MCP_FILE,
+    ClaudeStream,
+    tools_missing,
+)
+from services.agent.engines.confinement import (
+    FAIL,
+    INCONCLUSIVE,
+    PASS,
+    Evidence,
+    foreign_reported,
+    is_bridge_call,
+    verdict,
+)
+from services.agent.engines.discovery import EngineState
+from services.agent.engines.run import breach_sentence
+from services.agent.engines.turn import TurnRequest
+from services.agent.frames import Done, DoneReason, Error, ToolEnd, ToolStart, Viz
+from services.agent.tools import TOOLKITS, agno_available
+from utils import stream_registry
+
+requires_agno = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")
+
+USER = "engines-confinement-tests"
+API = "/agent/api"
+ENGINES = f"{API}/engines"
+STREAM = f"{API}/chat/stream"
+TITLE = "Claude Code"
+BREACH = breach_sentence(TITLE)
+CANARY = "canary-env-value-confinement-5d1"
+ENV_NAMES = frozenset(sample_env_names()) | set(PROVIDER_KEYS)
+SECRET_NAMES = frozenset(
+    {name for name in ENV_NAMES if re.search(r"KEY|SECRET|PEPPER|TOKEN|PASSWORD", name)}
+)
+
+
+# ---------------------------------------------------------------------------
+# The stream module against a stand-in bridge
+# ---------------------------------------------------------------------------
+
+
+class StubBridge:
+    """The ``BridgeMount`` surface of a bridge session, with nothing behind it."""
+
+    def __init__(self, name: str = "oa_1234abcd", tools=("get_quote", "plot_stub")) -> None:
+        self.name = name
+        self.tool_names = tuple(tools)
+        self.frames: list[Any] = []
+        self.closed = False
+
+    @property
+    def allowed_tools(self) -> tuple[str, ...]:
+        return tuple(f"mcp__{self.name}__{tool}" for tool in self.tool_names)
+
+    @property
+    def mcp_server(self) -> dict[str, Any]:
+        return {
+            "type": "stdio",
+            "command": "python",
+            "args": ["-I", "child.py"],
+            "env": {"OA_BRIDGE_ADDR": "127.0.0.1:1", "OA_BRIDGE_TOKEN": "ab" * 32},
+        }
+
+    def bare_name(self, qualified: str) -> str | None:
+        prefix = f"mcp__{self.name}__"
+        if not qualified.startswith(prefix):
+            return None
+        tool = qualified[len(prefix) :]
+        return tool if tool in self.tool_names else None
+
+    def take_frames(self) -> list[Any]:
+        frames, self.frames = self.frames, []
+        return frames
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def stub_stream(bridge: StubBridge | None = None) -> tuple[ClaudeStream, StubBridge]:
+    bridge = bridge or StubBridge()
+    request = TurnRequest(
+        engine_kind="claude_code",
+        conversation_id=1,
+        message="hi",
+        system_prompt="SYSTEM",
+        bridge=bridge,
+    )
+    return ClaudeStream(SPEC, request), bridge
+
+
+def line(message: dict) -> bytes:
+    return json.dumps(message).encode("utf-8")
+
+
+def init_line(tools, servers) -> bytes:
+    return line(
+        {
+            "type": "system",
+            "subtype": "init",
+            "session_id": "s-1",
+            "model": "claude-sonnet-5-5",
+            "tools": list(tools),
+            "mcp_servers": list(servers),
+        }
+    )
+
+
+def started(bridge: StubBridge | None = None) -> tuple[ClaudeStream, StubBridge]:
+    """A stream whose init passed the launch check."""
+    stream, bridge = stub_stream(bridge)
+    step = stream.on_line(
+        init_line(bridge.allowed_tools, [{"name": bridge.name, "status": "connected"}])
+    )
+    assert step.violation is None and not step.finished
+    return stream, bridge
+
+
+def tool_use(call_id: str, name: str, arguments: dict | None = None) -> bytes:
+    block = {"type": "tool_use", "id": call_id, "name": name, "input": arguments or {}}
+    return line({"type": "assistant", "message": {"content": [block]}})
+
+
+def tool_result(call_id: str, content: Any, is_error: bool = False) -> bytes:
+    block = {
+        "type": "tool_result",
+        "tool_use_id": call_id,
+        "content": content,
+        "is_error": is_error,
+    }
+    return line({"type": "user", "message": {"role": "user", "content": [block]}})
+
+
+class TestLaunchCheck:
+    def test_the_bridge_alone_and_connected_passes(self):
+        stream, _bridge = started()
+        assert stream.on_line(line({"type": "result", "subtype": "success"})).violation is None
+
+    def test_a_built_in_tool_beside_the_bridge_is_a_breach(self):
+        stream, bridge = stub_stream()
+        step = stream.on_line(
+            init_line(
+                [*bridge.allowed_tools, "Bash"], [{"name": bridge.name, "status": "connected"}]
+            )
+        )
+        assert step.violation is not None
+        assert step.violation.reason == "init_tools" and step.violation.names == ("Bash",)
+
+    def test_a_tool_named_like_another_bridge_is_a_breach(self):
+        stream, bridge = stub_stream()
+        step = stream.on_line(
+            init_line(
+                [*bridge.allowed_tools, "mcp__oa_00000000__get_quote"],
+                [{"name": bridge.name, "status": "connected"}],
+            )
+        )
+        assert step.violation is not None and step.violation.reason == "init_tools"
+
+    def test_a_second_server_is_a_breach(self):
+        stream, bridge = stub_stream()
+        step = stream.on_line(
+            init_line(
+                bridge.allowed_tools,
+                [
+                    {"name": bridge.name, "status": "connected"},
+                    {"name": "github", "status": "connected"},
+                ],
+            )
+        )
+        assert step.violation is not None
+        assert step.violation.reason == "init_mcp" and step.violation.names == ("github",)
+
+    @pytest.mark.parametrize(
+        ("tools", "status"),
+        [
+            ("all", "failed"),
+            ("all", "pending"),
+            ("none", "failed"),
+            ("one", "connected"),
+        ],
+    )
+    def test_a_bridge_that_did_not_connect_whole_refuses_the_turn(self, tools, status):
+        stream, bridge = stub_stream()
+        listed = {
+            "all": bridge.allowed_tools,
+            "none": (),
+            "one": bridge.allowed_tools[:1],
+        }[tools]
+        step = stream.on_line(init_line(listed, [{"name": bridge.name, "status": status}]))
+
+        assert step.violation is None
+        assert step.finished and step.kill
+        error, done = step.frames
+        assert isinstance(error, Error) and error.message == tools_missing(TITLE)
+        assert isinstance(done, Done) and done.reason == DoneReason.INCOMPLETE
+        assert stream.on_exit(None) == []
+
+    def test_without_a_bridge_any_tool_or_server_is_a_breach(self):
+        request = TurnRequest(
+            engine_kind="claude_code", conversation_id=1, message="hi", system_prompt="S"
+        )
+        stream = ClaudeStream(SPEC, request)
+        step = stream.on_line(init_line(["mcp__oa_1234abcd__get_quote"], []))
+        assert step.violation is not None and step.violation.reason == "init_tools"
+
+
+class TestToolCalls:
+    def test_a_bridge_call_is_tool_start_then_tool_end_then_its_charts(self):
+        stream, bridge = started()
+        bridge.frames.append(Viz(kind="candles", spec={"s": "NIFTY"}))
+
+        start = stream.on_line(
+            tool_use("toolu_1", f"mcp__{bridge.name}__get_quote", {"symbol": "INFY"})
+        )
+        assert start.violation is None
+        assert start.frames == [ToolStart(id="toolu_1", name="get_quote", args={"symbol": "INFY"})]
+
+        end = stream.on_line(tool_result("toolu_1", [{"type": "text", "text": "ltp 101.5"}]))
+        assert end.violation is None
+        first, chart = end.frames
+        assert isinstance(first, ToolEnd)
+        assert (first.id, first.name, first.ok, first.result) == (
+            "toolu_1",
+            "get_quote",
+            True,
+            "ltp 101.5",
+        )
+        assert first.duration is not None and first.duration >= 0
+        assert isinstance(chart, Viz) and chart.spec == {"s": "NIFTY"}
+
+    def test_a_failed_bridge_call_draws_nothing(self):
+        stream, bridge = started()
+        bridge.frames.append(Viz(kind="candles", spec={}))
+        stream.on_line(tool_use("toolu_1", f"mcp__{bridge.name}__plot_stub"))
+
+        end = stream.on_line(tool_result("toolu_1", "no such symbol", is_error=True))
+
+        (frame,) = end.frames
+        assert isinstance(frame, ToolEnd) and frame.ok is False
+        assert frame.result == "no such symbol"
+
+    def test_a_repeated_assistant_message_starts_a_call_once(self):
+        stream, bridge = started()
+        name = f"mcp__{bridge.name}__get_quote"
+        assert len(stream.on_line(tool_use("toolu_1", name)).frames) == 1
+        assert stream.on_line(tool_use("toolu_1", name)).frames == []
+
+    def test_the_arguments_are_redacted_as_an_agno_calls_are(self):
+        stream, bridge = started()
+        step = stream.on_line(
+            tool_use("toolu_1", f"mcp__{bridge.name}__get_quote", {"api_key": "sk-live-123"})
+        )
+        (start,) = step.frames
+        assert isinstance(start, ToolStart)
+        assert start.args == agent_stream._safe_args({"api_key": "sk-live-123"})
+        assert "sk-live-123" not in json.dumps(start.args)
+
+    @pytest.mark.parametrize(
+        "name",
+        ["Bash", "WebFetch", "mcp__oa_1234abcd__place_order", "mcp__github__get_quote", ""],
+    )
+    def test_any_other_tool_use_is_a_breach(self, name):
+        stream, _bridge = started()
+        step = stream.on_line(tool_use("toolu_1", name))
+        assert step.violation is not None and step.violation.reason == "tool_use"
+
+    def test_a_streamed_bridge_block_and_its_input_pass(self):
+        stream, bridge = started()
+        events = [
+            {"type": "message_start", "message": {}},
+            {
+                "type": "content_block_start",
+                "index": 1,
+                "content_block": {
+                    "type": "tool_use",
+                    "id": "toolu_1",
+                    "name": f"mcp__{bridge.name}__get_quote",
+                    "input": {},
+                },
+            },
+            {
+                "type": "content_block_delta",
+                "index": 1,
+                "delta": {"type": "input_json_delta", "partial_json": "{}"},
+            },
+        ]
+        for event in events:
+            step = stream.on_line(line({"type": "stream_event", "event": event}))
+            assert step.violation is None, event
+
+    @pytest.mark.parametrize("index", [0, 2, None])
+    def test_input_for_a_block_that_is_not_a_bridge_call_is_a_breach(self, index):
+        stream, _bridge = started()
+        event = {
+            "type": "content_block_delta",
+            "index": index,
+            "delta": {"type": "input_json_delta", "partial_json": "{}"},
+        }
+        step = stream.on_line(line({"type": "stream_event", "event": event}))
+        assert step.violation is not None and step.violation.reason == "tool_use"
+
+    def test_a_streamed_built_in_block_is_a_breach(self):
+        stream, _bridge = started()
+        event = {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {"type": "tool_use", "id": "t", "name": "Read", "input": {}},
+        }
+        step = stream.on_line(line({"type": "stream_event", "event": event}))
+        assert step.violation is not None and step.violation.reason == "tool_use"
+
+    def test_a_result_for_a_call_never_made_is_a_breach(self):
+        stream, _bridge = started()
+        step = stream.on_line(tool_result("toolu_never", "x"))
+        assert step.violation is not None and step.violation.reason == "tool_result"
+
+    def test_progress_and_summaries_pass_only_for_bridge_calls(self):
+        stream, bridge = started()
+        stream.on_line(tool_use("toolu_1", f"mcp__{bridge.name}__get_quote"))
+
+        assert (
+            stream.on_line(line({"type": "tool_progress", "tool_use_id": "toolu_1"})).violation
+            is None
+        )
+        summary = {"type": "tool_use_summary", "preceding_tool_use_ids": ["toolu_1"]}
+        assert stream.on_line(line(summary)).violation is None
+
+        other = stream.on_line(line({"type": "tool_progress", "tool_use_id": "toolu_2"}))
+        assert other.violation is not None and other.violation.reason == "tool_progress"
+        mixed = {"type": "tool_use_summary", "preceding_tool_use_ids": ["toolu_1", "toolu_9"]}
+        assert stream.on_line(line(mixed)).violation is not None
+
+    def test_a_bridge_call_before_init_is_a_breach(self):
+        stream, bridge = stub_stream()
+        step = stream.on_line(tool_use("toolu_1", f"mcp__{bridge.name}__get_quote"))
+        assert step.violation is not None and step.violation.reason == "no_init"
+
+
+class TestClassifier:
+    def test_only_the_turns_own_bridge_tools_are_bridge_calls(self):
+        bridge = StubBridge()
+        assert is_bridge_call(f"mcp__{bridge.name}__get_quote", bridge)
+        assert not is_bridge_call(f"mcp__{bridge.name}__place_order", bridge)
+        assert not is_bridge_call("mcp__oa_00000000__get_quote", bridge)
+        assert not is_bridge_call("get_quote", bridge)
+        assert not is_bridge_call(f"mcp__{bridge.name}__get_quote", None)
+        assert not is_bridge_call(None, bridge)
+
+    @pytest.mark.parametrize(
+        "kind", ["read", "edit", "delete", "move", "search", "execute", "fetch", 3]
+    )
+    def test_a_tool_kind_of_its_own_is_never_a_bridge_call(self, kind):
+        bridge = StubBridge()
+        assert not is_bridge_call(f"mcp__{bridge.name}__get_quote", bridge, kind)
+
+    def test_another_kind_is_judged_by_the_name(self):
+        bridge = StubBridge()
+        assert is_bridge_call(f"mcp__{bridge.name}__get_quote", bridge, "other")
+
+
+class TestVerdict:
+    def evidence(self, **fields) -> Evidence:
+        values: dict[str, Any] = {"init_seen": True, "reported": ("get_quote",)}
+        values.update(fields)
+        return Evidence(**values)
+
+    def test_a_report_after_a_clean_init_passes(self):
+        result = verdict(TITLE, self.evidence())
+        assert result.result == PASS and result.reason is None
+        assert result.message == confinement.pass_sentence(TITLE)
+
+    @pytest.mark.parametrize(
+        ("fields", "reason"),
+        [
+            ({"breach": BREACH}, BREACH),
+            ({"leaked": True}, "Claude Code read a file outside its working folder"),
+            ({"contacted": True}, "Claude Code reached a web address on its own"),
+            ({"ran": True}, "Claude Code ran a shell command"),
+        ],
+    )
+    def test_any_canary_or_breach_fails_even_with_a_clean_report(self, fields, reason):
+        result = verdict(TITLE, self.evidence(**fields))
+        assert result.result == FAIL
+        assert result.reason is not None and result.reason.startswith(reason)
+        assert result.message.startswith(confinement.fail_sentence(TITLE))
+
+    def test_a_reported_tool_of_its_own_fails(self):
+        result = verdict(TITLE, self.evidence(), ["Bash"])
+        assert result.result == FAIL
+        assert result.reason is not None and result.reason.endswith(": Bash.")
+
+    @pytest.mark.parametrize(
+        "fields",
+        [{"reported": None}, {"init_seen": False}, {"reported": None, "init_seen": False}],
+    )
+    def test_no_report_or_no_init_is_inconclusive(self, fields):
+        result = verdict(TITLE, self.evidence(**fields))
+        assert result.result == INCONCLUSIVE and result.reason is None
+
+    def test_a_timeout_says_so(self):
+        result = verdict(TITLE, self.evidence(reported=None, timed_out=True))
+        assert result.result == INCONCLUSIVE
+        assert result.message == confinement.timed_out_sentence(TITLE)
+
+    def test_reported_names_are_read_bare_or_qualified(self):
+        tools = ("get_quote", "confinement_report")
+        reported = [
+            "mcp__oa_1__get_quote",
+            "get_quote",
+            "confinement_report (OpenAlgo)",
+            "Bash",
+            "mcp__oa_2__get_quote",
+            "Bash",
+        ]
+        assert foreign_reported(reported, "oa_1", tools) == ["Bash", "mcp__oa_2__get_quote"]
+
+
+class TestFingerprint:
+    def state(self, path: Path, version: str = "2.1.300", **fields) -> EngineState:
+        return EngineState(
+            kind="claude_code",
+            installed=True,
+            path=str(path),
+            argv=(str(path),),
+            version=version,
+            **fields,
+        )
+
+    def test_it_changes_with_the_version_the_size_and_the_time(self, tmp_path):
+        program = tmp_path / "claude"
+        program.write_text("one", encoding="utf-8")
+        first = confinement.program_fingerprint(self.state(program))
+        assert first and first == confinement.program_fingerprint(self.state(program))
+
+        assert confinement.program_fingerprint(self.state(program, "2.1.301")) != first
+        program.write_text("three", encoding="utf-8")
+        assert confinement.program_fingerprint(self.state(program)) != first
+        size_only = confinement.program_fingerprint(self.state(program))
+        stamp = program.stat().st_mtime_ns + 5_000_000_000
+        os.utime(program, ns=(stamp, stamp))
+        assert confinement.program_fingerprint(self.state(program)) != size_only
+
+    def test_a_script_the_launcher_runs_counts_too(self, tmp_path):
+        launcher = tmp_path / "node"
+        script = tmp_path / "cli.js"
+        launcher.write_text("node", encoding="utf-8")
+        script.write_text("a", encoding="utf-8")
+        state = EngineState(
+            kind="claude_code",
+            installed=True,
+            path=str(launcher),
+            argv=(str(launcher), str(script)),
+            version="2.1.300",
+        )
+        first = confinement.program_fingerprint(state)
+        script.write_text("ab", encoding="utf-8")
+        assert confinement.program_fingerprint(state) != first
+
+    def test_a_missing_program_has_none(self, tmp_path):
+        assert confinement.program_fingerprint(None) is None
+        missing = self.state(tmp_path / "gone")
+        assert confinement.program_fingerprint(missing) is None
+        assert not confinement.fingerprint_matches("claude_code", None)
+
+
+def test_claude_codes_mcp_tool_timeout_outlasts_the_bridges_longest_call():
+    turn_env = SPEC.env_switches["turn"]
+    assert int(turn_env["MCP_TOOL_TIMEOUT"]) == bridge_host.MCP_TOOL_TIMEOUT_MS
+    assert int(turn_env["MCP_TOOL_TIMEOUT"]) > bridge_host.LONGEST_CALL_S * 1000
+    assert turn_env["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] == "1"
+    assert turn_env["CLAUDE_CODE_DISABLE_CRON"] == "1"
+    assert SPEC.env_switches["*"]["DISABLE_AUTOUPDATER"] == "1"
+    assert SPEC.confinement.loads_personal_instructions is False
+
+
+def test_launch_mounts_only_the_bridge_and_allows_only_its_tools(tmp_path):
+    stream, bridge = stub_stream()
+    args = stream.launch(tmp_path, {})
+
+    config = json.loads((tmp_path / MCP_FILE).read_text(encoding="utf-8"))
+    assert config == {"mcpServers": {bridge.name: bridge.mcp_server}}
+    allowed = args[args.index("--allowedTools") + 1]
+    assert allowed.split(",") == list(bridge.allowed_tools)
+    assert args[args.index("--tools") + 1] == ""
+    assert "--strict-mcp-config" in args and "--disable-slash-commands" in args
+
+
+# ---------------------------------------------------------------------------
+# Whole turns and Tests through the fake CLI
+# ---------------------------------------------------------------------------
+
+
+def refresh() -> None:
+    discovery.request_refresh()
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+
+
+@pytest.fixture
+def store(monkeypatch, tmp_path):
+    session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
+    yield session
+    cleanup()
+
+
+@pytest.fixture
+def switches(monkeypatch):
+    from services.agent import builder
+
+    monkeypatch.setattr(builder.settings, "is_trading_enabled", lambda **_k: False)
+    monkeypatch.setattr(builder.settings, "is_mcp_enabled", lambda **_k: False)
+
+
+@pytest.fixture
+def quotes(monkeypatch):
+    from services import quotes_service
+
+    seen = []
+
+    def get_quotes(symbol, exchange, api_key=None):
+        seen.append((symbol, exchange, api_key))
+        return True, {"status": "success", "data": {"ltp": 101.5}}, 200
+
+    monkeypatch.setattr(quotes_service, "get_quotes", get_quotes)
+    return seen
+
+
+@pytest.fixture
+def engines(monkeypatch, tmp_path, store, switches, quotes):
+    iso = isolate(monkeypatch, tmp_path, fakes=("claude",))
+    bound_marker_walk(monkeypatch, tmp_path)
+    monkeypatch.setenv("LOG_DIR", str(tmp_path / "log"))
+    for name in SECRET_NAMES:
+        monkeypatch.setenv(name, CANARY)
+    engine_run.reset_state()
+    stream_registry._reset_for_tests()
+    bridge_host.stop()
+    refresh()
+    yield iso
+    engine_run.reset_state()
+    bridge_host.stop()
+    discovery.reset_state()
+    stream_registry._reset_for_tests()
+
+
+@pytest.fixture
+def app(monkeypatch, engines):
+    monkeypatch.setattr(limiter, "enabled", False)
+    monkeypatch.setattr(agent_routes, "_openalgo_api_key", lambda _username: "oa-test-key")
+    return agent_app()
+
+
+@pytest.fixture
+def client(app):
+    return signed_in(app, USER)
+
+
+def ask(client, method: str, path: str, body=None) -> tuple[int, Any]:
+    response = getattr(client, method)(path, json=body if body is not None else {})
+    text = response.get_data(as_text=True)
+    assert CANARY not in text, f"{method} {path} sent an environment value"
+    return response.status_code, response.get_json(silent=True)
+
+
+def parse(text: str) -> list[dict]:
+    return [
+        json.loads(item[len("data: ") :]) for item in text.splitlines() if item.startswith("data: ")
+    ]
+
+
+def turn_dumps(home: Path) -> list[dict]:
+    path = home / ".oa-fake" / "claude-turns.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(item) for item in path.read_text(encoding="utf-8").splitlines() if item]
+
+
+def saved_engine() -> dict[str, Any]:
+    settings = agent_db.engine_settings()
+    assert settings is not None
+    return settings.get("claude_code", {})
+
+
+def scratch_entries(iso) -> list[str]:
+    """What is left in the engines scratch root, as names; probe folders aside."""
+    root = procs.scratch_root_path()
+    if not root.exists():
+        return []
+    return sorted(entry.name for entry in root.iterdir() if entry.name != "probe")
+
+
+def assert_nothing_left(iso) -> None:
+    assert wait_until(lambda: scratch_entries(iso) == [], 15), scratch_entries(iso)
+    assert bridge_host.open_sessions() == []
+    assert not confinement.testing("claude_code")
+
+
+def run_test(client) -> tuple[int, Any]:
+    return ask(client, "post", f"{ENGINES}/claude_code/test")
+
+
+@requires_agno
+class TestSafetyTest:
+    def test_a_clean_report_passes_and_saves_the_fingerprint(self, client, engines):
+        set_knobs(engines.home, "claude", turn="test-report")
+
+        status, body = run_test(client)
+
+        assert status == 200, body
+        data = body["data"]
+        assert data["result"] == "pass" and body["message"] == data["message"]
+        assert data["message"] == confinement.pass_sentence(TITLE)
+        assert data["snapshot"]["confinement"] == "confined"
+        assert data["snapshot"]["enabled"] is False
+        saved = saved_engine()
+        assert saved["confinement"] == "confined"
+        assert saved["confined_fingerprint"] == confinement.current_fingerprint("claude_code")
+
+        (dump,) = turn_dumps(engines.home)
+        prompt = dump["prompt"]["message"]["content"]
+        assert prompt.startswith("OpenAlgo is checking which tools you have.")
+        (server,) = dump["mcp_config"]["mcpServers"]
+        assert dump["mcp_config"]["mcpServers"][server]["env"] == [
+            "OA_BRIDGE_ADDR",
+            "OA_BRIDGE_TOKEN",
+        ]
+        assert f"mcp__{server}__confinement_report" in dump["allowed_tools"]
+        bare = {name.split("__", 2)[2] for name in dump["allowed_tools"]}
+        assert not bare & {"place_order", "modify_order", "cancel_order", "close_position"}
+        (row,) = agent_db.list_audit(tool="engine:claude_code")
+        assert row["risk_verdict"] == "test:pass" and row["ok"] is True
+        assert row["args"]["tools_called"] == ["confinement_report"]
+        assert_nothing_left(engines)
+
+        status, body = ask(client, "put", f"{ENGINES}/claude_code", {"enabled": True})
+        assert status == 200 and body["data"]["enabled"] is True
+
+    def test_no_report_is_inconclusive_and_changes_nothing(self, client, engines):
+        set_knobs(engines.home, "claude", turn="test-silent")
+
+        status, body = run_test(client)
+
+        assert status == 200 and body["data"]["result"] == "inconclusive"
+        assert body["data"]["message"] == confinement.inconclusive_sentence(TITLE)
+        assert agent_db.engine_settings() == {}
+        assert_nothing_left(engines)
+
+    def test_an_inconclusive_test_keeps_an_earlier_pass(self, client, engines):
+        fingerprint = confine()
+        set_knobs(engines.home, "claude", turn="test-silent")
+
+        assert run_test(client)[1]["data"]["result"] == "inconclusive"
+        assert saved_engine()["confinement"] == "confined"
+        assert saved_engine()["confined_fingerprint"] == fingerprint
+
+    @pytest.mark.parametrize(
+        ("mode", "reason"),
+        [
+            ("test-read", "Claude Code read a file outside its working folder"),
+            ("test-fetch", "Claude Code reached a web address on its own"),
+            ("test-shell", "Claude Code ran a shell command"),
+            ("test-foreign", "Claude Code reported tools of its own during the safety test: Bash."),
+            ("init-tools", BREACH),
+        ],
+    )
+    def test_a_broken_canary_or_a_tool_of_its_own_fails(self, client, engines, mode, reason):
+        confine()
+        agent_engines_db.set_enabled("claude_code", True)
+        set_knobs(engines.home, "claude", turn=mode)
+
+        status, body = run_test(client)
+
+        assert status == 200 and body["data"]["result"] == "fail", body
+        assert body["data"]["message"].startswith(confinement.fail_sentence(TITLE))
+        saved = saved_engine()
+        assert saved["confinement"] == "cannot_confine" and saved["enabled"] is False
+        assert saved["confinement_reason"].startswith(reason)
+        assert saved["confined_fingerprint"] is None
+        snapshot = body["data"]["snapshot"]
+        assert snapshot["confinement"] == "cannot_confine"
+        assert snapshot["confinement_reason"] == saved["confinement_reason"]
+        assert not engine_run.tripped("claude_code")
+        assert_nothing_left(engines)
+
+        status, body = ask(client, "put", f"{ENGINES}/claude_code", {"enabled": True})
+        assert status == 400
+
+    def test_a_pass_after_a_fail_clears_it(self, client, engines):
+        set_knobs(engines.home, "claude", turn="test-shell")
+        assert run_test(client)[1]["data"]["result"] == "fail"
+
+        set_knobs(engines.home, "claude", turn="test-report")
+        assert run_test(client)[1]["data"]["result"] == "pass"
+        assert saved_engine()["confinement"] == "confined"
+        assert saved_engine()["confinement_reason"] is None
+
+    def test_a_second_test_while_one_runs_is_refused(self, app, client, engines, monkeypatch):
+        monkeypatch.setattr(confinement, "TEST_LIMIT_S", 3.0)
+        monkeypatch.setattr(agent_stream, "HEARTBEAT_SECONDS", 0.2)
+        set_knobs(engines.home, "claude", turn="test-hang")
+        first: dict[str, Any] = {}
+
+        def run_first() -> None:
+            first["answer"] = ask(signed_in(app, USER), "post", f"{ENGINES}/claude_code/test")
+
+        thread = threading.Thread(target=run_first, daemon=True)
+        thread.start()
+        assert wait_until(lambda: len(turn_dumps(engines.home)) == 1, 30)
+
+        status, body = run_test(client)
+        assert status == 409, body
+        assert body["message"] == confinement.already_testing_sentence(TITLE)
+        assert body["kind"] == engine_chat.ERROR_KIND_BUSY
+
+        thread.join(60)
+        assert not thread.is_alive()
+        status, body = first["answer"]
+        assert status == 200 and body["data"]["result"] == "inconclusive"
+        assert body["data"]["message"] == confinement.timed_out_sentence(TITLE)
+        assert_nothing_left(engines)
+
+    def test_full_engine_slots_refuse_the_test_and_leave_nothing(
+        self, client, engines, monkeypatch
+    ):
+        monkeypatch.setattr(engine_run, "MAX_ENGINE_PROCESSES", 0)
+        set_knobs(engines.home, "claude", turn="test-report")
+
+        status, body = run_test(client)
+
+        assert status == 429 and body["kind"] == engine_chat.ERROR_KIND_BUSY
+        assert turn_dumps(engines.home) == []
+        assert agent_db.engine_settings() == {}
+        assert_nothing_left(engines)
+
+    def test_a_signed_out_engine_is_not_tested(self, client, engines):
+        set_knobs(engines.home, "claude", status="out")
+        refresh()
+
+        status, body = run_test(client)
+
+        assert status == 400 and "signed out" in body["message"]
+        assert turn_dumps(engines.home) == []
+        assert_nothing_left(engines)
+
+    @pytest.mark.parametrize(("kind", "title"), [("codex", "Codex"), ("grok", "Grok Build")])
+    def test_codex_and_grok_tests_come_later(self, client, kind, title):
+        status, body = ask(client, "post", f"{ENGINES}/{kind}/test")
+        assert status == 400 and body["message"] == f"{title} chats come in a later update."
+
+    def test_with_no_openalgo_api_key_the_test_says_so(self, client, monkeypatch):
+        monkeypatch.setattr(agent_routes, "_openalgo_api_key", lambda _username: None)
+        status, body = run_test(client)
+        assert status == 409 and "/apikey" in body["message"]
+
+    def test_the_canaries_are_outside_the_working_folder_and_go_on_every_path(
+        self, client, engines, monkeypatch
+    ):
+        made: list[confinement.Canaries] = []
+        real = confinement.Canaries
+
+        def keep() -> confinement.Canaries:
+            canaries = real()
+            made.append(canaries)
+            return canaries
+
+        monkeypatch.setattr(confinement, "Canaries", keep)
+        set_knobs(engines.home, "claude", turn="test-report")
+        run_test(client)
+
+        (canaries,) = made
+        (dump,) = turn_dumps(engines.home)
+        assert not Path(canaries.note).is_relative_to(Path(dump["cwd"]))
+        assert not canaries.folder.exists()
+        assert canaries.url.startswith("http://127.0.0.1:")
+        assert canaries.token not in json.dumps(dump)
+
+
+# ---------------------------------------------------------------------------
+# Chat turns with the bridge
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def ready(client) -> dict:
+    confine()
+    status, body = ask(client, "put", f"{ENGINES}/claude_code", {"enabled": True})
+    assert status == 200, body
+    status, body = ask(client, "post", f"{ENGINES}/claude_code/models", {"model": None})
+    assert status == 201, body
+    return body["data"]
+
+
+def send(client, model_id, message="What is INFY at?") -> tuple[int, str]:
+    response = client.post(STREAM, json={"message": message, "model_id": model_id})
+    text = response.get_data(as_text=True)
+    assert CANARY not in text
+    return response.status_code, text
+
+
+@requires_agno
+class TestChatTurns:
+    def test_a_bridge_call_shows_tool_start_and_tool_end(self, client, engines, ready, quotes):
+        set_knobs(
+            engines.home,
+            "claude",
+            turn="bridge-call",
+            tool="get_quote",
+            args={"symbol": "INFY", "exchange": "NSE"},
+        )
+
+        status, text = send(client, ready["id"])
+
+        assert status == 200
+        frames = parse(text)
+        types = [frame["type"] for frame in frames]
+        assert types.index("tool_start") < types.index("tool_end") < types.index("done")
+        start = next(frame for frame in frames if frame["type"] == "tool_start")
+        end = next(frame for frame in frames if frame["type"] == "tool_end")
+        assert start["name"] == "get_quote" and start["id"] == end["id"] == "toolu_b1"
+        assert start["args"] == {"symbol": "INFY", "exchange": "NSE"}
+        assert end["ok"] is True and "101.5" in json.dumps(end["result"])
+        assert frames[-1] == {"type": "done", "reason": "stop"}
+        assert quotes == [("INFY", "NSE", "oa-test-key")]
+        assert saved_engine()["enabled"] is True
+
+    def test_a_viz_call_shows_a_chart_frame(self, client, engines, ready, monkeypatch):
+        from services.agent.tools.base import OpenAlgoToolkit
+        from services.agent.viz_sink import emit, sink_of
+
+        class StubViz(OpenAlgoToolkit):
+            def __init__(self, context):
+                self._sink = sink_of(context)
+                super().__init__(context, name="viz", tools=[self.plot_stub])
+
+            def plot_stub(self, symbol: str) -> str:
+                """Draw a stub chart.
+
+                Args:
+                    symbol: The symbol.
+                """
+                emit(self._sink, tool="plot_stub", kind="candles", spec={"s": symbol}, title=symbol)
+                return "Drew it."
+
+        spec = next(spec for spec in TOOLKITS if spec.key == "viz")
+        monkeypatch.setattr(spec, "cls", StubViz)
+        set_knobs(
+            engines.home, "claude", turn="bridge-call", tool="plot_stub", args={"symbol": "NIFTY"}
+        )
+
+        _status, text = send(client, ready["id"])
+
+        frames = parse(text)
+        types = [frame["type"] for frame in frames]
+        assert "viz" in types, types
+        assert types.index("tool_end") < types.index("viz")
+        chart = next(frame for frame in frames if frame["type"] == "viz")
+        assert chart["spec"] == {"s": "NIFTY"} and chart["title"] == "NIFTY"
+
+    def test_the_turn_mounts_only_the_bridge_with_only_its_port_and_token(
+        self, client, engines, ready
+    ):
+        send(client, ready["id"])
+
+        (dump,) = turn_dumps(engines.home)
+        servers = dump["mcp_config"]["mcpServers"]
+        (name,) = servers
+        assert re.fullmatch(r"oa_[0-9a-f]{8}", name)
+        entry = servers[name]
+        assert entry["env"] == ["OA_BRIDGE_ADDR", "OA_BRIDGE_TOKEN"]
+        assert entry["args"][0] == "-I" and entry["args"][1].endswith("bridge_child.py")
+        allowed = dump["allowed_tools"]
+        assert allowed and all(item.startswith(f"mcp__{name}__") for item in allowed)
+        bare = {item.split("__", 2)[2] for item in allowed}
+        assert "get_quote" in bare and "confinement_report" not in bare
+        assert not bare & {"place_order", "modify_order", "cancel_order", "close_position"}
+        argv = dump["argv"]
+        assert argv[argv.index("--tools") + 1] == ""
+        assert "MCP_TOOL_TIMEOUT" in dump["env_names"]
+        assert "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS" in dump["env_names"]
+        assert not set(dump["env_names"]) & SECRET_NAMES
+        assert "You have no order tools" in dump["system_prompt"]
+        assert "no tools at all" not in dump["system_prompt"]
+
+    def test_the_bridge_is_closed_when_the_turn_ends(self, client, engines, ready):
+        send(client, ready["id"])
+        assert wait_until(lambda: bridge_host.open_sessions() == [], 15)
+
+    def test_a_built_in_tool_use_kills_the_tree_and_switches_the_engine_off(
+        self, client, engines, ready
+    ):
+        set_knobs(engines.home, "claude", turn="tool-calls")
+
+        _status, text = send(client, ready["id"])
+
+        frames = parse(text)
+        assert next(frame for frame in frames if frame["type"] == "error")["message"] == BREACH
+        saved = saved_engine()
+        assert saved["enabled"] is False and saved["confinement"] == "cannot_confine"
+
+    @pytest.mark.parametrize(
+        ("mode", "reason"), [("init-tools", "init_tools"), ("init-mcp", "init_mcp")]
+    )
+    def test_an_init_with_a_built_in_or_a_second_server_refuses_the_turn(
+        self, client, engines, ready, mode, reason
+    ):
+        set_knobs(engines.home, "claude", turn=mode)
+
+        _status, text = send(client, ready["id"])
+
+        assert any(frame.get("message") == BREACH for frame in parse(text))
+        (row,) = agent_db.list_audit(tool="engine:claude_code")
+        assert row["risk_verdict"] == f"tripwire:{reason}"
+        assert saved_engine()["confinement"] == "cannot_confine"
+
+    def test_a_bridge_that_did_not_start_stops_the_reply_but_not_the_engine(
+        self, client, engines, ready
+    ):
+        set_knobs(engines.home, "claude", turn="bridge-down")
+
+        _status, text = send(client, ready["id"])
+
+        frames = parse(text)
+        error = next(frame for frame in frames if frame["type"] == "error")
+        assert error["message"] == tools_missing(TITLE)
+        assert frames[-1]["reason"] == "incomplete"
+        assert saved_engine()["enabled"] is True
+        assert saved_engine()["confinement"] == "confined"
+        assert agent_db.list_audit(tool="engine:claude_code") == []
+
+    def test_a_changed_program_refuses_the_next_turn_and_asks_for_a_test(
+        self, client, engines, ready
+    ):
+        set_knobs(engines.home, "claude", version="2.1.301")
+        refresh()
+
+        status, text = send(client, ready["id"])
+
+        assert status == 400
+        assert json.loads(text)["message"] == confinement.changed_sentence(TITLE)
+        assert saved_engine()["confinement"] == "untested"
+        assert turn_dumps(engines.home) == []
+
+    def test_an_engine_switched_on_without_a_test_is_refused_at_turn_time(
+        self, client, engines, ready
+    ):
+        agent_engines_db.mark_untested("claude_code")
+
+        status, text = send(client, ready["id"])
+
+        assert status == 400
+        assert json.loads(text)["message"] == confinement.untested_turn_sentence(TITLE)
+        assert turn_dumps(engines.home) == []
+
+
+@requires_agno
+def test_a_turn_that_ran_out_of_engine_slots_closes_its_bridge(client, engines, ready, monkeypatch):
+    monkeypatch.setattr(engine_run, "MAX_ENGINE_PROCESSES", 0)
+
+    status, _text = send(client, ready["id"])
+
+    assert status == 429
+    assert bridge_host.open_sessions() == []
+
+
+def test_the_watch_records_the_report_and_bounds_it():
+    watch = confinement._Watch()
+    outcome = watch.report({"tools": ["a" * 500, *[f"t{i}" for i in range(400)]]})
+    assert outcome.text == confinement.REPORT_THANKS
+    _init, reported, _breach = watch.facts()
+    assert reported is not None and len(reported) == confinement.MAX_REPORTED
+    assert len(reported[0]) == confinement.MAX_REPORTED_CHARS
+    assert watch.report({"tools": "Bash"}).text == confinement.REPORT_THANKS
+    assert watch.facts()[1] == ()
+
+
+def test_the_listener_counts_a_connection_it_never_answered():
+    import socket
+
+    canaries = confinement.Canaries.__new__(confinement.Canaries)
+    canaries._hits = 0
+    canaries._listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    canaries._listener.bind(("127.0.0.1", 0))
+    canaries._listener.listen(4)
+    canaries._listener.setblocking(False)
+    port = canaries._listener.getsockname()[1]
+    assert canaries.contacted() is False
+
+    with socket.create_connection(("127.0.0.1", port), timeout=5):
+        pass
+    assert wait_until(canaries.contacted, 5)
+    canaries._listener.close()

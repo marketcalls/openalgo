@@ -162,11 +162,14 @@ class EngineSwitch:
         enabled: On for chats. An engine with no row is off.
         confinement: ``untested``, ``confined`` or ``cannot_confine``.
         confinement_reason: The sentence saved with ``cannot_confine``.
+        confined_fingerprint: The fingerprint of the program that passed the
+            safety Test, saved with ``confined``.
     """
 
     enabled: bool
     confinement: str
     confinement_reason: str | None
+    confined_fingerprint: str | None = None
 
 
 def engine_switch(kind: str) -> EngineSwitch:
@@ -183,6 +186,7 @@ def engine_switch(kind: str) -> EngineSwitch:
         enabled=bool(row.enabled),
         confinement=confinement,
         confinement_reason=row.confinement_reason or None,
+        confined_fingerprint=row.confined_fingerprint or None,
     )
 
 
@@ -250,3 +254,72 @@ def switch_off_unconfined(kind: str, reason: str) -> bool:
             logger.exception("Could not switch off engine %s", kind)
             break
     return False
+
+
+def _save_confinement(kind: str, what: str, changes: dict[str, object]) -> bool:
+    """Write ``changes`` to the ``ag_engine`` row of ``kind``, creating it when missing."""
+    session = agent_db.db_session
+    for attempt in range(2):
+        try:
+            row = session.query(AgEngine).filter_by(kind=kind).first()
+            if row is None:
+                row = AgEngine(kind=kind)
+                session.add(row)
+            for name, value in changes.items():
+                setattr(row, name, value)
+            session.commit()
+            return True
+        except IntegrityError:
+            session.rollback()
+            if attempt:
+                logger.exception("Could not %s engine %s", what, kind)
+        except Exception:
+            session.rollback()
+            logger.exception("Could not %s engine %s", what, kind)
+            break
+    return False
+
+
+def record_confined(kind: str, fingerprint: str) -> bool:
+    """Mark ``kind`` ``confined`` for the program whose fingerprint is ``fingerprint``.
+
+    Called when the safety Test passes. The switch is left as it was.
+
+    Returns:
+        True once saved.
+    """
+    return _save_confinement(
+        kind,
+        "record the safety test of",
+        {
+            "confinement": "confined",
+            "confinement_reason": None,
+            "confined_fingerprint": fingerprint,
+            "confined_at": agent_db.utcnow(),
+        },
+    )
+
+
+def mark_untested(kind: str) -> bool:
+    """Set ``kind`` back to ``untested`` because its program changed since its Test.
+
+    A ``cannot_confine`` row is left as it is. The switch is left as it was,
+    so the engine answers again once it passes a new Test.
+
+    Returns:
+        True once saved, or when there was nothing to change.
+    """
+    session = agent_db.db_session
+    try:
+        session.query(AgEngine).filter(
+            AgEngine.kind == kind, AgEngine.confinement == "confined"
+        ).update(
+            {"confinement": "untested", "confined_fingerprint": None, "confined_at": None},
+            synchronize_session=False,
+        )
+        session.commit()
+        return True
+    except Exception:
+        session.rollback()
+        logger.exception("Could not mark engine %s untested", kind)
+        return False

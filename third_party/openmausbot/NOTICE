@@ -48,6 +48,11 @@ The ported parts are:
   (frontend/src/components/agent/config/mcpPaste.ts, from src/lib/mcp-paste.ts
   and shared/mcp-name.ts). It stays TypeScript, changed to OpenAlgo's
   connector rules.
+- The OpenAlgo bridge's MCP server over stdio: its initialize, ping,
+  tools/list and tools/call handling and its line limits
+  (services/agent/engines/bridge_child.py, from
+  server/drivers/agents-mcp.ts), changed to forward each request to OpenAlgo
+  over a loopback socket.
 
 Nothing is taken from OpenMausBot's enterprise/ folder, which is not licensed
 under the Apache License.

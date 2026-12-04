@@ -5,6 +5,7 @@ import {
   engineModelRow,
   listing,
   signInFlow,
+  testOutcome,
 } from '@/test/engineFixtures'
 import {
   addEngineModel,
@@ -16,6 +17,7 @@ import {
   setEngineEnabled,
   signOutEngine,
   startEngineSignIn,
+  testEngine,
   updateEngine,
 } from './agentEngines'
 
@@ -52,28 +54,80 @@ describe('engine routes', () => {
       refreshing: false,
       run_as: null,
       command_shell: 'sh',
-      preview: false,
     })
   })
 
-  it('reads the preview switch and each engine as off unless the server says true', async () => {
-    const { enabled: _omitted, ...withoutEnabled } = codexSnapshot()
+  it('carries no preview switch, even from a server that still sends one', async () => {
+    client.get.mockResolvedValue({
+      data: { status: 'success', data: { engines: [], preview: true } },
+    })
+
+    expect(await getEngines()).not.toHaveProperty('preview')
+  })
+
+  it('reads each engine as off, and its flags as unset, unless the server says otherwise', async () => {
+    const {
+      enabled: _enabled,
+      confinement_reason: _reason,
+      loads_personal_instructions: _instructions,
+      ...older
+    } = codexSnapshot()
     client.get.mockResolvedValue({
       data: {
         status: 'success',
         data: {
-          engines: [claudeSnapshot({ enabled: true }), withoutEnabled],
-          preview: 'yes',
+          engines: [
+            claudeSnapshot({
+              enabled: true,
+              confinement: 'cannot_confine',
+              confinement_reason: 'Claude Code ran a shell command during the test.',
+              loads_personal_instructions: true,
+            }),
+            older,
+            codexSnapshot({ kind: 'grok', confinement_reason: '   ' }),
+          ],
         },
       },
     })
 
     const read = await getEngines()
-    expect(read.preview).toBe(false)
-    expect(read.engines.map((engine) => engine.enabled)).toEqual([true, false])
+    expect(read.engines.map((engine) => engine.enabled)).toEqual([true, false, false])
+    expect(read.engines.map((engine) => engine.confinement_reason)).toEqual([
+      'Claude Code ran a shell command during the test.',
+      null,
+      null,
+    ])
+    expect(read.engines.map((engine) => engine.loads_personal_instructions)).toEqual([
+      true,
+      false,
+      false,
+    ])
+  })
 
-    client.get.mockResolvedValue({ data: { status: 'success', data: { preview: true } } })
-    expect((await getEngines()).preview).toBe(true)
+  it('runs the safety test and reads its result, sentence and snapshot', async () => {
+    const answer = testOutcome()
+    client.post.mockResolvedValue({ data: { status: 'success', data: answer } })
+
+    expect(await testEngine('claude_code')).toEqual(answer)
+    expect(client.post).toHaveBeenCalledWith('/agent/api/engines/claude_code/test', {})
+  })
+
+  it('reads an unknown test result as a failure and a missing snapshot as null', async () => {
+    client.post.mockResolvedValue({
+      data: { status: 'success', data: { result: 'passed', message: 42 } },
+    })
+
+    expect(await testEngine('claude_code')).toEqual({ result: 'fail', message: '', snapshot: null })
+
+    client.post.mockResolvedValue({
+      data: {
+        status: 'success',
+        data: { result: 'inconclusive', message: 'Try again.', snapshot: claudeSnapshot() },
+      },
+    })
+    const read = await testEngine('claude_code')
+    expect(read.result).toBe('inconclusive')
+    expect(read.snapshot?.kind).toBe('claude_code')
   })
 
   it('turns an engine on for chats and keeps the server sentence', async () => {

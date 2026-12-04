@@ -1,5 +1,10 @@
 import type { AgentModel } from '@/api/agent'
-import type { EngineSignInFlow, EngineSnapshot, EnginesListing } from '@/api/agentEngines'
+import type {
+  EngineSignInFlow,
+  EngineSnapshot,
+  EnginesListing,
+  EngineTestOutcome,
+} from '@/api/agentEngines'
 
 export function codexSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSnapshot {
   return {
@@ -17,6 +22,8 @@ export function codexSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSn
     account: null,
     sign_in_method: 'subscription',
     confinement: 'untested',
+    confinement_reason: null,
+    loads_personal_instructions: false,
     reason: null,
     install_command: 'npm install -g @openai/codex',
     sign_in_kind: 'device',
@@ -72,7 +79,6 @@ export function listing(
     refreshing: false,
     run_as: null,
     command_shell: 'sh',
-    preview: false,
     ...overrides,
   }
 }
@@ -127,6 +133,16 @@ export function signInFlow(overrides: Partial<EngineSignInFlow> = {}): EngineSig
     user_code: 'ABCD-EFGH',
     expires_at: Date.now() / 1000 + 900,
     message: '',
+    ...overrides,
+  }
+}
+
+/** What the safety test answers: a pass that leaves the engine ready unless told otherwise. */
+export function testOutcome(overrides: Partial<EngineTestOutcome> = {}): EngineTestOutcome {
+  return {
+    result: 'pass',
+    message: 'Claude Code passed the safety test. You can turn it on for chats.',
+    snapshot: claudeSnapshot({ confinement: 'confined' }),
     ...overrides,
   }
 }

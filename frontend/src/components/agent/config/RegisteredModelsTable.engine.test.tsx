@@ -75,4 +75,24 @@ describe('RegisteredModelsTable and engine rows', () => {
     expect(engine).toBeDisabled()
     expect(screen.getByRole('radio', { name: 'Make GPT-5.4 the default model' })).toBeEnabled()
   })
+
+  it("says before an engine row's Test runs that it is the safety test and what it costs", async () => {
+    models = [
+      model(),
+      model({
+        id: 2,
+        provider_kind: 'engine',
+        model_name: 'claude_code/default',
+        display_name: 'Claude Code: its default model',
+        has_api_key: false,
+      }),
+    ]
+    wrap(<RegisteredModelsTable />)
+
+    const tests = await screen.findAllByRole('button', { name: 'Test' })
+    expect(tests.map((button) => button.getAttribute('title'))).toEqual([
+      'Send one capped completion to OpenAI',
+      "Run this engine's safety test: one short request on the account it is signed in to, which can take up to about three minutes",
+    ])
+  })
 })

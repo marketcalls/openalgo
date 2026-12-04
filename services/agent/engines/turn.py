@@ -11,12 +11,44 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from services.agent.frames import Frame
 
 _MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,127}")
 _SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
+
+
+class BridgeMount(Protocol):
+    """The OpenAlgo bridge as one turn mounts it: ``bridge_host.BridgeSession``.
+
+    The run closes it when the turn ends, so a call after that is refused.
+    """
+
+    name: str
+    tool_names: tuple[str, ...]
+
+    @property
+    def allowed_tools(self) -> tuple[str, ...]:
+        """Every tool as the CLI names it, ``mcp__<name>__<tool>``."""
+        ...
+
+    @property
+    def mcp_server(self) -> dict[str, Any]:
+        """The stdio server entry mounted under :attr:`name`."""
+        ...
+
+    def bare_name(self, qualified: str) -> str | None:
+        """The bridge tool ``qualified`` names, or None for anything else."""
+        ...
+
+    def take_frames(self) -> list[Frame]:
+        """The viz frames finished calls produced, oldest first. Never blocks."""
+        ...
+
+    def close(self) -> None:
+        """Revoke the token; idempotent and never blocks."""
+        ...
 
 
 @dataclass(frozen=True)
@@ -25,7 +57,8 @@ class TurnRequest:
 
     Attributes:
         engine_kind: The spec kind, ``claude_code``.
-        conversation_id: The ``ag_conversation`` row.
+        conversation_id: The ``ag_conversation`` row, or the safety Test's own
+            id, which names no row.
         message: The trader's text for this turn.
         system_prompt: ``prompts.build_engine_system_prompt(...)``.
         user_message_id: The stored ``ag_message`` row of ``message``, carried
@@ -39,6 +72,9 @@ class TurnRequest:
             the not-signed-in error.
         confinement: The engine's saved confinement state when the turn was
             claimed, for the start log.
+        bridge: The OpenAlgo bridge session the turn mounts, the only tool
+            surface it has; None for a turn with no tools at all. The run
+            owns it once claimed and closes it when the turn ends.
 
     Raises:
         ValueError: A model or session id that could be read as a flag.
@@ -54,6 +90,7 @@ class TurnRequest:
     session_id: str | None = None
     sign_in_command: str | None = None
     confinement: str = "untested"
+    bridge: BridgeMount | None = None
 
     def __post_init__(self) -> None:
         if self.model is not None and not _MODEL_ID.fullmatch(self.model):
@@ -80,12 +117,15 @@ class Step:
         violation: Set when the line breaks confinement; nothing else in the
             step is used.
         finished: The turn's terminal frames are in ``frames``; stdin closes.
+        kill: With ``finished``: the launch check refused the turn, so the
+            tree is killed before the frames are sent.
     """
 
     frames: list[Frame] = field(default_factory=list)
     session_id: str | None = None
     violation: Violation | None = None
     finished: bool = False
+    kill: bool = False
 
 
 class TurnProtocol(Protocol):

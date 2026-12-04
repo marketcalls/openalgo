@@ -37,6 +37,7 @@ import pytest
 from agent_engines_harness import (
     agent_app,
     bound_marker_walk,
+    confine,
     isolate,
     scratch_agent_db,
     set_knobs,
@@ -350,6 +351,122 @@ def test_a_record_racing_the_reap_frees_the_conversation_exactly_once(claims):
         assert claims.running() == []
 
 
+# --- The bridge: its token registry and its per-turn call counter ------------
+
+
+@pytest.fixture
+def bridge(monkeypatch):
+    """The bridge host with an empty tool list; nothing is built or spawned."""
+    from services.agent.engines import bridge_host
+    from services.agent.engines.bridge_tools import BridgeTools
+
+    bridge_host.stop()
+    monkeypatch.setattr(bridge_host, "engine_tools", lambda context, extra: BridgeTools({}, extra))
+    yield bridge_host
+    bridge_host.stop()
+
+
+def _bridge_context(conversation_id="c"):
+    from services.agent.tools import ToolContext
+
+    return ToolContext(api_key="k", conversation_id=conversation_id)
+
+
+def test_calls_racing_for_the_last_places_never_pass_the_cap(bridge):
+    session = bridge.open_session(_bridge_context(), call_limit=5)
+    results = run_together(session.claim_call)
+
+    accepted = sorted(seq for seq, refusal in results if refusal is None)
+    refused = [refusal for seq, refusal in results if refusal is not None]
+    assert accepted == [1, 2, 3, 4, 5], results
+    assert refused == [bridge.CALL_LIMIT_TEXT] * (READERS - 5)
+    assert session.calls_made == 5
+    session.close()
+
+
+def test_a_close_racing_handshakes_leaves_no_connection_on_the_closed_session(bridge):
+    class Sock:
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    for attempt in range(20):
+        session = bridge.open_session(_bridge_context(f"race-{attempt}"))
+        token = bytes.fromhex(session.mcp_server["env"][bridge.TOKEN_ENV])
+        conns = [bridge._Conn(sock=Sock(), deadline=time.monotonic() + 60) for _ in range(READERS)]
+        counter = iter(range(READERS))
+        lock = threading.Lock()
+
+        def act(session=session, token=token, conns=conns, counter=counter, lock=lock):
+            with lock:
+                turn = next(counter)
+            if turn == 0:
+                session.close()
+                return None
+            return conns[turn], bridge._bind(conns[turn], token)
+
+        results = run_together(act)
+
+        bound = [conn for item in results if item for conn, found in [item] if found is session]
+        assert session.closed
+        assert session._connections == set(), f"attempt {attempt}"
+        assert wait_until(lambda bound=bound: all(c.closed and c.sock.closed for c in bound), 10)
+        assert bridge._bind(bridge._Conn(sock=Sock(), deadline=0.0), token) is None
+
+
+def test_sessions_opened_and_closed_together_keep_distinct_tokens_and_leave_none(bridge):
+    counter = iter(range(READERS))
+    lock = threading.Lock()
+
+    def open_one():
+        with lock:
+            conversation_id = next(counter)
+        return bridge.open_session(_bridge_context(conversation_id))
+
+    sessions = run_together(open_one)
+    tokens = {s.mcp_server["env"][bridge.TOKEN_ENV] for s in sessions}
+    assert len(tokens) == READERS
+    assert len({s.port for s in sessions}) == 1
+    assert {s.id for s in bridge.open_sessions()} == {s.id for s in sessions}
+
+    closing = iter(sessions)
+
+    def close_one():
+        with lock:
+            session = next(closing)
+        session.close()
+
+    run_together(close_one)
+    assert bridge.open_sessions() == []
+    assert all(s.closed for s in sessions)
+
+
+# --- The safety Test: one per engine ----------------------------------------
+
+
+def test_tests_racing_for_one_engine_let_exactly_one_run():
+    from services.agent.engines import confinement
+
+    def begin():
+        try:
+            confinement.begin_test("claude_code", "Claude Code")
+        except confinement.SafetyTestRefused as exc:
+            return exc.status
+        return "running"
+
+    try:
+        results = run_together(begin)
+        assert sorted(results, key=str) == sorted(["running"] + [409] * (READERS - 1), key=str)
+        assert confinement.testing("claude_code")
+        assert run_together(lambda: confinement.testing("codex")) == [False] * READERS
+    finally:
+        confinement.end_test("claude_code")
+    assert not confinement.testing("claude_code")
+    assert run_together(begin).count("running") == 1
+    confinement.end_test("claude_code")
+
+
 # --- Engine turns through the chat route, under the gthread worker -----------
 
 CHAT_USER = "engines-gthread-tests"
@@ -376,7 +493,6 @@ def chat(monkeypatch, tmp_path):
     import blueprints.agent as agent_routes
     from limiter import limiter
     from services.agent.engines import run as engine_run
-    from services.agent.engines.preview import PREVIEW_ENV
     from utils import runtime, stream_registry
 
     monkeypatch.setattr(runtime, "_registered", None)
@@ -391,12 +507,12 @@ def chat(monkeypatch, tmp_path):
     iso = isolate(monkeypatch, tmp_path, fakes=("claude",))
     bound_marker_walk(monkeypatch, tmp_path)
     monkeypatch.setenv("LOG_DIR", str(tmp_path / "log"))
-    monkeypatch.setenv(PREVIEW_ENV, "1")
     monkeypatch.setattr(limiter, "enabled", False)
     monkeypatch.setattr(agent_routes, "_openalgo_api_key", lambda _username: "oa-test-key")
     engine_run.reset_state()
     discovery.request_refresh()
     assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+    confine()
 
     app = agent_app()
     client = signed_in(app, CHAT_USER)
@@ -547,14 +663,20 @@ GUNICORN_APP = textwrap.dedent(
 
     import pytest
     from flask import jsonify, session
-    from agent_engines_harness import agent_app, bound_marker_walk, isolate, scratch_agent_db, wait_until
+    from agent_engines_harness import (
+        agent_app,
+        bound_marker_walk,
+        confine,
+        isolate,
+        scratch_agent_db,
+        wait_until,
+    )
 
     import blueprints.agent as agent_routes
     from database import auth_db
     from limiter import limiter
     from services.agent.engines import discovery
     from services.agent.engines import run as engine_run
-    from services.agent.engines.preview import PREVIEW_ENV
     from utils import runtime, stream_registry
 
     auth_db.Base.metadata.create_all(auth_db.engine)
@@ -562,11 +684,11 @@ GUNICORN_APP = textwrap.dedent(
     scratch_agent_db(patch, BASE)
     isolate(patch, BASE, fakes=("claude",))
     bound_marker_walk(patch, BASE)
-    patch.setenv(PREVIEW_ENV, "1")
     patch.setattr(limiter, "enabled", False)
     patch.setattr(agent_routes, "_openalgo_api_key", lambda _username: "oa-test-key")
     discovery.request_refresh()
     wait_until(lambda: not discovery.snapshot().refreshing, 20)
+    confine()
 
     app = agent_app()
 

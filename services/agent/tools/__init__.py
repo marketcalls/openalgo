@@ -52,7 +52,7 @@ carries no new way to get the check wrong.
 from __future__ import annotations
 
 import importlib
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, fields
 from typing import TYPE_CHECKING, Any
 
@@ -692,7 +692,7 @@ def registered_specs() -> tuple[ToolkitSpec, ...]:
     return tuple(TOOLKITS)
 
 
-def select_specs(context: Any) -> list[ToolkitSpec]:
+def select_specs(context: Any, *, only: Collection[str] | None = None) -> list[ToolkitSpec]:
     """Return the specs a run should build, filtered and ordered.
 
     Nothing is imported here, so this is the cheap call for a status endpoint or
@@ -700,6 +700,7 @@ def select_specs(context: Any) -> list[ToolkitSpec]:
 
     Args:
         context: The run's :class:`ToolContext`, or anything shaped like it.
+        only: When given, the spec keys a run may be offered at most.
 
     Returns:
         Matching specs sorted by ``order`` then ``key``.
@@ -710,7 +711,9 @@ def select_specs(context: Any) -> list[ToolkitSpec]:
             "Agent tool registry asked for unknown surface %r; no toolkit selected", surface
         )
         return []
-    selected = [spec for spec in TOOLKITS if spec.matches(context)]
+    selected = [
+        spec for spec in TOOLKITS if spec.matches(context) and (only is None or spec.key in only)
+    ]
     selected.sort(key=lambda spec: (spec.order, spec.key))
     return selected
 
@@ -748,7 +751,7 @@ def _require_agno() -> type:
     return Toolkit
 
 
-def build_toolkits(context: Any) -> list[Toolkit]:
+def build_toolkits(context: Any, *, only: Collection[str] | None = None) -> list[Toolkit]:
     """Build the toolkits a run may use.
 
     Called on every run by the callable factory ``builder.py`` hands to agno, so
@@ -763,6 +766,7 @@ def build_toolkits(context: Any) -> list[Toolkit]:
         context: The run's :class:`ToolContext`, or anything shaped like it.
             Must carry ``api_key``, ``surface`` and every capability in
             :data:`CAPABILITIES`.
+        only: When given, the spec keys that may be built at most.
 
     Returns:
         Toolkit instances, ordered by their spec's ``order`` then ``key``.
@@ -773,7 +777,7 @@ def build_toolkits(context: Any) -> list[Toolkit]:
     toolkit_base = _require_agno()
     toolkits: list[Toolkit] = []
 
-    for spec in select_specs(context):
+    for spec in select_specs(context, only=only):
         try:
             cls = spec.resolve()
         except Exception:
