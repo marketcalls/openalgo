@@ -806,10 +806,10 @@ class EngineRun:
                     )
                 )
                 return
-            if self._take_lines(lines):
-                return
             for frame in self._live_frames():
                 self._emit(frame)
+            if self._take_lines(lines):
+                return
             if len(self._pending) > MAX_PENDING_FRAMES:
                 self._stop_with(Error(message=PAGE_STALLED, kind=ErrorKind.INTERNAL))
                 return

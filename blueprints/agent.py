@@ -72,6 +72,7 @@ from services.agent import stream as agent_stream
 from services.agent import tools as tools_module
 from services.agent import viz_sink as viz_sink_module
 from services.agent import voice as agent_voice
+from services.agent.engines import approvals as engine_approvals
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import confinement as engine_confinement
 from services.agent.engines import discovery as engine_discovery
@@ -169,6 +170,7 @@ TEST_TIMEOUT_SECONDS = 30
 MAX_TEST_ERROR_CHARS = 2000
 
 NOT_FOUND = "Conversation not found"
+REQUEST_NOT_FOUND = "Request not found"
 
 #: Sidecar entry the stream route writes on the user's own message so the resume
 #: route can rebuild the agent the way the original turn built it. The client's
@@ -222,7 +224,9 @@ MODEL_FLAG_FIELDS = (
 #: a per-model override, which covers two accounts with the same provider.
 SECRET_SCOPES = ("provider", "model")
 
-ENGINE_RUN_HAS_NO_APPROVALS = "An engine reply has no tool call to approve or reject."
+ENGINE_RUN_HAS_NO_APPROVALS = (
+    "An engine reply's requests are answered on their own card, through its requests route."
+)
 
 #: What a PATCH may change on an engine row. Its engine signs in on its own, so
 #: an address or a key would never be used, and its name says which engine runs.
@@ -3003,8 +3007,9 @@ class _TurnRecorder:
         text: The assistant's prose, concatenated from ``token`` deltas.
         tools: One entry per tool call, keyed by call id while it is open.
         notices: The turn's non-prose frames, each keeping its own ``type``
-            discriminator: ``notice``, ``usage``, ``error``, ``confirm``, each
-            ``viz`` chart and the accumulated ``ui`` markup. The column is
+            discriminator: ``notice``, ``usage``, ``error``, ``confirm``,
+            ``engine_request``, ``engine_request_resolved``, each ``viz`` chart
+            and the accumulated ``ui`` markup. The column is
             free-form JSON, and one ordered list of what happened beside the
             answer is what the client re-renders from.
         run_id: Agno's run id, learned from the ``start`` frame.
@@ -3084,6 +3089,8 @@ class _TurnRecorder:
             self.notices.append(payload)
         elif kind == "confirm":
             self.paused = True
+            self.notices.append(payload)
+        elif kind in ("engine_request", "engine_request_resolved"):
             self.notices.append(payload)
 
     def content(self) -> str:
@@ -4276,6 +4283,47 @@ def _read_decisions(raw: Any) -> tuple[dict[str, bool], dict[str, str], str | No
         return decisions, tool_names, None
 
     return {}, {}, "decisions must be an object or a list"
+
+
+@agent_bp.route("/api/chat/<run_id>/requests/<request_id>", methods=["POST"])
+@check_session_validity
+@_api_limit
+def answer_engine_request(run_id: str, request_id: str):
+    """Allow or deny a request an engine turn made of the trader.
+
+    Body: ``{"decision": "allow" | "deny", "note"?: str}``. Returns at once:
+    the parked call runs on the bridge, and the turn's own stream carries the
+    ``engine_request_resolved`` frame and then the tool's result. The audit
+    decision row is written before the call runs. 404 for a request that is
+    not this trader's, the same as for one that never existed; 409 once it has
+    been answered, has expired, or its turn has ended.
+    """
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    body, error = _json_body()
+    if error:
+        return error
+    decision = body.get("decision")
+    if decision not in ("allow", "deny"):
+        return _error('decision must be "allow" or "deny"', 400, {"kind": "input"})
+    note = body.get("note")
+    if note is not None and not isinstance(note, str):
+        return _error("note must be text", 400, {"kind": "input"})
+    try:
+        engine_approvals.answer(
+            (run_id or "").strip(),
+            (request_id or "").strip(),
+            user_id=username,
+            allow=decision == "allow",
+            note=note,
+        )
+    except engine_approvals.UnknownRequest:
+        return _error(REQUEST_NOT_FOUND, 404)
+    except engine_approvals.AlreadyAnswered:
+        return _error(engine_approvals.ALREADY_ANSWERED, 409)
+    logger.info(f"Engine request {request_id} on reply {run_id}: {decision} by {username}")
+    return _ok({"decision": decision, "run_id": run_id, "request_id": request_id})
 
 
 @agent_bp.route("/api/chat/<run_id>/cancel", methods=["POST"])

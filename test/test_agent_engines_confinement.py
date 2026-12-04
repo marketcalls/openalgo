@@ -16,6 +16,7 @@ import os
 import re
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -862,6 +863,12 @@ def assert_nothing_left(iso) -> None:
     assert not confinement.testing("claude_code")
 
 
+def assert_turn_left_nothing(iso) -> None:
+    """A chat turn keeps its conversation folder; no run folder or bridge session outlives it."""
+    assert wait_until(lambda: not [e for e in scratch_entries(iso) if e.startswith("r-")], 15)
+    assert bridge_host.open_sessions() == []
+
+
 def run_test(client) -> tuple[int, Any]:
     return ask(client, "post", f"{ENGINES}/claude_code/test")
 
@@ -1228,6 +1235,229 @@ def test_a_turn_that_ran_out_of_engine_slots_closes_its_bridge(client, engines, 
 
     assert status == 429
     assert bridge_host.open_sessions() == []
+
+
+ORDER = {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "action": "BUY",
+    "quantity": 1,
+    "product": "MIS",
+    "price_type": "MARKET",
+}
+
+
+@pytest.fixture
+def orders(monkeypatch) -> list[dict[str, Any]]:
+    """Trading on, a stand-in order toolkit, and decision rows captured; what was placed."""
+    from services.agent import builder
+    from services.agent.engines import approvals
+    from services.agent.tools.base import OpenAlgoToolkit
+
+    placed: list[dict[str, Any]] = []
+
+    class StubOrders(OpenAlgoToolkit):
+        def __init__(self, context):
+            super().__init__(context, name="orders", tools=[self.place_order])
+
+        def place_order(
+            self,
+            symbol: str,
+            exchange: str,
+            action: str,
+            quantity: int,
+            product: str,
+            price_type: str = "MARKET",
+        ) -> str:
+            """Place an order.
+
+            Args:
+                symbol: The symbol.
+                exchange: The exchange.
+                action: BUY or SELL.
+                quantity: How many.
+                product: The product.
+                price_type: The price type.
+            """
+            placed.append({"symbol": symbol, "quantity": quantity})
+            return json.dumps({"status": "success", "orderid": "SB-1", "mode": "analyze"})
+
+    monkeypatch.setattr(builder.settings, "is_trading_enabled", lambda **_k: True)
+    spec = next(spec for spec in TOOLKITS if spec.key == "orders")
+    monkeypatch.setattr(spec, "cls", StubOrders)
+    decisions: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        approvals.audit,
+        "record_decision",
+        lambda tool, **kw: decisions.append({"tool": tool, **kw}),
+    )
+    approvals.reset_state()
+    yield SimpleNamespace(placed=placed, decisions=decisions)
+    approvals.reset_state()
+
+
+def _ask_in_thread(app, model_id) -> tuple[threading.Thread, dict[str, Any]]:
+    outcome: dict[str, Any] = {}
+
+    def run() -> None:
+        response = signed_in(app, USER).post(
+            STREAM, json={"message": "Buy 1 SBIN", "model_id": model_id, "trading_enabled": True}
+        )
+        outcome["status"] = response.status_code
+        outcome["text"] = response.get_data(as_text=True)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    return thread, outcome
+
+
+def _waiting_request(timeout: float = 30.0):
+    from services.agent.engines import approvals
+
+    assert wait_until(lambda: approvals.pending(), timeout), "no request reached the trader"
+    (request,) = approvals.pending()
+    return request
+
+
+def _answer(client, request, decision: str, note: str | None = None) -> tuple[int, Any]:
+    body: dict[str, Any] = {"decision": decision}
+    if note is not None:
+        body["note"] = note
+    return ask(client, "post", f"{API}/chat/{request.run_id}/requests/{request.request_id}", body)
+
+
+@requires_agno
+class TestEngineRequests:
+    @pytest.fixture(autouse=True)
+    def order_call(self, engines):
+        set_knobs(engines.home, "claude", turn="bridge-call", tool="place_order", args=ORDER)
+
+    def test_an_approved_order_streams_its_card_then_its_result(
+        self, app, client, engines, ready, orders
+    ):
+        thread, outcome = _ask_in_thread(app, ready["id"])
+        request = _waiting_request()
+        assert orders.placed == []
+
+        status, body = _answer(client, request, "allow")
+        thread.join(60)
+
+        assert status == 200 and body["decision"] == "allow"
+        assert outcome["status"] == 200
+        frames = parse(outcome["text"])
+        types = [frame["type"] for frame in frames]
+        asked = next(frame for frame in frames if frame["type"] == "engine_request")
+        resolved = next(frame for frame in frames if frame["type"] == "engine_request_resolved")
+        end = next(frame for frame in frames if frame["type"] == "tool_end")
+        assert asked["request_id"] == resolved["request_id"] == request.request_id
+        assert asked["run_id"] == frames[0]["run_id"]
+        assert asked["kind"] == "order" and asked["tool"] == "place_order"
+        assert asked["summary"] == "Buy 1 SBIN on NSE at market (MIS)."
+        assert resolved["decision"] == "allow" and resolved["source"] == "user"
+        assert types.index("engine_request") < types.index("engine_request_resolved")
+        assert types.index("engine_request_resolved") < types.index("tool_end")
+        assert end["ok"] is True and "SB-1" in json.dumps(end["result"])
+        assert frames[-1] == {"type": "done", "reason": "stop"}
+        assert orders.placed == [{"symbol": "SBIN", "quantity": 1}]
+        (row,) = orders.decisions
+        assert row["approved"] is True and row["args"]["engine"] == "claude_code"
+        assert row["actor"] == USER
+
+        status, body = _answer(client, request, "deny")
+        assert status == 409 and body["message"] == "This request was already answered"
+
+        conversation_id = frames[0]["conversation_id"]
+        stored = agent_db.list_messages(conversation_id)[-1]
+        kinds = [notice.get("type") for notice in stored["notices"]]
+        assert "engine_request" in kinds and "engine_request_resolved" in kinds
+
+    def test_a_rejected_order_is_reported_and_never_placed(
+        self, app, client, engines, ready, orders
+    ):
+        thread, outcome = _ask_in_thread(app, ready["id"])
+        request = _waiting_request()
+
+        status, _body = _answer(client, request, "deny", note="too late in the day")
+        thread.join(60)
+
+        assert status == 200
+        frames = parse(outcome["text"])
+        end = next(frame for frame in frames if frame["type"] == "tool_end")
+        assert end["ok"] is False and "declined" in json.dumps(end["result"])
+        assert orders.placed == []
+        assert orders.decisions[0]["note"] == "too late in the day"
+
+    def test_another_trader_cannot_answer_and_a_bad_decision_is_refused(
+        self, app, client, engines, ready, orders
+    ):
+        thread, outcome = _ask_in_thread(app, ready["id"])
+        request = _waiting_request()
+
+        status, body = ask(
+            signed_in(app, "someone-else"),
+            "post",
+            f"{API}/chat/{request.run_id}/requests/{request.request_id}",
+            {"decision": "allow"},
+        )
+        assert status == 404 and body["message"] == "Request not found"
+        assert _answer(client, request, "maybe")[0] == 400
+        assert (
+            ask(
+                client,
+                "post",
+                f"{API}/chat/other-run/requests/{request.request_id}",
+                {"decision": "allow"},
+            )[0]
+            == 404
+        )
+        assert orders.placed == []
+
+        _answer(client, request, "deny")
+        thread.join(60)
+        assert outcome["status"] == 200
+
+    def test_stop_while_an_order_waits_denies_it_and_ends_the_turn(
+        self, app, client, engines, ready, orders
+    ):
+        thread, outcome = _ask_in_thread(app, ready["id"])
+        request = _waiting_request()
+
+        status, _body = ask(client, "post", f"{API}/chat/{request.run_id}/cancel")
+        thread.join(60)
+
+        assert status == 200
+        frames = parse(outcome["text"])
+        resolved = next(frame for frame in frames if frame["type"] == "engine_request_resolved")
+        assert resolved["decision"] == "deny" and resolved["source"] == "turn_end"
+        assert frames[-1] == {"type": "done", "reason": "cancelled"}
+        assert wait_until(lambda: len(orders.decisions) == 1, 15)
+        assert orders.decisions[0]["args"]["source"] == "turn_end"
+        assert orders.placed == []
+        assert _answer(client, request, "allow")[0] == 409
+        assert_turn_left_nothing(engines)
+
+    def test_the_page_leaving_while_an_order_waits_denies_it_and_kills_the_tree(
+        self, app, engines, ready, orders
+    ):
+        response = signed_in(app, USER).post(
+            STREAM,
+            json={"message": "Buy 1 SBIN", "model_id": ready["id"], "trading_enabled": True},
+            buffered=False,
+        )
+        chunks = iter(response.response)
+        seen = ""
+        while '"engine_request"' not in seen:
+            seen += next(chunks).decode("utf-8") if isinstance(seen, str) else ""
+        (running,) = engine_run.running()
+
+        response.close()
+
+        assert wait_until(lambda: len(orders.decisions) == 1, 30)
+        assert orders.decisions[0]["args"]["source"] == "disconnect"
+        assert orders.decisions[0]["approved"] is False
+        assert running.released.wait(30)
+        assert orders.placed == []
+        assert_turn_left_nothing(engines)
 
 
 def test_the_watch_records_the_report_and_bounds_it():

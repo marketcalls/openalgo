@@ -180,9 +180,9 @@ def open_request(
     summary: str,
     missing: tuple[str, ...],
     on_decided: Callable[[Decision], None],
-    timeout_s: float = ENGINE_REQUEST_TIMEOUT_S,
 ) -> PendingRequest:
     """Register one parked call; its frame is :meth:`PendingRequest.frame`."""
+    timeout_s = ENGINE_REQUEST_TIMEOUT_S
     request = PendingRequest(
         request_id=uuid.uuid4().hex,
         session_id=session_id,
