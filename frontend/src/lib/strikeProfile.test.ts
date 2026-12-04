@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   columnTotal,
+  croreAxisUnit,
   expiryPeaks,
+  formatCrore,
   formatExposure,
   nearestStrikeIndex,
   rangeCovered,
@@ -26,6 +28,55 @@ describe('formatExposure', () => {
     expect(formatExposure(-4200, true)).toBe('-4.2K')
     expect(formatExposure(0.01, true)).toBe('0.0')
     expect(formatExposure(-0.01)).toBe('0.0')
+  })
+})
+
+describe('formatCrore', () => {
+  it('keeps crore values in the grid notation with their unit', () => {
+    expect(formatCrore(1.26, true)).toBe('+1.3 Cr')
+    expect(formatCrore(2400, true)).toBe('+2.4K Cr')
+    expect(formatCrore(-88.64)).toBe('-88.6 Cr')
+  })
+
+  it('writes values under one crore in lakh rupees', () => {
+    expect(formatCrore(0.9, true)).toBe('+90.0 L')
+    expect(formatCrore(0.1, true)).toBe('+10.0 L')
+    expect(formatCrore(-0.9)).toBe('-90.0 L')
+    expect(formatCrore(0.01)).toBe('1.0 L')
+  })
+
+  it('writes values under one lakh in thousand rupees', () => {
+    expect(formatCrore(0.00452, true)).toBe('+45.2 K')
+    expect(formatCrore(-0.00452, true)).toBe('-45.2 K')
+  })
+
+  it('moves to the next unit instead of rounding up to 100', () => {
+    expect(formatCrore(0.99999, true)).toBe('+1.0 Cr')
+    expect(formatCrore(0.0099996, true)).toBe('+1.0 L')
+  })
+
+  it('never signs a zero and ignores values that are not numbers', () => {
+    expect(formatCrore(0, true)).toBe('0.0 Cr')
+    expect(formatCrore(1e-7, true)).toBe('0.0 K')
+    expect(formatCrore(Number.NaN)).toBe('')
+    expect(formatCrore(Number.POSITIVE_INFINITY)).toBe('')
+  })
+})
+
+describe('croreAxisUnit', () => {
+  it('keeps crore for a chart with a bar of one crore or more', () => {
+    expect(croreAxisUnit(1)).toEqual({ factor: 1, name: 'crore' })
+    expect(croreAxisUnit(250)).toEqual({ factor: 1, name: 'crore' })
+  })
+
+  it('reads in lakh or thousand rupees when every bar is under one crore', () => {
+    expect(croreAxisUnit(0.9)).toEqual({ factor: 100, name: 'lakh' })
+    expect(croreAxisUnit(0.005)).toEqual({ factor: 10000, name: 'thousand' })
+  })
+
+  it('keeps crore for an empty or flat chart', () => {
+    expect(croreAxisUnit(0).name).toBe('crore')
+    expect(croreAxisUnit(Number.NaN).name).toBe('crore')
   })
 })
 
