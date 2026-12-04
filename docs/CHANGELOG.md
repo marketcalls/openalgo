@@ -77,10 +77,13 @@ key OpenAlgo holds. In this release Claude Code has no tools at all: its own
 file, shell and web tools are switched off, it gets no MCP server and no hooks,
 and slash commands, skills, `@file` mentions and its memory are off too, so
 nothing in a message runs or reads a file. OpenAlgo checks its start-up report
-and every line of every reply. A reply that shows a tool, a hook or a
-background task anyway is stopped, Claude Code is switched off for chats until
-the confinement check in a later update passes, and the agent's audit trail
-records it.
+and reads every reply as it streams. A reply with anything but text and
+thinking in it, or with a tool, hook, background task, MCP, file or memory
+event that Claude Code reports, is stopped, Claude Code is switched off for
+chats until the confinement check in a later update passes, and the agent's
+audit trail records it. A line of a kind OpenAlgo does not know is skipped,
+so this check is a second guard behind the switched-off tools, not a
+guarantee on its own.
 
 - **Switching the preview on.** It is off unless OpenAlgo starts with
   `AGENT_ENGINES_PREVIEW=true` (or `1`) in its environment or `.env`; the line
@@ -90,18 +93,29 @@ records it.
   later) and signed in, then "Add as model" with its default model or one from
   its list. An engine is never the default model: pick it in the Agent chat.
   With only an engine set up, the chart panel says it needs an API model.
-  Codex and Grok Build chats come in a later update.
-- **One conversation, one engine.** The first Claude Code reply ties the
-  conversation to Claude Code, and later replies continue Claude Code's own
-  session. An API model in that conversation is refused, and so is Claude Code
-  in a conversation that already has API-model replies: start a new
-  conversation instead. Editing a question starts a new Claude Code session,
-  so the reply after an edit does not remember the earlier turns.
+  Codex and Grok Build chats come in a later update. The model picker greys
+  out a Claude Code model that cannot answer right now (preview off, switched
+  off, signed out, outdated, not installed) and says why. From the model list
+  an engine model can be renamed, switched off and given a reasoning effort.
+- **One conversation, one engine.** The first Claude Code turn ties the
+  conversation to Claude Code, even if that turn fails, and later replies
+  continue Claude Code's own session. An API model in that conversation is
+  refused, and so is Claude Code in a conversation that already has
+  API-model replies: start a new conversation instead. Editing a question
+  starts a new Claude Code session, so the reply after an edit does not
+  remember the earlier turns; a message sent while an edit is being saved is
+  refused with a sentence asking you to send it again.
 - **Agent chat only.** Claude Code answers in /agent without attachments; the
-  chart panel and voice refuse it with a sentence. Stop ends the reply and the
-  Claude Code process; a message sent right after Stop waits for it and is
-  stored after the stopped reply. One reply runs per conversation, and two at
-  most at once. A reply whose page stops reading is ended.
+  chart panel and voice refuse it with a sentence, and the composer offers no
+  attachment for it. Stop ends the reply and the Claude Code process. A
+  message sent right after Stop waits up to ten seconds for the stopped reply
+  to be saved and is stored after it; if Claude Code has not stopped by then,
+  the message is refused because a reply is still running, and you can send
+  it again. One reply runs per conversation, and two at most at once. A reply
+  whose page stops reading is ended.
+- **Errors in plain words.** An error Claude Code's provider reports is shown
+  with the same sentences as an API model's (for example "The AI provider is
+  having trouble right now"); the provider's own words go to the server log.
 - **Usage** shows Claude Code's token counts with no cost, because the reply
   is billed to your Claude account.
 - **Deleting a conversation** removes it from OpenAlgo; Claude Code keeps its
