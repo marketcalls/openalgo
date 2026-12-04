@@ -9,6 +9,7 @@ import pandas as pd
 from broker.dhan.mapping.transform_data import map_exchange
 from database.token_db import get_symbol
 from utils.logging import get_logger
+from utils.order_execution import order_execution_fields
 
 logger = get_logger(__name__)
 
@@ -81,6 +82,7 @@ def map_order_data(order_data):
                 "orderid": order.get("groww_order_id", ""),
                 "order_status": map_order_status(order.get("order_status")),
                 "timestamp": order.get("created_at", ""),
+                **order_execution_fields(order, average_key="average_fill_price"),
             }
         )
     return mapped_orders
@@ -136,6 +138,7 @@ def transform_order_data(orders):
     rows = []
     for order in _orders_from(orders):
         row = {f: order.get(f, "") for f in fields}
+        row.update(order_execution_fields(order))
         # The shared Order Book treats `open` as its actionable working state
         # (Cancel/Modify). A TRIGGER_PENDING stop-loss is live and can be
         # modified or cancelled, so show it as open here, as Zerodha does;

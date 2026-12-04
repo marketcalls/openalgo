@@ -67,7 +67,7 @@ def import_broker_module(broker_name: str) -> dict[str, Any] | None:
 
 
 def get_tradebook_with_auth(
-    auth_token: str, broker: str, original_data: dict[str, Any] = None
+    auth_token: str, broker: str, original_data: dict[str, Any] = None, *, round_prices: bool = True
 ) -> tuple[bool, dict[str, Any], int]:
     """
     Get trade book details using provided auth token.
@@ -126,8 +126,8 @@ def get_tradebook_with_auth(
         trade_data = broker_funcs["map_trade_data"](trade_data=trade_data)
         trade_data = broker_funcs["transform_tradebook_data"](trade_data)
 
-        # Format numeric values to 2 decimal places
-        formatted_trades = format_trade_data(trade_data)
+        # Order-status VWAP needs the broker prices before display rounding.
+        formatted_trades = format_trade_data(trade_data) if round_prices else trade_data
 
         return True, {"status": "success", "data": formatted_trades}, 200
     except BrokerBusyError as e:
@@ -138,7 +138,11 @@ def get_tradebook_with_auth(
 
 
 def get_tradebook(
-    api_key: str | None = None, auth_token: str | None = None, broker: str | None = None
+    api_key: str | None = None,
+    auth_token: str | None = None,
+    broker: str | None = None,
+    *,
+    round_prices: bool = True,
 ) -> tuple[bool, dict[str, Any], int]:
     """
     Get trade book details.
@@ -165,7 +169,7 @@ def get_tradebook(
 
     # Case 2: Direct internal call with auth_token and broker
     elif auth_token and broker:
-        return get_tradebook_with_auth(auth_token, broker, None)
+        return get_tradebook_with_auth(auth_token, broker, None, round_prices=round_prices)
 
     # Case 3: Invalid parameters
     else:

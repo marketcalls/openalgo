@@ -77,13 +77,15 @@ curl -X POST http://127.0.0.1:5000/api/v1/orderstatus \
 | symbol | string | Trading symbol |
 | exchange | string | Exchange code |
 | action | string | BUY or SELL |
-| quantity | string | Order quantity |
+| quantity | string or number | Original order quantity |
+| filled_quantity | number | Executed quantity, when confirmed by the broker |
+| cancelled_quantity | number | Cancelled quantity, when confirmed by the broker |
 | price | number | Order price (0 for MARKET orders) |
 | trigger_price | number | Trigger price for SL orders |
 | pricetype | string | MARKET, LIMIT, SL, SL-M |
 | product | string | MIS, CNC, NRML |
 | order_status | string | Current order status |
-| average_price | number | Average execution price |
+| average_price | number or null | On Kite and Groww, the cumulative execution average, zero for a confirmed zero fill, or null when the price cannot be verified |
 | timestamp | string | Order timestamp |
 
 ## Order Status Values
@@ -104,8 +106,8 @@ as well.
 ## Notes
 
 - Use this endpoint to track order execution status
-- The **average_price** field shows the actual execution price
-- For partial fills, check both quantity and filled quantity
+- For Kite and Groww, **average_price** uses the broker’s cumulative execution average when available. Otherwise OpenAlgo weights distinct fills for the same order by quantity. Each fill needs a broker trade ID, and the quantities must add up to the confirmed filled quantity. Incomplete or ambiguous execution data yields `null`. A broker-confirmed zero fill yields `0`.
+- Read **filled_quantity** alongside the requested **quantity**. A cancelled order can have fills. A broker’s remaining quantity alone does not establish a cancellation.
 - Timestamps are in IST (Indian Standard Time)
 
 ---
