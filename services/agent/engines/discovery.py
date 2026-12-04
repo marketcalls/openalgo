@@ -877,14 +877,14 @@ def unavailable_reason(spec: EngineSpec, platform: str | None = None) -> str | N
     return spec.install.unavailable or f"{spec.title} is not available on this system."
 
 
-def never_runs_here(spec: EngineSpec) -> str | None:
+def never_runs_here(spec: EngineSpec, platform: str | None = None) -> str | None:
     """Why ``spec`` cannot run on this server whatever is installed, or None.
 
     Known without a probe: inside Docker, or on a platform with no vendor installer.
     """
     if in_docker():
         return DOCKER_REASON
-    return unavailable_reason(spec)
+    return unavailable_reason(spec, platform)
 
 
 def _probe_all(cli_paths: Mapping[str, str], rescan: bool, forced: bool) -> tuple[EngineState, ...]:

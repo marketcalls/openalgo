@@ -77,7 +77,7 @@ from services.agent.engines import confinement as engine_confinement
 from services.agent.engines import discovery as engine_discovery
 from services.agent.engines import run as engine_run
 from services.agent.engines.chat import ENGINE_MODEL_REFUSED, ENGINE_PROVIDER_KIND
-from services.agent.engines.spec import EngineSpec, UnknownEngine, get_spec
+from services.agent.engines.spec import EngineSpec, UnknownEngine, current_platform, get_spec
 from services.agent.frames import SSE_HEADERS
 from services.agent.providers import litellm_model_id, reasoning_capable
 from services.agent.safety import audit
@@ -1830,7 +1830,7 @@ def _browser_is_remote() -> bool:
 
 def _engine_unavailable(spec: EngineSpec) -> str | None:
     """Why the engine cannot run on this server at all, or None."""
-    return engine_discovery.never_runs_here(spec)
+    return engine_discovery.never_runs_here(spec, current_platform())
 
 
 def _saved_engines() -> tuple[dict[str, dict[str, Any]] | None, Any]:
