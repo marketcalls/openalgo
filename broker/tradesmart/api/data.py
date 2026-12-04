@@ -279,8 +279,12 @@ def _fit_to_session(df: pd.DataFrame, exchange: str, bar_seconds: int) -> pd.Dat
     day's first session bar opens at its close, the discovered price. A bar
     that starts before the open but runs past it is moved to the open. A bar
     at or after the close holds trades the calendar does not show, so it is
-    folded into the day's last session bar rather than thrown away. A day the
-    calendar does not cover keeps every bar as sent.
+    folded into the day's last session bar rather than thrown away; with no
+    session bar that day it is left out, since stamping it at the open would
+    show after-hours trades as the opening. A day the calendar does not cover
+    keeps every bar as sent. A bar without a finite price is left out before
+    any of this, as _repair_candles would drop it: merged into a session bar it
+    would take that bar's close, and the session bar with it.
     """
     if df.empty:
         return df
@@ -291,6 +295,8 @@ def _fit_to_session(df: pd.DataFrame, exchange: str, bar_seconds: int) -> pd.Dat
     rows: list[dict] = []
     outside = 0
     for row, day in zip(df.to_dict("records"), days, strict=True):
+        if not all(math.isfinite(row[key]) for key in ("open", "high", "low", "close")):
+            continue
         window = _session_window(day, exchange, windows)
         stamp = int(row["timestamp"])
         if window is None or window[0] <= stamp < window[1]:
@@ -305,8 +311,8 @@ def _fit_to_session(df: pd.DataFrame, exchange: str, bar_seconds: int) -> pd.Dat
         elif stamp < opens:
             rows.append({**row, "timestamp": opens})
             last_in_session[day] = opens
-        else:
-            rows.append({**row, "timestamp": last_in_session.get(day, opens)})
+        elif day in last_in_session:
+            rows.append({**row, "timestamp": last_in_session[day]})
     if not outside:
         return df
 

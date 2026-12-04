@@ -219,3 +219,43 @@ def test_a_day_the_calendar_does_not_cover_keeps_every_bar():
     with _calendar({}):
         out = _fit_to_session(df, "BSE", 15 * 60)
     pd.testing.assert_frame_equal(out, df)
+
+
+def test_a_bar_without_a_price_outside_the_session_leaves_the_session_bar_intact():
+    nan = float("nan")
+    df = _frame(
+        [
+            [_at("2026-11-08 15:15"), 88.10, 88.20, 88.05, 88.15, 100, 7],
+            [_at("2026-11-08 15:30"), 88.15, 88.30, 88.00, nan, 40, 8],
+        ]
+    )
+    with _calendar(MUHURAT):
+        out = _repair_candles(_fit_to_session(df, "CDS", 15 * 60), "CDS", "USDINR", "15m")
+    assert list(out["timestamp"]) == [_at("2026-11-08 15:15")]
+    assert (out.iloc[0]["close"], out.iloc[0]["volume"]) == (88.15, 100)
+
+
+def test_a_pre_open_bar_without_a_price_does_not_set_the_open():
+    nan = float("nan")
+    df = _frame(
+        [
+            [_at("2026-11-08 14:05"), 1300.0, 1300.0, 1300.0, nan, 0, 0],
+            [_at("2026-11-08 14:20"), 1302.0, 1305.0, 1301.0, 1304.0, 500, 0],
+        ]
+    )
+    with _calendar(MUHURAT):
+        out = _repair_candles(_fit_to_session(df, "BSE", 15 * 60), "BSE", "RELIANCE", "15m")
+    assert list(out["timestamp"]) == [_at("2026-11-08 14:20")]
+    assert out.iloc[0]["open"] == 1302.0
+
+
+def test_bars_after_the_close_on_a_day_without_session_bars_are_left_out():
+    df = _frame(
+        [
+            [_at("2026-11-08 15:30"), 88.15, 88.30, 88.00, 88.25, 40, 8],
+            [_at("2026-11-08 15:45"), 88.25, 88.35, 88.20, 88.30, 10, 8],
+        ]
+    )
+    with _calendar(MUHURAT):
+        out = _fit_to_session(df, "CDS", 15 * 60)
+    assert out.empty
