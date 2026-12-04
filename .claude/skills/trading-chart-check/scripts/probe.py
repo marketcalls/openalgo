@@ -1,20 +1,33 @@
 """API and WebSocket probe for the /trading chart check.
 
-Run from the OpenAlgo repo root:
+Run from the OpenAlgo repo root with the app running:
     uv run python .claude/skills/trading-chart-check/scripts/probe.py [--seconds 25] [--exchanges NSE,NFO]
 
 Read-only. The API key is read in process and never printed.
+
+It samples every exchange the logged-in broker's plugin.json lists, works out
+which intervals the chart can offer and which native interval each one is
+built from, reads each native interval over the widest range the chart reads
+it, and flags what makes /trading refuse a series: a bar outside the calendar
+session, an invalid candle, a zero daily price. Then it streams LTP and Quote
+ticks. An exchange it could not sample is reported as untested, never as clean.
 """
+
+from __future__ import annotations
 
 import argparse
 import json
 import os
+import re
 import sqlite3
 import sys
 import time
 from collections import defaultdict
+from contextlib import closing
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, ".")
@@ -26,39 +39,115 @@ from dotenv import load_dotenv  # noqa: E402
 load_dotenv(".env")
 from database.auth_db import get_api_key_for_tradingview  # noqa: E402
 
+Json = dict[str, Any]
+Sample = tuple[str, str]
+Session = tuple[datetime, datetime]
+
 IST = ZoneInfo("Asia/Kolkata")
 HOST = os.getenv("OPENALGO_HOST", "http://127.0.0.1:5000")
 WS_URL = os.getenv("OPENALGO_WS", "ws://127.0.0.1:8765")
 DB = "db/openalgo.db"
 
+# The timeframe menu's presets (TimeframeMenu.tsx), with Q and Y as the chart
+# stores them. Which of these a broker's menu offers depends on its native
+# intervals, so the probe works the list out instead of assuming one.
+PRESETS = [
+    "1s", "5s", "10s", "15s", "30s", "45s",
+    "1m", "2m", "3m", "5m", "10m", "15m", "30m", "45m",
+    "1h", "2h", "3h", "4h",
+    "D", "W", "M", "3M", "12M",
+]  # fmt: skip
+CALENDAR_SOURCE = {"W": ("D",), "M": ("D",), "3M": ("M", "D"), "12M": ("M", "D")}
+# Index exchanges use their cash market's session in the market calendar.
+CALENDAR_OF = {"NSE_INDEX": "NSE", "BSE_INDEX": "BSE", "MCX_INDEX": "MCX"}
+INDICES = {
+    "NSE_INDEX": ("NIFTY", "BANKNIFTY", "FINNIFTY", "INDIAVIX"),
+    "BSE_INDEX": ("SENSEX", "BANKEX"),
+    "GLOBAL_INDEX": ("GIFTNIFTY",),
+}
+CASH = {"NSE": ("RELIANCE", "SBIN"), "BSE": ("RELIANCE",)}
+FUTURES = {
+    "NFO": (("NIFTY", False), ("BANKNIFTY", False)),
+    "BFO": (("SENSEX", False),),
+    "CDS": (("USDINR", True),),  # weekly USDINR is often untraded: take a monthly
+    "MCX": (("CRUDEOIL", False), ("GOLDM", False)),
+}
 
-def nearest(c, exchange, name, kind, today, monthly=False):
-    rows = c.execute(
-        "select symbol, expiry, strike from symtoken where exchange=? and name=? and instrumenttype like ?",
-        (exchange, name, f"{kind}%"),
-    ).fetchall()
-    out = []
-    for sym, exp, strike in rows:
-        try:
-            d = datetime.strptime(exp, "%d-%b-%y").date()
-        except (TypeError, ValueError):
-            continue
-        if d >= today:
-            out.append((d, sym, strike))
-    out.sort()
-    if monthly and out:
-        # the last expiry of the nearest month that has more than today left
-        by_month = defaultdict(list)
-        for d, s, k in out:
-            by_month[(d.year, d.month)].append((d, s, k))
-        for key in sorted(by_month):
-            last = max(by_month[key])
-            if last[0] > today:
-                return last[1]
-    return out[0][1] if out else None
+
+def out(*parts: object) -> None:
+    """Write one line to stdout."""
+    sys.stdout.write(" ".join(str(p) for p in parts) + "\n")
 
 
-def session_for(c, timings, cal, t):
+@dataclass
+class Report:
+    """Everything the probe found, printed at the end."""
+
+    rows: dict[Sample, Json] = field(default_factory=dict)
+    defects: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    untested: list[str] = field(default_factory=list)
+
+
+# ---------------------------------------------------------------- intervals
+
+
+def intraday_seconds(interval: str) -> int | None:
+    """Length of a seconds, minutes or hours interval in seconds; None for calendar ones."""
+    m = re.fullmatch(r"(\d+)([smh])", interval)
+    if not m:
+        return None
+    return int(m.group(1)) * {"s": 1, "m": 60, "h": 3600}[m.group(2)]
+
+
+def lookback_days(interval: str) -> int:
+    """Mirror of lookbackDays in frontend/src/lib/trading/intervals.ts."""
+    m = re.fullmatch(r"(\d+)([smh])", interval)
+    if m:
+        n = int(m.group(1))
+        if m.group(2) == "s":
+            return 2
+        if m.group(2) == "h":
+            return 180
+        return 7 if n <= 1 else 30 if n <= 5 else 60 if n <= 15 else 120
+    months = {"3M": 3, "12M": 12}.get(interval)
+    if months:
+        return min(30 * 365, max(10 * 365, months * 31 * 40))
+    return {"D": 3 * 365, "W": 5 * 365, "M": 10 * 365}.get(interval, 30)
+
+
+def source_for(interval: str, native: list[str]) -> str | None:
+    """The native interval the chart builds this one from, or None if it cannot."""
+    if interval in native:
+        return interval
+    if interval in CALENDAR_SOURCE:
+        return next((s for s in CALENDAR_SOURCE[interval] if s in native), None)
+    secs = intraday_seconds(interval)
+    if secs is None:
+        return None
+    divisors = [
+        (n_secs, n)
+        for n in native
+        if (n_secs := intraday_seconds(n)) and n_secs < secs and secs % n_secs == 0
+    ]
+    return max(divisors)[1] if divisors else None
+
+
+def read_plan(native: list[str]) -> tuple[dict[str, str], dict[str, int]]:
+    """Each offered interval's source, and how many days of each source the chart reads."""
+    sources = {iv: src for iv in PRESETS if (src := source_for(iv, native))}
+    days: dict[str, int] = {}
+    for iv, src in sources.items():
+        days[src] = max(days.get(src, 0), lookback_days(iv))
+    return sources, days
+
+
+# ---------------------------------------------------------------- calendar
+
+
+def session_for(
+    c: sqlite3.Connection, timings: dict[str, tuple[int, int]], cal: str, t: datetime
+) -> Session | None:
     """(open, close) of the calendar session on t's date, special sessions first; None if closed."""
     row = c.execute(
         "select x.is_open, x.start_time, x.end_time from market_holidays h "
@@ -80,207 +169,346 @@ def session_for(c, timings, cal, t):
     return (mid + timedelta(milliseconds=s), mid + timedelta(milliseconds=e))
 
 
-def pick_samples(c, exchanges, today, client, key):
-    s = []
-    if "NSE" in exchanges:
-        s += [("RELIANCE", "NSE"), ("SBIN", "NSE")]
-    if "BSE" in exchanges:
-        s += [("RELIANCE", "BSE")]
-    for sym, ex in [
-        ("NIFTY", "NSE_INDEX"),
-        ("BANKNIFTY", "NSE_INDEX"),
-        ("FINNIFTY", "NSE_INDEX"),
-        ("INDIAVIX", "NSE_INDEX"),
-        ("SENSEX", "BSE_INDEX"),
-        ("BANKEX", "BSE_INDEX"),
-    ]:
-        if (
-            ex in exchanges
-            and c.execute(
-                "select 1 from symtoken where symbol=? and exchange=?", (sym, ex)
-            ).fetchone()
-        ):
-            s.append((sym, ex))
-    if "NFO" in exchanges:
-        for n in ("NIFTY", "BANKNIFTY"):
-            f = nearest(c, "NFO", n, "FUT", today)
-            if f:
-                s.append((f, "NFO"))
-        # near-ATM call on the nearest NIFTY expiry
-        try:
-            ltp = float(
-                client.post(
-                    f"{HOST}/api/v1/quotes",
-                    json={"apikey": key, "symbol": "NIFTY", "exchange": "NSE_INDEX"},
-                ).json()["data"]["ltp"]
-            )
-            rows = c.execute(
-                "select symbol, expiry, strike from symtoken where exchange='NFO' and name='NIFTY' "
-                "and instrumenttype='CE'"
-            ).fetchall()
-            live = [
-                (datetime.strptime(e, "%d-%b-%y").date(), abs(float(k) - ltp), sym)
-                for sym, e, k in rows
-                if datetime.strptime(e, "%d-%b-%y").date() >= today
-            ]
-            live.sort()
-            first = live[0][0]
-            s.append((min((x for x in live if x[0] == first), key=lambda x: x[1])[2], "NFO"))
-        except Exception as e:  # noqa: BLE001
-            print("ATM option pick failed:", e)
-    if "BFO" in exchanges:
-        f = nearest(c, "BFO", "SENSEX", "FUT", today)
-        if f:
-            s.append((f, "BFO"))
-    if "CDS" in exchanges:
-        f = nearest(c, "CDS", "USDINR", "FUT", today, monthly=True)
-        if f:
-            s.append((f, "CDS"))
-    if "MCX" in exchanges:
-        for n in ("CRUDEOIL", "GOLDM"):
-            f = nearest(c, "MCX", n, "FUT", today + timedelta(days=1))
-            if f:
-                s.append((f, "MCX"))
-    return s
+# ---------------------------------------------------------------- samples
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--seconds", type=int, default=25)
-    ap.add_argument("--exchanges", default="")
-    a = ap.parse_args()
+def _expiry(text: str | None) -> date | None:
+    try:
+        return datetime.strptime(text or "", "%d-%b-%y").date()
+    except ValueError:
+        return None
 
-    c = sqlite3.connect(DB)
+
+def nearest_future(
+    c: sqlite3.Connection, exchange: str, name: str | None, today: date, monthly: bool = False
+) -> str | None:
+    """The nearest live futures contract; with monthly, the last expiry of the nearest month."""
+    sql = "select symbol, expiry from symtoken where exchange=? and instrumenttype like 'FUT%'"
+    args: tuple[str, ...] = (exchange,)
+    if name:
+        sql += " and name=?"
+        args = (exchange, name)
+    live = sorted(
+        (d, sym) for sym, exp in c.execute(sql, args) if (d := _expiry(exp)) and d >= today
+    )
+    if not live:
+        return None
+    if not monthly:
+        return live[0][1]
+    by_month: dict[tuple[int, int], list[tuple[date, str]]] = defaultdict(list)
+    for d, sym in live:
+        by_month[(d.year, d.month)].append((d, sym))
+    lasts = [max(by_month[k]) for k in sorted(by_month)]
+    return next((sym for d, sym in lasts if d > today), live[0][1])
+
+
+def atm_call(c: sqlite3.Connection, today: date, ltp: float) -> str | None:
+    """The NIFTY call nearest the money on the nearest expiry."""
+    rows = c.execute(
+        "select symbol, expiry, strike from symtoken where exchange='NFO' and name='NIFTY' "
+        "and instrumenttype='CE'"
+    ).fetchall()
+    live = [(d, abs(float(k) - ltp), sym) for sym, e, k in rows if (d := _expiry(e)) and d >= today]
+    if not live:
+        return None
+    first = min(live)[0]
+    return min(x for x in live if x[0] == first)[2]
+
+
+def exists(c: sqlite3.Connection, symbol: str, exchange: str) -> bool:
+    """True if the master contract has this symbol."""
+    sql = "select 1 from symtoken where symbol=? and exchange=?"
+    return c.execute(sql, (symbol, exchange)).fetchone() is not None
+
+
+def any_symbol(c: sqlite3.Connection, exchange: str, today: date) -> str | None:
+    """A fallback sample for an exchange with no picker: a near future, else any listed symbol."""
+    fut = nearest_future(c, exchange, None, today)
+    if fut:
+        return fut
     row = c.execute(
-        "select name, broker from auth where is_revoked=0 or is_revoked is null"
+        "select symbol from symtoken where exchange=? and (expiry is null or expiry='') "
+        "order by symbol limit 1",
+        (exchange,),
     ).fetchone()
+    return row[0] if row else None
+
+
+def samples_for(c: sqlite3.Connection, ex: str, today: date, nifty_ltp: float | None) -> list[str]:
+    """The sample symbols for one exchange; empty if the master contract has none."""
+    if ex in CASH or ex in INDICES:
+        picked = [s for s in {**CASH, **INDICES}[ex] if exists(c, s, ex)]
+    elif ex in FUTURES:
+        # MCX contracts expiring today stop trading early: start from tomorrow.
+        start = today + timedelta(days=1) if ex == "MCX" else today
+        found = (nearest_future(c, ex, n, start, monthly) for n, monthly in FUTURES[ex])
+        picked = [f for f in found if f]
+        if ex == "NFO" and nifty_ltp:
+            call = atm_call(c, today, nifty_ltp)
+            picked += [call] if call else []
+    else:
+        picked = []
+    if not picked:
+        fallback = any_symbol(c, ex, today)
+        picked = [fallback] if fallback else []
+    return picked
+
+
+# ---------------------------------------------------------------- API
+
+
+def api(client: httpx.Client, endpoint: str, payload: Json) -> Json:
+    """POST to /api/v1/<endpoint>; a transport or decoding failure comes back as an error reply."""
+    try:
+        reply = client.post(f"{HOST}/api/v1/{endpoint}", json=payload).json()
+    except (httpx.HTTPError, ValueError) as exc:
+        return {"status": "error", "message": f"{type(exc).__name__}: {exc}"}
+    return reply if isinstance(reply, dict) else {"status": "error", "message": "not an object"}
+
+
+def candle_fault(x: Json) -> str | None:
+    """Why the chart would refuse this bar ("History contains an invalid candle"), or None."""
+    try:
+        o, h, lo, cl = (float(x[k]) for k in ("open", "high", "low", "close"))
+        vol = float(x.get("volume") or 0)
+    except (KeyError, TypeError, ValueError):
+        return "a missing price"
+    if min(o, h, lo, cl) <= 0:
+        return "a zero price"
+    if h < max(o, cl) or lo > min(o, cl):
+        return "a wick that excludes the open or close"
+    return "negative volume" if vol < 0 else None
+
+
+@dataclass
+class Ctx:
+    """What every check needs."""
+
+    db: sqlite3.Connection
+    client: httpx.Client
+    key: str
+    today: date
+    timings: dict[str, tuple[int, int]]
+    days: dict[str, int]
+
+
+def check_quotes(ctx: Ctx, sym: str, ex: str, rep: Report) -> Json:
+    """Quote and depth for one sample; failures become defects."""
+    body = {"apikey": ctx.key, "symbol": sym, "exchange": ex}
+    row: Json = {}
+    q = api(ctx.client, "quotes", body)
+    row["ltp"] = q["data"].get("ltp") if q.get("status") == "success" else "ERR"
+    d = api(ctx.client, "depth", body)
+    if d.get("status") == "success":
+        row["depth"] = f"b{len(d['data'].get('bids', []))}/a{len(d['data'].get('asks', []))}"
+    else:
+        row["depth"] = "ERR"
+    for name, reply in (("quotes", q), ("depth", d)):
+        if reply.get("status") != "success":
+            rep.defects.append(f"{ex}:{sym} {name} failed: {reply.get('message')}")
+    return row
+
+
+def check_bars(ctx: Ctx, sym: str, ex: str, iv: str, rows: list[Json]) -> list[str]:
+    """Defects in one source interval's bars."""
+    found: list[str] = []
+    faults = [(x, f) for x in rows if (f := candle_fault(x))]
+    if faults:
+        x, why = faults[0]
+        t = datetime.fromtimestamp(x["timestamp"], IST)
+        found.append(
+            f"{ex}:{sym} {iv}: {len(faults)} invalid candle(s), first {t:%d-%b-%y %H:%M} with {why} "
+            f"O{x.get('open')} H{x.get('high')} L{x.get('low')} C{x.get('close')}"
+        )
+    if intraday_seconds(iv) is None:
+        return found
+    cal = CALENDAR_OF.get(ex, ex)
+    bad = []
+    for x in rows:
+        t = datetime.fromtimestamp(x["timestamp"], IST)
+        sess = session_for(ctx.db, ctx.timings, cal, t)
+        if sess is None or t < sess[0] or t >= sess[1]:
+            bad.append(f"{t:%d-%b-%y %H:%M:%S} O{x['open']} C{x['close']} V{x.get('volume')}")
+    if bad:
+        found.append(
+            f"{ex}:{sym} {iv}: {len(bad)} bar(s) outside the calendar session, "
+            f"first {bad[0]}, last {bad[-1]}"
+        )
+    return found
+
+
+def check_history(ctx: Ctx, sym: str, ex: str, rep: Report) -> Json:
+    """Read every source interval over the widest range the chart reads it."""
+    row: Json = {}
+    for iv, days in ctx.days.items():
+        h = api(
+            ctx.client,
+            "history",
+            {
+                "apikey": ctx.key,
+                "symbol": sym,
+                "exchange": ex,
+                "interval": iv,
+                "start_date": str(ctx.today - timedelta(days=days)),
+                "end_date": str(ctx.today),
+            },
+        )
+        if h.get("status") != "success":
+            row[iv] = "ERR"
+            rep.defects.append(f"{ex}:{sym} {iv} history ({days}d) failed: {h.get('message')}")
+            continue
+        rows = h.get("data") or []
+        row[iv] = len(rows)
+        rep.defects.extend(check_bars(ctx, sym, ex, iv, rows))
+    return row
+
+
+# ---------------------------------------------------------------- stream
+
+
+def stream(key: str, samples: list[Sample], seconds: int, rep: Report) -> dict[Sample, list[float]]:
+    """Subscribe LTP and Quote for every sample and collect LTPs for a while."""
+    ticks: dict[Sample, list[float]] = defaultdict(list)
+    try:
+        ws = websocket.create_connection(WS_URL, timeout=10)
+    except (OSError, websocket.WebSocketException) as exc:
+        rep.defects.append(f"WebSocket proxy at {WS_URL} unreachable: {exc}")
+        return ticks
+    try:
+        ws.send(json.dumps({"action": "authenticate", "api_key": key}))
+        auth = json.loads(ws.recv())
+        if auth.get("status") != "success":
+            rep.defects.append(f"WebSocket authentication refused: {auth.get('message')}")
+            return ticks
+        for mode in (1, 2):
+            for sym, ex in samples:
+                sub = {"action": "subscribe", "symbol": sym, "exchange": ex, "mode": mode}
+                ws.send(json.dumps(sub))
+        ws.settimeout(2)
+        end = time.time() + seconds
+        while time.time() < end:
+            try:
+                m = json.loads(ws.recv())
+            except websocket.WebSocketTimeoutException:
+                continue
+            if m.get("type") == "market_data" and (ltp := (m.get("data") or {}).get("ltp")):
+                ticks[(m.get("symbol"), m.get("exchange"))].append(ltp)
+            elif m.get("status") == "error" or m.get("type") == "error":
+                rep.defects.append(f"WebSocket error: {m.get('message') or m}")
+    except (OSError, ValueError, websocket.WebSocketException) as exc:
+        rep.defects.append(f"WebSocket stream failed: {exc}")
+    finally:
+        ws.close()
+    return ticks
+
+
+def judge_ticks(ctx: Ctx, ticks: dict[Sample, list[float]], seconds: int, rep: Report) -> None:
+    """No ticks is a defect only while the exchange's session is open."""
+    now = datetime.now(IST)
+    for sym, ex in rep.rows:
+        rep.rows[(sym, ex)]["ticks"] = ticks.get((sym, ex), [])
+        if ticks.get((sym, ex)):
+            continue
+        sess = session_for(ctx.db, ctx.timings, CALENDAR_OF.get(ex, ex), now)
+        msg = f"{ex}:{sym} no WebSocket ticks in {seconds}s"
+        if sess and sess[0] <= now < sess[1]:
+            rep.defects.append(msg)
+        else:
+            rep.warnings.append(f"{msg} (no open session in the calendar now)")
+
+
+# ---------------------------------------------------------------- main
+
+
+def print_report(rep: Report, sources: dict[str, str], samples: list[Sample]) -> None:
+    """The table, then defects, warnings and what was not tested."""
+    built = ", ".join(f"{iv}<-{src}" for iv, src in sources.items() if iv != src)
+    native = " ".join(iv for iv, src in sources.items() if iv == src)
+    out(f"Native intervals: {native}\nBuilt by the chart: {built}\n")
+    skip = {"ltp", "depth", "ticks"}
+    cols = list(dict.fromkeys(k for r in rep.rows.values() for k in r if k not in skip))
+    head = f"{'symbol':26}{'exchange':13}{'ltp':>12}  {'depth':9}"
+    out(head + "".join(f"{c:>7}" for c in cols) + "  ticks")
+    for (sym, ex), r in rep.rows.items():
+        t = r.get("ticks") or []
+        rng = f" {min(t)}..{max(t)}" if t else ""
+        out(
+            f"{sym:26}{ex:13}{r['ltp']!s:>12}  {r['depth']!s:9}"
+            + "".join(f"{r.get(c, '-')!s:>7}" for c in cols)
+            + f"  {len(t)}{rng}"
+        )
+    sections = (("Defects", rep.defects), ("Warnings", rep.warnings), ("Untested", rep.untested))
+    for title, items in sections:
+        if items:
+            out(f"\n{title}:")
+            for x in items:
+                out("  " + x)
+    if not rep.rows:
+        out("\nNothing was checked: no samples.")
+    elif not rep.defects:
+        out(f"\nNo defects flagged on the {len(rep.rows)} samples above.")
+    out("\nVisual check URLs:")
+    for sym, ex in samples:
+        out(f"  {HOST}/trading?symbol={sym}&exchange={ex}")
+
+
+def open_context(
+    c: sqlite3.Connection, client: httpx.Client, exchanges_arg: str
+) -> tuple[Ctx, list[str], dict[str, str]]:
+    """Broker, exchanges, API key, market calendar and the interval plan."""
+    sql = "select name, broker from auth where is_revoked=0 or is_revoked is null"
+    row = c.execute(sql).fetchone()
     if not row:
         sys.exit("No logged-in broker session in db/openalgo.db - log in first.")
     user, broker = row
     plugin = json.loads(Path(f"broker/{broker}/plugin.json").read_text(encoding="utf-8"))
-    exchanges = a.exchanges.split(",") if a.exchanges else plugin["supported_exchanges"]
+    supported: list[str] = plugin["supported_exchanges"]
+    exchanges = exchanges_arg.split(",") if exchanges_arg else supported
+    unknown = [e for e in exchanges if e not in supported]
+    if unknown:
+        sys.exit(
+            f"{broker} does not support {', '.join(unknown)}; it supports {', '.join(supported)}."
+        )
+    key = get_api_key_for_tradingview(user)
+    if not key:
+        sys.exit("No API key - generate one at /apikey.")
+    iv = api(client, "intervals", {"apikey": key})
+    if iv.get("status") != "success":
+        sys.exit(f"Could not read the broker's intervals: {iv.get('message')}")
+    native = [x for group in iv["data"].values() for x in group]
+    sources, days = read_plan(native)
     timings = {
         r[0]: (r[1], r[2])
         for r in c.execute("select exchange_code, start_offset, end_offset from market_timings")
     }
+    ctx = Ctx(c, client, key, datetime.now(IST).date(), timings, days)
+    out(f"Broker: {broker}  exchanges: {', '.join(exchanges)}")
+    return ctx, exchanges, sources
 
-    key = get_api_key_for_tradingview(user)
-    if not key:
-        sys.exit("No API key - generate one at /apikey.")
-    client = httpx.Client(timeout=30)
-    today = datetime.now(IST).date()
-    samples = pick_samples(c, exchanges, today, client, key)
-    print(f"Broker: {broker}  exchanges: {exchanges}  samples: {len(samples)}\n")
 
-    report, defects = {}, []
-    for sym, ex in samples:
-        r = {}
-        q = client.post(
-            f"{HOST}/api/v1/quotes", json={"apikey": key, "symbol": sym, "exchange": ex}
-        ).json()
-        r["ltp"] = (
-            q["data"].get("ltp") if q.get("status") == "success" else f"ERR {q.get('message')}"
-        )
-        d = client.post(
-            f"{HOST}/api/v1/depth", json={"apikey": key, "symbol": sym, "exchange": ex}
-        ).json()
-        r["depth"] = (
-            f"b{len(d['data'].get('bids', []))}/a{len(d['data'].get('asks', []))}"
-            if d.get("status") == "success"
-            else f"ERR {d.get('message')}"
-        )
-        # The lookbacks /trading uses for the native sources of derived intervals
-        # (2m <- 1m 30d, 45m <- 15m 60d, 3h/4h <- 1h 180d); one out-of-session bar
-        # anywhere in them fails the derived chart with "Unknown source candle boundaries".
-        for iv, days in (("1m", 30), ("5m", 60), ("15m", 60), ("1h", 180), ("D", 60)):
-            h = client.post(
-                f"{HOST}/api/v1/history",
-                json={
-                    "apikey": key,
-                    "symbol": sym,
-                    "exchange": ex,
-                    "interval": iv,
-                    "start_date": str(today - timedelta(days=days)),
-                    "end_date": str(today),
-                },
-            ).json()
-            if h.get("status") != "success":
-                r[iv] = f"ERR {h.get('message')}"
-                continue
-            rows = h.get("data") or []
-            r[iv] = len(rows)
-            if iv != "D":
-                if iv == "1m":
-                    r["today"] = sum(
-                        1
-                        for x in rows
-                        if datetime.fromtimestamp(x["timestamp"], IST).date() == today
-                    )
-                cal = {"NSE_INDEX": "NSE", "BSE_INDEX": "BSE"}.get(ex, ex)
-                bad = []
-                for x in rows:
-                    t = datetime.fromtimestamp(x["timestamp"], IST)
-                    sess = session_for(c, timings, cal, t)
-                    if sess is None or t < sess[0] or t >= sess[1]:
-                        bad.append(f"{t:%d-%b %H:%M} O{x['open']} C{x['close']} V{x['volume']}")
-                if bad:
-                    defects.append(
-                        f"{ex}:{sym} {iv}: {len(bad)} bar(s) outside the calendar session, "
-                        f"first {bad[0]}, last {bad[-1]}"
-                    )
-            else:
-                for x in rows:
-                    if min(x["open"], x["high"], x["low"]) <= 0:
-                        t = datetime.fromtimestamp(x["timestamp"], IST)
-                        defects.append(
-                            f"{ex}:{sym} D candle with a zero at {t:%d-%m} "
-                            f"O{x['open']} H{x['high']} L{x['low']} C{x['close']}"
-                        )
-        report[(sym, ex)] = r
+def main() -> None:
+    """Probe every sample, stream, and print the report."""
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--seconds", type=int, default=25, help="stream window")
+    ap.add_argument("--exchanges", default="", help="comma list; default every supported exchange")
+    a = ap.parse_args()
 
-    ticks = defaultdict(list)
-    errors = []
-    ws = websocket.create_connection(WS_URL, timeout=10)
-    ws.send(json.dumps({"action": "authenticate", "api_key": key}))
-    print("WS auth:", json.loads(ws.recv()).get("status"))
-    for mode in (1, 2):
+    rep = Report()
+    with closing(sqlite3.connect(DB)) as c, httpx.Client(timeout=60) as client:
+        ctx, exchanges, sources = open_context(c, client, a.exchanges)
+        nq = api(client, "quotes", {"apikey": ctx.key, "symbol": "NIFTY", "exchange": "NSE_INDEX"})
+        nifty = float(nq["data"]["ltp"]) if nq.get("status") == "success" else None
+        samples: list[Sample] = []
+        for ex in exchanges:
+            picked = samples_for(c, ex, ctx.today, nifty)
+            if not picked:
+                rep.untested.append(f"{ex}: no symbol in the master contract to sample")
+            samples += [(s, ex) for s in picked]
         for sym, ex in samples:
-            ws.send(
-                json.dumps({"action": "subscribe", "symbol": sym, "exchange": ex, "mode": mode})
-            )
-    ws.settimeout(2)
-    end = time.time() + a.seconds
-    while time.time() < end:
-        try:
-            m = json.loads(ws.recv())
-        except websocket.WebSocketTimeoutException:
-            continue
-        if m.get("type") == "market_data":
-            ticks[(m.get("symbol"), m.get("exchange"))].append((m.get("data") or {}).get("ltp"))
-        elif m.get("status") == "error" or m.get("type") == "error":
-            errors.append(m)
-    ws.close()
-
-    print(
-        f"\n{'symbol':24}{'exchange':11}{'ltp':>12}  {'depth':10}{'1m':>6}{'today':>7}{'D':>5}{'ticks':>7}  range"
-    )
-    for (sym, ex), r in report.items():
-        t = [x for x in ticks.get((sym, ex), []) if x is not None]
-        rng = f"{min(t)}..{max(t)}" if t else "-"
-        print(
-            f"{sym:24}{ex:11}{str(r['ltp']):>12}  {r['depth'][:9]:10}{str(r.get('1m')):>6}"
-            f"{str(r.get('today', '-')):>7}{str(r.get('D')):>5}{len(t):>7}  {rng}"
-        )
-        if not t:
-            defects.append(f"{ex}:{sym} no WebSocket ticks in {a.seconds}s")
-    if errors:
-        print("\nWS errors:", *errors[:20], sep="\n  ")
-    print("\nDefects:" if defects else "\nNo defects flagged.")
-    for x in defects:
-        print("  " + x)
-    print("\nVisual check URLs:")
-    for sym, ex in samples:
-        print(f"  {HOST}/trading?symbol={sym}&exchange={ex}")
+            rep.rows[(sym, ex)] = check_quotes(ctx, sym, ex, rep) | check_history(ctx, sym, ex, rep)
+        if samples:
+            judge_ticks(ctx, stream(ctx.key, samples, a.seconds, rep), a.seconds, rep)
+    print_report(rep, sources, samples)
 
 
 if __name__ == "__main__":

@@ -1,35 +1,70 @@
 // Every-interval runner for /trading, driven from Claude in Chrome.
 //
-// Paste this whole file into javascript_tool on an open /trading tab. It
-// defines window.__qaRun and schedules a background run over SAMPLES x
-// INTERVALS; javascript_tool itself is cut off at 45s, so the run is started
-// from a timer and its results are polled:
+// Paste this whole file into javascript_tool on an open /trading tab after
+// filling SAMPLES and INTERVALS below. javascript_tool is cut off at 45s, so
+// the run starts from a timer and its results are polled:
 //
 //   JSON.stringify({done: window.__qaDone, r: window.__qaResults})
 //
 // Each case loads /trading?symbol=..&exchange=.. in a same-origin iframe with
 // the interval set through local storage (the symbol must come from the URL:
-// a saved layout overwrites the stored symbol on reload), then waits until
-// either a "Could not load" / "No data" alert shows or the chart has drawn,
-// and records "ok" or the alert's first two lines. Read-only: it never clicks
-// a trading control.
+// a saved layout overwrites the stored symbol on reload). It reads the chart's
+// state overlay (ChartStateOverlay, data-chart-state = loading | empty |
+// error) and records "ok" once the chart has drawn with no overlay and stays
+// that way, else the overlay's first two lines, else "timeout". Read-only: it
+// never clicks a trading control.
 //
-// Before running, set SAMPLES from the probe's "Visual check URLs". After the
-// run, remove the iframe and put the trader's interval back:
-//
-//   document.getElementById('__qa')?.remove();
-//   localStorage.setItem('oa-trading-p0-interval', window.__qaSavedInterval);
+// The iframe saves its symbol, interval and layout to the same local storage
+// as the trader's own chart, so every oa-trading-* key is snapshotted before
+// the run. Afterwards call window.__qaRestore() and reload the tab: it removes
+// the iframe, removes the keys the run added and puts changed keys back.
 
-window.__qaSavedInterval = window.__qaSavedInterval || localStorage.getItem('oa-trading-p0-interval');
+// The samples the probe prints. Leave an exchange out only if the probe listed
+// it as untested.
+const SAMPLES = [
+  ['RELIANCE', 'NSE'],
+  ['RELIANCE', 'BSE'],
+  ['NIFTY', 'NSE_INDEX'],
+  ['SENSEX', 'BSE_INDEX'],
+  // Add the probe's derivative samples, with live expiries, for example
+  // NIFTY29DEC26FUT on NFO, SENSEX31DEC26FUT on BFO, USDINR29DEC26FUT on CDS
+  // and CRUDEOIL18DEC26FUT on MCX.
+];
+// The intervals the timeframe menu offers for this broker: the probe's native
+// plus built lists. These 17 are TradeSmart's.
+const INTERVALS = ['1m', '2m', '3m', '5m', '10m', '15m', '30m', '45m',
+  '1h', '2h', '3h', '4h', 'D', 'W', 'M', '3M', '12M'];
+
+if (!window.__qaSnapshot) {
+  window.__qaSnapshot = {};
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (k.startsWith('oa-trading-')) window.__qaSnapshot[k] = localStorage.getItem(k);
+  }
+}
+
+window.__qaRestore = () => {
+  document.getElementById('__qa')?.remove();
+  const snap = window.__qaSnapshot || {};
+  const keys = [];
+  for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i));
+  for (const k of keys) {
+    if (k.startsWith('oa-trading-') && !(k in snap)) localStorage.removeItem(k);
+  }
+  for (const [k, v] of Object.entries(snap)) localStorage.setItem(k, v);
+  delete window.__qaSnapshot;
+  return 'restored: reload the tab to show the trader\'s chart';
+};
 
 window.__qaRun = async (sym, ex, ivs) => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const alertText = (d) => {
-    const dlg = d.querySelector('[role="alertdialog"],[role="alert"]');
-    return dlg && /Could not load|No data/.test(dlg.innerText)
-      ? dlg.innerText.split('\n').filter(Boolean).slice(0, 2).join(' / ')
-      : null;
+  const failure = (d) => {
+    const o = d.querySelector('[data-chart-state="error"],[data-chart-state="empty"]');
+    return o ? o.innerText.split('\n').filter(Boolean).slice(0, 2).join(' / ') : null;
   };
+  // Drawn: a canvas, the requested symbol on the page, and no state overlay.
+  const drawn = (d) =>
+    !d.querySelector('[data-chart-state]') && d.querySelector('canvas') && d.body.innerText.includes(sym);
   let f = document.getElementById('__qa');
   if (!f) {
     f = document.createElement('iframe');
@@ -42,19 +77,21 @@ window.__qaRun = async (sym, ex, ivs) => {
     localStorage.setItem('oa-trading-p0-interval', iv);
     f.src = 'about:blank';
     await sleep(200);
-    f.src = `/trading?symbol=${encodeURIComponent(sym)}&exchange=${ex}`;
+    f.src = `/trading?symbol=${encodeURIComponent(sym)}&exchange=${encodeURIComponent(ex)}`;
     await sleep(1500);
     let res = 'timeout';
     for (let i = 0; i < 40; i++) {
       const d = f.contentDocument;
       if (!d || !d.body) { await sleep(500); continue; }
-      const early = alertText(d);
-      if (early) { res = early; break; }
-      const t = d.body.innerText;
-      if (!/Loading chart/.test(t) && d.querySelector('canvas') && t.includes(sym)) {
-        await sleep(2500); // a refusal can arrive after the first draw
-        res = alertText(d) || 'ok';
-        break;
+      const fail = failure(d);
+      if (fail) { res = fail; break; }
+      if (drawn(d)) {
+        // The loading card appears only once a load has lasted, and a refusal
+        // can arrive after the first draw: the chart must still be drawn 2.5s later.
+        await sleep(2500);
+        const late = failure(d);
+        if (late) { res = late; break; }
+        if (drawn(d)) { res = 'ok'; break; }
       }
       await sleep(500);
     }
@@ -62,16 +99,6 @@ window.__qaRun = async (sym, ex, ivs) => {
   }
   return out;
 };
-
-const INTERVALS = ['1m', '2m', '3m', '5m', '10m', '15m', '30m', '45m',
-  '1h', '2h', '3h', '4h', 'D', 'W', 'M', '3M', '12M'];
-
-// One per exchange in the broker's plugin.json; nearest live expiries.
-const SAMPLES = [
-  ['RELIANCE', 'NSE'], ['RELIANCE', 'BSE'], ['NIFTY', 'NSE_INDEX'], ['SENSEX', 'BSE_INDEX'],
-  // ['NIFTY<DDMMMYY>FUT', 'NFO'], ['NIFTY<DDMMMYY><strike>CE', 'NFO'],
-  // ['SENSEX<DDMMMYY>FUT', 'BFO'], ['USDINR<DDMMMYY>FUT', 'CDS'], ['CRUDEOIL<DDMMMYY>FUT', 'MCX'],
-];
 
 window.__qaResults = {};
 window.__qaDone = false;
