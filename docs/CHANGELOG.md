@@ -100,6 +100,11 @@ for an API model, and a chart draws in the chat.
   Code is switched off for chats until a new test passes, and the audit trail
   records it, as does every test. If OpenAlgo's tools did not start for a
   reply, that reply stops with a sentence and Claude Code stays on.
+- **Orders and connector actions wait for your answer.** When Claude Code asks
+  to place, change or cancel an order, or to send a request to a connector, the
+  reply shows an approval card with what it would do, and Claude Code waits
+  until you approve or reject it. An unanswered card is declined after five
+  minutes.
 - **Codex and Grok Build** chats, and their tests, come in a later update.
 
 ### Chat with Claude Code in the Agent chat
