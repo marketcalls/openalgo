@@ -81,7 +81,7 @@ from subprocess import list2cmdline
 from typing import Any
 
 from services.agent.engines import procs
-from services.agent.engines.models import EngineModels, engine_models
+from services.agent.engines.models import EngineModels, engine_models, outdated_models
 from services.agent.engines.models import forget as forget_models
 from services.agent.engines.procs import (
     PATH_PROBE_OUTPUT_CAP,
@@ -804,15 +804,17 @@ def probe_engine(
         reason = _outdated_reason(spec, chosen, in_place=in_place, saved=bool(cli_path))
     status_env = child_env(spec, "status", search_path=search, tmp_dir=tmp, source=source)
     sign_in = check_sign_in(spec, chosen.argv, env=status_env, cwd=cwd)
-    models = engine_models(
-        spec,
-        chosen.argv,
-        signed_in=sign_in.signed_in,
-        env=child_env(spec, "models", search_path=search, tmp_dir=tmp, source=source),
-        cwd=cwd,
-        outdated=chosen.outdated,
-        fresh=fresh_models,
-    )
+    if chosen.outdated:
+        models = outdated_models(spec)
+    else:
+        models = engine_models(
+            spec,
+            chosen.argv,
+            signed_in=sign_in.signed_in,
+            env=child_env(spec, "models", search_path=search, tmp_dir=tmp, source=source),
+            cwd=cwd,
+            fresh=fresh_models,
+        )
     return EngineState(
         spec.kind,
         installed=True,
