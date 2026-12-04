@@ -597,6 +597,53 @@ def test_a_slow_service_call_through_the_bridge_leaves_the_hub_ticking(engines):
     assert_ok(result)
 
 
+def test_the_bridge_thread_never_calls_the_green_select(engines):
+    """eventlet patches ``select.select`` in place, and the ``selectors`` that
+    ``eventlet.patcher.original`` builds is bound to that patched module: on
+    Linux its ``SelectSelector`` raises ``TypeError``, elsewhere it runs the
+    green ``select`` on a real thread. The bridge's loop must use the unpatched
+    ``select`` and still answer a handshake and a ``tools/list``."""
+    result = run_case(
+        engines,
+        """
+        import select as patched_select
+
+        from utils import runtime
+
+        green_select = patched_select.select
+        callers = []
+
+        def watched_select(*args, **kwargs):
+            callers.append(runtime.original("threading").current_thread().name)
+            return green_select(*args, **kwargs)
+
+        patched_select.select = watched_select
+
+        from services.agent.engines import bridge_child, bridge_host
+        from services.agent.engines.bridge_tools import BridgeTools
+        from services.agent.tools import ToolContext
+
+        bridge_host.engine_tools = lambda _context, extras: BridgeTools({}, extras)
+        session = bridge_host.open_session(ToolContext(api_key="k", conversation_id=1))
+        env = session.mcp_server["env"]
+        link = bridge_child.connect(env[bridge_host.ADDR_ENV], env[bridge_host.TOKEN_ENV])
+        link.send({"type": "list", "id": 1})
+        answer = link.receive()
+        link.close()
+        session.close()
+        bridge_host.stop()
+
+        assert answer == {"type": "tools", "id": 1, "tools": []}, answer
+        bridge_calls = [name for name in callers if name.startswith("engine-bridge")]
+        assert bridge_calls == [], bridge_calls
+        left = [t.name for t in runtime.original("threading").enumerate()]
+        assert not [name for name in left if name.startswith("engine-bridge")], left
+        print("OK")
+        """,
+    )
+    assert_ok(result)
+
+
 BRIDGE_PREAMBLE = """
 from utils import real_threading, runtime
 

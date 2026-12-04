@@ -10,7 +10,7 @@ Threads, all real and module-level, started on the first session and stopped
 by the shutdown hook:
 
 - ``engine-bridge`` accepts on ``127.0.0.1:0`` and reads and writes every
-  connection through the unpatched ``selectors`` and ``socket``. It answers
+  connection through the unpatched ``select`` and ``socket``. It answers
   ``tools/list`` itself and counts every ``tools/call`` against the session's
   cap before handing it on.
 - ``engine-bridge-call-1`` to ``-4`` run the calls, so calls on one connection
@@ -28,6 +28,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import secrets
 import struct
 import sys
@@ -57,7 +58,7 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 _socket = runtime.original("socket")
-_selectors = runtime.original("selectors")
+_select = runtime.original("select")
 
 ENGINE_BRIDGE_WORKERS = 4
 LOOPBACK = "127.0.0.1"
@@ -292,6 +293,103 @@ def _call_hook(hook: Callable[..., None] | None, *args: object) -> None:
         logger.exception("An engine bridge hook failed")
 
 
+EVENT_READ = 1
+EVENT_WRITE = 2
+
+
+@dataclass(frozen=True, eq=False)
+class _Key:
+    sock: Any
+    events: int
+    data: Any
+
+
+class _Poller:
+    """``selectors``' register, modify, unregister and select on the unpatched ``select``.
+
+    Under eventlet 0.41.2, ``eventlet.patcher.original("selectors")`` is
+    imported over the patched ``select`` module: its ``DefaultSelector`` is a
+    ``SelectSelector`` that calls eventlet's green ``select``, which raises
+    ``TypeError`` on Linux and must never run on a real thread anywhere.
+    ``poll`` is used where the platform has it, because ``select.select``
+    refuses a descriptor numbered 1024 or more on Linux; Windows has only
+    ``select.select``. Used by the ``engine-bridge`` thread alone once started.
+    """
+
+    def __init__(self) -> None:
+        self._keys: dict[int, _Key] = {}
+        self._poll: Any = _select.poll() if hasattr(_select, "poll") else None
+
+    def register(self, sock: Any, events: int, data: Any) -> None:
+        fd = sock.fileno()
+        if fd in self._keys:
+            raise KeyError(fd)
+        if self._poll is not None:
+            self._poll.register(fd, _poll_flags(events))
+        self._keys[fd] = _Key(sock, events, data)
+
+    def modify(self, sock: Any, events: int, data: Any) -> None:
+        fd = self._fd_of(sock)
+        if self._poll is not None:
+            self._poll.modify(fd, _poll_flags(events))
+        self._keys[fd] = _Key(sock, events, data)
+
+    def unregister(self, sock: Any) -> None:
+        fd = self._fd_of(sock)
+        del self._keys[fd]
+        if self._poll is not None:
+            self._poll.unregister(fd)
+
+    def select(self, timeout: float) -> list[tuple[_Key, int]]:
+        ready: dict[int, int] = {}
+        if self._poll is not None:
+            for fd, flags in self._poll.poll(math.ceil(timeout * 1000)):
+                ready[fd] = ready.get(fd, 0) | _events_of(flags)
+        else:
+            readers = [fd for fd, key in self._keys.items() if key.events & EVENT_READ]
+            writers = [fd for fd, key in self._keys.items() if key.events & EVENT_WRITE]
+            readable, writable, _ = _select.select(readers, writers, [], timeout)
+            for fd in readable:
+                ready[fd] = EVENT_READ
+            for fd in writable:
+                ready[fd] = ready.get(fd, 0) | EVENT_WRITE
+        found = []
+        for fd, events in ready.items():
+            key = self._keys.get(fd)
+            if key is not None and events & key.events:
+                found.append((key, events & key.events))
+        return found
+
+    def close(self) -> None:
+        self._keys.clear()
+        self._poll = None
+
+    def _fd_of(self, sock: Any) -> int:
+        for fd, key in self._keys.items():
+            if key.sock is sock:
+                return fd
+        raise KeyError(sock)
+
+
+def _poll_flags(events: int) -> int:
+    flags = 0
+    if events & EVENT_READ:
+        flags |= _select.POLLIN
+    if events & EVENT_WRITE:
+        flags |= _select.POLLOUT
+    return int(flags)
+
+
+def _events_of(flags: int) -> int:
+    """A hang-up or an error reads as both, so the next read or write sees it."""
+    events = 0
+    if flags & ~_select.POLLOUT:
+        events |= EVENT_READ
+    if flags & ~_select.POLLIN:
+        events |= EVENT_WRITE
+    return events
+
+
 @dataclass(eq=False)
 class _Host:
     listener: Any
@@ -418,9 +516,9 @@ def _start_locked() -> _Host:
     wake_reader, wake_writer = _socket.socketpair()
     wake_reader.setblocking(False)
     wake_writer.setblocking(False)
-    selector = _selectors.DefaultSelector()
-    selector.register(listener, _selectors.EVENT_READ, "listener")
-    selector.register(wake_reader, _selectors.EVENT_READ, "wake")
+    selector = _Poller()
+    selector.register(listener, EVENT_READ, "listener")
+    selector.register(wake_reader, EVENT_READ, "wake")
     host = _Host(
         listener=listener,
         selector=selector,
@@ -490,9 +588,9 @@ def _on_event(host: _Host, key: Any, mask: int) -> None:
     else:
         conn = key.data
         try:
-            if mask & _selectors.EVENT_READ:
+            if mask & EVENT_READ:
                 _read(host, conn)
-            if mask & _selectors.EVENT_WRITE and not conn.closed:
+            if mask & EVENT_WRITE and not conn.closed:
                 _flush(host, conn)
         except (OSError, ValueError):
             _close(host, conn)
@@ -510,7 +608,7 @@ def _accept(host: _Host) -> None:
         sock.setblocking(False)
         conn = _Conn(sock=sock, deadline=time.monotonic() + HANDSHAKE_LIMIT_S)
         host.conns.add(conn)
-        host.selector.register(sock, _selectors.EVENT_READ, conn)
+        host.selector.register(sock, EVENT_READ, conn)
 
 
 def _drain_wake(host: _Host) -> None:
@@ -616,7 +714,7 @@ def _flush(host: _Host, conn: _Conn) -> None:
         del conn.outbox[:sent]
         idle = not conn.outbox
     if idle:
-        host.selector.modify(conn.sock, _selectors.EVENT_READ, conn)
+        host.selector.modify(conn.sock, EVENT_READ, conn)
 
 
 def _apply_requests(host: _Host) -> None:
@@ -627,7 +725,7 @@ def _apply_requests(host: _Host) -> None:
         _close(host, conn)
     for conn in dirty - doomed:
         if not conn.closed:
-            host.selector.modify(conn.sock, _selectors.EVENT_READ | _selectors.EVENT_WRITE, conn)
+            host.selector.modify(conn.sock, EVENT_READ | EVENT_WRITE, conn)
 
 
 def _expire_handshakes(host: _Host) -> None:
