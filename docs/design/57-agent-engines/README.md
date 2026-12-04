@@ -2301,8 +2301,10 @@ filled in, with its confinement verdict beside it; and these cases:
     changed since its Test, in the route's changed sentence, which the panel
     shows on that engine's row too; the panel offers the
     switch only for an engine whose chats this release serves, and always
-    for one that is on. Test is offered on every engine that can be tested,
-    and a later engine's Test answers with the route's sentence.
+    for one that is on. Test and its cost sentence are offered only on an
+    engine in the same set; a later engine's row shows the routes'
+    "<title> chats come in a later update." instead, which the Test route
+    still answers for one.
   - **The fingerprint** is a SHA-256 of discovery's resolved path, the
     version, and the link target, size and `mtime_ns` of the program and of
     every absolute file in its command (a launcher's script). The listing reads a `confined`

@@ -155,6 +155,11 @@ function programRefusal(engine: EngineSnapshot): string | null {
   return null
 }
 
+/** The routes' sentence for an engine outside {@link CHAT_ENGINES}, for a turn, Enable or Test. */
+export function laterUpdateSentence(title: string): string {
+  return `${title} chats come in a later update.`
+}
+
 /** The chat route's sentence for an engine whose program changed since its safety test. */
 export function changedSinceTestSentence(title: string): string {
   return `${title} changed since its safety test. Run Test again in Settings, Engines.`
@@ -181,7 +186,7 @@ export function turnRefusal(
     return `${model.display_name} does not name an engine OpenAlgo knows. Remove it from the model list and add the engine again from Settings, Engines.`
   }
   const { title } = engine
-  if (!CHAT_ENGINES.has(engine.kind)) return `${title} chats come in a later update.`
+  if (!CHAT_ENGINES.has(engine.kind)) return laterUpdateSentence(title)
   if (engine.confinement === 'cannot_confine') {
     return `${title} used one of its own tools, so OpenAlgo keeps it switched off for chats.`
   }

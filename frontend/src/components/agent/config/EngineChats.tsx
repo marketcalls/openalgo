@@ -18,7 +18,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import { CHAT_ENGINES, changedSinceTestSentence } from '@/lib/agent/engines'
+import { CHAT_ENGINES, changedSinceTestSentence, laterUpdateSentence } from '@/lib/agent/engines'
 import { type Outcome, OutcomeLine } from './EngineOutcome'
 import { EngineSafetyTest } from './EngineSafetyTest'
 import { storeSnapshot } from './engineListing'
@@ -188,23 +188,30 @@ export interface EngineChatsProps {
 }
 
 /**
- * What a row offers for chats: the safety test while the engine can be
- * tested, the chat switch once it passed and its chats are in this release
- * (or to turn off one already on, whatever its state), and "Add as model"
- * once it is on.
+ * What a row offers for chats. An engine whose chats are in this release
+ * gets the safety test while it can be tested, the chat switch once it
+ * passed, and "Add as model" once it is on; any other engine gets the
+ * routes' later-update sentence in their place. An engine already on keeps
+ * its switch, whatever its state, so it can be turned off.
  */
 export function EngineChats({ engine, state }: EngineChatsProps) {
   const [switchOutcome, setSwitchOutcome] = useState<Outcome | null>(null)
-  const testable = TESTABLE.has(state)
-  const ready = state === 'ready' && CHAT_ENGINES.has(engine.kind)
+  const servesChats = CHAT_ENGINES.has(engine.kind)
+  const usable = TESTABLE.has(state)
+  const testable = usable && servesChats
+  const ready = state === 'ready' && servesChats
   const offersSwitch = ready || engine.enabled
-  const onNote = switchedOnNote(engine, state)
+  const later = !servesChats && (usable || engine.enabled)
+  const onNote = servesChats ? switchedOnNote(engine, state) : null
 
-  if (!testable && !offersSwitch && !switchOutcome) return null
+  if (!testable && !offersSwitch && !later && !switchOutcome) return null
 
   return (
     <div className="space-y-3 rounded-md border border-border p-3">
-      <Standing engine={engine} state={state} />
+      {servesChats ? <Standing engine={engine} state={state} /> : null}
+      {later ? (
+        <p className="text-sm text-muted-foreground">{laterUpdateSentence(engine.title)}</p>
+      ) : null}
       {testable ? (
         <EngineSafetyTest
           engine={engine}

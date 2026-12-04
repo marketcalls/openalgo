@@ -691,7 +691,9 @@ describe('EnginesPanel safety test', () => {
       'Testing Claude Code. This takes up to about three minutes, and the rest of this page stays usable.'
     )
     expect(screen.getByRole('button', { name: 'Rescan' })).toBeEnabled()
-    expect(within(await row('Codex')).getByRole('button', { name: 'Test' })).toBeEnabled()
+    expect(
+      await within(await row('Codex')).findByRole('button', { name: 'Sign in again' })
+    ).toBeEnabled()
 
     served = listing([claudeSnapshot({ confinement: 'confined' }), codexSnapshot(), grokSnapshot()])
     running.resolve(testOutcome())
@@ -779,18 +781,24 @@ describe('EnginesPanel safety test', () => {
     expect(within(claude).getByRole('button', { name: 'Test' })).toBeEnabled()
   })
 
-  it('shows the refusal for an engine whose chats come later', async () => {
-    api.testEngine.mockRejectedValue(serverRefusal('Codex chats come in a later update.'))
+  it('offers no test to an engine whose chats come later, and gives the route sentence', async () => {
+    served = listing([
+      claudeSnapshot(),
+      codexSnapshot(),
+      grokSnapshot({ confinement: 'cannot_confine', confinement_reason: 'It ran a command.' }),
+    ])
     renderPanel()
 
-    const codex = await row('Codex')
-    await userEvent.click(within(codex).getByRole('button', { name: 'Test' }))
-
-    expect(api.testEngine).toHaveBeenCalledWith('codex')
-    expect(await within(codex).findByRole('alert')).toHaveTextContent(
-      'Codex chats come in a later update.'
-    )
-    expect(within(codex).queryByRole('switch')).toBeNull()
+    expect(within(await row('Claude Code')).getByRole('button', { name: 'Test' })).toBeEnabled()
+    for (const title of ['Codex', 'Grok Build']) {
+      const engine = await row(title)
+      expect(within(engine).getByText(`${title} chats come in a later update.`)).toBeVisible()
+      expect(within(engine).queryByRole('button', { name: /^Test/ })).toBeNull()
+      expect(within(engine).queryByRole('switch')).toBeNull()
+      expect(engine.textContent).not.toContain('one short request')
+      expect(engine.textContent).not.toContain('safety test')
+    }
+    expect(api.testEngine).not.toHaveBeenCalled()
   })
 
   it('says an engine changed since its safety test in the chat route sentence, with Test again', async () => {
