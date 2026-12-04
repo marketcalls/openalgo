@@ -91,6 +91,7 @@ def chat(monkeypatch, tmp_path):
         lambda *_a, **_k: iter(['data: {"type": "done", "reason": "stop"}\n\n']),
     )
     engine_run.reset_state()
+    engine_chat.reset_state()
     discovery.request_refresh()
     assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
 
@@ -119,6 +120,7 @@ def chat(monkeypatch, tmp_path):
         home=iso.home,
     )
     engine_run.reset_state()
+    engine_chat.reset_state()
     discovery.reset_state()
     stream_registry._reset_for_tests()
     cleanup()

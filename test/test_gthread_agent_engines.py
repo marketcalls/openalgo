@@ -438,6 +438,7 @@ def chat(monkeypatch, tmp_path):
     """The chat route as a gthread worker runs it, with Claude Code on and added as a model."""
     import blueprints.agent as agent_routes
     from limiter import limiter
+    from services.agent.engines import chat as engine_chat
     from services.agent.engines import run as engine_run
     from services.agent.engines.preview import PREVIEW_ENV
     from utils import runtime, stream_registry
@@ -458,6 +459,7 @@ def chat(monkeypatch, tmp_path):
     monkeypatch.setattr(limiter, "enabled", False)
     monkeypatch.setattr(agent_routes, "_openalgo_api_key", lambda _username: "oa-test-key")
     engine_run.reset_state()
+    engine_chat.reset_state()
     discovery.request_refresh()
     assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
 
@@ -470,6 +472,7 @@ def chat(monkeypatch, tmp_path):
         app=app, client=client, model_id=added.get_json()["data"]["id"], home=iso.home
     )
     engine_run.reset_state()
+    engine_chat.reset_state()
     discovery.reset_state()
     stream_registry._reset_for_tests()
     cleanup()

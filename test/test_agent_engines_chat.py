@@ -75,10 +75,12 @@ def engines(monkeypatch, tmp_path, store):
     for name in SECRET_NAMES:
         monkeypatch.setenv(name, CANARY)
     engine_run.reset_state()
+    engine_chat.reset_state()
     stream_registry._reset_for_tests()
     refresh()
     yield iso
     engine_run.reset_state()
+    engine_chat.reset_state()
     discovery.reset_state()
     stream_registry._reset_for_tests()
 
@@ -482,6 +484,23 @@ def test_deleting_a_conversation_drops_the_session_that_could_not_be_stored(
 
     assert status == 200
     assert conversation_id not in engine_chat._unsaved
+
+
+def test_a_session_that_fails_to_store_after_its_conversation_is_deleted_is_not_kept(
+    monkeypatch,
+):
+    def fail(*_args, **_kwargs):
+        raise OperationalError("UPDATE ag_engine_session", {}, Exception("database is locked"))
+
+    monkeypatch.setattr(agent_engines_db, "store_session_id", fail)
+    engine_chat.forget_conversation(41)
+
+    engine_chat._store_session(41, 0, "session-of-a-deleted-conversation")
+    engine_chat._store_session(42, 0, "session-of-a-live-conversation")
+
+    assert 41 not in engine_chat._unsaved
+    assert engine_chat._unsaved[42] == (0, "session-of-a-live-conversation")
+    engine_chat.reset_state()
 
 
 def test_a_question_that_cannot_be_stored_starts_no_turn(client, engines, ready, monkeypatch):

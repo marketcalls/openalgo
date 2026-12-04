@@ -33,7 +33,10 @@
  * catalog the server cannot build because LiteLLM is not installed, a provider
  * it does not list: none of those is evidence that a model cannot see. Refusing
  * to let the operator attach anything on a maybe is the worse failure, and the
- * turn would be refused server-side with a message written for them.
+ * turn would be refused server-side with a message written for them. The one
+ * exception is a picked model while the models call has not answered: it may
+ * be an engine row, which takes no attachment at all, so attaching waits for
+ * the list. The default model is never an engine row.
  *
  * The catalogue is package data that changes when `litellm` is bumped, and both
  * queries share their keys with the model picker and the config page, so this
@@ -99,7 +102,7 @@ function catalogTarget(model: AgentModel): CatalogTarget | null {
 const MODELS_LOADING = 'Your models are still loading.'
 
 export interface VisionCapability {
-  /** True when an image may be attached. True while the answer is unknown. */
+  /** True when an image may be attached. True while the answer is unknown, except for a picked model before the model list answers. */
   canSee: boolean
   /** The model the answer is about, for a message that names it. */
   label: string
@@ -133,8 +136,6 @@ export function useVisionCapable(modelId: number | null | undefined): VisionCapa
     staleTime: 10 * 60_000,
   })
 
-  // The default model is never an engine row (the server refuses to make one
-  // the default), so only a picked model is unknown while the list loads.
   if (models.isPending && modelId != null) {
     return { canSee: false, label: '', refusal: MODELS_LOADING }
   }

@@ -16,6 +16,7 @@ title only.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -72,6 +73,10 @@ _unsaved_lock = real_threading.Lock()
 #: ``(generation, session_id)``. The next turn of that generation resumes from
 #: it and writes it again.
 _unsaved: dict[int, tuple[int, str]] = {}
+#: Conversations deleted lately, by the monotonic time of the delete. A turn
+#: claimed before the delete may still fail to write its session; it must not
+#: keep it, because SQLite can give the deleted conversation's id to a new one.
+_deleted: dict[int, float] = {}
 
 
 class EngineRefusal(Exception):
@@ -478,9 +483,27 @@ def _unsaved_for(conversation_id: int, generation: int) -> str | None:
 
 
 def forget_conversation(conversation_id: int) -> None:
-    """Drop the session this process keeps in memory for a deleted conversation."""
+    """Drop the session this process keeps for a deleted conversation, and keep none
+    that a turn still running in it reports afterwards."""
+    now = time.monotonic()
     with _unsaved_lock:
         _unsaved.pop(conversation_id, None)
+        _deleted[conversation_id] = now
+        _prune_deleted(now)
+
+
+def reset_state() -> None:
+    """Forget every kept session and every delete. For tests."""
+    with _unsaved_lock:
+        _unsaved.clear()
+        _deleted.clear()
+
+
+def _prune_deleted(now: float) -> None:
+    """Forget deletes older than any turn claimed before them can run. Call under ``_unsaved_lock``."""
+    horizon = now - 2 * engine_run.MAX_ENGINE_TURN_SECONDS
+    for conversation_id in [c for c, at in _deleted.items() if at < horizon]:
+        del _deleted[conversation_id]
 
 
 def system_prompt(now: datetime | None = None) -> str:
@@ -529,7 +552,9 @@ def _store_session(conversation_id: int, generation: int, session_id: str) -> No
             conversation_id,
         )
         with _unsaved_lock:
-            _unsaved[conversation_id] = (generation, session_id)
+            _prune_deleted(time.monotonic())
+            if conversation_id not in _deleted:
+                _unsaved[conversation_id] = (generation, session_id)
         return
     with _unsaved_lock:
         if _unsaved.get(conversation_id, (None, None))[0] == generation:
