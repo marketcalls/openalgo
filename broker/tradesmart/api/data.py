@@ -124,6 +124,61 @@ def _drop_preopen_bars(df: pd.DataFrame) -> pd.DataFrame:
     return df[~preopen].reset_index(drop=True)
 
 
+def _repair_candles(df: pd.DataFrame, exchange: str, symbol: str, interval: str) -> pd.DataFrame:
+    """Make every candle satisfy low <= open, close <= high with volume >= 0.
+
+    Chart clients validate that invariant and reject the whole series over one
+    bad bar ("History contains an invalid candle" on /trading).
+
+    TPSeries reports a bar's volume (``intv``) as the change in the running day
+    volume, and on NSE that running total drops back at 15:20 for the closing
+    session. Observed on NSE BHEL 1m: 30-11-2026 15:20 intv=-6,740,114, then
+    -707, -68 and -193 at 15:22, 15:23 and 15:28; the 15:20 bar of 01-12,
+    02-12 and 03-12 is negative too. Same Noren behaviour and the same repair as
+    broker/shoonya/api/data.py::_repair_candles: the open and the close are
+    prices that traded, so the wick is widened to cover them, and a volume that
+    cannot be true is zeroed rather than costing the bar its prices. Rows still
+    missing an OHLC value are dropped: a NaN reaches the client as an invalid
+    candle too, and there is no honest repair.
+    """
+    if df.empty:
+        return df
+
+    ohlc = ["open", "high", "low", "close"]
+
+    usable = df[ohlc].notna().all(axis=1)
+    if not usable.all():
+        logger.warning(
+            f"HISTORY API - Dropping {int((~usable).sum())} candle(s) with missing "
+            f"OHLC for {exchange}:{symbol} {interval}"
+        )
+        df = df[usable].reset_index(drop=True)
+        if df.empty:
+            return df
+
+    high = df[ohlc].max(axis=1)
+    low = df[ohlc].min(axis=1)
+    broken = (high != df["high"]) | (low != df["low"])
+    if broken.any():
+        logger.info(
+            f"HISTORY API - Widened {int(broken.sum())} candle(s) whose high/low "
+            f"excluded their own open/close for {exchange}:{symbol} {interval}"
+        )
+        df = df.copy()
+        df["high"] = high
+        df["low"] = low
+
+    negative = df["volume"] < 0
+    if negative.any():
+        logger.warning(
+            f"HISTORY API - Zeroing {int(negative.sum())} negative volume(s) for "
+            f"{exchange}:{symbol} {interval}"
+        )
+        df = df.copy()
+        df.loc[negative, "volume"] = 0
+    return df
+
+
 def _normalize_data_exchange(exchange):
     """Map OpenAlgo index pseudo-exchanges to their parent cash exchange for data."""
     if exchange == "NSE_INDEX":
@@ -886,8 +941,9 @@ class BrokerData:
                         logger.info(f"Error fetching today's candle from quotes: {e}")
 
             df = df.sort_values("timestamp")
+            df = _repair_candles(df, exchange, symbol, interval)
             df = df[["close", "high", "low", "open", "timestamp", "volume", "oi"]]
-            return df
+            return df.reset_index(drop=True)
 
         except BrokerBusyError:
             # Refused by the pacer (gthread only): keep its sentence and type.
