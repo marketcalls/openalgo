@@ -87,10 +87,12 @@ __all__ = [
     "ModelNotConfigured",
     "ModelNotFound",
     "ResolvedModel",
+    "ToolSwitches",
     "VisionUnsupported",
     "build_agent",
     "build_model",
     "build_session_state",
+    "effective_tool_switches",
     "reset_session_db",
     "resolve_model",
     "session_db_path",
@@ -851,23 +853,55 @@ def build_session_state(context: ToolContext, **extra: Any) -> dict[str, Any]:
     Returns:
         A JSON-safe mapping.
     """
+    switches = effective_tool_switches(context)
     state: dict[str, Any] = {
         "surface": context.surface,
-        "trading_enabled": _effective_trading_enabled(context.trading_enabled),
+        "trading_enabled": switches.trading,
         # Per turn, and persisted here because it has to survive into the run
         # the tool factory rebuilds. A resumed run reads it back off the same
         # state, so a turn sent with search off cannot get the search tools
         # handed to it when the operator approves a pending order.
         "web_search_enabled": bool(context.web_search_enabled),
-        # Resolved here, in the request, so the tool factory on the agent's
-        # thread reads a boolean rather than the database.
-        "mcp_enabled": _effective_mcp_enabled(context.mcp_enabled, context.surface),
+        "mcp_enabled": switches.mcp,
         "analyzer_mode": bool(context.analyzer_mode),
         "conversation_id": context.conversation_id,
         "user_id": context.user_id,
     }
     state.update(extra)
     return state
+
+
+@dataclass(frozen=True)
+class ToolSwitches:
+    """Whether a run gets the order tools and the MCP connector tools.
+
+    Attributes:
+        trading: The run asked for trading and the operator's setting allows it.
+        mcp: The run asked for the connectors, the operator's switch allows
+            them, and at least one is enabled on the run's surface.
+    """
+
+    trading: bool
+    mcp: bool
+
+
+def effective_tool_switches(context: ToolContext) -> ToolSwitches:
+    """AND what a run asked for with what the database allows, failing closed.
+
+    The one place both the agno tool factory and the engine bridge decide
+    whether a run gets order tools and connector tools: a context carries only
+    what the session asked for, and asking is never enough on its own.
+
+    Args:
+        context: The run's tool context.
+
+    Returns:
+        The :class:`ToolSwitches` for the run.
+    """
+    return ToolSwitches(
+        trading=_effective_trading_enabled(context.trading_enabled),
+        mcp=_effective_mcp_enabled(context.mcp_enabled, context.surface),
+    )
 
 
 def _effective_mcp_enabled(context_flag: Any, surface: str) -> bool:
@@ -992,28 +1026,25 @@ def tool_factory(context: ToolContext) -> Callable[..., list[Any]]:
         run_context_id = getattr(run_context, "run_id", None) or context.run_id
         session_id = getattr(run_context, "session_id", None) or context.session_id
 
-        per_run = ToolContext.from_session_state(
+        asked = ToolContext.from_session_state(
             state,
             api_key=context.api_key,
             conversation_id=state.get("conversation_id", context.conversation_id),
             surface=state.get("surface", context.surface),
             user_id=state.get("user_id", context.user_id),
             analyzer_mode=state.get("analyzer_mode", context.analyzer_mode),
-            trading_enabled=_effective_trading_enabled(
-                state.get("trading_enabled", context.trading_enabled)
-            ),
+            trading_enabled=bool(state.get("trading_enabled", context.trading_enabled)),
             web_search_enabled=bool(state.get("web_search_enabled", context.web_search_enabled)),
-            # The context carries the value build_session_state already ANDed
-            # with the operator's setting (see build_agent), so falling back to
-            # it reads no database here. agno's run state does not carry these
-            # keys: defaulting to False here withheld the MCP tools from every
-            # real run while the toolkit tests, which call the factory
-            # directly, passed.
+            # agno's run state does not carry these keys, so the fallback is
+            # the context build_agent made from the session state, never False:
+            # False would withhold the MCP tools from every real run.
             mcp_enabled=bool(state.get("mcp_enabled", context.mcp_enabled)),
             run_id=run_context_id,
             session_id=session_id,
             extras=context.extras,
         )
+        switches = effective_tool_switches(asked)
+        per_run = replace(asked, trading_enabled=switches.trading, mcp_enabled=switches.mcp)
         return agent_tools.build_toolkits(per_run)
 
     return build_tools

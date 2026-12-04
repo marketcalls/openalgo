@@ -103,8 +103,8 @@ export default function AgentConfig() {
             <div className="space-y-0.5">
               <h1 className="text-base font-semibold leading-none">Agent configuration</h1>
               <p className="text-xs text-muted-foreground">
-                Models, keys, web search and voice, stored encrypted in this instance's own
-                database.
+                Models, keys, connectors, web search and voice, stored encrypted in this instance's
+                own database.
               </p>
             </div>
           </div>
@@ -158,14 +158,14 @@ export default function AgentConfig() {
             <Section name="Voice">
               <VoicePanel />
             </Section>
+            <Section name="Connectors">
+              <McpPanel />
+            </Section>
             <Section name="The provider catalog">
               <ProviderCatalogPanel />
             </Section>
             <Section name="Web search">
               <WebSearchPanel />
-            </Section>
-            <Section name="External data">
-              <McpPanel />
             </Section>
           </div>
         </div>

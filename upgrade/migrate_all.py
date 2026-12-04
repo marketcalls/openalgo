@@ -92,6 +92,7 @@ MIGRATIONS = [
     ("migrate_agent_voice.py", "Agent Voice Surface Settings"),
     ("migrate_agent_voice_phrase_removal.py", "Agent Voice Approval Phrase Removal"),
     ("migrate_agent_engines.py", "Agent Engines (coding-agent CLIs on /agent/config)"),
+    ("migrate_agent_mcp_connectors.py", "Agent MCP Connectors (NSE built in, custom connectors)"),
     (
         "migrate_chatgpt_plan_sign_in.py",
         "Sign in with ChatGPT (removes the retired ChatGPT device sign-in)",

@@ -3,7 +3,7 @@
 Persistence for the /agent module: the LLM agent with a chat surface and a
 docked chart surface.
 
-Seven tables, all ``ag_`` prefixed. The prefix is not decoration: this codebase
+Eight tables, all ``ag_`` prefixed. The prefix is not decoration: this codebase
 already carries ``strategy_``, ``sm_`` and ``flow_`` prefixes for unrelated
 things, and "model" and "message" are words several of them would otherwise
 want.
@@ -15,6 +15,7 @@ want.
 - ``ag_message``         what the UI renders
 - ``ag_audit``           append-only record of every mutating tool call
 - ``ag_engine``          per engine CLI: the program path override and its switches
+- ``ag_mcp_server``      per MCP connector: its switch, test state and tool trust
 
 Three rules this module exists to hold:
 
@@ -133,6 +134,9 @@ SETTING_KILL_SWITCH = "kill_switch"
 
 SECRET_PROVIDER_PREFIX = "provider:"
 SECRET_MODEL_PREFIX = "model:"
+SECRET_MCP_PREFIX = "mcp:"
+
+MCP_SOURCES = ("builtin", "module", "custom")
 
 
 # ---------------------------------------------------------------------------
@@ -213,9 +217,10 @@ class AgSecret(Base):
     derived from ``API_KEY_PEPPER`` and ``FERNET_SALT``, both auto-provisioned
     per install). No second secret outside the database, and no second cipher.
 
-    ``name`` is ``provider:{provider_kind}``, ``model:{id}`` or
-    ``oauth:chatgpt_plan``. The value itself never leaves this module:
-    everything that renders a secret renders the fingerprint and a boolean.
+    ``name`` is ``provider:{provider_kind}``, ``model:{id}``,
+    ``oauth:chatgpt_plan`` or ``mcp:{connector_key}:header:{header_name}``.
+    The value itself never leaves this module: everything that renders a secret
+    renders the fingerprint and a boolean.
     """
 
     __tablename__ = "ag_secret"
@@ -372,13 +377,66 @@ class AgEngine(Base):
     )
 
 
+class AgMcpServer(Base):
+    """One MCP connector's per-install state.
+
+    ``source`` is ``builtin`` (shipped and on by default, such as NSE),
+    ``module`` (a reviewed vendor module under ``mcp_connectors/``) or
+    ``custom`` (added by the trader). A builtin or module row holds only what
+    the trader chose: the switch, the test result and, through ``ag_secret``,
+    the key. Its title, address and tools always come from the module. A custom
+    row holds its own title, address and header names; the header values live
+    in ``ag_secret`` as ``mcp:<key>:header:<Header-Name>`` and never here.
+
+    ``config_rev`` moves on every change to the address or a header value, and
+    a test counts as current only while ``tested_rev`` equals it, so a test that
+    finished after an edit can never switch on the edited connector.
+    """
+
+    __tablename__ = "ag_mcp_server"
+
+    id = Column(Integer, primary_key=True)
+    key = Column(String(32), nullable=False, unique=True, index=True)
+    source = Column(String(16), nullable=False)
+    module_slug = Column(String(24), nullable=True)
+
+    title = Column(String(120), nullable=True)
+    url = Column(Text, nullable=True)
+    description = Column(Text, nullable=True)
+    use_for = Column(Text, nullable=True)
+
+    enabled = Column(Boolean, nullable=False, default=False)
+    header_names = Column(JSON, nullable=True)
+    trusted_tools = Column(JSON, nullable=True)
+
+    config_rev = Column(Integer, nullable=False, default=0)
+    tested_rev = Column(Integer, nullable=True)
+    last_test_ok = Column(Boolean, nullable=True)
+    last_tested_at = Column(DateTime, nullable=True)
+    last_test_message = Column(Text, nullable=True)
+    last_test_tools = Column(JSON, nullable=True)
+
+    created_at = Column(
+        DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+    )
+    updated_at = Column(
+        DateTime,
+        nullable=False,
+        default=lambda: datetime.now(UTC).replace(tzinfo=None),
+        onupdate=lambda: datetime.now(UTC).replace(tzinfo=None),
+    )
+
+
 # ---------------------------------------------------------------------------
 # Init
 # ---------------------------------------------------------------------------
 
 
 def init_db() -> None:
-    """Create the agent tables if they do not exist.
+    """Create the agent tables if they do not exist, then add any missing connector row.
+
+    The connector rows are the ones ``upgrade/migrate_agent_mcp_connectors.py``
+    adds too, through the same function, so either may run first.
 
     Failures are logged and swallowed. The agent is optional, and a platform
     that will not boot because the agent could not create its tables is worse
@@ -392,6 +450,14 @@ def init_db() -> None:
     except Exception:
         logger.exception("Agent DB: failed to initialize")
         db_session.rollback()
+        db_session.remove()
+        return
+    try:
+        from services.agent.mcp.store import seed_connector_rows
+
+        seed_connector_rows(engine)
+    except Exception:
+        logger.exception("Agent DB: could not add the MCP connector rows")
     finally:
         db_session.remove()
 

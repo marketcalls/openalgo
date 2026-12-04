@@ -33,6 +33,11 @@ The ported parts are:
   server/drivers/chatgpt-plan-auth.ts), the same sign-in run on the trader's
   own computer (scripts/chatgpt_sign_in.py) and the reading of the plan's live
   model list (services/agent/chatgpt_models.py), from the same file.
+- The connector paste reader for a bare address, a claude mcp add line or an
+  mcpServers block, with its shell and name rules
+  (frontend/src/components/agent/config/mcpPaste.ts, from src/lib/mcp-paste.ts
+  and shared/mcp-name.ts). It stays TypeScript, changed to OpenAlgo's
+  connector rules.
 
 Nothing is taken from OpenMausBot's enterprise/ folder, which is not licensed
 under the Apache License.

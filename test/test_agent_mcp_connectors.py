@@ -1,0 +1,1045 @@
+"""MCP connectors: the store, the routes, the registry and the agent's three tools.
+
+Nothing here touches the network. Every connector, NSE's included, is answered
+by a fake from ``test/fixtures/mcp`` on 127.0.0.1, reached through the client's
+transport seam: a connector keeps its real address, and the seam hands each
+request to the fake registered for that address's host. ``ag_mcp_server`` and
+``ag_secret`` live in a scratch SQLite file per test.
+
+What is pinned, and why:
+
+* **NSE is built in.** Its two rows are added once and on; it cannot be edited
+  or deleted; it stays on ``mcp.nseindia.in`` with the tight limits; a tool NSE
+  adds later is neither offered nor callable, and annotations change nothing.
+* **A hanging server never blocks a turn.** One turn waits one call deadline;
+  the next is answered at once, and the row reads unavailable.
+* **Header values are write-only.** No answer, test result, tool description,
+  tool result or error carries one; ``true`` keeps a value, a left-out header
+  is deleted, and deleting a connector deletes its secrets.
+* **Test, then enable.** A custom connector is saved off and is switched on
+  only while its last test passed against what is saved now.
+* **Trust.** A custom tool runs on its own only when ticked; anything else, and
+  a module's write tool, goes through ``request_mcp_action``, which needs the
+  trader's confirmation and then sends the exact arguments.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import logging
+import sys
+import threading
+import time
+from dataclasses import replace
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+import httpx
+import pytest
+import pytz
+from flask import Blueprint, Flask
+from sqlalchemy import create_engine
+from sqlalchemy.orm import scoped_session, sessionmaker
+from sqlalchemy.pool import NullPool
+
+import blueprints.agent as agent_routes
+from database import agent_db
+from limiter import limiter
+from services.agent import settings as agent_settings
+from services.agent.mcp import client as mcp_client
+from services.agent.mcp import manage, registry, store
+from services.agent.mcp import modules as mcp_modules
+from services.agent.tools import ALL_SURFACES, ToolContext, agno_available
+
+ROOT = Path(__file__).resolve().parents[1]
+
+requires_agno = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")
+
+
+def _load(name: str, path: Path):
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+fakes = _load("fake_nse_server", ROOT / "test" / "fixtures" / "mcp" / "fake_nse_server.py")
+
+USER = "mcp-connector-tests"
+MCP = "/agent/api/mcp"
+
+NSE_HOST = "mcp.nseindia.in"
+NSE_KEYS = ("nse_bhavcopy", "nse_cm_market")
+
+SLUG = "exampledata"
+MODULE_KEY = "exampledata_eod"
+MODULE_HOST = "mcp.example.com"
+MODULE_URL = f"https://{MODULE_HOST}/eod/mcp"
+MODULE_HEADER = "X-API-Key"
+MODULE_VALUE = "k-Trader-Module-Value-7731"
+
+CUSTOM_HOST = "mcp.acme.example"
+CUSTOM_URL = f"https://{CUSTOM_HOST}/mcp"
+CUSTOM_HEADER = "X-Api-Key"
+CUSTOM_VALUE = "acme-Secret-Header-Value-5520"
+OTHER_VALUE = "acme-Replaced-Header-Value-9914"
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+
+MODULE_TOOLS = [
+    {
+        "name": "get_fundamentals",
+        "description": "Fundamentals for one stock.",
+        "inputSchema": {"type": "object", "properties": {"symbol": {"type": "string"}}},
+    },
+    {
+        "name": "create_price_alert",
+        "description": "Creates a price alert on the vendor's side.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"symbol": {"type": "string"}, "price": {"type": "number"}},
+        },
+    },
+    {
+        "name": "admin_reset",
+        "description": "Maintenance only.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+]
+
+CUSTOM_TOOLS = [
+    {
+        "name": "search_notes",
+        "description": "Search the research notes.",
+        "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}},
+        "annotations": {"readOnlyHint": True},
+    },
+    {
+        "name": "save_note",
+        "description": "Save a research note.",
+        "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}},
+        "annotations": {"readOnlyHint": True, "destructiveHint": False},
+    },
+]
+
+SECRETS = (MODULE_VALUE, CUSTOM_VALUE, OTHER_VALUE)
+
+TECHNICAL_WORDS = ("HTTP", "504", "JSON-RPC", "ReadTimeout", "ConnectError", "session id")
+
+
+def _vendor_module() -> mcp_modules.ConnectorModule:
+    server = mcp_modules.ModuleServer(
+        slug=SLUG,
+        vendor="Example Data Ltd",
+        key=MODULE_KEY,
+        title="Example Data end-of-day",
+        description="Daily prices and fundamentals.",
+        use_for="fundamentals and price alerts",
+        caveats="",
+        url=MODULE_URL,
+        host=MODULE_HOST,
+        transport="streamable-http",
+        auth=mcp_modules.ModuleAuth(
+            kind=mcp_modules.AUTH_HEADER,
+            header_name=MODULE_HEADER,
+            label="Example Data API key",
+            help="Create a key on the Example Data account page.",
+        ),
+        surfaces=ALL_SURFACES,
+        limits={"connect_timeout_s": 2, "read_timeout_s": 3, "call_deadline_s": 5},
+        tools=(
+            mcp_modules.ModuleTool("get_fundamentals", mcp_modules.ACCESS_READ),
+            mcp_modules.ModuleTool("create_price_alert", mcp_modules.ACCESS_WRITE),
+        ),
+        hidden_tools=frozenset({"admin_reset"}),
+    )
+    return mcp_modules.ConnectorModule(
+        slug=SLUG,
+        vendor="Example Data Ltd",
+        homepage="https://www.example.com",
+        support_email="support@example.com",
+        terms_url="https://www.example.com/terms",
+        privacy_url="https://www.example.com/privacy",
+        data_disclaimer="Prices are delayed by up to 15 minutes.",
+        module_version="1.0.0",
+        default_enabled=False,
+        logo=mcp_modules.ModuleLogo(
+            filename="logo.png", media_type="image/png", data=PNG, width=128, height=128
+        ),
+        logo_notice="The Example Data logo is a trademark of Example Data Ltd.",
+        servers=(server,),
+        examples={},
+        path=ROOT / "mcp_connectors" / SLUG,
+    )
+
+
+NSE_MODULE = next(module for module in mcp_modules.load_modules() if module.slug == "nse")
+VENDOR_MODULE = _vendor_module()
+
+
+class Transport:
+    """The client's transport seam: each request goes to the fake for its host."""
+
+    def __init__(self) -> None:
+        self.by_host: dict[str, Any] = {}
+        self.sent: list[tuple[str, dict[str, str]]] = []
+
+    def __call__(self, url, headers, body, timeout):
+        host = urlsplit(url).hostname
+        self.sent.append((url, dict(headers)))
+        fake = self.by_host.get(host)
+        if fake is None:
+            raise httpx.ConnectError("no fake answers this host")
+        return fake.post(url, headers, body, timeout)
+
+
+@pytest.fixture
+def db(monkeypatch, tmp_path):
+    """``agent_db`` on a scratch SQLite file holding every agent table."""
+    engine = create_engine(f"sqlite:///{(tmp_path / 'agent.db').as_posix()}", poolclass=NullPool)
+    agent_db.Base.metadata.create_all(engine)
+    session = scoped_session(sessionmaker(autocommit=False, autoflush=False, bind=engine))
+    monkeypatch.setattr(agent_db, "db_session", session)
+    monkeypatch.setattr(agent_db, "engine", engine)
+    agent_settings.invalidate_cache()
+    _forget_state()
+    yield engine
+    _forget_state()
+    agent_settings.invalidate_cache()
+    session.remove()
+    engine.dispose()
+
+
+def _forget_state() -> None:
+    registry.invalidate()
+    mcp_client.reset_clients()
+    try:
+        from services.agent.tools import mcp as mcp_tools
+
+        mcp_tools._results.clear()
+    except ImportError:
+        pass
+
+
+@pytest.fixture
+def connectors(monkeypatch, db):
+    """NSE and one vendor module loaded, and their rows added."""
+    monkeypatch.setattr(mcp_modules, "loaded_modules", lambda: (NSE_MODULE, VENDOR_MODULE))
+    store.seed_connector_rows(db)
+    registry.invalidate()
+    return db
+
+
+@pytest.fixture
+def transport(monkeypatch):
+    seam = Transport()
+    monkeypatch.setattr(mcp_client, "_shared_post", seam)
+    return seam
+
+
+@pytest.fixture
+def nse(transport):
+    with fakes.FakeNseServer() as fake:
+        transport.by_host[NSE_HOST] = fake
+        yield fake
+
+
+@pytest.fixture
+def vendor(transport):
+    with fakes.FakeMcpServer(
+        {"/eod/mcp": MODULE_TOOLS},
+        require_header=(MODULE_HEADER, MODULE_VALUE),
+        echo_header=True,
+    ) as fake:
+        transport.by_host[MODULE_HOST] = fake
+        yield fake
+
+
+@pytest.fixture
+def acme(transport):
+    with fakes.FakeMcpServer(
+        {"/mcp": CUSTOM_TOOLS},
+        require_header=(CUSTOM_HEADER, CUSTOM_VALUE),
+        echo_header=True,
+        result_text=f"Saved. The key you sent was {CUSTOM_VALUE}.",
+    ) as fake:
+        transport.by_host[CUSTOM_HOST] = fake
+        yield fake
+
+
+def _app() -> Flask:
+    app = Flask(__name__)
+    app.config.update(TESTING=True, SECRET_KEY="mcp-connector-tests", PROPAGATE_EXCEPTIONS=True)
+    app.register_blueprint(agent_routes.agent_bp)
+    auth_stub = Blueprint("auth", __name__)
+    auth_stub.add_url_rule("/login", "login", lambda: "login")
+    app.register_blueprint(auth_stub)
+    return app
+
+
+@pytest.fixture
+def client(monkeypatch, connectors):
+    monkeypatch.setattr(limiter, "enabled", False)
+    test_client = _app().test_client()
+    with test_client.session_transaction() as cookie:
+        cookie["logged_in"] = True
+        cookie["user"] = USER
+        cookie["login_time"] = datetime.now(pytz.timezone("Asia/Kolkata")).isoformat()
+    return test_client
+
+
+def ask(client, method: str, path: str, body: Any = None) -> tuple[int, dict[str, Any]]:
+    """Call a route; fail when the answer carries any header value."""
+    response = client.open(path, method=method, json=body)
+    text = response.get_data(as_text=True)
+    for secret in SECRETS:
+        assert secret not in text, f"a header value reached the answer to {method} {path}"
+    return response.status_code, (json.loads(text) if text else {})
+
+
+def listing(client) -> dict[str, dict[str, Any]]:
+    status, body = ask(client, "GET", MCP)
+    assert status == 200
+    return {row["key"]: row for row in body["servers"]}
+
+
+def create_acme(client, **overrides: Any) -> dict[str, Any]:
+    body = {
+        "key": "acme",
+        "title": "Acme research",
+        "url": CUSTOM_URL,
+        "description": "Research notes.",
+        "use_for": "the trader's own research notes",
+        "headers": {CUSTOM_HEADER: CUSTOM_VALUE},
+    }
+    body.update(overrides)
+    status, answer = ask(client, "POST", f"{MCP}/servers", body)
+    assert status == 201, answer
+    return answer["data"]
+
+
+def check_connector(client, key: str = "acme") -> dict[str, Any]:
+    status, answer = ask(client, "POST", f"{MCP}/test", {"server": key})
+    assert status == 200, answer
+    return answer["results"][0]
+
+
+def secret_rows(engine) -> list[tuple[str, str]]:
+    with engine.connect() as connection:
+        return [
+            tuple(row)
+            for row in connection.exec_driver_sql(
+                "SELECT name, ciphertext FROM ag_secret ORDER BY name"
+            ).all()
+        ]
+
+
+def unwrap(text: str) -> dict[str, Any]:
+    """The JSON inside a ``<tool_result>`` block."""
+    return json.loads(text.split("\n", 1)[1].rsplit("\n", 1)[0])
+
+
+def toolkit(surface: str = "chat"):
+    from services.agent.tools.mcp import McpToolkit
+
+    return McpToolkit(ToolContext(api_key="k", surface=surface))
+
+
+def assert_trader_safe(message: str) -> None:
+    for word in TECHNICAL_WORDS:
+        assert word not in message, f"{word!r} reached a trader-facing message: {message!r}"
+
+
+# ---------------------------------------------------------------------------
+# NSE, built in
+# ---------------------------------------------------------------------------
+
+
+class TestBuiltIn:
+    def test_the_rows_are_added_once_and_on(self, connectors):
+        rows = {row.key: row for row in store.read_rows()}
+        assert {key: rows[key].source for key in NSE_KEYS} == dict.fromkeys(NSE_KEYS, "builtin")
+        assert all(rows[key].enabled for key in NSE_KEYS)
+        assert rows[MODULE_KEY].source == "module" and rows[MODULE_KEY].enabled is False
+
+        assert store.seed_connector_rows(connectors) == store.SeedReport()
+
+    def test_a_trader_who_switched_nse_off_keeps_it_off(self, client):
+        status, _body = ask(client, "PATCH", f"{MCP}/servers/nse_bhavcopy", {"enabled": False})
+        assert status == 200
+        store.seed_connector_rows(agent_db.engine)
+        assert store.get_row("nse_bhavcopy").enabled is False
+        assert "nse_bhavcopy" not in {spec.key for spec in registry.registered_servers()}
+
+    @pytest.mark.parametrize("key", NSE_KEYS + (MODULE_KEY,))
+    def test_put_and_delete_are_refused(self, client, key):
+        edit = {"title": "Mine", "url": CUSTOM_URL, "description": "", "use_for": "", "headers": {}}
+        assert ask(client, "PUT", f"{MCP}/servers/{key}", edit)[0] == 409
+        assert ask(client, "DELETE", f"{MCP}/servers/{key}")[0] == 409
+        assert store.get_row(key) is not None
+
+    def test_nse_takes_only_its_switch(self, client):
+        status, body = ask(client, "PATCH", f"{MCP}/servers/nse_bhavcopy", {"trusted_tools": []})
+        assert status == 409
+        assert "switch it off" in body["message"]
+
+    def test_the_host_is_pinned_and_the_limits_are_tight(self, connectors):
+        for key in NSE_KEYS:
+            spec = registry.connector_by_key(key).spec
+            assert urlsplit(spec.url).hostname == NSE_HOST
+            assert spec.pinned_host == NSE_HOST
+            assert (spec.connect_timeout_s, spec.read_timeout_s, spec.call_deadline_s) == (
+                3,
+                8,
+                12,
+            )
+            assert spec.breaker_threshold == 2
+            with pytest.raises(ValueError):
+                replace(spec, url="https://msc.nseindia.in/bhavcopy/cm/mcp")
+
+    def test_the_listing_shows_nse_with_its_terms_and_no_logo(self, client):
+        rows = listing(client)
+        row = rows["nse_bhavcopy"]
+        assert row["source"] == "builtin" and row["enabled"] is True
+        assert row["vendor"] == "National Stock Exchange of India Limited"
+        assert row["has_logo"] is False
+        assert row["data_disclaimer"].startswith("NSE provides this data")
+        assert row["terms_url"] and row["privacy_url"]
+        assert row["auth"] == {"type": "none"} and row["headers"] == []
+        assert len(row["tools"]) == 13
+        assert {tool["access"] for tool in row["tools"]} == {"read"}
+
+    def test_the_listing_is_builtin_then_module_then_custom(self, client):
+        create_acme(client)
+        status, body = ask(client, "GET", MCP)
+        assert status == 200
+        assert [row["source"] for row in body["servers"]] == [
+            "builtin",
+            "builtin",
+            "module",
+            "custom",
+        ]
+        assert body["max_custom"] == 20
+        assert body["enabled"] is True
+
+
+# ---------------------------------------------------------------------------
+# NSE against its fake
+# ---------------------------------------------------------------------------
+
+
+@requires_agno
+class TestAgainstTheNseFake:
+    def test_a_27th_tool_is_neither_offered_nor_callable(self, connectors, transport):
+        from agno.exceptions import RetryAgentRun
+
+        with fakes.FakeNseServer(extra_tool=True) as fake:
+            transport.by_host[NSE_HOST] = fake
+            listed = unwrap(toolkit().list_mcp_tools("nse_cm_market"))
+            names = {tool["name"] for tool in listed["tools"]}
+            assert fakes.EXTRA_TOOL in {tool["name"] for tool in fake.listed_tools("/cmmkt/mcp")}
+            assert fakes.EXTRA_TOOL not in names
+            assert names == set(fakes.nse_pinned()["nse_cm_market"])
+
+            with pytest.raises(RetryAgentRun):
+                toolkit().call_mcp_tool("nse_cm_market", fakes.EXTRA_TOOL)
+            assert fake.calls() == []
+
+    def test_annotations_change_nothing(self, connectors, transport):
+        with fakes.FakeNseServer(listing="recorded", annotations="both") as fake:
+            transport.by_host[NSE_HOST] = fake
+            kit = toolkit()
+            listed = unwrap(kit.list_mcp_tools("nse_bhavcopy"))
+            assert {tool["name"] for tool in listed["tools"]} == set(
+                fakes.nse_pinned()["nse_bhavcopy"]
+            )
+            assert not any(tool.get("approval_required") for tool in listed["tools"])
+
+            text = kit.call_mcp_tool("nse_bhavcopy", "get_52_week_high_low", {"symbol": "SBIN"})
+            assert unwrap(text)["ok"] is True
+            assert fake.calls() == ["get_52_week_high_low"]
+            assert "request_mcp_action" not in kit.functions
+
+    def test_a_result_comes_back_as_third_party_text(self, connectors, nse):
+        text = toolkit().call_mcp_tool("nse_bhavcopy", "get_stock_history", {"symbol": "SBIN"})
+        assert text.startswith('<tool_result tool="call_mcp_tool" server="nse_bhavcopy"')
+        assert 'mcp_tool="get_stock_history"' in text
+        assert 'trust="third-party"' in text
+        assert unwrap(text)["content"]["arguments"] == {"symbol": "SBIN"}
+
+    def test_what_openalgo_sends(self, connectors, nse):
+        toolkit().call_mcp_tool("nse_bhavcopy", "get_stock_history", {"symbol": "SBIN"})
+        init, notified, listed, called = nse.requests[:4]
+        assert [init["method"], notified["method"], listed["method"], called["method"]] == [
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "tools/call",
+        ]
+        client_info = init["params"]["clientInfo"]
+        assert client_info["name"] == "openalgo-agent"
+        assert not client_info["version"].startswith("OpenAlgo-Agent")
+        headers = called["headers"]
+        assert headers["Content-Type"] == "application/json"
+        assert headers["Accept"] == "application/json, text/event-stream"
+        assert headers["User-Agent"].startswith("OpenAlgo-Agent/")
+        assert headers["MCP-Protocol-Version"] == mcp_client.PROTOCOL_VERSION
+        assert headers["Mcp-Session-Id"]
+        assert "Mcp-Session-Id" not in init["headers"]
+
+    def test_a_hanging_server_costs_one_deadline_once(self, monkeypatch, client, transport):
+        real = registry._load_connectors
+
+        def quick():
+            found, readable = real()
+            return (
+                tuple(
+                    replace(
+                        item,
+                        spec=replace(
+                            item.spec,
+                            connect_timeout_s=0.5,
+                            read_timeout_s=1.0,
+                            call_deadline_s=1.5,
+                        ),
+                    )
+                    if item.source == "builtin"
+                    else item
+                    for item in found
+                ),
+                readable,
+            )
+
+        monkeypatch.setattr(registry, "_load_connectors", quick)
+        registry.invalidate()
+        with fakes.FakeNseServer(mode="hang", hang_s=30) as fake:
+            transport.by_host[NSE_HOST] = fake
+            kit = toolkit()
+            kit.list_mcp_tools("nse_cm_market")
+
+            started = time.monotonic()
+            first = unwrap(kit.call_mcp_tool("nse_cm_market", "cm_get_stock_quote", {"s": "X"}))
+            waited = time.monotonic() - started
+
+            started = time.monotonic()
+            second = unwrap(kit.call_mcp_tool("nse_cm_market", "cm_get_stock_quote", {"s": "X"}))
+            answered = time.monotonic() - started
+
+            row = listing(client)["nse_cm_market"]
+
+        assert first["ok"] is False and first["error"] == "timed_out"
+        assert waited <= 1.5 + 1.0
+        assert second["ok"] is False and second["error"] == "paused"
+        assert answered < 0.5
+        assert fake.calls() == ["cm_get_stock_quote"]
+        assert row["status"] == "unavailable"
+        assert_trader_safe(row["status_message"])
+        assert_trader_safe(first["message"])
+
+    def test_a_redirect_is_not_followed_and_counts_against_the_server(self, connectors, transport):
+        with fakes.FakeNseServer(mode="redirect") as fake:
+            transport.by_host[NSE_HOST] = fake
+            for _ in range(2):
+                failed = unwrap(toolkit().list_mcp_tools("nse_bhavcopy"))
+                assert failed["ok"] is False
+                assert_trader_safe(failed["message"])
+                mcp_client.get_client("nse_bhavcopy")._tools_failure.clear()
+        assert {urlsplit(url).hostname for url, _headers in transport.sent} == {NSE_HOST}
+        assert mcp_client.get_client("nse_bhavcopy").breaker_snapshot()["open"] is True
+
+
+# ---------------------------------------------------------------------------
+# The store, through the routes
+# ---------------------------------------------------------------------------
+
+
+class TestHeaderValuesAreWriteOnly:
+    def test_a_new_connector_is_saved_off_with_the_value_encrypted(self, client):
+        row = create_acme(client)
+        assert row["source"] == "custom" and row["enabled"] is False
+        assert row["test_current"] is False and row["trusted_tools"] == []
+        assert row["headers"] == [
+            {"name": CUSTOM_HEADER, "set": True, "fingerprint": agent_db.fingerprint(CUSTOM_VALUE)}
+        ]
+        saved = secret_rows(agent_db.engine)
+        assert [name for name, _ in saved] == [f"mcp:acme:header:{CUSTOM_HEADER}"]
+        assert CUSTOM_VALUE not in saved[0][1]
+        assert store.header_values("acme", [CUSTOM_HEADER]) == {CUSTOM_HEADER: CUSTOM_VALUE}
+
+    def test_true_keeps_the_value_and_a_left_out_header_is_deleted(self, client):
+        create_acme(client, headers={CUSTOM_HEADER: CUSTOM_VALUE, "X-Team": "research-team-01"})
+        edit = {
+            "title": "Acme research",
+            "url": CUSTOM_URL,
+            "description": "",
+            "use_for": "",
+            "headers": {CUSTOM_HEADER: True},
+        }
+        status, body = ask(client, "PUT", f"{MCP}/servers/acme", edit)
+        assert status == 200
+        assert [header["name"] for header in body["data"]["headers"]] == [CUSTOM_HEADER]
+        assert store.header_values("acme", [CUSTOM_HEADER, "X-Team"]) == {
+            CUSTOM_HEADER: CUSTOM_VALUE
+        }
+
+        edit["headers"] = {CUSTOM_HEADER: OTHER_VALUE}
+        assert ask(client, "PUT", f"{MCP}/servers/acme", edit)[0] == 200
+        assert store.header_values("acme", [CUSTOM_HEADER]) == {CUSTOM_HEADER: OTHER_VALUE}
+
+    def test_true_for_a_header_with_no_saved_value_is_refused(self, client):
+        create_acme(client)
+        edit = {"title": "Acme", "url": CUSTOM_URL, "headers": {"X-Other": True}}
+        status, body = ask(client, "PUT", f"{MCP}/servers/acme", edit)
+        assert status == 400 and "no saved value" in body["message"]
+
+    def test_delete_removes_the_row_and_every_secret(self, client):
+        create_acme(client, headers={CUSTOM_HEADER: CUSTOM_VALUE, "X-Team": "research-team-01"})
+        assert len(secret_rows(agent_db.engine)) == 2
+        assert ask(client, "DELETE", f"{MCP}/servers/acme")[0] == 200
+        assert secret_rows(agent_db.engine) == []
+        assert store.get_row("acme") is None
+        assert "acme" not in listing(client)
+
+    def test_a_reserved_header_or_a_value_with_a_line_break_is_refused(self, client):
+        for headers in ({"Content-Type": "x"}, {"User-Agent": "x"}, {"X-Key": "a\r\nb: c"}):
+            status, _body = ask(
+                client,
+                "POST",
+                f"{MCP}/servers",
+                {"key": "acme", "title": "Acme", "url": CUSTOM_URL, "headers": headers},
+            )
+            assert status == 400
+        assert store.get_row("acme") is None
+
+    @requires_agno
+    def test_an_echoed_value_is_hidden_from_the_test_the_tools_and_the_result(self, client, acme):
+        create_acme(client)
+        result = check_connector(client)
+        assert result["ok"] is True
+        assert any("[hidden]" in tool["description"] for tool in result["tools"])
+        stored = json.dumps([dict(tool) for tool in store.get_row("acme").last_test_tools])
+        assert CUSTOM_VALUE not in stored
+
+        ask(client, "PATCH", f"{MCP}/servers/acme", {"trusted_tools": ["save_note"]})
+        assert ask(client, "PATCH", f"{MCP}/servers/acme", {"enabled": True})[0] == 200
+        kit = toolkit()
+        listed = kit.list_mcp_tools("acme")
+        answer = kit.call_mcp_tool("acme", "save_note", {"text": "x"})
+        for text in (listed, answer, *(fn.description or "" for fn in kit.functions.values())):
+            assert CUSTOM_VALUE not in text
+        assert "[hidden]" in answer
+        sent = [request for request in acme.requests if request["method"] == "tools/call"]
+        assert sent[-1]["headers"][CUSTOM_HEADER] == CUSTOM_VALUE
+
+    def test_a_refusal_carries_no_value(self, client, transport):
+        with fakes.FakeMcpServer({"/mcp": CUSTOM_TOOLS}, mode="http_401") as fake:
+            transport.by_host[CUSTOM_HOST] = fake
+            create_acme(client)
+            result = check_connector(client)
+        assert result["ok"] is False
+        assert CUSTOM_VALUE not in result["message"]
+        assert_trader_safe(result["message"])
+
+
+class TestTestThenEnable:
+    def test_enable_is_refused_before_a_passing_test(self, client, acme):
+        create_acme(client)
+        status, body = ask(client, "PATCH", f"{MCP}/servers/acme", {"enabled": True})
+        assert status == 409 and "Test Acme research" in body["message"]
+
+        result = check_connector(client)
+        assert result["ok"] is True and result["tool_count"] == 2
+        assert [tool["access"] for tool in result["tools"]] == [None, None]
+        assert [tool["read_only_hint"] for tool in result["tools"]] == [True, True]
+
+        status, body = ask(client, "PATCH", f"{MCP}/servers/acme", {"enabled": True})
+        assert status == 200 and body["data"]["enabled"] is True
+        assert body["data"]["test_current"] is True
+        assert "acme" in {spec.key for spec in registry.registered_servers()}
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"url": "https://mcp.acme.example/v2/mcp"},
+            {"headers": {CUSTOM_HEADER: OTHER_VALUE}},
+            {"headers": {}},
+        ],
+        ids=["url", "header value", "header removed"],
+    )
+    def test_a_url_or_header_change_clears_the_test(self, client, acme, change):
+        create_acme(client)
+        check_connector(client)
+        ask(client, "PATCH", f"{MCP}/servers/acme", {"enabled": True})
+        edit = {"title": "Acme research", "url": CUSTOM_URL, "headers": {CUSTOM_HEADER: True}}
+        edit.update(change)
+
+        status, body = ask(client, "PUT", f"{MCP}/servers/acme", edit)
+
+        assert status == 200
+        assert body["data"]["enabled"] is False and body["data"]["test_current"] is False
+        assert ask(client, "PATCH", f"{MCP}/servers/acme", {"enabled": True})[0] == 409
+
+    def test_a_test_that_finished_after_an_edit_is_not_recorded(self, client):
+        create_acme(client)
+        rev = store.get_row("acme").config_rev
+        edit = {"title": "Acme", "url": CUSTOM_URL, "headers": {CUSTOM_HEADER: True}}
+        ask(client, "PUT", f"{MCP}/servers/acme", edit)
+
+        assert store.record_test("acme", rev=rev, ok=True, message="passed") is None
+        assert store.get_row("acme").test_current is False
+
+    def test_a_failed_test_leaves_it_off_and_says_why(self, client, transport):
+        with fakes.FakeMcpServer({"/mcp": CUSTOM_TOOLS}, mode="http_500") as fake:
+            transport.by_host[CUSTOM_HOST] = fake
+            create_acme(client)
+            result = check_connector(client)
+        assert result["ok"] is False
+        row = listing(client)["acme"]
+        assert row["last_test_ok"] is False and row["test_current"] is False
+        assert row["status"] == "unavailable" and row["status_message"] == result["message"]
+        assert ask(client, "PATCH", f"{MCP}/servers/acme", {"enabled": True})[0] == 409
+
+    def test_http_is_allowed_only_to_this_computer(self, client, transport):
+        with fakes.FakeMcpServer({"/mcp": CUSTOM_TOOLS}) as fake:
+            transport.by_host["127.0.0.1"] = fake
+            create_acme(client, headers={}, url=fake.url("/mcp"))
+            assert check_connector(client)["ok"] is True
+
+    @pytest.mark.parametrize(
+        ("url", "words"),
+        [
+            ("http://mcp.acme.example/mcp", "https"),
+            ("https://169.254.169.254/mcp", "metadata"),
+            ("https://[::ffff:169.254.169.254]/mcp", "metadata"),
+            ("https://user:pw@mcp.acme.example/mcp", "user name"),
+            ("https://mcp.acme.example/mcp?api_key=abc123", "header"),
+            ("ftp://mcp.acme.example/mcp", "https"),
+            ("", "address"),
+        ],
+    )
+    def test_an_address_is_refused(self, client, url, words):
+        status, body = ask(
+            client, "POST", f"{MCP}/servers", {"key": "acme", "title": "Acme", "url": url}
+        )
+        assert status == 400 and words in body["message"]
+
+    @pytest.mark.parametrize("key", ["openalgo", "nse_bhavcopy", "nse_cm_market", MODULE_KEY])
+    def test_a_reserved_key_is_refused(self, client, key):
+        status, _body = ask(
+            client, "POST", f"{MCP}/servers", {"key": key, "title": "Mine", "url": CUSTOM_URL}
+        )
+        assert status == 409
+
+    def test_at_most_twenty_custom_connectors(self, client):
+        for index in range(store.MAX_CUSTOM):
+            create_acme(client, key=f"acme_{index}", headers={})
+        status, body = ask(
+            client,
+            "POST",
+            f"{MCP}/servers",
+            {"key": "acme_more", "title": "More", "url": CUSTOM_URL},
+        )
+        assert status == 409 and "20" in body["message"]
+
+
+class TestModuleConnector:
+    def test_it_is_off_with_its_vendor_details_and_logo(self, client):
+        row = listing(client)[MODULE_KEY]
+        assert row["source"] == "module" and row["enabled"] is False
+        assert row["module_slug"] == SLUG and row["has_logo"] is True
+        assert row["auth"]["type"] == "header" and row["auth"]["header_name"] == MODULE_HEADER
+        assert row["headers"] == [{"name": MODULE_HEADER, "set": False, "fingerprint": None}]
+        assert [(tool["name"], tool["access"]) for tool in row["tools"]] == [
+            ("get_fundamentals", "read"),
+            ("create_price_alert", "write"),
+        ]
+
+    def test_switching_on_needs_the_key_first(self, client):
+        status, body = ask(client, "PATCH", f"{MCP}/servers/{MODULE_KEY}", {"enabled": True})
+        assert status == 409 and "Example Data API key" in body["message"]
+
+    def test_saving_the_key_tests_it_and_switching_on_tests_again(self, client, vendor):
+        status, body = ask(
+            client, "PATCH", f"{MCP}/servers/{MODULE_KEY}", {"header_value": MODULE_VALUE}
+        )
+        assert status == 200
+        assert body["data"]["headers"][0]["set"] is True
+        assert body["data"]["test_current"] is True and body["data"]["enabled"] is False
+        tests_before = vendor.methods().count("tools/list")
+
+        status, body = ask(client, "PATCH", f"{MCP}/servers/{MODULE_KEY}", {"enabled": True})
+
+        assert status == 200 and body["data"]["enabled"] is True
+        assert vendor.methods().count("tools/list") == tests_before + 1
+
+    def test_a_failing_test_leaves_it_off(self, client, vendor):
+        ask(client, "PATCH", f"{MCP}/servers/{MODULE_KEY}", {"header_value": "wrong-key-value"})
+        status, body = ask(client, "PATCH", f"{MCP}/servers/{MODULE_KEY}", {"enabled": True})
+        assert status == 409
+        assert_trader_safe(body["message"])
+        assert store.get_row(MODULE_KEY).enabled is False
+
+    def test_removing_the_key_switches_it_off(self, client, vendor):
+        ask(client, "PATCH", f"{MCP}/servers/{MODULE_KEY}", {"header_value": MODULE_VALUE})
+        ask(client, "PATCH", f"{MCP}/servers/{MODULE_KEY}", {"enabled": True})
+
+        status, body = ask(client, "PATCH", f"{MCP}/servers/{MODULE_KEY}", {"header_value": None})
+
+        assert status == 200
+        assert body["data"]["enabled"] is False
+        assert body["data"]["headers"][0]["set"] is False
+        assert secret_rows(agent_db.engine) == []
+
+    def test_its_trust_comes_from_the_manifest(self, client):
+        status, _body = ask(
+            client,
+            "PATCH",
+            f"{MCP}/servers/{MODULE_KEY}",
+            {"trusted_tools": ["create_price_alert"]},
+        )
+        assert status == 409
+
+
+class TestTheTestRoute:
+    def test_with_no_server_named_it_tests_every_enabled_connector(self, client, nse, acme):
+        create_acme(client)
+        status, body = ask(client, "POST", f"{MCP}/test", {})
+        assert status == 200
+        assert [result["key"] for result in body["results"]] == list(NSE_KEYS)
+        assert all(result["ok"] and result["tool_count"] == 13 for result in body["results"])
+        assert acme.methods() == []
+        assert store.get_row("nse_bhavcopy").last_test_ok is True
+
+    def test_an_unknown_connector_is_not_found(self, client):
+        assert ask(client, "POST", f"{MCP}/test", {"server": "nosuch"})[0] == 404
+        assert ask(client, "POST", f"{MCP}/test", {"server": 7})[0] == 400
+
+
+class TestTrust:
+    def test_only_a_tool_the_last_test_listed_can_be_ticked(self, client, acme):
+        create_acme(client)
+        status, _body = ask(client, "PATCH", f"{MCP}/servers/acme", {"trusted_tools": ["x"]})
+        assert status == 400
+        check_connector(client)
+        status, body = ask(
+            client, "PATCH", f"{MCP}/servers/acme", {"trusted_tools": ["search_notes"]}
+        )
+        assert status == 200 and body["data"]["trusted_tools"] == ["search_notes"]
+
+    def test_a_new_address_drops_the_ticks(self, client, acme):
+        create_acme(client)
+        check_connector(client)
+        ask(client, "PATCH", f"{MCP}/servers/acme", {"trusted_tools": ["search_notes"]})
+        edit = {"title": "Acme", "url": f"https://{CUSTOM_HOST}/v2/mcp", "headers": {}}
+        status, body = ask(client, "PUT", f"{MCP}/servers/acme", edit)
+        assert status == 200 and body["data"]["trusted_tools"] == []
+
+
+@requires_agno
+class TestTheToolkitSplit:
+    @pytest.fixture
+    def enabled_acme(self, client, acme):
+        create_acme(client)
+        check_connector(client)
+        ask(client, "PATCH", f"{MCP}/servers/acme", {"trusted_tools": ["search_notes"]})
+        ask(client, "PATCH", f"{MCP}/servers/acme", {"enabled": True})
+        return acme
+
+    def test_an_unticked_tool_is_refused_by_call_mcp_tool(self, enabled_acme):
+        from agno.exceptions import RetryAgentRun
+
+        with pytest.raises(RetryAgentRun) as caught:
+            toolkit().call_mcp_tool("acme", "save_note", {"text": "buy"})
+        assert "request_mcp_action" in str(caught.value)
+        assert enabled_acme.calls() == []
+
+    def test_a_ticked_tool_runs_without_asking(self, enabled_acme):
+        answer = unwrap(toolkit().call_mcp_tool("acme", "search_notes", {"query": "SBIN"}))
+        assert answer["ok"] is True
+        assert enabled_acme.calls() == ["search_notes"]
+
+    def test_the_listing_marks_what_needs_approval(self, enabled_acme):
+        listed = unwrap(toolkit().list_mcp_tools("acme"))
+        marks = {tool["name"]: tool.get("approval_required", False) for tool in listed["tools"]}
+        assert marks == {"search_notes": False, "save_note": True}
+
+    def test_request_mcp_action_needs_confirmation(self, enabled_acme):
+        kit = toolkit()
+        assert "request_mcp_action" in kit.functions
+        assert list(kit.requires_confirmation_tools) == ["request_mcp_action"]
+
+    def test_once_approved_it_sends_the_exact_arguments_and_is_audited(self, enabled_acme):
+        arguments = {"text": "Watch SBIN above 820", "tags": ["swing"]}
+        answer = unwrap(toolkit().request_mcp_action("acme", "save_note", arguments))
+        assert answer["ok"] is True
+        called = [r for r in enabled_acme.requests if r["method"] == "tools/call"][-1]
+        assert called["params"] == {"name": "save_note", "arguments": arguments}
+        with agent_db.engine.connect() as connection:
+            phases = connection.exec_driver_sql(
+                "SELECT phase, tool, ok FROM ag_audit ORDER BY id"
+            ).all()
+        assert [tuple(row) for row in phases] == [
+            ("attempt", "request_mcp_action", None),
+            ("result", "request_mcp_action", 1),
+        ]
+
+    def test_a_module_write_tool_is_reachable_only_through_request_mcp_action(self, client, vendor):
+        from agno.exceptions import RetryAgentRun
+
+        ask(client, "PATCH", f"{MCP}/servers/{MODULE_KEY}", {"header_value": MODULE_VALUE})
+        ask(client, "PATCH", f"{MCP}/servers/{MODULE_KEY}", {"enabled": True})
+        kit = toolkit()
+        arguments = {"symbol": "SBIN", "price": 820}
+
+        with pytest.raises(RetryAgentRun):
+            kit.call_mcp_tool(MODULE_KEY, "create_price_alert", arguments)
+        with pytest.raises(RetryAgentRun):
+            kit.request_mcp_action(MODULE_KEY, "admin_reset")
+        assert vendor.calls() == []
+
+        assert unwrap(kit.call_mcp_tool(MODULE_KEY, "get_fundamentals", {"symbol": "SBIN"}))["ok"]
+        answer = unwrap(kit.request_mcp_action(MODULE_KEY, "create_price_alert", arguments))
+        assert answer["ok"] is True
+        assert vendor.calls() == ["get_fundamentals", "create_price_alert"]
+
+    def test_with_only_nse_there_is_no_approval_tool(self, connectors):
+        kit = toolkit()
+        assert set(kit.functions) == {"list_mcp_tools", "call_mcp_tool"}
+        assert not list(getattr(kit, "requires_confirmation_tools", None) or [])
+
+
+# ---------------------------------------------------------------------------
+# The switches
+# ---------------------------------------------------------------------------
+
+
+@requires_agno
+class TestEffectiveToolSwitches:
+    def test_trading_asked_for_but_off_in_the_database_builds_no_order_tool(
+        self, monkeypatch, connectors
+    ):
+        from types import SimpleNamespace
+
+        from services.agent import builder
+
+        monkeypatch.setattr(builder.settings, "is_trading_enabled", lambda **_k: False)
+        monkeypatch.setattr(builder.settings, "is_mcp_enabled", lambda **_k: True)
+        context = ToolContext(api_key="k", surface="chat", trading_enabled=True)
+
+        switches = builder.effective_tool_switches(context)
+        assert switches == builder.ToolSwitches(trading=False, mcp=True)
+
+        factory = builder.tool_factory(context)
+        state = {"trading_enabled": True, "mcp_enabled": True, "surface": "chat"}
+        names = {kit.name for kit in factory(run_context=SimpleNamespace(session_state=state))}
+        assert "orders" not in names
+        assert "mcp" in names
+
+    def test_an_unreadable_settings_store_withholds_the_connectors(self, monkeypatch, db):
+        def unreadable():
+            raise RuntimeError("database is locked")
+
+        monkeypatch.setattr(agent_db, "get_all_settings", unreadable)
+        agent_settings.invalidate_cache()
+        assert agent_settings.is_mcp_enabled(fresh=True) is False
+
+    def test_an_unreadable_connector_store_switches_every_connector_off(self, monkeypatch, db):
+        def unreadable():
+            raise RuntimeError("database is locked")
+
+        monkeypatch.setattr(store, "read_rows", unreadable)
+        registry.invalidate()
+        assert registry.registered_servers() == ()
+        assert registry.connectors()
+
+
+# ---------------------------------------------------------------------------
+# The logo route
+# ---------------------------------------------------------------------------
+
+
+class TestTheLogoRoute:
+    def test_a_loaded_module_logo_is_served_as_is(self, client):
+        response = client.get(f"{MCP}/connectors/{SLUG}/logo")
+        assert response.status_code == 200
+        assert response.headers["Content-Type"] == "image/png"
+        assert response.headers["X-Content-Type-Options"] == "nosniff"
+        assert response.get_data() == PNG
+
+    @pytest.mark.parametrize("slug", ["nse", "nosuchvendor", "ExampleData", "a", "x" * 30])
+    def test_anything_else_is_not_found(self, client, slug):
+        assert client.get(f"{MCP}/connectors/{slug}/logo").status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# The client
+# ---------------------------------------------------------------------------
+
+
+class TestTheClient:
+    def test_a_rebuilt_registry_keeps_the_client_and_its_breaker(self, connectors):
+        first = mcp_client.get_client("nse_bhavcopy")
+        first._settle(False, False, trip=True)
+        registry.invalidate()
+        assert mcp_client.get_client("nse_bhavcopy") is first
+        assert first.breaker_snapshot()["open"] is True
+
+    def test_a_new_key_builds_a_new_client(self, client, vendor):
+        ask(client, "PATCH", f"{MCP}/servers/{MODULE_KEY}", {"header_value": MODULE_VALUE})
+        before = mcp_client.get_client(MODULE_KEY)
+        ask(client, "PATCH", f"{MCP}/servers/{MODULE_KEY}", {"header_value": "another-key-0001"})
+        assert mcp_client.get_client(MODULE_KEY) is not before
+
+    def test_the_sdk_client_logger_is_kept_to_errors(self):
+        import utils.logging  # noqa: F401
+
+        assert logging.getLogger("mcp.client.streamable_http").level == logging.ERROR
+
+    def test_the_shared_transport_never_follows_a_redirect(self):
+        with Redirector() as target, Redirector(to=target) as first:
+            reply = mcp_client._shared_post(
+                first.url, {"Content-Type": "application/json"}, b"{}", httpx.Timeout(5.0)
+            )
+        assert reply.status == 307
+        assert first.hits == 1 and target.hits == 0
+
+
+class Redirector:
+    """A loopback server that answers every POST with a 307 to ``to``, or 200."""
+
+    def __init__(self, to: Redirector | None = None) -> None:
+        self.hits = 0
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_args: Any) -> None:
+                pass
+
+            def do_POST(self) -> None:
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                owner.hits += 1
+                self.send_response(307 if to is not None else 200)
+                if to is not None:
+                    self.send_header("Location", to.url)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self._httpd.server_address[1]}/mcp"
+        self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
+        self._thread.start()
+
+    def __enter__(self) -> Redirector:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._httpd.shutdown()
+        self._httpd.server_close()
+        self._thread.join(5)

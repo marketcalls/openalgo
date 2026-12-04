@@ -35,8 +35,12 @@ and were removed from the registry for it. A server can behave that way, so:
 * a timeout, a transport error or a 5xx is retried at most ``max_retries``
   times, and only while the deadline still has room for it;
 * a per-server **circuit breaker** pauses a server after
-  ``breaker_threshold`` consecutive failed operations, answers "unavailable" at
-  once for ``breaker_cooldown_s``, then lets one call through to test it;
+  ``breaker_threshold`` consecutive failed operations, or at once after one
+  that ran out its whole deadline, answers "unavailable" at once for
+  ``breaker_cooldown_s``, then lets one call through to test it. So a server
+  that hangs costs one call deadline, once, and every turn after it is
+  answered straight away;
+* a redirect is never followed, and counts as a refusal;
 * the tool list is cached for ``tools_cache_ttl_s`` and a failed fetch is
   remembered for ``negative_cache_ttl_s``.
 
@@ -44,13 +48,22 @@ Errors are typed (:class:`McpUnreachable`, :class:`McpTimedOut`,
 :class:`McpToolError`, :class:`McpProtocolError`) and each carries a sentence a
 trader can read. Status codes and protocol detail go to the log only.
 
+Header values
+-------------
+
+A connector's header values are read from ``ag_secret`` once per operation,
+sent, and removed from everything the server sends back (tool names,
+descriptions, results and error text) before any of it is parsed, logged or
+returned. A server that echoes the key it was sent cannot hand it to the
+model, the page or the log.
+
 Resources
 ---------
 
 No thread, no client and no socket is created here. Module state is one
-:class:`McpClient` per registered server, built lazily and bounded by
-:data:`~services.agent.mcp.registry.MCP_SERVERS`, and each client's caches are
-``LockedTTLCache`` instances of size one. Locks are real
+:class:`McpClient` per connector, built lazily and bounded by the connectors
+:func:`~services.agent.mcp.registry.connectors` lists, and each client's caches
+are ``LockedTTLCache`` instances of size one. Locks are real
 (``utils.real_threading``) because the agent's real thread and a green request
 handler (the settings page's connection test) both touch this state; every
 critical section is in-memory bookkeeping and no I/O happens under one.
@@ -63,12 +76,12 @@ import itertools
 import json
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
 
-from services.agent.mcp.registry import McpServerSpec, registered_servers, server_by_key
+from services.agent.mcp.registry import McpServerSpec, connector_by_key, registered_servers
 from utils import real_threading
 from utils.logging import get_logger
 from utils.thread_safe_cache import LockedTTLCache
@@ -88,7 +101,9 @@ __all__ = [
     "ServerCheck",
     "ToolResult",
     "check_servers",
+    "forget_client",
     "get_client",
+    "peek_client",
     "reset_clients",
 ]
 
@@ -111,14 +126,43 @@ MAX_RESPONSE_CHARS = 2_000_000
 _ARGUMENT_ERROR_CODES = frozenset({-32602, -32601})
 
 
-def _user_agent() -> str:
-    """The User-Agent sent on every request, naming the platform and version."""
+#: What replaces a header value anywhere in a server's reply.
+HIDDEN = "[hidden]"
+
+#: A header value shorter than this is not searched for in replies: replacing
+#: every "ab" in a tool result would corrupt it and protect nothing.
+_MIN_REDACTED_CHARS = 4
+
+
+def _version() -> str:
+    """This platform's version, or "" when it cannot be read."""
     try:
         from utils.version import get_version
 
-        return f"OpenAlgo-Agent/{get_version()}"
+        return str(get_version())
     except Exception:
-        return "OpenAlgo-Agent"
+        return ""
+
+
+def _user_agent() -> str:
+    """The User-Agent sent on every request, naming the platform and version."""
+    version = _version()
+    return f"OpenAlgo-Agent/{version}" if version else "OpenAlgo-Agent"
+
+
+def _scrub(value: Any, secrets: tuple[str, ...]) -> Any:
+    """``value`` with every header value replaced by :data:`HIDDEN`, at any depth."""
+    if not secrets:
+        return value
+    if isinstance(value, str):
+        for secret in secrets:
+            value = value.replace(secret, HIDDEN)
+        return value
+    if isinstance(value, Mapping):
+        return {_scrub(key, secrets): _scrub(item, secrets) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_scrub(item, secrets) for item in value]
+    return value
 
 
 # ---------------------------------------------------------------------------
@@ -211,12 +255,12 @@ class McpProtocolError(McpError):
 
     @property
     def is_refusal(self) -> bool:
-        """True for a 4xx other than 404, such as a firewall's 403.
+        """True for a redirect, or a 4xx other than 404 such as a firewall's 403.
 
         A 404 is excluded because it is how a server says a session expired,
         which the client answers by initialising again.
         """
-        return 400 <= self.status < 500 and self.status != 404
+        return 300 <= self.status < 400 or (400 <= self.status < 500 and self.status != 404)
 
 
 class _SessionExpired(Exception):
@@ -262,6 +306,24 @@ class _Reply:
 #: ``post(url, headers, body, timeout) -> _Reply``. Injected in tests.
 PostFn = Callable[[str, Mapping[str, str], bytes, httpx.Timeout], _Reply]
 
+#: Returns a connector's header values, read when an operation starts.
+HeadersFn = Callable[[], Mapping[str, str]]
+
+
+@dataclass(frozen=True)
+class _Call:
+    """One operation's deadline and the connector headers it sends.
+
+    Attributes:
+        deadline: Monotonic time the whole operation must finish by.
+        headers: The connector's own headers, sent with every request.
+        secrets: Their values, longest first, removed from every reply.
+    """
+
+    deadline: float
+    headers: Mapping[str, str] = field(default_factory=dict)
+    secrets: tuple[str, ...] = ()
+
 
 def _shared_post(
     url: str, headers: Mapping[str, str], body: bytes, timeout: httpx.Timeout
@@ -294,7 +356,7 @@ def _shared_post(
         started["sent"] = True
 
         response = get_httpx_client().post(
-            url, content=body, headers=dict(headers), timeout=timeout
+            url, content=body, headers=dict(headers), timeout=timeout, follow_redirects=False
         )
         # Decoded explicitly as UTF-8. Tool descriptions carry the rupee sign,
         # and a text/event-stream with no charset must not fall back to a
@@ -413,6 +475,7 @@ class ServerCheck:
         tool_count: Tools offered after the allowlist and denylist.
         message: A sentence for the settings page.
         server_name: The name the server reported, when it answered.
+        tools: The tools offered, as listed, with header values removed.
     """
 
     key: str
@@ -422,6 +485,7 @@ class ServerCheck:
     tool_count: int = 0
     message: str = ""
     server_name: str = ""
+    tools: tuple[Mapping[str, Any], ...] = field(default=(), compare=False, repr=False)
 
     def as_dict(self) -> dict[str, Any]:
         """JSON-safe form for a route."""
@@ -475,6 +539,8 @@ class McpClient:
         spec: The server.
         post: Transport function. Defaults to the shared client on the hub.
         clock: Monotonic clock, injectable for tests of the breaker and caches.
+        headers: Returns the connector's header values; called once per
+            operation. None for a connector that sends none.
     """
 
     def __init__(
@@ -483,13 +549,16 @@ class McpClient:
         *,
         post: PostFn | None = None,
         clock: Callable[[], float] = time.monotonic,
+        headers: HeadersFn | None = None,
     ) -> None:
         self.spec = spec
         self._post: PostFn = post or _shared_post
         self._clock = clock
+        self._headers = headers
         self._lock = real_threading.Lock()
         self._breaker = _Breaker()
         self._session = _Session()
+        self._outage: str | None = None
         self._ids = itertools.count(1)
         self._tools: LockedTTLCache = LockedTTLCache(
             maxsize=1, ttl=spec.tools_cache_ttl_s, timer=clock
@@ -544,9 +613,13 @@ class McpClient:
             if not isinstance(item, Mapping):
                 continue
             name = item.get("name")
-            if not isinstance(name, str) or not name or not self.spec.offers(name):
+            if not isinstance(name, str) or not name or HIDDEN in name:
+                continue
+            if not self.spec.offers(name):
                 continue
             tools.append(dict(item))
+            if len(tools) >= self.spec.max_tools:
+                break
         snapshot = tuple(tools)
         self._tools.fill("tools", snapshot, generation)
         self._tools_failure.invalidate()
@@ -621,6 +694,7 @@ class McpClient:
             tool_count=len(tools),
             message=f"{self.spec.title} answered and offers {len(tools)} tools.",
             server_name=server_name,
+            tools=tools,
         )
 
     def breaker_snapshot(self) -> dict[str, Any]:
@@ -638,6 +712,26 @@ class McpClient:
             "open": open_until > now,
             "retry_after_s": max(0.0, open_until - now),
         }
+
+    def status(self) -> tuple[str, str | None]:
+        """Whether the connector is answering, as the settings page shows it.
+
+        Returns:
+            ``("unavailable", sentence)`` while the breaker is open or the last
+            operation failed, else ``("available", None)``.
+        """
+        breaker = self.breaker_snapshot()
+        with self._lock:
+            outage = self._outage
+        if breaker["open"]:
+            return (
+                "unavailable",
+                f"{self.spec.title} has not been answering, so OpenAlgo is not calling it for "
+                f"about {int(breaker['retry_after_s']) + 1} seconds. {self._side()}",
+            )
+        if outage:
+            return "unavailable", outage
+        return "available", None
 
     # -- breaker --------------------------------------------------------------
 
@@ -670,13 +764,15 @@ class McpClient:
             retry_after_s=retry_after,
         )
 
-    def _settle(self, ok: bool, trial: bool) -> None:
+    def _settle(self, ok: bool, trial: bool, *, trip: bool = False) -> None:
         """Record an operation's outcome on the breaker.
 
         Args:
             ok: True when the server answered (a tool error still counts as an
                 answer).
             trial: True when this was the half-open trial.
+            trip: Open the breaker now, whatever the count: the operation ran
+                out its whole deadline, and the next turn must not wait again.
         """
         now = self._clock()
         with self._lock:
@@ -688,6 +784,8 @@ class McpClient:
                 breaker.open_until = 0.0
                 return
             breaker.failures += 1
+            if trip:
+                breaker.failures = max(breaker.failures, self.spec.breaker_threshold)
             opened = breaker.failures >= self.spec.breaker_threshold
             if opened:
                 breaker.open_until = now + self.spec.breaker_cooldown_s
@@ -716,10 +814,10 @@ class McpClient:
             McpError: Any subclass.
         """
         trial = self._admit(force)
-        deadline = self._clock() + self.spec.call_deadline_s
         started = self._clock()
         try:
-            result = self._in_session(method, params, deadline)
+            call = self._new_call()
+            result = self._in_session(method, params, call)
         except McpBusy:
             # This platform's hub could not send the request, so the server was
             # never asked. Neither an answer nor an outage: free the trial slot
@@ -735,7 +833,8 @@ class McpClient:
             outage = isinstance(exc, (McpUnreachable, McpTimedOut)) or (
                 isinstance(exc, McpProtocolError) and exc.is_refusal
             )
-            self._settle(not outage, trial)
+            self._settle(not outage, trial, trip=isinstance(exc, McpTimedOut))
+            self._note_outage(str(exc) if outage else None)
             if outage:
                 logger.warning(
                     "MCP %s %s failed after %d ms: %s",
@@ -751,6 +850,7 @@ class McpClient:
                     self._breaker.probing = False
             raise
         self._settle(True, trial)
+        self._note_outage(None)
         logger.info(
             "MCP %s %s answered in %d ms",
             self.spec.key,
@@ -759,12 +859,50 @@ class McpClient:
         )
         return result
 
-    def _in_session(self, method: str, params: Mapping[str, Any], deadline: float) -> Any:
+    def _new_call(self) -> _Call:
+        """Start an operation: its deadline, and the header values read now.
+
+        Raises:
+            McpBusy: The saved values could not be read. The server was not
+                asked, so the breaker is left alone.
+        """
+        values: dict[str, str] = {}
+        if self._headers is not None:
+            try:
+                values = {str(name): str(value) for name, value in self._headers().items()}
+            except Exception as exc:
+                logger.error(
+                    "Could not read the header values of MCP connector %s: %s",
+                    self.spec.key,
+                    type(exc).__name__,
+                )
+                raise McpBusy(
+                    f"OpenAlgo could not read the saved key for {self.spec.title}. Nothing was "
+                    "sent; try again in a moment.",
+                    server=self.spec.key,
+                    detail="header values unreadable",
+                ) from None
+        secrets = tuple(
+            sorted(
+                {value for value in values.values() if len(value) >= _MIN_REDACTED_CHARS},
+                key=len,
+                reverse=True,
+            )
+        )
+        return _Call(
+            deadline=self._clock() + self.spec.call_deadline_s, headers=values, secrets=secrets
+        )
+
+    def _note_outage(self, message: str | None) -> None:
+        with self._lock:
+            self._outage = message
+
+    def _in_session(self, method: str, params: Mapping[str, Any], call: _Call) -> Any:
         """Send a request, initialising first and once more if the session expired."""
         for attempt in range(2):
-            session_id = self._ensure_session(deadline)
+            session_id = self._ensure_session(call)
             try:
-                return self._rpc(method, params, session_id, deadline)
+                return self._rpc(method, params, session_id, call)
             except _SessionExpired:
                 with self._lock:
                     if self._session.session_id == session_id:
@@ -777,7 +915,7 @@ class McpClient:
                 ) from None
         raise self._protocol_error("could not hold a session")  # pragma: no cover
 
-    def _ensure_session(self, deadline: float) -> str | None:
+    def _ensure_session(self, call: _Call) -> str | None:
         """Return the live session id, running ``initialize`` when there is none."""
         with self._lock:
             if self._session.initialized:
@@ -792,15 +930,15 @@ class McpClient:
                 "params": {
                     "protocolVersion": PROTOCOL_VERSION,
                     "capabilities": {},
-                    "clientInfo": {"name": "openalgo-agent", "version": _user_agent()},
+                    "clientInfo": {"name": "openalgo-agent", "version": _version() or "unknown"},
                 },
             },
             None,
-            deadline,
+            call,
         )
         if reply.status == 404:
             raise self._protocol_error("refused to start a session", detail="initialize 404")
-        message = self._decode(reply, request_id)
+        message = self._decode(reply, request_id, call)
         result = self._result_of(message, "initialize")
         session_id = reply.headers.get("mcp-session-id") or None
 
@@ -809,9 +947,7 @@ class McpClient:
         # The spec requires this notification before any other request. A
         # server that answers it with an error has still given us a session,
         # so its status is not checked; a transport failure still raises.
-        self._send(
-            {"jsonrpc": _JSONRPC, "method": "notifications/initialized"}, session_id, deadline
-        )
+        self._send({"jsonrpc": _JSONRPC, "method": "notifications/initialized"}, session_id, call)
 
         with self._lock:
             self._session = _Session(
@@ -822,7 +958,7 @@ class McpClient:
         return session_id
 
     def _rpc(
-        self, method: str, params: Mapping[str, Any], session_id: str | None, deadline: float
+        self, method: str, params: Mapping[str, Any], session_id: str | None, call: _Call
     ) -> Any:
         """Send one request inside an established session and return its result.
 
@@ -834,31 +970,33 @@ class McpClient:
         reply = self._send(
             {"jsonrpc": _JSONRPC, "id": request_id, "method": method, "params": dict(params)},
             session_id,
-            deadline,
+            call,
         )
         if session_id and (
             reply.status == 404 or (reply.status == 400 and "session" in reply.text[:500].lower())
         ):
             raise _SessionExpired()
-        message = self._decode(reply, request_id)
+        message = self._decode(reply, request_id, call)
         return self._result_of(message, method)
 
-    def _send(self, payload: Mapping[str, Any], session_id: str | None, deadline: float) -> _Reply:
+    def _send(self, payload: Mapping[str, Any], session_id: str | None, call: _Call) -> _Reply:
         """POST one message, retrying a timeout, transport error or 5xx once.
 
         Args:
             payload: The JSON-RPC message.
             session_id: The session header to send, if any.
-            deadline: Monotonic time the whole operation must finish by.
+            call: The operation's deadline and connector headers.
 
         Returns:
-            The reply, whose status is below 500.
+            The reply, whose status is below 300.
 
         Raises:
             McpError: The last failure once attempts or time ran out.
         """
+        deadline = call.deadline
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         headers = {
+            **call.headers,
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
             "User-Agent": _user_agent(),
@@ -903,6 +1041,7 @@ class McpClient:
                 retried, because that request may still be running on the hub.
             McpBusy: This platform's web server could not take the request.
             McpUnreachable: A 429, which is not retried.
+            McpProtocolError: A redirect, which is never followed.
         """
         try:
             reply = self._post(self.spec.url, headers, body, timeout)
@@ -919,6 +1058,14 @@ class McpClient:
 
         if reply.status >= 500:
             raise _Retryable(self._unreachable(f"HTTP {reply.status}"))
+        if 300 <= reply.status < 400:
+            raise McpProtocolError(
+                f"{self.spec.title} tried to send this platform to a different address, which "
+                f"OpenAlgo never follows. {self._side()} Try again later.",
+                server=self.spec.key,
+                detail=f"HTTP {reply.status} redirect not followed",
+                status=reply.status,
+            )
         if reply.status == 429:
             raise McpUnreachable(
                 f"{self.spec.title} asked this platform to slow down. Wait a minute and try again.",
@@ -929,8 +1076,8 @@ class McpClient:
 
     # -- decoding ---------------------------------------------------------------
 
-    def _decode(self, reply: _Reply, request_id: int) -> Mapping[str, Any]:
-        """Turn a reply into the JSON-RPC response to ``request_id``.
+    def _decode(self, reply: _Reply, request_id: int, call: _Call) -> Mapping[str, Any]:
+        """Turn a reply into the JSON-RPC response to ``request_id``, header values removed.
 
         Raises:
             McpProtocolError: A 4xx, an unreadable body, or no response in it.
@@ -938,7 +1085,7 @@ class McpClient:
         if reply.status >= 400:
             raise self._protocol_error(
                 "refused the request",
-                detail=f"HTTP {reply.status}: {reply.text[:200]!r}",
+                detail=f"HTTP {reply.status}: {_scrub(reply.text, call.secrets)[:200]!r}",
                 status=reply.status,
             )
         if len(reply.text) > MAX_RESPONSE_CHARS:
@@ -958,7 +1105,7 @@ class McpClient:
         message = _pick_response(messages, request_id)
         if message is None:
             raise self._protocol_error("sent no answer to the request", detail="no response")
-        return message
+        return _scrub(message, call.secrets)
 
     def _result_of(self, message: Mapping[str, Any], method: str) -> Any:
         """Return a response's ``result``, or raise its ``error`` as a typed one.
@@ -1060,26 +1207,53 @@ _clients_lock = real_threading.Lock()
 _clients: dict[str, McpClient] = {}
 
 
-def get_client(key: str) -> McpClient | None:
-    """The shared client for one registered server, built on first use.
+def _stored_headers(spec: McpServerSpec) -> HeadersFn:
+    """Read a connector's header values from ``ag_secret`` when an operation starts."""
 
-    Bounded by the registry: a key that names no server builds nothing.
+    def read() -> Mapping[str, str]:
+        from services.agent.mcp import store
+
+        return store.header_values(spec.key, spec.header_names)
+
+    return read
+
+
+def get_client(key: str) -> McpClient | None:
+    """The shared client for one connector, enabled or not, built on first use.
+
+    Bounded by the registry: a key that names no connector builds nothing. A
+    client is kept while its connector's spec is unchanged, so the registry's
+    periodic rebuild keeps its session, breaker and caches; a changed address,
+    header or limit builds a new one.
 
     Args:
-        key: The server key.
+        key: The connector key.
 
     Returns:
         The client, or None for an unknown key.
     """
-    spec = server_by_key(key)
-    if spec is None:
+    connector = connector_by_key(key)
+    if connector is None:
         return None
+    spec = connector.spec
     with _clients_lock:
         client = _clients.get(spec.key)
-        if client is None or client.spec is not spec:
-            client = McpClient(spec)
+        if client is None or client.spec != spec:
+            client = McpClient(spec, headers=_stored_headers(spec) if spec.header_names else None)
             _clients[spec.key] = client
         return client
+
+
+def peek_client(key: str) -> McpClient | None:
+    """The client already built for ``key``, or None. Never builds one."""
+    with _clients_lock:
+        return _clients.get(str(key))
+
+
+def forget_client(key: str) -> None:
+    """Drop one connector's client, for a connector that was deleted."""
+    with _clients_lock:
+        _clients.pop(str(key), None)
 
 
 def reset_clients() -> None:

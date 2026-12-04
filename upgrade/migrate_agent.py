@@ -13,6 +13,9 @@ Adds the tables backing the LLM agent, all prefixed ``ag_``:
 - ag_engine           per engine CLI: the program path override and its switches
                       (also created by migrate_agent_engines.py; either finds it
                       present once the other has run)
+- ag_mcp_server       per MCP connector: its switch, test state and tool trust
+                      (also created, and its rows added, by
+                      migrate_agent_mcp_connectors.py)
 
 All of them are new, so there is nothing to backfill and no existing value to
 preserve. This script adds tables and touches nothing else: no other feature's
@@ -114,6 +117,7 @@ TABLES = (
     "ag_message",
     "ag_audit",
     "ag_engine",
+    "ag_mcp_server",
 )
 
 

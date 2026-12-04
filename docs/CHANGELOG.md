@@ -68,6 +68,44 @@ earlier sign-in, which borrowed another tool's device flow, is removed.
 - OpenAlgo's own model list stays as the fallback until a real account has
   confirmed the live list.
 
+### Agent connectors: NSE built in, vendor modules and your own MCP servers
+
+The agent reaches external data through connectors, listed in a Connectors
+section of agent settings. NSE's two public servers (end-of-day bhavcopy and
+the cash market) ship built in and switched on, with the 26 tools OpenAlgo has
+reviewed. Reviewed vendor modules ship switched off, and you can add up to 20
+MCP servers of your own.
+
+- **NSE.** Built in and on, on `mcp.nseindia.in` only, with tight time limits.
+  You can switch either server off; it cannot be edited or deleted. A tool NSE
+  adds later is neither offered to the model nor callable until a release
+  reviews it.
+- **Vendor modules.** Off until you switch one on. Switching one on, or saving
+  its API key, runs a connection test first, and a failed test leaves it off
+  with the reason on its row. A module's own logo is the only logo shown.
+- **Your own servers.** Saved off. Test one and see it pass before switching it
+  on; changing its address or a header clears the test and switches it off. No
+  tool runs on its own until you tick it as trusted.
+- **Approvals.** A tool you have not trusted, and any vendor tool that changes
+  something, runs only through `request_mcp_action`: you see the server, the
+  tool and the exact arguments, and approve or decline. No connector can place
+  an order.
+- **Keys stay hidden.** A header value is saved encrypted and never shown
+  again, in the page, in a test result or in an error. Deleting a connector
+  deletes its keys.
+- **A slow server costs one wait.** A call that runs past its deadline pauses
+  that server at once, so the next call is answered straight away as
+  unavailable and the connector shows as unavailable until it recovers.
+- Results from a connector are labelled third-party text before the model
+  reads them, and OpenAlgo never follows a redirect from one.
+
+### Action needed
+
+- **Run the migration**, or start OpenAlgo once:
+  `cd upgrade && uv run migrate_agent_mcp_connectors.py` adds the connectors
+  table and NSE's two rows. `--status` reports what it would change without
+  changing anything. `migrate_all.py` runs it for you.
+
 ## [2.0.4.0] - 2026-12-02
 
 ### Frontend Hardening Release

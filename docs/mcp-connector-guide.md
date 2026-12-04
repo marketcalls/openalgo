@@ -106,9 +106,11 @@ these numbers, measured from India:
 | `initialize` | median under 2 s | connect 10 s, read 20 s |
 | One tool call | median under 5 s | 30 s for the whole call, including one retry |
 
-After repeated failures OpenAlgo pauses your server for a cooldown, answers
-"unavailable" without calling it, and carries on the conversation without it. A
-slow server is not kept waiting on.
+A call that runs past its deadline pauses your server at once, and so do
+repeated failures (a redirect counts as one). While paused, for the cooldown,
+OpenAlgo answers "unavailable" without calling your server, carries on the
+conversation without it, and shows the connector as unavailable on the
+connectors page. A slow server costs a trader one deadline, not one per call.
 
 **Tool design.**
 
@@ -138,13 +140,16 @@ mcp_connectors/
     logo.png                   your logo, or logo.webp (optional)
     README.md                  a short description (required)
     fixtures/
-      tools_list.json          your server's recorded tools/list answer (required)
+      tools_list.json          each server's recorded tools/list answer (required)
       examples.json            example arguments for the check script (optional)
 ```
 
-Any other file in the folder fails validation. The slug is 2 to 24 lower-case
-letters and digits, starting with a letter. Use your company or product name, for
-example `exampledata`.
+Any other file or folder fails validation, and so does a symbolic link anywhere in
+the module. The only exceptions are the files an operating system writes into
+any folder it opens (`.DS_Store`, `Thumbs.db`, `desktop.ini`): OpenAlgo ignores
+them, never reads them, and you should not commit them. The slug is 2 to 24
+lower-case letters and digits, starting with a letter, and `openalgo` is
+reserved. Use your company or product name, for example `exampledata`.
 
 ---
 
@@ -174,6 +179,7 @@ A complete example for a fictional vendor:
       "use_for": "Fundamentals and corporate actions that the trader's broker does not provide.",
       "caveats": "Prices are end of day. Never present them as live.",
       "url": "https://mcp.example.com/eod/mcp",
+      "host": "mcp.example.com",
       "transport": "streamable-http",
       "auth": {
         "type": "header",
@@ -186,7 +192,8 @@ A complete example for a fictional vendor:
       "tools": [
         { "name": "get_fundamentals", "access": "read" },
         { "name": "get_corporate_actions", "access": "read" },
-        { "name": "create_price_alert", "access": "write" }
+        { "name": "create_price_alert", "access": "write" },
+        { "name": "rebuild_cache", "access": "hidden" }
       ]
     }
   ]
@@ -220,12 +227,13 @@ A complete example for a fictional vendor:
 | `description` | yes | One or two sentences for the connectors page. |
 | `use_for` | yes | One sentence telling the model when to use this server. It goes into the model's instructions, so keep it short and factual. |
 | `caveats` | no | Limits the model must respect or mention, such as delays or coverage. One or two sentences. |
-| `url` | yes | The Streamable HTTP endpoint. `https` only. |
+| `url` | yes | The Streamable HTTP endpoint. `https` only, a public host name in lower case (not an IP address or `localhost`), no credentials, query or fragment. |
+| `host` | yes | The host name of `url`, written out on its own. It is the pinned host a reviewer approves: a `url` on any other host fails validation, and changing it needs a new pull request. |
 | `transport` | yes | `streamable-http`. |
 | `auth` | yes | See section 5. |
 | `surfaces` | no | Where the server is offered: `chat`, `chart`, `voice`. Default all three. |
 | `limits` | no | Lower OpenAlgo's defaults if your server is fast (see below). |
-| `tools` | yes | Every tool OpenAlgo may expose, with its access level (see section 6). |
+| `tools` | yes | Every tool your server lists, each with its access level (see section 6). |
 
 **Limits.** Each is optional, and none may exceed OpenAlgo's ceiling:
 
@@ -253,6 +261,10 @@ Two options:
   for a server that needs one static API key in one header. The trader pastes
   the key into OpenAlgo, which stores it encrypted and never shows it again.
   `help` tells the trader where to get a key; one sentence and a link.
+  `header_name` is a plain header name of letters, digits and `-`, such as
+  `X-API-Key` or `Authorization`, and cannot be a header OpenAlgo sets itself
+  (`Content-Type`, `Accept`, `User-Agent`, `MCP-Protocol-Version`,
+  `Mcp-Session-Id`, `Host` and the other framing headers).
 
 Never put a key, token or account id in the manifest, the readme or the fixture.
 Validation rejects anything that looks like one.
@@ -264,26 +276,41 @@ OAuth, issue the trader a long-lived API key for OpenAlgo instead.
 
 ## 6. Tools and access levels
 
-List every tool you want OpenAlgo to expose, and mark each one:
+List every tool your server lists, and mark each one:
 
 - `read`: returns data and changes nothing anywhere. It runs without asking the
   trader.
 - `write`: creates, changes or deletes something on your side, such as a price
   alert, a saved screen or a note. It always waits for the trader's approval.
+- `hidden`: your server lists it, but OpenAlgo must never offer it to a model
+  or call it, such as a maintenance or administration tool.
+
+At least one tool on each server must be `read` or `write`.
 
 Rules:
 
-- **Only listed tools are exposed.** A tool your server adds later is invisible
-  in OpenAlgo until a pull request adds it to the manifest.
+- **Only `read` and `write` tools are exposed.** A tool your server adds later
+  is invisible in OpenAlgo until a pull request adds it to the manifest.
+- **The manifest accounts for every tool.** A tool in your recorded tool list
+  (section 9) that the manifest does not name fails validation, and so does a
+  manifest tool the recording lacks.
 - **Annotations are not used for trust.** OpenAlgo ignores `readOnlyHint` and
   similar hints from your server. The manifest, after review, is the only source.
 - **No trading actions.** A connector tool must not place, modify or cancel an
   order, change a position, or move money or securities, whatever it is called.
   Orders go only through OpenAlgo's own order tools, the trader's approval and
-  OpenAlgo's risk checks. A tool name that starts with `place_`, `modify_`,
-  `cancel_` or `exit_`, or contains `square_off`, `transfer_` or `withdraw`,
-  fails validation unless it is marked `write` and the pull request explains
-  that it acts only on your own data (for example `cancel_alert`).
+  OpenAlgo's risk checks. Validation reads a tool name in snake case, so
+  `placeOrder` and `place-order` count as `place_order`:
+  - A name that starts with `place_`, `modify_`, `cancel_` or `exit_`, or
+    contains `square_off`, `transfer_` or `withdraw`, fails validation unless
+    it is marked `write` and the pull request explains that it acts only on
+    your own data (for example `cancel_alert`).
+  - Such a name fails whatever its access when it also names an order, a
+    position, holdings, funds, margin, a trade or a payout (`cancel_order`,
+    `exit_position`, `transfer_funds`), or contains `square_off` or
+    `withdraw`.
+  - `hidden` does not help: a server that lists a trading tool at all is not
+    accepted as a module.
 - **Be honest about `read`.** A `read` tool that turns out to change state is a
   reason to remove the module.
 
@@ -304,7 +331,7 @@ OpenAlgo's marketing.
 
 | Rule | Requirement |
 | --- | --- |
-| Format | PNG or WebP. SVG is not accepted, because an SVG can carry script. |
+| Format | PNG or WebP, a still image, recognised by its own bytes and not by its name. SVG is not accepted, because an SVG can carry script. Animated PNG or WebP, and data after the end of the image, are refused. |
 | Shape | Square. |
 | Size | 128 to 512 px on each side, at most 64 KB. |
 | Content | Your mark only: no slogans, no small text, no screenshots. It must read clearly at 24 px on both light and dark backgrounds, so use a transparent background or a mark with its own solid tile. |
@@ -349,10 +376,16 @@ Plain text and Markdown only: no images, no logos, no tracking links.
 
 ## 9. Recording the tool list
 
-`fixtures/tools_list.json` is your server's `tools/list` result (the object with
-the `tools` array), recorded at the time of the pull request. OpenAlgo's offline
-tests use it to check the manifest against your real tool names and schemas
-without calling your server.
+`fixtures/tools_list.json` holds each server's `tools/list` result (the object
+with the `tools` array), keyed by server key, recorded at the time of the pull
+request:
+
+```json
+{ "exampledata_eod": { "tools": [ { "name": "get_fundamentals", "description": "...", "inputSchema": { } } ] } }
+```
+
+OpenAlgo's offline tests use it to check the manifest against your real tool
+names and schemas without calling your server.
 
 Record it with the check script (section 10):
 
@@ -393,10 +426,23 @@ Example arguments for step 3 go in `fixtures/examples.json`, keyed by tool name:
 { "get_fundamentals": { "symbol": "INFY", "exchange": "NSE" } }
 ```
 
+Only `read` tools take examples, and each example is an object of arguments.
+A `read` tool with no required arguments is called with `{}`; one that needs
+arguments and has no example is skipped. `write` and `hidden` tools are never
+called.
+
+To write `fixtures/tools_list.json` from your server's answers, run the script
+with `--record`. It writes the file only when every server lists exactly the
+manifest's tools, and it replaces your key with `[hidden]` wherever a server
+echoes it.
+
+The script exits with 0 when every check passed, 1 when one failed and 2 when
+it could not start (an unknown slug, or no key for a server that needs one).
+
 Then run the module tests:
 
 ```bash
-uv run pytest test/test_mcp_connector_modules.py -q
+uv run pytest test/test_agent_connector_modules.py -q
 ```
 
 ---
@@ -496,7 +542,12 @@ Every request is MCP JSON-RPC over HTTPS with these headers:
 | `Mcp-Session-Id` | your session id, once you have issued one |
 | your auth header | the trader's key, if your server uses one |
 
-The `initialize` request names the client `openalgo-agent`.
+The `initialize` request names the client `openalgo-agent`, with OpenAlgo's
+version.
+
+If your server echoes the trader's key back, in a tool description, a result or
+an error, OpenAlgo replaces it with `[hidden]` before the model or the page sees
+it. Do not rely on that: never echo a key.
 
 The body of `tools/call` holds the arguments the model wrote: symbols, dates,
 numbers and similar. OpenAlgo never sends broker credentials, account ids or

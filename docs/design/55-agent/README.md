@@ -1808,9 +1808,11 @@ session and lists the tools for each server (or the one named), ignoring the
 breaker because the operator is asking whether it answers now. A failing server
 is a 200 with `ok: false` and a sentence, as the model and web search tests are.
 
-**Adding a server is one `McpServerSpec` in `mcp/registry.py:MCP_SERVERS`.**
-The toolkit, the prompt section, the settings page and the connection test all
-read that tuple. The key is what the model passes as `server`, so keep it short
+**Servers are connectors** (superseded by
+[57-agent-engines](../57-agent-engines/README.md)): a reviewed module under
+`mcp_connectors/` or a trader's own server, one `ag_mcp_server` row each, joined
+into `McpServerSpec`s by `mcp/registry.py`. The toolkit, the prompt section, the
+settings page and the connection test all read the registry. The key is what the model passes as `server`, so keep it short
 and stable. The spec is checked at import: an https URL, a known transport,
 positive timeouts, and no tool both allowed and denied. It carries no
 credential; a server that needs a key gets one through `ag_secret` and the

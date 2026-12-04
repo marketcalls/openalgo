@@ -40,6 +40,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import math
+import re
 import time
 from collections.abc import Callable, Mapping
 from datetime import datetime
@@ -433,26 +434,32 @@ def _validate_base_url(raw: Any, provider_kind: str) -> tuple[str | None, str | 
     if not host:
         return None, "The base URL must name a host"
 
-    host = host.strip().strip("[]").lower().rstrip(".")
-    if host in BLOCKED_BASE_URL_HOSTS:
-        return None, "That address is the cloud metadata endpoint and cannot be used"
+    if _is_metadata_host(host):
+        return None, METADATA_HOST_REFUSAL
 
+    return url, None
+
+
+METADATA_HOST_REFUSAL = "That address is the cloud metadata endpoint and cannot be used"
+
+
+def _is_metadata_host(raw_host: str | None) -> bool:
+    """Whether a URL's host is one of :data:`BLOCKED_BASE_URL_HOSTS`, however it is written."""
+    host = str(raw_host or "").strip().strip("[]").lower().rstrip(".")
+    if host in BLOCKED_BASE_URL_HOSTS:
+        return True
     try:
         address = ipaddress.ip_address(host)
     except ValueError:
-        address = None
-    if address is not None:
-        # An IPv4-mapped IPv6 literal is the same address written differently,
-        # and `str()` renders it as `::ffff:a9fe:a9fe`, which matches nothing in
-        # the set. `http://[::ffff:169.254.169.254]/` reached the metadata
-        # endpoint before this line existed.
-        mapped = getattr(address, "ipv4_mapped", None)
-        if mapped is not None:
-            address = mapped
-        if str(address) in BLOCKED_BASE_URL_HOSTS:
-            return None, "That address is the cloud metadata endpoint and cannot be used"
-
-    return url, None
+        return False
+    # An IPv4-mapped IPv6 literal is the same address written differently,
+    # and `str()` renders it as `::ffff:a9fe:a9fe`, which matches nothing in
+    # the set. `http://[::ffff:169.254.169.254]/` reached the metadata
+    # endpoint before this line existed.
+    mapped = getattr(address, "ipv4_mapped", None)
+    if mapped is not None:
+        address = mapped
+    return str(address) in BLOCKED_BASE_URL_HOSTS
 
 
 def _secret_scope(body: dict) -> tuple[str, str | None]:
@@ -1273,75 +1280,208 @@ def test_websearch_provider(provider: str):
 
 
 # ---------------------------------------------------------------------------
-# External data (MCP)
+# MCP connectors
 #
-# The on/off switch is the `mcp_enabled` row and travels through
-# `/api/settings` like the trading switch. These two routes add what that
-# payload cannot: the registered servers, and a real connection test.
+# The global switch is the `mcp_enabled` row and travels through
+# `/api/settings` like the trading switch. Security invariant: no answer from
+# these routes carries a header value, only its name, whether one is saved and
+# its fingerprint.
 # ---------------------------------------------------------------------------
+
+MCP_MODULE_SLUG = re.compile(r"\A[a-z][a-z0-9]{1,23}\Z")
+
+#: A module logo is part of the release, so it may be cached for a day.
+MCP_LOGO_CACHE_SECONDS = 86400
+
+
+def _mcp_refused(exc: Exception):
+    """A refused connector change, with the store's sentence and status."""
+    return _error(str(exc), int(getattr(exc, "status", 400) or 400))
+
+
+def _mcp_url_refusal(raw: Any) -> str | None:
+    """The metadata-host refusal for a connector address, else None."""
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        host = urlsplit(raw.strip()).hostname
+    except ValueError:
+        return None
+    return METADATA_HOST_REFUSAL if _is_metadata_host(host) else None
 
 
 @agent_bp.route("/api/mcp", methods=["GET"])
 @check_session_validity
 @_api_limit
 def get_mcp_servers():
-    """The registered external data servers and whether the switch is on.
+    """Every connector and whether the global switch is on. No server is contacted.
 
-    Reads the registry only; no server is contacted.
+    Returns:
+        ``{enabled, servers: [McpConnector], max_custom}``.
     """
-    from services.agent.mcp.registry import registered_servers
+    from services.agent.mcp import manage
 
     try:
         enabled = agent_settings.is_mcp_enabled(fresh=True)
+        listing = manage.listing()
     except Exception:
-        logger.exception("Could not read the agent MCP setting")
-        return _error("Could not read the external data setting", 500)
-    return _ok(
-        {
-            "enabled": enabled,
-            "servers": [
-                {
-                    "key": spec.key,
-                    "title": spec.title,
-                    "description": spec.description,
-                    "url": spec.url,
-                }
-                for spec in registered_servers()
-            ],
-        }
-    )
+        logger.exception("Could not list the MCP connectors")
+        return _error("OpenAlgo could not list the connectors. Try again in a moment.", 500)
+    return _ok({"enabled": enabled, **listing})
+
+
+@agent_bp.route("/api/mcp/servers", methods=["POST"])
+@check_session_validity
+@_api_limit
+def create_mcp_server():
+    """Add a custom connector, saved off and untested.
+
+    Returns:
+        201 ``{data: McpConnector}``.
+    """
+    from services.agent.mcp import manage
+
+    body, error = _json_body()
+    if error is not None:
+        return error
+    refusal = _mcp_url_refusal(body.get("url"))
+    if refusal is not None:
+        return _error(refusal, 400)
+    try:
+        data = manage.create(body)
+    except manage.StoreError as exc:
+        return _mcp_refused(exc)
+    except Exception:
+        logger.exception("Could not add an MCP connector")
+        return _error("OpenAlgo could not save the connector. Try again.", 500)
+    return _ok({"data": data}, 201)
+
+
+@agent_bp.route("/api/mcp/servers/<key>", methods=["PUT"])
+@check_session_validity
+@_api_limit
+def update_mcp_server(key: str):
+    """Edit a custom connector. It is switched off and has to pass a test again.
+
+    Returns:
+        ``{data: McpConnector}``; 409 for a builtin or module connector.
+    """
+    from services.agent.mcp import manage
+
+    body, error = _json_body()
+    if error is not None:
+        return error
+    refusal = _mcp_url_refusal(body.get("url"))
+    if refusal is not None:
+        return _error(refusal, 400)
+    try:
+        data = manage.update(key, body)
+    except manage.StoreError as exc:
+        return _mcp_refused(exc)
+    except Exception:
+        logger.exception("Could not edit MCP connector %s", key)
+        return _error("OpenAlgo could not save the connector. Try again.", 500)
+    return _ok({"data": data})
+
+
+@agent_bp.route("/api/mcp/servers/<key>", methods=["PATCH"])
+@check_session_validity
+@_api_limit
+def patch_mcp_server(key: str):
+    """Switch a connector, set a custom connector's trusted tools, or save a module's key.
+
+    Switching a custom connector on is refused without a current passing test;
+    switching a module connector on, or saving its key, runs the test first.
+
+    Returns:
+        ``{data: McpConnector}``.
+    """
+    from services.agent.mcp import manage
+
+    body, error = _json_body()
+    if error is not None:
+        return error
+    try:
+        data = manage.patch(key, body)
+    except manage.StoreError as exc:
+        return _mcp_refused(exc)
+    except Exception:
+        logger.exception("Could not change MCP connector %s", key)
+        return _error("OpenAlgo could not change the connector. Try again.", 500)
+    return _ok({"data": data})
+
+
+@agent_bp.route("/api/mcp/servers/<key>", methods=["DELETE"])
+@check_session_validity
+@_api_limit
+def delete_mcp_server(key: str):
+    """Delete a custom connector and every secret saved for it.
+
+    Returns:
+        ``{}``; 409 for a builtin or module connector.
+    """
+    from services.agent.mcp import manage
+
+    try:
+        manage.delete(key)
+    except manage.StoreError as exc:
+        return _mcp_refused(exc)
+    except Exception:
+        logger.exception("Could not delete MCP connector %s", key)
+        return _error("OpenAlgo could not delete the connector. Try again.", 500)
+    return _ok()
 
 
 @agent_bp.route("/api/mcp/test", methods=["POST"])
 @check_session_validity
 @_test_limit
 def test_mcp_servers():
-    """Test the connection to every registered server, or to the one named.
+    """Test one connector, or every enabled one, and record each result on its row.
 
-    The same rule as the model and web search tests: a server that fails is a
-    200 carrying ``ok: false`` and a sentence for the operator, not an HTTP
-    error. Each test starts a fresh session and lists the tools, ignoring the
-    circuit breaker, because the operator asked whether the server answers now.
+    A server that fails is a 200 carrying ``ok: false`` and a sentence for the
+    trader, not an HTTP error, as for the model and web search tests.
 
     Returns:
-        ``{results: [{key, title, ok, latency_ms, tool_count, message}]}``.
+        ``{results: [McpConnectorCheck]}``.
     """
-    from services.agent.mcp.client import check_servers
-    from services.agent.mcp.registry import server_by_key
+    from services.agent.mcp import manage
 
     body = request.get_json(silent=True)
     if body is not None and not isinstance(body, dict):
         return _error("The request body must be a JSON object", 400)
     server = (body or {}).get("server")
-    if server is not None and (not isinstance(server, str) or server_by_key(server) is None):
-        return _error("Unknown external data server", 400)
-
+    if server is not None and not isinstance(server, str):
+        return _error("Unknown connector", 400)
     try:
-        results = check_servers([server] if server else None)
+        results = manage.test(server or None)
+    except manage.StoreError as exc:
+        return _mcp_refused(exc)
     except Exception:
         logger.exception("The MCP connection test could not be run")
-        return _error("Could not run the external data test", 500)
+        return _error("OpenAlgo could not run the test. Try again.", 500)
     return _ok({"results": results})
+
+
+@agent_bp.route("/api/mcp/connectors/<slug>/logo", methods=["GET"])
+@check_session_validity
+@_api_limit
+def get_mcp_connector_logo(slug: str):
+    """A loaded module's own logo, PNG or WebP, exactly as validated.
+
+    The slug is matched against the loaded modules and never used as a path.
+    """
+    from services.agent.mcp.modules import module_by_slug
+
+    module = module_by_slug(slug) if MCP_MODULE_SLUG.match(slug or "") else None
+    logo = module.logo if module is not None else None
+    if logo is None:
+        return _error("That connector has no logo.", 404)
+    response = Response(logo.data, status=200)
+    response.headers["Content-Type"] = logo.media_type
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+    response.headers["Cache-Control"] = f"private, max-age={MCP_LOGO_CACHE_SECONDS}"
+    return response
 
 
 # ---------------------------------------------------------------------------

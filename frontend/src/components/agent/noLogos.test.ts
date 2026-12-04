@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 const SRC = join(process.cwd(), 'src')
@@ -70,10 +70,25 @@ function resolveImport(from: string, specifier: string): string | null {
 
 /** Engine and ChatGPT sign-in components, and every module under components/agent they import, transitively. */
 function strictComponents(): string[] {
-  const roots = sourceFiles(AGENT).filter((path) => {
-    const name = path.slice(path.lastIndexOf(sep) + 1)
-    return name.startsWith('Engine') || STRICT_ROOTS.has(name)
-  })
+  return withImports(
+    sourceFiles(AGENT).filter((path) => {
+      const name = basename(path)
+      return name.startsWith('Engine') || STRICT_ROOTS.has(name)
+    })
+  )
+}
+
+/** The one component allowed to show an image: a reviewed module's own logo, from OpenAlgo's logo route. */
+const CONNECTOR_LOGO = 'components/agent/config/ConnectorLogo.tsx'
+
+/** Connector components (every Mcp, mcp or Connector module under components/agent) and what they import there. */
+function connectorComponents(): string[] {
+  return withImports(
+    sourceFiles(AGENT).filter((path) => /^(?:Mcp|mcp|Connector)/.test(basename(path)))
+  )
+}
+
+function withImports(roots: string[]): string[] {
   const seen = new Set<string>()
   const queue = [...roots]
   while (queue.length > 0) {
@@ -160,5 +175,50 @@ describe('no logos on vendor surfaces', () => {
       offences(readFileSync(join(SRC, file), 'utf8'), LOGO_RULES).map((name) => `${file}: ${name}`)
     )
     expect(found).toEqual([])
+  })
+})
+
+describe('connector components show no image but a module logo', () => {
+  it('covers every connector component', () => {
+    const files = connectorComponents().map(rel)
+    for (const expected of [
+      'components/agent/config/McpPanel.tsx',
+      'components/agent/config/McpConnectorDialog.tsx',
+      'components/agent/config/McpConnectorRows.tsx',
+      'components/agent/config/McpHeaderRows.tsx',
+      'components/agent/config/mcpHeaders.ts',
+      'components/agent/config/McpTools.tsx',
+      'components/agent/config/mcpPaste.ts',
+      CONNECTOR_LOGO,
+      'components/agent/McpActionRequest.tsx',
+    ]) {
+      expect(files).toContain(expected)
+    }
+  })
+
+  it('connector components other than ConnectorLogo import no logo, tile or image', () => {
+    const found = connectorComponents()
+      .filter((path) => rel(path) !== CONNECTOR_LOGO)
+      .flatMap((path) =>
+        offences(readFileSync(path, 'utf8'), LOGO_RULES).map((name) => `${rel(path)}: ${name}`)
+      )
+    expect(found).toEqual([])
+  })
+
+  it('ConnectorLogo draws one image, and only from the logo route', () => {
+    const source = readFileSync(join(SRC, CONNECTOR_LOGO), 'utf8')
+    expect(source.match(/<img\b/gi)).toHaveLength(1)
+    expect(source).toMatch(/\bsrc=\{src\}/)
+    expect(source).toMatch(/connectorLogoPath\(/)
+    expect(source).not.toMatch(/https?:|\/\/|srcset|favicon|data:/i)
+    const rules = LOGO_RULES.filter(([name]) => name !== 'an <img> element')
+    expect(offences(source, rules)).toEqual([])
+  })
+
+  it('no other agent settings component draws an image', () => {
+    const drawing = sourceFiles(join(AGENT, 'config'))
+      .filter((path) => /<img\b/i.test(readFileSync(path, 'utf8')))
+      .map(rel)
+    expect(drawing).toEqual([CONNECTOR_LOGO])
   })
 })
