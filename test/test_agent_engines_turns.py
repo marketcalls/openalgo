@@ -773,6 +773,143 @@ class TestBridgeTurns:
         assert "ENABLE_TOOL_SEARCH" in dump["env_names"]
 
 
+@pytest.fixture
+def held_call(mounted, monkeypatch):
+    """``get_quote`` for ``SLOW`` held until released, so a turn can end mid-call."""
+    from services import quotes_service
+
+    release = threading.Event()
+    seen = threading.Event()
+
+    def get_quotes(symbol, exchange, api_key=None):
+        if symbol == "SLOW":
+            seen.set()
+            release.wait(30)
+        return True, {"status": "success", "data": {"ltp": 101.5}}, 200
+
+    monkeypatch.setattr(quotes_service, "get_quotes", get_quotes)
+    yield SimpleNamespace(release=release, seen=seen)
+    release.set()
+
+
+def child_pids(pid: int | None) -> list[int]:
+    psutil = pytest.importorskip("psutil")
+    assert pid is not None
+    try:
+        return [child.pid for child in psutil.Process(pid).children(recursive=True)]
+    except psutil.NoSuchProcess:
+        return []
+
+
+class TestBridgeExits:
+    """However a bridge turn ends, its token is revoked and no child is left."""
+
+    SLOW = {"symbol": "SLOW", "exchange": "NSE"}
+
+    def start_held(self, engines, mounted, held_call, **knobs):
+        set_knobs(engines.home, "claude", turn="bridge-call", args=self.SLOW, **knobs)
+        run = engine_run.claim_turn(request(bridge=mounted))
+        thread, chunks = stream_in_thread(run)
+        assert held_call.seen.wait(30)
+        assert wait_until(lambda: "tool_start" in kinds(parse(list(chunks))), 30)
+        return run, thread, chunks, child_pids(run.pid)
+
+    def assert_all_gone(self, run, mounted, children):
+        assert run.released.wait(30)
+        assert mounted.closed
+        assert process_gone(run.pid)
+        for pid in children:
+            assert process_gone(pid), pid
+
+    def test_cancel_mid_call(self, engines, mounted, held_call):
+        run, thread, chunks, children = self.start_held(engines, mounted, held_call)
+
+        assert engine_run.cancel_run(run.run_id)
+        thread.join(30)
+
+        assert parse(chunks)[-1] == {"type": "done", "reason": "cancelled"}
+        self.assert_all_gone(run, mounted, children)
+
+    def test_a_page_that_leaves_mid_call(self, engines, mounted, held_call):
+        set_knobs(engines.home, "claude", turn="bridge-call", args=self.SLOW)
+        run = engine_run.claim_turn(request(bridge=mounted))
+        stream = agent_stream.stream_engine_turn(run)
+        seen: list[dict] = []
+        for chunk in stream:
+            seen.extend(parse([chunk]))
+            if "tool_start" in kinds(seen):
+                break
+        assert held_call.seen.wait(30)
+        children = child_pids(run.pid)
+
+        stream.close()
+
+        self.assert_all_gone(run, mounted, children)
+
+    def test_stop_all_mid_call(self, engines, mounted, held_call):
+        run, thread, _chunks, children = self.start_held(engines, mounted, held_call)
+
+        engine_run.stop_all(timeout=30)
+        thread.join(30)
+
+        self.assert_all_gone(run, mounted, children)
+
+    def test_the_bridge_host_stopping_mid_call_refuses_the_call_and_the_turn_ends(
+        self, engines, mounted, held_call
+    ):
+        from services.agent.engines import bridge_child, bridge_host
+
+        run, thread, chunks, children = self.start_held(engines, mounted, held_call)
+
+        bridge_host.stop()
+        thread.join(30)
+
+        frames = parse(chunks)
+        end = next(frame for frame in frames if frame["type"] == "tool_end")
+        assert end["ok"] is False and bridge_child.CALL_GONE in json.dumps(end["result"])
+        assert frames[-1] == {"type": "done", "reason": "stop"}
+        self.assert_all_gone(run, mounted, children)
+
+    def test_the_turn_cap_mid_call(self, engines, mounted, held_call, monkeypatch):
+        monkeypatch.setattr(engine_run, "MAX_ENGINE_TURN_SECONDS", 2.0)
+        run, thread, chunks, children = self.start_held(engines, mounted, held_call)
+
+        thread.join(30)
+
+        frames = parse(chunks)
+        assert frames[-2] == {"type": "error", "message": TURN_TOO_LONG, "kind": "internal"}
+        assert frames[-1]["reason"] == "incomplete"
+        self.assert_all_gone(run, mounted, children)
+
+    def test_a_cli_that_cannot_start_closes_the_bridge(self, engines, mounted, monkeypatch):
+        def refuse(*_args, **_kwargs):
+            raise OSError("no process")
+
+        monkeypatch.setattr(procs, "spawn", refuse)
+
+        frames, run = play(request(bridge=mounted))
+
+        assert kinds(frames) == ["start", "error", "done"]
+        assert frames[-1]["reason"] == "incomplete"
+        assert run.pid is None and mounted.closed
+
+    def test_the_bridge_child_dying_mid_turn_fails_the_call_and_the_turn_ends(
+        self, engines, mounted
+    ):
+        set_knobs(engines.home, "claude", turn="bridge-lost")
+        hooks = Recorder()
+
+        frames, run = play(request(bridge=mounted), hooks.hooks())
+
+        start = next(frame for frame in frames if frame["type"] == "tool_start")
+        end = next(frame for frame in frames if frame["type"] == "tool_end")
+        assert start["name"] == end["name"] == "get_quote" and end["ok"] is False
+        assert frames[-1] == {"type": "done", "reason": "stop"}
+        assert hooks.breaches == []
+        assert mounted.closed and mounted.calls_made == 0
+        assert process_gone(run.pid)
+
+
 class TestSessions:
     def test_the_first_turn_stores_its_session_and_the_next_resumes_it(self, engines):
         hooks = Recorder()

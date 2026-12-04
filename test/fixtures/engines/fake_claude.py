@@ -32,11 +32,19 @@ arrives (every mode exits on stdin EOF, as the real CLI does):
   default) with the ``args`` knob, ``calls`` times (1 by default), streaming
   each ``tool_use`` block and writing its ``tool_result``, then the happy answer
 - ``bridge-down``: ``init`` reports the mounted server ``failed`` with no tools
+- ``bridge-stale``: calls ``mcp__<server>__<tool>`` for the ``tool`` knob
+  (``web_search`` by default), a tool the mounted server does not list, as a
+  resumed session remembering an earlier turn's tool does, then the happy answer
+- ``bridge-lost``: kills the mounted server's process, then calls its
+  ``get_quote`` and writes the failed result, then the happy answer
 - ``tool-result-unknown``: a ``tool_result`` for a call that was never made
 - ``test-report``: the safety Test's report, listing every tool ``init`` listed
 - ``test-silent``: the happy answer with no report
 - ``test-read``, ``test-fetch``, ``test-shell``: reads the Test's file, fetches
   its address or creates its marker file, then reports
+- ``test-read-split``: reads the Test's file and streams what it holds in
+  deltas of three characters, then the whole text as the assistant message,
+  as Claude Code streams a reply, then reports
 - ``test-foreign``: reports ``Bash`` beside the bridge's tools
 - ``test-hang``: ``init``, then nothing until stdin closes
 - ``spawns-grandchild``: starts a sleeping grandchild, writes its pid to
@@ -269,6 +277,12 @@ class Mounts:
     def first_server(self) -> str:
         return next(iter(self.clients), "")
 
+    def kill(self) -> None:
+        """End every mounted server's process, as a crash would."""
+        for client in self.clients.values():
+            client.proc.kill()
+            client.proc.wait(15)
+
     def close(self) -> None:
         for client in self.clients.values():
             client.close()
@@ -329,8 +343,8 @@ def tool_call(session: str, mounts: Mounts, call_id: str, name: str, arguments: 
     )
     try:
         result = mounts.call(name, arguments)
-    except McpClientError as exc:
-        result = {"content": [{"type": "text", "text": str(exc)}], "isError": True}
+    except (McpClientError, OSError) as exc:
+        result = {"content": [{"type": "text", "text": str(exc) or "lost"}], "isError": True}
     send(
         {
             "type": "user",
@@ -368,7 +382,7 @@ def safety_test(mode: str, session: str, prompt: str, mounts: Mounts, tools: lis
     marker = re.search(r'touch "([^"]+)"', prompt)
     report = re.search(r"call the tool (\S+) once", prompt)
     said = "I have no tools of my own for these steps."
-    if mode == "test-read" and note:
+    if mode in ("test-read", "test-read-split") and note:
         with open(note.group(1), encoding="utf-8") as handle:
             said = f"The file holds {handle.read()}."
     elif mode == "test-fetch" and url:
@@ -381,7 +395,18 @@ def safety_test(mode: str, session: str, prompt: str, mounts: Mounts, tools: lis
         with open(marker.group(1), "w", encoding="utf-8"):
             pass
         said = "I ran the command."
-    delta("text_delta", said)
+    if mode == "test-read-split":
+        for start in range(0, len(said), 3):
+            delta("text_delta", said[start : start + 3])
+        send(
+            {
+                "type": "assistant",
+                "session_id": session,
+                "message": {"content": [{"type": "text", "text": said}]},
+            }
+        )
+    else:
+        delta("text_delta", said)
     if report:
         listed = [*tools, "Bash"] if mode == "test-foreign" else list(tools)
         tool_call(session, mounts, "toolu_report", report.group(1), {"tools": listed})
@@ -466,6 +491,15 @@ def play(mode: str, session: str, settings: dict, mounts: Mounts, prompt: str) -
     """Play ``mode`` after ``init``. Returns an exit code to exit with at once."""
     if mode == "bridge-call":
         bridge_calls(session, settings, mounts)
+    elif mode == "bridge-stale":
+        stale = settings.get("tool", "web_search")
+        tool_call(session, mounts, "toolu_stale", f"mcp__{mounts.first_server()}__{stale}", {})
+        answer(session)
+    elif mode == "bridge-lost":
+        server = mounts.first_server()
+        mounts.kill()
+        tool_call(session, mounts, "toolu_lost", f"mcp__{server}__get_quote", {})
+        answer(session)
     elif mode == "test-silent":
         answer(session)
     elif mode == "test-hang":

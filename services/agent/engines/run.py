@@ -96,9 +96,7 @@ def breach_sentence(title: str) -> str:
 
 
 def kept_off_sentence(title: str) -> str:
-    return (
-        f"{title} used one of its own tools in a chat, so OpenAlgo keeps it switched off for chats."
-    )
+    return f"{title} used one of its own tools, so OpenAlgo keeps it switched off for chats."
 
 
 class TurnRefused(Exception):
@@ -189,26 +187,60 @@ PROTOCOLS: Mapping[str, ProtocolFactory] = {"claude_stream": ClaudeStream}
 _lock = real_threading.Lock()
 _runs: dict[str, EngineRun] = {}
 _conversations: dict[str, EngineRun] = {}
-#: Security invariant: an engine whose tripwire fired in this process answers
-#: no turn here until the breach is saved, so a failed write cannot leave it
-#: on.
-_tripped: set[str] = set()
+#: Security invariant: an engine whose tripwire fired, or that failed its safety
+#: Test, in this process answers no turn here until that is saved, so a failed
+#: write cannot leave it on. Maps the kind to the reason to save.
+_tripped: dict[str, str] = {}
+#: Trips per kind since this process started, so a safety Test can tell that
+#: one landed while it ran.
+_trips: dict[str, int] = {}
 
 
 def _conversation_key(conversation_id: int | str) -> str:
     return str(conversation_id)
 
 
+def trip(kind: str, reason: str) -> int:
+    """Keep ``kind`` off in this process until :func:`clear_trip`, with the reason to save.
+
+    Returns:
+        :func:`trip_count` after this trip.
+    """
+    with _lock:
+        _tripped[kind] = reason
+        count = _trips[kind] = _trips.get(kind, 0) + 1
+        return count
+
+
 def tripped(kind: str) -> bool:
-    """Whether ``kind`` broke confinement in this process and the breach is not saved yet."""
+    """Whether ``kind`` broke confinement in this process and that is not saved yet."""
     with _lock:
         return kind in _tripped
 
 
-def clear_trip(kind: str) -> None:
-    """The breach of ``kind`` is saved; the saved switch refuses its turns from now on."""
+def trip_reason(kind: str) -> str | None:
+    """The reason the unsaved trip of ``kind`` saves with, or None when there is none."""
     with _lock:
-        _tripped.discard(kind)
+        return _tripped.get(kind)
+
+
+def trip_count(kind: str) -> int:
+    """How many times ``kind`` tripped in this process, saved or not."""
+    with _lock:
+        return _trips.get(kind, 0)
+
+
+def clear_trip(kind: str, saved_at: int | None = None) -> None:
+    """The trip of ``kind`` is saved; the saved switch refuses its turns from now on.
+
+    Args:
+        kind: The engine kind.
+        saved_at: The :func:`trip_count` read before the save. A trip after it
+            is kept, so its own save is not lost. None clears any trip.
+    """
+    with _lock:
+        if saved_at is None or _trips.get(kind, 0) == saved_at:
+            _tripped.pop(kind, None)
 
 
 def _program(spec: EngineSpec) -> tuple[str, ...]:
@@ -839,8 +871,7 @@ class EngineRun:
             f"{list(violation.names)}"
         )
         self._kill()
-        with _lock:
-            _tripped.add(self.spec.kind)
+        trip(self.spec.kind, sentence)
         self._call_hook(
             self._hooks.on_breach,
             Breach(
@@ -956,6 +987,7 @@ def reset_state() -> None:
         _runs.clear()
         _conversations.clear()
         _tripped.clear()
+        _trips.clear()
 
 
 def _register_shutdown() -> None:

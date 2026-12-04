@@ -303,6 +303,30 @@ def test_the_connectors_are_listed_without_the_action_that_asks_the_trader(
         assert "list_mcp_tools" not in session.tool_names
 
 
+def test_an_engine_turn_is_not_taught_the_action_it_is_not_offered(bridge, switches, monkeypatch):
+    from services.agent.engines import chat as engine_chat
+
+    connector = SimpleNamespace(
+        spec=SimpleNamespace(
+            key="acme", title="Acme", use_for="data", description="data", caveats="", provider=""
+        ),
+        asks_approval=True,
+    )
+    for where in ("services.agent.tools.mcp", "services.agent.mcp.prompt"):
+        monkeypatch.setattr(f"{where}.connectors_for_surface", lambda s: (connector,))
+    switches["mcp"] = True
+
+    tools = engine_chat.open_tools(_context())
+    try:
+        assert "request_mcp_action" not in tools.bridge.tool_names
+        text = " ".join(section.body for section in tools.sections)
+        assert "list_mcp_tools" in text
+        assert "request_mcp_action" not in text
+        assert "cannot be asked for in this conversation" in text
+    finally:
+        tools.bridge.close()
+
+
 def test_only_the_engine_toolkits_are_offered(bridge, switches):
     from services.agent import builder
 
@@ -611,3 +635,205 @@ def test_the_engine_prompt_with_read_tools_says_there_are_no_order_tools():
     without = prompts.build_engine_system_prompt()
     assert "you have no tools at all" in without
     assert "USING TOOLS" not in without
+
+
+def _proved(port, token):
+    """A raw connection that proved ``token`` and read its welcome."""
+    sock = socket.create_connection(("127.0.0.1", port), timeout=10)
+    body = json.dumps({"type": "hello", "token": token}).encode()
+    sock.sendall(struct.pack(">I", len(body)) + body)
+    assert b'"welcome"' in sock.recv(4096)
+    return sock
+
+
+def _closed_by_host(sock, timeout=10.0):
+    sock.settimeout(timeout)
+    try:
+        return sock.recv(4096) == b""
+    except ConnectionError:
+        return True
+    finally:
+        sock.close()
+
+
+def _still_serves(session):
+    client = _client(session)
+    try:
+        client.initialize()
+        return [tool["name"] for tool in client.list_tools()]
+    finally:
+        client.close()
+
+
+def test_a_hello_larger_than_a_hello_is_refused_at_once(bridge):
+    with bridge.open_session(_context()) as session:
+        sock = socket.create_connection(("127.0.0.1", session.port), timeout=10)
+        sock.sendall(struct.pack(">I", 4 * 1024 * 1024) + b"[" * 4096)
+        assert _closed_by_host(sock, timeout=5)
+        assert bridge.running()
+        assert "get_quote" in _still_serves(session)
+
+
+def test_a_frame_too_deep_to_parse_closes_that_connection_and_the_host_keeps_serving(bridge):
+    with bridge.open_session(_context()) as session:
+        sock = _proved(session.port, session.mcp_server["env"][bridge.TOKEN_ENV])
+        body = b"[" * 200_000
+        sock.sendall(struct.pack(">I", len(body)) + body)
+        assert _closed_by_host(sock)
+        assert bridge.running()
+        assert "get_quote" in _still_serves(session)
+
+
+def test_hundreds_of_idle_connections_cannot_stop_the_host(bridge):
+    with bridge.open_session(_context()) as session:
+        idle = []
+        try:
+            for _ in range(600):
+                try:
+                    idle.append(socket.create_connection(("127.0.0.1", session.port), timeout=5))
+                except OSError:
+                    pass
+            assert len(idle) >= bridge.MAX_CONNECTIONS
+            host = bridge._host
+            assert wait_until(
+                lambda: sum(conn.session is None for conn in host.conns) <= bridge.MAX_UNPROVEN,
+                timeout=10,
+            )
+            assert len(host.conns) <= bridge.MAX_CONNECTIONS
+            assert "get_quote" in _still_serves(session)
+        finally:
+            for sock in idle:
+                sock.close()
+        assert bridge.running()
+
+
+def test_a_failed_wait_sheds_unproven_connections_and_the_host_keeps_serving(bridge):
+    with bridge.open_session(_context()) as session:
+        host = bridge._host
+        stranger = socket.create_connection(("127.0.0.1", session.port), timeout=10)
+        assert wait_until(lambda: any(conn.session is None for conn in host.conns), timeout=10)
+        real_select = host.selector.select
+        failed: list[bool] = []
+
+        def select_once_failing(timeout):
+            if not failed:
+                failed.append(True)
+                raise ValueError("too many file descriptors in select()")
+            return real_select(timeout)
+
+        host.selector.select = select_once_failing
+        assert wait_until(lambda: failed, timeout=10)
+
+        assert _closed_by_host(stranger)
+        assert bridge.running() and bridge._host is host
+        assert "get_quote" in _still_serves(session)
+
+
+def test_a_wait_that_keeps_failing_ends_the_host_and_the_next_session_starts_one(bridge):
+    with bridge.open_session(_context()):
+        host = bridge._host
+
+        def broken(_timeout):
+            raise OSError("the selector is gone")
+
+        host.selector.select = broken
+        assert wait_until(lambda: not bridge.running(), timeout=10)
+        assert wait_until(lambda: not _bridge_threads(), timeout=10), _bridge_threads()
+    with bridge.open_session(_context()) as second:
+        assert bridge._host is not host
+        assert "get_quote" in _still_serves(second)
+
+
+def test_one_turn_cannot_take_every_worker(bridge, quotes):
+    slow = {"name": "get_quote", "arguments": {"symbol": "SLOW", "exchange": "NSE"}}
+    fast = {"symbol": "FAST", "exchange": "NSE"}
+    with bridge.open_session(_context()) as busy, bridge.open_session(_context()) as other:
+        busy_client, other_client = _client(busy), _client(other)
+        try:
+            busy_client.initialize()
+            other_client.initialize()
+            waiting = [busy_client.send_request("tools/call", slow) for _ in range(4)]
+            assert wait_until(lambda: len(quotes.seen) == bridge.MAX_CALLS_IN_FLIGHT, timeout=30)
+            assert not wait_until(lambda: len(quotes.seen) > bridge.MAX_CALLS_IN_FLIGHT, timeout=1)
+
+            assert other_client.call_tool("get_quote", fast, timeout=30)["isError"] is False
+
+            quotes.release.set()
+            for request_id in waiting:
+                assert busy_client.wait_for(request_id)["result"]["isError"] is False
+        finally:
+            busy_client.close()
+            other_client.close()
+        assert [symbol for symbol, _ in quotes.seen].count("SLOW") == 4
+        assert busy._in_flight == 0 and not busy._waiting
+
+
+def test_a_host_that_could_not_make_its_wake_sockets_leaves_nothing_open(bridge, monkeypatch):
+    listeners = []
+    real_bind = bridge._bind_listener
+
+    def bind():
+        listener, port = real_bind()
+        listeners.append(listener)
+        return listener, port
+
+    def no_pair():
+        raise OSError("no socket pair")
+
+    monkeypatch.setattr(bridge, "_bind_listener", bind)
+    monkeypatch.setattr(bridge._socket, "socketpair", no_pair)
+    with pytest.raises(bridge.BridgeUnavailable):
+        bridge.open_session(_context())
+    (listener,) = listeners
+    assert listener.fileno() == -1
+    assert not bridge.running() and _bridge_threads() == []
+    monkeypatch.undo()
+    with bridge.open_session(_context()) as session:
+        assert "get_quote" in _still_serves(session)
+
+
+def test_a_host_whose_threads_could_not_all_start_stops_those_that_did(bridge, monkeypatch):
+    from utils import real_threading
+
+    listeners = []
+    real_bind = bridge._bind_listener
+    real_thread = real_threading.Thread
+
+    def bind():
+        listener, port = real_bind()
+        listeners.append(listener)
+        return listener, port
+
+    def refuse():
+        raise RuntimeError("can't start new thread")
+
+    def thread(*args, **kwargs):
+        made = real_thread(*args, **kwargs)
+        if made.name == "engine-bridge-call-3":
+            monkeypatch.setattr(made, "start", refuse)
+        return made
+
+    monkeypatch.setattr(bridge, "_bind_listener", bind)
+    monkeypatch.setattr(real_threading, "Thread", thread)
+    with pytest.raises(bridge.BridgeUnavailable):
+        bridge.open_session(_context())
+    monkeypatch.undo()
+    assert wait_until(lambda: not _bridge_threads(), timeout=10), _bridge_threads()
+    (listener,) = listeners
+    assert wait_until(lambda: listener.fileno() == -1, timeout=10)
+    assert not bridge.running() and bridge.open_sessions() == []
+    with bridge.open_session(_context()) as session:
+        assert "get_quote" in _still_serves(session)
+
+
+def test_a_line_nested_too_deep_to_parse_is_a_parse_error(bridge):
+    with bridge.open_session(_context()) as session:
+        client = _client(session)
+        try:
+            client.initialize()
+            client.send_raw(b"[" * 200_000 + b"\n")
+            refused = client.read()
+            assert refused["id"] is None and refused["error"]["code"] == -32700
+            assert client.request("ping")["result"] == {}
+        finally:
+            assert client.close() == 0

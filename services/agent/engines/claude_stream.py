@@ -20,9 +20,11 @@ the bridge as the only MCP server, connected, and after it only text and
 thinking content blocks and bridge tool calls with their results may appear.
 Any other block, and any hook, background task or agent, slash command, MCP,
 tool, permission, file or memory event, is a
-:class:`~services.agent.engines.turn.Violation`; ``confinement.is_bridge_call``
-is the one test of a tool call. ``--include-hook-events`` makes every hook that
-runs show on stdout.
+:class:`~services.agent.engines.turn.Violation`; ``confinement.classify_call``
+is the one test of a tool call. A call named under the bridge for a tool it
+does not offer this turn (a resumed session remembers last turn's tools) is
+shown as a failed call, not a violation: only the bridge answers that name.
+``--include-hook-events`` makes every hook that runs show on stdout.
 """
 
 from __future__ import annotations
@@ -339,6 +341,8 @@ class ClaudeStream:
         #: Bridge calls started and not answered yet: ``tool_use`` id to bare name and start.
         self._calls: dict[str, tuple[str, float]] = {}
         self._bridge_ids: set[str] = set()
+        #: Calls named under the bridge for a tool it does not offer this turn.
+        self._not_offered: set[str] = set()
         #: Content block indexes of bridge calls in the message streaming now.
         self._tool_blocks: set[int] = set()
 
@@ -504,10 +508,13 @@ class ClaudeStream:
             kill=True,
         )
 
+    def _call_class(self, block: Mapping[str, Any]) -> confinement.CallClass:
+        if block.get("type") != "tool_use":
+            return confinement.CallClass.OWN
+        return confinement.classify_call(block.get("name"), self._bridge)
+
     def _is_bridge_block(self, block: Mapping[str, Any]) -> bool:
-        return block.get("type") == "tool_use" and confinement.is_bridge_call(
-            block.get("name"), self._bridge
-        )
+        return self._call_class(block) is not confinement.CallClass.OWN
 
     def _stream_event(self, message: dict[str, Any]) -> Step:
         event = message.get("event")
@@ -595,9 +602,14 @@ class ClaudeStream:
     def _tool_start(self, call_id: str, block: Mapping[str, Any]) -> ToolStart | None:
         """``tool_start`` for a bridge call, once per call id, with its prefix stripped."""
         bridge = self._bridge
-        name = bridge.bare_name(str(block.get("name"))) if bridge is not None else None
-        if name is None or call_id in self._bridge_ids:
+        kind = self._call_class(block)
+        if bridge is None or kind is confinement.CallClass.OWN or call_id in self._bridge_ids:
             return None
+        qualified = str(block.get("name"))
+        name = bridge.bare_name(qualified)
+        if name is None:
+            name = bounded_text(qualified[len(f"mcp__{bridge.name}__") :], MAX_NAME_CHARS)
+            self._not_offered.add(call_id)
         self._bridge_ids.add(call_id)
         self._calls[call_id] = (name, time.monotonic())
         return ToolStart(id=call_id, name=name, args=agent_stream._safe_args(block.get("input")))
@@ -613,7 +625,7 @@ class ClaudeStream:
             if call is None or not isinstance(call_id, str):
                 return Step(violation=Violation("tool_result"))
             name, started = call
-            ok = block.get("is_error") is not True
+            ok = block.get("is_error") is not True and call_id not in self._not_offered
             frames.append(
                 ToolEnd(
                     id=call_id,

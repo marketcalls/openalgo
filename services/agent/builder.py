@@ -955,12 +955,15 @@ def _effective_mcp_enabled(context_flag: Any, surface: str) -> bool:
         return False
 
 
-def _mcp_section(surface: str, state: Mapping[str, Any]) -> prompts.PromptSection | None:
+def _mcp_section(
+    surface: str, state: Mapping[str, Any], *, approvals: bool = True
+) -> prompts.PromptSection | None:
     """The MCP prompt section, when this run is offered the MCP toolkit.
 
     Args:
         surface: The run's surface.
         state: The session state just built, which carries ``mcp_enabled``.
+        approvals: The run can ask the operator to approve a call.
 
     Returns:
         The section, or None when the toolkit is withheld from this run.
@@ -969,29 +972,35 @@ def _mcp_section(surface: str, state: Mapping[str, Any]) -> prompts.PromptSectio
         return None
     from services.agent.mcp.prompt import mcp_prompt_section
 
-    return mcp_prompt_section(surface)
+    return mcp_prompt_section(surface, approvals=approvals)
 
 
-def tool_prompt_sections(context: ToolContext) -> list[prompts.PromptSection]:
+def tool_prompt_sections(
+    context: ToolContext, *, approvals: bool = True
+) -> list[prompts.PromptSection]:
     """The connector and web source sections a run with these tools is taught.
 
     Args:
         context: The run's tool context, as the session asked.
+        approvals: The run can ask the operator to approve a call; an engine
+            turn cannot yet, so it is not taught ``request_mcp_action``.
 
     Returns:
         The sections for the toolkits the run is offered, in prompt order.
     """
-    return _tool_sections(context.surface, build_session_state(context))
+    return _tool_sections(context.surface, build_session_state(context), approvals=approvals)
 
 
-def _tool_sections(surface: str, state: Mapping[str, Any]) -> list[prompts.PromptSection]:
+def _tool_sections(
+    surface: str, state: Mapping[str, Any], *, approvals: bool = True
+) -> list[prompts.PromptSection]:
     """The MCP section, then the web sources section, each only when its tools are offered.
 
     A section that cannot be built costs its own text, never the run.
     """
     sections: list[prompts.PromptSection] = []
     try:
-        section = _mcp_section(surface, state)
+        section = _mcp_section(surface, state, approvals=approvals)
         if section is not None:
             sections.append(section)
     except Exception:

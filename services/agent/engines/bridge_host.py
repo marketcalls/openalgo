@@ -16,7 +16,15 @@ by the shutdown hook:
 - ``engine-bridge-call-1`` to ``-4`` run the calls, so calls on one connection
   run in parallel and a slow one never holds up a read. A toolkit reaches the
   service layer through ``call_service`` and ``run_on_hub`` exactly as on an
-  agno run.
+  agno run. One session runs at most :data:`MAX_CALLS_IN_FLIGHT` at once, so
+  another turn always finds a free worker.
+
+Security invariant: any local process can connect to the port, so nothing a
+peer sends before it proves a token may cost more than one small frame, and no
+peer can end the loop. A connection that has not proved a token may send one
+frame of at most :data:`HELLO_MAX_BYTES`; at most :data:`MAX_UNPROVEN` such
+connections are kept (the oldest goes first) and :data:`MAX_CONNECTIONS` in
+all, which keeps ``select.select`` on Windows well below its 512 sockets.
 
 No greenlet ever waits here: opening and closing a session hold the real lock
 for bookkeeping only, and a closed session's connections are closed by the
@@ -72,6 +80,16 @@ BRIDGE_PREFIX = "oa_"
 LONGEST_CALL_S = 180.0
 MCP_TOOL_TIMEOUT_MS = int((LONGEST_CALL_S + 60.0) * 1000)
 MAX_FRAME_BYTES = 4 * 1024 * 1024
+#: The largest frame a connection may send before it proves a token; a hello is
+#: about 90 bytes.
+HELLO_MAX_BYTES = 256
+MAX_UNPROVEN = 16
+MAX_CONNECTIONS = 64
+MAX_CALLS_IN_FLIGHT = 2
+#: Failed waits in a row after which the loop gives up and the next session
+#: starts a fresh host.
+MAX_SELECT_FAILURES = 3
+PEER_WARNING_EVERY_S = 60.0
 HANDSHAKE_LIMIT_S = 10.0
 SELECT_SLICE_S = 0.5
 READ_CHUNK = 64 * 1024
@@ -200,6 +218,8 @@ class BridgeSession:
         self._closed = False
         self._connections: set[_Conn] = set()
         self._frames: deque[Frame] = deque()
+        self._in_flight = 0
+        self._waiting: deque[_Job] = deque()
 
     @property
     def allowed_tools(self) -> tuple[str, ...]:
@@ -404,6 +424,10 @@ class _Host:
     conns: set[_Conn] = field(default_factory=set)
     dirty: set[_Conn] = field(default_factory=set)
     to_close: set[_Conn] = field(default_factory=set)
+    warned_at: float = -math.inf
+
+
+_Job = tuple[_Conn, BridgeSession, int, BridgeCall]
 
 
 _lock = real_threading.Lock()
@@ -468,6 +492,7 @@ def _revoke(session: BridgeSession) -> None:
             return
         session._closed = True
         _sessions.pop(session.id, None)
+        session._waiting.clear()
         doomed = list(session._connections)
         session._connections.clear()
         host = _host
@@ -506,19 +531,52 @@ def _bind_listener() -> tuple[Any, int]:
 
 
 def _start_locked() -> _Host:
-    """Start the listener, the ``engine-bridge`` thread and the workers. Under ``_lock``."""
+    """Start the listener, the ``engine-bridge`` thread and the workers. Under ``_lock``.
+
+    Whatever fails, nothing it opened or started is left behind.
+    """
     global _host
     try:
         listener, port = _bind_listener()
     except OSError:
         logger.exception("The engine bridge could not listen on %s", LOOPBACK)
         raise BridgeUnavailable(TOOLS_UNAVAILABLE) from None
+    try:
+        host = _new_host(listener, port)
+    except OSError:
+        listener.close()
+        logger.exception("The engine bridge could not prepare its wake-up sockets")
+        raise BridgeUnavailable(TOOLS_UNAVAILABLE) from None
+    try:
+        host.thread.start()
+        for worker in host.workers:
+            worker.start()
+    except RuntimeError:
+        logger.exception("The engine bridge could not start its threads")
+        _abandon_start(host)
+        raise BridgeUnavailable(TOOLS_UNAVAILABLE) from None
+    _host = host
+    logger.info("Engine bridge listening on %s:%s", LOOPBACK, port)
+    return host
+
+
+def _new_host(listener: Any, port: int) -> _Host:
+    """The host for ``listener``, its threads made but not started.
+
+    Raises:
+        OSError: The wake-up pair could not be made; nothing of it is left open.
+    """
     wake_reader, wake_writer = _socket.socketpair()
-    wake_reader.setblocking(False)
-    wake_writer.setblocking(False)
-    selector = _Poller()
-    selector.register(listener, EVENT_READ, "listener")
-    selector.register(wake_reader, EVENT_READ, "wake")
+    try:
+        wake_reader.setblocking(False)
+        wake_writer.setblocking(False)
+        selector = _Poller()
+        selector.register(listener, EVENT_READ, "listener")
+        selector.register(wake_reader, EVENT_READ, "wake")
+    except OSError:
+        wake_reader.close()
+        wake_writer.close()
+        raise
     host = _Host(
         listener=listener,
         selector=selector,
@@ -536,12 +594,24 @@ def _start_locked() -> _Host:
         )
         for index in range(1, ENGINE_BRIDGE_WORKERS + 1)
     ]
-    host.thread.start()
-    for worker in host.workers:
-        worker.start()
-    _host = host
-    logger.info("Engine bridge listening on %s:%s", LOOPBACK, port)
     return host
+
+
+def _abandon_start(host: _Host) -> None:
+    """Undo a start that failed part way. Under ``_lock``.
+
+    A loop that is running shuts the sockets itself once it sees ``stopping``;
+    otherwise they are closed here. Every worker that started gets its stop.
+    """
+    host.stopping = True
+    for _worker in host.workers:
+        host.calls.put(None)
+    if host.thread.is_alive():
+        _wake(host)
+        return
+    for sock in (host.listener, host.wake_reader, host.wake_writer):
+        sock.close()
+    host.selector.close()
 
 
 def _wake(host: _Host) -> None:
@@ -552,12 +622,23 @@ def _wake(host: _Host) -> None:
 
 
 def _serve(host: _Host) -> None:
+    failures = 0
     try:
         while True:
             with _lock:
                 if host.stopping:
                     return
-            for key, mask in host.selector.select(SELECT_SLICE_S):
+            try:
+                ready = host.selector.select(SELECT_SLICE_S)
+            except (OSError, ValueError):
+                failures += 1
+                if failures >= MAX_SELECT_FAILURES:
+                    raise
+                logger.exception("The engine bridge could not wait on its connections")
+                _shed(host)
+                continue
+            failures = 0
+            for key, mask in ready:
                 _on_event(host, key, mask)
             _apply_requests(host)
             _expire_handshakes(host)
@@ -566,6 +647,21 @@ def _serve(host: _Host) -> None:
     finally:
         _shut(host)
         _forget(host)
+
+
+def _shed(host: _Host) -> None:
+    """Close every connection that has not proved a token, or whose socket is gone."""
+    for conn in list(host.conns):
+        if conn.session is None or conn.sock.fileno() == -1:
+            _close(host, conn)
+
+
+def _warn_peer(host: _Host, message: str) -> None:
+    """Log a refused peer at most once a minute, so a flood of them cannot flood the log."""
+    now = time.monotonic()
+    if now - host.warned_at >= PEER_WARNING_EVERY_S:
+        host.warned_at = now
+        logger.warning(message)
 
 
 def _forget(host: _Host) -> None:
@@ -594,6 +690,9 @@ def _on_event(host: _Host, key: Any, mask: int) -> None:
                 _flush(host, conn)
         except (OSError, ValueError):
             _close(host, conn)
+        except Exception:
+            logger.exception("The engine bridge closed a connection it could not serve")
+            _close(host, conn)
 
 
 def _accept(host: _Host) -> None:
@@ -605,6 +704,14 @@ def _accept(host: _Host) -> None:
         except OSError:
             logger.warning("The engine bridge could not accept a connection")
             return
+        if len(host.conns) >= MAX_CONNECTIONS:
+            _warn_peer(host, "The engine bridge refused connections over its limit")
+            sock.close()
+            continue
+        unproven = [conn for conn in host.conns if conn.session is None]
+        if len(unproven) >= MAX_UNPROVEN:
+            _warn_peer(host, "The engine bridge dropped connections that had not proved a token")
+            _close(host, min(unproven, key=lambda conn: conn.deadline))
         sock.setblocking(False)
         conn = _Conn(sock=sock, deadline=time.monotonic() + HANDSHAKE_LIMIT_S)
         host.conns.add(conn)
@@ -630,7 +737,7 @@ def _read(host: _Host, conn: _Conn) -> None:
     conn.inbox += data
     while not conn.closed and len(conn.inbox) >= _HEADER.size:
         (size,) = _HEADER.unpack_from(conn.inbox)
-        if size > MAX_FRAME_BYTES:
+        if size > (MAX_FRAME_BYTES if conn.session is not None else HELLO_MAX_BYTES):
             _close(host, conn)
             return
         end = _HEADER.size + size
@@ -669,7 +776,7 @@ def _handshake(host: _Host, conn: _Conn, message: dict[str, Any]) -> None:
         except ValueError:
             raw = None
     if raw is None or _bind(conn, raw) is None:
-        logger.warning("The engine bridge refused a connection that did not prove a live token")
+        _warn_peer(host, "The engine bridge refused a connection that did not prove a live token")
         _close(host, conn)
         return
     _send(host, conn, {"type": "welcome"})
@@ -685,7 +792,29 @@ def _on_call(host: _Host, conn: _Conn, session: BridgeSession, message: dict[str
         text = refusal.format(name=name[:80], limit=session.call_limit)
         _send(host, conn, _result_frame(seq, ToolOutcome(text, is_error=True)))
         return
-    host.calls.put((conn, session, seq, BridgeCall(seq=accepted, tool=name, arguments=arguments)))
+    _admit(host, (conn, session, seq, BridgeCall(seq=accepted, tool=name, arguments=arguments)))
+
+
+def _admit(host: _Host, job: _Job) -> None:
+    """Hand ``job`` to the workers, or keep it until one of its session's calls ends."""
+    session = job[1]
+    with _lock:
+        if session._in_flight >= MAX_CALLS_IN_FLIGHT:
+            session._waiting.append(job)
+            return
+        session._in_flight += 1
+    host.calls.put(job)
+
+
+def _call_ended(host: _Host, session: BridgeSession) -> None:
+    """One of ``session``'s calls ended: hand on the next one it kept waiting."""
+    with _lock:
+        session._in_flight -= 1
+        job = session._waiting.popleft() if session._waiting else None
+        if job is not None:
+            session._in_flight += 1
+    if job is not None:
+        host.calls.put(job)
 
 
 def _result_frame(seq: int, outcome: ToolOutcome) -> dict[str, Any]:
@@ -731,7 +860,7 @@ def _apply_requests(host: _Host) -> None:
 def _expire_handshakes(host: _Host) -> None:
     now = time.monotonic()
     for conn in [c for c in host.conns if c.session is None and now >= c.deadline]:
-        logger.warning("The engine bridge closed a connection that never proved a token")
+        _warn_peer(host, "The engine bridge closed a connection that never proved a token")
         _close(host, conn)
 
 
@@ -767,7 +896,10 @@ def _work(host: _Host) -> None:
             outcome = ToolOutcome(TOOL_FAILED.format(name=call.tool[:80]), is_error=True)
         finally:
             remove_all_scoped_sessions()
-        _send(host, conn, _result_frame(seq, outcome))
+        try:
+            _send(host, conn, _result_frame(seq, outcome))
+        finally:
+            _call_ended(host, session)
 
 
 def _shut(host: _Host) -> None:

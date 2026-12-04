@@ -256,6 +256,33 @@ def test_a_five_second_version_probe_leaves_the_hub_ticking(engines):
     assert_ok(result)
 
 
+def test_waiting_for_a_running_check_before_a_safety_test_leaves_the_hub_ticking(engines):
+    """The Test waits for a refresh already running before it reads the program,
+    so its fingerprint is the checked one; the wait must not stop the hub."""
+    set_knobs(engines.home, "claude", version_mode="slow", sleep=3)
+    result = run_case(
+        engines,
+        """
+        g, ticks = hub_ticker()
+        eventlet.sleep(0.1)
+
+        discovery.request_refresh()
+        start = time.monotonic()
+        assert discovery.wait_for_refresh(60) is True
+        end = time.monotonic()
+        g.kill()
+
+        assert not discovery.snapshot().refreshing
+        assert end - start >= 2.5, end - start
+        assert discovery.wait_for_refresh(0.1) is True
+        gap = longest_gap(ticks, start, end)
+        assert gap < 0.5, f"the hub stalled for {gap:.2f}s while the Test waited"
+        print("OK")
+        """,
+    )
+    assert_ok(result)
+
+
 def test_validating_a_saved_path_from_a_request_leaves_the_hub_ticking(engines):
     set_knobs(engines.home, "codex", version_mode="slow", sleep=3)
     path = launcher(engines.bin, "codex")

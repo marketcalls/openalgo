@@ -171,16 +171,14 @@ def save_breach(kind: str, sentence: str) -> bool:
     Returns:
         True once saved.
     """
-    if not agent_engines_db.switch_off_unconfined(kind, sentence):
-        return False
-    engine_run.clear_trip(kind)
-    return True
+    return confinement.switch_off(kind, sentence)
 
 
 def _unconfined(spec: EngineSpec, switch: agent_engines_db.EngineSwitch) -> bool:
-    """Whether a breach keeps ``spec`` off; a breach not saved yet is saved again."""
-    if engine_run.tripped(spec.kind):
-        save_breach(spec.kind, engine_run.breach_sentence(spec.title))
+    """Whether a breach or a failed Test keeps ``spec`` off; one not saved yet is saved again."""
+    reason = engine_run.trip_reason(spec.kind)
+    if reason is not None:
+        save_breach(spec.kind, reason)
         return True
     return switch.confinement == "cannot_confine"
 
@@ -252,8 +250,15 @@ def test_refusal(spec: EngineSpec) -> str | None:
     return program_refusal(spec)
 
 
-def _record_engine_rows(spec: EngineSpec) -> None:
-    """Record the engine's state now as the last test of each of its model rows."""
+def record_engine_rows(spec: EngineSpec) -> None:
+    """Record the engine's state now as the last test of each of its model rows.
+
+    Called after its safety Test and after it is switched on or off, so the
+    setup gate follows the switch.
+
+    Raises:
+        SQLAlchemyError: The engine's saved switch could not be read.
+    """
     refusal = turn_refusal(spec)
     for row in agent_db.list_models():
         if row.get("provider_kind") != ENGINE_PROVIDER_KIND:
@@ -303,7 +308,7 @@ def run_engine_test(
         raise EngineRefusal(
             exc.sentence, status=exc.status, kind=_refusal_kind(exc.status)
         ) from None
-    _record_engine_rows(spec)
+    record_engine_rows(spec)
     return result
 
 
@@ -562,7 +567,7 @@ def open_tools(context: ToolContext) -> TurnTools:
     except bridge_host.BridgeUnavailable as exc:
         raise EngineRefusal(exc.sentence, status=500, kind=ErrorKind.INTERNAL) from None
     try:
-        sections = tuple(builder.tool_prompt_sections(context))
+        sections = tuple(builder.tool_prompt_sections(context, approvals=False))
     except BaseException:
         bridge.close()
         raise

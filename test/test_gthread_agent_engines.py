@@ -137,6 +137,24 @@ def test_check_again_during_a_refresh_queues_exactly_one_more(stubbed):
     assert {state.version for state in discovery.snapshot().states} == {"2.0.0"}
 
 
+def test_waiters_for_a_running_refresh_wait_for_it_and_its_follow_up(stubbed):
+    gate, probes = stubbed
+    assert run_together(lambda: discovery.wait_for_refresh(0.1)) == [True] * READERS
+    gate.clear()
+    assert discovery.request_refresh(rescan=False) is True
+    assert discovery.request_refresh(rescan=True) is False
+
+    assert run_together(lambda: discovery.wait_for_refresh(0.2)) == [False] * READERS
+
+    waiting = []
+    thread = threading.Thread(target=lambda: waiting.append(discovery.wait_for_refresh(30)))
+    thread.start()
+    gate.set()
+    thread.join(30)
+    assert waiting == [True]
+    assert len(probes) == 2 and idle()
+
+
 def test_a_reader_never_sees_two_refreshes_mixed(stubbed):
     _, probes = stubbed
     stop = threading.Event()
@@ -465,6 +483,130 @@ def test_tests_racing_for_one_engine_let_exactly_one_run():
     assert not confinement.testing("claude_code")
     assert run_together(begin).count("running") == 1
     confinement.end_test("claude_code")
+
+
+SAVE_RACES = 24
+
+
+@pytest.fixture
+def saving(monkeypatch, tmp_path):
+    """A scratch engine table and a Test plan for Claude Code, ready to save a pass."""
+    from services.agent.engines import confinement
+    from services.agent.engines import run as engine_run
+    from services.agent.engines.claude import SPEC
+
+    _session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
+    engine_run.reset_state()
+    program = {"fingerprint": "old-program"}
+    monkeypatch.setattr(confinement, "current_fingerprint", lambda _kind: program["fingerprint"])
+    monkeypatch.setattr(confinement.audit, "append", lambda *a, **k: None)
+
+    def plan():
+        return confinement._Plan(
+            spec=SPEC,
+            api_key="k",
+            fingerprint=program["fingerprint"],
+            sign_in_command=None,
+            confinement="untested",
+            trips=engine_run.trip_count(SPEC.kind),
+        )
+
+    yield types.SimpleNamespace(plan=plan, program=program, spec=SPEC)
+    engine_run.reset_state()
+    cleanup()
+
+
+def _race(first, second, delay_s: float):
+    """``first`` and ``second`` released together; ``second`` waits ``delay_s`` first."""
+    order = iter(range(2))
+    lock = threading.Lock()
+
+    def act():
+        with lock:
+            turn = next(order)
+        if turn == 0:
+            return 0, first()
+        time.sleep(delay_s)
+        return 1, second()
+
+    return dict(run_together(act, count=2))
+
+
+def test_a_breach_racing_the_save_of_a_pass_always_leaves_the_engine_off(saving):
+    from database import agent_engines_db
+    from services.agent.engines import chat as engine_chat
+    from services.agent.engines import confinement
+    from services.agent.engines import run as engine_run
+
+    kind, title = saving.spec.kind, saving.spec.title
+    passed = confinement.SafetyTestResult(confinement.PASS, confinement.pass_sentence(title))
+    sentence = engine_run.breach_sentence(title)
+
+    def breach():
+        engine_run.trip(kind, sentence)
+        return engine_chat.save_breach(kind, sentence)
+
+    outcomes = set()
+    for attempt in range(SAVE_RACES):
+        assert agent_engines_db._save_confinement(
+            kind,
+            "reset",
+            {"enabled": True, "confinement": "untested", "confined_fingerprint": None},
+        )
+        plan = saving.plan()
+        results = _race(
+            lambda plan=plan: confinement._save_pass(plan, passed), breach, attempt * 0.0005
+        )
+
+        (result, saved), breach_saved = results[0], results[1]
+        assert saved and breach_saved
+        outcomes.add(result.result)
+        assert result.result in (confinement.PASS, confinement.INCONCLUSIVE), attempt
+        if result.result == confinement.INCONCLUSIVE:
+            assert result.message == confinement.tripped_during_sentence(title)
+        switch = agent_engines_db.engine_switch(kind)
+        assert (switch.enabled, switch.confinement) == (False, "cannot_confine"), attempt
+        assert switch.confined_fingerprint is None, attempt
+        assert not engine_run.tripped(kind), attempt
+    assert confinement.INCONCLUSIVE in outcomes
+
+
+def test_a_program_change_racing_the_save_of_a_pass_never_confines_the_new_program(saving):
+    from database import agent_engines_db
+    from services.agent.engines import chat as engine_chat
+    from services.agent.engines import confinement
+
+    kind, title = saving.spec.kind, saving.spec.title
+    passed = confinement.SafetyTestResult(confinement.PASS, confinement.pass_sentence(title))
+
+    def update():
+        saving.program["fingerprint"] = "new-program"
+        switch = agent_engines_db.engine_switch(kind)
+        if switch.confinement == "confined":
+            return engine_chat._changed(saving.spec, switch)
+        return None
+
+    for attempt in range(SAVE_RACES):
+        saving.program["fingerprint"] = "old-program"
+        assert agent_engines_db._save_confinement(
+            kind, "reset", {"confinement": "untested", "confined_fingerprint": None}
+        )
+        plan = saving.plan()
+        results = _race(
+            lambda plan=plan: confinement._save_pass(plan, passed), update, attempt * 0.0005
+        )
+
+        result, saved = results[0]
+        assert saved
+        switch = agent_engines_db.engine_switch(kind)
+        assert switch.confined_fingerprint in (None, "old-program"), attempt
+        assert not confinement.fingerprint_matches(kind, switch.confined_fingerprint), attempt
+        if result.result == confinement.INCONCLUSIVE:
+            assert result.message == confinement.changed_during_sentence(title)
+            assert switch.confinement == "untested", attempt
+        else:
+            assert result.result == confinement.PASS, attempt
+        assert engine_chat.enable_refusal(saving.spec) is not None, attempt
 
 
 # --- Engine turns through the chat route, under the gthread worker -----------

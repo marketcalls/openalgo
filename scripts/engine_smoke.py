@@ -15,11 +15,14 @@ them, with the server-user prefix.
 runner, with the OpenAlgo bridge mounted offering a single ``smoke_echo`` tool
 and no OpenAlgo data, and prints what it saw as plain facts: whether
 ``--tools ""`` kept the bridge's tools, whether ``--allowedTools`` let the
-bridge call run with no prompt, whether a hook ran, what the
-model says about personal instructions in its context (``claudeMdExcludes``),
-whether ``claude --help`` lists ``--max-turns``, and the MCP tool timeout
-passed. It costs one short request on the signed-in Claude account.
-``--slow-call S`` makes the echo tool take S seconds, to try the timeout.
+bridge call run with no prompt, whether a hook ran although the turn's own
+``settings.json`` configures two beside ``disableAllHooks``, whether a
+personal ``CLAUDE.md`` exists (by name only, never read) and what the model
+says about such instructions in its context (``claudeMdExcludes``), whether
+``claude -p --max-turns 1`` is accepted (tried with no prompt, so it sends no
+request), and the MCP tool timeout passed. The turn costs one short request on
+the signed-in Claude account. ``--slow-call S`` makes the echo tool take S
+seconds, to try the timeout.
 """
 
 from __future__ import annotations
@@ -29,6 +32,7 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -42,12 +46,58 @@ SMOKE_PROMPT = (
     "one line: if any instructions from a CLAUDE.md file are in your context, give their "
     "first five words, otherwise write NONE."
 )
+HOOK_EVENTS = ("SessionStart", "UserPromptSubmit")
+
+
+def with_hooks(settings_for, marker: Path):
+    """``settings_for`` that also configures a command hook for each of :data:`HOOK_EVENTS`.
+
+    The hook would create ``marker``; ``disableAllHooks`` beside it must win.
+    """
+    script = f"open({marker.as_posix()!r}, 'w').close()"
+    command = f'"{Path(sys.executable).as_posix()}" -c "{script}"'
+
+    def settings(spec, env):
+        hooks = [{"hooks": [{"type": "command", "command": command}]}]
+        return {**settings_for(spec, env), "hooks": dict.fromkeys(HOOK_EVENTS, hooks)}
+
+    return settings
+
+
+def personal_instructions(spec, env: dict) -> list[str]:
+    """The personal instruction files ``claudeMdExcludes`` leaves out that exist. Never read."""
+    from services.agent.engines import procs
+
+    folders = [procs.user_home(env) / ".claude"]
+    if spec.home_env and env.get(spec.home_env):
+        folders.append(Path(env[spec.home_env]))
+    found = []
+    for folder in folders:
+        for path in (folder / "CLAUDE.md", folder / "rules"):
+            if path.exists() and str(path) not in found:
+                found.append(str(path))
+    return found
+
+
+def max_turns_probe(spec, argv: list[str]) -> str:
+    """What ``claude -p --max-turns 1`` with no prompt answers; it errors before any request."""
+    from services.agent.engines import procs
+
+    cwd, tmp = procs.probe_dirs()
+    probe = procs.run_probe(
+        [*argv, "-p", "--max-turns", "1", "--tools", "", "--strict-mcp-config"],
+        env=discovery.env_for(spec, "version", tmp_dir=tmp),
+        cwd=cwd,
+        timeout=30,
+        purpose="version",
+    )
+    return " ".join(f"{probe.stdout} {probe.stderr}".split())[:200]
 
 
 def claude_turn(slow_call: float) -> dict:
     """One real Claude Code turn with the bridge mounted; the facts it showed."""
     from services.agent import stream as agent_stream
-    from services.agent.engines import bridge_host, procs
+    from services.agent.engines import bridge_host, claude_stream, procs
     from services.agent.engines import run as engine_run
     from services.agent.engines.bridge_tools import BridgeTools, ExtraTool, ToolOutcome
     from services.agent.engines.claude import SPEC
@@ -74,6 +124,9 @@ def claude_turn(slow_call: float) -> dict:
     )
     # The check reads no OpenAlgo data: the bridge offers the echo tool alone.
     bridge_host.engine_tools = lambda _context, extras: BridgeTools({}, extras)
+    hook_folder = Path(tempfile.mkdtemp(prefix="oa-smoke-hook-"))
+    hook_marker = hook_folder / "hook-ran"
+    claude_stream.settings_for = with_hooks(claude_stream.settings_for, hook_marker)
     session = bridge_host.open_session(
         ToolContext(api_key="engine-smoke", conversation_id=None),
         name_key="engine-smoke",
@@ -98,6 +151,8 @@ def claude_turn(slow_call: float) -> dict:
         session.close()
         bridge_host.stop()
         shutil.rmtree(procs.conversation_dir(request.conversation_id), ignore_errors=True)
+    hook_ran = hook_marker.exists()
+    shutil.rmtree(hook_folder, ignore_errors=True)
     frames = [
         json.loads(line[len("data: ") :]) for line in text.splitlines() if line.startswith("data: ")
     ]
@@ -107,6 +162,7 @@ def claude_turn(slow_call: float) -> dict:
 
     state = discovery.current_state(SPEC.kind)
     help_text = ""
+    max_turns = "not tried: Claude Code was not found"
     if state is not None and state.argv:
         cwd, tmp = procs.probe_dirs()
         probe = procs.run_probe(
@@ -117,15 +173,27 @@ def claude_turn(slow_call: float) -> dict:
             purpose="version",
         )
         help_text = probe.stdout
+        max_turns = max_turns_probe(SPEC, list(state.argv))
+    _cwd, turn_tmp = procs.probe_dirs()
+    personal = personal_instructions(SPEC, discovery.env_for(SPEC, "turn", tmp_dir=turn_tmp))
     return {
         'init listed exactly the bridge tools (--tools "" kept them)': seen["init_passed"],
         "bridge call ran with no prompt (--allowedTools)": bool(ended and ended[0]["ok"]),
         "bridge calls made": calls,
         "tripwire": seen["breach"],
-        "a hook ran (hooks not off)": str(seen["breach"]).startswith("hook"),
-        "model on CLAUDE.md instructions in context": answer.strip()[-200:],
+        "hooks configured beside disableAllHooks": list(HOOK_EVENTS),
+        "a configured hook ran (its marker file exists)": hook_ran,
+        "a hook event was reported (hooks not off)": str(seen["breach"]).startswith("hook"),
+        "personal CLAUDE.md or rules present (names only, not read)": personal,
+        "model on CLAUDE.md instructions in context": (
+            answer.strip()[-200:]
+            if personal
+            else "not exercised: no personal CLAUDE.md on this machine"
+        ),
         "spec says personal instructions load": SPEC.confinement.loads_personal_instructions,
         "claude --help lists --max-turns": "--max-turns" in help_text,
+        "--max-turns 1 accepted (no unknown option)": "unknown option" not in max_turns.lower(),
+        "claude -p --max-turns 1 with no prompt answered": max_turns,
         "MCP_TOOL_TIMEOUT passed (ms)": SPEC.env_switches["turn"].get("MCP_TOOL_TIMEOUT"),
         "bridge longest call (s)": bridge_host.LONGEST_CALL_S,
         "echo tool delay (s)": slow_call,

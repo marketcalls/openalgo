@@ -166,7 +166,7 @@ class Server:
     def handle_line(self, line: bytes) -> None:
         try:
             message = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             self.write(_error(None, PARSE_ERROR, "Parse error"))
             return
         if not isinstance(message, dict):

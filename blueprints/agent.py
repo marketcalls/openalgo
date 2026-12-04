@@ -2180,6 +2180,10 @@ def _switch_engine(spec: EngineSpec, enabled: Any) -> tuple[Response, int]:
     if not agent_engines_db.set_enabled(spec.kind, enabled):
         return _error(f"OpenAlgo could not switch {spec.title}. Try again.", 500)
     logger.info("Engine %s %s for chats", spec.kind, "on" if enabled else "off")
+    try:
+        engine_chat.record_engine_rows(spec)
+    except Exception:
+        logger.exception("Could not record engine %s on its model rows", spec.kind)
 
     settings, refusal_response = _saved_engines()
     if refusal_response:
@@ -4031,13 +4035,15 @@ def _engine_chat_turn(
         web_search=ask.web_search,
     )
     try:
+        effort = engine_chat.effort_for(turn, ask.effort, row)
+        sign_in_command = _engine_sign_in_command(turn.spec.kind)
         tools = engine_chat.open_tools(context)
         run = engine_chat.claim(
             turn,
             conversation_id=conversation_id,
             message=ask.message,
-            effort=engine_chat.effort_for(turn, ask.effort, row),
-            sign_in_command=_engine_sign_in_command(turn.spec.kind),
+            effort=effort,
+            sign_in_command=sign_in_command,
             tools=tools,
         )
     except engine_chat.EngineRefusal as exc:

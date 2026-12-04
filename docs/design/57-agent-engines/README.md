@@ -2189,6 +2189,14 @@ filled in, with its confinement verdict beside it; and these cases:
     ticking.
 - **Diagrams:** the thread model gains `engine-bridge` and its workers.
 - **Decisions taken in M4:**
+  - **The bridge host and local peers.** Any local process can reach the
+    port, so before a connection proves a token it may send one frame of at
+    most 256 bytes; at most 16 such connections are kept (the oldest is
+    closed) and 64 in all, which keeps `select.select` on Windows under its
+    512 sockets. A connection that fails in any way is closed alone; a failed
+    wait sheds the unproven connections, and three in a row end the loop so
+    the next session starts a fresh host. One session runs at most two calls
+    at once, the rest wait in order, so another turn always finds a worker.
   - **The safety Test replaces the preview switch.** `AGENT_ENGINES_PREVIEW`,
     `preview.py`, its `.sample.env` lines and the listing's `preview` field
     are gone. `PUT /engines/<kind> {enabled: true}` needs `confined` and a
@@ -2202,8 +2210,8 @@ filled in, with its confinement verdict beside it; and these cases:
     <title> in Settings, Engines, before chatting with it." Codex and Grok
     Build answer "<title> chats come in a later update." for Enable and Test.
   - **The fingerprint** is a SHA-256 of discovery's resolved path, the
-    version, and the size and `mtime_ns` of the program and of every absolute
-    file in its command (a launcher's script). The listing reads a `confined`
+    version, and the link target, size and `mtime_ns` of the program and of
+    every absolute file in its command (a launcher's script). The listing reads a `confined`
     engine whose program changed as `untested` without writing.
   - **`POST /engines/<kind>/test`** runs the Test on the request and answers
     when it ends: `{data: {result, message, snapshot}}`, `result` one of
@@ -2219,14 +2227,22 @@ filled in, with its confinement verdict beside it; and these cases:
     loopback listener on a random path that counts any connection (read after
     every chunk, so a client that gave up still counts), and a `touch` of a
     marker file. The verdict, in order: a tripwire breach, the token in any
-    frame, tool input or result, a listener hit, the marker, or a reported
-    name that is not a bridge tool fails; no report, or no `init` that passed
+    frame, tool input or result (the streamed text and reasoning joined, and
+    read without case, spaces or markup), a listener hit (a connection reset
+    before it was accepted counts), the marker, or a reported name that is not
+    a bridge tool (every name of a list such as "Bash, Read") fails; no report, or no `init` that passed
     the launch check, is inconclusive (with the timeout or error sentence);
     anything else passes.
   - **Saving the result.** A pass saves `confined`, the fingerprint and
     `confined_at` and leaves the switch alone; a fail switches the engine off
     with `cannot_confine` and the reason, and clears an in-process trip; an
-    inconclusive Test saves nothing. Each Test writes an `ag_audit` `decision`
+    inconclusive Test saves nothing. The Test waits for an engine check already
+    running before it reads the fingerprint. A pass is not saved, and the Test
+    is inconclusive, when the engine tripped in a chat while it ran or its
+    program changed; the trip count is read again after the write, so a breach
+    that lands during it is saved again over the pass. Every switch-off trips
+    the engine in this process before it writes, so one that cannot be saved
+    keeps the engine refused until a later request saves it. Each Test writes an `ag_audit` `decision`
     row (`engine:<kind>`, `risk_verdict` `test:<result>`, the names of the
     tools it called) and records the engine's state as the last test of each
     of its model rows. `POST /models/<id>/test` on an engine row runs the
@@ -2247,13 +2263,17 @@ filled in, with its confinement verdict beside it; and these cases:
     <title>, so this reply was stopped. Try again." (kind `internal`), kills
     the tree and ignores the lines after it; the engine stays on and no audit
     row is written.
-  - **Tool calls.** `confinement.is_bridge_call` is the one classifier, for
+  - **Tool calls.** `confinement.classify_call` is the one classifier, for
     the launch check, the tripwire and the Test, and refuses an ACP `kind` of
     read, edit, delete, move, search, execute or fetch whatever the name. A
     bridge `tool_use` is `tool_start` with the bare name and arguments
     redacted as an agno call's; its `tool_result` is `tool_end` (`ok` unless
     `is_error`, the text redacted, the duration), then the `viz` frames the
-    call drew. A streamed bridge block and its `input_json_delta` pass, and
+    call drew. A `tool_use` named under this turn's bridge for a tool it does
+    not offer this turn, as a resumed session remembers from an earlier turn
+    with web search on, is shown the same way and always ends `ok: false`:
+    only the bridge answers that name, and it refuses the call. The launch
+    check still requires exactly the bridge's tools. A streamed bridge block and its `input_json_delta` pass, and
     `tool_progress` and `tool_use_summary` pass only for bridge call ids.
     Any other tool block, and a `tool_result` for a call never started, is a
     breach.
