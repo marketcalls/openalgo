@@ -226,7 +226,8 @@ class BridgeSession:
     """One turn's tools, token and connections. Made by :func:`open_session`.
 
     Every attribute below is fixed when the session opens. ``close`` may be
-    called from any thread, any number of times, and never blocks.
+    called from any thread, any number of times, and never blocks. ``context``
+    carries the session's own viz sink under ``viz_sink.SINK_KEY``.
     """
 
     def __init__(
@@ -237,7 +238,6 @@ class BridgeSession:
         hooks: BridgeHooks,
         call_limit: int,
         port: int,
-        sink: _SharedSink,
         context: ToolContext,
     ) -> None:
         self.id = uuid.uuid4().hex
@@ -252,7 +252,7 @@ class BridgeSession:
         self._token = secrets.token_bytes(32)
         self._tools = tools
         self._hooks = hooks
-        self._sink = sink
+        self._sink: _SharedSink = context.extras[viz_sink.SINK_KEY]
         self._calls = 0
         self._closed = False
         self._connections: set[_Conn] = set()
@@ -578,7 +578,6 @@ def open_session(
             hooks=hooks or BridgeHooks(),
             call_limit=call_limit,
             port=host.port,
-            sink=sink,
             context=tool_context,
         )
         _sessions[session.id] = session

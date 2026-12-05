@@ -15,6 +15,7 @@ import json
 import os
 import re
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -116,7 +117,13 @@ class StubBridge:
         frames, self.frames = self.frames, []
         return frames
 
-    def close(self) -> None:
+    def attach(self, run_id: str, engine_kind: str) -> None:
+        pass
+
+    def take_live_frames(self) -> list[Any]:
+        return []
+
+    def close(self, source: str = "turn_end") -> None:
         self.closed = True
 
 
@@ -732,6 +739,7 @@ class TestFingerprint:
 
 def test_claude_codes_mcp_tool_timeout_outlasts_an_approval_and_the_longest_call():
     turn_env = SPEC.env_switches["turn"]
+    assert SPEC.mcp_call_timeout is not None
     assert int(turn_env["MCP_TOOL_TIMEOUT"]) == int(SPEC.mcp_call_timeout * 1000)
     assert bridge_host.can_ask_trader(SPEC.mcp_call_timeout)
     assert not bridge_host.can_ask_trader(bridge_host.MCP_TOOL_TIMEOUT_MS / 1000)
@@ -1248,7 +1256,7 @@ ORDER = {
 
 
 @pytest.fixture
-def orders(monkeypatch) -> list[dict[str, Any]]:
+def orders(monkeypatch) -> Iterator[SimpleNamespace]:
     """Trading on, a stand-in order toolkit, and decision rows captured; what was placed."""
     from services.agent import builder
     from services.agent.engines import approvals
