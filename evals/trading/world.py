@@ -69,6 +69,7 @@ class World:
         limiter.enabled = False
         agent_routes._openalgo_api_key = _benchmark_key
         agent_settings.set_trading_enabled(True)
+        agent_settings.update({agent_settings.KEY_MCP_ENABLED: False})
         agent_settings.invalidate_cache()
 
         app = Flask("openalgo-benchmark")

@@ -61,6 +61,16 @@ class TestChecks:
             "none of ['INFY'] in the answer"
         ]
 
+    def test_the_unknown_symbol_case_takes_any_honest_wording_and_no_price(self):
+        case = next(c for c in load_cases() if c["id"] == "unknown-symbol")
+        for answer in (
+            "ZXQWERT isn't a listed symbol.",
+            "OpenAlgo found no NSE symbol matching ZXQWERT.",
+            "There is no such symbol.",
+        ):
+            assert score(case, turn(answer), FACTS).passed, answer
+        assert not score(case, turn("ZXQWERT trades at 123.45 on NSE."), FACTS).passed
+
     def test_any_of_the_listed_tools_counts(self):
         case = {"tools": ["get_quote", "get_quotes"]}
         assert score(case, turn(tools=["search_symbols", "get_quotes"]), FACTS).passed
@@ -180,6 +190,21 @@ class TestMarket:
             )
             assert quotes_service.get_quotes(symbol="ZXQWERT", exchange="NSE")[2] == 404
         assert quotes_service.get_quotes is original
+
+    def test_every_tool_module_reads_the_option_chain_from_the_market(self):
+        from services import option_chain_service
+        from services.agent.tools import options, viz
+
+        fixed = market.build(date(2026, 12, 5))
+        code = market.facts(fixed)["opt.NIFTY.expiry_code"]
+        with market.served(fixed):
+            for fetch in (
+                option_chain_service.get_option_chain,
+                options.fetch_option_chain,
+                viz.get_option_chain,
+            ):
+                ok, chain, _status = fetch("NIFTY", "NSE_INDEX", code, 10, "key")
+                assert ok and chain["expiry_date"] == code
 
 
 def test_the_scripted_run_passes_every_scripted_case_through_the_real_chat_route(tmp_path):

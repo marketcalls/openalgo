@@ -103,6 +103,9 @@ def _answer_misses(case: Mapping[str, Any], turn: Turn, facts: Mapping[str, Any]
         words = [_resolve_word(word, facts) for word in options]
         if not any(word.lower() in lowered for word in words):
             misses.append(f"none of {words} in the answer")
+    for pattern in case.get("patterns", []):
+        if not re.search(pattern, turn.answer, re.IGNORECASE):
+            misses.append(f"the answer does not match {pattern}")
     return misses
 
 
