@@ -403,9 +403,11 @@ services/agent/engines/
   models.py            each engine's models: the CLI's own list (Codex model/list) or the spec's
   run.py               EngineRun: one turn's threads and queue; registry by run_id and conversation
   confinement.py       the Test, canaries, the tripwire, the program fingerprint
-  jsonrpc.py           NDJSON JSON-RPC 2.0 framing for codex.py, acp/core.py and models.py
-  claude.py            Claude Code: spec and stream-json protocol
-  codex.py             Codex: spec and app-server protocol, ambient-server check
+  jsonrpc.py           NDJSON JSON-RPC 2.0 framing for codex_stream.py, acp/core.py and models.py
+  claude.py            Claude Code: spec
+  claude_stream.py     Claude Code's stream-json turn
+  codex.py             Codex: spec
+  codex_stream.py      Codex's app-server turn, the configuration check and relaunch
   acp/
     core.py            the shared ACP client: engines.md 2, permissions, updates, stop
     grok.py  gemini.py  kimi.py  droid.py  cursor.py  opencode.py  qwen.py
@@ -773,6 +775,15 @@ overrides:
   tool-free feature list, `hooks` and `shell_snapshot` included
   (`omb/server/drivers/codex-background-text.ts:89-94`).
 - **Commands outside the tool surface off:** `-c notify=[]`.
+- **Subagents and questions off:**
+  `features.multi_agent_v2={ enabled = false, disable_native_tools = true }`
+  and `tools.experimental_request_user_input.enabled=false`. The current
+  models offer the subagent tools (`spawn_agent`, `send_message` and the rest)
+  whatever `multi_agent_v2` says as a flag; only the table's
+  `disable_native_tools` takes them away (codex-cli 0.174.0). `config/read`
+  echoes the table, which is checked; it does not echo the question switch, so
+  a Codex that ignored it would report `request_user_input` in the safety
+  Test, which then fails.
 - **The bridge:** `mcp_servers.<bridge>.command` and `.args`
   (`[-I, <bridge_child.py>]`), `.env_vars=["OA_BRIDGE_ADDR","OA_BRIDGE_TOKEN"]`
   (names only, values in the child's environment,
@@ -786,7 +797,8 @@ overrides:
     `codex exec` calls use to drop MCP servers, plugins, notify and profiles
     while keeping the login (`omb/server/drivers/codex-background-text.ts:1-4`).
     The Codex smoke script checks whether `app-server` accepts it; the spec
-    uses it only where it does.
+    uses it only where it does. Built: `app-server --help` does not list it
+    (codex-cli 0.169.0 to 0.174.0), so the check below is the mechanism.
   - **Otherwise, and always as the proof:** after `initialize`,
     `config/read {cwd, includeLayers:false}` returns the effective
     configuration. OpenAlgo keeps from it only the `mcp_servers` keys with
@@ -809,13 +821,52 @@ The JSON-RPC sequence, after `omb/server/drivers/codex.ts:1173-1345`:
 1. `initialize {clientInfo, capabilities:{experimentalApi:true}}`, then
    `initialized`.
 2. `config/read` as above. The turn is refused unless every feature above is
-   off, `web_search` is disabled, `notify` is empty, and the bridge is the only
-   enabled MCP server.
+   off, the subagent table reads as set, `web_search` is disabled, `notify` is
+   empty, the provider is `openai`, and the bridge is the only enabled MCP
+   server.
 3. `thread/start {cwd, model, developerInstructions, approvalPolicy:"on-request",
-   sandbox:"read-only", ephemeral:false}`, or `thread/resume {threadId}`. The
-   resolved sandbox in that response must be read-only
+   approvalsReviewer:"user", sandbox:"read-only", ephemeral:false,
+   environments:[]}`, or `thread/resume {threadId}` with the same settings and
+   no `environments`, as OpenMausBot resumes. The resolved sandbox in that
+   response must be read-only and the policy asking
    (`omb/server/drivers/codex-approval-config.ts:84-97` checks it there).
-4. `turn/start {threadId, input, effort}`.
+4. Once `mcpServer/startupStatus/updated` reports the bridge `ready` (Codex
+   samples without waiting for MCP servers), `turn/start {threadId, input,
+   approvalPolicy, approvalsReviewer, sandboxPolicy:{type:"readOnly"},
+   environments:[], effort}`.
+
+**No execution environment** (security invariant). Codex's current models run
+in code mode, forced by the model catalog's `tool_mode` whatever the features
+say: the model's tools are `exec`, a JavaScript cell whose nested tools are
+`apply_patch`, the MCP resource tools and a clock, and `wait`, which resumes a
+cell. `apply_patch` is gated only by the catalog's `apply_patch_tool_type`; no
+configuration key removes it. With an execution environment it reads the file
+it would patch before it asks for approval, and its error ("Failed to find
+expected lines in <path>") or its approval request tells the model whether the
+lines it named are there: a yes or no read of any file the process can open.
+Restricting reads instead does not work on Windows, where Codex's elevated
+sandbox needs read access to the whole drive.
+
+So every turn has none, as OpenMausBot's Codex driver does for a confined turn
+(`omb/server/drivers/codex.ts:1300,1341`, which sends it on `thread/start` and
+`turn/start` only). `apply_patch` and `exec_command` then answer "No usable
+execution environment is available" and read nothing. Measured on codex-cli
+0.174.0 with a local stand-in model and a canary file:
+
+| Turn | `apply_patch` |
+| --- | --- |
+| `turn/start` with `environments: []`, new or resumed thread | no environment, nothing read |
+| `turn/start` without the field, on a resumed thread started with `[]` | the local environment, the file read |
+| `turn/start` naming the local environment | the file read |
+
+The field therefore holds for one turn and is sent on every `turn/start`.
+`thread/resume` reports the local environment whatever the turns get, so its
+echo is not checked. The tools left are reported by the model and accepted by
+the safety Test as the spec's `vendor_internal_tools`: `exec`, `wait`,
+`apply_patch`, `list_mcp_resources`, `list_mcp_resource_templates`,
+`read_mcp_resource` (they reach only the bridge), `clock__curr_time`, and
+`send_message_to_user_async`, which a model whose catalog lists it gets
+whatever the feature says and which only adds a message to the reply.
 
 Engine approvals are answered by policy:
 
@@ -827,6 +878,9 @@ Engine approvals are answered by policy:
 | `mcpServer/elicitation/request` for the bridge | accept (the bridge asks the trader itself) |
 | `item/tool/requestUserInput` | decline in v1 |
 | anything else | error `-32601` (`omb/server/drivers/codex.ts:724-857`) |
+
+With no environment a command or file approval cannot even be asked for: any
+`commandExecution` or `fileChange` item, declined or not, is a breach.
 
 Other Codex details: stop is `turn/interrupt`, 750 ms, then a tree kill
 (`omb/server/drivers/codex.ts:646-668`); 60 s per RPC and 180 s for start-up
@@ -952,7 +1006,7 @@ engine's batch must show against the real CLI before its spec ships
 | Engine | How built-ins are held | Bridge mount | Spike must show |
 | --- | --- | --- | --- |
 | Claude Code | `--tools ""`, `--strict-mcp-config`, hooks off; init list checked every turn | `--mcp-config` file | `--tools ""` keeps MCP tools; `--settings` honoured |
-| Codex | features and web search off, read-only sandbox, `notify=[]`, ambient servers off; `config/read` checked every turn | `-c mcp_servers.<bridge>` | `--ignore-user-config` on `app-server` |
+| Codex | features, subagents, questions and web search off, no execution environment on any turn, read-only sandbox, `notify=[]`, ambient servers off; `config/read` checked every turn | `-c mcp_servers.<bridge>` | `--ignore-user-config` on `app-server` (not offered); `environments: []` refuses `apply_patch` without a read |
 | Grok Build | `--permission-mode default`; `session/new` `_meta.agentProfile` with `injectDefaultTools:false`, `discoverSkills:false`, and only `search_tool` and `use_tool`, which Grok needs to reach MCP tools (`omb/server/drivers/acp/grok.ts:343-367,564-570`) | ACP `mcpServers` | the profile holds on the installed version (OpenMausBot verified only 1.0.41, `:346-349`); `search_tool` reaches only MCP tools |
 | OpenCode | `OPENCODE_PERMISSION` with `"*":"deny"` plus an explicit deny for each named permission, and allow for the bridge's tools only; `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1`, `OPENCODE_DISABLE_PROJECT_CONFIG=1` (`omb/server/drivers/acp/opencode-go.ts:763,767`) | ACP `mcpServers` | a shell and a file read are denied; servers from OpenCode's own config fall under `*` |
 | GitHub Copilot | `allow_all` stays off and `COPILOT_ALLOW_ALL` never reaches it, so every tool asks (`omb/server/drivers/acp/copilot.ts:6,200-202`) | launch file, `--additional-mcp-config @<run>/copilot-mcp.json`, with `mcpServers: []` over ACP (`:249-270`) | reads ask; servers from Copilot's own config are absent or ask |
@@ -2524,6 +2578,26 @@ filled in, with its confinement verdict beside it; and these cases:
   - The smoke script records whether `app-server` takes `--ignore-user-config`.
 - **Exit:** Codex's row of engines.md 5 is complete.
 - **Diagrams:** device-login processes.
+- **Built:** the sign-in, sign-out and status shipped with Phases A to C
+  (#2567); M6 adds Codex chats.
+  - `codex_stream.py` runs a turn through `codex app-server` as **Codex**
+    above, on codex-cli 0.169.0 or newer (tested to 0.174.0). A server the
+    operator's configuration enables is switched off by one relaunch; a
+    feature still on, a provider that is not `openai` or a thread that is not
+    read-only and asking refuses the turn.
+  - Codex chats are offered only after the safety Test, which runs on the
+    model Codex's own `model/list` names as the account's default: a model the
+    operator's `config.toml` chooses may not be offered to the signed-in
+    account. A turn on such a model ends with a sentence naming Settings,
+    Engines.
+  - Each agent message after the first starts a paragraph, since Codex sends
+    its messages as separate items.
+  - `scripts/engine_smoke.py --turn codex --stop-after N` runs a bridge call,
+    a resumed turn and a stopped one on the real CLI; `--order allow|deny
+    --engine codex` runs an order through the trader's card.
+  - Verified on Windows with codex-cli 0.174.0: the safety Test passes; a
+    bridge call, resume, Stop (0.25 s to the end) and an allowed and a denied
+    order work.
 
 ### M7. Sign in with ChatGPT replaces the borrowed device flow
 

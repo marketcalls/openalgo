@@ -68,6 +68,26 @@ earlier sign-in, which borrowed another tool's device flow, is removed.
 - OpenAlgo's own model list stays as the fallback until a real account has
   confirmed the live list.
 
+### Chat with Codex in the Agent chat
+
+Codex, signed in with your ChatGPT account, can answer in the Agent chat as
+Claude Code does: it reads market data through OpenAlgo's tools and, with
+trading on, places orders only after you approve each one. Run the safety test
+for Codex in the agent settings, Engines, switch it on, and choose a Codex
+model in the chat.
+
+- **Codex 0.169.0 or newer.** An older Codex is shown as too old to chat.
+- **Codex's own tools stay off.** Its shell, file, web, image, plugin,
+  subagent and question tools are switched off, so are the MCP servers in your
+  own Codex configuration, and every reply gets no place to run commands or
+  change files. OpenAlgo reads Codex's effective configuration before every
+  reply and refuses the reply if any of that did not take.
+- **The safety test runs on Codex's own default model** for your account, so a
+  model your Codex configuration names but your account does not offer cannot
+  fail it. A reply on such a model says to choose another in the agent
+  settings.
+- **Stop** interrupts Codex, and a conversation continues Codex's own session.
+
 ### Claude Code places orders after you approve them
 
 With trading switched on in the agent settings, Claude Code in the Agent chat
