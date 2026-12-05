@@ -230,6 +230,9 @@ class Confinement:
 
     ``confinable`` stays False until the engine's spike against the real CLI
     shows the lever holds; the Test is what enables an engine, never this flag.
+    ``vendor_internal_tools`` are the program's own tools it reports whatever
+    its configuration says, each reaching nothing outside the turn under the
+    lever, named as its model reports them; the Test accepts them.
     ``loads_personal_instructions`` is True when the engine still reads the
     operator's own instruction files (such as ``~/.claude/CLAUDE.md``) into a
     turn; the Engines panel says so. ``scripts/engine_smoke.py`` checks it.

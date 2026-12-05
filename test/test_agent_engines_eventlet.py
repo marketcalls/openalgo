@@ -297,7 +297,7 @@ def test_validating_a_saved_path_from_a_request_leaves_the_hub_ticking(engines):
         end = time.monotonic()
         g.kill()
 
-        assert check.ok and check.version == "0.167.0", check
+        assert check.ok and check.version == "0.174.0", check
         assert end - start >= 3, end - start
         gap = longest_gap(ticks, start, end)
         assert gap < 0.5, f"the hub stalled for {{gap:.2f}}s while the path was checked"

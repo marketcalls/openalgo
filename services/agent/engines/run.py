@@ -17,6 +17,12 @@ Each started run has two real threads:
 - ``engine-<kind>-in`` owns the CLI's stdin: it writes the queued lines and
   closes stdin once the turn's result has arrived.
 
+A protocol may ask for one relaunch (Codex does, to switch off MCP servers its
+own configuration adds): the first process is killed and reaped, with its
+``-in`` thread, before the second starts. On Stop, a protocol with an
+interrupt request gets :data:`INTERRUPT_GRACE_S` to end the turn itself before
+the tree is killed.
+
 No green code waits on either: cancelling sets a real Event, and the frames
 reach the hub on the pump's real queue. The ``-out`` thread never waits for
 the page while the CLI runs: frames the queue has no room for wait in the
@@ -39,6 +45,7 @@ from typing import Any
 
 from services.agent.engines import discovery, procs
 from services.agent.engines.claude_stream import ClaudeStream
+from services.agent.engines.codex_stream import CodexStream
 from services.agent.engines.lines import LineReader, OutputOverflow
 from services.agent.engines.spec import EngineSpec, get_spec
 from services.agent.engines.turn import (
@@ -80,6 +87,10 @@ REAP_LIMIT_S = 30.0
 RECORD_WAIT_LIMIT_S = 60.0
 FEED_JOIN_S = 5.0
 STOP_ALL_WAIT_S = 20.0
+#: How long a stopped turn waits for the CLI to end it after the protocol's interrupt.
+INTERRUPT_GRACE_S = 0.75
+#: Processes one turn may start: the first, and one relaunch the protocol asks for.
+MAX_LAUNCHES = 2
 
 TURN_END = "turn_end"
 DISCONNECT = "disconnect"
@@ -186,7 +197,10 @@ class TurnHooks:
 ProtocolFactory = Callable[[EngineSpec, TurnRequest], TurnProtocol]
 
 #: The runner for each ``EngineSpec.protocol``.
-PROTOCOLS: Mapping[str, ProtocolFactory] = {"claude_stream": ClaudeStream}
+PROTOCOLS: Mapping[str, ProtocolFactory] = {
+    "claude_stream": ClaudeStream,
+    "codex_app_server": CodexStream,
+}
 
 _lock = real_threading.Lock()
 _runs: dict[str, EngineRun] = {}
@@ -540,6 +554,8 @@ class EngineRun:
         self._run_folder: Path | None = None
         self._log = _StderrLog(spec.kind, self.run_id)
         self._end_source = TURN_END
+        self._relaunch_asked = False
+        self._grace_until: float | None = None
         if request.bridge is not None:
             request.bridge.attach(self.run_id, spec.kind)
 
@@ -651,12 +667,12 @@ class EngineRun:
             user_message_id=self._question,
         )
 
+    def _failed_sentence(self) -> str:
+        return f"{self.spec.title}'s reply failed in OpenAlgo. Try again."
+
     def _failed(self) -> list[Frame]:
         return [
-            Error(
-                message=f"{self.spec.title}'s reply failed in OpenAlgo. Try again.",
-                kind=ErrorKind.INTERNAL,
-            ),
+            Error(message=self._failed_sentence(), kind=ErrorKind.INTERNAL),
             Done(reason=DoneReason.INCOMPLETE),
         ]
 
@@ -716,7 +732,6 @@ class EngineRun:
             self._handle.finished = True
 
     def _drive(self) -> None:
-        title = self.spec.title
         try:
             cwd = procs.conversation_dir(self.request.conversation_id)
             folder = procs.run_dir(self.run_id)
@@ -725,29 +740,55 @@ class EngineRun:
             tmp = folder / "tmp"
             tmp.mkdir(mode=0o700, exist_ok=True)
             env = discovery.env_for(self.spec, "turn", tmp_dir=tmp)
-            args = self._protocol.launch(folder, env)
         except procs.ScratchRootError as exc:
             self._end([Error(message=exc.sentence, kind=ErrorKind.CONFIG), _incomplete()])
             return
         except OSError:
-            logger.exception(f"Could not prepare the run folder for {title}")
-            self._end(
-                [
-                    Error(
-                        message=f"OpenAlgo could not prepare a private folder for {title}. "
-                        "Check the disk on the machine running OpenAlgo, then try again.",
-                        kind=ErrorKind.CONFIG,
-                    ),
-                    _incomplete(),
-                ]
-            )
+            self._folder_failed()
             return
-        if self._cancel.is_set():
-            self._end([Done(reason=DoneReason.CANCELLED)])
-            return
-        proc = self._spawn([*self._program, *args], env=env, cwd=cwd)
-        if proc is not None:
-            self._watch(proc)
+        for launch in range(MAX_LAUNCHES):
+            try:
+                args = self._protocol.launch(folder, env)
+            except OSError:
+                self._folder_failed()
+                return
+            if self._cancel.is_set():
+                self._end([Done(reason=DoneReason.CANCELLED)])
+                return
+            proc = self._spawn([*self._program, *args], env=env, cwd=cwd)
+            if proc is None or not self._watch(proc):
+                return
+            if launch + 1 < MAX_LAUNCHES:
+                self._retire(proc)
+        logger.warning(
+            f"{self.spec.title} asked to start again more than once; the reply was stopped"
+        )
+        self._stop_with(Error(message=self._failed_sentence(), kind=ErrorKind.INTERNAL))
+
+    def _folder_failed(self) -> None:
+        title = self.spec.title
+        logger.exception(f"Could not prepare the run folder for {title}")
+        self._end(
+            [
+                Error(
+                    message=f"OpenAlgo could not prepare a private folder for {title}. "
+                    "Check the disk on the machine running OpenAlgo, then try again.",
+                    kind=ErrorKind.CONFIG,
+                ),
+                _incomplete(),
+            ]
+        )
+
+    def _retire(self, proc: Any) -> None:
+        """Stop the process a relaunch replaces, its ``-in`` thread and pipes included."""
+        self._kill()
+        self._reap(proc)
+        self._close_feeder()
+        procs.close_pipes(proc)
+        self._proc = None
+        self._tree_stopped = False
+        self._exited_at = self._closing_at = None
+        self._relaunch_asked = False
 
     def _spawn(self, argv: list[str], *, env: Mapping[str, str], cwd: Path) -> Any:
         title = self.spec.title
@@ -790,7 +831,8 @@ class EngineRun:
             f"confinement {self.request.confinement}, argv {list(argv)}"
         )
 
-    def _watch(self, proc: Any) -> None:
+    def _watch(self, proc: Any) -> bool:
+        """Read the CLI until the turn is over. True when the protocol asked for a relaunch."""
         self._start_feeder(proc)
         lines = LineReader(proc.stdout, output_cap=MAX_ENGINE_OUTPUT_BYTES)
         errors = procs.PipeReader(proc.stderr)
@@ -805,14 +847,14 @@ class EngineRun:
                         kind=ErrorKind.INTERNAL,
                     )
                 )
-                return
+                return False
             for frame in self._live_frames():
                 self._emit(frame)
-            if self._take_lines(lines):
-                return
+            if self._take_lines(lines) or self._take_step(self._protocol.on_tick(time.monotonic())):
+                return self._relaunch_asked
             if len(self._pending) > MAX_PENDING_FRAMES:
                 self._stop_with(Error(message=PAGE_STALLED, kind=ErrorKind.INTERNAL))
-                return
+                return False
             self._flush()
             chunk = errors.read()
             if chunk:
@@ -820,7 +862,7 @@ class EngineRun:
                 busy = True
             now = time.monotonic()
             if self._interrupted(now) or self._settled(proc, now, lines.eof and errors.eof):
-                return
+                return False
             if not busy:
                 real_threading.sleep(READ_POLL_S)
 
@@ -844,17 +886,33 @@ class EngineRun:
         return False
 
     def _start_feeder(self, proc: Any) -> None:
+        outbox: Any = real_threading.Queue()
         feeder = real_threading.Thread(
-            target=self._feed, args=(proc.stdin,), name=f"engine-{self.spec.kind}-in", daemon=True
+            target=self._feed,
+            args=(proc.stdin, outbox),
+            name=f"engine-{self.spec.kind}-in",
+            daemon=True,
         )
         feeder.start()
-        self._feeder = feeder
+        self._outbox, self._feeder = outbox, feeder
         for line in self._protocol.opening():
-            self._outbox.put(line)
+            outbox.put(line)
+
+    def _close_feeder(self) -> None:
+        self._outbox.put(None)
+        feeder = self._feeder
+        if feeder is not None:
+            feeder.join(FEED_JOIN_S)
+            if feeder.is_alive():
+                logger.warning(f"The {self.spec.title} stdin thread did not stop")
+        self._feeder = None
 
     def _interrupted(self, now: float) -> bool:
-        """Kill the tree and end the turn on Stop or past the turn cap."""
+        """Kill the tree and end the turn on Stop, once the protocol's interrupt had its
+        grace, or past the turn cap."""
         if self._cancel.is_set():
+            if self._interrupting(now):
+                return False
             self._kill()
             self._end([Done(reason=DoneReason.CANCELLED)])
             return True
@@ -863,25 +921,45 @@ class EngineRun:
             return True
         return False
 
+    def _interrupting(self, now: float) -> bool:
+        """Whether a stopped turn is still within :data:`INTERRUPT_GRACE_S` of the
+        protocol's interrupt request, sending it the first time."""
+        if self._ended:
+            return False
+        if self._grace_until is None:
+            lines = self._protocol.interrupt()
+            self._grace_until = now + INTERRUPT_GRACE_S if lines else now
+            for line in lines:
+                self._outbox.put(line)
+        return now < self._grace_until
+
     def _stop_with(self, error: Error) -> None:
         self._kill()
         self._end([error, _incomplete()])
 
     def _take_lines(self, lines: LineReader) -> bool:
-        """Map every whole line read so far. True when a breach ended the turn."""
+        """Map every whole line read so far. True when the watch is over."""
         while True:
             line = lines.take()
             if line is None:
                 return False
-            if not line:
-                continue
-            step = self._protocol.on_line(line)
-            if step.violation is not None:
-                self._breach(step.violation)
+            if line and self._take_step(self._protocol.on_line(line)):
                 return True
-            self._apply(step)
+
+    def _take_step(self, step: Step) -> bool:
+        """Apply one step. True when the watch is over: a breach, or a relaunch asked for."""
+        if step.violation is not None:
+            self._breach(step.violation)
+            return True
+        self._apply(step)
+        return self._relaunch_asked
 
     def _apply(self, step: Step) -> None:
+        for line in step.send:
+            self._outbox.put(line)
+        if step.relaunch:
+            self._relaunch_asked = True
+            return
         if step.session_id:
             self._call_hook(
                 self._hooks.on_session,
@@ -893,7 +971,7 @@ class EngineRun:
                 ),
             )
         if step.finished:
-            if step.kill:
+            if step.kill or self._cancel.is_set():
                 self._kill()
             self._end(step.frames)
             self._outbox.put(None)
@@ -932,10 +1010,11 @@ class EngineRun:
         except Exception:
             logger.exception(f"An engine turn hook failed in reply {self.run_id}")
 
-    def _feed(self, stdin: Any) -> None:
+    @staticmethod
+    def _feed(stdin: Any, outbox: Any) -> None:
         try:
             while True:
-                line = self._outbox.get()
+                line = outbox.get()
                 if line is None:
                     break
                 stdin.write(line)
@@ -978,12 +1057,7 @@ class EngineRun:
             proc = self._proc
             if proc is not None:
                 self._reap(proc)
-            self._outbox.put(None)
-            feeder = self._feeder
-            if feeder is not None:
-                feeder.join(FEED_JOIN_S)
-                if feeder.is_alive():
-                    logger.warning(f"The {self.spec.title} stdin thread did not stop")
+            self._close_feeder()
             if proc is not None:
                 procs.close_pipes(proc)
             self._log.close()

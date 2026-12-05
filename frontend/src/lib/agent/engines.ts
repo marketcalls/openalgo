@@ -88,7 +88,7 @@ export function pinRefusal(
 }
 
 /** The engines the chat route lets answer in this release; the others' chats come later. */
-export const CHAT_ENGINES: ReadonlySet<EngineKind> = new Set<EngineKind>(['claude_code'])
+export const CHAT_ENGINES: ReadonlySet<EngineKind> = new Set<EngineKind>(['claude_code', 'codex'])
 
 /**
  * Each engine as the listing last saw it; null until it answers, so no row is

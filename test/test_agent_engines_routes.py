@@ -434,7 +434,7 @@ def test_a_program_path_is_saved_once_it_answers_as_that_engine(client, engines)
 
     assert status == 200, body
     assert body["data"]["kind"] == "codex" and body["data"]["cli_path"] == str(other)
-    assert body["message"] == f"Codex 0.167.0 found at {other}."
+    assert body["message"] == f"Codex 0.174.0 found at {other}."
     assert saved_engines()["codex"]["cli_path"] == str(other)
 
     assert wait_until(lambda: not discovery._in_flight, timeout=90)
@@ -492,7 +492,7 @@ def test_null_or_empty_goes_back_to_the_automatic_search(client, engines, cleare
 @pytest.mark.parametrize(
     "body,expected",
     [
-        ({"enabled": True}, "Codex chats come in a later update."),
+        ({"enabled": True}, "Run the safety test for Codex first."),
         ({"cli_path": None, "confinement": "confined"}, "Send either the chat switch or"),
         ({"cli_path": None, "enabled": False}, "Send either the chat switch or"),
         ({}, "Nothing to update"),

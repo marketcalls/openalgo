@@ -747,12 +747,18 @@ def test_in_docker_a_turn_on_a_switched_off_engine_names_docker(client, monkeypa
     assert json.loads(text)["message"] == discovery.DOCKER_REASON
 
 
-@pytest.mark.parametrize("kind,title", [("codex", "Codex"), ("grok", "Grok Build")])
-def test_codex_and_grok_chats_come_later(client, kind, title):
-    status, body = ask(client, "put", f"{ENGINES}/{kind}", {"enabled": True})
+def test_grok_chats_come_later(client):
+    status, body = ask(client, "put", f"{ENGINES}/grok", {"enabled": True})
 
     assert status == 400
-    assert body["message"] == f"{title} chats come in a later update."
+    assert body["message"] == "Grok Build chats come in a later update."
+
+
+def test_codex_is_switched_on_only_after_its_safety_test(client):
+    status, body = ask(client, "put", f"{ENGINES}/codex", {"enabled": True})
+
+    assert status == 400
+    assert body["message"] == confinement.test_first_sentence("Codex")
 
 
 def test_a_signed_out_engine_cannot_be_switched_on(client, engines):
