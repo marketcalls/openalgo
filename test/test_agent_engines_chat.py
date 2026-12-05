@@ -36,6 +36,7 @@ from sqlalchemy.exc import OperationalError
 import blueprints.agent as agent_routes
 from database import agent_db, agent_engines_db
 from limiter import limiter
+from services.agent import prompts
 from services.agent.engines import bridge_host, confinement, discovery, procs
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import run as engine_run
@@ -242,6 +243,41 @@ def test_a_reply_streams_and_a_reload_shows_the_conversation(client, engines, re
     assert "Asia/Kolkata" in dump["system_prompt"] or "IST" in dump["system_prompt"]
     assert not ENV_NAMES & set(dump["env_names"])
     assert open_streams() == 0 and engine_run.running() == []
+
+
+OPENALGO_WEB_TOOLS = {"web_search", "web_research", "web_fetch"}
+
+
+def bridge_tools(dump: dict) -> set[str]:
+    return {
+        name.split("__", 2)[2] for name in dump["allowed_tools"] or () if name.startswith("mcp__")
+    }
+
+
+def test_a_chat_uses_the_engines_own_web_and_never_openalgos(client, engines, ready):
+    status, _response, _text = send(client, ready["id"])
+
+    assert status == 200
+    dump = turn_dumps(engines.home)[-1]
+    argv = dump["argv"]
+    assert argv[argv.index("--tools") + 1] == "WebSearch,WebFetch"
+    assert {"WebSearch", "WebFetch"} <= set(dump["allowed_tools"])
+    assert bridge_tools(dump) and not bridge_tools(dump) & OPENALGO_WEB_TOOLS
+    assert dump["proxy_env"]["HTTPS_PROXY"].startswith("http://127.0.0.1:")
+    assert prompts.ENGINE_WEB_LINE in dump["system_prompt"]
+
+
+def test_a_chat_with_the_web_off_has_no_web_at_all(client, engines, ready):
+    status, _response, _text = send(client, ready["id"], web_search=False)
+
+    assert status == 200
+    dump = turn_dumps(engines.home)[-1]
+    argv = dump["argv"]
+    assert argv[argv.index("--tools") + 1] == ""
+    assert not {"WebSearch", "WebFetch"} & set(dump["allowed_tools"] or ())
+    assert not bridge_tools(dump) & OPENALGO_WEB_TOOLS
+    assert "HTTPS_PROXY" not in dump["proxy_env"]
+    assert prompts.ENGINE_WEB_LINE not in dump["system_prompt"]
 
 
 def test_a_second_turn_resumes_the_session_the_first_reported(client, engines, ready):

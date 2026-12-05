@@ -236,12 +236,21 @@ class Confinement:
     ``loads_personal_instructions`` is True when the engine still reads the
     operator's own instruction files (such as ``~/.claude/CLAUDE.md``) into a
     turn; Agent settings says so. ``scripts/engine_smoke.py`` checks it.
+
+    ``web_tools`` are the engine's own web search and page reading tools,
+    named as its stream and its model report them. A turn whose chat allows
+    the web offers them beside the bridge, and the launch check, the tripwire
+    and the Test accept them. Security invariant: such a turn's program runs
+    behind :mod:`services.agent.engines.egress`, so they reach only public
+    addresses; the Test's loopback canary must stay unreached with them on.
+    Every engine declares its own; an engine without any has no web.
     """
 
     lever: str = ""
     confinable: bool = False
     vendor_internal_tools: tuple[str, ...] = ()
     loads_personal_instructions: bool = False
+    web_tools: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

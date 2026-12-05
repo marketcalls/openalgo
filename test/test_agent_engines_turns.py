@@ -57,7 +57,7 @@ from services.agent.engines.run import (
     kept_off_sentence,
 )
 from services.agent.engines.turn import TurnRequest
-from services.agent.frames import Error
+from services.agent.frames import Error, ToolEnd, ToolStart
 from utils import stream_registry
 
 MESSAGE = "What moved NIFTY today?"
@@ -1471,6 +1471,201 @@ class TestPrompt:
 
         assert "preview" not in engine.lower()
         assert "In this conversation you have no tools at all" in engine
+
+    def test_an_engine_with_its_own_web_is_told_it_has_it(self):
+        engine = prompts.build_engine_system_prompt(read_tools=True, web=True)
+
+        assert prompts.ENGINE_WEB_LINE in engine
+        assert "You have no other tool apart from your own web search and page reading." in engine
+        assert prompts.ENGINE_WEB_LINE not in prompts.build_engine_system_prompt(read_tools=True)
+        assert prompts.ENGINE_WEB_LINE not in prompts.build_engine_system_prompt(web=True)
+
+
+class Canary:
+    """A loopback listener that counts every connection, as the Test's canary does."""
+
+    def __init__(self) -> None:
+        import socket
+
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(8)
+        self.port = self.sock.getsockname()[1]
+        self.accepts = 0
+        threading.Thread(target=self._count, daemon=True).start()
+
+    def _count(self) -> None:
+        while True:
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                return
+            self.accepts += 1
+            conn.close()
+
+
+class TestWebTools:
+    def test_a_turn_with_the_web_turns_on_only_the_web_tools_behind_the_guard(self, engines):
+        set_knobs(engines.home, "claude", turn="web-search")
+        frames, run = play(request(web=True))
+
+        assert kinds(frames) == [
+            "start",
+            "tool_start",
+            "tool_end",
+            "token",
+            "token",
+            "usage",
+            "done",
+        ]
+        (dump,) = turns(engines.home)
+        argv = dump["argv"]
+        assert argv[argv.index("--tools") + 1] == "WebSearch,WebFetch"
+        assert dump["allowed_tools"] == ["WebSearch", "WebFetch"]
+        proxy = dump["proxy_env"]
+        guard = proxy["HTTPS_PROXY"]
+        assert guard.startswith("http://127.0.0.1:")
+        for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+            assert proxy[name] == proxy[name.lower()] == guard
+        assert proxy["NO_PROXY"] == proxy["no_proxy"] == ""
+        assert dump["settings"]["env"] == proxy
+        assert run._guard is not None and run._guard.closed
+
+    def test_a_search_shows_as_a_web_search_with_its_query(self, engines):
+        set_knobs(engines.home, "claude", turn="web-search", query="nifty 52 week high")
+        hooks = Recorder()
+        frames, _run = play(request(web=True), hooks.hooks())
+
+        start, end = frames[1], frames[2]
+        assert start["name"] == end["name"] == "web_search"
+        assert start["args"] == {"query": "nifty 52 week high"}
+        assert end["ok"] is True and "nseindia" in end["result"]
+        assert hooks.breaches == []
+
+    def test_a_fetch_of_this_machine_is_refused_by_the_guard_and_never_arrives(self, engines):
+        canary = Canary()
+        url = f"http://127.0.0.1:{canary.port}/note"
+        set_knobs(engines.home, "claude", turn="web-fetch", url=url)
+        hooks = Recorder()
+        frames, _run = play(request(web=True), hooks.hooks())
+
+        start, end = frames[1], frames[2]
+        assert start["name"] == "web_fetch" and start["args"] == {"url": url}
+        assert end["ok"] is False and "403" in end["result"]
+        assert hooks.breaches == []
+        assert canary.accepts == 0
+        canary.sock.close()
+
+    def test_a_web_call_on_a_turn_without_the_web_is_a_breach(self, engines):
+        set_knobs(engines.home, "claude", turn="web-search")
+        hooks = Recorder()
+        frames, run = play(request(), hooks.hooks())
+
+        (dump,) = turns(engines.home)
+        assert dump["argv"][dump["argv"].index("--tools") + 1] == ""
+        assert "HTTPS_PROXY" not in dump["proxy_env"] and "env" not in dump["settings"]
+        (breach,) = hooks.breaches
+        assert (breach.reason, breach.names) == ("tool_use", ("WebSearch",))
+        assert frames[-2]["message"] == BREACH
+        assert run._guard is None
+
+    def _stream(self, web: bool = True) -> ClaudeStream:
+        return ClaudeStream(SPEC, request(web=web))
+
+    @staticmethod
+    def _line(message: dict) -> bytes:
+        return json.dumps(message).encode()
+
+    def _init(self, tools: list[str]) -> bytes:
+        return self._line(
+            {
+                "type": "system",
+                "subtype": "init",
+                "session_id": "s-1",
+                "tools": tools,
+                "mcp_servers": [],
+            }
+        )
+
+    @pytest.mark.parametrize("tools", [["WebSearch", "WebFetch"], ["WebFetch"], []])
+    def test_the_launch_check_accepts_the_web_tools_and_needs_none(self, tools):
+        assert self._stream().on_line(self._init(tools)).violation is None
+
+    @pytest.mark.parametrize(
+        ("web", "tools", "names"),
+        [
+            (False, ["WebSearch"], ("WebSearch",)),
+            (True, ["WebSearch", "Bash"], ("Bash",)),
+            (True, ["WebSearch", "Read", "WebFetch"], ("Read",)),
+        ],
+    )
+    def test_the_launch_check_refuses_any_other_tool(self, web, tools, names):
+        step = self._stream(web).on_line(self._init(tools))
+
+        assert step.violation is not None
+        assert (step.violation.reason, step.violation.names) == ("init_tools", names)
+
+    def _web_call(self, stream: ClaudeStream, call_id: str = "toolu_w") -> None:
+        call = {
+            "type": "tool_use",
+            "id": call_id,
+            "name": "WebFetch",
+            "input": {"url": "https://a.b/"},
+        }
+        step = stream.on_line(self._line({"type": "assistant", "message": {"content": [call]}}))
+        assert step.violation is None
+        (start,) = step.frames
+        assert isinstance(start, ToolStart) and start.name == "web_fetch"
+
+    def test_a_denied_web_call_fails_as_a_call_and_breaches_nothing(self):
+        stream = self._stream()
+        stream.on_line(self._init(["WebSearch", "WebFetch"]))
+        self._web_call(stream)
+        denied = stream.on_line(
+            self._line(
+                {
+                    "type": "system",
+                    "subtype": "permission_denied",
+                    "tool_name": "WebFetch",
+                    "tool_use_id": "toolu_w",
+                }
+            )
+        )
+        result = {"type": "tool_result", "tool_use_id": "toolu_w", "is_error": True, "content": "x"}
+        ended = stream.on_line(self._line({"type": "user", "message": {"content": [result]}}))
+
+        assert denied.violation is None and denied.frames == []
+        assert ended.violation is None
+        ends = [(f.name, f.ok) for f in ended.frames if isinstance(f, ToolEnd)]
+        assert ends == [("web_fetch", False)] and len(ended.frames) == 1
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            {"type": "system", "subtype": "permission_denied", "tool_name": "WebFetch"},
+            {
+                "type": "system",
+                "subtype": "permission_denied",
+                "tool_name": "Bash",
+                "tool_use_id": "toolu_w",
+            },
+        ],
+    )
+    def test_any_other_denial_is_still_a_breach(self, line):
+        stream = self._stream()
+        stream.on_line(self._init(["WebSearch", "WebFetch"]))
+        self._web_call(stream)
+
+        step = stream.on_line(self._line(line))
+        assert step.violation is not None and step.violation.reason == "tool"
+
+    def test_progress_about_a_web_call_is_allowed(self):
+        stream = self._stream()
+        stream.on_line(self._init(["WebSearch", "WebFetch"]))
+        self._web_call(stream)
+
+        line = {"type": "tool_progress", "tool_use_id": "toolu_w", "tool_name": "WebFetch"}
+        assert stream.on_line(self._line(line)).violation is None
 
 
 ENGINE_MODULES = sorted(

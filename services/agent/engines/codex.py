@@ -102,9 +102,10 @@ SPEC = EngineSpec(
     mcp_call_timeout=MCP_CALL_TIMEOUT_S,
     confinement=Confinement(
         lever=(
-            "features, subagents and web search off, no execution environment, read-only "
-            "sandbox, notify=[], ambient MCP servers off; config/read and the thread are "
-            "checked every turn"
+            "features and subagents off, OpenAI's hosted web search live (disabled when the "
+            "chat has no web), no execution environment, read-only sandbox, notify=[], "
+            "ambient MCP servers off, every connection through the egress guard; "
+            "config/read and the thread are checked every turn"
         ),
         # codex-cli 0.174.0: the current models run in code mode, so `exec` and
         # `wait` carry every tool, among them `apply_patch`, which answers "No
@@ -128,6 +129,10 @@ SPEC = EngineSpec(
             "send_message_to_user_async",
             "functions.send_message_to_user_async",
         ),
+        # codex-cli 0.174.0 with web search live: the model reports its web
+        # tool as `web.run` (or `web__run`), and every search or page it opens
+        # arrives as a `webSearch` item, run by OpenAI.
+        web_tools=("web_search", "web.run", "web__run"),
     ),
     # Security invariant: the listing names OpenAI's own provider, so a provider
     # in the user's config.toml, and any `auth.command` it would run to get a

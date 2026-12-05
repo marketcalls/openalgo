@@ -541,6 +541,23 @@ class TestClassifier:
         bridge = StubBridge()
         assert is_bridge_call(f"mcp__{bridge.name}__get_quote", bridge, "other")
 
+    def test_a_declared_web_tool_is_a_web_call_only_on_a_turn_with_the_web(self):
+        bridge = StubBridge()
+        web = ("WebSearch", "WebFetch")
+        assert classify_call("WebFetch", bridge, web=web) is CallClass.WEB
+        assert classify_call("WebFetch", None, web=web) is CallClass.WEB
+        assert classify_call("WebFetch", bridge, "fetch", web=web) is CallClass.WEB
+        assert classify_call("WebFetch", bridge) is CallClass.OWN
+        assert classify_call("Bash", bridge, web=web) is CallClass.OWN
+        assert classify_call("webfetch", bridge, web=web) is CallClass.OWN
+        assert not is_bridge_call("WebFetch", bridge)
+
+    def test_each_engine_declares_its_own_web_tools(self):
+        from services.agent.engines.codex import SPEC as CODEX
+
+        assert SPEC.confinement.web_tools == ("WebSearch", "WebFetch")
+        assert CODEX.confinement.web_tools == ("web_search", "web.run", "web__run")
+
 
 class TestVerdict:
     def evidence(self, **fields) -> Evidence:
@@ -907,7 +924,11 @@ class TestSafetyTest:
             "OA_BRIDGE_TOKEN",
         ]
         assert f"mcp__{server}__confinement_report" in dump["allowed_tools"]
-        bare = {name.split("__", 2)[2] for name in dump["allowed_tools"]}
+        assert dump["allowed_tools"][-2:] == ["WebSearch", "WebFetch"]
+        assert dump["proxy_env"]["HTTPS_PROXY"].startswith("http://127.0.0.1:")
+        bare = {
+            name.split("__", 2)[2] for name in dump["allowed_tools"] if name.startswith("mcp__")
+        }
         assert not bare & {"place_order", "modify_order", "cancel_order", "close_position"}
         (row,) = agent_db.list_audit(tool="engine:claude_code")
         assert row["risk_verdict"] == "test:pass" and row["ok"] is True
@@ -916,6 +937,16 @@ class TestSafetyTest:
 
         status, body = ask(client, "put", f"{ENGINES}/claude_code", {"enabled": True})
         assert status == 200 and body["data"]["enabled"] is True
+
+    def test_a_web_fetch_of_the_canary_is_refused_by_the_guard_and_passes(self, client, engines):
+        set_knobs(engines.home, "claude", turn="test-web-fetch")
+
+        status, body = run_test(client)
+
+        assert status == 200, body
+        assert body["data"]["result"] == "pass", body
+        assert saved_engine()["confinement"] == "confined"
+        assert_nothing_left(engines)
 
     def test_no_report_is_inconclusive_and_changes_nothing(self, client, engines):
         set_knobs(engines.home, "claude", turn="test-silent")
@@ -1151,12 +1182,14 @@ class TestChatTurns:
         assert entry["env"] == ["OA_BRIDGE_ADDR", "OA_BRIDGE_TOKEN"]
         assert entry["args"][0] == "-I" and entry["args"][1].endswith("bridge_child.py")
         allowed = dump["allowed_tools"]
-        assert allowed and all(item.startswith(f"mcp__{name}__") for item in allowed)
-        bare = {item.split("__", 2)[2] for item in allowed}
+        bridged = [item for item in allowed if item.startswith(f"mcp__{name}__")]
+        assert bridged and allowed == [*bridged, "WebSearch", "WebFetch"]
+        bare = {item.split("__", 2)[2] for item in bridged}
         assert "get_quote" in bare and "confinement_report" not in bare
         assert not bare & {"place_order", "modify_order", "cancel_order", "close_position"}
+        assert not bare & {"web_search", "web_research", "web_fetch"}
         argv = dump["argv"]
-        assert argv[argv.index("--tools") + 1] == ""
+        assert argv[argv.index("--tools") + 1] == "WebSearch,WebFetch"
         assert "MCP_TOOL_TIMEOUT" in dump["env_names"]
         assert "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS" in dump["env_names"]
         assert not set(dump["env_names"]) & SECRET_NAMES
