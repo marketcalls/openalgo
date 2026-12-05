@@ -61,6 +61,11 @@ The ported parts are:
   server/drivers/codex-mcp-names.ts, server/drivers/codex-mcp-mount.ts,
   server/drivers/codex-approval-config.ts and
   server/drivers/codex-mcp-startup.ts).
+- The Claude Code tool lookup: tool search on for a turn, the bridge's server
+  always loaded and its less used tools marked to wait for a lookup
+  (services/agent/engines/claude.py and services/agent/engines/bridge_tools.py,
+  from server/drivers/claude-tool-search.ts and
+  server/drivers/agents-claude-defer.ts).
 
 Nothing is taken from OpenMausBot's enterprise/ folder, which is not licensed
 under the Apache License.

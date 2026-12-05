@@ -33,6 +33,9 @@ class CallClass(StrEnum):
     NOT_OFFERED = "not_offered"
     #: One of the engine's own web tools its spec declares, on this turn.
     WEB = "web"
+    #: The engine's own tool lookup its spec declares, on a turn with the
+    #: bridge: it loads a deferred bridge tool's schema and runs nothing.
+    LOOKUP = "lookup"
     #: Anything else: one of the engine's own tools.
     OWN = "own"
 
@@ -42,6 +45,7 @@ def classify_call(
     bridge: BridgeMount | None,
     kind: object = None,
     web: Collection[str] = (),
+    lookup: Collection[str] = (),
 ) -> CallClass:
     """Whether a tool call an engine reports is a call to this turn's bridge.
 
@@ -53,13 +57,15 @@ def classify_call(
     it does not: the launch check holds the CLI to the bridge as its only MCP
     server under that name, so nothing else can answer it. A name in ``web``
     is :attr:`CallClass.WEB`: the engine's own web tool, which the turn
-    allows only while its program runs behind the egress guard.
+    allows only while its program runs behind the egress guard. A name in
+    ``lookup`` is :attr:`CallClass.LOOKUP` on a turn with the bridge.
 
     Args:
         name: The tool name as the engine reported it.
         bridge: The turn's bridge, or None for a turn with no tools.
         kind: The ACP tool kind, or None where the protocol has none.
         web: The engine's own web tools on this turn, empty when they are off.
+        lookup: The engine's own tool lookup (``Confinement.lookup_tools``).
     """
     if not isinstance(name, str):
         return CallClass.OWN
@@ -67,6 +73,8 @@ def classify_call(
         return CallClass.WEB
     if bridge is None:
         return CallClass.OWN
+    if name in lookup:
+        return CallClass.LOOKUP
     if kind is not None and (not isinstance(kind, str) or kind in NOT_BRIDGE_KINDS):
         return CallClass.OWN
     if bridge.bare_name(name) is not None:

@@ -1,3 +1,4 @@
+# Partly ported from OpenMausBot (server/drivers/agents-claude-defer.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
 """The tools the OpenAlgo bridge offers an engine, and how one call runs.
 
 The toolkits come from :func:`services.agent.builder.run_toolkits` with
@@ -37,6 +38,26 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 logger = get_logger(__name__)
 
 UNKNOWN_TOOL = "OpenAlgo offers no tool named {name} in this conversation."
+#: Claude Code 2.1.285 and later keep an MCP tool behind ToolSearch when its
+#: ``tools/list`` entry carries this ``_meta`` key set to False (checked on 2.1.337).
+ALWAYS_LOAD_META = "anthropic/alwaysLoad"
+#: Sent whole to an engine with a tool lookup: the tools most trading questions
+#: call first. The rest go by name, and one lookup loads a schema when needed.
+ALWAYS_LOADED: frozenset[str] = frozenset(
+    {
+        "get_quote",
+        "get_quotes",
+        "show_instrument",
+        "search_symbols",
+        "get_history",
+        "compute_indicator",
+        "get_positions",
+        "get_holdings",
+        "get_funds",
+        "get_orderbook",
+        "place_order",
+    }
+)
 TOOL_FAILED = "{name} failed inside OpenAlgo. Answer without it, or try it once more."
 
 
@@ -105,18 +126,25 @@ class BridgeTools:
         """Every tool name, toolkit tools first, in the order agno lists them."""
         return (*self._functions, *self._extras)
 
-    def listing(self) -> list[dict[str, Any]]:
-        """The MCP ``tools/list`` entries."""
+    def listing(self, *, defer: bool = False) -> list[dict[str, Any]]:
+        """The MCP ``tools/list`` entries.
+
+        Args:
+            defer: Mark every toolkit tool outside :data:`ALWAYS_LOADED` to be
+                sent by name until the engine's lookup loads it. Extra tools
+                are always sent whole.
+        """
         listed = []
         for name, function in self._functions.items():
             schema = function.to_dict()
-            listed.append(
-                {
-                    "name": name,
-                    "description": schema.get("description") or "",
-                    "inputSchema": schema.get("parameters") or {"type": "object"},
-                }
-            )
+            entry: dict[str, Any] = {
+                "name": name,
+                "description": schema.get("description") or "",
+                "inputSchema": schema.get("parameters") or {"type": "object"},
+            }
+            if defer and name not in ALWAYS_LOADED:
+                entry["_meta"] = {ALWAYS_LOAD_META: False}
+            listed.append(entry)
         for tool in self._extras.values():
             listed.append(
                 {

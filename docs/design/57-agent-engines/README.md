@@ -906,7 +906,8 @@ engines is new work, proven per engine by its batch spike.
 2. **Launch checks, every turn.** Whatever the CLI reports about its own
    surface is checked before the prompt: Claude's `system/init` tool list must
    be exactly the bridge's, plus
-   any of its declared web tools on a turn with the web; Codex's
+   any of its declared web tools on a turn with the web and its declared tool
+   lookup; Codex's
    `config/read` and `thread/start` as above; an ACP mode or option set for
    confinement must be echoed back. Any mismatch refuses the turn.
 3. **The tripwire, every turn.** `bridge_calls.classify_call` is one
@@ -914,9 +915,10 @@ engines is new work, proven per engine by its batch spike.
    bridge tool under the run's bridge name and its ACP `kind` is not one of
    `read`, `edit`, `delete`, `move`, `search`, `execute` or `fetch`. A name in
    the spec's `Confinement.web_tools` is a web call, and only on a turn whose
-   chat allows the web. Then:
-   - Claude: a `tool_use` that is neither a bridge call nor a web call kills
-     the tree.
+   chat allows the web. A name in `Confinement.lookup_tools` is a lookup call,
+   and only on a turn with the bridge. Then:
+   - Claude: a `tool_use` that is not a bridge, web or lookup call kills the
+     tree.
    - Codex: a command, file change, image view, or MCP call on another server
      that ran (not one that was declined), or a web search on a turn without
      the web, kills the tree.
@@ -973,7 +975,7 @@ engine's batch must show against the real CLI before its spec ships
 
 | Engine | How built-ins are held | Bridge mount | Spike must show |
 | --- | --- | --- | --- |
-| Claude Code | `--tools` with only `WebSearch,WebFetch` (`""` when the chat has no web), `--strict-mcp-config`, hooks off, every connection through the egress guard; init list checked every turn | `--mcp-config` file | `--tools ""` keeps MCP tools; `--settings` honoured |
+| Claude Code | `--tools` with only `ToolSearch`, and `WebSearch,WebFetch` when the chat has the web (`""` on a turn without the bridge), `--strict-mcp-config`, hooks off, every connection through the egress guard; init list checked every turn | `--mcp-config` file | `--tools ""` keeps MCP tools; `--settings` honoured |
 | Codex | features, subagents and questions off, `web_search="live"` (`"disabled"` when the chat has no web) with `standalone_web_search` off, no execution environment on any turn, read-only sandbox, `notify=[]`, ambient servers off, every connection through the egress guard; `config/read` checked every turn | `-c mcp_servers.<bridge>` | `--ignore-user-config` on `app-server` (not offered); `environments: []` refuses `apply_patch` without a read |
 | Grok Build | `--permission-mode default`; `session/new` `_meta.agentProfile` with `injectDefaultTools:false`, `discoverSkills:false`, and only `search_tool` and `use_tool`, which Grok needs to reach MCP tools | ACP `mcpServers` | the profile holds on the installed version (verified only on 1.0.41); `search_tool` reaches only MCP tools |
 | OpenCode | `OPENCODE_PERMISSION` with `"*":"deny"` plus an explicit deny for each named permission, and allow for the bridge's tools only; `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1`, `OPENCODE_DISABLE_PROJECT_CONFIG=1` | ACP `mcpServers` | a shell and a file read are denied; servers from OpenCode's own config fall under `*` |
@@ -993,6 +995,52 @@ engine's batch must show against the real CLI before its spec ships
 | DeepSeek Harness | dsh runs tools in a workspace-write sandbox and asks to escalate; an LLM reviewer for those asks is never used | ACP `mcpServers` | reads outside the working folder ask, and escalations arrive as ACP permission requests, with no plugin |
 | Antigravity | mode stays `default`, with `yolo` and `auto_edit` refused; it expects the client's file system, which OpenAlgo never advertises | ACP `mcpServers` | without client `fs`, its file tools are absent or ask |
 | Custom ACP | rejection by default and the tripwire only | ACP `mcpServers` | nothing in advance: the user runs the Test on their own command |
+
+### Engine tool lookup
+
+An engine with a tool lookup of its own is sent OpenAlgo's core tools whole
+and the rest by name; its model loads a schema when it needs that tool. The
+spec declares the lookup in `Confinement.lookup_tools`: Claude Code
+`("ToolSearch",)`. Codex declares none: codex-cli 0.174.0 lists its
+`tool_search` feature as removed.
+
+**Why.** Every model request of a turn carries the bridge's tool list. The 36
+tools of a chat with trading on came to about 14,000 tokens (o200k), against
+about 350 as names, beside a system prompt of about 4,900. Claude Code's
+`auto` mode sends every schema while they fit under a tenth of the context
+window, which on these models is always.
+
+**How.** `bridge_tools.ALWAYS_LOADED` names the tools most trading questions
+call first: quotes, `show_instrument`, `search_symbols`, history, one
+indicator, positions, holdings, funds, the order book and `place_order`. With
+`defer_tools`, the bridge's `tools/list` marks every other toolkit tool with
+`_meta: {"anthropic/alwaysLoad": false}`; extra tools, such as the Test's
+report tool, are always whole. Claude Code 2.1.337 honours the mark only on a
+server whose `mcp.json` entry has `"alwaysLoad": true`: without it, tool search
+defers every tool of the server, and every turn paid a lookup round trip before
+its first call. The turn sets `ENABLE_TOOL_SEARCH=true`, because 2.1.312 and
+later hold a resumed session that ran without ToolSearch to the old way
+otherwise. The Test runs the same way, so it checks what a turn does.
+
+**What a turn shows.** A lookup call and its `tool_reference` result produce no
+step; the tool it loaded shows as usual. Progress and summary lines may name a
+lookup call.
+
+**Security invariant.** The lookup loads only the turn's own deferred tools.
+Probed on Claude Code 2.1.337 with every other built-in off, `select:Bash` and
+`bash shell command` both found nothing. Its `init` lists `ToolSearch` beside
+the bridge's tools, deferred ones included, so the launch check still holds the
+turn to exactly the bridge, and a lookup on a turn without the bridge is a
+breach.
+
+**Measured** with the trading benchmark on Claude Code 2.1.337, two runs each,
+before and after alternately: input tokens per run fell from 1.07M to 1.10M to
+0.71M to 0.77M, with the same cases passing. The saving is in cache reads,
+about 24,000 tokens fewer per question; the deferred names add about 500
+uncached ones, and a lookup adds the loaded schemas uncached. Weighting a cache
+read at a tenth, a typical question costs about 15% less. 3 of 16 cases needed
+a lookup (batched indicators, one order's status, the option tools), and the
+median answer time went from 9.5 s to between 9.7 s and 10.0 s.
 
 ### Engine web tools
 
@@ -2500,7 +2548,8 @@ filled in, with its confinement verdict beside it; and these cases:
     `MCP_TOOL_TIMEOUT=240000` (540000 from M5: an approval's 300 seconds plus
     the bridge's 180-second longest call, and a minute to spare), and
     `ENABLE_TOOL_SEARCH=false`, so the bridge tools are listed in `init`
-    rather than deferred behind Claude Code's own search tool. The bridge's
+    rather than deferred behind Claude Code's own search tool (now on; see
+    Engine tool lookup). The bridge's
     environment entry is its port and token only.
   - **The launch check** breaches on any `init` tool that is not one of this
     turn's bridge tools (`init_tools`) and any server that is not the bridge

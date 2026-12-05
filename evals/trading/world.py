@@ -77,6 +77,9 @@ class World:
         auth_stub.add_url_rule("/login", "login", lambda: "login")
         app.register_blueprint(auth_stub)
         self.client = app.test_client()
+        self._sign_in()
+
+    def _sign_in(self) -> None:
         with self.client.session_transaction() as cookie:
             cookie["logged_in"] = True
             cookie["user"] = USER
@@ -133,7 +136,12 @@ class World:
         return int(added["data"]["id"])
 
     def ask(self, case: Mapping[str, Any], model_id: int) -> Turn:
-        """One case as a new conversation through the chat route; never approves anything."""
+        """One case as a new conversation through the chat route; never approves anything.
+
+        Signs in again first, so a run that crosses OpenAlgo's daily session
+        expiry keeps going.
+        """
+        self._sign_in()
         body = {
             "message": case["text"],
             "model_id": model_id,

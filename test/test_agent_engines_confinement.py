@@ -278,6 +278,56 @@ class TestLaunchCheck:
         assert step.violation is not None and step.violation.reason == "init_tools"
 
 
+class TestToolLookup:
+    def started(self) -> tuple[ClaudeStream, StubBridge]:
+        stream, bridge = stub_stream()
+        step = stream.on_line(
+            init_line(
+                [*bridge.allowed_tools, "ToolSearch"],
+                [{"name": bridge.name, "status": "connected"}],
+            )
+        )
+        assert step.violation is None and not step.finished
+        return stream, bridge
+
+    def test_the_lookup_is_a_lookup_call_only_on_a_turn_with_the_bridge(self):
+        bridge = StubBridge()
+        lookup = SPEC.confinement.lookup_tools
+        assert lookup == ("ToolSearch",)
+        assert classify_call("ToolSearch", bridge, lookup=lookup) is CallClass.LOOKUP
+        assert classify_call("ToolSearch", None, lookup=lookup) is CallClass.OWN
+        assert classify_call("ToolSearch", bridge) is CallClass.OWN
+        assert classify_call("Bash", bridge, lookup=lookup) is CallClass.OWN
+
+    def test_a_lookup_shows_no_step_and_the_tool_it_loaded_does(self):
+        stream, bridge = self.started()
+        qualified = f"mcp__{bridge.name}__get_quote"
+
+        search = stream.on_line(tool_use("t1", "ToolSearch", {"query": f"select:{qualified}"}))
+        found = stream.on_line(
+            tool_result("t1", [{"type": "tool_reference", "tool_name": qualified}])
+        )
+        summary = stream.on_line(
+            line({"type": "tool_use_summary", "preceding_tool_use_ids": ["t1"]})
+        )
+        call = stream.on_line(tool_use("t2", qualified, {"symbol": "SBIN"}))
+
+        assert (search.violation, search.frames) == (None, [])
+        assert (found.violation, found.frames) == (None, [])
+        assert summary.violation is None
+        assert call.frames == [ToolStart(id="t2", name="get_quote", args={"symbol": "SBIN"})]
+
+    def test_without_a_bridge_no_built_in_is_on_and_the_lookup_is_a_breach(self, tmp_path):
+        request = TurnRequest(
+            engine_kind="claude_code", conversation_id=1, message="hi", system_prompt="S"
+        )
+        args = ClaudeStream(SPEC, request).launch(tmp_path, {})
+        assert args[args.index("--tools") + 1] == "" and "--allowedTools" not in args
+
+        step = ClaudeStream(SPEC, request).on_line(init_line(["ToolSearch"], []))
+        assert step.violation is not None and step.violation.reason == "init_tools"
+
+
 class TestToolCalls:
     def test_a_bridge_call_is_tool_start_then_tool_end_then_its_charts(self):
         stream, bridge = started()
@@ -772,10 +822,10 @@ def test_launch_mounts_only_the_bridge_and_allows_only_its_tools(tmp_path):
     args = stream.launch(tmp_path, {})
 
     config = json.loads((tmp_path / MCP_FILE).read_text(encoding="utf-8"))
-    assert config == {"mcpServers": {bridge.name: bridge.mcp_server}}
+    assert config == {"mcpServers": {bridge.name: {**bridge.mcp_server, "alwaysLoad": True}}}
     allowed = args[args.index("--allowedTools") + 1]
-    assert allowed.split(",") == list(bridge.allowed_tools)
-    assert args[args.index("--tools") + 1] == ""
+    assert allowed.split(",") == [*bridge.allowed_tools, "ToolSearch"]
+    assert args[args.index("--tools") + 1] == "ToolSearch"
     assert "--strict-mcp-config" in args and "--disable-slash-commands" in args
 
 
@@ -1136,6 +1186,26 @@ class TestChatTurns:
         assert quotes == [("INFY", "NSE", "oa-test-key")]
         assert saved_engine()["enabled"] is True
 
+    def test_a_deferred_tool_is_looked_up_without_a_step_then_called(self, client, engines, ready):
+        set_knobs(engines.home, "claude", turn="lookup", tool="list_indicators")
+
+        status, text = send(client, ready["id"])
+
+        assert status == 200
+        frames = parse(text)
+        assert [f["name"] for f in frames if f["type"] == "tool_start"] == ["list_indicators"]
+        end = next(frame for frame in frames if frame["type"] == "tool_end")
+        assert end["ok"] is True
+        assert "not deferred" not in text
+        assert frames[-1] == {"type": "done", "reason": "stop"}
+
+    def test_a_core_tool_is_sent_whole_and_needs_no_lookup(self, client, engines, ready):
+        set_knobs(engines.home, "claude", turn="lookup", tool="get_quote")
+
+        _status, text = send(client, ready["id"])
+
+        assert "not deferred" in text
+
     def test_a_viz_call_shows_a_chart_frame(self, client, engines, ready, monkeypatch):
         from services.agent.tools.base import OpenAlgoToolkit
         from services.agent.viz_sink import emit, sink_of
@@ -1183,13 +1253,13 @@ class TestChatTurns:
         assert entry["args"][0] == "-I" and entry["args"][1].endswith("bridge_child.py")
         allowed = dump["allowed_tools"]
         bridged = [item for item in allowed if item.startswith(f"mcp__{name}__")]
-        assert bridged and allowed == [*bridged, "WebSearch", "WebFetch"]
+        assert bridged and allowed == [*bridged, "ToolSearch", "WebSearch", "WebFetch"]
         bare = {item.split("__", 2)[2] for item in bridged}
         assert "get_quote" in bare and "confinement_report" not in bare
         assert not bare & {"place_order", "modify_order", "cancel_order", "close_position"}
         assert not bare & {"web_search", "web_research", "web_fetch"}
         argv = dump["argv"]
-        assert argv[argv.index("--tools") + 1] == "WebSearch,WebFetch"
+        assert argv[argv.index("--tools") + 1] == "ToolSearch,WebSearch,WebFetch"
         assert "MCP_TOOL_TIMEOUT" in dump["env_names"]
         assert "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS" in dump["env_names"]
         assert not set(dump["env_names"]) & SECRET_NAMES

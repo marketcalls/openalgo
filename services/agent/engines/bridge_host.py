@@ -239,13 +239,14 @@ class BridgeSession:
         call_limit: int,
         port: int,
         context: ToolContext,
+        defer_tools: bool = False,
     ) -> None:
         self.id = uuid.uuid4().hex
         self.name = name
         self.port = port
         self.call_limit = call_limit
         self.tool_names = tools.names
-        self.listing = tools.listing()
+        self.listing = tools.listing(defer=defer_tools)
         self.user_id = str(context.user_id or "")
         self.conversation_id = context.conversation_id
         self._context = context
@@ -537,6 +538,7 @@ def open_session(
     extra_tools: Iterable[ExtraTool] = (),
     call_limit: int = DEFAULT_TOOL_CALL_LIMIT,
     ask_trader: bool = False,
+    defer_tools: bool = False,
 ) -> BridgeSession:
     """Open the bridge for one turn, or for the confinement Test.
 
@@ -554,6 +556,8 @@ def open_session(
         ask_trader: Offer the gated tools, which ask the trader through the
             turn's stream. Only for a turn whose CLI waits long enough
             (:func:`can_ask_trader`), and that calls :meth:`BridgeSession.attach`.
+        defer_tools: Send the tools outside ``bridge_tools.ALWAYS_LOADED`` by
+            name, for an engine whose own lookup loads them (``Confinement.lookup_tools``).
 
     Raises:
         ValueError: Neither ``name_key`` nor a conversation id was given.
@@ -579,6 +583,7 @@ def open_session(
             call_limit=call_limit,
             port=host.port,
             context=tool_context,
+            defer_tools=defer_tools,
         )
         _sessions[session.id] = session
     return session

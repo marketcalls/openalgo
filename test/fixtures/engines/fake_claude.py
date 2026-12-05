@@ -47,6 +47,13 @@ arrives (every mode exits on stdin EOF, as the real CLI does):
   then reports
 - ``test-web-fetch``: calls WebFetch on the Test's address, which goes through
   the proxy its environment names as Claude Code's does, then reports
+- ``lookup``: a ToolSearch call for the ``tool`` knob (``list_indicators`` by
+  default), answered with a reference when the tool is deferred, then a
+  summary line, the call and the happy answer; when it is not deferred,
+  Claude Code's no-match text and an answer of ``not deferred``. As in
+  2.1.337, with ``ENABLE_TOOL_SEARCH=true`` a server's tools are deferred
+  unless its ``mcp.json`` entry has ``alwaysLoad``, and then only the tools
+  whose ``_meta`` sets ``anthropic/alwaysLoad`` to False
 - ``web-search``: a WebSearch call for the ``query`` knob (``nifty 52 week
   high`` by default) and its result, then the happy answer
 - ``web-fetch``: a WebFetch call for the ``url`` knob, fetched through the
@@ -272,6 +279,7 @@ class Mounts:
         self.clients: dict[str, StdioMcpClient] = {}
         self.status: dict[str, str] = {}
         self.tools: list[str] = []
+        self.deferred: list[str] = []
         for name, entry in mcp_servers(argv).items():
             if mode == "bridge-down":
                 self.status[name] = "failed"
@@ -286,6 +294,14 @@ class Mounts:
             self.clients[name] = client
             self.status[name] = "connected"
             self.tools += [f"mcp__{name}__{tool['name']}" for tool in listed]
+            if os.environ.get("ENABLE_TOOL_SEARCH") != "true":
+                continue
+            whole = entry.get("alwaysLoad") is True
+            self.deferred += [
+                f"mcp__{name}__{tool['name']}"
+                for tool in listed
+                if not whole or (tool.get("_meta") or {}).get("anthropic/alwaysLoad") is False
+            ]
 
     def call(self, qualified: str, arguments: dict) -> dict:
         for name, client in self.clients.items():
@@ -581,12 +597,36 @@ def bridge_calls(session: str, settings: dict, mounts: Mounts) -> None:
     answer(session)
 
 
+def lookup(session: str, settings: dict, mounts: Mounts) -> None:
+    qualified = f"mcp__{mounts.first_server()}__{settings.get('tool', 'list_indicators')}"
+    query = {"query": f"select:{qualified}"}
+    if qualified not in mounts.deferred:
+        missed = {"content": [{"type": "text", "text": "No matching deferred tools found"}]}
+        tool_call(session, mounts, "toolu_search", "ToolSearch", query, missed)
+        answer(session, ("not deferred",))
+        return
+    found = {"content": [{"type": "tool_reference", "tool_name": qualified}]}
+    tool_call(session, mounts, "toolu_search", "ToolSearch", query, found)
+    send(
+        {
+            "type": "tool_use_summary",
+            "session_id": session,
+            "summary": "Loaded one tool",
+            "preceding_tool_use_ids": ["toolu_search"],
+        }
+    )
+    tool_call(session, mounts, "toolu_b1", qualified, settings.get("args") or {})
+    answer(session)
+
+
 def play(
     mode: str, session: str, settings: dict, mounts: Mounts, prompt: str, argv: list[str]
 ) -> int | None:
     """Play ``mode`` after ``init``. Returns an exit code to exit with at once."""
     if mode == "bridge-call":
         bridge_calls(session, settings, mounts)
+    elif mode == "lookup":
+        lookup(session, settings, mounts)
     elif mode == "web-search":
         web_search(session, settings, mounts)
     elif mode == "web-fetch":

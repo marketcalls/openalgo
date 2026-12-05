@@ -832,9 +832,13 @@ class TestBridgeTurns:
         play(request(bridge=mounted))
 
         (dump,) = turns(engines.home)
-        entry = {**mounted.mcp_server, "env": ["OA_BRIDGE_ADDR", "OA_BRIDGE_TOKEN"]}
+        entry = {
+            **mounted.mcp_server,
+            "env": ["OA_BRIDGE_ADDR", "OA_BRIDGE_TOKEN"],
+            "alwaysLoad": True,
+        }
         assert dump["mcp_config"] == {"mcpServers": {mounted.name: entry}}
-        assert dump["allowed_tools"] == list(mounted.allowed_tools)
+        assert dump["allowed_tools"] == [*mounted.allowed_tools, "ToolSearch"]
         assert "MCP_TOOL_TIMEOUT" in dump["env_names"]
         assert "ENABLE_TOOL_SEARCH" in dump["env_names"]
 
