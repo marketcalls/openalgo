@@ -1,3 +1,4 @@
+# Partly ported from OpenMausBot (server/drivers/agents-claude-defer.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
 """The tools the OpenAlgo bridge offers an engine, and how one call runs.
 
 The toolkits come from :func:`services.agent.builder.run_toolkits` with

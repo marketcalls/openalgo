@@ -1,4 +1,4 @@
-# Partly ported from OpenMausBot (server/drivers/claude.ts, server/drivers/claude-cli-version.ts, server/model-manifest/model-manifest.json), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
+# Partly ported from OpenMausBot (server/drivers/claude.ts, server/drivers/claude-tool-search.ts, server/drivers/claude-cli-version.ts, server/model-manifest/model-manifest.json), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
 """Claude Code: its spec.
 
 Claude Code is signed in only in a terminal, with ``claude auth login`` run by
