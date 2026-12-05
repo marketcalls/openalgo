@@ -827,9 +827,8 @@ The JSON-RPC sequence, after `omb/server/drivers/codex.ts:1173-1345`:
 3. `thread/start {cwd, model, developerInstructions, approvalPolicy:"on-request",
    approvalsReviewer:"user", sandbox:"read-only", ephemeral:false,
    environments:[]}`, or `thread/resume {threadId}` with the same settings and
-   no `environments`, as OpenMausBot resumes. The resolved sandbox in that
-   response must be read-only and the policy asking
-   (`omb/server/drivers/codex-approval-config.ts:84-97` checks it there).
+   no `environments`. The resolved sandbox in that response must be
+   read-only and the policy asking.
 4. Once `mcpServer/startupStatus/updated` reports the bridge `ready` (Codex
    samples without waiting for MCP servers), `turn/start {threadId, input,
    approvalPolicy, approvalsReviewer, sandboxPolicy:{type:"readOnly"},
@@ -847,9 +846,8 @@ lines it named are there: a yes or no read of any file the process can open.
 Restricting reads instead does not work on Windows, where Codex's elevated
 sandbox needs read access to the whole drive.
 
-So every turn has none, as OpenMausBot's Codex driver does for a confined turn
-(`omb/server/drivers/codex.ts:1300,1341`, which sends it on `thread/start` and
-`turn/start` only). `apply_patch` and `exec_command` then answer "No usable
+So every turn has none, sent on `thread/start` and `turn/start` only.
+`apply_patch` and `exec_command` then answer "No usable
 execution environment is available" and read nothing. Measured on codex-cli
 0.174.0 with a local stand-in model and a canary file:
 
