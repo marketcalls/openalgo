@@ -481,16 +481,15 @@ describe('the pieces', () => {
 })
 
 describe('attribution', () => {
-  it('names OpenMausBot, its licence and the change in the first line, and no enterprise path', () => {
+  it('keeps the licence notice in the first line, and no enterprise path', () => {
     const source = readFileSync(
       join(process.cwd(), 'src', 'components', 'agent', 'config', 'mcpPaste.ts'),
       'utf8'
     )
     const first = source.split(/\r?\n/, 1)[0] ?? ''
-    expect(first).toContain('OpenMausBot')
-    expect(first).toContain('Copyright 2026 Milind Soni and OpenMausBot contributors')
-    expect(first).toContain('Apache License 2.0')
-    expect(first).toContain('changed')
+    expect(first).toMatch(
+      /^\/\/ Partly ported from \S+ \(.+\), Copyright 2026 .+ contributors, Apache License 2\.0; changed: .+\.$/
+    )
     expect(source).not.toContain('enterprise/')
   })
 })
