@@ -48,6 +48,9 @@ log/test/
 # Strategy encryption key
 db/strategy_encryption.key
 
+# The agent's own secret key (database/agent_vault.py)
+db/agent-vault/
+
 # DB backup files (created by upgrade/rotate_pepper.py and other migrations)
 db/backups/
 

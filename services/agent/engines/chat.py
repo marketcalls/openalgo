@@ -21,7 +21,7 @@ title only.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -34,6 +34,7 @@ from services.agent import builder, prompts
 from services.agent import settings as agent_settings
 from services.agent.engines import bridge_host, confinement, discovery
 from services.agent.engines import run as engine_run
+from services.agent.engines.approvals import RequestKind
 from services.agent.engines.spec import EngineSpec, UnknownEngine, get_spec
 from services.agent.engines.turn import TurnRequest
 from services.agent.frames import ErrorKind
@@ -634,53 +635,73 @@ def _prune_deleted(now: float) -> None:
 def system_prompt(
     now: datetime | None = None,
     *,
-    read_tools: bool = True,
-    extra_sections: Sequence[prompts.PromptSection] = (),
+    tools: TurnTools | None = None,
 ) -> str:
     """The engine turn's system prompt, under the same budget as an agno chat turn.
 
     Args:
         now: The current time, or None for now.
-        read_tools: The turn has the bridge's read tools.
-        extra_sections: The connector and web source sections of the turn's tools.
+        tools: The turn's bridge and the sections that teach its tools; None
+            for a turn with no tools at all.
     """
     return prompts.build_engine_system_prompt(
         now=now or datetime.now(builder.IST),
         override=agent_settings.get_system_prompt_override(),
         max_chars=builder.DEFAULT_MAX_PROMPT_CHARS,
-        read_tools=read_tools,
-        extra_sections=extra_sections,
+        read_tools=tools is not None,
+        order_tools=tools is not None and tools.order_tools,
+        analyzer_mode=tools is not None and tools.analyzer_mode,
+        extra_sections=tools.sections if tools is not None else (),
     )
 
 
 @dataclass(frozen=True)
 class TurnTools:
-    """The bridge a turn mounts and the prompt sections that teach its tools."""
+    """The bridge a turn mounts and what its prompt says about its tools.
+
+    Attributes:
+        bridge: The turn's bridge session.
+        sections: The connector and web source sections of its tools.
+        order_tools: The bridge offers order tools, each gated by the trader.
+        analyzer_mode: The platform routed orders to the sandbox when the turn
+            opened.
+    """
 
     bridge: bridge_host.BridgeSession
     sections: tuple[prompts.PromptSection, ...]
+    order_tools: bool = False
+    analyzer_mode: bool = False
 
 
-def open_tools(context: ToolContext) -> TurnTools:
+def open_tools(context: ToolContext, spec: EngineSpec) -> TurnTools:
     """Open the turn's bridge and build the prompt sections for its tools.
 
     Call it on the request, before the claim: the toolkits and the sections
     read the database. The bridge is named after the conversation, so a
-    resumed session sees the same tool names.
+    resumed session sees the same tool names. The gated tools, order tools
+    while trading is on and connector actions, are offered only when the
+    engine's CLI waits on one MCP call long enough for the trader to answer.
 
     Raises:
         EngineRefusal: 500 when the bridge could not be opened.
     """
+    ask_trader = bridge_host.can_ask_trader(spec.mcp_call_timeout)
     try:
-        bridge = bridge_host.open_session(context)
+        bridge = bridge_host.open_session(context, ask_trader=ask_trader)
     except bridge_host.BridgeUnavailable as exc:
         raise EngineRefusal(exc.sentence, status=500, kind=ErrorKind.INTERNAL) from None
     try:
-        sections = tuple(builder.tool_prompt_sections(context, approvals=False))
+        sections = tuple(builder.tool_prompt_sections(context, approvals=ask_trader))
     except BaseException:
         bridge.close()
         raise
-    return TurnTools(bridge=bridge, sections=sections)
+    order_tools = any(bridge.gate(name) is RequestKind.ORDER for name in bridge.tool_names)
+    return TurnTools(
+        bridge=bridge,
+        sections=sections,
+        order_tools=order_tools,
+        analyzer_mode=bool(context.analyzer_mode),
+    )
 
 
 def effort_for(turn: EngineTurn, requested: str | None, row: AgProviderModel) -> str | None:
@@ -823,10 +844,7 @@ def _claim(
             engine_kind=turn.spec.kind,
             conversation_id=conversation_id,
             message=message,
-            system_prompt=system_prompt(
-                read_tools=tools is not None,
-                extra_sections=tools.sections if tools is not None else (),
-            ),
+            system_prompt=system_prompt(tools=tools),
             model=turn.target.model,
             effort=effort,
             session_id=turn.session_id,

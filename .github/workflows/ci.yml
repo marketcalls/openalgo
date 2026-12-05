@@ -130,7 +130,7 @@ jobs:
             test/test_agent_engines_turns.py \
             test/test_agent_engines_chat.py \
             test/test_agent_engines_bridge.py \
-            test/test_agent_engines_confinement.py \
+            test/test_agent_engines_confinement.py             test/test_agent_engines_approvals.py \
             test/test_gthread_agent_engine_pins.py \
             test/test_agent_engines_eventlet.py \
             test/test_migrate_agent_engines.py \
@@ -146,6 +146,8 @@ jobs:
             test/test_agent_mcp_tool_names.py \
             test/test_agent_connector_modules.py \
             test/test_migrate_agent_mcp_connectors.py \
+            test/test_attribution_names.py \
+            test/test_agent_vault.py \
             -v --timeout=60
 
   # The web server launcher, booted for real. install/openalgo-gunicorn.sh is
@@ -381,6 +383,7 @@ jobs:
           test/test_agent_engines_chat.py
           test/test_agent_engines_bridge.py
           test/test_agent_engines_confinement.py
+          test/test_agent_engines_approvals.py
           test/test_agent_engines_eventlet.py
           test/test_migrate_agent_engines.py
           test/test_agent_chatgpt_models.py
@@ -393,6 +396,7 @@ jobs:
           test/test_agent_mcp_tool_names.py
           test/test_agent_connector_modules.py
           test/test_migrate_agent_mcp_connectors.py
+          test/test_agent_vault.py
           -o addopts="" --timeout=120 -rs
 
   # Frontend linting

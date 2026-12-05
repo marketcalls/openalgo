@@ -1254,12 +1254,13 @@ class _RunHandle:
     taking one for.
     """
 
-    __slots__ = ("finished", "run_id", "session_id")
+    __slots__ = ("client_gone", "finished", "run_id", "session_id")
 
     def __init__(self) -> None:
         self.run_id: str = ""
         self.session_id: str = ""
         self.finished: bool = False
+        self.client_gone: bool = False
 
     def observe(self, event: Any) -> None:
         """Learn the run and session ids from an event, as early as possible.
@@ -1576,6 +1577,7 @@ def _pump(
         raise
     finally:
         stop.set()
+        handle.client_gone = client_gone
         if (client_gone or cut_short) and not handle.finished:
             logger.info(
                 "Agent stream %s; cancelling run %s",
@@ -1786,12 +1788,13 @@ def stream_engine_turn(run: EngineRun) -> Generator[str, None, None]:
             for ``run.abandon`` to release.
 
     Yields:
-        SSE text: ``start``, ``token``, ``reasoning``, ``usage``, ``error`` and
-        ``done`` frames, and heartbeat comments.
+        SSE text: ``start``, ``token``, ``reasoning``, ``tool_start``,
+        ``tool_end``, ``viz``, ``engine_request``, ``engine_request_resolved``,
+        ``usage``, ``error`` and ``done`` frames, and heartbeat comments.
     """
 
-    def cancel(_handle: _RunHandle) -> None:
-        run.cancel()
+    def cancel(handle: _RunHandle) -> None:
+        run.cancel(page_left=handle.client_gone)
 
     yield from _pump(run.start, cancel, max_seconds=None)
 

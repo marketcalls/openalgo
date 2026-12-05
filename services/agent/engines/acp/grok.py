@@ -75,7 +75,7 @@ SPEC = EngineSpec(
         r"^\s*grok\s+(?P<version>\d+\.\d+\.\d+[0-9A-Za-z.+-]*)(?:\s+\([^()\s]{1,64}\))?\s*$",
         re.M,
     ),
-    # The first release whose `grok login --device-auth` OpenMausBot verified.
+    # The first release whose `grok login --device-auth` has been verified.
     min_version="1.0.25",
     install=Install(
         steps={"posix": script("https://x.ai/cli/install.sh")},

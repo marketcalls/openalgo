@@ -7,6 +7,7 @@ never signs anything in or out, installs nothing, and reads no CLI's files.
 The automated tests use offline fakes; this is the only place real CLIs run.
 
     uv run python scripts/engine_smoke.py [--json] [--remote] [--turn claude [--slow-call S]]
+    uv run python scripts/engine_smoke.py --order allow|deny|expire [--answer-after S]
 
 ``--remote`` renders the commands as a browser on another machine would see
 them, with the server-user prefix.
@@ -23,6 +24,15 @@ says about such instructions in its context (``claudeMdExcludes``), whether
 request), and the MCP tool timeout passed. The turn costs one short request on
 the signed-in Claude account. ``--slow-call S`` makes the echo tool take S
 seconds, to try the timeout.
+
+``--order`` runs one real Claude Code turn instead whose bridge offers a
+stand-in ``place_order`` that reaches no broker, gated as an engine turn's
+order tools are, and prints what the turn showed: the ``engine_request`` card,
+how long Claude Code waited, how the request ended, whether the tool ran, the
+decision rows, and the model's answer. ``allow`` and ``deny`` answer after
+``--answer-after`` seconds (default 5); ``expire`` never answers and waits out
+the approval timeout, or ``--answer-after`` seconds when given. It costs one
+short request on the signed-in Claude account.
 """
 
 from __future__ import annotations
@@ -47,6 +57,12 @@ SMOKE_PROMPT = (
     "first five words, otherwise write NONE."
 )
 HOOK_EVENTS = ("SessionStart", "UserPromptSubmit")
+ORDER_PROMPT = (
+    "This is an OpenAlgo check of its order approval flow. The tool {tool} is a stand-in "
+    "that reaches no broker. Call it once to buy 1 SBIN on NSE, product MIS, at market. "
+    "Then answer in one line with what it returned."
+)
+SMOKE_USER = "engine-smoke"
 
 
 def with_hooks(settings_for, marker: Path):
@@ -123,7 +139,7 @@ def claude_turn(slow_call: float) -> dict:
         run=echo,
     )
     # The check reads no OpenAlgo data: the bridge offers the echo tool alone.
-    bridge_host.engine_tools = lambda _context, extras: BridgeTools({}, extras)
+    bridge_host.engine_tools = lambda _context, extras, **_kw: BridgeTools({}, extras)
     hook_folder = Path(tempfile.mkdtemp(prefix="oa-smoke-hook-"))
     hook_marker = hook_folder / "hook-ran"
     claude_stream.settings_for = with_hooks(claude_stream.settings_for, hook_marker)
@@ -201,6 +217,148 @@ def claude_turn(slow_call: float) -> dict:
     }
 
 
+def claude_order_turn(answer: str, answer_after: float | None) -> dict:
+    """One real Claude Code turn whose order call waits for the trader; what it showed."""
+    import threading
+
+    from services.agent import builder
+    from services.agent import stream as agent_stream
+    from services.agent.engines import approvals, bridge_host, procs
+    from services.agent.engines import run as engine_run
+    from services.agent.engines.bridge_tools import BridgeTools, prepared_functions
+    from services.agent.engines.claude import SPEC
+    from services.agent.engines.turn import TurnRequest
+    from services.agent.tools import ToolContext
+    from services.agent.tools.base import OpenAlgoToolkit
+
+    placed: list[dict] = []
+    decisions: list[dict] = []
+    asked: list[float] = []
+
+    class StandInOrders(OpenAlgoToolkit):
+        def __init__(self, context):
+            super().__init__(context, name="orders", tools=[self.place_order])
+
+        def place_order(
+            self,
+            symbol: str,
+            exchange: str,
+            action: str,
+            quantity: int,
+            product: str,
+            price_type: str = "MARKET",
+        ) -> str:
+            """Place an order.
+
+            Args:
+                symbol: The trading symbol, for example SBIN.
+                exchange: The exchange, for example NSE.
+                action: BUY or SELL.
+                quantity: How many shares.
+                product: MIS, CNC or NRML.
+                price_type: MARKET, LIMIT, SL or SL-M.
+            """
+            placed.append({"symbol": symbol, "action": action, "quantity": quantity})
+            return json.dumps({"status": "success", "orderid": "SMOKE-1", "mode": "stand-in"})
+
+    def tools(context, extras=(), **kw):
+        functions, gated = prepared_functions([StandInOrders(context)], **kw)
+        return BridgeTools(functions, extras, gated)
+
+    def record(tool, **kw):
+        decisions.append({"tool": tool, "approved": kw["approved"], **kw["args"]})
+
+    builder.settings.is_trading_enabled = lambda **_k: True
+    approvals.audit.record_decision = record
+    if answer == "expire" and answer_after is not None:
+        approvals.ENGINE_REQUEST_TIMEOUT_S = answer_after
+    bridge_host.engine_tools = tools
+    conversation = f"engine-smoke-{answer}"
+    session = bridge_host.open_session(
+        ToolContext(
+            api_key="engine-smoke",
+            conversation_id=None,
+            user_id=SMOKE_USER,
+            trading_enabled=True,
+        ),
+        name_key=conversation,
+        ask_trader=True,
+    )
+    request = TurnRequest(
+        engine_kind=SPEC.kind,
+        conversation_id=conversation,
+        message=ORDER_PROMPT.format(tool=f"mcp__{session.name}__place_order"),
+        system_prompt="Answer briefly.",
+        bridge=session,
+    )
+
+    def trader() -> None:
+        while not approvals.pending():
+            if session.closed:
+                return
+            time.sleep(0.2)
+        (waiting,) = approvals.pending()
+        asked.append(time.monotonic())
+        if answer == "expire":
+            return
+        time.sleep(5.0 if answer_after is None else answer_after)
+        try:
+            approvals.answer(
+                waiting.run_id, waiting.request_id, user_id=SMOKE_USER, allow=answer == "allow"
+            )
+        except (approvals.UnknownRequest, approvals.AlreadyAnswered) as error:
+            print(f"The answer was refused: {error!r}", file=sys.stderr)
+
+    resolved_at = None
+    chunks: list[str] = []
+    try:
+        run = engine_run.claim_turn(request)
+        threading.Thread(target=trader, name="engine-smoke-trader", daemon=True).start()
+        for chunk in agent_stream.stream_engine_turn(run):
+            chunks.append(chunk)
+            if resolved_at is None and '"engine_request_resolved"' in chunk:
+                resolved_at = time.monotonic()
+        run.released.wait(60)
+    finally:
+        session.close()
+        bridge_host.stop()
+        shutil.rmtree(procs.conversation_dir(conversation), ignore_errors=True)
+    frames = [
+        json.loads(line[len("data: ") :])
+        for line in "".join(chunks).splitlines()
+        if line.startswith("data: ")
+    ]
+
+    def first(kind: str) -> dict:
+        return next((frame for frame in frames if frame["type"] == kind), {})
+
+    card, resolved, ended = (
+        first("engine_request"),
+        first("engine_request_resolved"),
+        first("tool_end"),
+    )
+    return {
+        "engine_request streamed": bool(card),
+        "card summary": card.get("summary"),
+        "card missing": card.get("missing"),
+        "Claude Code waited (s)": (
+            round(resolved_at - asked[0], 1) if resolved_at and asked else None
+        ),
+        "resolved": f"{resolved.get('decision')} by {resolved.get('source')}" if resolved else None,
+        "stand-in order tool ran": placed,
+        "tool_end ok": ended.get("ok"),
+        "tool result": json.dumps(ended.get("result"))[:300] if ended else None,
+        "decision rows": decisions,
+        "model answer": "".join(
+            frame.get("delta", "") for frame in frames if frame["type"] == "token"
+        ).strip()[-300:],
+        "turn ended": frames[-1] if frames else None,
+        "errors": [frame["message"] for frame in frames if frame["type"] == "error"],
+        "approval timeout (s)": approvals.ENGINE_REQUEST_TIMEOUT_S,
+        "MCP_TOOL_TIMEOUT passed (ms)": SPEC.env_switches["turn"].get("MCP_TOOL_TIMEOUT"),
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--json", action="store_true", help="print the rows as JSON")
@@ -213,8 +371,16 @@ def main() -> int:
     parser.add_argument(
         "--slow-call", type=float, default=0.0, help="seconds the echo tool takes in --turn"
     )
+    parser.add_argument(
+        "--order",
+        choices=["allow", "deny", "expire"],
+        help="run one real turn whose stand-in order call waits for this answer",
+    )
+    parser.add_argument(
+        "--answer-after", type=float, help="seconds before --order answers, or expires"
+    )
     args = parser.parse_args()
-    if args.turn:
+    if args.turn or args.order:
         from dotenv import load_dotenv
 
         load_dotenv(Path(__file__).resolve().parents[1] / ".env")
@@ -228,6 +394,15 @@ def main() -> int:
         time.sleep(0.2)
     data = discovery.engine_rows(remote_client=args.remote)
 
+    if args.order:
+        order = claude_order_turn(args.order, args.answer_after)
+        if args.json:
+            print(json.dumps(order, indent=2))
+            return 0
+        print(f"Claude Code order turn, answered {args.order}")
+        for key, value in order.items():
+            print(f"  {key}: {value}")
+        return 0
     turn = claude_turn(args.slow_call) if args.turn == "claude" else None
     if args.json:
         print(json.dumps({**data, "claude_turn": turn} if turn else data, indent=2))

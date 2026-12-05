@@ -81,6 +81,9 @@ RECORD_WAIT_LIMIT_S = 60.0
 FEED_JOIN_S = 5.0
 STOP_ALL_WAIT_S = 20.0
 
+TURN_END = "turn_end"
+DISCONNECT = "disconnect"
+
 BUSY = "A reply is still running in this conversation"
 SLOTS_FULL = "Two engine replies are already running. Try again when one finishes."
 TURN_TOO_LONG = "This reply ran past 15 minutes and was stopped."
@@ -536,6 +539,9 @@ class EngineRun:
         self._ended = False
         self._run_folder: Path | None = None
         self._log = _StderrLog(spec.kind, self.run_id)
+        self._end_source = TURN_END
+        if request.bridge is not None:
+            request.bridge.attach(self.run_id, spec.kind)
 
     @property
     def out_thread(self) -> Any:
@@ -606,8 +612,15 @@ class EngineRun:
         self._out_thread = thread
         return thread
 
-    def cancel(self) -> None:
-        """Ask the ``-out`` thread to kill the tree. Never blocks."""
+    def cancel(self, *, page_left: bool = False) -> None:
+        """Ask the ``-out`` thread to kill the tree. Never blocks.
+
+        Args:
+            page_left: The page stopped reading; a request still waiting for the
+                trader is denied as ``disconnect`` rather than ``turn_end``.
+        """
+        if page_left:
+            self._end_source = DISCONNECT
         self._cancel.set()
 
     def abandon(self) -> None:
@@ -620,10 +633,15 @@ class EngineRun:
         _release(self, recorded=True)
 
     def _close_bridge(self) -> None:
-        """Revoke the turn's bridge token: a tool call after the turn ends is refused."""
+        """Revoke the turn's bridge token: a tool call after the turn ends is refused,
+        and a request still waiting for the trader is denied."""
         bridge = self.request.bridge
         if bridge is not None:
-            bridge.close()
+            bridge.close(self._end_source)
+
+    def _live_frames(self) -> list[Frame]:
+        bridge = self.request.bridge
+        return bridge.take_live_frames() if bridge is not None else []
 
     def _start_frame(self) -> Start:
         return Start(
@@ -691,6 +709,7 @@ class EngineRun:
             return
         self._ended = True
         self._close_bridge()
+        self._pending.extend(self._live_frames())
         self._pending.extend(frames)
         self._flush()
         if self._handle is not None:
@@ -787,6 +806,8 @@ class EngineRun:
                     )
                 )
                 return
+            for frame in self._live_frames():
+                self._emit(frame)
             if self._take_lines(lines):
                 return
             if len(self._pending) > MAX_PENDING_FRAMES:

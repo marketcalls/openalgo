@@ -10,6 +10,11 @@ as its hook, so pydantic validation, the argument correction, the toolkit's
 service crossing to the hub, the result wrapping and the size caps all apply
 exactly as on an agno run.
 
+A turn that can ask the trader is also offered the order tools and
+``request_mcp_action``, as gated tools: the bridge host never runs one until
+the trader allows it (``approvals.py``), so the gate is inside the tool and no
+CLI permission setting can skip it.
+
 agno is imported only when a tool list is built, so the engine modules stay
 importable without it.
 """
@@ -21,6 +26,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from services.agent.engines.approvals import Ask, RequestKind
 from utils.logging import get_logger
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -64,11 +70,35 @@ class ExtraTool:
 
 
 class BridgeTools:
-    """One turn's tools: agno functions and extra tools, by bare name."""
+    """One turn's tools: agno functions and extra tools, by bare name.
 
-    def __init__(self, functions: Mapping[str, Function], extras: Iterable[ExtraTool]) -> None:
+    ``gated`` names the functions that run only once the trader allows them.
+    ``toolkits`` are the toolkits the functions belong to, told the turn's run id
+    once it is known so their audit rows carry it.
+    """
+
+    def __init__(
+        self,
+        functions: Mapping[str, Function],
+        extras: Iterable[ExtraTool],
+        gated: Mapping[str, RequestKind] | None = None,
+        toolkits: Iterable[Any] = (),
+    ) -> None:
+        self._toolkits = tuple(toolkits)
         self._functions = dict(functions)
         self._extras = {tool.name: tool for tool in extras if tool.name not in self._functions}
+        self._gated = {
+            name: kind for name, kind in (gated or {}).items() if name in self._functions
+        }
+
+    def gate(self, name: str) -> RequestKind | None:
+        """The kind of request ``name`` needs before it runs, or None for a tool that just runs."""
+        return self._gated.get(name)
+
+    def name_run(self, run_id: str) -> None:
+        """Give every toolkit the turn's run id, for its audit rows."""
+        for toolkit in self._toolkits:
+            toolkit.run_id = run_id
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -135,6 +165,41 @@ def _run_function(function: Function, arguments: dict[str, Any]) -> ToolOutcome:
     return ToolOutcome(value if isinstance(value, str) else str(value))
 
 
+def ask_for(name: str, kind: RequestKind, arguments: Mapping[str, Any]) -> Ask:
+    """The card for a gated call: what is shown, what approving does, what is missing.
+
+    An order's arguments are redacted and bounded as the agno confirm card's
+    are. A connector action's are shown exactly as they would be sent, so the
+    trader approves what leaves the machine.
+    """
+    from services.agent.engines.approvals import connector_summary, order_summary
+    from services.agent.safety.audit import redact
+    from services.agent.tool_guard import missing_arguments
+    from services.agent.tools.mcp import approval_arguments
+
+    if kind is RequestKind.CONNECTOR:
+        shown, unsendable = approval_arguments(arguments)
+        server = str(shown.get("server") or "")
+        tool = str(shown.get("tool") or "")
+        return Ask(
+            kind=kind,
+            tool=name,
+            server=server or None,
+            args=shown,
+            summary=connector_summary(server, tool),
+            missing=tuple(unsendable),
+        )
+    safe = redact(dict(arguments))
+    return Ask(
+        kind=kind,
+        tool=name,
+        server=None,
+        args=safe if isinstance(safe, dict) else {},
+        summary=order_summary(name, arguments),
+        missing=tuple(missing_arguments(name, arguments)),
+    )
+
+
 def _asks_a_person(function: Function) -> bool:
     return bool(
         function.requires_confirmation
@@ -143,47 +208,70 @@ def _asks_a_person(function: Function) -> bool:
     )
 
 
-def _never_offered() -> frozenset[str]:
+def gated_kinds() -> dict[str, RequestKind]:
+    """Every tool the bridge runs only once the trader allows it, with its request kind."""
     from services.agent.tools.mcp import MCP_ACTION_TOOL
     from services.agent.tools.orders import MUTATING_TOOLS
 
-    return frozenset({MCP_ACTION_TOOL, *MUTATING_TOOLS})
+    return {
+        **dict.fromkeys(MUTATING_TOOLS, RequestKind.ORDER),
+        MCP_ACTION_TOOL: RequestKind.CONNECTOR,
+    }
 
 
-def prepared_functions(toolkits: Iterable[Any]) -> dict[str, Function]:
+def prepared_functions(
+    toolkits: Iterable[Any], *, approvals: bool = False
+) -> tuple[dict[str, Function], dict[str, RequestKind]]:
     """The toolkits' functions, prepared as agno prepares them for a model.
 
     agno 3.0.5 does this in ``agent/_tools.py`` ``parse_tools``: a per-run copy
     of each ``Function``, ``process_entrypoint`` with ``strict`` False unless
     the function sets it, and the agent's ``tool_hooks``. A function that
     would ask a person (confirmation, user input, external execution) is left
-    out, as are the order tools and ``request_mcp_action``: the bridge cannot
-    ask the trader yet.
+    out, except, with ``approvals``, the gated tools of :func:`gated_kinds`,
+    which the bridge asks the trader about itself.
+
+    Returns:
+        ``(functions, gated)``: every offered function by name, and the gated
+        ones among them with their request kind.
     """
     from services.agent import tool_guard
 
-    never = _never_offered()
+    kinds = gated_kinds()
     functions: dict[str, Function] = {}
+    gated: dict[str, RequestKind] = {}
     for toolkit in toolkits:
         for name, function in toolkit.get_functions().items():
-            if name in functions or name in never:
+            if name in functions or (name in kinds and not approvals):
                 continue
             prepared = function._per_run_copy()
             prepared.process_entrypoint(strict=bool(prepared.strict))
-            if _asks_a_person(prepared):
+            if name in kinds:
+                gated[name] = kinds[name]
+            elif _asks_a_person(prepared):
                 logger.warning("Bridge left out %s, which asks the trader before it runs", name)
                 continue
             prepared.tool_hooks = [tool_guard.argument_guard]
             functions[name] = prepared
-    return functions
+    return functions, gated
 
 
-def engine_tools(context: ToolContext, extra_tools: Iterable[ExtraTool] = ()) -> BridgeTools:
+def engine_tools(
+    context: ToolContext, extra_tools: Iterable[ExtraTool] = (), *, approvals: bool = False
+) -> BridgeTools:
     """The tools of one engine turn, for ``context``.
+
+    Args:
+        context: The turn's tool context.
+        extra_tools: Offered beside the toolkits.
+        approvals: The turn can ask the trader, so the order tools (while
+            trading is on) and ``request_mcp_action`` are offered, gated.
 
     Raises:
         RuntimeError: agno is not installed.
     """
     from services.agent import builder
 
-    return BridgeTools(prepared_functions(builder.run_toolkits(context, engine=True)), extra_tools)
+    toolkits = builder.run_toolkits(context, engine=True, orders=approvals)
+    functions, gated = prepared_functions(toolkits, approvals=approvals)
+    return BridgeTools(functions, extra_tools, gated, toolkits)

@@ -24,7 +24,7 @@ from pathlib import Path
 from services.agent.engines.procs import ProbeOutput, run_probe
 from services.agent.engines.spec import EngineSpec
 
-#: Seconds one status command may take (OpenMausBot uses 8 s for every one).
+#: Seconds one status command may take, the same for every CLI.
 STATUS_TIMEOUT_S = 8.0
 
 _EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")

@@ -331,3 +331,138 @@ describe('hydrateMessages', () => {
     expect(hydrateMessages([storedMessage({ id: 4 })])[0].id).toBe('stored-4')
   })
 })
+
+const ENGINE_REQUEST = {
+  type: 'engine_request' as const,
+  run_id: 'run-1',
+  request_id: 'req-1',
+  kind: 'order' as const,
+  tool: 'place_order',
+  server: null,
+  args: { symbol: 'SBIN', exchange: 'NSE', quantity: 1 },
+  summary: 'Buy 1 SBIN on NSE at market (MIS).',
+  missing: [],
+  expires_at: 1_800_000_300,
+}
+
+function resolvedNotice(
+  requestId: string,
+  decision: 'allow' | 'deny',
+  source: 'user' | 'timeout' | 'disconnect' | 'turn_end'
+): ChatMessage['notices'][number] {
+  return {
+    type: 'engine_request_resolved',
+    run_id: 'run-1',
+    request_id: requestId,
+    decision,
+    source,
+  }
+}
+
+describe('hydrateMessages engine requests', () => {
+  it('shows a request with no stored outcome as expired, never live', () => {
+    const [message] = hydrateMessages([
+      storedMessage({ content: 'Placing it.', notices: [ENGINE_REQUEST] }),
+    ])
+
+    expect(message.streaming).toBe(false)
+    expect(message.engineRequests).toEqual([
+      {
+        request: {
+          run_id: 'run-1',
+          request_id: 'req-1',
+          kind: 'order',
+          tool: 'place_order',
+          server: null,
+          args: { symbol: 'SBIN', exchange: 'NSE', quantity: 1 },
+          summary: 'Buy 1 SBIN on NSE at market (MIS).',
+          missing: [],
+          expires_at: 1_800_000_300,
+        },
+        outcome: { status: 'ended' },
+        at: 'Placing it.'.length,
+        vizBefore: 0,
+      },
+    ])
+  })
+
+  it('shows each request with its own stored outcome', () => {
+    const [message] = hydrateMessages([
+      storedMessage({
+        notices: [
+          ENGINE_REQUEST,
+          resolvedNotice('req-1', 'allow', 'user'),
+          { ...ENGINE_REQUEST, request_id: 'req-2' },
+          resolvedNotice('req-2', 'deny', 'timeout'),
+          { ...ENGINE_REQUEST, request_id: 'req-3' },
+        ],
+      }),
+    ])
+
+    expect(message.engineRequests.map((item) => item.outcome)).toEqual([
+      { status: 'resolved', decision: 'allow', source: 'user' },
+      { status: 'resolved', decision: 'deny', source: 'timeout' },
+      { status: 'ended' },
+    ])
+  })
+
+  it('keeps a request expired when its stored outcome is not one it knows', () => {
+    const [message] = hydrateMessages([
+      storedMessage({
+        notices: [
+          ENGINE_REQUEST,
+          {
+            ...resolvedNotice('req-1', 'allow', 'user'),
+            source: 'operator',
+          } as unknown as ChatMessage['notices'][number],
+        ],
+      }),
+    ])
+
+    expect(message.engineRequests[0].outcome).toEqual({ status: 'ended' })
+  })
+
+  it('reads a connector request defensively, like every other stored field', () => {
+    const [message] = hydrateMessages([
+      storedMessage({
+        notices: [
+          {
+            type: 'engine_request',
+            request_id: 'req-9',
+            kind: 'connector',
+            tool: 'request_mcp_action',
+            server: 'acme',
+            args: 'not an object',
+            missing: ['arguments', 7],
+          } as unknown as ChatMessage['notices'][number],
+        ],
+      }),
+    ])
+
+    expect(message.engineRequests[0].request).toEqual({
+      run_id: '',
+      request_id: 'req-9',
+      kind: 'connector',
+      tool: 'request_mcp_action',
+      server: 'acme',
+      args: {},
+      summary: '',
+      missing: ['arguments'],
+      expires_at: 0,
+    })
+  })
+
+  it('still ignores a notice type it does not know', () => {
+    const [message] = hydrateMessages([
+      storedMessage({
+        notices: [
+          { type: 'engine_hint', text: 'later' } as unknown as ChatMessage['notices'][number],
+          ENGINE_REQUEST,
+        ],
+      }),
+    ])
+
+    expect(message.notices).toEqual([])
+    expect(message.engineRequests).toHaveLength(1)
+  })
+})

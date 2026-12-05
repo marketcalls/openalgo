@@ -155,6 +155,9 @@ describe('no logos on vendor surfaces', () => {
       'components/agent/config/chatGptSignIn.ts',
       'components/agent/config/useSecondsLeft.ts',
       'components/agent/ChatGptSignInAgainBanner.tsx',
+      'components/agent/EngineRequestCard.tsx',
+      'components/agent/ApprovalParts.tsx',
+      'components/agent/McpActionRequest.tsx',
     ]) {
       expect(files).toContain(expected)
     }
@@ -175,6 +178,7 @@ describe('no logos on vendor surfaces', () => {
     expect(present).toContain('components/agent/ChatGptSignInAgainBanner.tsx')
     expect(present).toContain('components/agent/UsageBadge.tsx')
     expect(present).toContain('components/agent/ModelPicker.tsx')
+    expect(present).toContain('components/agent/EngineRequestCard.tsx')
 
     const found = present.flatMap((file) =>
       offences(readFileSync(join(SRC, file), 'utf8'), LOGO_RULES).map((name) => `${file}: ${name}`)
