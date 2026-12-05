@@ -32,9 +32,7 @@ describe('toolLabel', () => {
 
 describe('ToolTimeline', () => {
   it('shows a running search as what it is doing', () => {
-    render(
-      <ToolTimeline tools={[{ id: 'ws-1', name: 'web_search', args: { query: 'nifty' } }]} />
-    )
+    render(<ToolTimeline tools={[{ id: 'ws-1', name: 'web_search', args: { query: 'nifty' } }]} />)
     expect(screen.getByText('Searched the web: nifty')).toBeInTheDocument()
   })
 

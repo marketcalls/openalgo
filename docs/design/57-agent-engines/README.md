@@ -1045,7 +1045,8 @@ Every engine uses its own web search and page reading, not OpenAlgo's
 `web_search`, `web_research` and `web_fetch`, which stay for API models. The
 spec declares them in `Confinement.web_tools`, named as the stream and the
 model report them: Claude Code `("WebSearch", "WebFetch")`, Codex
-`("web_search",)`. A future CLI or ACP engine declares its own the same way;
+`("web_search", "web.run", "web__run")` (its model reports its web tool as
+`web.run`). A future CLI or ACP engine declares its own the same way;
 one that declares none has no web. They are on whenever the chat's web switch
 is on, which is the default, and the bridge never offers OpenAlgo's web
 toolkit or its web sources prompt section to an engine that declares its own.

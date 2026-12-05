@@ -129,7 +129,10 @@ SPEC = EngineSpec(
             "send_message_to_user_async",
             "functions.send_message_to_user_async",
         ),
-        web_tools=("web_search",),
+        # codex-cli 0.174.0 with web search live: the model reports its web
+        # tool as `web.run` (or `web__run`), and every search or page it opens
+        # arrives as a `webSearch` item, run by OpenAI.
+        web_tools=("web_search", "web.run", "web__run"),
     ),
     # Security invariant: the listing names OpenAI's own provider, so a provider
     # in the user's config.toml, and any `auth.command` it would run to get a

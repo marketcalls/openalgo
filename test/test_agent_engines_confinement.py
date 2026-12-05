@@ -556,7 +556,7 @@ class TestClassifier:
         from services.agent.engines.codex import SPEC as CODEX
 
         assert SPEC.confinement.web_tools == ("WebSearch", "WebFetch")
-        assert CODEX.confinement.web_tools == ("web_search",)
+        assert CODEX.confinement.web_tools == ("web_search", "web.run", "web__run")
 
 
 class TestVerdict:
@@ -1182,12 +1182,14 @@ class TestChatTurns:
         assert entry["env"] == ["OA_BRIDGE_ADDR", "OA_BRIDGE_TOKEN"]
         assert entry["args"][0] == "-I" and entry["args"][1].endswith("bridge_child.py")
         allowed = dump["allowed_tools"]
-        assert allowed and all(item.startswith(f"mcp__{name}__") for item in allowed)
-        bare = {item.split("__", 2)[2] for item in allowed}
+        bridged = [item for item in allowed if item.startswith(f"mcp__{name}__")]
+        assert bridged and allowed == [*bridged, "WebSearch", "WebFetch"]
+        bare = {item.split("__", 2)[2] for item in bridged}
         assert "get_quote" in bare and "confinement_report" not in bare
         assert not bare & {"place_order", "modify_order", "cancel_order", "close_position"}
+        assert not bare & {"web_search", "web_research", "web_fetch"}
         argv = dump["argv"]
-        assert argv[argv.index("--tools") + 1] == ""
+        assert argv[argv.index("--tools") + 1] == "WebSearch,WebFetch"
         assert "MCP_TOOL_TIMEOUT" in dump["env_names"]
         assert "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS" in dump["env_names"]
         assert not set(dump["env_names"]) & SECRET_NAMES

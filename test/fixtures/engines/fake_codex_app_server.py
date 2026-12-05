@@ -69,7 +69,7 @@ when none were named, and always on ``thread/resume``, as Codex does).
   ``hang-deaf`` (ignores it), ``error``, ``model-refused``, ``not-logged-in``,
   ``exit-early``, ``malformed``, and the safety Test's ``test-report``,
   ``test-foreign``, ``test-codex-tools`` (Codex's own inert tools too),
-  ``test-web-tools`` (``web_search`` too),
+  ``test-web-tools`` (``web_search`` and ``web__run`` too),
   ``test-silent``, ``test-read``, ``test-fetch`` (straight to the address,
   past any proxy) and ``test-shell``.
 
@@ -699,7 +699,7 @@ class Session:
             if mode == "test-foreign":
                 listed.append("shell")
             elif mode == "test-web-tools":
-                listed.append("web_search")
+                listed += ["web_search", "web__run"]
             elif mode == "test-codex-tools":
                 listed += [
                     "functions.exec",
