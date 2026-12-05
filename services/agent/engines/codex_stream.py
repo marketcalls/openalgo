@@ -6,7 +6,8 @@ reach nothing outside it. ``codex app-server`` starts with ``-c`` overrides
 that switch off every feature giving the model a tool of its own or running a
 command outside the tool surface (:data:`FEATURES_OFF`), Codex's subagent tools
 (:data:`SUBAGENTS_OFF`) and questions for the trader (:data:`USER_INPUT_OFF`),
-web search and ``notify``, name OpenAI's own provider (so a provider from the
+and ``notify``, set web search to ``live`` on a turn that has the web and to
+``disabled`` on any other, name OpenAI's own provider (so a provider from the
 operator's ``config.toml``, and any ``auth.command`` it would run, never
 starts), and mount the bridge by name: its command and arguments, and the names
 of the two variables Codex hands it from its own environment, never their
@@ -31,7 +32,7 @@ The exchange, one JSON message per line:
    from the answer (:class:`ConfigFacts`), and nothing else of it is kept or
    logged: it can hold a server's environment or headers. The turn is refused
    unless every feature in :data:`FEATURES_OFF` reads off, the subagent tools
-   read off, web search is disabled, ``notify`` is empty, the provider is
+   read off, web search reads as the turn set it, ``notify`` is empty, the provider is
    ``openai`` and the bridge is mounted as OpenAlgo mounted it. An MCP server, or a feature outside
    :data:`QUIET_FEATURES`, that the operator's own configuration switches on
    makes the run start Codex once more with it switched off, and one still on
@@ -52,7 +53,11 @@ bridge is accepted (the bridge asks the trader itself), and anything else gets
 ``-32601``.
 
 Security invariant, the tripwire: after the launch checks, only the trader's
-message, text, reasoning, plans, compaction and bridge tool calls may appear.
+message, text, reasoning, plans, compaction and bridge tool calls may appear,
+and on a turn with the web its web searches. codex-cli 0.174.0 runs a
+``webSearch`` (a search, or an ``openPage`` or ``findInPage`` of a page) on
+OpenAI's servers; :data:`FEATURES_OFF` keeps ``standalone_web_search``, the
+search Codex runs itself, off.
 A command or a file change (with no environment none can even be asked for), a
 command's output, a hook, an MCP call on another server, or any other item is
 a :class:`~services.agent.engines.turn.Violation`.
@@ -233,6 +238,15 @@ REVIEWER = "user"
 ASKING_POLICIES = frozenset({"on-request", "untrusted"})
 #: Item types a turn may carry besides bridge calls.
 QUIET_ITEMS = frozenset({"userMessage", "agentMessage", "reasoning", "plan", "contextCompaction"})
+#: The item a web search is, and the web tool it is a call of (``Confinement.web_tools``).
+WEB_ITEM = "webSearch"
+WEB_TOOL = "web_search"
+#: ``webSearch`` actions that read one page rather than search, as codex-cli
+#: 0.174.0 writes them; the snake case spellings are the Responses API's.
+PAGE_ACTIONS = frozenset({"openPage", "findInPage", "open_page", "find_in_page"})
+#: Results of one web search shown with its end, and the characters of each.
+MAX_WEB_RESULTS = 10
+MAX_SNIPPET_CHARS = 300
 #: Notifications only something that ran sends.
 RAN_EVENTS: Mapping[str, str] = {
     "item/commandExecution/outputDelta": "tool",
@@ -317,17 +331,19 @@ def launch_args(
     call_timeout_s: float | None = None,
     servers_off: Iterable[str] = (),
     features_off: Iterable[str] = (),
+    web: bool = False,
 ) -> list[str]:
     """The arguments after the program: ``app-server`` and its overrides.
 
     ``call_timeout_s`` is how long Codex waits on one bridge call, the spec's
-    ``mcp_call_timeout``; None keeps Codex's own.
+    ``mcp_call_timeout``; None keeps Codex's own. ``web`` turns OpenAI's
+    hosted web search on.
     """
     args = ["app-server"]
     for feature in (*FEATURES_OFF, *sorted(set(features_off) - set(FEATURES_OFF))):
         args += ["-c", f"features.{feature}=false"]
     args += ["-c", SUBAGENTS_OFF, "-c", USER_INPUT_OFF]
-    args += ["-c", 'web_search="disabled"', "-c", "notify=[]"]
+    args += ["-c", f"web_search={json.dumps(web_search_mode(web))}", "-c", "notify=[]"]
     args += ["-c", f"model_provider={json.dumps(PROVIDER)}"]
     args += server_off_args(servers_off)
     if bridge_name is not None and server is not None:
@@ -345,6 +361,11 @@ def launch_args(
         if call_timeout_s is not None:
             args += ["-c", f"{prefix}.tool_timeout_sec={int(call_timeout_s)}"]
     return args
+
+
+def web_search_mode(web: bool) -> str:
+    """The ``web_search`` a turn sets: live with the web, disabled without it."""
+    return "live" if web else "disabled"
 
 
 @dataclass(frozen=True)
@@ -417,15 +438,17 @@ class ConfigFacts:
             if on and name not in QUIET_FEATURES and name not in FEATURES_OFF
         )
 
-    def refusal(self, bridge_name: str | None, server: Mapping[str, Any] | None) -> str | None:
+    def refusal(
+        self, bridge_name: str | None, server: Mapping[str, Any] | None, *, web: bool = False
+    ) -> str | None:
         """Why the configuration cannot run a confined turn, as a log reason, or None."""
         still_on = [name for name in FEATURES_OFF if self.features.get(name) is True]
         if still_on:
             return f"features still on: {_names(still_on)}"
         if not self.subagents_off:
             return "subagent tools not switched off"
-        if self.web_search != "disabled":
-            return "web search not disabled"
+        if self.web_search != web_search_mode(web):
+            return f"web search not {web_search_mode(web)}"
         if not self.notify_empty:
             return "notify is set"
         if self.provider != PROVIDER:
@@ -479,6 +502,49 @@ def _tool_text(item: Mapping[str, Any]) -> str:
     )
 
 
+def web_call(item: Mapping[str, Any]) -> tuple[str, dict[str, str]]:
+    """A finished ``webSearch`` item as the call it is shown as: a search with its
+    query, or a page read with its address."""
+    action = item.get("action")
+    action = action if isinstance(action, dict) else {}
+    if action.get("type") in PAGE_ACTIONS:
+        url = action.get("url")
+        return bridge_calls.WEB_FETCH, ({"url": url} if isinstance(url, str) and url else {})
+    queries = action.get("queries")
+    candidates = [
+        item.get("query"),
+        action.get("query"),
+        *(queries if isinstance(queries, list) else []),
+    ]
+    query = next((text for text in candidates if isinstance(text, str) and text.strip()), None)
+    return bridge_calls.WEB_SEARCH, ({"query": query} if query else {})
+
+
+def _web_text(item: Mapping[str, Any]) -> str:
+    """What a web search found: each result's page or domain, with its snippet."""
+    error = item.get("error")
+    if isinstance(error, dict) and isinstance(error.get("message"), str):
+        return str(error["message"])
+    results = item.get("results")
+    lines: list[str] = []
+    for result in results[:MAX_WEB_RESULTS] if isinstance(results, list) else ():
+        if not isinstance(result, dict):
+            continue
+        where = next(
+            (
+                str(result[key])
+                for key in ("url", "domain")
+                if isinstance(result.get(key), str) and result[key]
+            ),
+            "",
+        )
+        snippet = result.get("snippet")
+        text = bounded_text(snippet, MAX_SNIPPET_CHARS) if isinstance(snippet, str) else ""
+        if where or text:
+            lines.append(f"{where}: {text}" if where and text else where or text)
+    return "\n".join(lines)
+
+
 def merge(steps: Iterable[Step]) -> Step:
     """Several steps as one, in order, up to the first that breaks confinement or finishes."""
     merged = Step()
@@ -501,6 +567,7 @@ class CodexStream:
         self._spec = spec
         self._request = request
         self._bridge = request.bridge
+        self._web = spec.confinement.web_tools if request.web else ()
         self._resuming = request.session_id is not None
         self._reported = request.session_id
         self._relaunched = False
@@ -529,6 +596,9 @@ class CodexStream:
         #: Bridge calls started and not answered yet: item id to bare name and start.
         self._calls: dict[str, tuple[str, float]] = {}
         self._not_offered: set[str] = set()
+        #: Web searches started and not finished: item id to start. A search
+        #: is shown once it ends, when its query is known.
+        self._searches: dict[str, float] = {}
 
     def launch(self, _run_folder: Path, env: MutableMapping[str, str]) -> list[str]:
         self._cwd = str(procs.conversation_dir(self._request.conversation_id))
@@ -545,6 +615,7 @@ class CodexStream:
             call_timeout_s=self._spec.mcp_call_timeout,
             servers_off=self._servers_off,
             features_off=self._features_off,
+            web=bool(self._web),
         )
 
     def opening(self) -> list[bytes]:
@@ -709,7 +780,7 @@ class CodexStream:
     def _configured(self, facts: ConfigFacts) -> Step:
         title = self._spec.title
         server = self._bridge.mcp_server if self._bridge is not None else None
-        reason = facts.refusal(self._bridge_name, server)
+        reason = facts.refusal(self._bridge_name, server, web=bool(self._web))
         if reason is not None:
             logger.warning(f"{title}'s configuration refused the reply: {reason}")
             return self._refuse(not_confined(title))
@@ -922,9 +993,43 @@ class CodexStream:
         kind = item.get("type")
         if kind in QUIET_ITEMS:
             return Step()
+        if kind == WEB_ITEM:
+            return self._search_started(item)
         if kind != "mcpToolCall":
             return Step(violation=Violation("tool", _names([kind])))
         return self._call_started(item)
+
+    def _is_web(self) -> bool:
+        kind = bridge_calls.classify_call(WEB_TOOL, self._bridge, web=self._web)
+        return kind is bridge_calls.CallClass.WEB
+
+    def _search_started(self, item: Mapping[str, Any]) -> Step:
+        call_id = item.get("id")
+        if not self._is_web() or not isinstance(call_id, str) or not call_id:
+            return Step(violation=Violation("tool", _names([WEB_ITEM])))
+        self._searches.setdefault(call_id, time.monotonic())
+        return Step()
+
+    def _search_completed(self, item: Mapping[str, Any]) -> Step:
+        started = self._search_started(item)
+        if started.violation is not None:
+            return started
+        call_id = str(item.get("id"))
+        began = self._searches.pop(call_id)
+        name, args = web_call(item)
+        ok = not isinstance(item.get("error"), dict)
+        return Step(
+            [
+                ToolStart(id=call_id, name=name, args=agent_stream._safe_args(args)),
+                ToolEnd(
+                    id=call_id,
+                    name=name,
+                    ok=ok,
+                    result=redact(_web_text(item)),
+                    duration=round(time.monotonic() - began, 3),
+                ),
+            ]
+        )
 
     def _call_started(self, item: Mapping[str, Any]) -> Step:
         bridge = self._bridge
@@ -959,6 +1064,8 @@ class CodexStream:
             return Step([Compaction(by=COMPACTED_BY_ENGINE)])
         if kind in QUIET_ITEMS:
             return Step()
+        if kind == WEB_ITEM:
+            return self._search_completed(item)
         if kind != "mcpToolCall":
             return Step(violation=Violation("tool", _names([kind])))
         call_id = item.get("id")

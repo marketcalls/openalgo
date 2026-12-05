@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
@@ -651,6 +651,7 @@ def system_prompt(
         read_tools=tools is not None,
         order_tools=tools is not None and tools.order_tools,
         analyzer_mode=tools is not None and tools.analyzer_mode,
+        web=tools is not None and tools.web,
         extra_sections=tools.sections if tools is not None else (),
     )
 
@@ -665,12 +666,14 @@ class TurnTools:
         order_tools: The bridge offers order tools, each gated by the trader.
         analyzer_mode: The platform routed orders to the sandbox when the turn
             opened.
+        web: The engine's own web tools are on this turn.
     """
 
     bridge: bridge_host.BridgeSession
     sections: tuple[prompts.PromptSection, ...]
     order_tools: bool = False
     analyzer_mode: bool = False
+    web: bool = False
 
 
 def open_tools(context: ToolContext, spec: EngineSpec) -> TurnTools:
@@ -681,11 +684,17 @@ def open_tools(context: ToolContext, spec: EngineSpec) -> TurnTools:
     resumed session sees the same tool names. The gated tools, order tools
     while trading is on and connector actions, are offered only when the
     engine's CLI waits on one MCP call long enough for the trader to answer.
+    An engine with web tools of its own uses them while the chat allows the
+    web, and is never offered OpenAlgo's.
 
     Raises:
         EngineRefusal: 500 when the bridge could not be opened.
     """
     ask_trader = bridge_host.can_ask_trader(spec.mcp_call_timeout)
+    own_web = bool(spec.confinement.web_tools)
+    web = own_web and bool(context.web_search_enabled)
+    if own_web:
+        context = replace(context, web_search_enabled=False)
     try:
         bridge = bridge_host.open_session(context, ask_trader=ask_trader)
     except bridge_host.BridgeUnavailable as exc:
@@ -701,6 +710,7 @@ def open_tools(context: ToolContext, spec: EngineSpec) -> TurnTools:
         sections=sections,
         order_tools=order_tools,
         analyzer_mode=bool(context.analyzer_mode),
+        web=web,
     )
 
 
@@ -851,6 +861,7 @@ def _claim(
             sign_in_command=sign_in_command,
             confinement=turn.confinement,
             bridge=tools.bridge if tools is not None else None,
+            web=tools is not None and tools.web,
         )
     except ValueError:
         raise EngineRefusal(

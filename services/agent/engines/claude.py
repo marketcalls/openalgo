@@ -108,11 +108,14 @@ SPEC = EngineSpec(
     mcp_call_timeout=MCP_CALL_TIMEOUT_S,
     confinement=Confinement(
         lever=(
-            '--tools "", --strict-mcp-config with only the OpenAlgo bridge, --allowedTools '
-            "for its tools, slash commands, skill shell, file mentions, memory and hooks off; "
-            "the init report and every line after it are checked every turn"
+            "--tools with only WebSearch and WebFetch (none when the chat has no web), "
+            "--strict-mcp-config with only the OpenAlgo bridge, --allowedTools for its tools, "
+            "slash commands, skill shell, file mentions, memory and hooks off, every "
+            "connection through the egress guard; the init report and every line after it "
+            "are checked every turn"
         ),
         loads_personal_instructions=False,
+        web_tools=("WebSearch", "WebFetch"),
     ),
     models=MODELS,
 )

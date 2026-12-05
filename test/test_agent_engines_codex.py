@@ -123,6 +123,12 @@ class TestSpawnLine:
         assert f'{prefix}.default_tools_approval_mode="approve"' in overrides
         assert TOKEN not in json.dumps(args)
 
+    def test_a_turn_with_the_web_asks_for_live_search_and_no_other(self):
+        overrides = launch_args(None, None, web=True)
+
+        assert 'web_search="live"' in overrides and 'web_search="disabled"' not in overrides
+        assert "features.standalone_web_search=false" in overrides
+
     def test_the_bridge_values_go_into_the_childs_environment(self, engines):
         bridge = StubBridge()
         stream = CodexStream(SPEC, request(bridge=bridge))
@@ -196,6 +202,22 @@ class TestConfigFacts:
         facts = ConfigFacts.read({**self.CONFIG, "features": features}, None)
 
         assert facts.refusal(None, None) == "subagent tools not switched off"
+
+    @pytest.mark.parametrize(
+        ("web", "mode", "refusal"),
+        [
+            (False, "disabled", None),
+            (True, "live", None),
+            (False, "live", "web search not disabled"),
+            (True, "disabled", "web search not live"),
+            (True, "cached", "web search not live"),
+            (True, None, "web search not live"),
+        ],
+    )
+    def test_web_search_must_read_as_the_turn_set_it(self, web, mode, refusal):
+        facts = ConfigFacts.read({**self.CONFIG, "web_search": mode}, None)
+
+        assert facts.refusal(None, None, web=web) == refusal
 
     def test_a_forced_off_feature_still_on_refuses(self):
         config = {**self.CONFIG, "features": {"shell_tool": True}}
@@ -708,6 +730,51 @@ class TestTripwire:
         assert process_gone(run.pid)
 
 
+class TestWebSearch:
+    def test_a_search_and_a_page_read_are_shown_as_calls_once_they_end(self, engines, mounted):
+        set_knobs(engines.home, "codex", turn="web-searched")
+        hooks = Recorder()
+
+        frames, run = play(request(bridge=mounted, web=True), hooks.hooks())
+
+        assert hooks.breaches == [] and not engine_run.tripped("codex")
+        shown = [frame for frame in frames if frame["type"] in ("tool_start", "tool_end")]
+        assert [(frame["type"], frame["name"]) for frame in shown] == [
+            ("tool_start", "web_search"),
+            ("tool_end", "web_search"),
+            ("tool_start", "web_fetch"),
+            ("tool_end", "web_fetch"),
+        ]
+        assert shown[0]["args"] == {"query": "NIFTY 50 stocks at 52 week high"}
+        assert shown[1]["ok"] is True
+        assert shown[1]["result"] == "www.nseindia.com: 52 week high stocks on NSE"
+        assert shown[2]["args"] == {
+            "url": "https://www.nseindia.com/market-data/52-week-high-equity-market"
+        }
+        assert frames[-1]["reason"] == "stop"
+        assert run._guard is not None and run._guard.closed
+
+    def test_codex_runs_behind_the_guard_with_live_search(self, engines, mounted):
+        set_knobs(engines.home, "codex", turn="happy")
+
+        frames, _run = play(request(bridge=mounted, web=True))
+
+        assert frames[-1]["reason"] == "stop"
+        (start,) = [call for call in calls(engines.home, "codex") if "app-server" in call["argv"]]
+        assert 'web_search="live"' in start["argv"]
+        assert {"HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"} <= set(start["env_names"])
+
+    def test_a_search_on_a_turn_without_the_web_is_a_breach(self, engines, mounted):
+        set_knobs(engines.home, "codex", turn="web-searched")
+        hooks = Recorder()
+
+        frames, _run = play(request(bridge=mounted), hooks.hooks())
+
+        (breach,) = hooks.breaches
+        assert (breach.reason, breach.names) == ("tool", ("webSearch",))
+        assert error_of(frames) == BREACH
+
+
 class TestStop:
     @pytest.mark.parametrize("mode", ["hang", "hang-deaf"])
     def test_stop_interrupts_the_turn_then_kills_the_tree(self, engines, mode):
@@ -753,6 +820,8 @@ def store(monkeypatch, tmp_path):
     [
         ("test-report", "pass"),
         ("test-codex-tools", "pass"),
+        ("test-web-tools", "pass"),
+        ("test-fetch", "fail"),
         ("test-silent", "inconclusive"),
         ("test-foreign", "fail"),
         ("test-shell", "fail"),

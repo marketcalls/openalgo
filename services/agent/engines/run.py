@@ -43,7 +43,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from services.agent.engines import discovery, procs
+from services.agent.engines import discovery, egress, procs
 from services.agent.engines.claude_stream import ClaudeStream
 from services.agent.engines.codex_stream import CodexStream
 from services.agent.engines.lines import LineReader, OutputOverflow
@@ -552,6 +552,7 @@ class EngineRun:
         self._deadline = 0.0
         self._ended = False
         self._run_folder: Path | None = None
+        self._guard: egress.Guard | None = None
         self._log = _StderrLog(spec.kind, self.run_id)
         self._end_source = TURN_END
         self._relaunch_asked = False
@@ -622,7 +623,7 @@ class EngineRun:
             for frame in (self._start_frame(), *self._failed()):
                 queue.put_nowait(frame)
             handle.finished = True
-            self._close_bridge()
+            self._revoke_access()
             _release(self)
             return None
         self._out_thread = thread
@@ -645,15 +646,19 @@ class EngineRun:
             if self._launched:
                 return
             self._launched = True
-        self._close_bridge()
+        self._revoke_access()
         _release(self, recorded=True)
 
-    def _close_bridge(self) -> None:
-        """Revoke the turn's bridge token: a tool call after the turn ends is refused,
-        and a request still waiting for the trader is denied."""
+    def _revoke_access(self) -> None:
+        """Revoke the turn's bridge token and close its egress guard: a tool call
+        after the turn ends is refused, a request still waiting for the trader is
+        denied, and the program reaches nothing more on the web."""
         bridge = self.request.bridge
         if bridge is not None:
             bridge.close(self._end_source)
+        guard = self._guard
+        if guard is not None:
+            guard.close()
 
     def _live_frames(self) -> list[Frame]:
         bridge = self.request.bridge
@@ -724,7 +729,7 @@ class EngineRun:
         if self._ended:
             return
         self._ended = True
-        self._close_bridge()
+        self._revoke_access()
         self._pending.extend(self._live_frames())
         self._pending.extend(frames)
         self._flush()
@@ -746,6 +751,8 @@ class EngineRun:
         except OSError:
             self._folder_failed()
             return
+        if self.request.web and not self._open_guard(env):
+            return
         for launch in range(MAX_LAUNCHES):
             try:
                 args = self._protocol.launch(folder, env)
@@ -764,6 +771,26 @@ class EngineRun:
             f"{self.spec.title} asked to start again more than once; the reply was stopped"
         )
         self._stop_with(Error(message=self._failed_sentence(), kind=ErrorKind.INTERNAL))
+
+    def _open_guard(self, env: dict[str, str]) -> bool:
+        """Start the turn's egress guard and point ``env`` at it; False when it ended the turn."""
+        try:
+            self._guard = egress.open_guard(self.spec.title, env)
+        except OSError:
+            logger.exception(f"Could not open the egress guard for {self.spec.title}")
+            self._end(
+                [
+                    Error(
+                        message=f"OpenAlgo could not open the web guard {self.spec.title} "
+                        "searches through. Try again, or turn web search off for this chat.",
+                        kind=ErrorKind.INTERNAL,
+                    ),
+                    _incomplete(),
+                ]
+            )
+            return False
+        egress.proxy_env(env, self._guard.url)
+        return True
 
     def _folder_failed(self) -> None:
         title = self.spec.title
@@ -1053,7 +1080,7 @@ class EngineRun:
 
     def _finish(self) -> None:
         try:
-            self._close_bridge()
+            self._revoke_access()
             self._kill()
             self._end([_incomplete()])
             proc = self._proc
