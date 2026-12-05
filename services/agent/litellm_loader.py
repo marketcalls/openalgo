@@ -111,8 +111,9 @@ def _install_compat() -> None:
     global _compat_installed
     if _compat_installed:
         return
-    from services.agent import litellm_mcp_gateway
+    from services.agent import litellm_mcp_gateway, litellm_tokenizers
 
+    litellm_tokenizers.install(importlib.import_module("litellm"))
     try:
         litellm_mcp_gateway.install(importlib.import_module(litellm_mcp_gateway.RESPONSES_MODULE))
     except Exception:

@@ -86,7 +86,7 @@ const PROVIDER_KIND_SPECS: ProviderKindSpec[] = [
     label: 'OpenAI',
     needsKey: true,
     needsBaseUrl: false,
-    modelHint: 'The model name on its own, for example gpt-6.1-sol.',
+    modelHint: 'The model name on its own, for example gpt-6.2-sol.',
   },
   {
     value: 'anthropic',

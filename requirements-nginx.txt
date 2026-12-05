@@ -164,7 +164,7 @@ openscript==0.9.0
 # The /agent module and the /trading agent side tab. They are imported only when
 # someone uses the agent, so a missing package does not stop the app starting;
 # it fails the first chat instead.
-litellm==1.110.1
+litellm==1.112.2
 agno==3.0.5
 ddgs>=9.16.0
 # Holds the agent's own secret key in Windows Credential Manager or the macOS
