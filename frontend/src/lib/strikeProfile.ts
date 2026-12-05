@@ -45,6 +45,42 @@ export function formatExposure(value: number, signed = false): string {
   return `${sign}${body}`
 }
 
+/** Rupee value of one crore, one lakh and one thousand, written in crore. */
+const LAKH_IN_CRORE = 1e-2
+const THOUSAND_IN_CRORE = 1e-4
+
+/**
+ * Write an exposure given in rupees crore with its unit, so a small value does
+ * not collapse to 0.0 Cr: 1.25 Cr, 90.0 L (lakh rupees), 45.2 K (thousand
+ * rupees). Crore values keep the grid's notation, so 2.4K stays 2.4K Cr.
+ */
+export function formatCrore(value: number, signed = false): string {
+  if (!Number.isFinite(value)) return ''
+  const abs = Math.abs(value)
+  const sign = value < 0 ? '-' : signed && value > 0 ? '+' : ''
+  // A value that would round up to the next unit (99.96 L) is written in it.
+  const lakh = (abs / LAKH_IN_CRORE).toFixed(1)
+  const thousand = (abs / THOUSAND_IN_CRORE).toFixed(1)
+  let body: string
+  if (abs === 0 || abs >= 1 || Number(lakh) >= 100) return `${formatExposure(value, signed)} Cr`
+  if (abs >= LAKH_IN_CRORE || Number(thousand) >= 100) body = `${lakh} L`
+  else body = `${thousand} K`
+  // A value that rounds to zero carries no sign.
+  if (/^0(\.0)? /.test(body)) return body
+  return `${sign}${body}`
+}
+
+/**
+ * Unit for a chart axis of exposures given in rupees crore: the largest bar
+ * decides, so an axis of small values reads in lakh or thousand rupees and not
+ * as a column of 0.0.
+ */
+export function croreAxisUnit(maxAbs: number): { factor: number; name: string } {
+  if (!(maxAbs > 0 && maxAbs < 1)) return { factor: 1, name: 'crore' }
+  if (maxAbs >= LAKH_IN_CRORE) return { factor: 1 / LAKH_IN_CRORE, name: 'lakh' }
+  return { factor: 1 / THOUSAND_IN_CRORE, name: 'thousand' }
+}
+
 /** Expiry code as the API takes it: 28-AUG-2026 or 28-AUG-26 becomes 28AUG26. */
 export function toApiExpiry(expiry: string): string {
   if (!expiry) return ''
