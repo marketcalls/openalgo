@@ -81,6 +81,8 @@ from services.agent.engines.turn import Step, TurnRequest, Violation
 from services.agent.error_messages import trader_message
 from services.agent.frames import (
     BILLING_ENGINE,
+    COMPACTED_BY_ENGINE,
+    Compaction,
     Done,
     DoneReason,
     Error,
@@ -1058,6 +1060,8 @@ class CodexStream:
             if item_id in self._streamed_items or not isinstance(text, str) or not text:
                 return Step()
             return self._token(text, item_id)
+        if kind == "contextCompaction":
+            return Step([Compaction(by=COMPACTED_BY_ENGINE)])
         if kind in QUIET_ITEMS:
             return Step()
         if kind == WEB_ITEM:

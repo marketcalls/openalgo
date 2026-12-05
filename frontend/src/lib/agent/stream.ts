@@ -32,6 +32,7 @@
  */
 
 import type {
+  CompactionBy,
   ConfirmRequirement,
   DoneReason,
   EngineRequest,
@@ -214,6 +215,20 @@ export interface NoticeFrame {
  */
 export type UsageFrame = { type: 'usage' } & Usage
 
+/**
+ * Earlier turns were condensed into a summary.
+ *
+ * With a `message_id`, OpenAlgo's own summary, stored as that `compaction`
+ * row and announced at the start of the first turn that reads it. Without
+ * one, the engine running this turn condensed its own session.
+ */
+export interface CompactionFrame {
+  type: 'compaction'
+  by: CompactionBy
+  message_id: number | string
+  summary: string
+}
+
 /** The run failed. The upstream message is carried verbatim. */
 export interface ErrorFrame {
   type: 'error'
@@ -242,6 +257,7 @@ export type AgentFrame =
   | EngineRequestResolvedFrame
   | NoticeFrame
   | UsageFrame
+  | CompactionFrame
   | ErrorFrame
   | DoneFrame
 

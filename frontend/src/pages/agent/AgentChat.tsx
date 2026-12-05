@@ -52,6 +52,7 @@ import {
   agentErrorMessage,
   agentQueryKeys,
   type Conversation,
+  compactConversation,
   getSettings,
   getVoiceConfig,
   type ReasoningEffort,
@@ -59,6 +60,7 @@ import {
   truncateConversation,
 } from '@/api/agent'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
+import { ContextReadingPill } from '@/components/agent/ContextReading'
 import { ConversationSidebar } from '@/components/agent/ConversationSidebar'
 import { Message } from '@/components/agent/Message'
 import { ModelPicker } from '@/components/agent/ModelPicker'
@@ -66,8 +68,9 @@ import { ConversationUsageBadge, sumUsage } from '@/components/agent/UsageBadge'
 import { VoiceButton } from '@/components/agent/VoiceButton'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { contextReading, showsContext } from '@/lib/agent/context'
 import { conversationPin } from '@/lib/agent/engines'
-import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
+import { type AgentMessage, compactionMessage, useAgentStream } from '@/lib/agent/useAgentStream'
 import { useModelChoice } from '@/lib/agent/useModelChoice'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
 import { usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
@@ -111,39 +114,49 @@ export default function AgentChat() {
     noteTurnStarted,
   } = useThreadEngine(modelId)
 
-  const { messages, running, error, conversationId, send, stop, confirm, reset, setConversation } =
-    useAgentStream({
-      surface: 'chat',
-      modelId,
-      reasoningEffort: effort === 'off' ? null : effort,
-      // Asking is not the same as getting: the backend ANDs this with the
-      // operator's own trading setting, so a session that asks while trading is
-      // off still receives no order tools. Reading it from settings is what
-      // makes the config switch actually reach a turn; before this the flag was
-      // never set and the order tools could not be offered at all, so an order
-      // request came back as a refusal rather than an approval prompt.
-      tradingEnabled: settings.data?.data.trading_enabled ?? false,
-      // Watched only while a spoken turn is running. The frames still drive the
-      // message list the ordinary way; this reads two things off the side of
-      // them - the words to speak, and the fact that a tool is taking a while.
-      onFrame: (frame) => {
-        if (frame.type === 'start') noteTurnStarted()
-        if (!spokenAnswer.current) return
-        if (frame.type === 'token') spokenAnswer.current.text += frame.delta
-        else if (frame.type === 'tool_start') voiceController.current?.sayWorking(frame.name)
-        else if (frame.type === 'confirm') {
-          // A spoken turn paused for approval. The card renders as it always
-          // does; this additionally lets the trader answer it out loud, with
-          // the server deciding whether what they said was the phrase.
-          const runId = frame.run_id
-          const ids = frame.requirements.map((requirement) => requirement.id)
-          voiceController.current?.awaitApproval(runId, () => {
-            void confirm(Object.fromEntries(ids.map((id) => [id, true])))
-          })
-          spokenAnswer.current.text ||= awaitingApprovalLine.current
-        }
-      },
-    })
+  const {
+    messages,
+    running,
+    error,
+    conversationId,
+    send,
+    stop,
+    confirm,
+    reset,
+    setConversation,
+    appendCompaction,
+  } = useAgentStream({
+    surface: 'chat',
+    modelId,
+    reasoningEffort: effort === 'off' ? null : effort,
+    // Asking is not the same as getting: the backend ANDs this with the
+    // operator's own trading setting, so a session that asks while trading is
+    // off still receives no order tools. Reading it from settings is what
+    // makes the config switch actually reach a turn; before this the flag was
+    // never set and the order tools could not be offered at all, so an order
+    // request came back as a refusal rather than an approval prompt.
+    tradingEnabled: settings.data?.data.trading_enabled ?? false,
+    // Watched only while a spoken turn is running. The frames still drive the
+    // message list the ordinary way; this reads two things off the side of
+    // them - the words to speak, and the fact that a tool is taking a while.
+    onFrame: (frame) => {
+      if (frame.type === 'start') noteTurnStarted()
+      if (!spokenAnswer.current) return
+      if (frame.type === 'token') spokenAnswer.current.text += frame.delta
+      else if (frame.type === 'tool_start') voiceController.current?.sayWorking(frame.name)
+      else if (frame.type === 'confirm') {
+        // A spoken turn paused for approval. The card renders as it always
+        // does; this additionally lets the trader answer it out loud, with
+        // the server deciding whether what they said was the phrase.
+        const runId = frame.run_id
+        const ids = frame.requirements.map((requirement) => requirement.id)
+        voiceController.current?.awaitApproval(runId, () => {
+          void confirm(Object.fromEntries(ids.map((id) => [id, true])))
+        })
+        spokenAnswer.current.text ||= awaitingApprovalLine.current
+      }
+    },
+  })
 
   /**
    * Where a spoken turn's answer is collected while it streams.
@@ -270,6 +283,30 @@ export default function AgentChat() {
 
   const pin = conversationPin(threadEngine, conversationId !== null && messages.length > 0)
 
+  const reading = useMemo(() => contextReading(messages), [messages])
+  const [compacting, setCompacting] = useState(false)
+  const [compactError, setCompactError] = useState<string | null>(null)
+
+  /**
+   * Condense the earlier turns now. The composer and the sidebar wait for it,
+   * so the next question is read with the summary and the divider lands in the
+   * conversation it was asked for.
+   */
+  const handleCompact = useCallback(() => {
+    if (conversationId === null || running || compacting) return
+    setCompacting(true)
+    setCompactError(null)
+    void compactConversation(conversationId, modelId ?? null)
+      .then((row) => {
+        if (conversationIdRef.current !== conversationId) return
+        appendCompaction(compactionMessage(row.id, 'manual', row.content))
+      })
+      .catch((cause) => {
+        setCompactError(agentErrorMessage(cause, 'Could not summarize this chat'))
+      })
+      .finally(() => setCompacting(false))
+  }, [appendCompaction, compacting, conversationId, modelId, running])
+
   usePinNewestQuestion(threadRef, messages)
 
   /**
@@ -284,6 +321,7 @@ export default function AgentChat() {
   const handleSend = useCallback(
     (text: string, turn: ComposerTurn) => {
       lastWebSearch.current = turn.webSearch
+      setCompactError(null)
       void send(text, turn)
     },
     [send]
@@ -385,6 +423,7 @@ export default function AgentChat() {
   const handleSelectConversation = useCallback(
     (id: number, loaded: AgentMessage[], conversation: Conversation) => {
       setThreadEngine(conversation.engine_kind ?? null)
+      setCompactError(null)
       setConversation(id, loaded)
     },
     [setConversation, setThreadEngine]
@@ -392,6 +431,7 @@ export default function AgentChat() {
 
   const handleNewChat = useCallback(() => {
     setThreadEngine(null)
+    setCompactError(null)
     reset()
   }, [reset, setThreadEngine])
 
@@ -403,7 +443,7 @@ export default function AgentChat() {
       <ConversationSidebar
         activeId={conversationId}
         surface={AGENT_SURFACES}
-        busy={running}
+        busy={running || compacting}
         onNewChat={handleNewChat}
         onSelect={handleSelectConversation}
       />
@@ -413,6 +453,15 @@ export default function AgentChat() {
         <header className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2.5">
           <h1 className="text-base font-semibold tracking-tight">Agent</h1>
           <div className="ml-auto flex min-w-0 items-center gap-3">
+            {showsContext(reading) && (
+              <ContextReadingPill
+                reading={reading}
+                busy={running}
+                pending={compacting}
+                onCompact={threadEngine ? undefined : handleCompact}
+                className="hidden sm:flex"
+              />
+            )}
             {/* What the whole conversation has cost, hydrated turns included.
                 New chat lives in the sidebar, which is the one place a thread
                 is started, opened or deleted. */}
@@ -516,11 +565,22 @@ export default function AgentChat() {
 
         <div className="shrink-0 border-t border-border">
           <div className={cn(COLUMN, 'space-y-2 px-4 py-3')}>
-            {(error || editError) && (
+            {(error || editError || compactError) && (
               <Alert variant="destructive" className="py-2">
                 <AlertCircle className="h-4 w-4" aria-hidden />
-                <AlertDescription className="text-xs">{error || editError}</AlertDescription>
+                <AlertDescription className="text-xs">
+                  {error || editError || compactError}
+                </AlertDescription>
               </Alert>
+            )}
+            {showsContext(reading) && (
+              <ContextReadingPill
+                reading={reading}
+                busy={running}
+                pending={compacting}
+                onCompact={threadEngine ? undefined : handleCompact}
+                className="w-fit sm:hidden"
+              />
             )}
             <ConversationUsageBadge
               totals={totals}
@@ -531,6 +591,7 @@ export default function AgentChat() {
               onSend={handleSend}
               onStop={handleStop}
               running={running}
+              disabled={compacting}
               // The same row the picker is showing, so the attach control and
               // the turn agree about which model has to read the file.
               modelId={modelId}
