@@ -290,7 +290,8 @@ def test_a_deferring_session_sends_the_core_tools_whole_and_the_rest_by_name(bri
     deferred = {name for name, mark in marks.items() if mark == {ALWAYS_LOAD_META: False}}
     assert whole | deferred == set(marks)
     assert whole == (ALWAYS_LOADED & set(marks)) | {extra.name}
-    assert {"get_quote", "get_history"} <= whole and {"get_depth", "web_search"} <= deferred
+    assert {"get_quote", "get_history", "read_sdk_guide"} <= whole
+    assert {"get_depth", "web_search"} <= deferred
     with bridge.open_session(context) as session:
         assert not any("_meta" in tool for tool in session.listing)
 

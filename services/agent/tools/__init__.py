@@ -534,6 +534,15 @@ TOOLKITS: list[ToolkitSpec] = [
         description="Write a generated Python strategy to strategies/scripts/. Never starts it.",
     ),
     ToolkitSpec(
+        key="sdk_guide",
+        module="services.agent.tools.sdk_guide",
+        attr="SdkGuideToolkit",
+        # Every surface: the SDK section of every prompt names its tool.
+        surfaces=ALL_SURFACES,
+        order=57,
+        description="Read the guide to writing Python against OpenAlgo with the SDK.",
+    ),
+    ToolkitSpec(
         key="skills",
         module="services.agent.tools.skills",
         attr="SkillsToolkit",

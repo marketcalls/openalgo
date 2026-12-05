@@ -1467,7 +1467,8 @@ class TestPrompt:
 
         assert "**To answer a question, use OpenAlgo's tools.**" in engine
         assert "You have no tools in this chat" not in engine
-        assert "from openalgo import api" in engine and "from openalgo import ta" in engine
+        assert f"Call `{prompts.SDK_GUIDE_TOOL}`" in engine
+        assert "from openalgo import ta" not in engine
         assert "You have no order tools" in engine
 
     def test_an_engine_is_not_told_its_tools_run_in_its_own_process(self):

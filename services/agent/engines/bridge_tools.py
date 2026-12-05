@@ -56,6 +56,7 @@ ALWAYS_LOADED: frozenset[str] = frozenset(
         "get_funds",
         "get_orderbook",
         "place_order",
+        "read_sdk_guide",
     }
 )
 TOOL_FAILED = "{name} failed inside OpenAlgo. Answer without it, or try it once more."

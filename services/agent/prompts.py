@@ -571,8 +571,8 @@ _SDK_CODE_TO_RUN = """
 """
 
 _SDK_REFERENCE = """
-For that generated code the SDK is the only supported way. It is already
-installed. Never build a URL, never import `requests` or `httpx`, and never post
+For code the operator runs, the `openalgo` SDK is the only supported way. It is
+already installed. Never build a URL, never import `requests` or `httpx`, and never post
 to `/api/v1/...` by hand: the SDK owns the endpoints, the payload shapes and the
 error handling, and hand-rolled HTTP silently rots the moment an endpoint
 changes.
@@ -659,6 +659,18 @@ which return DataFrames. Check `response["status"] == "success"` before trusting
 a result, and report the `message` when it is not.
 """
 
+#: The SDK reference a turn with tools reads on demand, as the result of
+#: :data:`SDK_GUIDE_TOOL`; a turn without tools carries it in its prompt.
+SDK_GUIDE = "WRITING PYTHON AGAINST OPENALGO: THE SDK GUIDE\n\n" + _SDK_REFERENCE.strip()
+SDK_GUIDE_TOOL = "read_sdk_guide"
+
+_SDK_READ_THE_GUIDE = f"""
+- **Read the SDK guide before writing that code.** Call `{SDK_GUIDE_TOOL}` once
+  in the conversation, before the first script, and write every script the way
+  it shows. The client setup, the method names, what each call returns and the
+  rules every script follows are there, so never write SDK code from memory.
+"""
+
 OPENALGO_SDK_SECTION = PromptSection(
     key="openalgo_sdk",
     title="WRITING PYTHON AGAINST OPENALGO",
@@ -672,7 +684,7 @@ you read the platform yourself.
   funds, positions, quotes, history or a chain. Never write a script to answer a
   question you have a tool for, and never tell the operator to run one instead."""
     + _SDK_CODE_TO_RUN
-    + _SDK_REFERENCE,
+    + _SDK_READ_THE_GUIDE,
 )
 
 
@@ -1360,7 +1372,7 @@ you read the platform yourself.
   history or a chain. Never write a script to answer a question you have a tool
   for, and never tell the operator to run one instead."""
     + _SDK_CODE_TO_RUN
-    + _SDK_REFERENCE,
+    + _SDK_READ_THE_GUIDE,
 )
 
 _ENGINE_BRIDGE_REPLACEMENTS: Mapping[str, PromptSection] = {
