@@ -1,25 +1,24 @@
 /**
- * The tool calls a turn made, as a collapsed timeline.
+ * The tool calls a turn made, as steps.
  *
- * A turn that reads positions, resolves a symbol and fetches a quote made three
- * calls the operator usually does not want to read, and occasionally must. So
- * the timeline is collapsed by default and its summary line still says what is
- * happening: how many calls there were, and which one is running right now.
+ * Calls that succeeded in a row fold into one pill that says how many steps
+ * there were and what they were: `5 steps · Cm get equity stocks ×4, Get
+ * quotes`. A call that failed or is still running stands on its own, so it is
+ * never hidden behind a summary. Each step opens to its status, the tool it
+ * ran, its input and its result.
  *
- * Each row expands to its arguments and its result. A result shaped like rows,
- * which is what most platform reads return, renders as a real table rather than
- * as JSON, because a position book read as JSON is unreadable at a glance.
- * Anything else falls back to formatted JSON.
+ * A turn can make dozens of calls with large results while tokens stream in at
+ * frame rate, so a step's details are built only once it is opened, a result is
+ * capped before it is drawn, and a step that did not change skips its render.
  *
  * Nothing here is trusted as markup. Every value is rendered as text, so a tool
  * result carrying HTML or a prompt-injection payload is displayed rather than
  * interpreted.
  */
 
-import { CheckCircle2, ChevronRight, Loader2, XCircle } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { Check, ChevronRight, Circle, Loader2, X } from 'lucide-react'
+import { memo, useMemo, useState } from 'react'
 import type { ToolCall } from '@/api/agent'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import {
   Table,
   TableBody,
@@ -28,36 +27,24 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { describeRun, groupToolSteps, toolStepLabel, toolStepName } from '@/lib/agent/toolStepLabel'
 import { cn } from '@/lib/utils'
 
-/** Rows beyond this are not rendered: a timeline is a summary, not a report. */
+/** Rows beyond this are not drawn: a step shows a result, it is not a report. */
 const MAX_TABLE_ROWS = 25
 
-/** Columns beyond this make a table unreadable, so the result stays JSON. */
+/** Columns beyond this make a table unreadable, so the result stays text. */
 const MAX_TABLE_COLUMNS = 10
 
-/**
- * Turn a registered tool name into something a person reads.
- *
- * `get_option_chain` becomes `Get option chain`. Deliberately mechanical: a
- * hand-maintained map of display names goes stale the moment a tool is added,
- * and a tool name in this module is already written to be read.
- *
- * @param name - The tool's registered name.
- * @returns The name with separators replaced and the first letter capitalised.
- */
-export function humanizeToolName(name: string): string {
-  const words = name.replace(/[_-]+/g, ' ').trim()
-  if (!words) return 'Tool call'
-  return words.charAt(0).toUpperCase() + words.slice(1)
-}
+/** Characters of input or result drawn in an open step. */
+const MAX_TEXT_CHARS = 20_000
 
-/**
- * Render a duration the way a timeline should: short, and never false.
- *
- * @param duration - Wall clock seconds, or null when the call was not measured.
- * @returns A compact duration, or an empty string when there is nothing to say.
- */
+const PILL =
+  'flex min-w-0 max-w-full items-center gap-2 rounded-full border border-border bg-card px-3 py-1.5 text-[13px] text-muted-foreground transition-colors hover:bg-muted'
+
+const BOX =
+  'max-h-64 overflow-auto rounded-lg bg-muted/60 p-2.5 font-mono text-xs whitespace-pre-wrap break-words text-foreground'
+
 function formatDuration(duration: number | null | undefined): string {
   if (typeof duration !== 'number' || !Number.isFinite(duration) || duration < 0) return ''
   if (duration < 1) return `${Math.round(duration * 1000)} ms`
@@ -65,13 +52,13 @@ function formatDuration(duration: number | null | undefined): string {
 }
 
 /**
- * Format any value as JSON without ever throwing into a render.
+ * Any value as text, without ever throwing into a render.
  *
- * A tool result reaches here after the server has already made it JSON safe,
- * but a circular structure assembled client side would still take the whole
+ * A circular structure assembled client side would otherwise take the whole
  * message down, and a stack trace instead of an answer is the worse outcome.
  */
-function toJsonText(value: unknown): string {
+function asText(value: unknown): string {
+  if (typeof value === 'string') return value
   try {
     const text = JSON.stringify(value, null, 2)
     return typeof text === 'string' ? text : String(value)
@@ -80,12 +67,11 @@ function toJsonText(value: unknown): string {
   }
 }
 
-/** Render one cell as text. Never as markup, and never as `[object Object]`. */
 function cellText(value: unknown): string {
   if (value === null || value === undefined) return '-'
   if (typeof value === 'string') return value
   if (typeof value === 'number' || typeof value === 'boolean') return String(value)
-  return toJsonText(value)
+  return asText(value)
 }
 
 type ResultRow = Record<string, unknown>
@@ -95,53 +81,30 @@ function isPlainRow(value: unknown): value is ResultRow {
 }
 
 /**
- * Find the rows in a tool result, if it has any.
- *
- * Two shapes count: an array of objects, and the platform's usual envelope of
- * an object with a single array under `data`. Anything else is not row shaped
- * and renders as JSON.
- *
- * @param result - The tool's return value.
- * @returns The rows, or null when the result is not row shaped.
+ * The rows in a result, when it has them: an array of objects, or the
+ * platform's envelope of one array under `data`.
  */
 function asRows(result: unknown): ResultRow[] | null {
-  const candidate =
-    Array.isArray(result) ||
-    (isPlainRow(result) && Array.isArray((result as { data?: unknown }).data))
-      ? Array.isArray(result)
-        ? result
-        : ((result as { data: unknown[] }).data as unknown[])
-      : null
-
-  if (!candidate || candidate.length === 0) return null
-  if (!candidate.every(isPlainRow)) return null
-
-  const columns = new Set<string>()
-  for (const row of candidate.slice(0, MAX_TABLE_ROWS)) {
-    for (const key of Object.keys(row)) columns.add(key)
-  }
-  if (columns.size === 0 || columns.size > MAX_TABLE_COLUMNS) return null
-
-  return candidate as ResultRow[]
+  const data = isPlainRow(result) ? result.data : undefined
+  const candidate = Array.isArray(result) ? result : Array.isArray(data) ? data : null
+  if (!candidate || candidate.length === 0 || !candidate.every(isPlainRow)) return null
+  return columnsOf(candidate).length > MAX_TABLE_COLUMNS ? null : candidate
 }
 
-/** Column order is first seen order, which is the order the tool chose. */
+/** In first-seen order, which is the order the tool chose. */
 function columnsOf(rows: readonly ResultRow[]): string[] {
-  const columns: string[] = []
+  const columns = new Set<string>()
   for (const row of rows.slice(0, MAX_TABLE_ROWS)) {
-    for (const key of Object.keys(row)) {
-      if (!columns.includes(key)) columns.push(key)
-    }
+    for (const key of Object.keys(row)) columns.add(key)
   }
-  return columns
+  return [...columns]
 }
 
 function ResultTable({ rows }: { rows: readonly ResultRow[] }) {
-  const columns = useMemo(() => columnsOf(rows), [rows])
+  const columns = columnsOf(rows)
   const shown = rows.slice(0, MAX_TABLE_ROWS)
-
   return (
-    <div className="overflow-x-auto rounded-md border border-border">
+    <div className="max-h-64 overflow-auto rounded-lg border border-border">
       <Table className="text-xs">
         <TableHeader>
           <TableRow className="bg-muted/50">
@@ -174,152 +137,214 @@ function ResultTable({ rows }: { rows: readonly ResultRow[] }) {
   )
 }
 
-function JsonBlock({ value, label }: { value: unknown; label: string }) {
+function TextBox({ text }: { text: string }) {
+  const clipped = text.length > MAX_TEXT_CHARS
   return (
-    <div className="space-y-1">
-      <p className="text-[11px] font-medium text-muted-foreground">{label}</p>
-      <pre className="max-h-64 overflow-auto rounded-md border border-border bg-muted/40 p-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words text-foreground">
-        {toJsonText(value)}
+    <>
+      <pre dir="ltr" className={BOX}>
+        {clipped ? text.slice(0, MAX_TEXT_CHARS) : text}
       </pre>
+      {clipped && (
+        <p className="mt-1 text-[11px] text-muted-foreground">
+          Showing the first {MAX_TEXT_CHARS.toLocaleString('en-US')} of{' '}
+          {text.length.toLocaleString('en-US')} characters.
+        </p>
+      )}
+    </>
+  )
+}
+
+function stepStatus(tool: ToolCall, live: boolean): string {
+  if (tool.ok === undefined) return live ? 'Running' : 'No result'
+  return tool.ok ? 'Completed' : 'Failed'
+}
+
+function StatusIcon({ tool, live }: { tool: ToolCall; live: boolean }) {
+  if (tool.ok === undefined) {
+    return live ? (
+      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+    ) : (
+      <Circle className="h-3.5 w-3.5" aria-hidden />
+    )
+  }
+  if (tool.ok) {
+    return <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-500" aria-hidden />
+  }
+  return <X className="h-3.5 w-3.5" aria-hidden />
+}
+
+function statusLine(tool: ToolCall, live: boolean): string {
+  const status = stepStatus(tool, live)
+  const duration = tool.ok === undefined ? '' : formatDuration(tool.duration)
+  return duration ? `${status} in ${duration}` : status
+}
+
+function noResultText(tool: ToolCall, live: boolean): string {
+  if (tool.ok !== undefined) return 'No output was recorded for this call.'
+  return live ? 'Waiting for the tool to finish.' : 'No result'
+}
+
+function StepResult({ tool, live }: StepProps) {
+  const rows = tool.ok === false ? null : asRows(tool.result)
+  if (rows) return <ResultTable rows={rows} />
+  if (tool.result === undefined || tool.result === null) {
+    return <p className="text-xs">{noResultText(tool, live)}</p>
+  }
+  return <TextBox text={asText(tool.result)} />
+}
+
+function StepDetails({ tool, label, live }: StepProps & { label: string }) {
+  const name = toolStepName(tool)
+  return (
+    <div className="space-y-3 border-t border-border p-3 text-muted-foreground">
+      <div className={cn('text-[11px] font-medium', tool.ok === false && 'text-destructive')}>
+        {statusLine(tool, live)}
+      </div>
+      {name !== label && (
+        <div>
+          <div className="mb-1 text-[11px] font-medium">Tool</div>
+          <p dir="ltr" className="break-words font-mono text-xs text-foreground">
+            {name}
+          </p>
+        </div>
+      )}
+      <div>
+        <div className="mb-1 text-[11px] font-medium">Input</div>
+        <TextBox text={asText(tool.args ?? {})} />
+      </div>
+      <div>
+        <div className="mb-1 text-[11px] font-medium">Result</div>
+        <StepResult tool={tool} live={live} />
+      </div>
     </div>
   )
 }
 
-function StatusIcon({ tool }: { tool: ToolCall }) {
-  if (tool.ok === undefined) {
-    return (
-      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" aria-hidden />
-    )
-  }
-  if (tool.ok) {
-    return (
-      <CheckCircle2
-        className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-500"
-        aria-hidden
-      />
-    )
-  }
-  return <XCircle className="h-3.5 w-3.5 shrink-0 text-red-600 dark:text-red-500" aria-hidden />
-}
-
-function ToolRow({ tool }: { tool: ToolCall }) {
-  const [open, setOpen] = useState(false)
-  const rows = useMemo(
-    () => (tool.ok === false ? null : asRows(tool.result)),
-    [tool.ok, tool.result]
-  )
-  const duration = formatDuration(tool.duration)
-  const hasArgs = tool.args !== undefined && Object.keys(tool.args).length > 0
-  const hasResult = tool.result !== undefined && tool.result !== null
-
-  return (
-    <Collapsible open={open} onOpenChange={setOpen}>
-      <CollapsibleTrigger className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-muted/60">
-        <ChevronRight
-          className={cn(
-            'h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform',
-            open && 'rotate-90'
-          )}
-          aria-hidden
-        />
-        <StatusIcon tool={tool} />
-        <span className="truncate font-medium text-foreground">{humanizeToolName(tool.name)}</span>
-        {tool.ok === false && (
-          <span className="shrink-0 text-[11px] text-red-600 dark:text-red-500">failed</span>
-        )}
-        <span className="ml-auto shrink-0 tabular-nums text-[11px] text-muted-foreground">
-          {duration}
-        </span>
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <div className="space-y-2 px-2 pt-1 pb-3 pl-9">
-          {hasArgs ? (
-            <JsonBlock value={tool.args} label="Arguments" />
-          ) : (
-            <p className="text-[11px] text-muted-foreground">No arguments.</p>
-          )}
-          {rows ? (
-            <div className="space-y-1">
-              <p className="text-[11px] font-medium text-muted-foreground">Result</p>
-              <ResultTable rows={rows} />
-            </div>
-          ) : hasResult ? (
-            <JsonBlock value={tool.result} label="Result" />
-          ) : tool.ok === undefined ? (
-            <p className="text-[11px] text-muted-foreground">Running.</p>
-          ) : (
-            <p className="text-[11px] text-muted-foreground">No result returned.</p>
-          )}
-        </div>
-      </CollapsibleContent>
-    </Collapsible>
-  )
-}
-
-export interface ToolTimelineProps {
-  tools: readonly ToolCall[]
-  className?: string
+interface StepProps {
+  tool: ToolCall
+  live: boolean
 }
 
 /**
- * The turn's tool calls, collapsed.
- *
- * @param tools - In dispatch order. A call with no `ok` is still running.
+ * The stream copies each call object on every flush but keeps its `args` and
+ * `result`, so these fields are what tell a changed step from a re-sent one.
  */
-export function ToolTimeline({ tools, className }: ToolTimelineProps) {
-  const [open, setOpen] = useState(false)
-  if (tools.length === 0) return null
-
-  const running = tools.find((tool) => tool.ok === undefined)
-  const failed = tools.filter((tool) => tool.ok === false).length
-  const label = running
-    ? humanizeToolName(running.name)
-    : `${tools.length} tool call${tools.length === 1 ? '' : 's'}`
-
+function sameStep(a: StepProps, b: StepProps): boolean {
   return (
-    <Collapsible
-      open={open}
-      onOpenChange={setOpen}
-      className={cn('rounded-lg border border-border bg-muted/30', className)}
+    a.live === b.live &&
+    a.tool.id === b.tool.id &&
+    a.tool.name === b.tool.name &&
+    a.tool.ok === b.tool.ok &&
+    a.tool.duration === b.tool.duration &&
+    a.tool.args === b.tool.args &&
+    a.tool.result === b.tool.result
+  )
+}
+
+const ToolStep = memo(function ToolStep({ tool, live }: StepProps) {
+  const [open, setOpen] = useState(false)
+  const label = toolStepLabel(tool)
+  const status = stepStatus(tool, live)
+  const failed = tool.ok === false
+  return (
+    <div
+      className={cn(
+        'w-fit max-w-full rounded-xl border border-border bg-card text-[13px]',
+        open && 'w-[min(38rem,100%)]'
+      )}
+      data-testid="tool-step"
     >
-      <CollapsibleTrigger className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-muted/60">
+      <button
+        type="button"
+        onClick={() => setOpen((was) => !was)}
+        aria-expanded={open}
+        aria-label={`${label} · ${status} · Tool details`}
+        className={cn(
+          'flex min-h-8 w-full items-center gap-2 rounded-xl px-3 py-1.5 text-left hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+          failed ? 'text-destructive' : 'text-muted-foreground'
+        )}
+      >
+        <span className="shrink-0">
+          <StatusIcon tool={tool} live={live} />
+        </span>
+        <span className="min-w-0 max-w-[30rem] truncate font-medium leading-5">{label}</span>
         <ChevronRight
-          className={cn(
-            'h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform',
-            open && 'rotate-90'
-          )}
+          className={cn('ml-auto h-3.5 w-3.5 shrink-0 transition-transform', open && 'rotate-90')}
           aria-hidden
         />
-        {running ? (
-          <Loader2
-            className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground"
-            aria-hidden
-          />
-        ) : failed > 0 ? (
-          <XCircle className="h-3.5 w-3.5 shrink-0 text-red-600 dark:text-red-500" aria-hidden />
+      </button>
+      {open && <StepDetails tool={tool} label={label} live={live} />}
+    </div>
+  )
+}, sameStep)
+
+interface RunProps {
+  tools: readonly ToolCall[]
+}
+
+function sameRun(a: RunProps, b: RunProps): boolean {
+  return (
+    a.tools.length === b.tools.length &&
+    a.tools.every((tool, index) =>
+      sameStep({ tool, live: false }, { tool: b.tools[index], live: false })
+    )
+  )
+}
+
+const ToolRun = memo(function ToolRun({ tools }: RunProps) {
+  const [open, setOpen] = useState(false)
+  const summary = useMemo(() => describeRun(tools), [tools])
+  return (
+    <div className="flex min-w-0 flex-col items-start gap-1">
+      <button
+        type="button"
+        onClick={() => setOpen((was) => !was)}
+        aria-expanded={open}
+        title={open ? undefined : 'Show every step'}
+        className={PILL}
+      >
+        {open ? (
+          <ChevronRight className="h-3.5 w-3.5 shrink-0 rotate-90" aria-hidden />
         ) : (
-          <CheckCircle2
+          <Check
             className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-500"
             aria-hidden
           />
         )}
-        <span className="truncate text-muted-foreground">{label}</span>
-        {!running && failed > 0 && (
-          <span className="shrink-0 text-[11px] text-red-600 dark:text-red-500">
-            {failed} failed
-          </span>
-        )}
-        {!open && !running && tools.length > 1 && (
-          <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">details</span>
-        )}
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <div className="border-t border-border p-1">
-          {tools.map((tool) => (
-            <ToolRow key={tool.id} tool={tool} />
-          ))}
-        </div>
-      </CollapsibleContent>
-    </Collapsible>
+        <span className="min-w-0 max-w-[480px] truncate font-medium leading-5">{summary}</span>
+        {!open && <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+      </button>
+      {open && tools.map((tool) => <ToolStep key={tool.id} tool={tool} live={false} />)}
+    </div>
+  )
+}, sameRun)
+
+export interface ToolTimelineProps {
+  /** In dispatch order. A call with no `ok` has not finished. */
+  tools: readonly ToolCall[]
+  /** True while the turn streams, when an unfinished call is still running. */
+  live?: boolean
+  className?: string
+}
+
+/**
+ * The turn's tool calls as steps, with finished runs folded.
+ *
+ * @param tools - In dispatch order.
+ * @param live - Whether the turn is still streaming.
+ */
+export function ToolTimeline({ tools, live = false, className }: ToolTimelineProps) {
+  const items = useMemo(() => groupToolSteps(tools), [tools])
+  if (items.length === 0) return null
+  return (
+    <div className={cn('flex min-w-0 flex-col items-start gap-1', className)}>
+      {items.map((item) =>
+        item.kind === 'run' ? (
+          <ToolRun key={item.id} tools={item.tools} />
+        ) : (
+          <ToolStep key={item.tool.id} tool={item.tool} live={live} />
+        )
+      )}
+    </div>
   )
 }

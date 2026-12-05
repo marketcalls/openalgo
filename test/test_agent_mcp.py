@@ -754,6 +754,24 @@ class TestRegistry:
 # ---------------------------------------------------------------------------
 
 
+def stocks(count: int) -> list[dict[str, Any]]:
+    """Records shaped like NSE's cm_get_equity_stocks answer, every third at its high."""
+    return [
+        {
+            "type": "CM",
+            "symbol": f"SYM{index:04d}",
+            "series": "EQ",
+            "lastTradedPrice": 100.0 + index,
+            "fiftyTwoWeekHigh": 100.0 + index + (0 if index % 3 == 0 else 7.5),
+            "fiftyTwoWeekLow": 50.0,
+            "perChange": round((index % 11) - 5.5, 2),
+            "volume": 1000 + index,
+            "latestTimestamp": "2026-12-04 16:00:28",
+        }
+        for index in range(count)
+    ]
+
+
 def install(server: FakeServer, key: str = "demo_eod") -> McpClient:
     """Put a client on a fake server into the shared registry for ``key``."""
     spec = server_by_key(key)
@@ -911,19 +929,20 @@ class TestToolkit:
             kit.call_mcp_tool("demo_eod", "get_market_mood", None, 99)
 
     def test_a_long_json_answer_is_paged_by_rows_and_each_page_stays_parsed(self):
-        """Three months of candles must not arrive as one escaped string cut mid-row."""
+        """Two years of candles must not arrive as one escaped string cut mid-row."""
         from services.agent.tools.base import MAX_JSON_CHARS
 
         candles = [
             {
-                "date": f"2026-{m:02d}-{d:02d}",
+                "date": f"{y}-{m:02d}-{d:02d}",
                 "open": 900.5,
                 "high": 912.0,
                 "low": 895.25,
                 "close": 908.75,
                 "volume": 12345678,
             }
-            for m in range(4, 10)
+            for y in (2025, 2026)
+            for m in range(1, 13)
             for d in range(1, 29)
         ]
         answer = {"symbol": "SBIN", "next_end_date": "2026-06-30", "data": candles}
@@ -938,14 +957,117 @@ class TestToolkit:
         assert first["content"]["next_end_date"] == "2026-06-30"
         assert first["rows"].startswith("rows 1-") and first["rows"].endswith("in data")
 
-        seen = list(first["content"]["data"])
+        def records(body: dict[str, Any]) -> list[dict[str, Any]]:
+            table = body["content"]["data"]
+            return [dict(zip(table["columns"], row, strict=True)) for row in table["rows"]]
+
+        seen = records(first)
         for page in range(2, first["pages"] + 1):
             text = kit.call_mcp_tool("demo_eod", "get_stock_history", {"symbol": "SBIN"}, page)
             assert len(text) < MAX_JSON_CHARS + 300
             body = unwrap(text)
             assert "truncated" not in body
-            seen.extend(body["content"]["data"])
+            seen.extend(records(body))
         assert seen == candles
+
+    def test_a_list_of_records_goes_as_a_table_in_fewer_pages(self):
+        """NSE's 500-stock list was 20 pages as records; a table names each key once."""
+        answer = {"segment": "CM", "stocks": stocks(500)}
+        server = FakeServer()
+        server.call_result = {"content": [{"type": "text", "text": json.dumps(answer)}]}
+        install(server)
+
+        body = unwrap(toolkit().call_mcp_tool("demo_eod", "get_market_mood"))
+
+        table = body["content"]["stocks"]
+        assert table["columns"] == list(answer["stocks"][0])
+        assert len(table["rows"][0]) == len(table["columns"])
+        as_records = -(-len(json.dumps(answer, separators=(",", ":"))) // 9000)
+        assert body["pages"] * 2 < as_records
+        assert "columns and rows" in body["note"]
+        assert "sql" in body["note"] and 'SELECT "symbol", "lastTradedPrice"' in body["note"]
+
+    def test_records_that_share_few_keys_stay_records(self):
+        mixed = [{f"key_{index}": index, "symbol": "SBIN" * 40} for index in range(400)]
+        server = FakeServer()
+        server.call_result = {"content": [{"type": "text", "text": json.dumps({"data": mixed})}]}
+        install(server)
+
+        body = unwrap(toolkit().call_mcp_tool("demo_eod", "get_market_mood"))
+
+        assert isinstance(body["content"]["data"], list)
+        assert "sql" not in body["note"]
+
+    def test_a_query_reads_every_row_and_reuses_the_answer(self):
+        answer = {"segment": "CM", "stocks": stocks(500)}
+        server = FakeServer()
+        server.call_result = {"content": [{"type": "text", "text": json.dumps(answer)}]}
+        install(server)
+        kit = toolkit()
+
+        kit.call_mcp_tool("demo_eod", "get_market_mood")
+        calls = server.methods().count("tools/call")
+        text = kit.call_mcp_tool(
+            "demo_eod",
+            "get_market_mood",
+            None,
+            1,
+            "SELECT symbol FROM result WHERE lastTradedPrice >= fiftyTwoWeekHigh ORDER BY symbol",
+        )
+
+        assert server.methods().count("tools/call") == calls
+        assert 'trust="third-party"' in text
+        body = unwrap(text)
+        expected = sorted(
+            row["symbol"]
+            for row in answer["stocks"]
+            if row["lastTradedPrice"] >= row["fiftyTwoWeekHigh"]
+        )
+        assert body["columns"] == ["symbol"]
+        assert [row[0] for row in body["rows"]] == expected
+        assert body["query"] == "over 500 rows of stocks"
+
+    def test_a_first_query_calls_the_server_once(self):
+        server = FakeServer()
+        server.call_result = {
+            "content": [{"type": "text", "text": json.dumps({"stocks": stocks(40)})}]
+        }
+        install(server)
+
+        body = unwrap(
+            toolkit().call_mcp_tool(
+                "demo_eod", "get_market_mood", None, 1, "SELECT count(*) AS n FROM result"
+            )
+        )
+
+        assert server.methods().count("tools/call") == 1
+        assert body["rows"] == [[40]]
+
+    def test_a_query_that_cannot_run_is_a_correction_naming_the_columns(self):
+        from agno.exceptions import RetryAgentRun
+
+        server = FakeServer()
+        server.call_result = {
+            "content": [{"type": "text", "text": json.dumps({"stocks": stocks(10)})}]
+        }
+        install(server)
+        kit = toolkit()
+
+        with pytest.raises(RetryAgentRun) as caught:
+            kit.call_mcp_tool("demo_eod", "get_market_mood", None, 1, "SELECT price FROM result")
+        assert "symbol VARCHAR" in str(caught.value)
+        with pytest.raises(RetryAgentRun):
+            kit.call_mcp_tool("demo_eod", "get_market_mood", None, 1, "DELETE FROM result")
+        with pytest.raises(RetryAgentRun):
+            kit.call_mcp_tool("demo_eod", "get_market_mood", None, 2, "SELECT 1")
+
+    def test_a_query_over_text_is_a_correction(self):
+        from agno.exceptions import RetryAgentRun
+
+        install(FakeServer())
+        with pytest.raises(RetryAgentRun) as caught:
+            toolkit().call_mcp_tool("demo_eod", "get_market_mood", None, 1, "SELECT 1")
+        assert "not a list of records" in str(caught.value)
 
     def test_an_outage_is_reported_in_plain_words_not_raised(self):
         server = FakeServer()

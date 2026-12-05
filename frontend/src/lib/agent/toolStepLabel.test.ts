@@ -1,0 +1,103 @@
+import { describe, expect, it } from 'vitest'
+import type { ToolCall } from '@/api/agent'
+import {
+  describeRun,
+  groupToolSteps,
+  humanizeToolName,
+  toolStepLabel,
+  toolStepName,
+} from './toolStepLabel'
+
+const connector = (tool: string, extra: Record<string, unknown> = {}) => ({
+  name: 'call_mcp_tool',
+  args: { server: 'nse_cm_market', tool, arguments: {}, ...extra },
+})
+
+const call = (id: string, name: string, ok?: boolean): ToolCall => ({ id, name, args: {}, ok })
+
+describe('toolStepLabel', () => {
+  it('labels a connector call by the tool it ran, whatever page or query it was', () => {
+    expect(toolStepLabel(connector('cm_get_equity_stocks'))).toBe('Cm get equity stocks')
+    expect(toolStepLabel(connector('cm_get_equity_stocks', { page: 4 }))).toBe(
+      'Cm get equity stocks'
+    )
+    expect(toolStepLabel(connector('getQuotes', { sql: 'SELECT 1 FROM result' }))).toBe(
+      'Get quotes'
+    )
+  })
+
+  it('labels a connector request by the tool it asks for', () => {
+    expect(
+      toolStepLabel({ name: 'request_mcp_action', args: { server: 's', tool: 'place_order' } })
+    ).toBe('Place order')
+  })
+
+  it('reads the web tools as what they do, under any engine name', () => {
+    for (const name of ['web_search', 'WebSearch', 'mcp__codex__web_search']) {
+      expect(toolStepLabel({ name, args: {} })).toBe('Search the web')
+    }
+    for (const name of ['web_fetch', 'WebFetch']) {
+      expect(toolStepLabel({ name, args: {} })).toBe('Open a web page')
+    }
+  })
+
+  it('says what listing connector tools is for', () => {
+    expect(toolStepLabel({ name: 'list_mcp_tools', args: { server: 's' } })).toBe(
+      "Check a connector's tools"
+    )
+  })
+
+  it('falls back to a plain instruction when there is no name to read', () => {
+    expect(toolStepLabel({ name: 'call_mcp_tool', args: {} })).toBe('Use a tool')
+    expect(humanizeToolName('__')).toBe('Use a tool')
+  })
+
+  it('splits camel case and separators and drops an engine prefix', () => {
+    expect(humanizeToolName('get_option_chain')).toBe('Get option chain')
+    expect(humanizeToolName('getOptionChain')).toBe('Get option chain')
+    expect(humanizeToolName('mcp__openalgo__get_quotes')).toBe('Get quotes')
+  })
+})
+
+describe('toolStepName', () => {
+  it('names the connector and its tool for a connector call', () => {
+    expect(toolStepName(connector('cm_get_equity_stocks'))).toBe(
+      'nse_cm_market · cm_get_equity_stocks'
+    )
+    expect(toolStepName({ name: 'get_quotes', args: {} })).toBe('get_quotes')
+  })
+})
+
+describe('describeRun', () => {
+  it('counts repeats and lists at most three names', () => {
+    const tools = [
+      connector('cm_get_equity_stocks', { page: 1 }),
+      connector('cm_get_equity_stocks', { page: 2 }),
+      { name: 'get_quotes', args: {} },
+      { name: 'web_search', args: {} },
+      { name: 'get_funds', args: {} },
+      { name: 'get_positions', args: {} },
+    ]
+    expect(describeRun(tools)).toBe(
+      '6 steps · Cm get equity stocks ×2, Get quotes, Search the web +2 more'
+    )
+  })
+})
+
+describe('groupToolSteps', () => {
+  it('folds calls that succeeded in a row and leaves the rest on their own', () => {
+    const items = groupToolSteps([
+      call('a', 'get_quotes', true),
+      call('b', 'get_funds', true),
+      call('c', 'place_order', false),
+      call('d', 'get_positions', true),
+      call('e', 'get_orderbook'),
+    ])
+    expect(items.map((item) => (item.kind === 'run' ? item.id : item.tool.id))).toEqual([
+      'run:a',
+      'c',
+      'd',
+      'e',
+    ])
+  })
+})
