@@ -57,7 +57,7 @@ from services.agent.engines.run import (
     kept_off_sentence,
 )
 from services.agent.engines.turn import TurnRequest
-from services.agent.frames import Error
+from services.agent.frames import Error, ToolEnd, ToolStart
 from utils import stream_registry
 
 MESSAGE = "What moved NIFTY today?"
@@ -1614,7 +1614,8 @@ class TestWebTools:
         }
         step = stream.on_line(self._line({"type": "assistant", "message": {"content": [call]}}))
         assert step.violation is None
-        assert [frame.name for frame in step.frames] == ["web_fetch"]
+        (start,) = step.frames
+        assert isinstance(start, ToolStart) and start.name == "web_fetch"
 
     def test_a_denied_web_call_fails_as_a_call_and_breaches_nothing(self):
         stream = self._stream()
@@ -1635,7 +1636,8 @@ class TestWebTools:
 
         assert denied.violation is None and denied.frames == []
         assert ended.violation is None
-        assert [(frame.name, frame.ok) for frame in ended.frames] == [("web_fetch", False)]
+        ends = [(f.name, f.ok) for f in ended.frames if isinstance(f, ToolEnd)]
+        assert ends == [("web_fetch", False)] and len(ended.frames) == 1
 
     @pytest.mark.parametrize(
         "line",

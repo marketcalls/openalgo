@@ -28,7 +28,10 @@ import base64
 import ipaddress
 from collections.abc import Callable, Mapping, MutableMapping
 from dataclasses import dataclass
+from socket import socket as Socket
 from urllib.parse import unquote, urlsplit
+
+import psutil
 
 from utils import real_threading, runtime
 from utils.logging import get_logger
@@ -84,13 +87,11 @@ def own_addresses() -> frozenset[str]:
     """This machine's addresses: every interface's, and what its host name resolves to."""
     found: set[str] = set()
     try:
-        import psutil
-
         for entries in psutil.net_if_addrs().values():
             for entry in entries:
                 if entry.family in (_socket.AF_INET, _socket.AF_INET6):
                     found.add(str(entry.address).split("%", 1)[0])
-    except Exception:
+    except (OSError, psutil.Error):
         logger.warning("Could not list this machine's network interfaces")
     try:
         for info in _socket.getaddrinfo(_socket.gethostname(), None):
@@ -164,7 +165,7 @@ class Guard:
         self._resolve = resolve or _resolve
         self._own = own if own is not None else own_addresses()
         self._lock = real_threading.Lock()
-        self._sockets: set[object] = set()
+        self._sockets: set[Socket] = set()
         self._tunnels = 0
         self._closed = False
         self.refused = 0
@@ -199,7 +200,7 @@ class Guard:
             self._sockets.clear()
         for sock in (self._listener, *sockets):
             try:
-                sock.close()  # type: ignore[attr-defined]
+                sock.close()
             except OSError:
                 pass
 
@@ -209,18 +210,18 @@ class Guard:
     def __exit__(self, *_exc: object) -> None:
         self.close()
 
-    def _track(self, sock: object) -> bool:
+    def _track(self, sock: Socket) -> bool:
         with self._lock:
             if self._closed:
                 return False
             self._sockets.add(sock)
             return True
 
-    def _forget(self, sock: object) -> None:
+    def _forget(self, sock: Socket) -> None:
         with self._lock:
             self._sockets.discard(sock)
         try:
-            sock.close()  # type: ignore[attr-defined]
+            sock.close()
         except OSError:
             pass
 
@@ -245,13 +246,13 @@ class Guard:
             except RuntimeError:
                 self._done(client)
 
-    def _done(self, *socks: object) -> None:
+    def _done(self, *socks: Socket) -> None:
         for sock in socks:
             self._forget(sock)
         with self._lock:
             self._tunnels -= 1
 
-    def _serve(self, client: object) -> None:
+    def _serve(self, client: Socket) -> None:
         upstream_sock = None
         try:
             target, early = self._read_connect(client)
@@ -260,9 +261,9 @@ class Guard:
             upstream_sock = self._connect(address, port)
             if not self._track(upstream_sock):
                 return
-            client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")  # type: ignore[attr-defined]
+            client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             if early:
-                upstream_sock.sendall(early)  # type: ignore[attr-defined]
+                upstream_sock.sendall(early)
             self._pipe(client, upstream_sock)
         except Refused as exc:
             self.refused += 1
@@ -281,21 +282,21 @@ class Guard:
                 self._done(client)
 
     @staticmethod
-    def _answer(client: object, status: bytes) -> None:
+    def _answer(client: Socket, status: bytes) -> None:
         try:
-            client.sendall(b"HTTP/1.1 " + status + b"\r\nContent-Length: 0\r\n\r\n")  # type: ignore[attr-defined]
+            client.sendall(b"HTTP/1.1 " + status + b"\r\nContent-Length: 0\r\n\r\n")
         except OSError:
             pass
 
     @staticmethod
-    def _read_connect(client: object) -> tuple[str, bytes]:
+    def _read_connect(client: Socket) -> tuple[str, bytes]:
         """The ``CONNECT`` target, and any bytes the client sent after its head."""
-        client.settimeout(HEAD_LIMIT_S)  # type: ignore[attr-defined]
+        client.settimeout(HEAD_LIMIT_S)
         head = b""
         while b"\r\n\r\n" not in head:
             if len(head) > HEAD_MAX_BYTES:
                 raise Refused("request head too long")
-            chunk = client.recv(4096)  # type: ignore[attr-defined]
+            chunk = client.recv(4096)
             if not chunk:
                 raise Refused("closed before its request")
             head += chunk
@@ -304,7 +305,7 @@ class Guard:
         parts = line.split(" ")
         if len(parts) != 3 or parts[0] != "CONNECT":
             raise Refused(f"a {parts[0][:16]!r} request, not CONNECT")
-        client.settimeout(None)  # type: ignore[attr-defined]
+        client.settimeout(None)
         return parts[1], early
 
     def _checked_address(self, host: str, port: int) -> str:
@@ -321,7 +322,7 @@ class Guard:
                 raise Refused(f"{host}:{port} resolves to this machine")
         return addresses[0]
 
-    def _connect(self, address: str, port: int) -> object:
+    def _connect(self, address: str, port: int) -> Socket:
         upstream = self._upstream
         if upstream is None:
             return _socket.create_connection((address, port), timeout=CONNECT_LIMIT_S)
@@ -349,7 +350,7 @@ class Guard:
             sock.close()
             raise
 
-    def _pipe(self, a: object, b: object) -> None:
+    def _pipe(self, a: Socket, b: Socket) -> None:
         pair = [a, b]
         while not self._closed:
             try:
@@ -358,14 +359,14 @@ class Guard:
                 return
             for sock in ready:
                 try:
-                    data = sock.recv(_CHUNK)  # type: ignore[attr-defined]
+                    data = sock.recv(_CHUNK)
                 except OSError:
                     return
                 if not data:
                     return
                 other = b if sock is a else a
                 try:
-                    other.sendall(data)  # type: ignore[attr-defined]
+                    other.sendall(data)
                 except OSError:
                     return
 
