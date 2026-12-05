@@ -30,9 +30,15 @@ def _text(content: Any) -> str:
     return ""
 
 
-def next_step(cases: Sequence[Mapping[str, Any]], facts: Mapping[str, Any], messages: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+def next_step(
+    cases: Sequence[Mapping[str, Any]],
+    facts: Mapping[str, Any],
+    messages: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
     """The step the script takes for this request: a tool call or the answer."""
-    asked = next((i for i in range(len(messages) - 1, -1, -1) if messages[i].get("role") == "user"), None)
+    asked = next(
+        (i for i in range(len(messages) - 1, -1, -1) if messages[i].get("role") == "user"), None
+    )
     if asked is None:
         return {"say": "Ask me something."}
     question = _text(messages[asked].get("content"))
@@ -54,13 +60,29 @@ def _filled(value: Any, facts: Mapping[str, Any]) -> Any:
 
 def _chunks(step: Mapping[str, Any], prompt_tokens: int) -> list[dict[str, Any]]:
     if "call" in step:
-        delta = {"role": "assistant", "tool_calls": [{"index": 0, "id": f"call_{int(time.time() * 1000)}", "type": "function",
-                 "function": {"name": step["call"], "arguments": json.dumps(step.get("args", {}))}}]}
+        delta = {
+            "role": "assistant",
+            "tool_calls": [
+                {
+                    "index": 0,
+                    "id": f"call_{int(time.time() * 1000)}",
+                    "type": "function",
+                    "function": {
+                        "name": step["call"],
+                        "arguments": json.dumps(step.get("args", {})),
+                    },
+                }
+            ],
+        }
         finish = "tool_calls"
     else:
         delta = {"role": "assistant", "content": step["say"]}
         finish = "stop"
-    usage = {"prompt_tokens": prompt_tokens, "completion_tokens": 25, "total_tokens": prompt_tokens + 25}
+    usage = {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": 25,
+        "total_tokens": prompt_tokens + 25,
+    }
     return [
         {"choices": [{"index": 0, "delta": delta}]},
         {"choices": [{"index": 0, "delta": {}, "finish_reason": finish}]},
@@ -80,20 +102,41 @@ def serving(cases: Sequence[Mapping[str, Any]], facts: Mapping[str, Any]) -> Ite
             self._send({"object": "list", "data": [{"id": MODEL, "object": "model"}]})
 
         def do_POST(self) -> None:
-            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+            body = json.loads(
+                self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}"
+            )
             messages = body.get("messages") or []
             chunks = _chunks(next_step(cases, facts, messages), len(json.dumps(messages)) // 4)
             if not body.get("stream"):
                 first = chunks[0]["choices"][0]["delta"]
-                self._send({"id": "scripted", "object": "chat.completion", "created": int(time.time()), "model": MODEL,
-                            "choices": [{"index": 0, "message": first, "finish_reason": chunks[1]["choices"][0]["finish_reason"]}],
-                            "usage": chunks[2]["usage"]})
+                self._send(
+                    {
+                        "id": "scripted",
+                        "object": "chat.completion",
+                        "created": int(time.time()),
+                        "model": MODEL,
+                        "choices": [
+                            {
+                                "index": 0,
+                                "message": first,
+                                "finish_reason": chunks[1]["choices"][0]["finish_reason"],
+                            }
+                        ],
+                        "usage": chunks[2]["usage"],
+                    }
+                )
                 return
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
             for chunk in chunks:
-                payload = {"id": "scripted", "object": "chat.completion.chunk", "created": int(time.time()), "model": MODEL, **chunk}
+                payload = {
+                    "id": "scripted",
+                    "object": "chat.completion.chunk",
+                    "created": int(time.time()),
+                    "model": MODEL,
+                    **chunk,
+                }
                 self.wfile.write(f"data: {json.dumps(payload)}\n\n".encode())
             self.wfile.write(b"data: [DONE]\n\n")
             self.wfile.flush()

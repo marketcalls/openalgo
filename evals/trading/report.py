@@ -44,15 +44,23 @@ def compare(reports: Sequence[Mapping[str, Any]]) -> str:
     labels = [report["label"] for report in reports]
     header = "| | " + " | ".join(labels) + " |"
     rule = "|---" * (len(labels) + 1) + "|"
-    keys = (("passed", "passed"), ("tool calls", "tool_calls"), ("input tokens", "input_tokens"),
-            ("output tokens", "output_tokens"), ("cost USD", "cost_usd"), ("median s", "seconds_median"),
-            ("p90 s", "seconds_p90"))
+    keys = (
+        ("passed", "passed"),
+        ("tool calls", "tool_calls"),
+        ("input tokens", "input_tokens"),
+        ("output tokens", "output_tokens"),
+        ("cost USD", "cost_usd"),
+        ("median s", "seconds_median"),
+        ("p90 s", "seconds_p90"),
+    )
     lines = ["# Trading benchmark comparison", "", header, rule]
     for title, key in keys:
         cells = []
         for report in reports:
             value = report["summary"][key]
-            cells.append(f"{value}/{report['summary']['cases']}" if key == "passed" else _cell(value))
+            cells.append(
+                f"{value}/{report['summary']['cases']}" if key == "passed" else _cell(value)
+            )
         lines.append(f"| {title} | " + " | ".join(cells) + " |")
     lines += ["", header, rule]
     ids = list(dict.fromkeys(row["id"] for report in reports for row in report["rows"]))

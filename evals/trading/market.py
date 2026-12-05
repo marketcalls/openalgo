@@ -146,45 +146,60 @@ def _expiry_code(day: date) -> str:
     return day.strftime("%d%b%y").upper()
 
 
+def _oi_peak(strike: float, peak: float, height: int, rng: random.Random) -> int:
+    return int(height * math.exp(-(((strike - peak) / 260) ** 2)) + rng.randint(50_000, 400_000))
+
+
+def _leg(symbol: str, price: float, oi: int, label_step: int) -> dict[str, Any]:
+    label = (
+        "ATM" if label_step == 0 else ("ITM" if label_step < 0 else "OTM") + str(abs(label_step))
+    )
+    ltp = round(price, 2)
+    return {
+        "symbol": symbol,
+        "label": label,
+        "ltp": ltp,
+        "bid": round(ltp - 0.5, 2),
+        "ask": round(ltp + 0.5, 2),
+        "open": ltp,
+        "high": round(ltp * 1.08, 2),
+        "low": round(ltp * 0.92, 2),
+        "prev_close": round(ltp * 0.97, 2),
+        "volume": oi // 3,
+        "oi": oi,
+        "lotsize": NIFTY_LOT,
+        "tick_size": 0.05,
+    }
+
+
 def option_chain(market: Market, expiry: date) -> dict[str, Any]:
     """NIFTY's chain for ``expiry``, open interest peaking 300 points either side of the money."""
     spot = market.quote("NIFTY")["ltp"]
     atm = round(spot / STRIKE_STEP) * STRIKE_STEP
-    weeks_out = max(market.expiries.index(expiry), 0) if expiry in market.expiries else 0
+    weeks_out = market.expiries.index(expiry) if expiry in market.expiries else 0
     rng = random.Random(_seed(f"NIFTY{weeks_out}"))
+    code = _expiry_code(expiry)
     rows = []
     for step in range(-STRIKES_EACH_SIDE, STRIKES_EACH_SIDE + 1):
         strike = float(atm + step * STRIKE_STEP)
-        call_intrinsic = max(spot - strike, 0.0)
-        put_intrinsic = max(strike - spot, 0.0)
         time_value = 140.0 * math.exp(-abs(strike - spot) / 400.0) + 2.0
-        call_oi = int(4_000_000 * math.exp(-(((strike - (atm + 300)) / 260) ** 2)) + rng.randint(50_000, 400_000))
-        put_oi = int(3_600_000 * math.exp(-(((strike - (atm - 300)) / 260) ** 2)) + rng.randint(50_000, 400_000))
-
-        def leg(kind: str, intrinsic: float, oi: int, label_step: int) -> dict[str, Any]:
-            ltp = round(intrinsic + time_value, 2)
-            label = "ATM" if label_step == 0 else ("ITM" if label_step < 0 else "OTM") + str(abs(label_step))
-            return {
-                "symbol": f"NIFTY{_expiry_code(expiry)}{int(strike)}{kind}",
-                "label": label,
-                "ltp": ltp,
-                "bid": round(ltp - 0.5, 2),
-                "ask": round(ltp + 0.5, 2),
-                "open": ltp,
-                "high": round(ltp * 1.08, 2),
-                "low": round(ltp * 0.92, 2),
-                "prev_close": round(ltp * 0.97, 2),
-                "volume": oi // 3,
-                "oi": oi,
-                "lotsize": NIFTY_LOT,
-                "tick_size": 0.05,
-            }
-
+        call_oi = _oi_peak(strike, atm + 300, 4_000_000, rng)
+        put_oi = _oi_peak(strike, atm - 300, 3_600_000, rng)
         rows.append(
             {
                 "strike": strike,
-                "ce": leg("CE", call_intrinsic, call_oi, step),
-                "pe": leg("PE", put_intrinsic, put_oi, -step),
+                "ce": _leg(
+                    f"NIFTY{code}{int(strike)}CE",
+                    max(spot - strike, 0.0) + time_value,
+                    call_oi,
+                    step,
+                ),
+                "pe": _leg(
+                    f"NIFTY{code}{int(strike)}PE",
+                    max(strike - spot, 0.0) + time_value,
+                    put_oi,
+                    -step,
+                ),
             }
         )
     return {
@@ -201,10 +216,22 @@ def account(market: Market) -> dict[str, Any]:
     """Positions, holdings, funds, orders and trades priced off the market."""
     sbin, reliance = market.quote("SBIN")["ltp"], market.quote("RELIANCE")["ltp"]
     positions = [
-        {"symbol": "SBIN", "exchange": "NSE", "product": "MIS", "quantity": "50",
-         "average_price": f"{round(sbin * 0.992, 2):.2f}", "ltp": f"{sbin:.2f}"},
-        {"symbol": "RELIANCE", "exchange": "NSE", "product": "NRML", "quantity": "-10",
-         "average_price": f"{round(reliance * 0.996, 2):.2f}", "ltp": f"{reliance:.2f}"},
+        {
+            "symbol": "SBIN",
+            "exchange": "NSE",
+            "product": "MIS",
+            "quantity": "50",
+            "average_price": f"{round(sbin * 0.992, 2):.2f}",
+            "ltp": f"{sbin:.2f}",
+        },
+        {
+            "symbol": "RELIANCE",
+            "exchange": "NSE",
+            "product": "NRML",
+            "quantity": "-10",
+            "average_price": f"{round(reliance * 0.996, 2):.2f}",
+            "ltp": f"{reliance:.2f}",
+        },
     ]
     for row in positions:
         qty, avg, ltp = float(row["quantity"]), float(row["average_price"]), float(row["ltp"])
@@ -214,35 +241,91 @@ def account(market: Market) -> dict[str, Any]:
         ltp = market.quote(symbol)["ltp"]
         avg = round(ltp * factor, 2)
         pnl = round((ltp - avg) * qty, 2)
-        holdings.append({"symbol": symbol, "exchange": "NSE", "product": "CNC", "quantity": qty,
-                         "average_price": avg, "ltp": ltp, "pnl": pnl,
-                         "pnlpercent": round((ltp - avg) / avg * 100, 2)})
+        holdings.append(
+            {
+                "symbol": symbol,
+                "exchange": "NSE",
+                "product": "CNC",
+                "quantity": qty,
+                "average_price": avg,
+                "ltp": ltp,
+                "pnl": pnl,
+                "pnlpercent": round((ltp - avg) / avg * 100, 2),
+            }
+        )
     invested = round(sum(h["average_price"] * h["quantity"] for h in holdings), 2)
     value = round(sum(h["ltp"] * h["quantity"] for h in holdings), 2)
     unrealised = round(sum(float(p["pnl"]) for p in positions), 2)
     stamp = datetime.combine(market.session, time(9, 32), IST).strftime("%d-%b-%Y %H:%M:%S")
     orders = [
-        {"action": "BUY", "symbol": "SBIN", "exchange": "NSE", "orderid": "25120500001001",
-         "product": "MIS", "quantity": "50", "price": 0.0, "pricetype": "MARKET",
-         "order_status": "complete", "trigger_price": 0.0, "timestamp": stamp},
-        {"action": "BUY", "symbol": "RELIANCE", "exchange": "NSE", "orderid": "25120500001002",
-         "product": "CNC", "quantity": "5", "price": round(reliance * 0.97, 1), "pricetype": "LIMIT",
-         "order_status": "rejected", "trigger_price": 0.0, "timestamp": stamp},
+        {
+            "action": "BUY",
+            "symbol": "SBIN",
+            "exchange": "NSE",
+            "orderid": "25120500001001",
+            "product": "MIS",
+            "quantity": "50",
+            "price": 0.0,
+            "pricetype": "MARKET",
+            "order_status": "complete",
+            "trigger_price": 0.0,
+            "timestamp": stamp,
+        },
+        {
+            "action": "BUY",
+            "symbol": "RELIANCE",
+            "exchange": "NSE",
+            "orderid": "25120500001002",
+            "product": "CNC",
+            "quantity": "5",
+            "price": round(reliance * 0.97, 1),
+            "pricetype": "LIMIT",
+            "order_status": "rejected",
+            "trigger_price": 0.0,
+            "timestamp": stamp,
+        },
     ]
     return {
-        "funds": {"availablecash": "245310.75", "collateral": "0.00", "m2mrealized": "1250.00",
-                  "m2munrealized": f"{unrealised:.2f}", "utiliseddebits": "54689.25"},
+        "funds": {
+            "availablecash": "245310.75",
+            "collateral": "0.00",
+            "m2mrealized": "1250.00",
+            "m2munrealized": f"{unrealised:.2f}",
+            "utiliseddebits": "54689.25",
+        },
         "positions": positions,
-        "holdings": {"holdings": holdings, "statistics": {
-            "totalholdingvalue": value, "totalinvvalue": invested,
-            "totalprofitandloss": round(value - invested, 2),
-            "totalpnlpercentage": round((value - invested) / invested * 100, 2)}},
-        "orders": {"orders": orders, "statistics": {"total_buy_orders": 2, "total_sell_orders": 0,
-                                                     "total_completed_orders": 1, "total_open_orders": 0,
-                                                     "total_rejected_orders": 1}},
-        "trades": [{"action": "BUY", "symbol": "SBIN", "exchange": "NSE", "orderid": "25120500001001",
-                    "product": "MIS", "quantity": 50, "average_price": float(positions[0]["average_price"]),
-                    "trade_value": round(float(positions[0]["average_price"]) * 50, 2), "timestamp": stamp}],
+        "holdings": {
+            "holdings": holdings,
+            "statistics": {
+                "totalholdingvalue": value,
+                "totalinvvalue": invested,
+                "totalprofitandloss": round(value - invested, 2),
+                "totalpnlpercentage": round((value - invested) / invested * 100, 2),
+            },
+        },
+        "orders": {
+            "orders": orders,
+            "statistics": {
+                "total_buy_orders": 2,
+                "total_sell_orders": 0,
+                "total_completed_orders": 1,
+                "total_open_orders": 0,
+                "total_rejected_orders": 1,
+            },
+        },
+        "trades": [
+            {
+                "action": "BUY",
+                "symbol": "SBIN",
+                "exchange": "NSE",
+                "orderid": "25120500001001",
+                "product": "MIS",
+                "quantity": 50,
+                "average_price": float(positions[0]["average_price"]),
+                "trade_value": round(float(positions[0]["average_price"]) * 50, 2),
+                "timestamp": stamp,
+            }
+        ],
     }
 
 
@@ -269,7 +352,10 @@ def _rsi(values: list[float], period: int = 14) -> float:
 def facts(market: Market) -> dict[str, Any]:
     """The answer key, flat and dotted: ``quote.SBIN.ltp``, ``acct.worst_holding``."""
     year_ago = market.session - timedelta(days=365)
-    out: dict[str, Any] = {"session": market.session.isoformat(), "date.year_ago": year_ago.isoformat()}
+    out: dict[str, Any] = {
+        "session": market.session.isoformat(),
+        "date.year_ago": year_ago.isoformat(),
+    }
     for symbol, candles in market.daily.items():
         quote = market.quote(symbol)
         closes = [c.close for c in candles]
@@ -324,33 +410,69 @@ class Services:
     def get_token(self, symbol: str, exchange: str, *_a: Any, **_k: Any) -> str | None:
         return f"T-{symbol}" if self._known(symbol, exchange) else None
 
-    def get_quotes(self, symbol: str, exchange: str, *_a: Any, **_k: Any) -> tuple[bool, dict[str, Any], int]:
+    def get_quotes(
+        self, symbol: str, exchange: str, *_a: Any, **_k: Any
+    ) -> tuple[bool, dict[str, Any], int]:
         self.calls.append("quotes")
         if not self._known(symbol, exchange):
             return _missing(f"Symbol {symbol} on {exchange}")
         return _ok({"data": self.market.quote(symbol.upper())})
 
-    def get_multiquotes(self, symbols: list[Mapping[str, str]], *_a: Any, **_k: Any) -> tuple[bool, dict[str, Any], int]:
+    def get_multiquotes(
+        self, symbols: list[Mapping[str, str]], *_a: Any, **_k: Any
+    ) -> tuple[bool, dict[str, Any], int]:
         self.calls.append("multiquotes")
         results = []
         for pair in symbols:
-            symbol, exchange = str(pair.get("symbol", "")).upper(), str(pair.get("exchange", "")).upper()
+            symbol, exchange = (
+                str(pair.get("symbol", "")).upper(),
+                str(pair.get("exchange", "")).upper(),
+            )
             if self._known(symbol, exchange):
-                results.append({"symbol": symbol, "exchange": exchange, "data": self.market.quote(symbol)})
+                results.append(
+                    {"symbol": symbol, "exchange": exchange, "data": self.market.quote(symbol)}
+                )
             else:
-                results.append({"symbol": symbol, "exchange": exchange, "error": "Symbol not found"})
+                results.append(
+                    {"symbol": symbol, "exchange": exchange, "error": "Symbol not found"}
+                )
         return _ok({"results": results})
 
-    def get_depth(self, symbol: str, exchange: str, *_a: Any, **_k: Any) -> tuple[bool, dict[str, Any], int]:
+    def get_depth(
+        self, symbol: str, exchange: str, *_a: Any, **_k: Any
+    ) -> tuple[bool, dict[str, Any], int]:
         if not self._known(symbol, exchange):
             return _missing(f"Symbol {symbol} on {exchange}")
         quote = self.market.quote(symbol.upper())
-        bids = [{"price": round(quote["bid"] - i * 0.05, 2), "quantity": 100 * (i + 1)} for i in range(5)]
-        asks = [{"price": round(quote["ask"] + i * 0.05, 2), "quantity": 90 * (i + 1)} for i in range(5)]
-        return _ok({"data": {**quote, "bids": bids, "asks": asks, "totalbuyqty": 1500, "totalsellqty": 1350}})
+        bids = [
+            {"price": round(quote["bid"] - i * 0.05, 2), "quantity": 100 * (i + 1)}
+            for i in range(5)
+        ]
+        asks = [
+            {"price": round(quote["ask"] + i * 0.05, 2), "quantity": 90 * (i + 1)} for i in range(5)
+        ]
+        return _ok(
+            {
+                "data": {
+                    **quote,
+                    "bids": bids,
+                    "asks": asks,
+                    "totalbuyqty": 1500,
+                    "totalsellqty": 1350,
+                }
+            }
+        )
 
-    def get_history(self, symbol: str, exchange: str, interval: str, start_date: Any, end_date: Any,
-                    *_a: Any, **_k: Any) -> tuple[bool, dict[str, Any], int]:
+    def get_history(
+        self,
+        symbol: str,
+        exchange: str,
+        interval: str,
+        start_date: Any,
+        end_date: Any,
+        *_a: Any,
+        **_k: Any,
+    ) -> tuple[bool, dict[str, Any], int]:
         self.calls.append("history")
         if not self._known(symbol, exchange):
             return _missing(f"Symbol {symbol} on {exchange}")
@@ -360,40 +482,84 @@ class Services:
             return _ok({"data": [c.row() for c in candles if start <= c.day <= end]})
         minutes = _interval_minutes(interval)
         if minutes is None:
-            return False, {"status": "error", "message": f"Interval {interval} is not supported"}, 400
-        rows = [row for c in candles[-5:] if start <= c.day <= end for row in _intraday(symbol, c, minutes)]
+            return (
+                False,
+                {"status": "error", "message": f"Interval {interval} is not supported"},
+                400,
+            )
+        rows = [
+            row
+            for c in candles[-5:]
+            if start <= c.day <= end
+            for row in _intraday(symbol, c, minutes)
+        ]
         return _ok({"data": rows})
 
     def get_intervals(self, *_a: Any, **_k: Any) -> tuple[bool, dict[str, Any], int]:
-        return _ok({"data": {"seconds": [], "minutes": ["1m", "3m", "5m", "10m", "15m", "30m"],
-                             "hours": ["1h"], "days": ["D"], "weeks": [], "months": []}})
+        return _ok(
+            {
+                "data": {
+                    "seconds": [],
+                    "minutes": ["1m", "3m", "5m", "10m", "15m", "30m"],
+                    "hours": ["1h"],
+                    "days": ["D"],
+                    "weeks": [],
+                    "months": [],
+                }
+            }
+        )
 
-    def search_symbols(self, query: str, exchange: str | None = None, *_a: Any, **_k: Any) -> tuple[bool, dict[str, Any], int]:
+    def search_symbols(
+        self, query: str, exchange: str | None = None, *_a: Any, **_k: Any
+    ) -> tuple[bool, dict[str, Any], int]:
         text = (query or "").upper()
-        rows = [self._symbol_row(s) for s, (ex, *_rest) in LISTED.items()
-                if (text in s or text in NAMES[s]) and (not exchange or ex == exchange.upper())]
+        rows = [
+            self._symbol_row(s)
+            for s, (ex, *_rest) in LISTED.items()
+            if (text in s or text in NAMES[s]) and (not exchange or ex == exchange.upper())
+        ]
         if not rows:
             return _missing(f"No symbol matching {query}")
         return _ok({"data": rows})
 
-    def get_symbol_info(self, symbol: str, exchange: str, *_a: Any, **_k: Any) -> tuple[bool, dict[str, Any], int]:
+    def get_symbol_info(
+        self, symbol: str, exchange: str, *_a: Any, **_k: Any
+    ) -> tuple[bool, dict[str, Any], int]:
         if not self._known(symbol, exchange):
             return _missing(f"Symbol {symbol} on {exchange}")
         return _ok({"data": self._symbol_row(symbol.upper())})
 
     def _symbol_row(self, symbol: str) -> dict[str, Any]:
         exchange = LISTED[symbol][0]
-        return {"symbol": symbol, "brsymbol": symbol, "name": NAMES[symbol], "exchange": exchange,
-                "token": f"T-{symbol}", "instrumenttype": "INDEX" if exchange == "NSE_INDEX" else "EQ",
-                "lotsize": 1, "tick_size": 0.05, "expiry": "", "strike": -1.0}
+        return {
+            "symbol": symbol,
+            "brsymbol": symbol,
+            "name": NAMES[symbol],
+            "exchange": exchange,
+            "token": f"T-{symbol}",
+            "instrumenttype": "INDEX" if exchange == "NSE_INDEX" else "EQ",
+            "lotsize": 1,
+            "tick_size": 0.05,
+            "expiry": "",
+            "strike": -1.0,
+        }
 
-    def get_expiry_dates(self, symbol: str, exchange: str, instrumenttype: str, *_a: Any, **_k: Any) -> tuple[bool, dict[str, Any], int]:
+    def get_expiry_dates(
+        self, symbol: str, exchange: str, instrumenttype: str, *_a: Any, **_k: Any
+    ) -> tuple[bool, dict[str, Any], int]:
         if (symbol or "").upper() != "NIFTY":
             return _missing(f"Expiries for {symbol}")
         return _ok({"data": [expiry_label(day) for day in self.market.expiries]})
 
-    def get_option_chain(self, underlying: str, exchange: str, expiry_date: str, strike_count: int | None = None,
-                         *_a: Any, **_k: Any) -> tuple[bool, dict[str, Any], int]:
+    def get_option_chain(
+        self,
+        underlying: str,
+        exchange: str,
+        expiry_date: str,
+        strike_count: int | None = None,
+        *_a: Any,
+        **_k: Any,
+    ) -> tuple[bool, dict[str, Any], int]:
         self.calls.append("option_chain")
         if not (underlying or "").upper().startswith("NIFTY"):
             return _missing(f"Option chain for {underlying}")
@@ -404,7 +570,11 @@ class Services:
         chain = option_chain(self.market, expiry)
         if strike_count:
             atm = chain["atm_strike"]
-            chain["chain"] = [r for r in chain["chain"] if abs(r["strike"] - atm) <= int(strike_count) * STRIKE_STEP]
+            chain["chain"] = [
+                r
+                for r in chain["chain"]
+                if abs(r["strike"] - atm) <= int(strike_count) * STRIKE_STEP
+            ]
         return True, chain, 200
 
     def get_funds(self, *_a: Any, **_k: Any) -> tuple[bool, dict[str, Any], int]:
@@ -422,12 +592,16 @@ class Services:
     def get_tradebook(self, *_a: Any, **_k: Any) -> tuple[bool, dict[str, Any], int]:
         return _ok({"data": list(self.book["trades"])})
 
-    def get_open_position(self, position_data: Mapping[str, Any], *_a: Any, **_k: Any) -> tuple[bool, dict[str, Any], int]:
+    def get_open_position(
+        self, position_data: Mapping[str, Any], *_a: Any, **_k: Any
+    ) -> tuple[bool, dict[str, Any], int]:
         symbol = str(position_data.get("symbol", "")).upper()
         row = next((p for p in self.book["positions"] if p["symbol"] == symbol), None)
         return True, {"status": "success", "quantity": row["quantity"] if row else "0"}, 200
 
-    def get_order_status(self, status_data: Mapping[str, Any], *_a: Any, **_k: Any) -> tuple[bool, dict[str, Any], int]:
+    def get_order_status(
+        self, status_data: Mapping[str, Any], *_a: Any, **_k: Any
+    ) -> tuple[bool, dict[str, Any], int]:
         wanted = str(status_data.get("orderid", ""))
         row = next((o for o in self.book["orders"]["orders"] if o["orderid"] == wanted), None)
         if row is None:
@@ -458,15 +632,24 @@ def _intraday(symbol: str, candle: Candle, minutes: int) -> list[dict[str, Any]]
     path = [candle.open]
     for index in range(1, bars):
         target = candle.open + (candle.close - candle.open) * index / (bars - 1)
-        path.append(min(max(target + rng.gauss(0, (candle.high - candle.low) / 6), candle.low), candle.high))
+        path.append(
+            min(max(target + rng.gauss(0, (candle.high - candle.low) / 6), candle.low), candle.high)
+        )
     path[-1] = candle.close
     rows = []
     for index, close in enumerate(path):
         open_ = path[index - 1] if index else candle.open
-        rows.append({"timestamp": int((start + timedelta(minutes=index * minutes)).timestamp()),
-                     "open": round(open_, 2), "high": round(max(open_, close), 2),
-                     "low": round(min(open_, close), 2), "close": round(close, 2),
-                     "volume": candle.volume // bars, "oi": 0})
+        rows.append(
+            {
+                "timestamp": int((start + timedelta(minutes=index * minutes)).timestamp()),
+                "open": round(open_, 2),
+                "high": round(max(open_, close), 2),
+                "low": round(min(open_, close), 2),
+                "close": round(close, 2),
+                "volume": candle.volume // bars,
+                "oi": 0,
+            }
+        )
     return rows
 
 

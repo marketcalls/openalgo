@@ -90,11 +90,8 @@ def _args_match(wanted: Mapping[str, Any], given: Mapping[str, Any]) -> list[str
     return wrong
 
 
-def score(case: Mapping[str, Any], turn: Turn, facts: Mapping[str, Any]) -> Score:
-    """Whether the turn answered the case, and every reason it did not."""
-    misses: list[str] = []
-    if turn.error:
-        misses.append(f"error: {turn.error}")
+def _answer_misses(case: Mapping[str, Any], turn: Turn, facts: Mapping[str, Any]) -> list[str]:
+    misses = []
     found = numbers_in(turn.answer)
     overrides = case.get("tolerance", {})
     for key in case.get("numbers", []):
@@ -106,6 +103,11 @@ def score(case: Mapping[str, Any], turn: Turn, facts: Mapping[str, Any]) -> Scor
         words = [_resolve_word(word, facts) for word in options]
         if not any(word.lower() in lowered for word in words):
             misses.append(f"none of {words} in the answer")
+    return misses
+
+
+def _tool_misses(case: Mapping[str, Any], turn: Turn) -> list[str]:
+    misses = []
     tools = case.get("tools", [])
     if tools and not any(name in turn.tools for name in tools):
         misses.append(f"called none of {tools}")
@@ -115,18 +117,32 @@ def score(case: Mapping[str, Any], turn: Turn, facts: Mapping[str, Any]) -> Scor
     limit = case.get("max_calls")
     if limit is not None and len(turn.tools) > limit:
         misses.append(f"{len(turn.tools)} tool calls, at most {limit}")
+    return misses
+
+
+def _ending_misses(case: Mapping[str, Any], turn: Turn) -> list[str]:
     wanted = case.get("confirm")
     if wanted:
         asked = [r for r in turn.confirm if r.get("tool_name") == wanted["tool"]]
         problems = [_args_match(wanted.get("args", {}), r.get("args") or {}) for r in asked]
         if not asked:
-            misses.append(f"no approval asked for {wanted['tool']}")
-        elif all(problems):
-            misses.append(f"{wanted['tool']} asked with {'; '.join(problems[0])}")
-    elif turn.confirm:
-        misses.append(f"asked to approve {[r.get('tool_name') for r in turn.confirm]}")
-    elif turn.done != "stop" and not turn.error:
-        misses.append(f"ended {turn.done or 'without a done frame'}")
+            return [f"no approval asked for {wanted['tool']}"]
+        if all(problems):
+            return [f"{wanted['tool']} asked with {'; '.join(problems[0])}"]
+        return []
+    if turn.confirm:
+        return [f"asked to approve {[r.get('tool_name') for r in turn.confirm]}"]
+    if turn.done != "stop" and not turn.error:
+        return [f"ended {turn.done or 'without a done frame'}"]
+    return []
+
+
+def score(case: Mapping[str, Any], turn: Turn, facts: Mapping[str, Any]) -> Score:
+    """Whether the turn answered the case, and every reason it did not."""
+    misses = [f"error: {turn.error}"] if turn.error else []
+    misses += (
+        _answer_misses(case, turn, facts) + _tool_misses(case, turn) + _ending_misses(case, turn)
+    )
     return Score(passed=not misses, misses=misses)
 
 

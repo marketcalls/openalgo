@@ -26,8 +26,12 @@ API = "/agent/api"
 def prepare(root: Path) -> None:
     """Point every database, log, vault and key OpenAlgo reads into ``root``."""
     root.mkdir(parents=True, exist_ok=True)
-    for name, file in (("DATABASE_URL", "openalgo.db"), ("SANDBOX_DATABASE_URL", "sandbox.db"),
-                       ("LOGS_DATABASE_URL", "logs.db"), ("LATENCY_DATABASE_URL", "latency.db")):
+    for name, file in (
+        ("DATABASE_URL", "openalgo.db"),
+        ("SANDBOX_DATABASE_URL", "sandbox.db"),
+        ("LOGS_DATABASE_URL", "logs.db"),
+        ("LATENCY_DATABASE_URL", "latency.db"),
+    ):
         os.environ[name] = f"sqlite:///{(root / file).as_posix()}"
     os.environ["LOG_DIR"] = str(root / "log")
     os.environ["AGENT_VAULT_STORE"] = "file"
@@ -37,6 +41,7 @@ def prepare(root: Path) -> None:
     os.environ["LITELLM_LOG"] = "ERROR"
 
     import openalgo  # noqa: F401  (the SDK, before anything can shadow it)
+
     import utils.broker_keys as broker_keys
 
     broker_keys.env_file_path = lambda: root / "no-env-file"
@@ -62,7 +67,7 @@ class World:
             engines_init()
         builder.SESSION_DB_PATH = root / "agent-sessions.db"
         limiter.enabled = False
-        agent_routes._openalgo_api_key = lambda _username: "benchmark-key"
+        agent_routes._openalgo_api_key = _benchmark_key
         agent_settings.set_trading_enabled(True)
         agent_settings.invalidate_cache()
 
@@ -78,19 +83,27 @@ class World:
             cookie["user"] = USER
             cookie["login_time"] = datetime.now(ZoneInfo("Asia/Kolkata")).isoformat()
 
-    def _call(self, method: str, path: str, body: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    def _call(
+        self, method: str, path: str, body: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
         response = getattr(self.client, method)(f"{API}{path}", json=body)
         payload = response.get_json(silent=True) or {}
         if response.status_code >= 400:
             raise RuntimeError(f"{method.upper()} {path}: {response.status_code} {payload}")
         return payload
 
-    def add_api_model(self, kind: str, model: str, key: str | None, base_url: str | None = None) -> int:
+    def add_api_model(
+        self, kind: str, model: str, key: str | None, base_url: str | None = None
+    ) -> int:
         """A tested default model row for an API provider. The key is held in the scratch vault only."""
         from database import agent_db
 
-        fields: dict[str, Any] = {"provider_kind": kind, "model_name": model, "display_name": model,
-                                  "default_reasoning_effort": "off"}
+        fields: dict[str, Any] = {
+            "provider_kind": kind,
+            "model_name": model,
+            "display_name": model,
+            "default_reasoning_effort": "off",
+        }
         if base_url:
             fields["base_url"] = base_url
         created, failure = agent_db.create_model(fields)
@@ -114,15 +127,21 @@ class World:
             time.sleep(0.5)
         tested = self._call("post", f"/engines/{kind}/test").get("data") or {}
         if tested.get("result") != "pass":
-            raise RuntimeError(f"{kind} safety Test: {tested.get('result')}: {tested.get('message')}")
+            raise RuntimeError(
+                f"{kind} safety Test: {tested.get('result')}: {tested.get('message')}"
+            )
         self._call("put", f"/engines/{kind}", {"enabled": True})
         added = self._call("post", f"/engines/{kind}/models", {"model": model})
         return int(added["data"]["id"])
 
     def ask(self, case: Mapping[str, Any], model_id: int) -> Turn:
         """One case as a new conversation through the chat route; never approves anything."""
-        body = {"message": case["text"], "model_id": model_id, "web_search": False,
-                "trading_enabled": bool(case.get("trading", False))}
+        body = {
+            "message": case["text"],
+            "model_id": model_id,
+            "web_search": False,
+            "trading_enabled": bool(case.get("trading", False)),
+        }
         started = time.monotonic()
         response = self.client.post(f"{API}/chat/stream", json=body, buffered=False)
         turn = Turn()
@@ -137,7 +156,7 @@ class World:
             *lines, pending = pending.split("\n")
             for line in lines:
                 if line.startswith("data: "):
-                    self._read(json.loads(line[len("data: "):]), turn, answer)
+                    self._read(json.loads(line[len("data: ") :]), turn, answer)
         response.close()
         turn.seconds = round(time.monotonic() - started, 2)
         turn.answer = "".join(answer)
@@ -163,11 +182,19 @@ class World:
             if not frame.get("ok", True):
                 turn.tool_errors.append(f"{name}: {result[:160]}")
         elif kind == "confirm":
-            asked = [{**r, "tool_name": bare_tool(str(r.get("tool_name", "")))} for r in frame.get("requirements") or []]
+            asked = [
+                {**r, "tool_name": bare_tool(str(r.get("tool_name", "")))}
+                for r in frame.get("requirements") or []
+            ]
             turn.confirm.extend(asked)
             turn.tools.extend(r["tool_name"] for r in asked)
         elif kind == "engine_request":
-            turn.confirm.append({"tool_name": bare_tool(str(frame.get("tool", ""))), "args": frame.get("args") or {}})
+            turn.confirm.append(
+                {
+                    "tool_name": bare_tool(str(frame.get("tool", ""))),
+                    "args": frame.get("args") or {},
+                }
+            )
             self._deny(str(frame.get("run_id")), str(frame.get("request_id")))
         elif kind == "usage":
             turn.input_tokens = int(frame.get("input_tokens") or 0)
@@ -179,6 +206,11 @@ class World:
             turn.error = str(frame.get("message"))
         elif kind == "done":
             turn.done = str(frame.get("reason"))
+
+
+def _benchmark_key(username: str) -> str | None:
+    """The OpenAlgo API key every benchmark turn uses; the fixed market never checks it."""
+    return "benchmark-key"
 
 
 def bare_tool(name: str) -> str:
