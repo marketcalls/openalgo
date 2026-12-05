@@ -47,7 +47,9 @@ def test_voice_is_neither_taught_the_sdk_nor_offered_its_guide():
 
 
 def test_an_engine_turn_with_tools_is_offered_the_guide():
-    names = _tool_names(ToolContext(api_key="k", surface=SURFACE_CHAT), only=builder.ENGINE_TOOLKITS)
+    names = _tool_names(
+        ToolContext(api_key="k", surface=SURFACE_CHAT), only=builder.ENGINE_TOOLKITS
+    )
 
     assert prompts.SDK_GUIDE_TOOL in names
 
