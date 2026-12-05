@@ -257,8 +257,8 @@ class Guard:
         try:
             target, early = self._read_connect(client)
             host, port = _split_target(target)
-            address = self._checked_address(host, port)
-            upstream_sock = self._connect(address, port)
+            addresses = self._checked_addresses(host, port)
+            upstream_sock = self._connect_any(addresses, port)
             if not self._track(upstream_sock):
                 return
             client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
@@ -308,9 +308,9 @@ class Guard:
         client.settimeout(None)
         return parts[1], early
 
-    def _checked_address(self, host: str, port: int) -> str:
+    def _checked_addresses(self, host: str, port: int) -> list[str]:
         try:
-            addresses = self._resolve(host, port)
+            addresses = list(dict.fromkeys(self._resolve(host, port)))
         except OSError as exc:
             raise Refused(f"{host} did not resolve") from exc
         if not addresses:
@@ -320,7 +320,17 @@ class Guard:
                 raise Refused(f"{host}:{port} resolves to a non-public address")
             if address.split("%", 1)[0] in self._own:
                 raise Refused(f"{host}:{port} resolves to this machine")
-        return addresses[0]
+        return addresses
+
+    def _connect_any(self, addresses: list[str], port: int) -> Socket:
+        """Connect to the first of the checked ``addresses`` that answers."""
+        failure = OSError("no address to connect to")
+        for address in addresses:
+            try:
+                return self._connect(address, port)
+            except OSError as exc:
+                failure = exc
+        raise failure
 
     def _connect(self, address: str, port: int) -> Socket:
         upstream = self._upstream

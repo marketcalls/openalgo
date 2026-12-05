@@ -75,8 +75,11 @@ class Listener:
 class FakeUpstream:
     """The operator's own proxy: records each ``CONNECT`` and echoes the tunnel."""
 
-    def __init__(self, status: bytes = b"200 Connection established") -> None:
+    def __init__(
+        self, status: bytes = b"200 Connection established", unreachable: str | None = None
+    ) -> None:
         self.status = status
+        self.unreachable = unreachable
         self.requests: list[bytes] = []
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.sock.bind(("127.0.0.1", 0))
@@ -102,8 +105,11 @@ class FakeUpstream:
                 head += chunk
             head, rest = head.split(b"\r\n\r\n", 1)
             self.requests.append(head)
-            conn.sendall(b"HTTP/1.1 " + self.status + b"\r\n\r\n")
-            if not self.status.startswith(b"200"):
+            status = self.status
+            if self.unreachable and f" {self.unreachable}:".encode() in head.split(b"\r\n")[0]:
+                status = b"502 Bad Gateway"
+            conn.sendall(b"HTTP/1.1 " + status + b"\r\n\r\n")
+            if not status.startswith(b"200"):
                 return
             if rest:
                 conn.sendall(rest)
@@ -274,6 +280,27 @@ def test_a_refusal_from_the_operators_proxy_is_a_bad_gateway():
             status, client = connect(guard, "example.test:443")
             client.close()
         assert status == b"HTTP/1.1 502 Bad Gateway"
+    finally:
+        upstream.close()
+
+
+def test_the_next_checked_address_is_tried_when_one_cannot_be_reached():
+    upstream = FakeUpstream(unreachable=PUBLIC_V4)
+    try:
+        with egress.Guard(
+            "Claude Code",
+            egress.Upstream("127.0.0.1", upstream.port),
+            resolve=resolver({"dual.test": [PUBLIC_V4, PUBLIC_V4, PUBLIC_V6]}),
+            own=frozenset(),
+        ) as guard:
+            status, client = connect(guard, "dual.test:443")
+            client.close()
+        assert status == b"HTTP/1.1 200 Connection Established"
+        targets = [request.split(b"\r\n")[0] for request in upstream.requests]
+        assert targets == [
+            f"CONNECT {PUBLIC_V4}:443 HTTP/1.1".encode(),
+            f"CONNECT [{PUBLIC_V6}]:443 HTTP/1.1".encode(),
+        ]
     finally:
         upstream.close()
 
