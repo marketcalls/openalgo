@@ -9,8 +9,10 @@ https://errors.pydantic.dev``. A model reading that has to work out which
 arguments mattered, and agno logs a warning with a full traceback for what is
 an ordinary correction.
 
-This hook sits outermost on every tool (``Agent(tool_hooks=[...])``) and
-rewrites that one case, a :class:`pydantic.ValidationError` raised for the tool
+This hook sits outermost on every tool (``Agent(tool_hooks=[...])``). It masks
+every saved agent key in a text result, so a connector or a web page that
+echoes one does not hand it to the model or the saved chat. And it rewrites one
+case, a :class:`pydantic.ValidationError` raised for the tool
 being called, into a ``RetryAgentRun`` naming each missing and each wrong
 argument, which is the same channel every tool already uses for a bad value.
 Everything else passes through untouched: a ``RetryAgentRun`` or
@@ -34,6 +36,7 @@ from typing import Any
 from agno.exceptions import RetryAgentRun
 from pydantic import ValidationError
 
+from database.agent_vault import mask
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -188,13 +191,13 @@ def argument_guard(
         arguments: The arguments the model supplied.
 
     Returns:
-        Whatever the tool returned.
+        Whatever the tool returned, with saved keys masked when it is text.
 
     Raises:
         RetryAgentRun: When pydantic refused this tool's arguments.
     """
     try:
-        return function_call(**arguments)
+        result = function_call(**arguments)
     except ValidationError as exc:
         if not _belongs_to(exc, function_name):
             raise
@@ -206,3 +209,4 @@ def argument_guard(
             len(arguments or {}),
         )
         raise RetryAgentRun(message) from None
+    return mask(result) if isinstance(result, str) else result

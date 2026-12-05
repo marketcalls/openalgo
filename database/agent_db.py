@@ -71,8 +71,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import Mapped, mapped_column, scoped_session, sessionmaker
 
-from database.auth_db import encrypt_token, safe_decrypt_token
+from database import agent_vault
+from database.agent_vault import SecretUnreadable, VaultUnavailable
+from database.auth_db import decrypt_token
 from database.engine_factory import create_db_engine
+from utils import real_threading
 from utils.logging import get_logger
 from utils.thread_safe_cache import MISSING, LockedTTLCache
 
@@ -220,11 +223,12 @@ class AgProviderModel(Base):
 
 
 class AgSecret(Base):
-    """A provider or per-model API key, encrypted at rest.
+    """A provider or per-model API key, sealed at rest.
 
-    Encryption reuses OpenAlgo's existing cipher (``database.auth_db``: Fernet
-    derived from ``API_KEY_PEPPER`` and ``FERNET_SALT``, both auto-provisioned
-    per install). No second secret outside the database, and no second cipher.
+    ``ciphertext`` is sealed by ``database.agent_vault`` under the agent's own
+    key, which is kept in the system key store or an owner-only file and never
+    in the database or ``.env``. A row an older release wrote holds Fernet text
+    under the ``.env`` pepper instead; :func:`reseal_secrets` seals it again.
 
     ``name`` is ``provider:{provider_kind}``, ``model:{id}``,
     ``oauth:chatgpt_plan`` or ``mcp:{connector_key}:header:{header_name}``.
@@ -507,6 +511,21 @@ def init_db() -> None:
         seed_connector_rows(engine)
     except Exception:
         logger.exception("Agent DB: could not add the MCP connector rows")
+    # Sealed by the app as the user it runs as, never by an upgrade script: an
+    # update may run those as root, and a key file root makes is one the web
+    # server cannot read.
+    try:
+        reseal_secrets()
+    except VaultUnavailable as exc:
+        logger.warning(
+            "Agent DB: %s did not answer, so the saved agent keys stay as they are for now",
+            exc.where,
+        )
+    except Exception:
+        logger.exception("Agent DB: could not seal the saved agent keys")
+        db_session.rollback()
+    try:
+        hold_secrets_for_masking()
     finally:
         db_session.remove()
 
@@ -666,8 +685,19 @@ def secret_to_dict(row: AgSecret) -> dict:
         "name": row.name,
         "fingerprint": row.fingerprint,
         "has_value": bool(row.ciphertext),
+        "readable": _opens(row),
         "last_used_at": _iso(row.last_used_at),
     }
+
+
+def _opens(row: AgSecret) -> bool:
+    if not row.ciphertext:
+        return False
+    try:
+        open_secret(str(row.name), str(row.ciphertext))
+    except SecretUnreadable:
+        return False
+    return True
 
 
 def conversation_to_dict(row: AgConversation, engine_kind: str | None = None) -> dict:
@@ -1255,16 +1285,114 @@ def ready_engine_fingerprints() -> dict[str, str | None]:
 # ---------------------------------------------------------------------------
 
 
+#: Shown when a key cannot be saved because its key store did not answer.
+VAULT_DOWN = (
+    "OpenAlgo can't reach the place it keeps the agent's key right now, so "
+    "nothing was saved. Try again in a moment."
+)
+
+
+class _VaultHolder:
+    """This database's vault, built on first use."""
+
+    lock = real_threading.Lock()
+    vault: agent_vault.Vault | None = None
+
+
+def vault() -> agent_vault.Vault:
+    """The vault that seals this database's secrets."""
+    with _VaultHolder.lock:
+        if _VaultHolder.vault is None:
+            _VaultHolder.vault = agent_vault.Vault(
+                agent_vault.folder_for(engine.url), agent_vault.default_os_store()
+            )
+        return _VaultHolder.vault
+
+
+def seal_secret(name: str, value: str) -> str:
+    """Seal one value for the ``ciphertext`` column.
+
+    Args:
+        name: The secret's name.
+        value: The plaintext.
+
+    Returns:
+        The sealed text.
+
+    Raises:
+        VaultUnavailable: The key store did not answer.
+    """
+    return vault().seal(name, value)
+
+
+def open_secret(name: str, stored: str) -> str:
+    """Open one stored value, whether sealed or written by an older release.
+
+    Never returns the stored text itself: a value that does not open raises.
+
+    Args:
+        name: The secret's name.
+        stored: The ``ciphertext`` column.
+
+    Returns:
+        The plaintext.
+
+    Raises:
+        SecretUnreadable: It does not open on this install.
+    """
+    if agent_vault.is_sealed(stored):
+        return vault().open(name, stored)
+    plain = decrypt_token(stored)
+    if not plain:
+        raise SecretUnreadable(name, "other_key")
+    return plain
+
+
+def same_secret(name: str, stored: str | None, value: str) -> bool:
+    """Whether a row already holds ``value``, sealed under the current key.
+
+    Sealing is not deterministic, so the stored text never equals a fresh seal
+    of the same value; comparing plaintext is what lets an unchanged settings
+    page write nothing. That matters: ``openalgo.db`` is shared with every
+    module and the websocket proxy, and needless writes there have produced
+    "database is locked" at startup.
+
+    Args:
+        name: The secret's name.
+        stored: The row's ``ciphertext``, or None when there is no row.
+        value: The plaintext about to be saved.
+
+    Returns:
+        True when nothing needs writing.
+    """
+    if not stored:
+        return False
+    try:
+        return open_secret(name, stored) == value and vault().is_current(stored)
+    except SecretUnreadable:
+        return False
+
+
+class _Unreadable:
+    """Secrets already reported as unreadable, so the log names each once an hour."""
+
+    seen = LockedTTLCache(maxsize=256, ttl=3600)
+
+
+def _note_unreadable(error: SecretUnreadable) -> None:
+    marker = (error.name, error.reason)
+    with _Unreadable.seen.lock:
+        if marker in _Unreadable.seen:
+            return
+        _Unreadable.seen[marker] = True
+    logger.warning("Agent secret %s does not open on this install (%s)", error.name, error.reason)
+
+
 def set_secret(name: str, value: str) -> tuple[bool, str | None]:
     """Store or replace one secret, writing nothing when it has not changed.
 
-    The comparison is against the **decrypted plaintext**. Fernet ciphertext is
-    non-deterministic, so comparing the stored blob against a fresh encryption
-    of the same value never matches, and every save of an unchanged settings
-    page would rewrite the row. That is not merely wasteful: the same mistake in
-    ``database/telegram_db.py`` produced real "database is locked" failures at
-    startup, because openalgo.db is shared by every module and by the
-    out-of-process websocket proxy.
+    Nothing is written when the key store does not answer: a key made now would
+    orphan every value sealed under the one it could not reach.
 
     Args:
         name: ``provider:{kind}`` or ``model:{id}``.
@@ -1280,13 +1408,11 @@ def set_secret(name: str, value: str) -> tuple[bool, str | None]:
 
     try:
         row = db_session.query(AgSecret).filter_by(name=name).first()
-        if row is not None and safe_decrypt_token(row.ciphertext) == value:
+        if row is not None and same_secret(name, row.ciphertext, value):
             logger.debug("Agent secret %s unchanged, skipping write", name)
             return True, None
 
-        ciphertext = encrypt_token(value)
-        if not ciphertext:
-            return False, "Could not encrypt the secret"
+        ciphertext = seal_secret(name, value)
 
         if row is None:
             row = AgSecret(name=name, ciphertext=ciphertext, fingerprint=fingerprint(value))
@@ -1299,7 +1425,12 @@ def set_secret(name: str, value: str) -> tuple[bool, str | None]:
             row.last_used_at = None
 
         db_session.commit()
+        hold_secrets_for_masking()
         return True, None
+    except VaultUnavailable as exc:
+        db_session.rollback()
+        logger.error("Could not seal agent secret %s: %s did not answer", name, exc.where)
+        return False, VAULT_DOWN
     except Exception as exc:
         db_session.rollback()
         # logger.error and no traceback: this is the credential-set path the
@@ -1313,8 +1444,8 @@ def set_secret(name: str, value: str) -> tuple[bool, str | None]:
         return False, "Could not store the secret"
 
 
-def get_secret(name: str) -> str | None:
-    """The decrypted plaintext of one secret, or None when it is not set.
+def read_secret(name: str) -> str | None:
+    """The plaintext of one secret, None when it is not set.
 
     A read, not a use: nothing is written here. Call ``mark_secret_used`` when a
     key is actually handed to a provider.
@@ -1324,21 +1455,55 @@ def get_secret(name: str) -> str | None:
 
     Returns:
         The plaintext, or None.
+
+    Raises:
+        SecretUnreadable: It is saved and does not open on this install.
     """
     try:
         row = db_session.query(AgSecret).filter_by(name=name).first()
-        if row is None or not row.ciphertext:
-            return None
-        # safe_decrypt_token returns the raw value when decryption fails, which
-        # is what lets a column move from plaintext to encrypted with no cutover.
-        return safe_decrypt_token(row.ciphertext)
+        stored = row.ciphertext if row is not None else None
     except Exception as exc:
-        # Same carve-out as set_secret: the decrypted plaintext passes through
-        # this frame, so nothing derived from the exception beyond its class
-        # name is written. See the comment there for why the message, not the
-        # locals, is the thing being kept out of log/errors.jsonl.
+        # Same carve-out as set_secret: nothing derived from the exception
+        # beyond its class name is written, because str(exc) can quote a value.
         logger.error("Could not read agent secret %s: %s", name, type(exc).__name__)
         return None
+    if not stored:
+        return None
+    try:
+        return open_secret(name, stored)
+    except SecretUnreadable as exc:
+        _note_unreadable(exc)
+        raise
+
+
+def get_secret(name: str) -> str | None:
+    """The plaintext of one secret, None when it is not set or does not open.
+
+    Args:
+        name: The secret name.
+
+    Returns:
+        The plaintext, or None.
+    """
+    try:
+        return read_secret(name)
+    except SecretUnreadable:
+        return None
+
+
+def secret_state(name: str) -> str:
+    """Whether a secret is ``missing``, ``set``, or saved but ``unreadable`` here.
+
+    Args:
+        name: The secret name.
+
+    Returns:
+        One of the three words.
+    """
+    try:
+        return "set" if read_secret(name) else "missing"
+    except SecretUnreadable:
+        return "unreadable"
 
 
 def has_secret(name: str) -> bool:
@@ -1372,14 +1537,18 @@ def resolve_api_key(model_id: int, provider_kind: str) -> tuple[str | None, str 
 
     Returns:
         ``(api_key, secret_name)``, both None when nothing is stored.
+
+    Raises:
+        SecretUnreadable: The key that would be used does not open on this
+            install. The other one is not tried: it may be another account.
     """
     own = model_secret_name(model_id)
-    key = get_secret(own)
+    key = read_secret(own)
     if key:
         return key, own
 
     shared = provider_secret_name(provider_kind)
-    key = get_secret(shared)
+    key = read_secret(shared)
     if key:
         return key, shared
 
@@ -1395,6 +1564,9 @@ def get_api_key_for_model(model_id: int, provider_kind: str) -> str | None:
 
     Returns:
         The plaintext key, or None when none is stored.
+
+    Raises:
+        SecretUnreadable: See :func:`resolve_api_key`.
     """
     return resolve_api_key(model_id, provider_kind)[0]
 
@@ -1442,11 +1614,79 @@ def delete_secret(name: str) -> bool:
             .delete(synchronize_session=False)
         )
         db_session.commit()
+        hold_secrets_for_masking()
         return bool(deleted)
     except Exception:
         db_session.rollback()
         logger.exception("Could not delete agent secret %s", name)
         return False
+
+
+def reseal_secrets() -> tuple[int, int]:
+    """Seal under this install's key every saved secret an older release wrote.
+
+    A row that does not open is left as it is, so nothing is lost and the
+    trader can still enter it again. Nothing is read from the key store when
+    every row is already sealed.
+
+    Returns:
+        ``(resealed, unreadable)``.
+
+    Raises:
+        VaultUnavailable: The key store did not answer; nothing was changed.
+    """
+    rows = (
+        db_session.query(AgSecret)
+        .filter(~AgSecret.ciphertext.startswith(agent_vault.PREFIX, autoescape=True))
+        .all()
+    )
+    resealed = unreadable = 0
+    try:
+        for row in rows:
+            try:
+                plain = open_secret(row.name, row.ciphertext)
+            except SecretUnreadable as exc:
+                _note_unreadable(exc)
+                unreadable += 1
+                continue
+            row.ciphertext = seal_secret(row.name, plain)
+            resealed += 1
+        if resealed:
+            db_session.commit()
+            logger.info(
+                "Agent DB: sealed %d saved agent keys under a key kept in %s",
+                resealed,
+                vault().describe(),
+            )
+    except VaultUnavailable:
+        db_session.rollback()
+        raise
+    return resealed, unreadable
+
+
+def hold_secrets_for_masking() -> int:
+    """Hand every saved value that opens to the mask on tool results and logs.
+
+    Never raises: a mask that could not be refreshed keeps the values it had.
+
+    Returns:
+        How many values are held.
+    """
+    try:
+        rows = db_session.query(AgSecret.name, AgSecret.ciphertext).all()
+    except Exception as exc:
+        logger.error("Could not list agent secrets to mask: %s", type(exc).__name__)
+        return 0
+    values: list[str] = []
+    for name, stored in rows:
+        if not stored:
+            continue
+        try:
+            values.append(open_secret(name, stored))
+        except SecretUnreadable:
+            continue
+    agent_vault.hold_for_masking(values)
+    return len(values)
 
 
 def list_secrets() -> list[dict]:
