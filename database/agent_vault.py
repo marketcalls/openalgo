@@ -510,9 +510,9 @@ class Vault:
                     return _Key(material, key_id(material), again.where)
             if again is not None:
                 logger.warning(
-                    "Agent vault: the key recorded in %s is gone, so a new one is made. "
+                    "Agent vault: the key kept in %s is gone, so a new one is made. "
                     "Saved agent keys sealed under the old one must be entered again.",
-                    again.where,
+                    self.describe(),
                 )
             return self._create(again)
 
