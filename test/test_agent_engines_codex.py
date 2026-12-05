@@ -160,7 +160,7 @@ class TestSpawnLine:
 
 
 class TestConfigFacts:
-    CONFIG = {
+    CONFIG: dict[str, Any] = {
         "features": {
             "shell_tool": False,
             "chronicle": True,

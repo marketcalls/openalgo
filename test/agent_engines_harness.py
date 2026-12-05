@@ -41,8 +41,7 @@ _FAKE_SCRIPTS = {
 #: grouping and drops them: ``-c web_search="disabled"`` would arrive as
 #: ``web_search=disabled``. Escaped as ``\"`` they arrive whole.
 _PS_KEEP_EMPTY_ARGS = (
-    "$a = @($args | ForEach-Object { if ($_ -eq '') { '\"\"' } "
-    "else { $_ -replace '\"', '\\\"' } })"
+    "$a = @($args | ForEach-Object { if ($_ -eq '') { '\"\"' } else { $_ -replace '\"', '\\\"' } })"
 )
 
 
