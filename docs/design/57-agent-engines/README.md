@@ -769,7 +769,7 @@ overrides:
 
 - **Tool surface off:** `features.shell_tool=false`,
   `features.unified_exec=false`, `features.view_image=false`,
-  `web_search="disabled"` (`omb/server/drivers/codex-guest.ts:17-19`), or
+  `web_search="disabled"`, or
   `web_search="live"` on a turn with the web (see **Engine web tools**);
   `features.browser_use=false`, `features.browser_use_external=false`,
   `features.computer_use=false`, `features.plugins=false` and the bundled
@@ -948,7 +948,7 @@ engines is new work, proven per engine by its batch spike.
    reserved name.
 2. **Launch checks, every turn.** Whatever the CLI reports about its own
    surface is checked before the prompt: Claude's `system/init` tool list must
-   be exactly the bridge's (`omb/server/drivers/claude.ts:1342-1348`), plus
+   be exactly the bridge's, plus
    any of its declared web tools on a turn with the web; Codex's
    `config/read` and `thread/start` as above; an ACP mode or option set for
    confinement must be echoed back. Any mismatch refuses the turn.
@@ -1099,11 +1099,10 @@ and Claude Code's telemetry were tunnelled.
 
 **Display.** A web call is a `tool_start` and `tool_end` like a bridge call,
 named `web_search` with `{query}` or `web_fetch` with `{url}`, whatever the
-engine calls it, as OpenMausBot's Codex driver maps `webSearch` to
-`web_search`. Codex reports a search's query only when it completes, so its web
+engine calls it: Codex's `webSearch` is shown as `web_search`. Codex reports a search's query only when it completes, so its web
 calls are shown then, each start followed by its end. The chat labels them
-"Searched the web" with the query and "Fetched a page" with the site, as
-OpenMausBot's activity labels do, for OpenAlgo's own web tools too.
+"Searched the web" with the query and "Fetched a page" with the site, and
+OpenAlgo's own web tools the same way.
 
 **A denied fetch.** When the operator's own Claude settings deny a WebFetch
 domain, Claude Code writes `system/permission_denied` for the call and then its
