@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 from agent_engines_harness import agent_app, scratch_agent_db, signed_in
+from agno.models.response import ModelResponse, ModelResponseEvent
 
 import blueprints.agent as agent_routes
 from database import agent_db
@@ -44,13 +45,17 @@ class StubModel:
         self.gate = gate
         self.asked: list[list[Any]] = []
 
-    def response(self, messages):
+    def response_stream(self, messages):
         self.asked.append(messages)
         if self.gate is not None:
             assert self.gate.wait(10)
         if self.fail:
             raise RuntimeError("provider down")
-        return types.SimpleNamespace(content=self.text)
+        yield ModelResponse(event=ModelResponseEvent.model_request_started.value)
+        half = len(self.text) // 2
+        yield ModelResponse(content=self.text[:half])
+        yield ModelResponse(content=self.text[half:])
+        yield ModelResponse(event=ModelResponseEvent.model_request_completed.value, content="x")
 
 
 @pytest.fixture

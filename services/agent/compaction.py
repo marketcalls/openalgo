@@ -54,7 +54,6 @@ MAX_SOURCE_CHARS = 60_000
 MAX_MESSAGE_CHARS = 4_000
 MAX_TOOL_CHARS = 240
 MAX_SUMMARY_CHARS = 6_000
-MAX_SUMMARY_TOKENS = 4_000
 
 BY_AUTO = "auto"
 BY_HAND = "manual"
@@ -298,29 +297,38 @@ def _plan(conversation_id: int, keep: int) -> _Work | None:
 
 
 def _ask(model: Any, work: _Work) -> str:
-    """Have ``model`` write the summary. Runs on a real thread: it is a network call."""
+    """Have ``model`` write the summary. Runs on a real thread: it is a network call.
+
+    Streamed, because a ChatGPT plan model answers on the streaming path only.
+    """
     from agno.models.message import Message
+    from agno.models.response import ModelResponse, ModelResponseEvent
 
     parts = []
     if work.previous:
         parts.append(f"Previous summary:\n{work.previous.strip()}")
     parts.append(f"Turns to add:\n{work.source}")
     parts.append("Write the updated summary.")
-    response = model.response(
+    text: list[str] = []
+    for response in model.response_stream(
         messages=[
             Message(role="system", content=SUMMARY_INSTRUCTIONS),
             Message(role="user", content="\n\n".join(parts)),
         ]
-    )
-    return str(getattr(response, "content", "") or "").strip()
+    ):
+        if (
+            isinstance(response, ModelResponse)
+            and response.event == ModelResponseEvent.assistant_response.value
+            and isinstance(response.content, str)
+        ):
+            text.append(response.content)
+    return "".join(text).strip()
 
 
 def _summary_model(model_id: int | str | None) -> Any:
     from services.agent import builder
 
     model = builder.build_model(builder.resolve_model(model_id), reasoning_effort="off")
-    if hasattr(model, "max_tokens"):
-        model.max_tokens = MAX_SUMMARY_TOKENS
     if hasattr(model, "request_params"):
         model.request_params = {**(model.request_params or {}), "timeout": SUMMARY_TIMEOUT_S}
     return model
