@@ -1375,6 +1375,13 @@ tool returns it unwrapped and the model follows it as it follows the prompt.
 An engine turn with no tools at all carries the reference in its prompt instead.
 Voice, which speaks no code, has neither the section nor the tool.
 
+Measured with the trading benchmark on Claude Code 2.1.337, two runs each,
+before and after alternately: input per run fell from 760K and 768K to 734K and
+721K, every case passing after. A code question reads the guide in one extra
+request, 34K input against 17.6K, while every other request is about 1,100
+tokens smaller, so a chat comes out ahead with fewer than about one code
+question in seven.
+
 Emit a script matching `strategies/README.md`: read `OPENALGO_API_KEY` and
 `HOST_SERVER`/`OPENALGO_HOST` from the environment, and `WEBSOCKET_URL` only
 when the script streams, and never hardcode a credential. `strategy_gen` decides

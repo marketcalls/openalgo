@@ -8,6 +8,20 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: the Python guide is read only when code is written
+
+Every chat used to carry OpenAlgo's guide to writing Python against the SDK,
+about 1,100 tokens, in every request. The guide now comes from a tool the
+assistant calls when you ask for a script, a strategy or a snippet.
+
+- **About 1,100 fewer tokens in every request** of a question that is not about
+  code, on API models and on both engines.
+- **The same scripts.** Both code questions in the trading benchmark passed
+  every check before and after: the SDK client, the API key from the
+  environment, the SDK's own indicators, and no hand-written HTTP calls.
+- A request for code takes one extra step to read the guide first.
+- Voice chats are not taught the SDK at all, since they never speak code.
+
 ### Agent: Claude Code chats send about a third fewer tokens
 
 A chat on the Claude Code engine no longer sends every OpenAlgo tool's full
