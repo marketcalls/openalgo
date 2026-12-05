@@ -2340,3 +2340,29 @@ on a raised tripwire**: `_supports_factory` wraps the whole resolution in
 `try/except` and `_litellm_opinion` catches too, so a tripwire raised down that
 chain is swallowed twice over and proves nothing. Before the fixture existed the
 run died on a sixty-second test timeout inside `_poll_for_authorization_code`.
+
+### Trading benchmark
+
+`evals/trading/` asks the agent sixteen questions a trader asks, through the
+real chat route, and scores each answer against the numbers it should contain.
+It is how a phase shows it made the harness better rather than different:
+correctness, tool calls, tokens and time per model, rerun after each phase.
+
+- **A fixed market.** Every service the tools read (quotes, history, the option
+  chain, the account) is swapped for seeded data built in `market.py`, which
+  also computes the answer key. Nothing reaches a broker, and the same day
+  gives the same market.
+- **Its own world.** Each run sets up throwaway databases, a vault in a temp
+  folder and a signed-in test client, and switches the external data
+  connectors off, so a model cannot answer from live data instead of the
+  fixed market.
+- **Scored, not judged.** A number passes within a rounding a trader would
+  use; an order must ask for approval with the right arguments; a question must
+  place nothing. No model grades another.
+- **Offline in CI.** `test/test_eval_trading.py` runs every scripted case
+  against a scripted OpenAI-compatible model on loopback. A real model runs
+  only with `OPENALGO_EVAL_LIVE=1`; reports go to the ignored
+  `evals/reports/runs/`.
+
+An engine is scored on the same cases: the run passes the engine's safety Test
+first, and denies any request the engine makes to act outside OpenAlgo's tools.
