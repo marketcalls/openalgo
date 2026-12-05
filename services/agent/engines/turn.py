@@ -1,14 +1,15 @@
 """What one engine turn is given, and what a protocol module hands back.
 
-A protocol module (``claude_stream.py``) turns a :class:`TurnRequest` into a
-spawn line and opening stdin lines, and each stdout line into a :class:`Step`.
-``run.py`` owns the process, the threads and the registry around it.
+A protocol module (``claude_stream.py``, ``codex_stream.py``) turns a
+:class:`TurnRequest` into a spawn line and opening stdin lines, and each stdout
+line into a :class:`Step`. ``run.py`` owns the process, the threads and the
+registry around it.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import MutableMapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -119,7 +120,7 @@ class Violation:
 
 @dataclass
 class Step:
-    """What one stdout line means.
+    """What one stdout line, or one tick, means.
 
     Attributes:
         frames: Frames for the trader, in order.
@@ -129,6 +130,10 @@ class Step:
         finished: The turn's terminal frames are in ``frames``; stdin closes.
         kill: With ``finished``: the launch check refused the turn, so the
             tree is killed before the frames are sent.
+        send: Lines for the CLI's stdin, each ending in a newline, written in
+            order before stdin closes.
+        relaunch: Stop this process and start the CLI again with what
+            :meth:`TurnProtocol.launch` returns next; the frames are dropped.
     """
 
     frames: list[Frame] = field(default_factory=list)
@@ -136,13 +141,19 @@ class Step:
     violation: Violation | None = None
     finished: bool = False
     kill: bool = False
+    send: list[bytes] = field(default_factory=list)
+    relaunch: bool = False
 
 
 class TurnProtocol(Protocol):
     """One engine's wire protocol for one turn. Called only on the turn's ``-out`` thread."""
 
-    def launch(self, run_folder: Path, env: Mapping[str, str]) -> list[str]:
-        """Write the run files into ``run_folder`` and return the arguments after the program."""
+    def launch(self, run_folder: Path, env: MutableMapping[str, str]) -> list[str]:
+        """Write the run files into ``run_folder`` and return the arguments after the program.
+
+        Called again for a relaunch. ``env`` is the child's environment, to
+        which a protocol may add the values its arguments name.
+        """
         ...
 
     def opening(self) -> list[bytes]:
@@ -151,6 +162,15 @@ class TurnProtocol(Protocol):
 
     def on_line(self, line: bytes) -> Step:
         """One stdout line, without its newline."""
+        ...
+
+    def on_tick(self, now: float) -> Step:
+        """Called on every pass of the read loop, with ``time.monotonic()``."""
+        ...
+
+    def interrupt(self) -> list[bytes]:
+        """The stdin lines that ask the CLI to stop its turn, sent on Stop before the
+        kill; empty when it has no such request."""
         ...
 
     def on_exit(self, returncode: int | None) -> list[Frame]:

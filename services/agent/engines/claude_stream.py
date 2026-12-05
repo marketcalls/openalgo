@@ -33,7 +33,7 @@ import json
 import re
 import time
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, MutableMapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -349,7 +349,7 @@ class ClaudeStream:
         #: Content block indexes of bridge calls in the message streaming now.
         self._tool_blocks: set[int] = set()
 
-    def launch(self, run_folder: Path, env: Mapping[str, str]) -> list[str]:
+    def launch(self, run_folder: Path, env: MutableMapping[str, str]) -> list[str]:
         bridge = self._bridge
         servers = {} if bridge is None else {bridge.name: bridge.mcp_server}
         write_private(run_folder / MCP_FILE, json.dumps({"mcpServers": servers}))
@@ -365,6 +365,12 @@ class ClaudeStream:
 
     def opening(self) -> list[bytes]:
         return [user_message(self._request.message)]
+
+    def on_tick(self, _now: float) -> Step:
+        return Step()
+
+    def interrupt(self) -> list[bytes]:
+        return []
 
     def on_line(self, line: bytes) -> Step:
         if self._refused:
