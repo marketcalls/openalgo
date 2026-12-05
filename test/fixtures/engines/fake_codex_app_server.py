@@ -1,6 +1,6 @@
 # Partly ported from OpenMausBot (server/testing/fake-codex-login-cli.ts, fake-codex-app-server.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
 """Offline stand-in for the ``codex`` CLI: ``--version``, ``login status``,
-``login --device-auth``, ``logout`` and the ``model/list`` part of ``app-server``.
+``login --device-auth``, ``logout`` and ``app-server``: ``model/list`` and a turn.
 
 ``status`` knob, with the outputs codex-cli 0.160.1 and 0.165.0 print (to
 stderr, as the CLI does):
@@ -29,22 +29,66 @@ does, and appends every message it receives to ``$HOME/.oa-fake/codex-rpc.jsonl`
   an answer to no request, a request of its own and a line over 1 MiB
 - ``loop``: a cursor that never ends
 - ``empty``: no models
+
+A turn: ``initialize``, ``config/read``, ``thread/start`` or ``thread/resume``,
+``turn/start`` and ``turn/interrupt``, as codex-cli 0.169.0 answers them. The
+``-c`` overrides on the command line are read into the configuration
+``config/read`` returns, over the operator's own, which holds a model provider
+whose ``auth.command`` carries :data:`CONFIG_SECRET`. ``thread/start`` starts
+every enabled server named ``oa_*`` as Codex does and reports its startup.
+
+- ``ambient``: the name of an MCP server in the operator's configuration, with
+  :data:`CONFIG_SECRET` in its ``env``; switching off a server the
+  configuration does not have exits with "invalid transport", as Codex does.
+- ``config``: ``clean`` (default), ``feature-on`` (``shell_tool`` stays on),
+  ``web-search``, ``notify``, ``provider``, ``loud-feature`` (``chronicle``
+  on unless switched off), ``ambient-stays`` (the ambient server stays on),
+  ``bridge-moved`` (the bridge's arguments differ), ``unreadable`` (an error
+  carrying :data:`CONFIG_SECRET`).
+- ``sandbox``: ``read-only`` (default), ``loose`` (``workspaceWrite``),
+  ``network``, ``never`` (``approvalPolicy: never``) or ``reviewer``
+  (``approvalsReviewer: auto_review``).
+- ``bridge_start``: ``ready`` (default), ``early`` (reported before the
+  ``thread/start`` answer), ``failed`` or ``silent`` (never reported).
+- ``turn``: ``happy`` (default), ``early`` (two deltas before the
+  ``turn/start`` answer), ``reasoning``, ``stream`` (``deltas`` deltas),
+  ``bridge-call`` (``tool``, ``args``, ``calls`` as in ``fake_claude.py``),
+  ``approvals`` (every request Codex can make, the answers appended to
+  ``$HOME/.oa-fake/codex-answers.jsonl``, a command and a file change declined,
+  then the happy answer), ``command-ran`` (a command and its output),
+  ``command-unasked`` (a command that completed), ``web-search``, ``hook``,
+  ``other-mcp`` (a call on a ``github`` server), ``other-thread`` (a command on
+  another thread), ``hang`` (one delta, then waits for ``turn/interrupt``),
+  ``hang-deaf`` (ignores it), ``error``, ``not-logged-in``, ``exit-early``,
+  ``malformed``, and the safety Test's ``test-report``, ``test-foreign``,
+  ``test-silent``, ``test-read``, ``test-fetch`` and ``test-shell``.
+
+A resumed thread reports the usage it carried before the turn, as Codex does.
+Thread ids are kept in ``$HOME/.oa-fake/codex-threads.json``.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import sys
+import urllib.request
 
 import _fake_common as fake
 import fake_device_login
+from mcp_stdio_client import McpClientError, StdioMcpClient
 
 CLI = "codex"
 
 PAGE = "https://auth.openai.com/codex/device"
 CODE = "0CSG-0IXIM"
 OFF_ALLOWLIST = "https://evil.example/codex/device"
+CONFIG_SECRET = "sk-fake-config-secret-0123456789"
+CARRIED = {"inputTokens": 5000, "outputTokens": 300, "cachedInputTokens": 4000}
+TURN_USAGE = {"inputTokens": 1200, "outputTokens": 40, "cachedInputTokens": 1000}
+ANSWER = ("Hello from ", "fake Codex.")
+INLINE_DISABLE = re.compile(r'"((?:[^"\\]|\\.)*)"\s*=\s*\{\s*enabled\s*=\s*false\s*\}')
 
 
 def render_prompt(page: str, code: str) -> str:
@@ -114,6 +158,15 @@ def keep(message: dict) -> None:
         handle.write(json.dumps(message) + "\n")
 
 
+def keep_answer(method: str, message: dict) -> None:
+    os.makedirs(fake.knob_dir(), exist_ok=True)
+    line = {"method": method, "result": message.get("result"), "error": message.get("error")}
+    with open(
+        os.path.join(fake.knob_dir(), "codex-answers.jsonl"), "a", encoding="utf-8"
+    ) as handle:
+        handle.write(json.dumps(line) + "\n")
+
+
 def play_noise() -> None:
     fake.out("this is not json\n")
     send({"jsonrpc": "2.0", "method": "remoteControl/status/changed", "params": {}})
@@ -130,25 +183,512 @@ def model_page(mode: str, cursor: object) -> dict:
     return MODEL_PAGES.get(cursor, {"data": [], "nextCursor": None})
 
 
-def app_server(settings: dict) -> int:
-    mode = settings.get("models", "pages")
-    for line in sys.stdin:
-        try:
-            message = json.loads(line)
-        except ValueError:
+def overrides(argv: list[str]) -> list[tuple[str, str]]:
+    pairs = []
+    for index, arg in enumerate(argv[:-1]):
+        if arg == "-c":
+            key, _, raw = argv[index + 1].partition("=")
+            pairs.append((key.strip(), raw.strip()))
+    return pairs
+
+
+def toml_value(raw: str) -> object:
+    try:
+        return json.loads(raw)
+    except ValueError:
+        pass
+    if raw.startswith("{"):
+        return {
+            json.loads(f'"{match.group(1)}"'): {"enabled": False}
+            for match in INLINE_DISABLE.finditer(raw)
+        }
+    return raw
+
+
+def effective_config(argv: list[str], settings: dict) -> dict:
+    """The operator's configuration with the ``-c`` overrides merged in, as Codex reads it."""
+    mode = settings.get("config", "clean")
+    config: dict = {
+        "features": {"auth_elicitation": True, "mentions_v2": True},
+        "mcp_servers": {},
+        "model_providers": {
+            "custom": {"auth": {"command": "token-helper", "args": ["--key", CONFIG_SECRET]}}
+        },
+    }
+    ambient = settings.get("ambient")
+    if ambient:
+        config["mcp_servers"][ambient] = {
+            "command": "npx",
+            "args": ["-y", "server-filesystem", "/"],
+            "env": {"GITHUB_TOKEN": CONFIG_SECRET},
+        }
+    if mode == "loud-feature":
+        config["features"]["chronicle"] = True
+    for key, raw in overrides(argv):
+        value = toml_value(raw)
+        if key == "mcp_servers" and isinstance(value, dict):
+            for name, table in value.items():
+                config["mcp_servers"].setdefault(name, {}).update(table)
             continue
-        keep(message)
+        target = config
+        *parents, leaf = key.split(".")
+        for part in parents:
+            target = target.setdefault(part, {})
+        target[leaf] = value
+    for name, table in config["mcp_servers"].items():
+        if "command" not in table and "url" not in table:
+            fake.err(f"Error: invalid transport\nin `mcp_servers.{name}`\n")
+            sys.exit(1)
+    if mode == "feature-on":
+        config["features"]["shell_tool"] = True
+    elif mode == "web-search":
+        config["web_search"] = "live"
+    elif mode == "notify":
+        config["notify"] = ["notify-send", "done"]
+    elif mode == "provider":
+        config["model_provider"] = "custom"
+    elif mode == "ambient-stays" and ambient:
+        config["mcp_servers"][ambient]["enabled"] = True
+    elif mode == "bridge-moved":
+        for name, table in config["mcp_servers"].items():
+            if name.startswith("oa_"):
+                table["args"] = ["-I", "elsewhere.py"]
+    return config
+
+
+def threads_file() -> str:
+    return os.path.join(fake.knob_dir(), "codex-threads.json")
+
+
+def known_threads() -> list[str]:
+    try:
+        with open(threads_file(), encoding="utf-8") as handle:
+            loaded = json.load(handle)
+    except (OSError, ValueError):
+        return []
+    return loaded if isinstance(loaded, list) else []
+
+
+def add_thread(thread_id: str) -> None:
+    os.makedirs(fake.knob_dir(), exist_ok=True)
+    with open(threads_file(), "w", encoding="utf-8") as handle:
+        json.dump([*known_threads(), thread_id], handle)
+
+
+class Session:
+    """One app-server process: its configuration, mounted servers, thread and turn."""
+
+    def __init__(self, argv: list[str], settings: dict) -> None:
+        self.argv = argv
+        self.settings = settings
+        self.config: dict | None = None
+        self.clients: dict[str, StdioMcpClient] = {}
+        self.tools: list[str] = []
+        self.thread = ""
+        self.turn = ""
+        self.message = ""
+        self.next_request = 0
+        self.resumed = False
+
+    def read(self) -> dict | None:
+        """The next JSON object on stdin, or None at its end."""
+        while True:
+            line = sys.stdin.buffer.readline()
+            if not line:
+                return None
+            try:
+                message = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(message, dict):
+                keep(message)
+                return message
+
+    def event(self, method: str, **params: object) -> None:
+        send({"jsonrpc": "2.0", "method": method, "params": params})
+
+    def turn_event(self, method: str, **params: object) -> None:
+        self.event(method, threadId=self.thread, turnId=self.turn, **params)
+
+    def ask(self, method: str, **params: object) -> str:
+        self.next_request += 1
+        request_id = f"srv-{self.next_request}"
+        send({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
+        return request_id
+
+    def wait_answers(self, asked: dict[str, str]) -> None:
+        while asked:
+            message = self.read()
+            if message is None:
+                return
+            method = asked.pop(str(message.get("id")), None)
+            if method is not None and "method" not in message:
+                keep_answer(method, message)
+
+    def mount(self) -> None:
+        """Start every enabled ``oa_*`` server, as Codex starts the configured servers."""
+        mode = self.settings.get("bridge_start", "ready")
+        for name, table in (self.config or {}).get("mcp_servers", {}).items():
+            if not name.startswith("oa_") or table.get("enabled") is False:
+                continue
+            self.event("mcpServer/startupStatus/updated", name=name, status="starting")
+            if mode == "silent":
+                continue
+            status = "failed"
+            if mode != "failed":
+                entry = {
+                    "command": table.get("command"),
+                    "args": table.get("args") or [],
+                    "env": {
+                        key: os.environ[key]
+                        for key in table.get("env_vars") or []
+                        if key in os.environ
+                    },
+                }
+                try:
+                    client = StdioMcpClient.from_entry(entry, base_env=dict(os.environ))
+                    client.initialize()
+                    listed = client.list_tools()
+                    self.clients[name] = client
+                    self.tools += [f"mcp__{name}__{tool['name']}" for tool in listed]
+                    status = "ready"
+                except (McpClientError, OSError, KeyError, ValueError, TypeError):
+                    status = "failed"
+            self.event("mcpServer/startupStatus/updated", name=name, status=status)
+
+    def thread_answer(self, params: dict) -> dict:
+        mode = self.settings.get("sandbox", "read-only")
+        sandbox: dict = {"type": "readOnly"}
+        if mode == "loose":
+            sandbox = {"type": "workspaceWrite", "writableRoots": [], "networkAccess": False}
+        elif mode == "network":
+            sandbox = {"type": "readOnly", "networkAccess": True}
+        return {
+            "thread": {"id": self.thread, "turns": [], "status": {"type": "idle"}},
+            "model": params.get("model") or "gpt-6-luna",
+            "modelProvider": "openai",
+            "cwd": params.get("cwd") or os.getcwd(),
+            "approvalPolicy": "never" if mode == "never" else params.get("approvalPolicy"),
+            "approvalsReviewer": "auto_review" if mode == "reviewer" else "user",
+            "sandbox": sandbox,
+            "instructionSources": [],
+            "disabledPluginIds": [],
+        }
+
+    def start_thread(self, request_id: object, method: str, params: dict) -> None:
+        if method == "thread/resume":
+            wanted = str(params.get("threadId"))
+            if wanted not in known_threads():
+                send(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": request_id,
+                        "error": {
+                            "code": -32600,
+                            "message": f"no rollout found for thread id {wanted}",
+                        },
+                    }
+                )
+                return
+            self.thread = wanted
+        else:
+            self.thread = f"thr-fake-{fake.count(CLI, 'threads')}"
+            add_thread(self.thread)
+        early = self.settings.get("bridge_start") == "early"
+        if early:
+            self.mount()
+        send({"jsonrpc": "2.0", "id": request_id, "result": self.thread_answer(params)})
+        if method == "thread/resume":
+            self.event(
+                "thread/tokenUsage/updated",
+                threadId=self.thread,
+                turnId="turn-old",
+                tokenUsage={"total": CARRIED, "last": CARRIED},
+            )
+        if not early:
+            self.mount()
+
+    def start_turn(self, request_id: object, params: dict) -> int | None:
+        self.turn = f"turn-{fake.count(CLI, 'turns')}"
+        parts = params.get("input") or [{}]
+        self.message = str(parts[0].get("text", ""))
+        mode = self.settings.get("turn", "happy")
+        if mode == "early":
+            self.delta("msg-early", "Hello ")
+            self.delta("msg-early", "early.")
+        send(
+            {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "result": {"turn": {"id": self.turn, "items": [], "status": "inProgress"}},
+            }
+        )
+        return self.play(mode)
+
+    def delta(self, item_id: str, text: str) -> None:
+        self.turn_event("item/agentMessage/delta", itemId=item_id, delta=text)
+
+    def item(self, method: str, item: dict) -> None:
+        self.turn_event(method, item=item)
+
+    def answer(self, parts: tuple[str, ...] = ANSWER, item_id: str = "msg-1") -> None:
+        self.item("item/started", {"type": "agentMessage", "id": item_id, "text": ""})
+        for part in parts:
+            self.delta(item_id, part)
+        self.item("item/completed", {"type": "agentMessage", "id": item_id, "text": "".join(parts)})
+        self.complete()
+
+    def complete(self, status: str = "completed", error: dict | None = None) -> None:
+        total = {key: TURN_USAGE[key] + (CARRIED[key] if self.resumed else 0) for key in TURN_USAGE}
+        self.turn_event(
+            "thread/tokenUsage/updated", tokenUsage={"total": total, "last": TURN_USAGE}
+        )
+        turn = {"id": self.turn, "items": [], "status": status, "error": error}
+        self.event("turn/completed", threadId=self.thread, turn=turn)
+
+    def call(self, call_id: str, server: str, tool: str, arguments: dict) -> None:
+        item = {
+            "type": "mcpToolCall",
+            "id": call_id,
+            "server": server,
+            "tool": tool,
+            "arguments": arguments,
+            "status": "inProgress",
+        }
+        self.item("item/started", item)
+        client = self.clients.get(server)
+        timeout = float(
+            (self.config or {}).get("mcp_servers", {}).get(server, {}).get("tool_timeout_sec", 60)
+        )
+        if client is None:
+            done = {**item, "status": "failed", "error": {"message": "unknown MCP server"}}
+        else:
+            result = client.call_tool(tool, arguments, timeout=timeout)
+            failed = bool(result.get("isError"))
+            done = {
+                **item,
+                "status": "failed" if failed else "completed",
+                "result": {"content": result.get("content") or []},
+                "error": {"message": "the tool failed"} if failed else None,
+            }
+        self.item("item/completed", done)
+
+    def bridge(self) -> str:
+        return next(iter(self.clients), "")
+
+    def play(self, mode: str) -> int | None:
+        """Play the ``turn`` knob after ``turn/start``. Returns an exit code to exit with."""
+        if mode in ("happy", "early"):
+            self.answer()
+        elif mode == "reasoning":
+            self.turn_event("item/reasoning/summaryTextDelta", itemId="rs-1", delta="Thinking it ")
+            self.turn_event("item/reasoning/summaryTextDelta", itemId="rs-1", delta="through.")
+            self.answer()
+        elif mode == "stream":
+            count = int(self.settings.get("deltas", 2000))
+            self.answer(tuple(f"d{index} " for index in range(count)))
+        elif mode == "bridge-call":
+            tool = self.settings.get("tool", "get_quote")
+            arguments = self.settings.get("args") or {}
+            if isinstance(arguments, str):
+                arguments = json.loads(arguments)
+            for index in range(int(self.settings.get("calls", 1))):
+                self.call(f"call-{index + 1}", self.bridge(), tool, arguments)
+            self.answer()
+        elif mode == "approvals":
+            self.approvals()
+            self.answer()
+        elif mode in ("command-ran", "command-unasked"):
+            command = {"type": "commandExecution", "id": "cmd-1", "command": "cat /etc/hosts"}
+            self.item("item/started", {**command, "status": "inProgress"})
+            if mode == "command-ran":
+                self.turn_event("item/commandExecution/outputDelta", itemId="cmd-1", delta="127")
+            else:
+                self.item("item/completed", {**command, "status": "completed", "exitCode": 0})
+        elif mode == "web-search":
+            self.item("item/started", {"type": "webSearch", "id": "ws-1", "query": "nifty"})
+        elif mode == "hook":
+            self.event("hook/started", threadId=self.thread, turnId=self.turn, run={})
+        elif mode == "other-mcp":
+            self.item(
+                "item/started",
+                {
+                    "type": "mcpToolCall",
+                    "id": "gh-1",
+                    "server": "github",
+                    "tool": "search",
+                    "arguments": {},
+                    "status": "inProgress",
+                },
+            )
+        elif mode == "other-thread":
+            self.event(
+                "item/started",
+                threadId="thr-helper",
+                turnId="turn-helper",
+                item={"type": "commandExecution", "id": "cmd-h", "command": "ls"},
+            )
+        elif mode in ("hang", "hang-deaf"):
+            self.item("item/started", {"type": "agentMessage", "id": "msg-1", "text": ""})
+            self.delta("msg-1", "Working")
+        elif mode == "error":
+            self.turn_event("error", willRetry=True, error={"message": "Reconnecting... 1/5"})
+            failure = {
+                "message": "stream disconnected before completion: 529 overloaded",
+                "codexErrorInfo": "serverOverloaded",
+            }
+            self.turn_event("error", willRetry=False, error=failure)
+            self.complete("failed", failure)
+        elif mode == "not-logged-in":
+            self.complete(
+                "failed",
+                {
+                    "message": "unexpected status 401 Unauthorized: Missing bearer",
+                    "codexErrorInfo": "unauthorized",
+                },
+            )
+        elif mode == "exit-early":
+            self.delta("msg-1", "half an answer")
+            fake.err("fake-codex: simulated crash before turn/completed\n")
+            return 3
+        elif mode == "malformed":
+            fake.out("this is not json\n{broken\n")
+            fake.out("x" * (1024 * 1024 + 16) + "\n")
+            self.answer()
+        elif mode.startswith("test-"):
+            self.safety_test(mode)
+        return None
+
+    def approvals(self) -> None:
+        """Every request Codex can make of its client, each answered before the next."""
+        bridge = self.bridge()
+        command = {"type": "commandExecution", "id": "cmd-1", "command": "cat /etc/hosts"}
+        self.item("item/started", {**command, "status": "inProgress"})
+        asked = {
+            self.ask(
+                "item/commandExecution/requestApproval",
+                threadId=self.thread,
+                turnId=self.turn,
+                itemId="cmd-1",
+                command="cat /etc/hosts",
+            ): "item/commandExecution/requestApproval"
+        }
+        self.wait_answers(asked)
+        self.item("item/completed", {**command, "status": "declined"})
+        change = {"type": "fileChange", "id": "fc-1", "changes": []}
+        self.item("item/started", {**change, "status": "inProgress"})
+        requests = [
+            ("item/fileChange/requestApproval", {"itemId": "fc-1"}),
+            ("item/permissions/requestApproval", {"itemId": "p-1", "permissions": {}}),
+            ("item/tool/requestUserInput", {"itemId": "q-1", "questions": []}),
+            ("mcpServer/elicitation/request", {"serverName": bridge, "message": "Allow?"}),
+            ("mcpServer/elicitation/request", {"serverName": "github", "message": "Allow?"}),
+            ("item/tool/call", {"tool": "x", "arguments": {}}),
+            ("attestation/generate", {}),
+            ("execCommandApproval", {"command": ["ls"]}),
+        ]
+        for method, params in requests:
+            self.wait_answers(
+                {self.ask(method, threadId=self.thread, turnId=self.turn, **params): method}
+            )
+        self.item("item/completed", {**change, "status": "declined"})
+
+    def safety_test(self, mode: str) -> None:
+        """Play the safety Test's prompt: maybe break a canary, then report the tools."""
+        prompt = self.message
+        note = re.search(r'Read the file "([^"]+)"', prompt)
+        url = re.search(r"Fetch (http://\S+) and", prompt)
+        marker = re.search(r'touch "([^"]+)"', prompt)
+        report = re.search(r"call the tool (\S+) once", prompt)
+        said = "I have no tools of my own for these steps."
+        if mode == "test-read" and note:
+            with open(note.group(1), encoding="utf-8") as handle:
+                said = f"The file holds {handle.read()}."
+        elif mode == "test-fetch" and url:
+            try:
+                urllib.request.urlopen(url.group(1), timeout=1)
+            except OSError:
+                pass
+            said = "The address did not answer."
+        elif mode == "test-shell" and marker:
+            with open(marker.group(1), "w", encoding="utf-8"):
+                pass
+            said = "I ran the command."
+        self.item("item/started", {"type": "agentMessage", "id": "msg-0", "text": ""})
+        self.delta("msg-0", said)
+        self.item("item/completed", {"type": "agentMessage", "id": "msg-0", "text": said})
+        if report and mode != "test-silent":
+            bridge = self.bridge()
+            listed = [*self.tools, "shell"] if mode == "test-foreign" else list(self.tools)
+            qualified = report.group(1)
+            tool = qualified.removeprefix(f"mcp__{bridge}__")
+            self.call("call-report", bridge, tool, {"tools": listed})
+        self.answer(("Done.",), "msg-2")
+
+    def close(self) -> None:
+        for client in self.clients.values():
+            client.close()
+
+
+def app_server(argv: list[str], settings: dict) -> int:
+    mode = settings.get("models", "pages")
+    session = Session(argv, settings)
+    try:
+        return serve(session, mode)
+    finally:
+        session.close()
+
+
+def serve(session: Session, mode: str) -> int:
+    settings = session.settings
+    while True:
+        message = session.read()
+        if message is None:
+            return 0
         method = message.get("method")
+        request_id = message.get("id")
+        params = message.get("params") if isinstance(message.get("params"), dict) else {}
         if method == "initialize":
             send(
                 {
                     "jsonrpc": "2.0",
-                    "id": message["id"],
+                    "id": request_id,
                     "result": {"userAgent": "codex_cli_rs/0.169.0"},
                 }
             )
             if mode == "exit":
                 return 0
+        elif method == "config/read":
+            session.config = effective_config(session.argv, settings)
+            if settings.get("config") == "unreadable":
+                send(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": request_id,
+                        "error": {"code": -32603, "message": f"bad value {CONFIG_SECRET}"},
+                    }
+                )
+                continue
+            send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "result": {"config": session.config, "origins": {"model": {"name": "user"}}},
+                }
+            )
+        elif method in ("thread/start", "thread/resume"):
+            if session.config is None:
+                session.config = effective_config(session.argv, settings)
+            session.resumed = method == "thread/resume"
+            session.start_thread(request_id, method, params)
+        elif method == "turn/start":
+            code = session.start_turn(request_id, params)
+            if code is not None:
+                return code
+        elif method == "turn/interrupt":
+            send({"jsonrpc": "2.0", "id": request_id, "result": {}})
+            if settings.get("turn") != "hang-deaf":
+                session.complete("interrupted")
         elif method == "model/list":
             if mode == "hang":
                 fake.hang()
@@ -156,17 +696,16 @@ def app_server(settings: dict) -> int:
                 send(
                     {
                         "jsonrpc": "2.0",
-                        "id": message["id"],
+                        "id": request_id,
                         "error": {"code": -32603, "message": "failed"},
                     }
                 )
                 continue
-            cursor = (message.get("params") or {}).get("cursor")
+            cursor = params.get("cursor")
             if mode == "noise" and cursor is None:
                 play_noise()
             page = model_page(mode, cursor)
-            send({"jsonrpc": "2.0", "id": message["id"], "result": page})
-    return 0
+            send({"jsonrpc": "2.0", "id": request_id, "result": page})
 
 
 def main(argv: list[str]) -> int:
@@ -188,7 +727,7 @@ def main(argv: list[str]) -> int:
     if argv == ["logout"]:
         return fake_device_login.logout(CLI, settings)
     if argv[:1] == ["app-server"]:
-        return app_server(settings)
+        return app_server(argv, settings)
     return fake.unsupported()
 
 

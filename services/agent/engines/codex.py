@@ -1,5 +1,5 @@
 # Partly ported from OpenMausBot (server/drivers/codex.ts, server/drivers/codex-device-auth.ts, shared/device-sign-in.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
-"""Codex: its spec.
+"""Codex: its spec. Its turn protocol is ``codex_stream.py``.
 
 Codex has its own device login, ``codex login --device-auth``, which OpenAlgo
 may start: the CLI talks to OpenAI, and OpenAlgo only shows the page and code
@@ -29,6 +29,10 @@ _DEVICE_REFUSED = re.compile(
     r"device.{0,40}(disabled|not enabled|not allowed)|enable.{0,40}device", re.I
 )
 _EXPIRED = re.compile(r"expired|expiration|timed out", re.I)
+
+#: Seconds Codex waits on one bridge call (``tool_timeout_sec``): an order
+#: waiting for the trader, then the longest call.
+MCP_CALL_TIMEOUT_S = 540.0
 
 
 def login_failure(output: str) -> str:
@@ -95,6 +99,7 @@ SPEC = EngineSpec(
     project_markers=("AGENTS.md", "AGENTS.override.md", ".codex"),
     user_config_dirs=(".codex",),
     bridge_mount="codex_overrides",
+    mcp_call_timeout=MCP_CALL_TIMEOUT_S,
     confinement=Confinement(
         lever=(
             "features and web search off, read-only sandbox, notify=[], ambient MCP servers "

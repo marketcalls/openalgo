@@ -187,9 +187,6 @@ QUIET_FEATURES = frozenset(
 PROVIDER = "openai"
 #: The composer's efforts Codex takes as ``effort``. ``off`` sends none.
 EFFORTS: Mapping[str, str] = {"low": "low", "medium": "medium", "high": "high"}
-#: Seconds Codex waits on one bridge call: an order waiting for the trader,
-#: then the longest call (``bridge_host.can_ask_trader``).
-MCP_CALL_TIMEOUT_S = 540.0
 #: Seconds one request may wait for its answer (codex-process.ts:72-74).
 RPC_TIMEOUT_S = 60.0
 #: Seconds the start-up requests may take: Codex reads its configuration and
@@ -288,10 +285,16 @@ def server_off_args(names: Iterable[str]) -> list[str]:
 def launch_args(
     bridge_name: str | None,
     server: Mapping[str, Any] | None,
+    *,
+    call_timeout_s: float | None = None,
     servers_off: Iterable[str] = (),
     features_off: Iterable[str] = (),
 ) -> list[str]:
-    """The arguments after the program: ``app-server`` and its overrides."""
+    """The arguments after the program: ``app-server`` and its overrides.
+
+    ``call_timeout_s`` is how long Codex waits on one bridge call, the spec's
+    ``mcp_call_timeout``; None keeps Codex's own.
+    """
     args = ["app-server"]
     for feature in (*FEATURES_OFF, *sorted(set(features_off) - set(FEATURES_OFF))):
         args += ["-c", f"features.{feature}=false"]
@@ -308,10 +311,10 @@ def launch_args(
             "-c",
             f"{prefix}.env_vars={json.dumps(sorted(server['env']))}",
             "-c",
-            f"{prefix}.tool_timeout_sec={int(MCP_CALL_TIMEOUT_S)}",
-            "-c",
             f'{prefix}.default_tools_approval_mode="approve"',
         ]
+        if call_timeout_s is not None:
+            args += ["-c", f"{prefix}.tool_timeout_sec={int(call_timeout_s)}"]
     return args
 
 
@@ -502,8 +505,9 @@ class CodexStream:
         return launch_args(
             bridge.name if bridge is not None else None,
             server,
-            self._servers_off,
-            self._features_off,
+            call_timeout_s=self._spec.mcp_call_timeout,
+            servers_off=self._servers_off,
+            features_off=self._features_off,
         )
 
     def opening(self) -> list[bytes]:
@@ -797,7 +801,7 @@ class CodexStream:
             return self._error_event(params)
         if self._thread_id is None or params.get("threadId") != self._thread_id:
             return self._other_thread(method, params)
-        if method == "thread/tokenUsage/updated" and not self._turn_sent:
+        if method == "thread/tokenUsage/updated" and self._turn_id is None:
             self._baseline = self._totals(params) or self._baseline
             return Step()
         if self._turn_id is None:
