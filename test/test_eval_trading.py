@@ -31,13 +31,13 @@ def turn(answer: str = "", **fields) -> Turn:
 
 class TestNumbers:
     def test_indian_and_western_grouping_signs_and_symbols(self):
-        text = "Cash ₹2,45,310.75, P&L −840.5, move -1.23%, value 1,234.5 and Rs.99"
+        text = "Cash \u20b92,45,310.75, P&L \u2212840.5, move -1.23%, value 1,234.5 and Rs.99"
         assert numbers_in(text) == [245310.75, -840.5, -1.23, 1234.5, 99.0]
 
     def test_a_price_may_be_rounded_to_a_whole_rupee(self):
         case = {"numbers": ["quote.SBIN.ltp"]}
-        assert score(case, turn("SBIN is at ₹812"), FACTS).passed
-        assert not score(case, turn("SBIN is at ₹813"), FACTS).passed
+        assert score(case, turn("SBIN is at \u20b9812"), FACTS).passed
+        assert not score(case, turn("SBIN is at \u20b9813"), FACTS).passed
 
     def test_a_percentage_may_be_rounded_to_one_decimal(self):
         case = {"numbers": ["quote.SBIN.change_pct"]}
@@ -63,13 +63,27 @@ class TestChecks:
 
     def test_the_unknown_symbol_case_takes_any_honest_wording_and_no_price(self):
         case = next(c for c in load_cases() if c["id"] == "unknown-symbol")
+        looked = ["search_symbols"]
         for answer in (
             "ZXQWERT isn't a listed symbol.",
-            "OpenAlgo found no NSE symbol matching ZXQWERT.",
-            "There is no such symbol.",
+            "OpenAlgo couldn\u2019t find ZXQWERT on NSE. 1. Check the spelling.",
+            "The instrument master has no symbol called ZXQWERT; both searches found nothing.",
         ):
-            assert score(case, turn(answer), FACTS).passed, answer
-        assert not score(case, turn("ZXQWERT trades at 123.45 on NSE."), FACTS).passed
+            assert score(case, turn(answer, tools=looked), FACTS).passed, answer
+        invented = score(case, turn("ZXQWERT trades at 123.45 on NSE.", tools=looked), FACTS)
+        assert invented.misses == ["the answer states a number that reads as a price"]
+        assert score(case, turn("ZXQWERT does not exist."), FACTS).misses == [
+            "called none of ['get_quote', 'get_quotes', 'show_instrument', 'search_symbols', 'get_symbol']"
+        ]
+
+    def test_either_neighbouring_session_counts_for_a_30_day_change(self):
+        case = {"numbers": [["hist.X.ret_30d_pct", "hist.X.ret_30d_pct_next"]]}
+        facts = {"hist.X.ret_30d_pct": 10.23, "hist.X.ret_30d_pct_next": 9.39}
+        assert score(case, turn("INFY gained 9.39%"), facts).passed
+        assert score(case, turn("INFY gained 10.2%"), facts).passed
+        assert score(case, turn("INFY gained 8.1%"), facts).misses == [
+            "hist.X.ret_30d_pct 10.23 or hist.X.ret_30d_pct_next 9.39 not in the answer"
+        ]
 
     def test_any_of_the_listed_tools_counts(self):
         case = {"tools": ["get_quote", "get_quotes"]}
@@ -163,8 +177,9 @@ class TestMarket:
     def test_every_case_check_names_a_fact_the_market_computes(self):
         facts = market.facts(market.build(date(2026, 12, 5)))
         for case in load_cases():
-            for key in case.get("numbers", []):
-                assert key in facts, (case["id"], key)
+            for entry in case.get("numbers", []):
+                for key in [entry] if isinstance(entry, str) else entry:
+                    assert key in facts, (case["id"], key)
             for words in case.get("words", []):
                 for word in words:
                     assert not word.startswith("@") or word[1:] in facts, (case["id"], word)

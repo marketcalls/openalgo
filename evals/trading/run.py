@@ -124,6 +124,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                     "cost_usd": turn.cost_usd,
                     "ttft_ms": turn.ttft_ms,
                     "done": turn.done,
+                    "error": turn.error,
+                    "confirm": turn.confirm,
                     "answer": turn.answer[-400:],
                     "tool_results": turn.tool_results,
                 }

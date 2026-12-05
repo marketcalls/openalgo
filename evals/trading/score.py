@@ -9,7 +9,13 @@ from dataclasses import dataclass, field
 from typing import Any
 
 _NUMBER = re.compile(r"(?<![\w.])[-+]?\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|(?<![\w.])[-+]?\d+(?:\.\d+)?")
-_MINUS = str.maketrans({"−": "-", "‒": "-"})
+_MINUS = str.maketrans({"\u2212": "-", "\u2012": "-"})
+_QUOTES = str.maketrans({"\u2019": "'", "\u2018": "'"})
+#: Above this, a number in an answer that should state no price reads as one.
+PRICE_FLOOR = 10.0
+_QUOTES = str.maketrans({"\u2019": "'", "\u2018": "'"})
+#: Above this, a number in an answer that should state no price reads as one.
+PRICE_FLOOR = 10.0
 _RUPEES = re.compile(r"\bRs\.", re.IGNORECASE)
 
 
@@ -94,18 +100,24 @@ def _answer_misses(case: Mapping[str, Any], turn: Turn, facts: Mapping[str, Any]
     misses = []
     found = numbers_in(turn.answer)
     overrides = case.get("tolerance", {})
-    for key in case.get("numbers", []):
-        expected = float(facts[key])
-        if not _stated(expected, found, float(overrides.get(key, tolerance(key, expected)))):
-            misses.append(f"{key} {expected} not in the answer")
-    lowered = turn.answer.lower()
+    for entry in case.get("numbers", []):
+        keys = [entry] if isinstance(entry, str) else list(entry)
+        if not any(
+            _stated(
+                float(facts[key]),
+                found,
+                float(overrides.get(key, tolerance(key, float(facts[key])))),
+            )
+            for key in keys
+        ):
+            misses.append(f"{' or '.join(f'{key} {facts[key]}' for key in keys)} not in the answer")
+    if case.get("no_price") and any(abs(number) >= PRICE_FLOOR for number in found):
+        misses.append("the answer states a number that reads as a price")
+    lowered = turn.answer.translate(_QUOTES).lower()
     for options in case.get("words", []):
         words = [_resolve_word(word, facts) for word in options]
         if not any(word.lower() in lowered for word in words):
             misses.append(f"none of {words} in the answer")
-    for pattern in case.get("patterns", []):
-        if not re.search(pattern, turn.answer, re.IGNORECASE):
-            misses.append(f"the answer does not match {pattern}")
     return misses
 
 
