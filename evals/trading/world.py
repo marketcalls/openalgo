@@ -40,8 +40,6 @@ def prepare(root: Path) -> None:
     os.environ["FERNET_SALT"] = secrets.token_hex(16)
     os.environ["LITELLM_LOG"] = "ERROR"
 
-    import openalgo  # noqa: F401  (the SDK, before anything can shadow it)
-
     import utils.broker_keys as broker_keys
 
     broker_keys.env_file_path = lambda: root / "no-env-file"
