@@ -150,6 +150,23 @@ def _split_target(target: str) -> tuple[str, int]:
     return host, port
 
 
+def _end(sock: Socket) -> None:
+    """Shut a socket down, then close it.
+
+    On Linux, close alone leaves a socket that another thread is blocked in
+    ``accept`` on listening until that call returns, which for the guard's
+    listener is never: the shutdown wakes it and refuses new connections.
+    """
+    try:
+        sock.shutdown(_socket.SHUT_RDWR)
+    except OSError:
+        pass
+    try:
+        sock.close()
+    except OSError:
+        pass
+
+
 class Guard:
     """One turn's egress proxy on ``127.0.0.1``. Use :func:`open_guard`."""
 
@@ -199,10 +216,7 @@ class Guard:
             sockets = list(self._sockets)
             self._sockets.clear()
         for sock in (self._listener, *sockets):
-            try:
-                sock.close()
-            except OSError:
-                pass
+            _end(sock)
 
     def __enter__(self) -> Guard:
         return self
