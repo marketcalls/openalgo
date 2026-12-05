@@ -52,6 +52,11 @@ os.environ["LATENCY_DATABASE_URL"] = "sqlite:///db/latency-test.db"
 # file to its last 1000 lines on startup, so a test run could evict real errors.
 os.environ["LOG_DIR"] = "log/test"
 
+# The agent's own key goes to an owner-only file beside the test database,
+# never into the developer's Windows Credential Manager or macOS Keychain.
+os.environ["AGENT_VAULT_STORE"] = "file"
+os.environ.pop("AGENT_VAULT_DIR", None)
+
 # utils.broker_keys reads the .env file itself to learn which broker .env sets
 # (os.environ holds whichever broker was logged in last). Point it at a file
 # that does not exist, so no test reads the operator's broker keys and every

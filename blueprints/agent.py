@@ -54,6 +54,7 @@ from flask import Blueprint, Response, jsonify, request, session, stream_with_co
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from database import agent_db, agent_engines_db
+from database.agent_vault import SecretUnreadable, unreadable_sentence
 from database.auth_db import get_api_key_for_tradingview
 from database.settings_db import get_analyze_mode
 from limiter import limiter
@@ -881,11 +882,14 @@ def test_model(model_id: int):
         return _test_engine_model(row, _current_user())
 
     provider_kind = row.provider_kind
-    api_key, secret_name = agent_db.resolve_api_key(model_id, provider_kind)
-
-    config_error = providers.validate_provider_config(
-        provider_kind, row.model_name, row.base_url, has_key=bool(api_key)
-    )
+    try:
+        api_key, secret_name = agent_db.resolve_api_key(model_id, provider_kind)
+        config_error = providers.validate_provider_config(
+            provider_kind, row.model_name, row.base_url, has_key=bool(api_key)
+        )
+    except SecretUnreadable:
+        api_key, secret_name = None, None
+        config_error = unreadable_sentence("The API key for this model")
     if config_error:
         agent_db.record_model_test(model_id, False, config_error)
         return _ok(

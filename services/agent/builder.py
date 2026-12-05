@@ -53,6 +53,7 @@ from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
 from database import agent_db
+from database.agent_vault import SecretUnreadable, unreadable_sentence
 from database.engine_factory import create_db_engine
 from services.agent import chatgpt_oauth, chatgpt_plan, prompts, settings
 from services.agent import tools as agent_tools
@@ -407,7 +408,10 @@ def resolve_model(model_id: int | str | None = None) -> ResolvedModel:
 
     # The key is fetched only to learn whether one exists. The plaintext is not
     # returned to the caller and does not leave this function.
-    api_key, secret_name = agent_db.resolve_api_key(row_id, kind)
+    try:
+        api_key, secret_name = agent_db.resolve_api_key(row_id, kind)
+    except SecretUnreadable:
+        raise MissingCredential(unreadable_sentence(f"The API key for {display_name}")) from None
     has_key = bool(api_key)
     del api_key
 
@@ -652,7 +656,12 @@ def build_model(resolved: ResolvedModel, *, reasoning_effort: str | None = None)
     # a plaintext credential brought into a frame for no reason.
     api_key = None
     if resolved.has_key:
-        api_key = agent_db.get_api_key_for_model(resolved.id, resolved.provider_kind)
+        try:
+            api_key = agent_db.get_api_key_for_model(resolved.id, resolved.provider_kind)
+        except SecretUnreadable:
+            raise MissingCredential(
+                unreadable_sentence(f"The API key for {resolved.display_name}")
+            ) from None
         if not api_key:
             raise MissingCredential(
                 f"The API key for {resolved.display_name} could not be read. "
