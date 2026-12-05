@@ -63,7 +63,7 @@ QUERY_TIMEOUT_S = 5.0
 #: Memory one query may use.
 MEMORY_LIMIT = "256MB"
 
-_CONFIG = {
+_CONFIG: dict[str, str | int | bool] = {
     "threads": 1,
     "memory_limit": MEMORY_LIMIT,
     "temp_directory": "",

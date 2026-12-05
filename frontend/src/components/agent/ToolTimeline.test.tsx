@@ -15,7 +15,7 @@ const page = (id: string, n: number): ToolCall => ({
 function openStep(name: RegExp) {
   const step = screen.getByLabelText(name)
   fireEvent.click(step)
-  return step.closest('details') as HTMLElement
+  return step.closest('[data-testid="tool-step"]') as HTMLElement
 }
 
 describe('ToolTimeline', () => {

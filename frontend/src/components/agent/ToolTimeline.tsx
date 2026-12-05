@@ -17,7 +17,7 @@
  */
 
 import { Check, ChevronRight, Circle, Loader2, X } from 'lucide-react'
-import { type MouseEvent, memo, useMemo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import type { ToolCall } from '@/api/agent'
 import {
   Table,
@@ -246,26 +246,21 @@ const ToolStep = memo(function ToolStep({ tool, live }: StepProps) {
   const label = toolStepLabel(tool)
   const status = stepStatus(tool, live)
   const failed = tool.ok === false
-  // The open state lives here rather than in the element, so the details are
-  // built only while they are shown.
-  const toggle = (event: MouseEvent) => {
-    event.preventDefault()
-    setOpen((was) => !was)
-  }
   return (
-    <details
-      open={open}
+    <div
       className={cn(
-        'group/step w-fit max-w-full rounded-xl border border-border bg-card text-[13px]',
+        'w-fit max-w-full rounded-xl border border-border bg-card text-[13px]',
         open && 'w-[min(38rem,100%)]'
       )}
       data-testid="tool-step"
     >
-      <summary
-        onClick={toggle}
+      <button
+        type="button"
+        onClick={() => setOpen((was) => !was)}
+        aria-expanded={open}
         aria-label={`${label} · ${status} · Tool details`}
         className={cn(
-          'flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-xl px-3 py-1.5 hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden',
+          'flex min-h-8 w-full items-center gap-2 rounded-xl px-3 py-1.5 text-left hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
           failed ? 'text-destructive' : 'text-muted-foreground'
         )}
       >
@@ -277,9 +272,9 @@ const ToolStep = memo(function ToolStep({ tool, live }: StepProps) {
           className={cn('ml-auto h-3.5 w-3.5 shrink-0 transition-transform', open && 'rotate-90')}
           aria-hidden
         />
-      </summary>
+      </button>
       {open && <StepDetails tool={tool} label={label} live={live} />}
-    </details>
+    </div>
   )
 }, sameStep)
 

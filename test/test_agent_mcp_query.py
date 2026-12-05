@@ -44,7 +44,9 @@ class TestAnswers:
     def test_names_that_differ_only_in_case_stay_distinct(self):
         typed = column_types(["High", "high", ""], [[1, 2, "x"]])
         assert [name for name, _type in typed] == ["High", "high_2", "column_3"]
-        result = run_query(["High", "high"], [[1, 2]], "SELECT high_2 FROM result", max_chars=BUDGET)
+        result = run_query(
+            ["High", "high"], [[1, 2]], "SELECT high_2 FROM result", max_chars=BUDGET
+        )
         assert result.rows == [[2]]
 
     def test_nested_and_mixed_values_are_json_text(self):
