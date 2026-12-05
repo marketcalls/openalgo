@@ -19,6 +19,8 @@ arrives (every mode exits on stdin EOF, as the real CLI does):
   successful ``result`` with usage
 - ``stream``: ``deltas`` text deltas (2000 by default), then the result
 - ``reasoning``: two thinking deltas, then the happy answer
+- ``compacted``: the ``compact_boundary`` system message 2.1.336 writes when it
+  condenses its own session, then the happy answer
 - ``hang``: ``init`` and one delta, then nothing until stdin closes
 - ``exit-early``: ``init`` and one delta, then exit 3
 - ``malformed``: two lines that are not JSON and one line over 1 MiB, then the
@@ -529,6 +531,17 @@ def play(mode: str, session: str, settings: dict, mounts: Mounts, prompt: str) -
     elif mode == "reasoning":
         delta("thinking_delta", "Thinking it ")
         delta("thinking_delta", "through.")
+        answer(session)
+    elif mode == "compacted":
+        send(
+            {
+                "type": "system",
+                "subtype": "compact_boundary",
+                "session_id": session,
+                "uuid": "compact-1",
+                "compact_metadata": {"trigger": "auto", "pre_tokens": 180000},
+            }
+        )
         answer(session)
     elif mode in ("hang", "spawns-grandchild"):
         delta("text_delta", "Working")

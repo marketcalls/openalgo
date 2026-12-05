@@ -232,10 +232,10 @@ def _clip(text: str, limit: int) -> str:
 def _tool_line(tool: Mapping[str, Any]) -> str:
     name = str(tool.get("name") or "tool")
     args = tool.get("args")
-    shown = _clip(str(args), MAX_TOOL_CHARS) if args else ""
     ok = tool.get("ok")
     outcome = "no result" if ok is None else "ok" if ok else "failed"
-    return f"  - {name} {shown} ({outcome})".rstrip()
+    parts = [name, _clip(str(args), MAX_TOOL_CHARS) if args else "", f"({outcome})"]
+    return "  - " + " ".join(part for part in parts if part)
 
 
 def transcript(rows: Iterable[Mapping[str, Any]]) -> str:
@@ -474,8 +474,17 @@ def fold_now(conversation_id: int, model_id: int | str | None) -> tuple[dict | N
     return None, "failed"
 
 
-def has_something_to_fold(conversation_id: int) -> bool:
-    """Whether a fold by hand would fold anything."""
+#: Why the operator's request to compact now is refused.
+REFUSED_AWAITING_APPROVAL = "awaiting_approval"
+REFUSED_TOO_SHORT = "too_short"
+
+
+def refusal_by_hand(conversation_id: int) -> str | None:
+    """Why a fold at the operator's request cannot run now, or None when it can."""
     fold_row = agent_db.latest_compaction(conversation_id)
     rows = agent_db.turn_rows(conversation_id, from_id=_first_kept(fold_row))
-    return sum(1 for row in rows if row["role"] == "user") > KEEP_BY_HAND
+    if _paused(rows):
+        return REFUSED_AWAITING_APPROVAL
+    if sum(1 for row in rows if row["role"] == "user") <= KEEP_BY_HAND:
+        return REFUSED_TOO_SHORT
+    return None

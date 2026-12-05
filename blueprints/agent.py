@@ -2962,7 +2962,14 @@ def compact_conversation(conversation_id: int):
         builder.resolve_model(body.get("model_id"))
     except builder.AgentBuildError as exc:
         return _build_error(exc)
-    if not compaction.has_something_to_fold(conversation_id):
+    refusal = compaction.refusal_by_hand(conversation_id)
+    if refusal == compaction.REFUSED_AWAITING_APPROVAL:
+        return _error(
+            "Answer the order waiting for your approval first, then summarize.",
+            409,
+            {"kind": "input"},
+        )
+    if refusal is not None:
         return _error(
             "There is nothing to summarize yet: this chat is still short.", 409, {"kind": "input"}
         )

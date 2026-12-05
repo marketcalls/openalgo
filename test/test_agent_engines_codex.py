@@ -407,6 +407,15 @@ class TestTurns:
         assert text(frames, "reasoning") == "Thinking it through."
         assert text(frames) == ANSWER
 
+    def test_a_condensed_thread_is_a_compaction_frame(self, engines):
+        set_knobs(engines.home, "codex", turn="compacted")
+
+        frames, _ = play(request())
+
+        (frame,) = [frame for frame in frames if frame["type"] == "compaction"]
+        assert frame["by"] == "engine"
+        assert text(frames) == ANSWER
+
     def test_each_message_after_the_first_starts_a_paragraph(self, engines):
         set_knobs(engines.home, "codex", turn="messages")
 
