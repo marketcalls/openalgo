@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import base64
 import ipaddress
+import time
 from collections.abc import Callable, Mapping, MutableMapping
 from dataclasses import dataclass
 from socket import socket as Socket
@@ -53,8 +54,14 @@ HEAD_LIMIT_S = 10.0
 CONNECT_LIMIT_S = 20.0
 #: How often a tunnel looks up from its sockets to see the guard closed.
 TICK_S = 1.0
+#: Seconds the host name's addresses are reused. Every turn with the web opens
+#: a guard, and on macOS resolving the host name can wait several seconds on
+#: multicast DNS; the interfaces are still listed for every guard.
+HOST_NAME_TTL_S = 600.0
 _CHUNK = 65536
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
+_host_name_lock = real_threading.Lock()
+_host_name_found: tuple[float, frozenset[str]] | None = None
 
 
 class Refused(Exception):
@@ -93,12 +100,26 @@ def own_addresses() -> frozenset[str]:
                     found.add(str(entry.address).split("%", 1)[0])
     except (OSError, psutil.Error):
         logger.warning("Could not list this machine's network interfaces")
+    return frozenset(found | _host_name_addresses())
+
+
+def _host_name_addresses() -> frozenset[str]:
+    """What this machine's host name resolves to, looked up at most every :data:`HOST_NAME_TTL_S`."""
+    global _host_name_found
+    with _host_name_lock:
+        cached = _host_name_found
+    if cached is not None and time.monotonic() - cached[0] < HOST_NAME_TTL_S:
+        return cached[1]
+    found: set[str] = set()
     try:
         for info in _socket.getaddrinfo(_socket.gethostname(), None):
             found.add(str(info[4][0]).split("%", 1)[0])
     except OSError:
         pass
-    return frozenset(found)
+    addresses = frozenset(found)
+    with _host_name_lock:
+        _host_name_found = (time.monotonic(), addresses)
+    return addresses
 
 
 @dataclass(frozen=True)

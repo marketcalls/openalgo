@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import socket
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -390,3 +391,44 @@ def test_the_program_environment_names_the_guard_and_no_exception():
 
 def test_this_machines_addresses_include_loopback():
     assert "127.0.0.1" in egress.own_addresses()
+
+
+class FakeAddr:
+    def __init__(self, address: str) -> None:
+        self.family = socket.AF_INET
+        self.address = address
+
+
+def test_the_host_name_is_resolved_once_a_window_and_interfaces_every_time(monkeypatch):
+    clock = [1000.0]
+    lookups: list[str] = []
+    interfaces = {"en0": [FakeAddr(PUBLIC_V4)]}
+
+    def getaddrinfo(host, _port):
+        lookups.append(host)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("198.51.100.7", 0))]
+
+    monkeypatch.setattr(egress, "_host_name_found", None)
+    monkeypatch.setattr(egress, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(egress._socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(egress.psutil, "net_if_addrs", lambda: interfaces)
+
+    assert egress.own_addresses() == {PUBLIC_V4, "198.51.100.7"}
+    interfaces["en1"] = [FakeAddr("203.0.113.9")]
+    clock[0] += egress.HOST_NAME_TTL_S - 1
+    assert egress.own_addresses() == {PUBLIC_V4, "203.0.113.9", "198.51.100.7"}
+    assert len(lookups) == 1
+
+    clock[0] += 2
+    egress.own_addresses()
+    assert len(lookups) == 2
+
+
+def test_a_host_name_that_does_not_resolve_leaves_the_interfaces(monkeypatch):
+    def getaddrinfo(_host, _port):
+        raise socket.gaierror("no such name")
+
+    monkeypatch.setattr(egress, "_host_name_found", None)
+    monkeypatch.setattr(egress._socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(egress.psutil, "net_if_addrs", lambda: {"en0": [FakeAddr(PUBLIC_V4)]})
+    assert egress.own_addresses() == {PUBLIC_V4}
