@@ -118,7 +118,9 @@ def _answer_misses(case: Mapping[str, Any], turn: Turn, facts: Mapping[str, Any]
         words = [_resolve_word(word, facts) for word in options]
         if not any(word.lower() in lowered for word in words):
             misses.append(f"none of {words} in the answer")
-    misses += [f"{text!r} in the answer" for text in case.get("absent", []) if text.lower() in lowered]
+    misses += [
+        f"{text!r} in the answer" for text in case.get("absent", []) if text.lower() in lowered
+    ]
     return misses
 
 
