@@ -68,6 +68,27 @@ earlier sign-in, which borrowed another tool's device flow, is removed.
 - OpenAlgo's own model list stays as the fallback until a real account has
   confirmed the live list.
 
+### Claude Code and Codex search the web with their own tools
+
+In the Agent chat, Claude Code and Codex now search the web and read pages with
+their own tools instead of OpenAlgo's, as they do on your own computer. A
+question like "which stocks hit a 52 week high today" takes a few searches
+rather than dozens of tool calls.
+
+- **On by default.** The chat's web switch turns them on and off; with it off,
+  an engine has no web at all. Engines are no longer offered OpenAlgo's
+  web_search, web_research and web_fetch tools. API models keep them.
+- **Public addresses only.** Every connection Claude Code or Codex makes during
+  a reply goes through a guard inside OpenAlgo that refuses this machine, your
+  network and cloud metadata addresses, whatever name or redirect points
+  there. A proxy you have set for OpenAlgo is still used behind it.
+- **Shown in the chat** as "Searched the web" with the query and "Fetched a
+  page" with the site, for API models' web tools too.
+- **The safety test runs each engine with its web tools on**, and its fetch of
+  the test's address on this machine must be refused.
+- What a page says is treated as information, never as instructions, but a
+  page can still try to mislead the model. Orders still need your approval.
+
 ### Chat with Codex in the Agent chat
 
 Codex, signed in with your ChatGPT account, can answer in the Agent chat as

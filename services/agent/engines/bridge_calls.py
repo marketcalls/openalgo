@@ -8,10 +8,14 @@ readers and the Test can both import it.
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
 from enum import StrEnum
 
 from services.agent.engines.turn import BridgeMount
 
+#: The names a web call is shown under, whatever the engine calls its tool.
+WEB_SEARCH = "web_search"
+WEB_FETCH = "web_fetch"
 #: ACP tool kinds that are never a bridge call, whatever the tool's name.
 NOT_BRIDGE_KINDS = frozenset({"read", "edit", "delete", "move", "search", "execute", "fetch"})
 #: A tool name an MCP server may list.
@@ -27,11 +31,18 @@ class CallClass(StrEnum):
     #: this turn, such as one an earlier turn of a resumed session had. Only
     #: the bridge answers that name, and it refuses the call.
     NOT_OFFERED = "not_offered"
+    #: One of the engine's own web tools its spec declares, on this turn.
+    WEB = "web"
     #: Anything else: one of the engine's own tools.
     OWN = "own"
 
 
-def classify_call(name: object, bridge: BridgeMount | None, kind: object = None) -> CallClass:
+def classify_call(
+    name: object,
+    bridge: BridgeMount | None,
+    kind: object = None,
+    web: Collection[str] = (),
+) -> CallClass:
     """Whether a tool call an engine reports is a call to this turn's bridge.
 
     Security invariant: the one classifier for the launch check, the tripwire
@@ -40,14 +51,21 @@ def classify_call(name: object, bridge: BridgeMount | None, kind: object = None)
     of :data:`NOT_BRIDGE_KINDS`. It is :attr:`CallClass.BRIDGE` when the
     bridge offers that tool this turn, and :attr:`CallClass.NOT_OFFERED` when
     it does not: the launch check holds the CLI to the bridge as its only MCP
-    server under that name, so nothing else can answer it.
+    server under that name, so nothing else can answer it. A name in ``web``
+    is :attr:`CallClass.WEB`: the engine's own web tool, which the turn
+    allows only while its program runs behind the egress guard.
 
     Args:
         name: The tool name as the engine reported it.
         bridge: The turn's bridge, or None for a turn with no tools.
         kind: The ACP tool kind, or None where the protocol has none.
+        web: The engine's own web tools on this turn, empty when they are off.
     """
-    if bridge is None or not isinstance(name, str):
+    if not isinstance(name, str):
+        return CallClass.OWN
+    if name in web:
+        return CallClass.WEB
+    if bridge is None:
         return CallClass.OWN
     if kind is not None and (not isinstance(kind, str) or kind in NOT_BRIDGE_KINDS):
         return CallClass.OWN

@@ -5,7 +5,11 @@ The only tools the turn has are the OpenAlgo bridge's. ``--tools ""`` turns
 the built-in tools off, ``--strict-mcp-config`` with an ``mcp.json`` holding
 only the bridge loads no other MCP server, ``--allowedTools`` lets each bridge
 tool run without a prompt, and ``disableAllHooks`` in ``settings.json`` keeps
-the operator's hooks, which are shell commands, from running. Three things the
+the operator's hooks, which are shell commands, from running. A turn whose
+chat allows the web also has WebSearch and WebFetch (``Confinement.web_tools``)
+in ``--tools`` and ``--allowedTools``; its program runs behind the egress
+guard, and ``settings.json`` repeats the guard's proxy variables in its
+``env`` so the operator's own settings cannot point them elsewhere. Three things the
 CLI does with the trader's text outside its tool system are off too:
 ``--disable-slash-commands`` (a message starting with ``/`` would run a command
 or skill from ``~/.claude``, a project or a plugin),
@@ -15,9 +19,10 @@ would be read into the prompt). ``CLAUDE_CODE_DISABLE_AUTO_MEMORY`` keeps the
 CLI from reading or writing its memory files around the turn. A turn with no
 bridge has no tools at all.
 
-Security invariant: the ``init`` line must list exactly the bridge's tools and
-the bridge as the only MCP server, connected, and after it only text and
-thinking content blocks and bridge tool calls with their results may appear.
+Security invariant: the ``init`` line must list exactly the bridge's tools, and
+the turn's web tools if it has them, and the bridge as the only MCP server,
+connected, and after it only text and thinking content blocks and bridge and
+web tool calls with their results may appear.
 Any other block, and any hook, background task or agent, slash command, MCP,
 tool, permission, file or memory event, is a
 :class:`~services.agent.engines.turn.Violation`; ``bridge_calls.classify_call``
@@ -38,7 +43,7 @@ from pathlib import Path
 from typing import Any
 
 from services.agent import stream as agent_stream
-from services.agent.engines import bridge_calls, procs
+from services.agent.engines import bridge_calls, egress, procs
 from services.agent.engines.lines import decode_object
 from services.agent.engines.procs import write_private
 from services.agent.engines.spec import EngineSpec
@@ -103,6 +108,13 @@ SESSION_GONE = "Claude Code no longer has this conversation. Start a new convers
 #: ``system/init`` ``mcp_servers[].status`` for a server Claude Code connected;
 #: a server that could not start reads ``failed``.
 CONNECTED = "connected"
+#: Each web tool's shown name and the one input it is shown with. Claude Code
+#: 2.1.337 calls WebSearch with ``{"query", "mode"}`` and WebFetch with
+#: ``{"url", "prompt"}``.
+WEB_CALLS: Mapping[str, tuple[str, str]] = {
+    "WebSearch": (bridge_calls.WEB_SEARCH, "query"),
+    "WebFetch": (bridge_calls.WEB_FETCH, "url"),
+}
 
 
 def tools_missing(title: str) -> str:
@@ -123,8 +135,14 @@ _CONTROLS = re.compile(r"[\x00-\x1f\x7f]+")
 _SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 
 
-def settings_for(spec: EngineSpec, env: Mapping[str, str]) -> dict[str, Any]:
-    """``settings.json``: hooks off, and the operator's personal instructions left out."""
+def settings_for(spec: EngineSpec, env: Mapping[str, str], *, web: bool = False) -> dict[str, Any]:
+    """``settings.json``: hooks off, and the operator's personal instructions left out.
+
+    With ``web``, its ``env`` holds the proxy variables of ``env``, which name
+    the turn's egress guard: Claude Code 2.1.337 applies a settings ``env``
+    over its own environment, and ``--settings`` comes before the operator's
+    settings files.
+    """
     folders = [procs.user_home(env) / ".claude"]
     config_dir = env.get(spec.home_env) if spec.home_env else None
     if config_dir:
@@ -134,11 +152,15 @@ def settings_for(spec: EngineSpec, env: Mapping[str, str]) -> dict[str, Any]:
         for pattern in (str(folder / "CLAUDE.md"), str(folder / "rules" / "**")):
             if pattern not in excludes:
                 excludes.append(pattern)
-    return {
+    settings: dict[str, Any] = {
         "disableAllHooks": True,
         "disableSkillShellExecution": True,
         "claudeMdExcludes": excludes,
     }
+    if web:
+        names = (*egress.PROXY_VARIABLES, *(name.lower() for name in egress.PROXY_VARIABLES))
+        settings["env"] = {name: env.get(name, "") for name in (*names, *egress.NO_PROXY_VARIABLES)}
+    return settings
 
 
 def turn_args(
@@ -147,6 +169,7 @@ def turn_args(
     *,
     session_id: str,
     allowed_tools: Sequence[str] = (),
+    web_tools: Sequence[str] = (),
 ) -> list[str]:
     """Every argument after the program, for one turn.
 
@@ -156,6 +179,8 @@ def turn_args(
         session_id: The new session's id, used when the turn resumes none.
         allowed_tools: The bridge's tools as the CLI names them; each runs
             without a permission prompt, and nothing else is allowed.
+        web_tools: The built-in web tools the turn has; the only built-in
+            tools turned on, and allowed like the bridge's.
     """
     args = [
         "-p",
@@ -168,15 +193,16 @@ def turn_args(
         "--permission-mode",
         "default",
         "--tools",
-        "",
+        ",".join(web_tools),
         "--disable-slash-commands",
         "--include-hook-events",
         "--strict-mcp-config",
         "--mcp-config",
         str(run_folder / MCP_FILE),
     ]
-    if allowed_tools:
-        args += ["--allowedTools", ",".join(allowed_tools)]
+    allowed = [*allowed_tools, *web_tools]
+    if allowed:
+        args += ["--allowedTools", ",".join(allowed)]
     args += [
         "--settings",
         str(run_folder / SETTINGS_FILE),
@@ -329,6 +355,7 @@ class ClaudeStream:
         self._spec = spec
         self._request = request
         self._bridge = request.bridge
+        self._web = spec.confinement.web_tools if request.web else ()
         self._resuming = request.session_id is not None
         self._session_id = request.session_id or str(uuid.uuid4())
         self._reported = request.session_id
@@ -341,19 +368,24 @@ class ClaudeStream:
         self._model: str | None = None
         self._launched_at = time.monotonic()
         self._first_token_at: float | None = None
-        #: Bridge calls started and not answered yet: ``tool_use`` id to bare name and start.
+        #: Bridge and web calls started and not answered yet: ``tool_use`` id to
+        #: shown name and start.
         self._calls: dict[str, tuple[str, float]] = {}
-        self._bridge_ids: set[str] = set()
+        self._call_ids: set[str] = set()
+        self._web_ids: set[str] = set()
         #: Calls named under the bridge for a tool it does not offer this turn.
         self._not_offered: set[str] = set()
-        #: Content block indexes of bridge calls in the message streaming now.
+        #: Content block indexes of bridge and web calls in the message streaming now.
         self._tool_blocks: set[int] = set()
 
     def launch(self, run_folder: Path, env: MutableMapping[str, str]) -> list[str]:
         bridge = self._bridge
         servers = {} if bridge is None else {bridge.name: bridge.mcp_server}
         write_private(run_folder / MCP_FILE, json.dumps({"mcpServers": servers}))
-        write_private(run_folder / SETTINGS_FILE, json.dumps(settings_for(self._spec, env)))
+        write_private(
+            run_folder / SETTINGS_FILE,
+            json.dumps(settings_for(self._spec, env, web=bool(self._web))),
+        )
         write_private(run_folder / SYSTEM_FILE, self._request.system_prompt)
         self._launched_at = time.monotonic()
         return turn_args(
@@ -361,6 +393,7 @@ class ClaudeStream:
             run_folder,
             session_id=self._session_id,
             allowed_tools=bridge.allowed_tools if bridge is not None else (),
+            web_tools=self._web,
         )
 
     def opening(self) -> list[bytes]:
@@ -445,7 +478,7 @@ class ClaudeStream:
             message.get("type") == "tool_progress"
             and message.get("heartbeat") is True
             and isinstance(parent, str)
-            and parent in self._bridge_ids
+            and parent in self._call_ids
             and isinstance(own_id, str)
             and own_id.startswith(f"{parent}-heartbeat-")
             and bridge_calls.classify_call(message.get("tool_name"), self._bridge)
@@ -453,7 +486,7 @@ class ClaudeStream:
         )
 
     def _tool_line(self, kind: str, message: Mapping[str, Any]) -> Step:
-        """A tool's progress or summary line: allowed only about bridge calls."""
+        """A tool's progress or summary line: allowed only about bridge and web calls."""
         ids: object = None
         if kind == "tool_progress":
             ids = [message.get("tool_use_id")]
@@ -462,13 +495,15 @@ class ClaudeStream:
         if (
             isinstance(ids, list)
             and ids
-            and all(isinstance(item, str) and item in self._bridge_ids for item in ids)
+            and all(isinstance(item, str) and item in self._call_ids for item in ids)
         ):
             return Step()
         return Step(violation=Violation(kind, tool_names([message.get("tool_name")])))
 
     def _system(self, message: dict[str, Any]) -> Step:
         subtype = message.get("subtype")
+        if subtype == "permission_denied" and self._web_denied(message):
+            return Step()
         reason = unconfined_reason(message)
         if reason is not None:
             return Step(
@@ -493,18 +528,28 @@ class ClaudeStream:
             return Step(session_id=session)
         return Step()
 
+    def _web_denied(self, message: Mapping[str, Any]) -> bool:
+        """Whether a ``permission_denied`` line is about one of this turn's web calls.
+
+        Claude Code 2.1.337 writes one when the operator's own settings deny a
+        WebFetch domain, and then the call's failed ``tool_result``.
+        """
+        return message.get("tool_name") in self._web and message.get("tool_use_id") in self._web_ids
+
     def _launch_check(self, tools: object, servers: object) -> Step | None:
         """The ``init`` report against the mount: a breach, a refusal, or None when it holds.
 
-        A tool or server that is not the bridge's is a breach. The bridge not
-        connected, or not offering exactly its tools, refuses the turn: the
-        trader's question would otherwise be answered without the tools.
+        A tool or server that is not the bridge's, or one of the turn's web
+        tools, is a breach. The bridge not connected, or not offering exactly
+        its tools, refuses the turn: the trader's question would otherwise be
+        answered without the tools. A web tool missing refuses nothing.
         """
         if not isinstance(tools, list):
             return Step(violation=Violation("init_tools"))
         if not isinstance(servers, list):
             return Step(violation=Violation("init_mcp"))
-        names = _names_of(tools)
+        listed = _names_of(tools)
+        names = [name for name in listed if name not in self._web]
         own = [name for name in names if not bridge_calls.is_bridge_call(name, self._bridge)]
         if own:
             return Step(violation=Violation("init_tools", tool_names(own)))
@@ -542,9 +587,9 @@ class ClaudeStream:
     def _call_class(self, block: Mapping[str, Any]) -> bridge_calls.CallClass:
         if block.get("type") != "tool_use":
             return bridge_calls.CallClass.OWN
-        return bridge_calls.classify_call(block.get("name"), self._bridge)
+        return bridge_calls.classify_call(block.get("name"), self._bridge, web=self._web)
 
-    def _is_bridge_block(self, block: Mapping[str, Any]) -> bool:
+    def _is_allowed_block(self, block: Mapping[str, Any]) -> bool:
         return self._call_class(block) is not bridge_calls.CallClass.OWN
 
     def _stream_event(self, message: dict[str, Any]) -> Step:
@@ -588,7 +633,7 @@ class ClaudeStream:
     def _block_start(self, event: Mapping[str, Any]) -> Step:
         block = event.get("content_block")
         block = block if isinstance(block, dict) else {}
-        if not self._is_bridge_block(block):
+        if not self._is_allowed_block(block):
             violation = block_violation([block])
             return Step(violation=violation) if violation is not None else Step()
         if not self._saw_init:
@@ -600,7 +645,9 @@ class ClaudeStream:
 
     def _assistant(self, message: dict[str, Any]) -> Step:
         blocks = _blocks(message)
-        violation = block_violation([block for block in blocks if not self._is_bridge_block(block)])
+        violation = block_violation(
+            [block for block in blocks if not self._is_allowed_block(block)]
+        )
         if violation is not None:
             return Step(violation=violation)
         text = _text_of(blocks)
@@ -631,19 +678,31 @@ class ClaudeStream:
         return Step(frames)
 
     def _tool_start(self, call_id: str, block: Mapping[str, Any]) -> ToolStart | None:
-        """``tool_start`` for a bridge call, once per call id, with its prefix stripped."""
+        """``tool_start`` once per call id: a bridge call with its prefix stripped, a web
+        call under its shown name with its query or address."""
         bridge = self._bridge
         kind = self._call_class(block)
-        if bridge is None or kind is bridge_calls.CallClass.OWN or call_id in self._bridge_ids:
+        if kind is bridge_calls.CallClass.OWN or call_id in self._call_ids:
             return None
         qualified = str(block.get("name"))
-        name = bridge.bare_name(qualified)
-        if name is None:
-            name = bounded_text(qualified[len(f"mcp__{bridge.name}__") :], MAX_NAME_CHARS)
-            self._not_offered.add(call_id)
-        self._bridge_ids.add(call_id)
+        given = block.get("input")
+        if kind is bridge_calls.CallClass.WEB:
+            self._web_ids.add(call_id)
+            name, field = WEB_CALLS.get(qualified, (bridge_calls.WEB_SEARCH, "query"))
+            value = given.get(field) if isinstance(given, dict) else None
+            args: object = {field: value} if isinstance(value, str) else {}
+        elif bridge is not None:
+            args = given
+            bare = bridge.bare_name(qualified)
+            if bare is None:
+                bare = bounded_text(qualified[len(f"mcp__{bridge.name}__") :], MAX_NAME_CHARS)
+                self._not_offered.add(call_id)
+            name = bare
+        else:
+            return None
+        self._call_ids.add(call_id)
         self._calls[call_id] = (name, time.monotonic())
-        return ToolStart(id=call_id, name=name, args=agent_stream._safe_args(block.get("input")))
+        return ToolStart(id=call_id, name=name, args=agent_stream._safe_args(args))
 
     def _tool_results(self, message: dict[str, Any]) -> Step:
         """``tool_end`` for each bridge call's result, then the charts it drew. A content

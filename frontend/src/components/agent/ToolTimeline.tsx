@@ -52,6 +52,44 @@ export function humanizeToolName(name: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
+/** How a call reads in the timeline: a plain label, and what it was about. */
+export interface ToolLabel {
+  label: string
+  detail: string | null
+}
+
+function stringArg(args: ToolCall['args'], key: string): string | null {
+  const value = args?.[key]
+  return typeof value === 'string' && value.trim() ? value.trim() : null
+}
+
+function siteOf(url: string | null): string | null {
+  if (!url) return null
+  try {
+    return new URL(url).hostname.replace(/^www\./, '') || null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Label a call. A web search and a page read, whether an engine's own or
+ * OpenAlgo's, read as what they did, with the query or the site; every other
+ * tool keeps its humanized name.
+ *
+ * @param tool - The call's name and arguments.
+ * @returns The label and its detail, or a null detail when there is none.
+ */
+export function toolLabel(tool: Pick<ToolCall, 'name' | 'args'>): ToolLabel {
+  if (tool.name === 'web_search') {
+    return { label: 'Searched the web', detail: stringArg(tool.args, 'query') }
+  }
+  if (tool.name === 'web_fetch') {
+    return { label: 'Fetched a page', detail: siteOf(stringArg(tool.args, 'url')) }
+  }
+  return { label: humanizeToolName(tool.name), detail: null }
+}
+
 /**
  * Render a duration the way a timeline should: short, and never false.
  *
@@ -209,6 +247,7 @@ function ToolRow({ tool }: { tool: ToolCall }) {
     [tool.ok, tool.result]
   )
   const duration = formatDuration(tool.duration)
+  const { label, detail } = toolLabel(tool)
   const hasArgs = tool.args !== undefined && Object.keys(tool.args).length > 0
   const hasResult = tool.result !== undefined && tool.result !== null
 
@@ -223,7 +262,8 @@ function ToolRow({ tool }: { tool: ToolCall }) {
           aria-hidden
         />
         <StatusIcon tool={tool} />
-        <span className="truncate font-medium text-foreground">{humanizeToolName(tool.name)}</span>
+        <span className="shrink-0 font-medium text-foreground">{label}</span>
+        {detail && <span className="min-w-0 truncate text-muted-foreground">{detail}</span>}
         {tool.ok === false && (
           <span className="shrink-0 text-[11px] text-red-600 dark:text-red-500">failed</span>
         )}
@@ -272,8 +312,9 @@ export function ToolTimeline({ tools, className }: ToolTimelineProps) {
 
   const running = tools.find((tool) => tool.ok === undefined)
   const failed = tools.filter((tool) => tool.ok === false).length
-  const label = running
-    ? humanizeToolName(running.name)
+  const runningLabel = running ? toolLabel(running) : null
+  const label = runningLabel
+    ? [runningLabel.label, runningLabel.detail].filter(Boolean).join(': ')
     : `${tools.length} tool call${tools.length === 1 ? '' : 's'}`
 
   return (

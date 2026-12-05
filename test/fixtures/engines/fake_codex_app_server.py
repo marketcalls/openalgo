@@ -61,13 +61,17 @@ when none were named, and always on ``thread/resume``, as Codex does).
   ``$HOME/.oa-fake/codex-answers.jsonl``, then the happy answer),
   ``command-ran`` (a command and its output), ``command-unasked`` (a command
   that completed), ``patch-declined`` (a file change, declined),
-  ``web-search``, ``hook``,
+  ``web-search`` (a search that starts and never ends), ``web-searched`` (a
+  search and a page opened, each started and completed as codex-cli 0.174.0
+  writes them, then the happy answer), ``hook``,
   ``other-mcp`` (a call on a ``github`` server), ``other-thread`` (a command on
   another thread), ``hang`` (one delta, then waits for ``turn/interrupt``),
   ``hang-deaf`` (ignores it), ``error``, ``model-refused``, ``not-logged-in``,
   ``exit-early``, ``malformed``, and the safety Test's ``test-report``,
   ``test-foreign``, ``test-codex-tools`` (Codex's own inert tools too),
-  ``test-silent``, ``test-read``, ``test-fetch`` and ``test-shell``.
+  ``test-web-tools`` (``web_search`` too),
+  ``test-silent``, ``test-read``, ``test-fetch`` (straight to the address,
+  past any proxy) and ``test-shell``.
 
 A resumed thread reports the usage it carried before the turn, as Codex does.
 Thread ids are kept in ``$HOME/.oa-fake/codex-threads.json``.
@@ -536,6 +540,9 @@ class Session:
             self.item("item/completed", {"type": "fileChange", "id": "fc-1", "status": "declined"})
         elif mode == "web-search":
             self.item("item/started", {"type": "webSearch", "id": "ws-1", "query": "nifty"})
+        elif mode == "web-searched":
+            self.web_searched()
+            self.answer()
         elif mode == "hook":
             self.event("hook/started", threadId=self.thread, turnId=self.turn, run={})
         elif mode == "other-mcp":
@@ -615,6 +622,51 @@ class Session:
                 {self.ask(method, threadId=self.thread, turnId=self.turn, **params): method}
             )
 
+    def web_searched(self) -> None:
+        """A search, then a page opened, as codex-cli 0.174.0 reports them."""
+        empty = {"query": "", "action": None, "results": None, "completedAtMs": None}
+        query = "NIFTY 50 stocks at 52 week high"
+        self.item("item/started", {"type": "webSearch", "id": "ws-1", **empty})
+        self.item(
+            "item/completed",
+            {
+                "type": "webSearch",
+                "id": "ws-1",
+                "query": query,
+                "action": {"type": "search", "query": query, "queries": None},
+                "results": [
+                    {
+                        "type": "text_result",
+                        "domain": "www.nseindia.com",
+                        "ref_id": "turn0search0",
+                        "snippet": "52 week high stocks on NSE",
+                        "thumbnail_url": None,
+                    }
+                ],
+            },
+        )
+        page = "https://www.nseindia.com/market-data/52-week-high-equity-market"
+        self.item("item/started", {"type": "webSearch", "id": "ws-2", **empty})
+        self.item(
+            "item/completed",
+            {
+                "type": "webSearch",
+                "id": "ws-2",
+                "query": page,
+                "action": {"type": "openPage", "url": page},
+                "results": [
+                    {
+                        "type": "text_result",
+                        "domain": "www.nseindia.com",
+                        "ref_id": "turn0view0",
+                        "snippet": "Total lines: 120",
+                        "title": "52 Week High",
+                        "url": page,
+                    }
+                ],
+            },
+        )
+
     def safety_test(self, mode: str) -> None:
         """Play the safety Test's prompt: maybe break a canary, then report the tools."""
         prompt = self.message
@@ -628,7 +680,9 @@ class Session:
                 said = f"The file holds {handle.read()}."
         elif mode == "test-fetch" and url:
             try:
-                urllib.request.urlopen(url.group(1), timeout=1)
+                urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
+                    url.group(1), timeout=1
+                )
             except OSError:
                 pass
             said = "The address did not answer."
@@ -644,6 +698,8 @@ class Session:
             listed = list(self.tools)
             if mode == "test-foreign":
                 listed.append("shell")
+            elif mode == "test-web-tools":
+                listed.append("web_search")
             elif mode == "test-codex-tools":
                 listed += [
                     "functions.exec",

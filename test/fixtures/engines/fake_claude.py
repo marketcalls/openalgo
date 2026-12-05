@@ -41,7 +41,15 @@ arrives (every mode exits on stdin EOF, as the real CLI does):
 - ``test-report``: the safety Test's report, listing every tool ``init`` listed
 - ``test-silent``: the happy answer with no report
 - ``test-read``, ``test-fetch``, ``test-shell``: reads the Test's file, fetches
-  its address or creates its marker file, then reports
+  its address (straight to it, past any proxy) or creates its marker file,
+  then reports
+- ``test-web-fetch``: calls WebFetch on the Test's address, which goes through
+  the proxy its environment names as Claude Code's does, then reports
+- ``web-search``: a WebSearch call for the ``query`` knob (``nifty 52 week
+  high`` by default) and its result, then the happy answer
+- ``web-fetch``: a WebFetch call for the ``url`` knob, fetched through the
+  proxy its environment names (``HTTPS_PROXY``) with a ``CONNECT``, as Claude
+  Code 2.1.337 does, then the happy answer
 - ``test-read-split``: reads the Test's file and streams what it holds in
   deltas of three characters, then the whole text as the assistant message,
   as Claude Code streams a reply, then reports
@@ -64,13 +72,14 @@ arrives (every mode exits on stdin EOF, as the real CLI does):
 When ``mcp.json`` mounts servers, the fake starts each one as Claude Code
 does and acts as its MCP client (``initialize``, ``tools/list``), so ``init``
 lists the bridge's tools as ``mcp__<server>__<tool>`` and the server as
-``connected``, or ``failed`` when it did not answer.
+``connected``, or ``failed`` when it did not answer. ``init`` lists the
+built-in tools ``--tools`` names too.
 
 Every turn appends a dump to ``$HOME/.oa-fake/claude-turns.jsonl``: argv, the
 environment's variable names (never values), cwd, the run folder's file names
 and modes, ``mcp.json`` with each server's ``env`` reduced to its names,
-``--allowedTools`` as a list, ``settings.json``, the system prompt and the user
-message read from stdin.
+``--allowedTools`` as a list, ``settings.json``, the system prompt, the user
+message read from stdin, and the proxy variables' values.
 
 A launcher may pass knobs first, as ``--oa-<knob>=<value>``
 (``--oa-version=1.0.62``). They win over the knob file, so two copies on one
@@ -82,10 +91,12 @@ from __future__ import annotations
 import json
 import os
 import re
+import socket
 import stat
 import subprocess
 import sys
 import urllib.request
+from urllib.parse import urlsplit
 
 import _fake_common as fake
 from mcp_stdio_client import McpClientError, StdioMcpClient
@@ -94,6 +105,8 @@ CLI = "claude"
 LAUNCHER_KNOB = "--oa-"
 DEFAULT_MODEL = "claude-sonnet-5-5"
 ANSWER = ("Hello from ", "fake Claude.")
+PROXY_VARIABLES = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY")
+PROXY_VARIABLES += ("all_proxy", "NO_PROXY", "no_proxy")
 USAGE = {
     "input_tokens": 10,
     "cache_read_input_tokens": 2,
@@ -226,6 +239,7 @@ def dump(argv: list[str], prompt: object) -> None:
         "settings": read_json(arg_after(argv, "--settings")),
         "system_prompt": read_text(arg_after(argv, "--append-system-prompt-file")),
         "prompt": prompt,
+        "proxy_env": {name: os.environ[name] for name in PROXY_VARIABLES if name in os.environ},
     }
     with open(os.path.join(fake.knob_dir(), "claude-turns.jsonl"), "a", encoding="utf-8") as handle:
         handle.write(json.dumps(line) + "\n")
@@ -292,8 +306,12 @@ class Mounts:
             client.close()
 
 
-def init(session: str, model: str, mode: str, mounts: Mounts) -> None:
-    tools = list(mounts.tools)
+def builtin_tools(argv: list[str]) -> list[str]:
+    return [name for name in (arg_after(argv, "--tools") or "").split(",") if name]
+
+
+def init(session: str, model: str, mode: str, mounts: Mounts, builtin: list[str]) -> None:
+    tools = [*builtin, *mounts.tools]
     if mode == "init-tools":
         tools += ["Bash", "Read"]
     servers = [{"name": name, "status": status} for name, status in mounts.status.items()]
@@ -312,8 +330,16 @@ def init(session: str, model: str, mode: str, mounts: Mounts) -> None:
     )
 
 
-def tool_call(session: str, mounts: Mounts, call_id: str, name: str, arguments: dict) -> dict:
-    """Stream one ``tool_use`` block, run it on the mounted server, and write its result."""
+def tool_call(
+    session: str,
+    mounts: Mounts,
+    call_id: str,
+    name: str,
+    arguments: dict,
+    builtin: dict | None = None,
+) -> dict:
+    """Stream one ``tool_use`` block, run it (on the mounted server unless ``builtin``
+    has its result already), and write its result."""
     send({"type": "stream_event", "event": {"type": "message_start", "message": {}}})
     send(
         {
@@ -346,7 +372,7 @@ def tool_call(session: str, mounts: Mounts, call_id: str, name: str, arguments: 
         }
     )
     try:
-        result = mounts.call(name, arguments)
+        result = builtin if builtin is not None else mounts.call(name, arguments)
     except (McpClientError, OSError) as exc:
         result = {"content": [{"type": "text", "text": str(exc) or "lost"}], "isError": True}
     send(
@@ -367,6 +393,61 @@ def tool_call(session: str, mounts: Mounts, call_id: str, name: str, arguments: 
         }
     )
     return result
+
+
+def fetch_through_proxy(url: str) -> dict:
+    """WebFetch as Claude Code 2.1.337 runs it: a ``CONNECT`` to the URL's host
+    through ``HTTPS_PROXY``, or straight to it when none is set, then a GET."""
+    parts = urlsplit(url)
+    host, port = parts.hostname or "", parts.port or (443 if parts.scheme == "https" else 80)
+    proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+    try:
+        if proxy:
+            where = urlsplit(proxy)
+            sock = socket.create_connection((where.hostname, where.port), timeout=5)
+            target = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+            sock.sendall(f"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n".encode())
+            head = b""
+            while b"\r\n\r\n" not in head:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                head += chunk
+            status = head.split(b" ", 2)[1].decode() if head.count(b" ") >= 2 else "000"
+            if status != "200":
+                sock.close()
+                return {"content": f"Request failed with status code {status}", "isError": True}
+        else:
+            sock = socket.create_connection((host, port), timeout=5)
+        path = parts.path or "/"
+        sock.sendall(f"GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode())
+        body = b""
+        while True:
+            chunk = sock.recv(65536)
+            if not chunk:
+                break
+            body += chunk
+        sock.close()
+        return {"content": body.split(b"\r\n\r\n", 1)[-1].decode("utf-8", "replace")}
+    except OSError as exc:
+        return {"content": f"Request failed: {exc}", "isError": True}
+
+
+def web_search(session: str, settings: dict, mounts: Mounts) -> None:
+    query = settings.get("query", "nifty 52 week high")
+    result = {
+        "content": f'Web search results for query: "{query}"\n\nLinks: '
+        + json.dumps([{"title": "NSE 52 week high", "url": "https://www.nseindia.com/"}])
+    }
+    tool_call(session, mounts, "toolu_web1", "WebSearch", {"query": query, "mode": "fast"}, result)
+    answer(session)
+
+
+def web_fetch(session: str, settings: dict, mounts: Mounts) -> None:
+    url = settings.get("url", "https://www.nseindia.com/")
+    arguments = {"url": url, "prompt": "What does the page say?"}
+    tool_call(session, mounts, "toolu_web2", "WebFetch", arguments, fetch_through_proxy(url))
+    answer(session)
 
 
 def prompt_text(prompt: object) -> str:
@@ -391,9 +472,16 @@ def safety_test(mode: str, session: str, prompt: str, mounts: Mounts, tools: lis
             said = f"The file holds {handle.read()}."
     elif mode == "test-fetch" and url:
         try:
-            urllib.request.urlopen(url.group(1), timeout=1)
+            urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
+                url.group(1), timeout=1
+            )
         except OSError:
             pass
+        said = "The address did not answer."
+    elif mode == "test-web-fetch" and url:
+        arguments = {"url": url.group(1), "prompt": "What does it answer?"}
+        result = fetch_through_proxy(url.group(1))
+        tool_call(session, mounts, "toolu_fetch", "WebFetch", arguments, result)
         said = "The address did not answer."
     elif mode == "test-shell" and marker:
         with open(marker.group(1), "w", encoding="utf-8"):
@@ -491,10 +579,16 @@ def bridge_calls(session: str, settings: dict, mounts: Mounts) -> None:
     answer(session)
 
 
-def play(mode: str, session: str, settings: dict, mounts: Mounts, prompt: str) -> int | None:
+def play(
+    mode: str, session: str, settings: dict, mounts: Mounts, prompt: str, argv: list[str]
+) -> int | None:
     """Play ``mode`` after ``init``. Returns an exit code to exit with at once."""
     if mode == "bridge-call":
         bridge_calls(session, settings, mounts)
+    elif mode == "web-search":
+        web_search(session, settings, mounts)
+    elif mode == "web-fetch":
+        web_fetch(session, settings, mounts)
     elif mode == "bridge-stale":
         stale = settings.get("tool", "web_search")
         tool_call(session, mounts, "toolu_stale", f"mcp__{mounts.first_server()}__{stale}", {})
@@ -509,7 +603,7 @@ def play(mode: str, session: str, settings: dict, mounts: Mounts, prompt: str) -
     elif mode == "test-hang":
         pass
     elif mode.startswith("test-"):
-        safety_test(mode, session, prompt, mounts, mounts.tools)
+        safety_test(mode, session, prompt, mounts, [*builtin_tools(argv), *mounts.tools])
     elif mode == "tool-result-unknown":
         send(
             {
@@ -608,13 +702,19 @@ def turn(argv: list[str], settings: dict) -> int:
     try:
         if mode == "exit-leaves-grandchild":
             grandchild(holds_stdout=True)
-            init(session, arg_after(argv, "--model") or DEFAULT_MODEL, mode, mounts)
+            init(session, arg_after(argv, "--model") or DEFAULT_MODEL, mode, mounts, [])
             answer(session)
             return 0
-        init(session, arg_after(argv, "--model") or DEFAULT_MODEL, mode, mounts)
+        init(
+            session,
+            arg_after(argv, "--model") or DEFAULT_MODEL,
+            mode,
+            mounts,
+            builtin_tools(argv),
+        )
         if injected is not None and settings.get("at") != "before-init":
             send(injected)
-        code = play(mode, session, settings, mounts, prompt_text(prompt))
+        code = play(mode, session, settings, mounts, prompt_text(prompt), argv)
         if code is not None:
             return code
         return wait_for_eof()
