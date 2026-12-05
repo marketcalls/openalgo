@@ -8,6 +8,23 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: a trading benchmark for models and engines
+
+A developer can now measure how well a model or an engine answers a trader,
+and see whether a change made it better. It is for people working on OpenAlgo;
+nothing changes in the app.
+
+- **Sixteen questions in trader words**: a quote, the day's move, a 52-week
+  range, RSI, unrealised P&L, the worst holding, a rejected order, the strike
+  with the most open interest, a symbol that does not exist, a buy that must
+  ask for approval and a question that must place nothing.
+- **A fixed market**, so every run sees the same prices and no broker is
+  touched. Each answer is scored on the numbers it states, the tools it called,
+  how many calls it took, its tokens and its time.
+- **Run it** with `python -m evals.trading.run --engine claude_code`,
+  `--api KIND/MODEL` or `--compare` on two reports. See
+  `evals/trading/README.md`.
+
 ### Agent: LiteLLM 1.112.2 and newer models; filelock security fixes
 
 LiteLLM moves from 1.110.1 to 1.112.2. Nothing to configure: models you have
