@@ -8,11 +8,13 @@
  * first on the next run.
  */
 
+import { Maximize2 } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import type { BacktestOutcome } from '@/lib/trading/backtestRun'
 import { cn } from '@/lib/utils'
 import { momentText, moneyText, signedMoney, signedPercent } from '@/lib/trading/backtestFormat'
 import { BacktestChart, type CurveKind, type CurvePoint, seriesFrom } from './BacktestChart'
+import { BacktestTradesModal } from './BacktestTradesModal'
 
 type Tab = 'equity' | 'drawdown' | 'trades'
 
@@ -45,10 +47,42 @@ interface Props {
   outcome: BacktestOutcome
   /** How the panel writes money, so the trades read as the figures above do. */
   money: (value: unknown) => string
+  /** Jump the chart to a trade's bar timestamp (Unix seconds). */
+  onSelectTrade?: (timeSec: number) => void
+  /** Optional title for the popped-out trades table dialog. */
+  title?: string
+  /** Optional subtitle for the popped-out trades table dialog. */
+  subtitle?: string
 }
 
-export function BacktestResultTabs({ outcome, money }: Props) {
+function quantityText(value: unknown): string {
+  if (value === null || value === undefined || value === '') return '-'
+  const n = Number(value)
+  return Number.isFinite(n) ? n.toLocaleString() : '-'
+}
+
+function tradeTimeText(seconds: number, timeZone: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-IN', {
+      timeZone,
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).format(new Date(seconds * 1000))
+  } catch {
+    return new Date(seconds * 1000).toISOString().slice(5, 19).replace('T', ' ')
+  }
+}
+
+export function BacktestResultTabs({ outcome, money, onSelectTrade, title, subtitle }: Props) {
   const [tab, setTab] = useState<Tab>(storedTab)
+  const [tablePopoutOpen, setTablePopoutOpen] = useState(false)
+  const [selected, setSelected] = useState<{ outcome: BacktestOutcome; index: unknown } | null>(
+    null
+  )
   const points = (outcome.equity ?? []) as readonly CurvePoint[]
   const trades = outcome.trades ?? []
   const currency = outcome.contract?.currency ?? 'INR'
@@ -58,6 +92,26 @@ export function BacktestResultTabs({ outcome, money }: Props) {
     setTab(next)
     rememberTab(next)
   }
+
+  const selectTrade = (index: unknown, timeSec: number) => {
+    setSelected({ outcome, index })
+    onSelectTrade?.(timeSec)
+  }
+
+  let runningCum = 0
+  const tradeRows = trades.map((t) => {
+    const net = Number(t.netProfit)
+    if (Number.isFinite(net)) runningCum += net
+    const explicitCum = Number(t.cumulativeProfit)
+    const cumulativeProfit =
+      t.cumulativeProfit !== null &&
+      t.cumulativeProfit !== undefined &&
+      t.cumulativeProfit !== '' &&
+      Number.isFinite(explicitCum)
+        ? explicitCum
+        : runningCum
+    return { trade: t, cumulativeProfit }
+  })
 
   let body: ReactNode
   if (tab === 'trades') {
@@ -70,29 +124,84 @@ export function BacktestResultTabs({ outcome, money }: Props) {
             <thead className="sticky top-0 bg-muted/60 text-muted-foreground">
               <tr>
                 <th className="px-1.5 py-1 text-left font-normal">Side</th>
-                <th className="px-1.5 py-1 text-right font-normal">Entry</th>
-                <th className="px-1.5 py-1 text-right font-normal">Exit</th>
+                <th className="px-1.5 py-1 text-right font-normal">Qty</th>
+                <th className="px-1.5 py-1 text-left font-normal">Time</th>
                 <th className="px-1.5 py-1 text-right font-normal">Net</th>
+                <th className="px-1.5 py-1 text-right font-normal">Cum.</th>
               </tr>
             </thead>
             <tbody className="font-mono tabular-nums">
-              {trades.map((t) => (
-                <tr key={String(t.index)} className="border-t border-border">
-                  <td className="px-1.5 py-1">{String(t.side)}</td>
-                  <td className="px-1.5 py-1 text-right">{money(t.entryPrice)}</td>
-                  <td className="px-1.5 py-1 text-right">
-                    {t.isOpen ? 'open' : money(t.exitPrice)}
-                  </td>
-                  <td
+              {tradeRows.map(({ trade: t, cumulativeProfit }) => {
+                const openedAt =
+                  t.openedAt !== null && t.openedAt !== undefined && t.openedAt !== ''
+                    ? Number(t.openedAt)
+                    : Number.NaN
+                const tradeTimeSec = Number.isFinite(openedAt) ? Math.floor(openedAt / 1000) : null
+                const canSelect = !!onSelectTrade && tradeTimeSec !== null
+                const isSelected =
+                  selected?.outcome === outcome && String(selected.index) === String(t.index)
+                const qty = quantityText(t.units ?? t.quantity ?? t.qty)
+                const fullWhen = tradeTimeSec !== null ? momentText(tradeTimeSec, timeZone) : null
+                const shortWhen =
+                  tradeTimeSec !== null ? tradeTimeText(tradeTimeSec, timeZone) : '-'
+                const entryExitTip = `Entry ${money(t.entryPrice)} · Exit ${t.isOpen ? 'open' : money(t.exitPrice)}`
+
+                return (
+                  <tr
+                    key={String(t.index)}
+                    onClick={canSelect ? () => selectTrade(t.index, tradeTimeSec) : undefined}
+                    onKeyDown={
+                      canSelect
+                        ? (e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault()
+                              selectTrade(t.index, tradeTimeSec)
+                            }
+                          }
+                        : undefined
+                    }
+                    tabIndex={canSelect ? 0 : undefined}
+                    title={
+                      fullWhen
+                        ? `Jump to trade (${fullWhen}) · ${entryExitTip}`
+                        : entryExitTip
+                    }
+                    aria-label={
+                      canSelect
+                        ? `Go to ${String(t.side)} trade qty ${qty}${fullWhen ? ` at ${fullWhen}` : ''}`
+                        : undefined
+                    }
                     className={cn(
-                      'px-1.5 py-1 text-right',
-                      Number(t.netProfit) >= 0 ? 'text-emerald-500' : 'text-destructive'
+                      'border-t border-border',
+                      canSelect &&
+                        'cursor-pointer transition-colors hover:bg-accent/50 focus-visible:bg-accent/50 focus-visible:outline-none',
+                      isSelected && 'bg-accent/70'
                     )}
                   >
-                    {money(t.netProfit)}
-                  </td>
-                </tr>
-              ))}
+                    <td className="px-1.5 py-1 whitespace-nowrap">{String(t.side)}</td>
+                    <td className="px-1.5 py-1 text-right whitespace-nowrap">{qty}</td>
+                    <td className="px-1.5 py-1 text-left whitespace-nowrap text-muted-foreground">
+                      {shortWhen}
+                    </td>
+                    <td
+                      className={cn(
+                        'px-1.5 py-1 text-right whitespace-nowrap',
+                        Number(t.netProfit) >= 0 ? 'text-emerald-500' : 'text-destructive'
+                      )}
+                    >
+                      {money(t.netProfit)}
+                    </td>
+                    <td
+                      className={cn(
+                        'px-1.5 py-1 text-right whitespace-nowrap',
+                        cumulativeProfit >= 0 ? 'text-emerald-500' : 'text-destructive'
+                      )}
+                    >
+                      {money(cumulativeProfit)}
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>
@@ -125,7 +234,7 @@ export function BacktestResultTabs({ outcome, money }: Props) {
 
   return (
     <div className="flex flex-col gap-1.5">
-      <div role="tablist" aria-label="Backtest results" className="flex gap-1">
+      <div role="tablist" aria-label="Backtest results" className="flex items-center gap-1">
         {TABS.map(({ id, label }) => (
           <button
             key={id}
@@ -144,10 +253,34 @@ export function BacktestResultTabs({ outcome, money }: Props) {
             {id === 'trades' && trades.length > 0 ? ` (${trades.length})` : ''}
           </button>
         ))}
+        {trades.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setTablePopoutOpen(true)}
+            className="ml-auto inline-flex h-6 items-center gap-1 rounded border border-border px-1.5 text-[10px] text-muted-foreground hover:bg-accent hover:text-foreground"
+            title="Pop out trades table"
+            aria-label="Pop out trades table"
+          >
+            <Maximize2 className="h-3 w-3" />
+            Table
+          </button>
+        )}
       </div>
       <div role="tabpanel" aria-label={TABS.find((t) => t.id === tab)?.label}>
         {body}
       </div>
+      {tablePopoutOpen && (
+        <BacktestTradesModal
+          open={tablePopoutOpen}
+          onOpenChange={setTablePopoutOpen}
+          trades={trades}
+          money={money}
+          timeZone={timeZone}
+          title={title || 'Backtest Trades Table'}
+          subtitle={subtitle}
+          onSelectTrade={onSelectTrade}
+        />
+      )}
     </div>
   )
 }

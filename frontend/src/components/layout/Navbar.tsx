@@ -25,10 +25,10 @@ import { AccountControls } from './AccountControls'
 // navbar's bottom border. bg-primary is the foreground in Live and the violet
 // accent in Analyze.
 const TAB =
-  'relative flex items-center whitespace-nowrap px-2.5 xl:px-3 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring'
+  'relative flex items-center whitespace-nowrap px-2 xl:px-2.5 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring'
 const TAB_IDLE = 'text-muted-foreground hover:text-foreground'
 const TAB_CURRENT =
-  'text-foreground after:absolute after:inset-x-2.5 xl:after:inset-x-3 after:-bottom-px after:h-0.5 after:rounded-t-full after:bg-primary'
+  'text-foreground after:absolute after:inset-x-2 xl:after:inset-x-2.5 after:-bottom-px after:h-0.5 after:rounded-t-full after:bg-primary'
 
 // Literal class names, so Tailwind sees them when it scans this file.
 const COLLAPSE = { lg: 'hidden lg:flex', xl: 'hidden xl:flex' } as const
@@ -189,7 +189,7 @@ export function Navbar({ fluid = false }: NavbarProps = {}) {
         </Sheet>
 
         {/* Logo */}
-        <Link to="/dashboard" className="flex items-center gap-2 mr-6">
+        <Link to="/dashboard" className="flex items-center gap-2 mr-4">
           <img src="/logo.png" alt="OpenAlgo" className="h-8 w-8" />
           <span className="hidden font-semibold sm:inline-block">OpenAlgo</span>
         </Link>

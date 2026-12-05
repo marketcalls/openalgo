@@ -506,6 +506,9 @@ export function hostedStudy(
           })),
         }),
     calc(bars, settings, store, ctx) {
+      if (bars.length === 0) {
+        return Object.fromEntries((base.plots ?? []).map((plot) => [plot.key, []]))
+      }
       const choice = choose(store, ctx?.symbol, ctx?.timezone)
       const values = choice.descriptor.calc(bars, settings, store, ctx)
       const state = stateIn(store)
@@ -670,6 +673,14 @@ export async function loadOpenScriptStudies(): Promise<OpenScriptLoad> {
   }
 
   return result
+}
+
+/** Drops one script's compiled cache entries so the next load recompiles it. */
+export function forgetOpenScriptStudy(file: string): void {
+  const prefix = `${file}@`
+  for (const key of compiled) {
+    if (key.startsWith(prefix)) compiled.delete(key)
+  }
 }
 
 /** Drops the compiled record, so the next call recompiles every script. */

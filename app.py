@@ -51,7 +51,8 @@ from blueprints.admin import admin_bp  # Import the admin blueprint
 from blueprints.agent import agent_bp  # Import the agent blueprint
 from blueprints.alert_channels import alert_channels_bp  # Alert channels (/alerts page)
 from blueprints.alerts import alerts_bp  # Import the chart alert log blueprint
-from blueprints.analyzer import analyzer_bp  # Import the analyzer blueprint
+from blueprints.analyzer import analyzer_bp
+from blueprints.backtest_archive import backtest_archive_bp  # Backtest archive blueprint  # Import the analyzer blueprint
 from blueprints.apikey import api_key_bp
 from blueprints.arbitrage import arbitrage_bp  # Import the Arbitrage blueprint
 from blueprints.auth import auth_bp
@@ -72,6 +73,7 @@ from blueprints.gc_json import gc_json_bp
 from blueprints.gex import gex_bp  # Import the GEX blueprint
 from blueprints.health import health_bp  # Import the health monitoring blueprint
 from blueprints.historify import historify_bp  # Import the historify blueprint
+from blueprints.homework import homework_bp  # Import the Trading Homework blueprint
 from blueprints.ivchart import ivchart_bp  # Import the IV chart blueprint
 from blueprints.ivsmile import ivsmile_bp  # Import the IV Smile blueprint
 from blueprints.latency import latency_bp  # Import the latency blueprint
@@ -336,6 +338,8 @@ def create_app():
     app.register_blueprint(logging_bp)  # Register Logging blueprint
     app.register_blueprint(admin_bp)  # Register Admin blueprint
     app.register_blueprint(historify_bp)  # Register Historify blueprint
+    app.register_blueprint(homework_bp)  # Register Trading Homework blueprint
+    app.register_blueprint(backtest_archive_bp)  # Register Backtest Archive blueprint
     app.register_blueprint(ivchart_bp)  # Register IV chart blueprint
     app.register_blueprint(scalping_bp)  # Register Scalping terminal blueprint
     app.register_blueprint(watchlist_bp)  # Register charting watchlist blueprint
@@ -915,6 +919,14 @@ def setup_environment(app):
                 logger.error(f"Failed to initialize Historify scheduler: {e}")
 
             try:
+                from services.seconds_recorder_service import init_seconds_recorder
+
+                init_seconds_recorder()
+                logger.debug("Live Seconds Recorder initialized")
+            except Exception as e:
+                logger.error(f"Failed to initialize Live Seconds Recorder: {e}")
+
+            try:
                 # Multi-leg options strategies with end-to-end risk management.
                 # Starts its own order-update subscriber, crash recovery, price
                 # feed, checkpoint writer and scheduler, in that order.
@@ -1279,4 +1291,11 @@ if __name__ == "__main__":
 
         install_signal_handlers()
 
-    socketio.run(app, host=host_ip, port=port, debug=debug, reloader_options=reloader_options)
+    socketio.run(
+        app,
+        host=host_ip,
+        port=port,
+        debug=debug,
+        reloader_options=reloader_options,
+        allow_unsafe_werkzeug=True,
+    )

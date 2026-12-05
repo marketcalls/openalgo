@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   applyRange,
   type BottomBarPane,
+  goToTime,
   mountTradingBottomBar,
   placeRange,
   rangeMessage,
@@ -231,5 +232,18 @@ describe('the bar', () => {
     expect(goTo.getAttribute('aria-disabled')).toBe('true')
     bar.destroy()
     expect(notify).not.toHaveBeenCalled()
+  })
+
+  it('scrolls the chart to a trade timestamp via goToTime', async () => {
+    const bars = sessions(['2026-09-29', '2026-09-30'])
+    const chart = chartWith(bars)
+    chart.setVisibleLogicalRange({ from: bars.length - 60, to: bars.length - 1 })
+    const { pane: p } = pane(chart)
+    const targetBar = 120
+    const result = await goToTime(p, bars[targetBar].time)
+    expect(result.status).toBe('placed')
+    const view = chart.getVisibleLogicalRange()
+    expect(view.from).toBeLessThanOrEqual(targetBar)
+    expect(view.to).toBeGreaterThanOrEqual(targetBar)
   })
 })

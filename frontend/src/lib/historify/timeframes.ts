@@ -77,7 +77,7 @@ export function createHistorifyTimeframes(raw: DataFeed, options: Options) {
           const overnight = calendar.calendar.sessions.some(
             (window) => window.slice(0, 4) >= window.slice(5, 9)
           )
-          if (special || overnight) return native.feed.getBars(req)
+          if (part.unit !== 's' && (special || overnight)) return native.feed.getBars(req)
         }
         const code = `${part.multiplier === 1 && /^[DWM]$/.test(part.unit) ? '' : part.multiplier}${part.unit}`
         const bars = await pool.getBars({ ...req, interval: code, from, to })

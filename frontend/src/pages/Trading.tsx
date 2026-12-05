@@ -1814,6 +1814,17 @@ function TradingWorkspace({ account }: { account: string | null }) {
                 backtestMarked.current = ok && markers.length > 0 ? target : null
                 return ok
               }}
+              onNavigateTrade={(timeSec) => {
+                const target = backtestMarked.current ?? panelTarget()
+                if (!target) return
+                if (bottomBar.current) {
+                  void bottomBar.current.goToTime(timeSec, target)
+                } else {
+                  void import('@/lib/trading/bottomBar').then(({ goToTime }) =>
+                    goToTime(target, timeSec)
+                  )
+                }
+              }}
               runFile={backtestFile}
               onRan={() => setBacktestFile(null)}
             />
@@ -1833,6 +1844,11 @@ function TradingWorkspace({ account }: { account: string | null }) {
                   if (!target) return false
                   void target.addIndicatorById(indicatorId)
                   return true
+                }}
+                onSaved={(indicatorId) => {
+                  for (const term of Object.values(terminalsRef.current)) {
+                    void term?.refreshScriptIfActive(indicatorId)
+                  }
                 }}
                 openFile={scriptSource}
                 onOpened={() => setScriptSource(null)}

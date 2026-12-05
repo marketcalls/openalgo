@@ -28,8 +28,24 @@ function outcome(extra: Partial<BacktestOutcome> = {}): BacktestOutcome {
       { time: at(2), equity: 100800, drawdown: 0 },
     ],
     trades: [
-      { index: 0, side: 'long', entryPrice: 100, exitPrice: 105, netProfit: 5 },
-      { index: 1, side: 'short', entryPrice: 105, isOpen: true, netProfit: -2 },
+      {
+        index: 0,
+        side: 'long',
+        units: 75,
+        openedAt: at(0),
+        entryPrice: 100,
+        exitPrice: 105,
+        netProfit: 5,
+      },
+      {
+        index: 1,
+        side: 'short',
+        units: 150,
+        openedAt: at(1),
+        entryPrice: 105,
+        isOpen: true,
+        netProfit: -2,
+      },
     ],
     ...extra,
   } as BacktestOutcome
@@ -48,8 +64,36 @@ describe('BacktestResultTabs', () => {
 
     await userEvent.click(screen.getByRole('tab', { name: 'Trades (2)' }))
     expect(screen.queryByTestId('curve')).toBeNull()
-    expect(screen.getByText('open')).toBeInTheDocument()
-    expect(screen.getByText('5.00')).toBeInTheDocument()
+    expect(screen.getByText('Side')).toBeInTheDocument()
+    expect(screen.getByText('Qty')).toBeInTheDocument()
+    expect(screen.getByText('Time')).toBeInTheDocument()
+    expect(screen.getByText('Net')).toBeInTheDocument()
+    expect(screen.getByText('Cum.')).toBeInTheDocument()
+    expect(screen.queryByText('Entry')).toBeNull()
+    expect(screen.queryByText('Exit')).toBeNull()
+    expect(screen.getByText('75')).toBeInTheDocument()
+    expect(screen.getByText('150')).toBeInTheDocument()
+    expect(screen.getAllByText('5.00')).toHaveLength(2) // row 1 net=5.00 and cum=5.00
+    expect(screen.getByText('3.00')).toBeInTheDocument() // row 2 cum = 5 + (-2) = 3.00
+    expect(screen.getAllByText(/15 Sept?/)).toHaveLength(2)
+  })
+
+  it('navigates the chart to the trade timestamp when a trade row is clicked', async () => {
+    const onSelectTrade = vi.fn()
+    render(<BacktestResultTabs outcome={outcome()} money={money} onSelectTrade={onSelectTrade} />)
+    await userEvent.click(screen.getByRole('tab', { name: 'Trades (2)' }))
+
+    const row = screen.getByText('75').closest('tr')!
+    await userEvent.click(row)
+    expect(onSelectTrade).toHaveBeenCalledWith(Math.floor(Date.UTC(2026, 8, 15, 9, 0) / 1000))
+    expect(row.className).toContain('bg-accent/70')
+
+    const secondRow = screen.getByText('150').closest('tr')!
+    secondRow.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(onSelectTrade).toHaveBeenLastCalledWith(
+      Math.floor(Date.UTC(2026, 8, 15, 9, 1) / 1000)
+    )
   })
 
   it('remembers the tab last chosen for the next run', async () => {
@@ -66,6 +110,19 @@ describe('BacktestResultTabs', () => {
     expect(screen.getByText('This run has too few bars to draw an equity curve.')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('tab', { name: 'Trades' }))
     expect(screen.getByText('This run took no trades.')).toBeInTheDocument()
+  })
+
+  it('opens a pop-out trades table dialog with filters when Table is clicked', async () => {
+    render(<BacktestResultTabs outcome={outcome()} money={money} title="NIFTY · probe" />)
+    await userEvent.click(screen.getByRole('button', { name: 'Pop out trades table' }))
+
+    expect(await screen.findByText('NIFTY · probe')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Winners' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Losers' })).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Winners' }))
+    expect(screen.getByText('75')).toBeInTheDocument()
+    expect(screen.queryByText('150')).toBeNull()
   })
 })
 

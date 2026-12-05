@@ -18,6 +18,7 @@ import pandas as pd
 from database.auth_db import get_auth_token_broker
 from database.historify_db import (
     COMPUTED_INTERVALS,
+    DOWNLOADABLE_STORAGE_INTERVALS,
     STORAGE_INTERVALS,
     SUPPORTED_EXCHANGES,
     delete_market_data,
@@ -304,14 +305,14 @@ def download_data(
         Tuple of (success, response_data, status_code)
     """
     try:
-        # Validate interval - only storage intervals allowed for download
-        if interval not in STORAGE_INTERVALS:
+        # Validate interval - only broker-downloadable intervals allowed for download
+        if interval not in DOWNLOADABLE_STORAGE_INTERVALS:
             return (
                 False,
                 {
                     "status": "error",
-                    "message": f"Only {', '.join(sorted(STORAGE_INTERVALS))} intervals can be downloaded. "
-                    f"Other timeframes ({', '.join(sorted(COMPUTED_INTERVALS))}) are computed from 1m data.",
+                    "message": f"Only {', '.join(sorted(DOWNLOADABLE_STORAGE_INTERVALS))} intervals can be downloaded. "
+                    f"Other timeframes ({', '.join(sorted(COMPUTED_INTERVALS))}) are computed from stored 1s/1m data.",
                 },
                 400,
             )
@@ -2338,6 +2339,227 @@ def get_catalog_grouped_service(group_by: str = "underlying") -> tuple[bool, dic
     except Exception as e:
         logger.exception(f"Error getting grouped catalog: {e}")
         return False, {"status": "error", "message": str(e)}, 500
+
+
+def _latest_spot_from_historify(symbol: str, exchange: str) -> float | None:
+    """Return the latest recorded close price for an underlying from Historify DuckDB."""
+    try:
+        from database.historify_db import get_data_range, get_ohlcv
+
+        for iv in ("1s", "1m", "D"):
+            rng = get_data_range(symbol, exchange, iv)
+            if not rng or not rng.get("last_timestamp"):
+                continue
+            end_ts = int(rng["last_timestamp"])
+            start_ts = max(0, end_ts - 86400)
+            df = get_ohlcv(symbol, exchange, iv, start_ts, end_ts)
+            if not df.empty:
+                return float(df.iloc[-1]["close"])
+    except Exception:
+        pass
+    return None
+
+
+def _get_latest_atm_options(
+    underlying: str = "NIFTY",
+    spot_exchange: str = "NSE_INDEX",
+    fo_exchange: str = "NFO",
+    strike_step: int = 50,
+    atm_range: int = 3,
+) -> list[dict[str, Any]]:
+    """Return latest-expiry ATM ± atm_range CE/PE option contracts from master contracts."""
+    try:
+        from database.symbol import SymToken, db_session
+        from services.expiry_service import get_expiry_dates
+        from services.option_symbol_service import get_atm_strike
+
+        ok_exp, exp_resp, _ = get_expiry_dates(underlying, fo_exchange, "options")
+        expiries = exp_resp.get("data", []) if ok_exp else []
+        if not expiries:
+            return []
+
+        nearest_expiry = expiries[0]  # e.g. '08-DEC-26'
+        expiry_compact = nearest_expiry.replace("-", "").upper()  # '08DEC26'
+
+        spot = _latest_spot_from_historify(underlying, spot_exchange)
+        if spot is None:
+            # Fallback: midpoint of available strikes for nearest expiry
+            rows = (
+                db_session.query(SymToken.strike)
+                .filter(
+                    SymToken.exchange == fo_exchange,
+                    SymToken.name == underlying,
+                    SymToken.expiry == nearest_expiry,
+                    SymToken.instrumenttype.in_(["CE", "PE", "OPTIDX"]),
+                    SymToken.strike.isnot(None),
+                )
+                .distinct()
+                .all()
+            )
+            strikes_all = sorted(float(r[0]) for r in rows if r[0] is not None)
+            if not strikes_all:
+                return []
+            spot = strikes_all[len(strikes_all) // 2]
+
+        atm = get_atm_strike(spot, strike_step)
+        target_strikes = [
+            atm + (offset * strike_step) for offset in range(-atm_range, atm_range + 1)
+        ]
+
+        contracts = (
+            db_session.query(SymToken)
+            .filter(
+                SymToken.exchange == fo_exchange,
+                SymToken.expiry == nearest_expiry,
+                SymToken.strike.in_(target_strikes),
+                SymToken.symbol.like(f"{underlying}{expiry_compact}%"),
+            )
+            .all()
+        )
+        # Sort by distance from ATM, then CE before PE
+        contracts.sort(
+            key=lambda c: (
+                abs(float(c.strike or 0) - atm),
+                0 if str(c.symbol).upper().endswith("CE") else 1,
+                float(c.strike or 0),
+            )
+        )
+        out: list[dict[str, Any]] = []
+        for c in contracts:
+            sym = str(c.symbol).upper()
+            out.append(
+                {
+                    "symbol": sym,
+                    "exchange": fo_exchange,
+                    "name": c.name or underlying,
+                    "expiry": nearest_expiry,
+                    "expiry_compact": expiry_compact,
+                    "strike": float(c.strike) if c.strike is not None else None,
+                    "instrumenttype": "CE" if sym.endswith("CE") else ("PE" if sym.endswith("PE") else (c.instrumenttype or "")),
+                    "lotsize": c.lotsize or 1,
+                    "tick_size": c.tick_size or 0.05,
+                    "is_atm": float(c.strike or 0) == atm,
+                    "atm_distance": int(round((float(c.strike or 0) - atm) / strike_step)),
+                }
+            )
+        return out
+    except Exception as exc:
+        logger.debug(f"Could not resolve latest ATM options for {underlying}: {exc}")
+        return []
+
+
+def get_historify_search_suggestions(
+    query: str = "",
+    include_atm: bool = True,
+    atm_range: int = 3,
+) -> tuple[bool, dict[str, Any], int]:
+    """
+    Return prioritized symbol suggestions combining:
+      1. Exact/spot underlying (e.g. NIFTY NSE_INDEX)
+      2. Latest-expiry ATM ± atm_range options (e.g. NIFTY08DEC26...)
+      3. All saved symbols & options in Historify DuckDB (with stored intervals & dates)
+    """
+    try:
+        q = (query or "").strip().upper()
+        ok_cat, cat_resp, _ = get_data_catalog()
+        raw_catalog = cat_resp.get("data", []) if ok_cat else []
+
+        # Aggregate catalog rows by (symbol, exchange)
+        by_key: dict[tuple[str, str], dict[str, Any]] = {}
+        for row in raw_catalog:
+            sym = str(row.get("symbol", "")).upper()
+            exch = str(row.get("exchange", "NSE")).upper()
+            if not sym:
+                continue
+            key = (sym, exch)
+            entry = by_key.get(key)
+            iv = str(row.get("interval", "")).strip()
+            if entry is None:
+                entry = {
+                    "symbol": sym,
+                    "exchange": exch,
+                    "name": sym,
+                    "intervals": [iv] if iv else [],
+                    "first_date": row.get("first_date"),
+                    "last_date": row.get("last_date"),
+                    "record_count": int(row.get("record_count") or 0),
+                    "in_historify": True,
+                }
+                by_key[key] = entry
+            else:
+                if iv and iv not in entry["intervals"]:
+                    entry["intervals"].append(iv)
+                entry["record_count"] += int(row.get("record_count") or 0)
+                if row.get("first_date") and (
+                    not entry["first_date"] or row["first_date"] < entry["first_date"]
+                ):
+                    entry["first_date"] = row["first_date"]
+                if row.get("last_date") and (
+                    not entry["last_date"] or row["last_date"] > entry["last_date"]
+                ):
+                    entry["last_date"] = row["last_date"]
+
+        # Determine underlying for ATM options
+        atm_underlying = None
+        if not q or q == "NIFTY" or "NIFTY".startswith(q):
+            atm_underlying = ("NIFTY", "NSE_INDEX", "NFO", 50)
+        elif q == "BANKNIFTY" or "BANKNIFTY".startswith(q):
+            atm_underlying = ("BANKNIFTY", "NSE_INDEX", "NFO", 100)
+
+        atm_items: list[dict[str, Any]] = []
+        if include_atm and atm_underlying is not None:
+            atm_items = _get_latest_atm_options(
+                underlying=atm_underlying[0],
+                spot_exchange=atm_underlying[1],
+                fo_exchange=atm_underlying[2],
+                strike_step=atm_underlying[3],
+                atm_range=atm_range,
+            )
+            for item in atm_items:
+                cat_hit = by_key.get((item["symbol"], item["exchange"]))
+                if cat_hit:
+                    item["in_historify"] = True
+                    item["intervals"] = cat_hit["intervals"]
+                    item["first_date"] = cat_hit["first_date"]
+                    item["last_date"] = cat_hit["last_date"]
+                    item["record_count"] = cat_hit["record_count"]
+                else:
+                    item["in_historify"] = False
+                    item["intervals"] = []
+
+        # Filter catalog items if query is non-empty, otherwise return everything in Historify
+        if q:
+            historify_items = [
+                v for v in by_key.values() if q in v["symbol"] or q in v["exchange"]
+            ]
+        else:
+            historify_items = list(by_key.values())
+
+        # Sort Historify items: exact match -> spot index -> futures -> options -> rest
+        def _hist_sort_key(item: dict[str, Any]):
+            sym = item["symbol"]
+            exch = item["exchange"]
+            is_exact = 0 if (q and sym == q) else 1
+            is_idx = 0 if exch.endswith("_INDEX") else 1
+            is_fut = 0 if sym.endswith("FUT") else 1
+            return (is_exact, is_idx, is_fut, len(sym), sym)
+
+        historify_items.sort(key=_hist_sort_key)
+
+        return (
+            True,
+            {
+                "status": "success",
+                "data": {
+                    "historify": historify_items,
+                    "atm_options": atm_items,
+                },
+            },
+            200,
+        )
+    except Exception as exc:
+        logger.exception(f"Error getting historify search suggestions: {exc}")
+        return False, {"status": "error", "message": str(exc)}, 500
 
 
 # =============================================================================

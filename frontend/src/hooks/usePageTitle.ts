@@ -74,6 +74,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/playground': 'Playground',
   '/historify': 'Historify',
   '/historify/charts': 'Historify Charts',
+  '/homework': 'Trading Homework',
 }
 
 /** Dynamic route patterns for parameterized routes */

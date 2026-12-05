@@ -85,7 +85,28 @@ function isExpression(text: string): boolean {
  */
 
 type Category = 'Index' | 'Cash' | 'F&O' | 'Currency' | 'Commodity' | 'Crypto'
-type Chip = 'ALL' | Category
+type Chip = 'ALL' | 'Historify' | Category
+
+interface EnrichedSearchRow extends SearchRow {
+  inHistorify?: boolean
+  historifyIntervals?: string[]
+  isAtm?: boolean
+  atmOrder?: number
+  expiry?: string
+}
+
+interface HistorifySuggestionItem {
+  symbol: string
+  exchange: string
+  name?: string
+  intervals?: string[]
+  in_historify?: boolean
+  is_atm?: boolean
+  expiry?: string
+  instrumenttype?: string
+  lotsize?: number
+  tick_size?: number
+}
 
 /** Map an OpenAlgo exchange code to its trading segment (chip). Any exchange
  * ending in _INDEX (NSE_INDEX, BSE_INDEX, GLOBAL_INDEX, MCX_INDEX, CDS_INDEX)
@@ -160,18 +181,21 @@ function matchScore(symbol: string, q: string): number {
   return 3
 }
 
-/** Rank rows so Index surfaces above Cash, which surfaces above F&O/Currency/Commodity. */
-function compareRows(a: SearchRow, b: SearchRow, q: string): number {
-  // A row whose name is exactly what was typed comes first, ahead of category.
-  //
-  // Category is the right tie-break between near matches, and the wrong one
-  // between a near match and the answer: typing `BAJAJ-AUTO` listed NIFTY EV,
-  // NIFTYAUTO and BSEAUTO above it, because indices outrank cash and all three
-  // contain AUTO. The instrument that was named sat fourth, so pressing Enter
-  // charted an index nobody asked for.
-  const exact = (row: SearchRow) => (String(row.symbol).toUpperCase() === q ? 0 : 1)
+/** Rank rows so exact match -> latest ATM options -> saved Historify -> Index -> Cash -> F&O. */
+function compareRows(a: EnrichedSearchRow, b: EnrichedSearchRow, q: string): number {
+  // 1. Exact symbol match first (e.g. NIFTY NSE_INDEX on top)
+  const exact = (row: EnrichedSearchRow) => (String(row.symbol).toUpperCase() === q ? 0 : 1)
   const exactDiff = exact(a) - exact(b)
   if (exactDiff) return exactDiff
+
+  // 2. Latest-expiry ATM options next
+  const atmA = a.atmOrder ?? Number.POSITIVE_INFINITY
+  const atmB = b.atmOrder ?? Number.POSITIVE_INFINITY
+  if (atmA !== atmB) return atmA - atmB
+
+  // 3. Saved in Historify next
+  const histDiff = (a.inHistorify ? 0 : 1) - (b.inHistorify ? 0 : 1)
+  if (histDiff) return histDiff
 
   const exA = String(a.exchange)
   const exB = String(b.exchange)
@@ -259,7 +283,7 @@ export function SymbolSearchDialog({
 }: Props) {
   const { allExchanges } = useSupportedExchanges()
   const [query, setQuery] = useState('')
-  const [rows, setRows] = useState<SearchRow[]>([])
+  const [rows, setRows] = useState<EnrichedSearchRow[]>([])
   const [chip, setChip] = useState<Chip>('ALL')
   const [sel, setSel] = useState(0)
   const [loading, setLoading] = useState(false)
@@ -278,11 +302,11 @@ export function SymbolSearchDialog({
   const caretRef = useRef<number | null>(null)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  // Chips = ALL + only the segments the broker actually supports.
+  // Chips = ALL + Historify + only the segments the broker actually supports.
   const chips = useMemo<Chip[]>(() => {
     const present = new Set<Category>()
     for (const e of allExchanges) present.add(categoryOf(e.value))
-    return ['ALL', ...CHIP_ORDER.filter((c) => present.has(c))]
+    return ['ALL', 'Historify', ...CHIP_ORDER.filter((c) => present.has(c))]
   }, [allExchanges])
 
   /**
@@ -331,7 +355,12 @@ export function SymbolSearchDialog({
     const whole = query.trim().toUpperCase()
     const named = whole !== '' && rows.some((r) => String(r.symbol).toUpperCase().startsWith(whole))
     const q = named ? whole : leg.trim().toUpperCase()
-    const base = chip === 'ALL' ? rows : rows.filter((r) => categoryOf(String(r.exchange)) === chip)
+    const base =
+      chip === 'ALL'
+        ? rows
+        : chip === 'Historify'
+          ? rows.filter((r) => r.inHistorify)
+          : rows.filter((r) => categoryOf(String(r.exchange)) === chip)
     return [...base].sort((a, b) => compareRows(a, b, q)).slice(0, MAX_ROWS)
   }, [rows, chip, leg, query])
 
@@ -370,33 +399,98 @@ export function SymbolSearchDialog({
     const whole = query.trim()
     const queries = [...new Set([leg.trim(), whole].filter((one) => one.length > 0))]
     if (debounceRef.current) clearTimeout(debounceRef.current)
-    if (queries.length === 0) {
-      setRows([])
-      setLoading(false)
-      return
-    }
     setLoading(true)
     const id = ++reqIdRef.current
+    const sugQuery = (leg.trim() || whole).trim()
     debounceRef.current = setTimeout(async () => {
-      // Fetch the full match set (the backend caps at 500) so Cash/index rows are
-      // present before client-side ranking floats them to the top.
-      const answers = await Promise.all(queries.map((one) => search(one, undefined, 500)))
-      if (id !== reqIdRef.current) return // a newer keystroke won
-      // Whole-box matches first, because a trader who typed a name containing a
-      // hyphen meant the name. Deduped on symbol and exchange together: one
-      // symbol legitimately exists on several.
-      const seen = new Set<string>()
-      const merged: SearchRow[] = []
-      for (const row of [...(answers[queries.indexOf(whole)] ?? []), ...answers.flat()]) {
-        const key = JSON.stringify([row.symbol, row.exchange])
-        if (seen.has(key)) continue
-        seen.add(key)
-        merged.push(row)
+      const fetchSuggestions = async (): Promise<{
+        historify: HistorifySuggestionItem[]
+        atm_options: HistorifySuggestionItem[]
+      }> => {
+        try {
+          const res = await fetch(
+            `/historify/api/search-suggestions?query=${encodeURIComponent(sugQuery)}&include_atm=1&atm_range=3`
+          )
+          if (!res.ok) return { historify: [], atm_options: [] }
+          const json = (await res.json()) as {
+            data?: { historify?: HistorifySuggestionItem[]; atm_options?: HistorifySuggestionItem[] }
+          }
+          return {
+            historify: json.data?.historify ?? [],
+            atm_options: json.data?.atm_options ?? [],
+          }
+        } catch {
+          return { historify: [], atm_options: [] }
+        }
       }
-      setRows(merged)
+
+      // Fetch broker matches (when query is non-empty) + Historify/ATM suggestions in parallel
+      const [answers, suggestions] = await Promise.all([
+        queries.length > 0
+          ? Promise.all(queries.map((one) => search(one, undefined, 500)))
+          : Promise.resolve([] as SearchRow[][]),
+        fetchSuggestions(),
+      ])
+      if (id !== reqIdRef.current) return // a newer keystroke won
+
+      const byKey = new Map<string, EnrichedSearchRow>()
+      const upsert = (row: EnrichedSearchRow) => {
+        const key = JSON.stringify([row.symbol, row.exchange])
+        const prev = byKey.get(key)
+        if (!prev) {
+          byKey.set(key, row)
+        } else {
+          byKey.set(key, {
+            ...prev,
+            ...row,
+            inHistorify: prev.inHistorify || row.inHistorify,
+            historifyIntervals: row.historifyIntervals?.length
+              ? row.historifyIntervals
+              : prev.historifyIntervals,
+            isAtm: prev.isAtm || row.isAtm,
+            atmOrder: row.atmOrder ?? prev.atmOrder,
+            expiry: row.expiry || prev.expiry,
+          })
+        }
+      }
+
+      // 1. Broker search rows
+      for (const row of [...(answers[queries.indexOf(whole)] ?? []), ...answers.flat()]) {
+        upsert(row)
+      }
+
+      // 2. Latest-expiry ATM options
+      suggestions.atm_options.forEach((item, idx) => {
+        upsert({
+          symbol: item.symbol,
+          exchange: item.exchange,
+          name: item.name || item.symbol,
+          instrumenttype: item.instrumenttype,
+          lotsize: item.lotsize,
+          tick_size: item.tick_size,
+          inHistorify: Boolean(item.in_historify),
+          historifyIntervals: item.intervals ?? [],
+          isAtm: Boolean(item.is_atm),
+          atmOrder: idx,
+          expiry: item.expiry,
+        })
+      })
+
+      // 3. All saved Historify symbols/options
+      for (const item of suggestions.historify) {
+        upsert({
+          symbol: item.symbol,
+          exchange: item.exchange,
+          name: item.name || item.symbol,
+          inHistorify: true,
+          historifyIntervals: item.intervals ?? [],
+        })
+      }
+
+      setRows(Array.from(byKey.values()))
       setSel(0)
       setLoading(false)
-    }, 180)
+    }, queries.length === 0 ? 0 : 180)
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current)
     }
@@ -590,6 +684,16 @@ export function SymbolSearchDialog({
                   <Highlight text={r.name || ''} q={leg.trim()} />
                 </span>
                 <span className="flex items-center justify-end gap-2 text-xs">
+                  {r.isAtm && (
+                    <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-amber-400">
+                      ATM
+                    </span>
+                  )}
+                  {r.inHistorify && (
+                    <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-400">
+                      {r.historifyIntervals?.length ? r.historifyIntervals.join(',') : 'Saved'}
+                    </span>
+                  )}
                   <span className="text-[10px] font-medium uppercase text-muted-foreground">
                     {typeBadge(r)}
                   </span>

@@ -1588,6 +1588,23 @@ export default function Historify() {
               {mode === 'light' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </Button>
 
+            {/* Seconds Recorder Dedicated Window */}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                window.open(
+                  '/historify/seconds-recorder',
+                  'OpenAlgoSecondsRecorder',
+                  'popup=yes,width=1200,height=820,resizable=yes,scrollbars=yes'
+                )
+              }
+              title="Open Live Seconds Recorder in a separate window"
+            >
+              <Zap className="h-4 w-4 mr-1 text-emerald-500" />
+              <span className="hidden sm:inline">Seconds Recorder</span>
+            </Button>
+
             {/* Charts Link - navigates with first available symbol */}
             <Link
               to={

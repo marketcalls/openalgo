@@ -777,6 +777,18 @@ def react_historify():
     return serve_react_app()
 
 
+# Trading Homework Player
+@react_bp.route("/homework", strict_slashes=False)
+def react_homework():
+    return serve_react_app()
+
+
+# Backtest Archive
+@react_bp.route("/backtest-archive", strict_slashes=False)
+def react_backtest_archive():
+    return serve_react_app()
+
+
 # Historify Charts
 @react_bp.route("/historify/charts", strict_slashes=False)
 def react_historify_charts():
@@ -786,6 +798,13 @@ def react_historify_charts():
 # String, not path: the React ":symbol" segment does not match slashes.
 @react_bp.route("/historify/charts/<symbol>", strict_slashes=False)
 def react_historify_charts_symbol(symbol):
+    return serve_react_app()
+
+
+# Live Seconds Recorder (dedicated window)
+@react_bp.route("/historify/seconds-recorder", strict_slashes=False)
+@react_bp.route("/seconds-recorder", strict_slashes=False)
+def react_seconds_recorder():
     return serve_react_app()
 
 

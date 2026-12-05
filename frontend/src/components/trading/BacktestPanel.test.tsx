@@ -27,6 +27,37 @@ vi.mock('@/hooks/useLivePrice', () => ({
   useLivePrice: () => ({ data: [], isLive: false }),
 }))
 
+const saveRunMock = vi.fn(async () => ({ id: 'bt_test_1' }))
+const listRunsMock = vi.fn(async () => ({
+  status: 'success',
+  runs: [],
+  total: 0,
+  aggregates: {
+    totalRuns: 0,
+    profitableRuns: 0,
+    losingRuns: 0,
+    breakevenRuns: 0,
+    totalNetProfit: 0,
+    avgNetProfit: 0,
+    avgReturnPercent: 0,
+    avgWinRate: null,
+    totalTrades: 0,
+    bestRun: null,
+    worstRun: null,
+  },
+  facets: { strategies: [], symbols: [], underlyings: [], intervals: [], exchanges: [] },
+}))
+vi.mock('@/api/backtestArchive', () => ({
+  backtestArchiveApi: {
+    saveRun: (...args: unknown[]) => saveRunMock(...args),
+    listRuns: (...args: unknown[]) => listRunsMock(...args),
+    getRun: vi.fn(),
+    updateRun: vi.fn(),
+    deleteRun: vi.fn(),
+    clearRuns: vi.fn(),
+  },
+}))
+
 // A canvas chart, which has nothing to say about either of these.
 vi.mock('./BacktestChart', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./BacktestChart')>()),
@@ -220,5 +251,84 @@ describe('the marks a run puts on the chart', () => {
 
     view.unmount()
     expect(onMarkChart).toHaveBeenLastCalledWith([])
+  })
+})
+
+describe('remembering strategy inputs', () => {
+  it('saves and restores edited strategy settings across panel remounts', async () => {
+    localStorage.clear()
+    runBacktest.mockResolvedValue({
+      ...stoppedRun({ stopped: undefined }),
+      program: {
+        kind: 'strategy',
+        inputs: [{ key: 'fast', label: 'Fast length', type: 'int', default: 9, min: 1 }],
+      },
+    })
+
+    const first = render(
+      <BacktestPanel
+        apiKey="key"
+        getChartContext={() => ({ symbol: 'AAA', exchange: 'XX', interval: '30m' })}
+      />
+    )
+    const input = (await screen.findByLabelText(/Fast length/)) as HTMLInputElement
+    expect(screen.getByRole('checkbox', { name: 'Save last settings' })).toBeChecked()
+
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(input, '21')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(JSON.parse(localStorage.getItem('trading.panel.backtest.inputs') || '{}')).toEqual({
+      'probe.oscript': { fast: '21' },
+    })
+    first.unmount()
+
+    render(
+      <BacktestPanel
+        apiKey="key"
+        getChartContext={() => ({ symbol: 'AAA', exchange: 'XX', interval: '30m' })}
+      />
+    )
+    const restored = (await screen.findByLabelText(/Fast length/)) as HTMLInputElement
+    expect(restored.value).toBe('21')
+  })
+})
+
+describe('pop-out workspace & archive auto-save', () => {
+  it('auto-saves completed runs and pops out a workspace containing the Backtest Archive', async () => {
+    localStorage.clear()
+    saveRunMock.mockClear()
+    listRunsMock.mockClear()
+    runBacktest.mockResolvedValue(stoppedRun({ stopped: undefined }))
+
+    render(
+      <BacktestPanel
+        apiKey="key"
+        getChartContext={() => ({ symbol: 'NIFTY08DEC2625650PE', exchange: 'NFO', interval: '1m' })}
+      />
+    )
+
+    await screen.findByText(/bars, /)
+    expect(saveRunMock).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      screen.getByRole('button', { name: 'Pop out backtest panel' }).click()
+    })
+    expect(await screen.findByText(/Backtest Workspace/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Current Backtest' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Backtest Archive' })).toBeInTheDocument()
+
+    await act(async () => {
+      screen.getByRole('button', { name: 'Backtest Archive' }).click()
+    })
+    expect(listRunsMock).toHaveBeenCalled()
+    expect(await screen.findByRole('group', { name: 'Filter by profit or loss' })).toBeInTheDocument()
+
+    await act(async () => {
+      screen.getByRole('button', { name: 'Dock' }).click()
+    })
+    expect(screen.queryByText(/Backtest Workspace/)).toBeNull()
   })
 })

@@ -45,6 +45,9 @@ export function traderReason(raw: string): string {
   if (NETWORK.test(raw)) {
     return 'OpenAlgo could not be reached. Check that the server is running and the network is up'
   }
+  if (/^\s*(?:openalgo-charts:\s*)?history\s+request\s+failed\s*\(\d{3}\)\s*$/i.test(raw)) {
+    return 'The server rejected this interval or history request'
+  }
   const text = raw
     .replace(/^\s*(?:history error|[a-z]*error)\s*:\s*/i, '')
     // The request helper's own wording: `history failed (500): ...`.

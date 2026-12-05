@@ -60,6 +60,45 @@ export interface DeclaredSettings {
   closeOnSessionEnd: boolean
 }
 
+/** Unwrap a compiled constant entry (`["s", "x"]`, `{ value: "x" }`, or plain scalar). */
+export function unwrapConstant(raw: unknown): InputValue | null {
+  if (Array.isArray(raw) && raw.length >= 2) {
+    const value = raw[1]
+    if (typeof value === 'number' || typeof value === 'string' || typeof value === 'boolean') {
+      return value
+    }
+    return null
+  }
+  if (raw && typeof raw === 'object' && 'value' in (raw as Record<string, unknown>)) {
+    const value = (raw as { value: unknown }).value
+    if (typeof value === 'number' || typeof value === 'string' || typeof value === 'boolean') {
+      return value
+    }
+  }
+  if (typeof raw === 'number' || typeof raw === 'string' || typeof raw === 'boolean') return raw
+  return null
+}
+
+/**
+ * Resolve a stored select value against declared options, healing legacy
+ * `"s,MA of MA"` strings produced before `options` pairs were unwrapped.
+ */
+export function resolveSelectValue(
+  declared: InputDeclaration,
+  rawValue: string | undefined
+): string | undefined {
+  if (rawValue === undefined || rawValue === '') return undefined
+  const allowed = (declared.options ?? [])
+    .map((opt) => unwrapConstant(opt))
+    .filter((opt): opt is InputValue => opt !== null)
+    .map((opt) => String(opt))
+  if (allowed.length === 0) return rawValue
+  if (allowed.includes(rawValue)) return rawValue
+  const legacyTagged = /^[snb],(.+)$/.exec(rawValue)
+  if (legacyTagged && allowed.includes(legacyTagged[1])) return legacyTagged[1]
+  return rawValue
+}
+
 /**
  * The declarations a program carries, or nothing.
  *
@@ -80,7 +119,11 @@ export function inputsOf(program: unknown): InputDeclaration[] {
       min: typeof one.min === 'number' ? one.min : null,
       max: typeof one.max === 'number' ? one.max : null,
       step: typeof one.step === 'number' ? one.step : null,
-      options: Array.isArray(one.options) ? one.options : null,
+      options: Array.isArray(one.options)
+        ? one.options
+            .map((opt) => unwrapConstant(opt))
+            .filter((opt): opt is InputValue => opt !== null)
+        : null,
       group: String(one.group ?? ''),
       tooltip: one.tooltip === null || one.tooltip === undefined ? null : String(one.tooltip),
     }))
@@ -117,22 +160,7 @@ export function declaredOf(program: unknown): DeclaredSettings | null {
  * because a reader of this should not have to care which the compiler emitted.
  */
 export function defaultValueOf(declared: InputDeclaration): string | number | boolean | null {
-  const raw = declared.default
-  if (Array.isArray(raw) && raw.length >= 2) {
-    const value = raw[1]
-    if (typeof value === 'number' || typeof value === 'string' || typeof value === 'boolean') {
-      return value
-    }
-    return null
-  }
-  if (raw && typeof raw === 'object' && 'value' in (raw as Record<string, unknown>)) {
-    const value = (raw as { value: unknown }).value
-    if (typeof value === 'number' || typeof value === 'string' || typeof value === 'boolean') {
-      return value
-    }
-  }
-  if (typeof raw === 'number' || typeof raw === 'string' || typeof raw === 'boolean') return raw
-  return null
+  return unwrapConstant(declared.default)
 }
 
 /**
@@ -171,6 +199,11 @@ export function settingsFromForm(
       if (declared.min !== null && value < declared.min) continue
       if (declared.max !== null && value > declared.max) continue
       out[declared.key] = value
+      continue
+    }
+    if (declared.kind === 'select' || (declared.options && declared.options.length > 0)) {
+      const normalized = resolveSelectValue(declared, typed)
+      if (normalized !== undefined) out[declared.key] = normalized
       continue
     }
     out[declared.key] = typed
