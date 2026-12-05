@@ -120,9 +120,8 @@ class World:
         self._call("post", "/engines/refresh")
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
-            engines = self._call("get", "/engines").get("data") or []
-            row = next((e for e in engines if e.get("kind") == kind), None)
-            if row and not row.get("refreshing"):
+            listing = self._call("get", "/engines").get("data") or {}
+            if not listing.get("refreshing"):
                 break
             time.sleep(0.5)
         tested = self._call("post", f"/engines/{kind}/test").get("data") or {}
