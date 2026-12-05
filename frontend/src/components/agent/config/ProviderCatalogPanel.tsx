@@ -261,15 +261,13 @@ export function ProviderCatalogPanel() {
 
   return (
     <section aria-labelledby="agent-provider-catalog-heading" className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 id="agent-provider-catalog-heading" className="text-base font-semibold">
-            Providers
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            Read from LiteLLM itself, so upgrading the package brings new providers and models with
-            it. Pick a provider to see its models, their context window, their price and whether
-            they can call tools.
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <h3 id="agent-provider-catalog-heading" className="text-sm font-medium">
+            Add a model
+          </h3>
+          <p className="text-xs text-muted-foreground">
+            Pick a provider, paste its key once, and tick the models you want.
           </p>
         </div>
         <div className="flex gap-2">

@@ -269,7 +269,7 @@ def _program(spec: EngineSpec) -> tuple[str, ...]:
     title = spec.title
     if state is None:
         raise EngineUnavailable(
-            f"OpenAlgo has not checked {title} yet. Choose Check again in the Engines panel, "
+            f"OpenAlgo has not checked {title} yet. Choose Check again in Agent settings, "
             "then try once more."
         )
     if not state.available:
@@ -277,7 +277,7 @@ def _program(spec: EngineSpec) -> tuple[str, ...]:
     if state.installed is not True or not state.argv:
         raise EngineUnavailable(
             f"{title} is not installed on the machine running OpenAlgo. Install it, choose "
-            "Check again in the Engines panel, then try once more."
+            "Check again in Agent settings, then try once more."
         )
     if state.outdated:
         raise EngineUnavailable(
@@ -802,7 +802,9 @@ class EngineRun:
                 stdio=procs.Stdio(stdin=procs.PIPE, stdout=procs.PIPE, stderr=procs.PIPE),
             )
         except FileNotFoundError:
-            sentence = f"{title} was not found. Choose Check again in the Engines panel, then try once more."
+            sentence = (
+                f"{title} was not found. Choose Check again in Agent settings, then try once more."
+            )
         except PermissionError:
             sentence = (
                 f"OpenAlgo is not allowed to run {title}. Check that program's permissions, "

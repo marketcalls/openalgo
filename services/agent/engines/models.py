@@ -1,5 +1,5 @@
 # Partly ported from OpenMausBot (server/drivers/codex-catalog.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
-"""The models each engine can run, as the Engines panel shows them.
+"""The models each engine can run, as Agent settings shows them.
 
 A CLI that can list its models is asked: Codex's app-server answers
 ``model/list`` for the signed-in account. For the others OpenAlgo shows the

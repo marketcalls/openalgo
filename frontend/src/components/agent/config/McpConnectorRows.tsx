@@ -20,7 +20,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -28,17 +27,8 @@ import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import { ConnectorLogo } from './ConnectorLogo'
 import { McpReviewedTools, McpToolTrust } from './McpTools'
-
-const SOURCE_LABEL: Record<McpConnector['source'], string> = {
-  builtin: 'Built in',
-  module: 'Module',
-  custom: 'Added by you',
-}
-
-function statusLabel(connector: McpConnector): string {
-  if (!connector.enabled) return 'Off'
-  return connector.status === 'unavailable' ? 'Unavailable' : 'Available'
-}
+import { StatusLine } from './SettingsList'
+import { connectorNeedsKey, connectorStatus } from './settingsStatus'
 
 function httpsLink(value: string | null): string | null {
   if (!value) return null
@@ -153,24 +143,19 @@ function RowShell({
 }) {
   const headingId = useId()
   const noteId = useId()
+  const detailsId = useId()
+  const [open, setOpen] = useState(false)
   const pending = actions.patch.isPending ? actions.patch.variables?.enabled : undefined
   const checked = pending ?? connector.enabled
   return (
-    <section aria-labelledby={headingId} className="space-y-3 p-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <ConnectorLogo connector={connector} />
-          <h4 id={headingId} className="text-sm font-semibold">
+    <section aria-labelledby={headingId}>
+      <div className="flex min-h-16 items-center gap-3 px-4 py-3">
+        <ConnectorLogo connector={connector} />
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <h3 id={headingId} className="text-sm leading-5 font-normal break-words">
             {connector.title}
-          </h4>
-          <Badge variant="outline">{SOURCE_LABEL[connector.source]}</Badge>
-          <Badge
-            variant={
-              connector.enabled && connector.status === 'available' ? 'secondary' : 'outline'
-            }
-          >
-            {statusLabel(connector)}
-          </Badge>
+          </h3>
+          <StatusLine status={connectorStatus(connector)} />
         </div>
         <Switch
           checked={checked}
@@ -179,13 +164,31 @@ function RowShell({
           aria-label={`Use ${connector.title}`}
           aria-describedby={switchNote ? noteId : undefined}
         />
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="shrink-0"
+          aria-expanded={open}
+          aria-controls={detailsId}
+          onClick={() => setOpen(!open)}
+        >
+          {open ? 'Close' : 'Manage'}
+        </Button>
       </div>
       {switchNote && !connector.enabled ? (
-        <p id={noteId} className="text-xs text-muted-foreground">
+        <p id={noteId} className="-mt-1 px-4 pb-3 text-xs text-muted-foreground">
           {switchNote}
         </p>
       ) : null}
-      {children}
+      {open ? (
+        <div id={detailsId} className="space-y-3 px-4 pt-1 pb-4">
+          {children}
+        </div>
+      ) : null}
+      <div className="space-y-2 px-4 empty:hidden [&:not(:empty)]:pb-4">
+        <Outcome actions={actions} />
+      </div>
     </section>
   )
 }
@@ -213,7 +216,6 @@ export function BuiltinConnectorRow({ connector }: { connector: McpConnector }) 
       </p>
       <McpReviewedTools tools={connector.tools} />
       <TestButton actions={actions} />
-      <Outcome actions={actions} />
     </RowShell>
   )
 }
@@ -310,12 +312,7 @@ function moduleSwitchNote(connector: McpConnector): string | null {
 
 export function ModuleConnectorRow({ connector }: { connector: McpConnector }) {
   const actions = useConnectorActions(connector)
-  const auth = connector.auth
-  const needsKey =
-    auth.type === 'header' &&
-    !connector.headers.some(
-      (header) => header.name.toLowerCase() === auth.header_name.toLowerCase() && header.set
-    )
+  const needsKey = connectorNeedsKey(connector)
   const terms = httpsLink(connector.terms_url)
   const privacy = httpsLink(connector.privacy_url)
   return (
@@ -361,7 +358,6 @@ export function ModuleConnectorRow({ connector }: { connector: McpConnector }) {
       <ModuleKey connector={connector} actions={actions} />
       <McpReviewedTools tools={connector.tools} />
       <TestButton actions={actions} />
-      <Outcome actions={actions} />
     </RowShell>
   )
 }
@@ -436,7 +432,6 @@ export function CustomConnectorRow({
           Delete
         </Button>
       </div>
-      <Outcome actions={actions} />
       {connector.test_current ? (
         <McpToolTrust
           title={connector.title}

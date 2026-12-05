@@ -10,7 +10,7 @@ import {
   testOutcome,
 } from '@/test/engineFixtures'
 import { fireEvent, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
-import { EnginesPanel } from './EnginesPanel'
+import { EngineRows } from './EnginesPanel'
 import { type EngineRowState, engineRowState } from './engineRowState'
 
 const api = vi.hoisted(() => ({
@@ -48,7 +48,7 @@ function renderPanel() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
-      <EnginesPanel />
+      <EngineRows />
     </QueryClientProvider>
   )
 }
@@ -61,8 +61,22 @@ function startsWith(flow: EngineSignInFlow) {
   })
 }
 
-function row(name: string) {
-  return screen.findByRole('region', { name })
+/** The engine's row, opened: from under More providers when it is folded there. */
+async function row(name: string) {
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('region', { name }) ??
+        screen.queryByRole('button', { name: /^More providers/ })
+    ).not.toBeNull()
+  )
+  const more = screen.queryByRole('button', { name: /^More providers/ })
+  if (!screen.queryByRole('region', { name }) && more?.getAttribute('aria-expanded') === 'false') {
+    fireEvent.click(more)
+  }
+  const region = await screen.findByRole('region', { name })
+  const toggle = within(region).queryByRole('button', { name: /^(Set up|Manage)$/ })
+  if (toggle?.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle)
+  return region
 }
 
 function serverRefusal(message: string) {
@@ -116,7 +130,7 @@ describe('EnginesPanel', () => {
   it('lists each engine by its plain-text name, in the order the server sends', async () => {
     renderPanel()
 
-    await row('Claude Code')
+    await screen.findByRole('region', { name: 'Claude Code' })
     const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
     expect(headings).toEqual(['Claude Code', 'Codex', 'Grok Build'])
   })
@@ -145,8 +159,10 @@ describe('EnginesPanel', () => {
 
     const grok = await row('Grok Build')
     expect(within(grok).getByText('Grok Build is not available on Windows.')).toBeInTheDocument()
-    expect(within(grok).getByText('Not available')).toBeInTheDocument()
-    expect(within(grok).queryByRole('button')).not.toBeInTheDocument()
+    expect(within(grok).getByText('Not available here')).toBeInTheDocument()
+    expect(within(grok).getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'Close',
+    ])
     expect(grok.textContent).not.toContain('install.sh')
   })
 
@@ -218,7 +234,7 @@ describe('EnginesPanel', () => {
     renderPanel()
 
     const claude = await row('Claude Code')
-    expect(within(claude).getByText('Signed out')).toBeInTheDocument()
+    expect(within(claude).getByText('Not signed in')).toBeInTheDocument()
     expect(within(claude).getByText(command)).toBeInTheDocument()
     expect(within(claude).getByText(/OpenAlgo never signs in to Claude Code for you/)).toBeVisible()
     expect(within(claude).queryByRole('button', { name: /sign in/i })).not.toBeInTheDocument()
@@ -348,7 +364,7 @@ describe('EnginesPanel', () => {
 
     const claude = await row('Claude Code')
     expect(
-      within(claude).getByText('Not tested', { selector: '[data-slot="badge"]' })
+      within(claude).getByText('Run the safety test', { selector: '[data-settings-status]' })
     ).toBeVisible()
     expect(within(claude).getByText('2.1.40')).toBeInTheDocument()
     expect(within(claude).getByText('/home/trader/.local/bin/claude')).toBeInTheDocument()
@@ -490,7 +506,7 @@ describe('EnginesPanel', () => {
     renderPanel()
 
     const claude = await row('Claude Code')
-    expect(within(claude).getByText('Cannot be confined yet')).toBeInTheDocument()
+    expect(within(claude).getByText('Kept off for chats')).toBeInTheDocument()
     expect(
       within(claude).getByText(
         "OpenAlgo cannot yet keep Claude Code's own file and shell tools switched off, so it cannot be turned on for chats."
@@ -507,7 +523,7 @@ describe('EnginesPanel', () => {
     renderPanel()
 
     const claude = await row('Claude Code')
-    expect(within(claude).getByText('Ready', { selector: '[data-slot="badge"]' })).toBeVisible()
+    expect(within(claude).getByText('Off for chats', { selector: '[data-settings-status]' })).toBeVisible()
     expect(within(claude).getByText('2.1.40')).toBeInTheDocument()
     expect(within(claude).getByText('/home/trader/.local/bin/claude')).toBeInTheDocument()
     expect(within(claude).getByText(/Claude Code passed the safety test/)).toBeVisible()
@@ -549,7 +565,7 @@ describe('EnginesPanel', () => {
 
     await waitFor(() => expect(api.signOutEngine).toHaveBeenCalledWith('codex'))
     expect(
-      await within(codex).findByText('Signed out', { selector: '[data-slot="badge"]' })
+      await within(codex).findByText('Not signed in', { selector: '[data-settings-status]' })
     ).toBeInTheDocument()
   })
 
@@ -565,18 +581,21 @@ describe('EnginesPanel', () => {
   })
 
   it('rescans on request and polls while the server is still checking', async () => {
+    served = listing([
+      codexSnapshot({ installed: false, path: null, candidates: [], version: null }),
+    ])
     renderPanel()
 
-    await row('Codex')
+    const codex = await row('Codex')
     served = listing(served.engines, { refreshing: true })
-    await userEvent.click(screen.getByRole('button', { name: 'Rescan' }))
+    await userEvent.click(within(codex).getByRole('button', { name: 'Check again' }))
 
     expect(api.refreshEngines).toHaveBeenCalledTimes(1)
-    expect(await screen.findByRole('button', { name: 'Checking' })).toBeDisabled()
+    expect(await within(codex).findByRole('button', { name: 'Checking' })).toBeDisabled()
 
     served = listing(served.engines, { refreshing: false })
     expect(
-      await screen.findByRole('button', { name: 'Rescan' }, { timeout: 4000 })
+      await within(codex).findByRole('button', { name: 'Check again' }, { timeout: 4000 })
     ).not.toBeDisabled()
   })
 
@@ -690,7 +709,6 @@ describe('EnginesPanel safety test', () => {
     expect(within(claude).getByRole('status')).toHaveTextContent(
       'Testing Claude Code. This takes up to about three minutes, and the rest of this page stays usable.'
     )
-    expect(screen.getByRole('button', { name: 'Rescan' })).toBeEnabled()
     expect(
       await within(await row('Codex')).findByRole('button', { name: 'Sign in again' })
     ).toBeEnabled()
@@ -703,7 +721,7 @@ describe('EnginesPanel safety test', () => {
         'Claude Code passed the safety test. You can turn it on for chats.'
       )
     ).toBeVisible()
-    expect(within(claude).getByText('Ready', { selector: '[data-slot="badge"]' })).toBeVisible()
+    expect(within(claude).getByText('Off for chats', { selector: '[data-settings-status]' })).toBeVisible()
     expect(within(claude).getByRole('button', { name: 'Test again' })).toBeEnabled()
     expect(within(claude).getByRole('switch', { name: 'Use for chats' })).not.toBeChecked()
   })
@@ -722,7 +740,7 @@ describe('EnginesPanel safety test', () => {
       'The test could not show that Claude Code keeps its own tools off. Try again.'
     )
     expect(
-      within(claude).getByText('Not tested', { selector: '[data-slot="badge"]' })
+      within(claude).getByText('Run the safety test', { selector: '[data-settings-status]' })
     ).toBeVisible()
     expect(within(claude).getByRole('button', { name: 'Test' })).toBeEnabled()
     expect(within(claude).queryByRole('switch')).toBeNull()
@@ -742,7 +760,7 @@ describe('EnginesPanel safety test', () => {
     await userEvent.click(within(claude).getByRole('button', { name: 'Test' }))
 
     expect(await within(claude).findByRole('alert')).toHaveTextContent(reason)
-    expect(within(claude).getByText('Cannot be confined yet')).toBeVisible()
+    expect(within(claude).getByText('Kept off for chats')).toBeVisible()
     expect(within(claude).getByText(/cannot be turned on for chats/)).toBeVisible()
     expect(within(claude).getByRole('button', { name: 'Test again' })).toBeEnabled()
     expect(within(claude).queryByRole('switch')).toBeNull()
@@ -809,7 +827,7 @@ describe('EnginesPanel safety test', () => {
     const claude = await row('Claude Code')
     expect(
       within(claude).getByText(
-        'Claude Code changed since its safety test. Run Test again in Settings, Engines.'
+        'Claude Code changed since its safety test. Run Test again in Agent settings.'
       )
     ).toBeVisible()
     expect(within(claude).queryByText(/Before Claude Code answers any chat/)).toBeNull()
@@ -920,7 +938,7 @@ describe('EnginesPanel chats', () => {
 
   it.each([
     'Claude Code changed since its safety test. Run Test again',
-    'Claude Code is signed out on the machine running OpenAlgo. Sign in to it as the Engines panel shows, then choose Check again.',
+    'Claude Code is signed out on the machine running OpenAlgo. Sign in to it as Agent settings shows, then choose Check again.',
   ])("shows the server's refusal when a ready engine cannot be turned on: %s", async (refusal) => {
     served = listing([claudeSnapshot({ confinement: 'confined' })])
     api.setEngineEnabled.mockRejectedValue(serverRefusal(refusal))

@@ -92,7 +92,7 @@ describe('AgentIndex setup gate', () => {
 
     expect(
       await screen.findByText(
-        'Claude Code changed since its safety test. Run Test again in Settings, Engines.'
+        'Claude Code changed since its safety test. Run Test again in Agent settings.'
       )
     ).toBeInTheDocument()
     expect(screen.queryByText(/add its API key/)).not.toBeInTheDocument()

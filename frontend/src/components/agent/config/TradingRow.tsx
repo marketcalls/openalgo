@@ -25,14 +25,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { agentErrorMessage, agentQueryKeys, getSettings, updateSettings } from '@/api/agent'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
+import { SettingsItem } from './SettingsList'
+import { tradingStatus } from './settingsStatus'
 
 interface AnalyzerStatus {
   analyze_mode?: boolean
 }
 
-export function TradingPanel() {
+export function TradingRow() {
   const queryClient = useQueryClient()
   const [error, setError] = useState<string | null>(null)
 
@@ -75,74 +76,43 @@ export function TradingPanel() {
   })
 
   const enabled = settings.data?.data.trading_enabled ?? false
-  const live = analyzer.data?.analyze_mode === false
+  const analyzeMode = analyzer.data?.analyze_mode ?? null
   const busy = settings.isLoading || save.isPending
 
   return (
-    <section aria-labelledby="agent-trading-heading" className="space-y-4">
-      <div>
-        <h2 id="agent-trading-heading" className="text-base font-semibold">
-          Trading
-        </h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Whether the agent may propose orders at all. Every order it proposes still stops for your
-          approval before anything is sent.
-        </p>
-      </div>
-
-      <div className="rounded-lg border border-border">
-        <div className="flex items-start gap-3 p-4">
+    <div>
+      <SettingsItem
+        title="Let the agent place orders"
+        status={tradingStatus(enabled, analyzeMode)}
+        control={
           <Switch
-            id="agent-trading-enabled"
             checked={enabled}
             disabled={busy}
             onCheckedChange={(next) => save.mutate(next)}
-            aria-describedby="agent-trading-help"
+            aria-label="Let the agent place orders"
           />
-          <div className="min-w-0 flex-1">
-            <Label htmlFor="agent-trading-enabled" className="text-sm font-medium">
-              Allow the agent to place, modify and cancel orders
-            </Label>
-            <p id="agent-trading-help" className="mt-1 text-sm text-muted-foreground">
-              {enabled
-                ? 'Order tools are available. Each call pauses for your approval, and the risk limits still apply after it.'
-                : 'Order tools are withheld, so the agent will decline to trade rather than ask you to approve anything.'}
-            </p>
-          </div>
+        }
+      />
+      {enabled && analyzeMode === false ? (
+        <div className="px-4 pb-4">
+          <Alert variant="destructive">
+            <AlertDescription>
+              This instance is in live mode, so an order you approve is sent to your broker with
+              real money. Switch the platform to analyzer mode first if you want approved orders to
+              reach the sandbox instead.
+            </AlertDescription>
+          </Alert>
         </div>
-
-        {/* Only shown when it changes the consequence. On an analyzer instance
-            the sandbox note is reassurance nobody needs; on a live one this is
-            the single most important sentence on the page. */}
-        {enabled && live && (
-          // Padding on a wrapper, not margin on the Alert. The Alert base style
-          // is `w-full`, so `w-full` plus a horizontal margin resolves to the
-          // parent's full width PLUS that margin, and the box overhangs its
-          // container by exactly the margin on each side.
-          <div className="px-4 pb-4">
-            <Alert variant="destructive">
-              <AlertDescription>
-                This instance is in live mode, so an order you approve is sent to your broker with
-                real money. Switch the platform to analyzer mode first if you want approved orders
-                to reach the sandbox instead.
-              </AlertDescription>
-            </Alert>
-          </div>
-        )}
-
-        {enabled && analyzer.data?.analyze_mode === true && (
-          <p className="px-4 pb-4 text-sm text-muted-foreground">
-            The platform is in analyzer mode, so an approved order reaches the sandbox rather than
-            your broker.
-          </p>
-        )}
-      </div>
-
-      {error && (
-        <Alert variant="destructive">
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
-    </section>
+      ) : null}
+      <p className="px-4 pb-4 text-xs text-muted-foreground">
+        Every order the agent proposes stops for your approval, and the risk limits still apply
+        after it.
+      </p>
+      {error ? (
+        <p role="alert" className="px-4 pb-4 text-sm text-destructive">
+          {error}
+        </p>
+      ) : null}
+    </div>
   )
 }

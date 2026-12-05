@@ -27,9 +27,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import { CopyButton } from './CopyButton'
@@ -757,53 +755,42 @@ export function ChatGptSubscriptionPanel() {
   const busy = start.isPending || cancel.isPending || issueCode.isPending || disconnect.isPending
 
   return (
-    <Card id="chatgpt-plan">
-      <CardHeader>
-        <CardTitle className="flex flex-wrap items-center gap-2">
-          ChatGPT plan
-          {state === 'signed_in' ? <Badge variant="secondary">Signed in</Badge> : null}
-        </CardTitle>
-        <CardDescription>
-          Use your ChatGPT plan for the agent. A model registered under{' '}
-          <span className="font-mono">chatgpt/</span> runs with usage included in your ChatGPT plan;
-          the same model under <span className="font-mono">openai/</span> spends API credits from an
-          API key. Sign in once here and the <span className="font-mono">chatgpt/</span> models can
-          run.
-        </CardDescription>
-      </CardHeader>
-
-      <CardContent className="space-y-4">
-        <Notices state={state} status={status} disconnected={disconnected} />
-        <PanelBody
-          state={state}
-          status={status}
-          statusError={query.error}
-          onRetry={() => {
-            void query.refetch()
-          }}
-          authorizeLink={authorizeLink}
-          directRefusal={directRefusal}
-          importCode={importCode}
-          welcome={welcome}
-          onDismissWelcome={() => setWelcome(false)}
-          busy={busy}
-          starting={start.isPending}
-          cancelling={cancel.isPending}
-          issuing={issueCode.isPending}
-          disconnecting={disconnect.isPending && !removingAccount}
-          removingAccount={removingAccount}
-          onStart={() => start.mutate()}
-          onCancel={() => cancel.mutate()}
-          onIssue={() => issueCode.mutate()}
-          onDisconnect={() => setConfirmingDisconnect(true)}
-          onRemoveAccount={() => disconnect.mutate({ forgetAccount: true })}
-        />
-        {actionError ? (
-          <Alert variant="destructive">
-            <AlertDescription>{actionError}</AlertDescription>
-          </Alert>
-        ) : null}
-      </CardContent>
+    <div className="space-y-4">
+      <p className="text-sm text-muted-foreground">
+        Models added under <span className="font-mono">chatgpt/</span> run on your ChatGPT plan's
+        usage. The same model under <span className="font-mono">openai/</span> spends API credits
+        from a key instead.
+      </p>
+      <Notices state={state} status={status} disconnected={disconnected} />
+      <PanelBody
+        state={state}
+        status={status}
+        statusError={query.error}
+        onRetry={() => {
+          void query.refetch()
+        }}
+        authorizeLink={authorizeLink}
+        directRefusal={directRefusal}
+        importCode={importCode}
+        welcome={welcome}
+        onDismissWelcome={() => setWelcome(false)}
+        busy={busy}
+        starting={start.isPending}
+        cancelling={cancel.isPending}
+        issuing={issueCode.isPending}
+        disconnecting={disconnect.isPending && !removingAccount}
+        removingAccount={removingAccount}
+        onStart={() => start.mutate()}
+        onCancel={() => cancel.mutate()}
+        onIssue={() => issueCode.mutate()}
+        onDisconnect={() => setConfirmingDisconnect(true)}
+        onRemoveAccount={() => disconnect.mutate({ forgetAccount: true })}
+      />
+      {actionError ? (
+        <Alert variant="destructive">
+          <AlertDescription>{actionError}</AlertDescription>
+        </Alert>
+      ) : null}
 
       <DisconnectDialog
         open={confirmingDisconnect}
@@ -814,6 +801,6 @@ export function ChatGptSubscriptionPanel() {
           disconnect.mutate({})
         }}
       />
-    </Card>
+    </div>
   )
 }

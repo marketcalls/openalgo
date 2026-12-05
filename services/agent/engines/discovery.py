@@ -1271,7 +1271,7 @@ def _row(spec: EngineSpec, state: EngineState | None, ctx: CommandContext) -> di
 def engine_rows(
     cli_paths: Mapping[str, str] | None = None, *, remote_client: bool = False
 ) -> dict[str, Any]:
-    """The Engines panel's data; never waits on a probe. Shape in the module docstring.
+    """The engine listing Agent settings reads; never waits on a probe. Shape in the module docstring.
 
     Args:
         cli_paths: ``{kind: path}`` saved in ``ag_engine.cli_path``.

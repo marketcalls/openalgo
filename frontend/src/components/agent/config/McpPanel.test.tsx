@@ -11,7 +11,7 @@ import {
   nseCashMarket,
   TESTED_TOOLS,
 } from '@/test/mcpFixtures'
-import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
+import { fireEvent, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import { McpPanel } from './McpPanel'
 
 const api = vi.hoisted(() => ({
@@ -54,8 +54,12 @@ function renderPanel() {
   )
 }
 
-function row(name: string) {
-  return screen.findByRole('region', { name })
+/** The connector's row with its details open. */
+async function row(name: string) {
+  const region = await screen.findByRole('region', { name })
+  const manage = within(region).queryByRole('button', { name: 'Manage' })
+  if (manage?.getAttribute('aria-expanded') === 'false') fireEvent.click(manage)
+  return region
 }
 
 const SECRET = 'sk-live-SECRET-value-9f8e7d'
@@ -86,8 +90,7 @@ describe('built-in connectors', () => {
 
     for (const title of ['NSE bhavcopy', 'NSE cash market']) {
       const nse = await row(title)
-      expect(within(nse).getByText('Built in')).toBeInTheDocument()
-      expect(within(nse).getByText('Available')).toBeInTheDocument()
+      expect(within(nse).getByText(/^Built in · On · \d+ tools?$/)).toBeInTheDocument()
       expect(within(nse).getByRole('switch', { name: `Use ${title}` })).toBeChecked()
       expect(within(nse).getByText(NSE_DISCLAIMER)).toBeInTheDocument()
       expect(within(nse).queryByRole('button', { name: 'Edit' })).toBeNull()
@@ -114,7 +117,7 @@ describe('built-in connectors', () => {
     renderPanel()
 
     const nse = await row('NSE bhavcopy')
-    expect(within(nse).getByText('Unavailable')).toBeInTheDocument()
+    expect(within(nse).getByText('Built in · Not answering')).toBeInTheDocument()
     expect(
       within(nse).getByText('NSE bhavcopy is not answering. The agent carries on without it.')
     ).toBeInTheDocument()
@@ -131,7 +134,7 @@ describe('built-in connectors', () => {
     await waitFor(() =>
       expect(within(nse).getByRole('switch', { name: 'Use NSE bhavcopy' })).not.toBeChecked()
     )
-    expect(within(nse).getByText('Off')).toBeInTheDocument()
+    expect(within(nse).getByText('Built in · Off')).toBeInTheDocument()
   })
 })
 
@@ -146,7 +149,7 @@ describe('the global switch', () => {
 
     expect(settingsApi.updateSettings).toHaveBeenCalledWith({ mcp_enabled: false })
     expect(
-      await screen.findByText(/Connectors are off, so the agent answers from your broker alone/)
+      await screen.findByText('Off · The agent answers from your broker alone')
     ).toBeInTheDocument()
   })
 })
@@ -155,9 +158,9 @@ describe('custom connectors', () => {
   it('shows the empty state with Add when none are added', async () => {
     renderPanel()
 
-    const custom = await row('Added by you')
-    expect(within(custom).getByText(/No connectors added yet/)).toBeInTheDocument()
-    expect(within(custom).getByRole('button', { name: 'Add connector' })).toBeEnabled()
+    expect(await screen.findByRole('button', { name: 'Add connector' })).toBeEnabled()
+    expect(screen.getByText(/a claude mcp add line/)).toBeInTheDocument()
+    expect(screen.queryByText(/^Added by you/)).toBeNull()
   })
 
   it('offers Add no more once the limit is reached', async () => {
@@ -166,9 +169,8 @@ describe('custom connectors', () => {
     api.getMcpConnectors.mockImplementation(async () => ({ ...server.listing(), max_custom: 1 }))
     renderPanel()
 
-    const custom = await row('Added by you')
-    expect(within(custom).getByRole('button', { name: 'Add connector' })).toBeDisabled()
-    expect(within(custom).getByText(/the most OpenAlgo keeps/)).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Add connector' })).toBeDisabled()
+    expect(screen.getByText(/the most OpenAlgo keeps/)).toBeInTheDocument()
   })
 
   it('has Edit, Delete and Test, and cannot be switched on before a passing test', async () => {
@@ -176,7 +178,7 @@ describe('custom connectors', () => {
     renderPanel()
 
     const acme = await row('Acme research')
-    expect(within(acme).getByText('Added by you')).toBeInTheDocument()
+    expect(within(acme).getByText('Added by you · Off')).toBeInTheDocument()
     expect(within(acme).getByRole('button', { name: 'Edit' })).toBeInTheDocument()
     expect(within(acme).getByRole('button', { name: 'Delete' })).toBeInTheDocument()
     expect(within(acme).getByRole('button', { name: 'Test' })).toBeInTheDocument()
@@ -303,7 +305,7 @@ describe('custom connectors', () => {
 
     expect(api.deleteMcpConnector).toHaveBeenCalledWith('acme')
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Acme research' })).toBeNull())
-    expect(await screen.findByText(/No connectors added yet/)).toBeInTheDocument()
+    expect(screen.queryByText(/^Added by you/)).toBeNull()
   })
 
   it('adds a pasted connector with its header value kept out of the page and out of storage', async () => {
@@ -359,7 +361,7 @@ describe('module connectors', () => {
     renderPanel()
 
     const example = await row('Example Data end-of-day')
-    expect(within(example).getByText('Module')).toBeInTheDocument()
+    expect(within(example).getByText(/^From a vendor · /)).toBeInTheDocument()
     expect(within(example).getByText('From Example Data Ltd')).toBeInTheDocument()
     expect(within(example).getByRole('img', { name: 'Example Data end-of-day' })).toHaveAttribute(
       'src',

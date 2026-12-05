@@ -735,7 +735,7 @@ class ClaudeStream:
         return Error(
             message=(
                 f"{title} is not signed in on the machine running OpenAlgo. Run {command} in a "
-                "terminal there, as the Engines panel shows, then send your message again."
+                "terminal there, as Agent settings shows, then send your message again."
             ),
             kind=ErrorKind.CONFIG,
         )

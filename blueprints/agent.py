@@ -234,7 +234,7 @@ ENGINE_RUN_HAS_NO_APPROVALS = (
 ENGINE_ROW_FIELDS = frozenset({"enabled", "display_name", "default_reasoning_effort"})
 ENGINE_ROW_REFUSED = (
     "An engine model can be switched on or off, renamed or given a reasoning effort here. "
-    "Its engine signs in on its own, in Settings, Engines."
+    "Its engine signs in on its own, in Agent settings."
 )
 
 
@@ -2266,7 +2266,7 @@ def test_engine(kind: str):
 
 
 def _engine_sign_in_command(kind: str) -> str | None:
-    """The sign-in command the Engines panel shows for ``kind``, for an error sentence."""
+    """The sign-in command Agent settings shows for ``kind``, for an error sentence."""
     try:
         spec = get_spec(kind)
     except UnknownEngine:

@@ -24,7 +24,7 @@ const OUTDATED =
 const DOCKER =
   "Engines do not run inside OpenAlgo's Docker image. Install OpenAlgo directly on the machine to use them."
 const NOT_INSTALLED =
-  'Claude Code is not installed on the machine running OpenAlgo. Install it, choose Check again in the Engines panel, then try once more.'
+  'Claude Code is not installed on the machine running OpenAlgo. Install it, choose Check again in Agent settings, then try once more.'
 
 describe('turnRefusal', () => {
   it('refuses nothing for an API model, an engine that can answer, or before the listing answers', () => {
@@ -38,7 +38,7 @@ describe('turnRefusal', () => {
     [
       'not checked yet',
       { checked_at: null },
-      'OpenAlgo has not checked Claude Code yet. Choose Check again in the Engines panel, then try once more.',
+      'OpenAlgo has not checked Claude Code yet. Choose Check again in Agent settings, then try once more.',
     ],
     ['not available on this server', { available: false, unavailable_reason: DOCKER }, DOCKER],
     ['not installed', { installed: false, path: null, version: null }, NOT_INSTALLED],
@@ -47,7 +47,7 @@ describe('turnRefusal', () => {
     [
       'signed out',
       { signed_in: false },
-      'Claude Code is signed out on the machine running OpenAlgo. Sign in to it as the Engines panel shows, then choose Check again.',
+      'Claude Code is signed out on the machine running OpenAlgo. Sign in to it as Agent settings shows, then choose Check again.',
     ],
     [
       'kept off after it used its own tools',
@@ -57,22 +57,22 @@ describe('turnRefusal', () => {
     [
       'on without a passed safety test',
       { confinement: 'untested', signed_in: false },
-      'Run the safety test for Claude Code in Settings, Engines, before chatting with it.',
+      'Run the safety test for Claude Code in Agent settings, before chatting with it.',
     ],
     [
       'changed since its safety test',
       { confinement: 'untested', changed_since_test: true },
-      'Claude Code changed since its safety test. Run Test again in Settings, Engines.',
+      'Claude Code changed since its safety test. Run Test again in Agent settings.',
     ],
     [
       'changed since its safety test and signed out, which the route names first',
       { confinement: 'untested', changed_since_test: true, signed_in: false },
-      'Claude Code is signed out on the machine running OpenAlgo. Sign in to it as the Engines panel shows, then choose Check again.',
+      'Claude Code is signed out on the machine running OpenAlgo. Sign in to it as Agent settings shows, then choose Check again.',
     ],
     [
       'switched off before its program is looked at',
       { enabled: false, signed_in: false },
-      'Claude Code is switched off for chats. Turn it on in Settings, Engines.',
+      'Claude Code is switched off for chats. Turn it on in Agent settings.',
     ],
   ]
 
@@ -103,7 +103,7 @@ describe('turnRefusal', () => {
     const codexRow = engineModelRow('codex', 'Codex', { id: 3 })
 
     expect(turnRefusal(codexRow, readiness([codexSnapshot({ enabled: true })]))).toBe(
-      'Run the safety test for Codex in Settings, Engines, before chatting with it.'
+      'Run the safety test for Codex in Agent settings, before chatting with it.'
     )
     expect(
       turnRefusal(
@@ -120,7 +120,7 @@ describe('turnRefusal', () => {
     })
 
     expect(turnRefusal(stray, readiness([readyClaude()]))).toBe(
-      'Retired: its default model does not name an engine OpenAlgo knows. Remove it from the model list and add the engine again from Settings, Engines.'
+      'Retired: its default model does not name an engine OpenAlgo knows. Remove it from the model list and add the engine again from Agent settings.'
     )
   })
 })

@@ -30,7 +30,7 @@ import { webClient } from './client'
 /**
  * The provider kinds `ag_provider_model.provider_kind` accepts.
  *
- * `engine` is a row made by "Add as model" in the Engines panel, never by the
+ * `engine` is a row made by "Add as model" in Agent settings, never by the
  * model routes: it runs on a CLI engine signed in on the machine running
  * OpenAlgo, and its `model_name` is `<engine kind>/<model id>` or
  * `<engine kind>/default`.

@@ -1,0 +1,154 @@
+import type { AgentModel, ChatGptStatus, VoiceConfig, WebSearchConfig } from '@/api/agent'
+import type { EngineSnapshot } from '@/api/agentEngines'
+import type { McpConnector } from '@/api/agentMcp'
+import { CHAT_ENGINES } from '@/lib/agent/engines'
+import type { ChatGptPanelState } from './chatGptSignIn'
+import { engineRowState } from './engineRowState'
+
+/** A row's one line: a few plain words, with a dot when it is ready or needs the trader. */
+export interface RowStatus {
+  tone: 'ready' | 'attention' | null
+  text: string
+}
+
+/** What a row's button says: Manage once it works, Set up while it does not. */
+export type RowAction = 'Set up' | 'Manage'
+
+function withAccount(text: string, account: string | null | undefined): string {
+  return account ? `${text} · ${account}` : text
+}
+
+/** An engine's line, and whether it belongs among the providers set up on this machine. */
+export function engineStatus(engine: EngineSnapshot): {
+  status: RowStatus
+  action: RowAction
+  featured: boolean
+} {
+  const state = engineRowState(engine)
+  const chats = CHAT_ENGINES.has(engine.kind)
+  const featured = state !== 'unavailable' && state !== 'not_installed'
+  const setUp = (status: RowStatus) => ({ status, action: 'Set up' as const, featured })
+  const manage = (status: RowStatus) => ({ status, action: 'Manage' as const, featured })
+  switch (state) {
+    case 'loading':
+      return manage({ tone: null, text: 'Checking' })
+    case 'unavailable':
+      return manage({ tone: null, text: 'Not available here' })
+    case 'not_installed':
+      return setUp({ tone: null, text: 'Not installed' })
+    case 'error':
+      return setUp({
+        tone: 'attention',
+        text: engine.needs_update ? 'Needs an update' : 'Needs attention',
+      })
+    case 'signed_out':
+      return setUp({ tone: 'attention', text: 'Not signed in' })
+    case 'cannot_confine':
+      return manage({ tone: 'attention', text: 'Kept off for chats' })
+    case 'untested':
+      if (!chats) return manage({ tone: null, text: withAccount('Signed in', engine.account) })
+      return setUp({ tone: 'attention', text: 'Run the safety test' })
+    case 'ready':
+      if (engine.changed_since_test) {
+        return setUp({ tone: 'attention', text: 'Changed since its safety test' })
+      }
+      if (!engine.enabled) return manage({ tone: null, text: 'Off for chats' })
+      return manage({ tone: 'ready', text: withAccount('Ready', engine.account) })
+  }
+}
+
+export function chatGptStatus(
+  state: ChatGptPanelState,
+  status: ChatGptStatus | undefined
+): { status: RowStatus; action: RowAction } {
+  switch (state) {
+    case 'signed_in':
+      return {
+        status: { tone: 'ready', text: withAccount('Signed in', status?.email) },
+        action: 'Manage',
+      }
+    case 'waiting':
+      return { status: { tone: null, text: 'Signing in…' }, action: 'Set up' }
+    case 'loading':
+      return { status: { tone: null, text: 'Checking' }, action: 'Set up' }
+    case 'unavailable':
+      return { status: { tone: 'attention', text: 'Could not be checked' }, action: 'Set up' }
+    default:
+      return { status: { tone: null, text: 'Not signed in' }, action: 'Set up' }
+  }
+}
+
+export function modelsStatus(models: AgentModel[] | undefined): {
+  status: RowStatus
+  action: RowAction
+} {
+  if (!models) return { status: { tone: null, text: 'Checking' }, action: 'Manage' }
+  if (models.length === 0) return { status: { tone: null, text: 'None yet' }, action: 'Set up' }
+  const count = models.length === 1 ? '1 model' : `${models.length} models`
+  const fallback = models.find((model) => model.is_default)
+  return {
+    status: {
+      tone: models.some((model) => model.enabled) ? 'ready' : null,
+      text: fallback ? `${count} · ${fallback.display_name} by default` : count,
+    },
+    action: 'Manage',
+  }
+}
+
+/** `analyzeMode` is null while the platform's mode is unknown. */
+export function tradingStatus(enabled: boolean, analyzeMode: boolean | null): RowStatus {
+  if (!enabled) return { tone: null, text: 'Off' }
+  if (analyzeMode === false)
+    return { tone: 'attention', text: 'On · Live: approved orders reach your broker' }
+  if (analyzeMode === true)
+    return { tone: 'ready', text: 'On · Analyzer mode: orders stay in the sandbox' }
+  return { tone: 'ready', text: 'On' }
+}
+
+export function voiceStatus(config: VoiceConfig | undefined): {
+  status: RowStatus
+  action: RowAction
+} {
+  if (!config) return { status: { tone: null, text: 'Checking' }, action: 'Set up' }
+  if (!config.voice_enabled) return { status: { tone: null, text: 'Off' }, action: 'Set up' }
+  if (!config.key.has_value) {
+    return { status: { tone: 'attention', text: 'Needs an OpenAI key' }, action: 'Set up' }
+  }
+  return { status: { tone: 'ready', text: 'On' }, action: 'Manage' }
+}
+
+export function webSearchStatus(config: WebSearchConfig | undefined): RowStatus {
+  if (!config) return { tone: null, text: 'Checking' }
+  const provider = config.providers.find((entry) => entry.id === config.provider)
+  const name = provider?.label ?? config.provider
+  return { tone: 'ready', text: config.fetch_ready ? `${name} · Reads whole pages` : name }
+}
+
+export function connectorNeedsKey(connector: McpConnector): boolean {
+  const auth = connector.auth
+  return (
+    auth.type === 'header' &&
+    !connector.headers.some(
+      (header) => header.name.toLowerCase() === auth.header_name.toLowerCase() && header.set
+    )
+  )
+}
+
+const SOURCE: Record<McpConnector['source'], string> = {
+  builtin: 'Built in',
+  module: 'From a vendor',
+  custom: 'Added by you',
+}
+
+export function connectorStatus(connector: McpConnector): RowStatus {
+  const source = SOURCE[connector.source]
+  if (!connector.enabled) {
+    const needsKey = connector.source === 'module' && connectorNeedsKey(connector)
+    return { tone: null, text: needsKey ? `${source} · Off · Needs your key` : `${source} · Off` }
+  }
+  if (connector.status === 'unavailable') {
+    return { tone: 'attention', text: `${source} · Not answering` }
+  }
+  const tools = connector.tools.length === 1 ? '1 tool' : `${connector.tools.length} tools`
+  return { tone: 'ready', text: `${source} · On · ${tools}` }
+}

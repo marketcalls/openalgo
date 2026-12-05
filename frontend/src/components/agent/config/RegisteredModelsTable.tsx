@@ -354,7 +354,7 @@ export function RegisteredModelsTable() {
         <EmptyState
           icon={Cpu}
           title="No models configured yet"
-          description="Pick a provider from the catalog above, paste its key once, and tick the models you want. Everything you add appears here."
+          description="Add one from a provider below. Everything you add appears here."
         />
       </div>
     )
@@ -875,7 +875,7 @@ function EditModelDialog({ model, open, onOpenChange, onSaved }: EditModelDialog
           <DialogTitle>Edit model</DialogTitle>
           <DialogDescription>
             {engine
-              ? 'An engine model can be switched on or off, renamed or given a reasoning effort here. Its engine signs in on its own, in Settings, Engines.'
+              ? 'An engine model can be switched on or off, renamed or given a reasoning effort here. Its engine signs in on its own, in Agent settings.'
               : 'The provider and the model id cannot change. Register the other model instead.'}
           </DialogDescription>
         </DialogHeader>

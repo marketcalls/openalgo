@@ -108,7 +108,7 @@ function useEngineListing(enabled: boolean) {
 }
 
 /**
- * Every engine's title, from the listing the Engines panel reads.
+ * Every engine's title, from the listing Agent settings reads.
  *
  * @param enabled - False skips the request, for a page with no engine rows.
  */
@@ -120,7 +120,7 @@ export function useEngineTitles(enabled: boolean): EngineTitles {
   )
 }
 
-/** Every engine, from the listing the Engines panel reads. */
+/** Every engine, from the listing Agent settings reads. */
 export function useEngineReadiness(enabled: boolean): EngineReadiness {
   const data = useEngineListing(enabled)
   return useMemo(
@@ -136,13 +136,13 @@ export function useEngineReadiness(enabled: boolean): EngineReadiness {
 function programRefusal(engine: EngineSnapshot): string | null {
   const { title } = engine
   if (engine.checked_at === null) {
-    return `OpenAlgo has not checked ${title} yet. Choose Check again in the Engines panel, then try once more.`
+    return `OpenAlgo has not checked ${title} yet. Choose Check again in Agent settings, then try once more.`
   }
   if (!engine.available) {
     return engine.unavailable_reason?.trim() || `${title} is not available on this server.`
   }
   if (!engine.installed || engine.version === null) {
-    return `${title} is not installed on the machine running OpenAlgo. Install it, choose Check again in the Engines panel, then try once more.`
+    return `${title} is not installed on the machine running OpenAlgo. Install it, choose Check again in Agent settings, then try once more.`
   }
   if (engine.needs_update) {
     return (
@@ -150,7 +150,7 @@ function programRefusal(engine: EngineSnapshot): string | null {
     )
   }
   if (engine.signed_in === false) {
-    return `${title} is signed out on the machine running OpenAlgo. Sign in to it as the Engines panel shows, then choose Check again.`
+    return `${title} is signed out on the machine running OpenAlgo. Sign in to it as Agent settings shows, then choose Check again.`
   }
   return null
 }
@@ -162,7 +162,7 @@ export function laterUpdateSentence(title: string): string {
 
 /** The chat route's sentence for an engine whose program changed since its safety test. */
 export function changedSinceTestSentence(title: string): string {
-  return `${title} changed since its safety test. Run Test again in Settings, Engines.`
+  return `${title} changed since its safety test. Run Test again in Agent settings.`
 }
 
 /**
@@ -183,7 +183,7 @@ export function turnRefusal(
   const kind = engineKindOf(model)
   const engine = kind === null ? undefined : readiness.engines.get(kind)
   if (!engine) {
-    return `${model.display_name} does not name an engine OpenAlgo knows. Remove it from the model list and add the engine again from Settings, Engines.`
+    return `${model.display_name} does not name an engine OpenAlgo knows. Remove it from the model list and add the engine again from Agent settings.`
   }
   const { title } = engine
   if (!CHAT_ENGINES.has(engine.kind)) return laterUpdateSentence(title)
@@ -191,13 +191,13 @@ export function turnRefusal(
     return `${title} used one of its own tools, so OpenAlgo keeps it switched off for chats.`
   }
   if (!engine.enabled) {
-    return `${title} is switched off for chats. Turn it on in Settings, Engines.`
+    return `${title} is switched off for chats. Turn it on in Agent settings.`
   }
   if (engine.changed_since_test) {
     return programRefusal(engine) ?? changedSinceTestSentence(title)
   }
   if (engine.confinement !== 'confined') {
-    return `Run the safety test for ${title} in Settings, Engines, before chatting with it.`
+    return `Run the safety test for ${title} in Agent settings, before chatting with it.`
   }
   return programRefusal(engine)
 }
