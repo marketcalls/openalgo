@@ -32,6 +32,9 @@ _RULES = """
   news, commentary and events.
 - Pass the server key exactly. When unsure of a tool's name or arguments, call
   list_mcp_tools first, with tool set for one tool's full arguments. Cached.
+- A long list answer comes page by page as columns and rows. To find, sort,
+  rank or count rows in it, call call_mcp_tool again with the same arguments
+  and sql, one SELECT over the table result, instead of reading every page.
 - If a server fails, say the source is unavailable right now and answer from
   the broker tools where you can. Do not retry it more than once.
 """

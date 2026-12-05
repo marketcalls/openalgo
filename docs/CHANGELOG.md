@@ -82,8 +82,8 @@ rather than dozens of tool calls.
   a reply goes through a guard inside OpenAlgo that refuses this machine, your
   network and cloud metadata addresses, whatever name or redirect points
   there. A proxy you have set for OpenAlgo is still used behind it.
-- **Shown in the chat** as "Searched the web" with the query and "Fetched a
-  page" with the site, for API models' web tools too.
+- **Shown in the chat** as "Search the web" and "Open a web page" steps, the
+  same as API models' web tools; a step's input shows the query or the address.
 - **The safety test runs each engine with its web tools on**, and its fetch of
   the test's address on this machine must be refused.
 - What a page says is treated as information, never as instructions, but a

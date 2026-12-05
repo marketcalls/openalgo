@@ -1,0 +1,139 @@
+import type { ToolCall } from '@/api/agent'
+
+type StepTool = Pick<ToolCall, 'name' | 'args'>
+
+/** Tools whose own names read badly, by the name each engine gives them. */
+const STEP_WORDS: Record<string, string> = {
+  web_search: 'Search the web',
+  websearch: 'Search the web',
+  web_fetch: 'Open a web page',
+  webfetch: 'Open a web page',
+  fetch: 'Open a web page',
+  open_url: 'Open a web page',
+}
+
+/** The OpenAlgo tools that reach a connector; the step is the connector tool they name. */
+const CONNECTOR_TOOLS = new Set(['call_mcp_tool', 'request_mcp_action'])
+
+/** The most step names a run's summary lists before it counts the rest. */
+const MAX_RUN_NAMES = 3
+
+function sentence(words: string): string {
+  const flat = words.replace(/\s+/g, ' ').trim()
+  return flat ? flat.charAt(0).toUpperCase() + flat.slice(1) : flat
+}
+
+function stringArg(args: ToolCall['args'], key: string): string | null {
+  const value = args?.[key]
+  return typeof value === 'string' && value.trim() ? value.trim() : null
+}
+
+/**
+ * Turn a tool's registered name into an instruction a person reads.
+ *
+ * `cm_get_equity_stocks` becomes `Cm get equity stocks` and `getQuotes`
+ * becomes `Get quotes`. An engine's `mcp__<server>__` prefix is dropped,
+ * because the server is not what the step did.
+ *
+ * @param name - The tool's registered name.
+ * @returns The words, or `Use a tool` when the name has none.
+ */
+export function humanizeToolName(name: string): string {
+  if (/\s/.test(name.trim())) return name.trim()
+  const bare = name.replace(/^mcp__.+?__(?=.)/, '')
+  const known = STEP_WORDS[bare.toLowerCase()]
+  if (known) return known
+  const words = bare
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[_\-.:]+/g, ' ')
+    .toLowerCase()
+  return sentence(words) || 'Use a tool'
+}
+
+/**
+ * The step a tool call took, in plain words.
+ *
+ * A connector call is labelled by the connector tool it ran, so eight reads of
+ * one long answer read as `Cm get equity stocks ×8` in a run's summary, not as
+ * eight calls to the same OpenAlgo tool.
+ *
+ * @param tool - The call's name and arguments.
+ * @returns The label.
+ */
+export function toolStepLabel(tool: StepTool): string {
+  if (CONNECTOR_TOOLS.has(tool.name)) {
+    const inner = stringArg(tool.args, 'tool')
+    return inner ? humanizeToolName(inner) : 'Use a tool'
+  }
+  if (tool.name === 'list_mcp_tools') return "Check a connector's tools"
+  return humanizeToolName(tool.name)
+}
+
+/**
+ * The tool a step ran, as its own name: the connector and its tool for a
+ * connector call, the registered name otherwise.
+ *
+ * @param tool - The call's name and arguments.
+ * @returns The name to show under Tool in a step's details.
+ */
+export function toolStepName(tool: StepTool): string {
+  const server = stringArg(tool.args, 'server')
+  const inner = stringArg(tool.args, 'tool')
+  if (CONNECTOR_TOOLS.has(tool.name) && server && inner) return `${server} · ${inner}`
+  return tool.name
+}
+
+/**
+ * Sum up a run of finished steps on one line.
+ *
+ * Repeats are counted, not listed: `5 steps · Cm get equity stocks ×4, Get
+ * quotes`. After three names the rest are counted as `+2 more`.
+ *
+ * @param tools - The run's calls, in order.
+ * @returns The summary.
+ */
+export function describeRun(tools: readonly StepTool[]): string {
+  const counts = new Map<string, number>()
+  for (const tool of tools) {
+    const label = toolStepLabel(tool)
+    counts.set(label, (counts.get(label) ?? 0) + 1)
+  }
+  const names = [...counts].map(([label, count]) => (count > 1 ? `${label} ×${count}` : label))
+  const shown = names.slice(0, MAX_RUN_NAMES).join(', ')
+  const rest = names.length > MAX_RUN_NAMES ? ` +${names.length - MAX_RUN_NAMES} more` : ''
+  return `${tools.length} steps · ${shown}${rest}`
+}
+
+/** Consecutive finished calls fold into one run; every other call stands alone. */
+export type ToolStepItem =
+  | { kind: 'step'; tool: ToolCall }
+  | { kind: 'run'; id: string; tools: ToolCall[] }
+
+/**
+ * Group a turn's calls the way the chat shows them.
+ *
+ * Two or more calls in a row that succeeded become one run. A call that failed
+ * or has not finished stays on its own, so it is never hidden behind a summary.
+ *
+ * @param tools - The turn's calls, in dispatch order.
+ * @returns The items, in the same order.
+ */
+export function groupToolSteps(tools: readonly ToolCall[]): ToolStepItem[] {
+  const items: ToolStepItem[] = []
+  let run: ToolCall[] = []
+  const flush = () => {
+    if (run.length > 1) items.push({ kind: 'run', id: `run:${run[0].id}`, tools: run })
+    else for (const tool of run) items.push({ kind: 'step', tool })
+    run = []
+  }
+  for (const tool of tools) {
+    if (tool.ok === true) {
+      run.push(tool)
+      continue
+    }
+    flush()
+    items.push({ kind: 'step', tool })
+  }
+  flush()
+  return items
+}

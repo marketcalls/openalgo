@@ -1,9 +1,9 @@
 import type { AgentModel, ChatGptStatus, VoiceConfig, WebSearchConfig } from '@/api/agent'
 import type { EngineSnapshot } from '@/api/agentEngines'
 import type { McpConnector } from '@/api/agentMcp'
+import { CHAT_ENGINES } from '@/lib/agent/engines'
 import type { ChatGptPanelState } from './chatGptSignIn'
 import { engineRowState } from './engineRowState'
-import { CHAT_ENGINES } from '@/lib/agent/engines'
 
 /** A row's one line: a few plain words, with a dot when it is ready or needs the trader. */
 export interface RowStatus {

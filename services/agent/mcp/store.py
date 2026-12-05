@@ -43,7 +43,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm.attributes import flag_modified
 
 from database import agent_db
-from database.auth_db import encrypt_token, safe_decrypt_token
+from database.agent_vault import VaultUnavailable
 from services.agent.mcp import modules as mcp_modules
 from services.agent.mcp import tool_names as tool_rules
 from services.agent.mcp.registry import (
@@ -537,11 +537,13 @@ def _changed() -> None:
 def _put_secret(session: Any, name: str, value: str) -> None:
     """Stage one secret, leaving the row alone when the plaintext is unchanged."""
     row = session.query(agent_db.AgSecret).filter_by(name=name).first()
-    if row is not None and safe_decrypt_token(row.ciphertext) == value:
+    if row is not None and agent_db.same_secret(name, row.ciphertext, value):
         return
-    ciphertext = encrypt_token(value)
-    if not ciphertext:
-        raise StoreError("OpenAlgo could not encrypt the header value.", 500)
+    try:
+        ciphertext = agent_db.seal_secret(name, value)
+    except VaultUnavailable:
+        session.rollback()
+        raise StoreError(agent_db.VAULT_DOWN, 503) from None
     if row is None:
         session.add(
             agent_db.AgSecret(
@@ -578,6 +580,7 @@ def _commit(action: str, key: str) -> None:
         session.rollback()
         logger.error("Could not %s MCP connector %s: %s", action, key, type(exc).__name__)
         raise StoreError("OpenAlgo could not save the connector. Try again.", 500) from None
+    agent_db.hold_secrets_for_masking()
 
 
 def _require(key: str) -> agent_db.AgMcpServer:

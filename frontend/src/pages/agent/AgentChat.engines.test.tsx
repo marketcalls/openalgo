@@ -346,11 +346,10 @@ describe('AgentChat engine conversations', () => {
     const figure = await drawnChart('NIFTY')
     expect(figure).toHaveTextContent('3 bars')
 
-    const timeline = screen.getByRole('button', { name: /2 tool calls/ })
-    expect(timeline).toHaveTextContent('1 failed')
-    await user.click(timeline)
-    expect(screen.getByRole('button', { name: /Get history/ })).toBeVisible()
-    await user.click(screen.getByRole('button', { name: /Get quote/ }))
+    expect(
+      screen.getByRole('button', { name: 'Get history · Completed · Tool details' })
+    ).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Get quote · Failed · Tool details' }))
     expect(screen.getByText(/used its 25 tool calls/)).toBeVisible()
     expect(screen.getAllByText('billed to your Claude Code account').length).toBeGreaterThan(0)
   })
@@ -363,8 +362,7 @@ describe('AgentChat engine conversations', () => {
     expect(await screen.findByText('The RBI policy on Friday.')).toBeInTheDocument()
 
     await drawnChart('NIFTY')
-    await user.click(screen.getByRole('button', { name: /1 tool call/ }))
-    await user.click(screen.getByRole('button', { name: /Get history/ }))
+    await user.click(screen.getByRole('button', { name: /^Get history · Completed/ }))
     expect(screen.getByRole('table')).toHaveTextContent('26180')
   })
 })

@@ -53,6 +53,14 @@ The ported parts are:
   (services/agent/engines/bridge_child.py, from
   server/drivers/agents-mcp.ts), changed to forward each request to OpenAlgo
   over a loopback socket.
+- The Codex app-server turn: its launch settings, the tool surface and
+  sandbox it allows, the bridge's MCP mount and names, the approval checks
+  and the MCP start-up wait (services/agent/engines/codex_stream.py, from
+  server/drivers/codex.ts, server/drivers/codex-guest.ts,
+  server/drivers/codex-tool-surface.ts, server/drivers/codex-background-text.ts,
+  server/drivers/codex-mcp-names.ts, server/drivers/codex-mcp-mount.ts,
+  server/drivers/codex-approval-config.ts and
+  server/drivers/codex-mcp-startup.ts).
 
 Nothing is taken from OpenMausBot's enterprise/ folder, which is not licensed
 under the Apache License.
