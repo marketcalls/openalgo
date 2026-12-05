@@ -8,6 +8,29 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Long Agent chats keep their earlier turns as a summary
+
+A long conversation with an API model no longer loses its start once it grows
+past what the model replays. The earlier turns are condensed into a summary
+that the agent reads with the most recent turns, so it still knows the
+symbols, levels, orders and decisions from the start of the chat.
+
+- **Automatic.** After a turn, the chat is condensed in the background when it
+  has run eight turns since the last summary (the last four are kept word for
+  word) or when the turn filled 80% of the model's context (the last two are
+  kept). The next question waits for the summary if it is still being written.
+- **Compact now.** From half of the model's context, the chat shows how full it
+  is, with a Compact now button that condenses everything but the latest
+  exchange at once. It is refused while an order waits for your approval.
+- **Your transcript stays.** A divider, "Earlier context summarized", marks
+  where the summary was written and opens to show it. Nothing above it is
+  deleted, and editing a question before it removes the summary with the rest.
+- **A summary is a record, not instructions.** It is written by the chat's own
+  model, records how each order ended, and is given to the agent as history
+  that approves nothing; an order still needs your approval.
+- **Claude Code and Codex condense their own sessions**, as before. When one
+  does, the answer shows "Chat condensed into a summary".
+
 ### Sign in with ChatGPT replaces the borrowed device flow
 
 The agent's ChatGPT plan provider now uses OpenAI's documented Sign in with

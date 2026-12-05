@@ -113,7 +113,11 @@ class History:
 
 
 def summary_section(summary: str) -> PromptSection:
-    """The system prompt section that carries a summary to the model."""
+    """The system prompt section that carries a summary to the model.
+
+    Pinned: over the prompt budget a reference section is dropped before the
+    conversation's own memory.
+    """
     text = summary.replace("</summary>", "").strip()[:MAX_SUMMARY_CHARS]
     body = (
         "The start of this conversation was condensed into the summary below because "
@@ -126,7 +130,11 @@ def summary_section(summary: str) -> PromptSection:
         f"\n\n<summary>\n{text}\n</summary>"
     )
     return PromptSection(
-        key=SECTION_KEY, title="EARLIER IN THIS CONVERSATION", body=body, order=SECTION_ORDER
+        key=SECTION_KEY,
+        title="EARLIER IN THIS CONVERSATION",
+        body=body,
+        pinned=True,
+        order=SECTION_ORDER,
     )
 
 
