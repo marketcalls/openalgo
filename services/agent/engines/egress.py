@@ -11,10 +11,10 @@ no exception for loopback.
 
 Security invariant: the guard tunnels a ``CONNECT`` only when every address
 its host resolves to is public (:func:`is_public`) and none is this machine's
-own, and then connects to the address it checked, so a name cannot resolve to
-another address between the check and the connection. Every other request is
-refused. Through an operator's own proxy (``upstream``), the ``CONNECT`` it
-sends names that checked address too.
+own, and then connects only to the addresses it checked, so a name cannot
+resolve to another address between the check and the connection. Every other
+request is refused. Through an operator's own proxy (``upstream``), the
+``CONNECT`` it sends names a checked address too.
 
 Threads, all real: ``engine-egress`` accepts for one guard, and each tunnel
 runs on its own ``engine-egress-tunnel`` thread through the unpatched

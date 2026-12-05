@@ -1035,8 +1035,8 @@ connection the program makes is a `CONNECT` through the guard. The guard:
   reserved, judging an IPv4-mapped, 6to4, Teredo or NAT64 address by the IPv4
   address inside it;
 - refuses an address of this machine's own interfaces;
-- connects to the address it checked, so a name cannot rebind between the check
-  and the connection;
+- connects only to the addresses it checked, each in turn until one answers,
+  so a name cannot rebind between the check and the connection;
 - refuses every request that is not a `CONNECT`;
 - chains to the operator's own `http://` proxy when the environment names one,
   sending it the checked address;
