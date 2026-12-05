@@ -79,7 +79,7 @@ class TurnRequest:
             ``high``) or None.
         session_id: The engine session id stored for this conversation, or
             None on its first turn.
-        sign_in_command: The sign-in command the Engines panel shows, named in
+        sign_in_command: The sign-in command Agent settings shows, named in
             the not-signed-in error.
         confinement: The engine's saved confinement state when the turn was
             claimed, for the start log.

@@ -10,7 +10,6 @@ import {
   getEngines,
   refreshEngines,
 } from '@/api/agentEngines'
-import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -19,29 +18,10 @@ import { EngineChats } from './EngineChats'
 import { EngineDeviceSignIn } from './EngineDeviceSignIn'
 import { EnginePathOverride } from './EnginePathOverride'
 import { type EngineRowState, engineRowState } from './engineRowState'
+import { SettingsFold, SettingsItem } from './SettingsList'
+import { engineStatus } from './settingsStatus'
 
 const POLL_MS = 2000
-
-function stateLabel(state: EngineRowState, engine: EngineSnapshot): string {
-  switch (state) {
-    case 'loading':
-      return 'Checking'
-    case 'unavailable':
-      return 'Not available'
-    case 'not_installed':
-      return 'Not installed'
-    case 'error':
-      return engine.needs_update ? 'Needs an update' : 'Needs attention'
-    case 'signed_out':
-      return 'Signed out'
-    case 'cannot_confine':
-      return 'Cannot be confined yet'
-    case 'ready':
-      return 'Ready'
-    case 'untested':
-      return 'Not tested'
-  }
-}
 
 function signedInText(engine: EngineSnapshot): string {
   if (engine.signed_in === true) {
@@ -208,12 +188,6 @@ function TerminalSignIn({
   )
 }
 
-function badgeVariant(state: EngineRowState, engine: EngineSnapshot) {
-  if (state === 'error') return 'destructive'
-  const signedInRow = state === 'untested' || state === 'cannot_confine' || state === 'ready'
-  return signedInRow && engine.signed_in === true ? 'secondary' : 'outline'
-}
-
 function Reason({ text }: { text: string | undefined }) {
   return text ? <p className="text-sm text-muted-foreground">{text}</p> : null
 }
@@ -333,42 +307,48 @@ function RowBody({
   }
 }
 
-function EngineRow({ engine, onRescan, rescanBusy, commandShell }: RowProps) {
-  const headingId = useId()
-  const state = engineRowState(engine)
-
-  return (
-    <section aria-labelledby={headingId} className="space-y-3 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 id={headingId} className="text-sm font-semibold">
-          {engine.title}
-        </h3>
-        <Badge variant={badgeVariant(state, engine)}>{stateLabel(state, engine)}</Badge>
-      </div>
-      <RowBody
-        state={state}
-        engine={engine}
-        onRescan={onRescan}
-        rescanBusy={rescanBusy}
-        commandShell={commandShell}
-      />
-    </section>
-  )
-}
-
 function RunAsNote({ runAs }: { runAs: EngineRunAs }) {
   return (
     <p className="text-sm text-muted-foreground">
       OpenAlgo runs as the user <span className="font-mono">{runAs.user}</span> on this machine,
-      with its home folder at <span className="font-mono break-all">{runAs.home}</span>. The
-      commands below install and sign in each program for that user, so run them exactly as shown.
+      with its home folder at <span className="font-mono break-all">{runAs.home}</span>. Run the
+      commands below exactly as shown, so they install and sign in the program for that user.
     </p>
   )
 }
 
-export function EnginesPanel() {
+function EngineRow({
+  engine,
+  runAs,
+  ...rescan
+}: RowProps & { runAs: EngineRunAs | null | undefined }) {
+  const [open, setOpen] = useState(false)
+  const state = engineRowState(engine)
+  const { status, action } = engineStatus(engine)
+  const commands = state === 'not_installed' || state === 'signed_out'
+  return (
+    <SettingsItem
+      heading
+      title={engine.title}
+      status={status}
+      action={action}
+      open={open}
+      onToggle={() => setOpen(!open)}
+    >
+      {runAs && commands ? <RunAsNote runAs={runAs} /> : null}
+      <RowBody state={state} engine={engine} {...rescan} />
+    </SettingsItem>
+  )
+}
+
+/**
+ * The engines as rows of the AI settings: the programs found on this machine,
+ * then the rest folded under More providers.
+ */
+export function EngineRows() {
   const queryClient = useQueryClient()
   const [rescanError, setRescanError] = useState<string | null>(null)
+  const [moreOpen, setMoreOpen] = useState(false)
 
   const listing = useQuery({
     queryKey: engineQueryKeys.list(),
@@ -389,87 +369,66 @@ export function EnginesPanel() {
 
   const data = listing.data
   const refreshing = data?.refreshing === true
-  const rescanBusy = rescan.isPending || refreshing
-  const onRescan = () => rescan.mutate()
   const engines = data?.engines ?? []
+  const featured = engines.filter((engine) => engineStatus(engine).featured)
+  const more = engines.filter((engine) => !engineStatus(engine).featured)
+  const rowFor = (engine: EngineSnapshot) => (
+    <EngineRow
+      key={engine.kind}
+      engine={engine}
+      runAs={data?.run_as}
+      onRescan={() => rescan.mutate()}
+      rescanBusy={rescan.isPending || refreshing}
+      commandShell={data?.command_shell ?? 'sh'}
+    />
+  )
 
   return (
-    <section aria-labelledby="agent-engines-heading" className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <h2 id="agent-engines-heading" className="text-base font-semibold">
-            Engines
-          </h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Coding-agent programs installed on the machine running OpenAlgo. OpenAlgo finds each
-            one, asks it whether it is signed in, and shows the vendor's own install and sign-in
-            commands. It never installs a program and never reads a program's sign-in files. An
-            engine keeps its own history of every chat it runs, in its program's own folder on that
-            machine.
-          </p>
-        </div>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={rescanBusy || listing.isLoading}
-          onClick={onRescan}
-        >
-          {rescanBusy ? 'Checking' : 'Rescan'}
-        </Button>
-      </div>
-
-      {data?.run_as ? <RunAsNote runAs={data.run_as} /> : null}
-
+    <>
       {listing.isLoading || (engines.length === 0 && refreshing) ? (
-        <div className="space-y-2" aria-busy="true">
+        <div className="space-y-2 px-4 py-3" aria-busy="true">
           <span className="sr-only">Looking for engines on the machine running OpenAlgo</span>
-          <Skeleton className="h-4 w-64" />
-          <Skeleton className="h-16 w-full" />
+          <Skeleton className="h-4 w-40" />
+          <Skeleton className="h-4 w-28" />
         </div>
       ) : null}
 
       {listing.isError ? (
-        <Alert variant="destructive">
-          <AlertDescription className="space-y-2">
-            <p>{engineErrorMessage(listing.error, 'OpenAlgo could not list the engines.')}</p>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                void listing.refetch()
-              }}
-            >
-              Try again
-            </Button>
-          </AlertDescription>
-        </Alert>
-      ) : null}
-
-      {data && engines.length === 0 && !refreshing ? (
-        <p className="text-sm text-muted-foreground">This server lists no engines.</p>
-      ) : null}
-
-      {engines.length > 0 ? (
-        <div className="divide-y divide-border rounded-lg border border-border">
-          {engines.map((engine) => (
-            <EngineRow
-              key={engine.kind}
-              engine={engine}
-              onRescan={onRescan}
-              rescanBusy={rescanBusy}
-              commandShell={data?.command_shell ?? 'sh'}
-            />
-          ))}
+        <div role="alert" className="flex flex-wrap items-center gap-3 px-4 py-3">
+          <p className="min-w-0 flex-1 text-sm text-destructive">
+            {engineErrorMessage(listing.error, 'OpenAlgo could not list the engines.')}
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              void listing.refetch()
+            }}
+          >
+            Try again
+          </Button>
         </div>
       ) : null}
 
-      {rescanError ? (
-        <Alert variant="destructive">
-          <AlertDescription>{rescanError}</AlertDescription>
-        </Alert>
+      {featured.map(rowFor)}
+
+      {more.length > 0 ? (
+        <SettingsFold
+          title="More providers"
+          value={String(more.length)}
+          open={moreOpen}
+          onToggle={() => setMoreOpen(!moreOpen)}
+        >
+          {more.map(rowFor)}
+        </SettingsFold>
       ) : null}
-    </section>
+
+      {rescanError ? (
+        <p role="alert" className="px-4 py-3 text-sm text-destructive">
+          {rescanError}
+        </p>
+      ) : null}
+    </>
   )
 }

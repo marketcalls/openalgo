@@ -151,11 +151,11 @@ def test_first_sentence(title: str) -> str:
 
 def untested_turn_sentence(title: str) -> str:
     """Why an engine switched on without a passing Test answers no chat."""
-    return f"Run the safety test for {title} in Settings, Engines, before chatting with it."
+    return f"Run the safety test for {title} in Agent settings, before chatting with it."
 
 
 def changed_sentence(title: str) -> str:
-    return f"{title} changed since its safety test. Run Test again in Settings, Engines."
+    return f"{title} changed since its safety test. Run Test again in Agent settings."
 
 
 def timed_out_sentence(title: str) -> str:
@@ -650,8 +650,8 @@ def run_test(
         fingerprint = current_fingerprint(spec.kind)
         if fingerprint is None:
             raise SafetyTestRefused(
-                f"OpenAlgo could not read {spec.title}'s program. Choose Check again in the "
-                "Engines panel, then run the test again."
+                f"OpenAlgo could not read {spec.title}'s program. Choose Check again in "
+                "Agent settings, then run the test again."
             )
         return _test(_Plan(spec, api_key, fingerprint, sign_in_command, confinement, trips))
     finally:

@@ -1,4 +1,4 @@
-"""A vendor CLI's own device sign-in and sign-out, started from the Engines panel.
+"""A vendor CLI's own device sign-in and sign-out, started from Agent settings.
 
 OpenAlgo starts ``codex login --device-auth`` or ``grok login --device-auth``,
 shows only a page on the vendor's own hosts and a code in the vendor's format,
@@ -563,7 +563,7 @@ def test_sign_out_of_a_signed_out_cli_runs_nothing(engines):
 
 
 def codex_row() -> tuple[bool, bool | None]:
-    """``(refreshing, signed_in)`` for Codex as the Engines panel reads them."""
+    """``(refreshing, signed_in)`` for Codex as Agent settings reads them."""
     listing = discovery.engine_rows()
     row = next(row for row in listing["engines"] if row["kind"] == "codex")
     return listing["refreshing"], row["signed_in"]

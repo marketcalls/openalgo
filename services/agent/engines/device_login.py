@@ -1,5 +1,5 @@
 # Partly ported from OpenMausBot (server/drivers/device-auth.ts, server/drivers/codex-device-auth.ts, server/drivers/acp/grok.ts, shared/device-sign-in.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
-"""A vendor CLI's own device sign-in and sign-out, started from the Engines panel.
+"""A vendor CLI's own device sign-in and sign-out, started from Agent settings.
 
 Only for a spec whose ``sign_in.started_by_openalgo`` is True: Codex
 (``codex login --device-auth``) and Grok Build (``grok login --device-auth``).

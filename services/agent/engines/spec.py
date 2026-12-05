@@ -235,7 +235,7 @@ class Confinement:
     lever, named as its model reports them; the Test accepts them.
     ``loads_personal_instructions`` is True when the engine still reads the
     operator's own instruction files (such as ``~/.claude/CLAUDE.md``) into a
-    turn; the Engines panel says so. ``scripts/engine_smoke.py`` checks it.
+    turn; Agent settings says so. ``scripts/engine_smoke.py`` checks it.
     """
 
     lever: str = ""

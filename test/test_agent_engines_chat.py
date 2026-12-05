@@ -599,12 +599,12 @@ def _changed(client, engines):
 @pytest.mark.parametrize(
     "make,expected",
     [
-        (_off, "Claude Code is switched off for chats. Turn it on in Settings, Engines."),
+        (_off, "Claude Code is switched off for chats. Turn it on in Agent settings."),
         (_signed_out, "Claude Code is signed out on the machine running OpenAlgo."),
         (_outdated, "Claude Code 1.0.0 is older than"),
         (
             _untested,
-            "Run the safety test for Claude Code in Settings, Engines, before chatting with it.",
+            "Run the safety test for Claude Code in Agent settings, before chatting with it.",
         ),
         (_changed, "Claude Code changed since its safety test. Run Test again"),
     ],
@@ -842,11 +842,11 @@ def test_the_model_routes_refuse_engine_rows(client, ready):
         f"{API}/models",
         {"provider_kind": "engine", "model_name": "claude_code/default"},
     )
-    assert status == 400 and body["message"] == "Add an engine from Settings, Engines."
+    assert status == 400 and body["message"] == "Add an engine from Agent settings."
 
     api = _api_model()
     status, body = ask(client, "patch", f"{API}/models/{api['id']}", {"provider_kind": "engine"})
-    assert status == 400 and body["message"] == "Add an engine from Settings, Engines."
+    assert status == 400 and body["message"] == "Add an engine from Agent settings."
 
     for change in ({"base_url": "http://127.0.0.1:1"}, {"api_key": "sk-x"}, {"model_name": "x"}):
         status, body = ask(client, "patch", f"{API}/models/{ready['id']}", change)

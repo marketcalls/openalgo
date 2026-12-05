@@ -449,7 +449,7 @@ class TestTurns:
         assert error_of(frames).startswith(
             "Codex is not signed in on the machine running OpenAlgo."
         )
-        assert "Settings, Engines" in error_of(frames)
+        assert "Agent settings" in error_of(frames)
 
     def test_a_retried_error_is_not_shown_and_the_last_error_is_shown_once(self, engines):
         set_knobs(engines.home, "codex", turn="error")
@@ -466,12 +466,12 @@ class TestTurns:
             (
                 "gpt-0-gone",
                 "Codex does not offer gpt-0-gone for its signed-in account. Add another Codex "
-                "model in Settings, Engines, and choose it.",
+                "model in Agent settings, and choose it.",
             ),
             (
                 None,
                 "The model Codex's own configuration chooses is not offered for its signed-in "
-                "account. Add one of Codex's models in Settings, Engines, and choose it, or "
+                "account. Add one of Codex's models in Agent settings, and choose it, or "
                 "change the model in Codex's configuration.",
             ),
         ],

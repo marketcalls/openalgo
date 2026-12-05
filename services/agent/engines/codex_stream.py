@@ -1056,7 +1056,7 @@ class CodexStream:
             return Error(
                 message=(
                     f"{title} is not signed in on the machine running OpenAlgo. Sign in to "
-                    f"{title} in Settings, Engines, then send your message again."
+                    f"{title} in Agent settings, then send your message again."
                 ),
                 kind=ErrorKind.CONFIG,
             )
@@ -1082,10 +1082,10 @@ class CodexStream:
         if model:
             return (
                 f"{title} does not offer {bounded_text(model, MAX_MODEL_CHARS)} for its signed-in "
-                f"account. Add another {title} model in Settings, Engines, and choose it."
+                f"account. Add another {title} model in Agent settings, and choose it."
             )
         return (
             f"The model {title}'s own configuration chooses is not offered for its signed-in "
-            f"account. Add one of {title}'s models in Settings, Engines, and choose it, or "
+            f"account. Add one of {title}'s models in Agent settings, and choose it, or "
             f"change the model in {title}'s configuration."
         )

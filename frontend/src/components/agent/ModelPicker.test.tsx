@@ -95,7 +95,7 @@ describe('ModelPicker engines group', () => {
     await waitFor(() => expect(codexRow).toHaveAttribute('aria-disabled', 'true'))
     expect(codexRow).toHaveAttribute(
       'title',
-      'Run the safety test for Codex in Settings, Engines, before chatting with it.'
+      'Run the safety test for Codex in Agent settings, before chatting with it.'
     )
   })
 
@@ -150,7 +150,7 @@ describe('ModelPicker engines group', () => {
     await waitFor(() => expect(claudeRow).toHaveAttribute('aria-disabled', 'true'))
     expect(claudeRow).toHaveAttribute(
       'title',
-      'Claude Code is switched off for chats. Turn it on in Settings, Engines.'
+      'Claude Code is switched off for chats. Turn it on in Agent settings.'
     )
     expect(option(/GPT-6\.1 Sol/)).not.toHaveAttribute('aria-disabled')
   })
@@ -166,7 +166,7 @@ describe('ModelPicker engines group', () => {
       </QueryClientProvider>
     )
     const signedOut =
-      'Claude Code is signed out on the machine running OpenAlgo. Sign in to it as the Engines panel shows, then choose Check again.'
+      'Claude Code is signed out on the machine running OpenAlgo. Sign in to it as Agent settings shows, then choose Check again.'
 
     const trigger = await screen.findByRole('button', { name: /^Model Claude Code/ })
     await waitFor(() => expect(trigger).toHaveAttribute('title', signedOut))
@@ -191,7 +191,7 @@ describe('ModelPicker engines group', () => {
     await waitFor(() => expect(claudeRow).toHaveAttribute('aria-disabled', 'true'))
     expect(claudeRow).toHaveAttribute(
       'title',
-      'Run the safety test for Claude Code in Settings, Engines, before chatting with it.'
+      'Run the safety test for Claude Code in Agent settings, before chatting with it.'
     )
     expect(option(/Codex: GPT-6-Luna/)).toHaveAttribute('aria-disabled', 'true')
     expect(option(/GPT-6\.1 Sol/)).not.toHaveAttribute('aria-disabled')

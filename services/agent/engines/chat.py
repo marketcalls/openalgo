@@ -49,7 +49,7 @@ logger = get_logger(__name__)
 ENGINE_PROVIDER_KIND = agent_db.ENGINE_PROVIDER_KIND
 DEFAULT_MODEL = "default"
 API_MODELS = "API models"
-ENGINE_MODEL_REFUSED = "Add an engine from Settings, Engines."
+ENGINE_MODEL_REFUSED = "Add an engine from Agent settings."
 CHAT_ONLY = builder.ENGINE_CHAT_ONLY
 ERROR_KIND_BUSY = "busy"
 
@@ -179,8 +179,8 @@ def _signed_out(spec: EngineSpec) -> str | None:
     if sign_in is None or sign_in.signed_in is not False:
         return None
     return (
-        f"{spec.title} is signed out on the machine running OpenAlgo. Sign in to it as the "
-        "Engines panel shows, then choose Check again."
+        f"{spec.title} is signed out on the machine running OpenAlgo. Sign in to it as "
+        "Agent settings shows, then choose Check again."
     )
 
 
@@ -258,7 +258,7 @@ def turn_refusal(spec: EngineSpec) -> str | None:
     if _unconfined(spec, switch):
         return engine_run.kept_off_sentence(spec.title)
     if not switch.enabled:
-        return f"{spec.title} is switched off for chats. Turn it on in Settings, Engines."
+        return f"{spec.title} is switched off for chats. Turn it on in Agent settings."
     if switch.confinement != "confined":
         return confinement.untested_turn_sentence(spec.title)
     return program_refusal(spec) or _changed(spec, switch)
@@ -318,7 +318,7 @@ def run_engine_test(
     Args:
         kind: The engine kind.
         api_key: The trader's OpenAlgo API key, for the bridge's read tools.
-        sign_in_command: The sign-in command the Engines panel shows.
+        sign_in_command: The sign-in command Agent settings shows.
 
     Raises:
         UnknownEngine: ``kind`` names no engine.
@@ -357,7 +357,7 @@ def _spec_of(row: AgProviderModel) -> tuple[EngineSpec, EngineModelName]:
     except UnknownEngine:
         raise EngineRefusal(
             f"{row.display_name} does not name an engine OpenAlgo knows. Remove it from the "
-            "model list and add the engine again from Settings, Engines."
+            "model list and add the engine again from Agent settings."
         ) from None
 
 
@@ -855,7 +855,7 @@ def _claim(
     except ValueError:
         raise EngineRefusal(
             f"OpenAlgo cannot pass this model or conversation to {title}. Start a new "
-            "conversation, or add the engine again from Settings, Engines."
+            "conversation, or add the engine again from Agent settings."
         ) from None
     store = _SessionStore()
     hooks = engine_run.TurnHooks(on_session=store, on_breach=on_breach)

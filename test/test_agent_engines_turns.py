@@ -255,7 +255,7 @@ class TestFrames:
 
         assert kinds(frames) == ["start", "error", "done"]
         assert frames[1]["kind"] == "config"
-        assert command in frames[1]["message"] and "Engines panel" in frames[1]["message"]
+        assert command in frames[1]["message"] and "Agent settings" in frames[1]["message"]
         assert frames[2]["reason"] == "incomplete"
 
     def test_without_a_shown_command_the_error_names_claude_auth_login(self, engines):
