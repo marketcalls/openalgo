@@ -65,6 +65,8 @@ OS_STORE_TIMEOUT_S = 10.0
 RETRY_AFTER_S = 5.0
 #: Longest a process waits for another one creating the key.
 LOCK_TIMEOUT_S = 15.0
+#: How often a waiting process tries the vault lock again.
+LOCK_POLL_S = 0.05
 
 #: Shorter values are not masked: they would match ordinary words in results.
 MIN_MASKED_CHARS = 8
@@ -269,19 +271,34 @@ def _read_private(path: Path) -> str | None:
 def _folder_lock(folder: Path) -> Iterator[None]:
     """Hold the vault folder's lock across processes.
 
-    Waits with ``time.sleep``, which yields under eventlet, rather than a
-    blocking lock call that would stop the hub.
+    The operating system releases it when the process holding it ends, so a
+    process killed while making the key cannot leave it held.
     """
-    with open(folder / LOCK_FILE, "a+b") as handle:
-        deadline = time.monotonic() + LOCK_TIMEOUT_S
-        while not _try_lock(handle):
-            if time.monotonic() >= deadline:
-                raise VaultUnavailable("file", "another process held the vault lock too long")
-            time.sleep(0.05)
+    handle = open(folder / LOCK_FILE, "a+b")  # noqa: SIM115 - closed below, on every path
+    try:
+        _take_lock(handle)
         try:
             yield
         finally:
             _unlock(handle)
+    finally:
+        handle.close()
+
+
+def _take_lock(handle: Any) -> None:
+    """Try the non-blocking lock until it is free, holding nothing else meanwhile.
+
+    ``time.sleep`` yields under eventlet, where a blocking lock call would stop
+    the hub.
+
+    Raises:
+        VaultUnavailable: Another process held it past :data:`LOCK_TIMEOUT_S`.
+    """
+    deadline = time.monotonic() + LOCK_TIMEOUT_S
+    while not _try_lock(handle):
+        if time.monotonic() >= deadline:
+            raise VaultUnavailable("file", "another process held the vault lock too long")
+        time.sleep(LOCK_POLL_S)
 
 
 if sys.platform == "win32":
