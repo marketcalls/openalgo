@@ -102,7 +102,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from services.agent import chatgpt_oauth
-from services.agent.catalog import estimate_cost
+from services.agent.catalog import estimate_cost, get_model_meta
 from services.agent.error_messages import plan_error_sentence, trader_message
 from services.agent.frames import (
     Confirm,
@@ -484,6 +484,19 @@ def _close_voice_approval(run_id: Any) -> None:
 _cost_lookup_warned = False
 
 
+def _context_window(model: str | None) -> int | None:
+    """The model's input window from the catalog, or None when it does not know it."""
+    if not model:
+        return None
+    try:
+        meta = get_model_meta(model)
+    except Exception:
+        logger.exception("Could not read the context window of %s", model)
+        return None
+    window = meta.max_input_tokens if meta is not None else None
+    return window if isinstance(window, int) and window > 0 else None
+
+
 def _estimate_cost_usd(model: str | None, totals: _Totals) -> float | None:
     """Price a turn from LiteLLM's own table, or report that it cannot be.
 
@@ -599,6 +612,8 @@ class EventTranslator:
         self._done_emitted = False
 
         self._totals = _Totals()
+        self._context_tokens: int | None = None
+        self._context_window = _context_window(model)
         self._last_usage: tuple[Any, ...] | None = None
         self._ttft_ms: float | None = None
         self._provider_ttft_ms: float | None = None
@@ -937,6 +952,7 @@ class EventTranslator:
             self._totals.cached_tokens,
             self._totals.reasoning_tokens,
             self._model,
+            self._context_tokens,
         )
         if snapshot == self._last_usage:
             return []
@@ -963,6 +979,8 @@ class EventTranslator:
                 billing=billing,
                 model=self._model,
                 ttft_ms=self._ttft(),
+                context_tokens=self._context_tokens,
+                context_window=self._context_window,
             )
         ]
 
@@ -981,6 +999,8 @@ class EventTranslator:
             reasoning_tokens=_int_or_zero(getattr(event, "reasoning_tokens", 0)),
         )
         self._totals.add(call)
+        if call.input_tokens:
+            self._context_tokens = call.input_tokens + call.output_tokens
         self._note_provider_ttft(getattr(event, "time_to_first_token", None))
         return self._usage_frame(getattr(event, "model", None))
 

@@ -67,6 +67,7 @@ import { cn } from '@/lib/utils'
 import { MissingDetails, RequestedCall } from './ApprovalParts'
 import { AttachmentChip } from './AttachmentChip'
 import { CodeArtifact } from './CodeArtifact'
+import { CompactionDivider, EngineCompactionNote } from './CompactionNote'
 import { EngineRequestCard } from './EngineRequestCard'
 import { McpActionRequest } from './McpActionRequest'
 import { MessageActions } from './MessageActions'
@@ -482,6 +483,16 @@ export const Message = memo(function Message({
     [split?.closed, message.viz, message.engineRequests]
   )
 
+  if (message.role === 'compaction') {
+    return (
+      <CompactionDivider
+        id={message.id}
+        summary={message.compaction?.summary ?? message.content}
+        className={className}
+      />
+    )
+  }
+
   if (message.role === 'user') {
     if (editing && onEdit) {
       // Full width while editing. The bubble is right-aligned and capped at
@@ -542,6 +553,7 @@ export const Message = memo(function Message({
 
   return (
     <div className={cn('group space-y-3', className)} data-message-id={message.id}>
+      {message.compaction?.by === 'engine' && <EngineCompactionNote />}
       {message.reasoning && <Reasoning text={message.reasoning} />}
       {message.tools.length > 0 && <ToolTimeline tools={message.tools} live={message.streaming} />}
       {/* Fragments, not wrappers: the turn's `space-y-3` spaces DOM children,

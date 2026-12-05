@@ -60,7 +60,7 @@ export type AgentSurface = 'chat' | 'chart' | 'voice'
 export type ApiKeyScope = 'provider' | 'model'
 
 /** A message role as `ag_message.role` records it. */
-export type MessageRole = 'user' | 'assistant' | 'system' | 'tool'
+export type MessageRole = 'user' | 'assistant' | 'system' | 'tool' | 'compaction'
 
 /** Severity of a notice frame shown beside the conversation. */
 export type NoticeLevel = 'info' | 'warning' | 'error'
@@ -744,7 +744,21 @@ export interface Usage {
    * this field existed has none, and an older row must still render.
    */
   billing?: UsageBilling
+  /**
+   * Tokens the turn's last model call read and wrote: how much of the model's
+   * context the conversation fills. Absent on a row stored before it existed,
+   * and null when no call reported any.
+   */
+  context_tokens?: number | null
+  /** The model's input window, or null when the catalog does not know it. */
+  context_window?: number | null
 }
+
+/**
+ * Who condensed earlier turns: OpenAlgo's own summary after a turn (`auto`) or
+ * on Compact now (`manual`), or an engine condensing its own session.
+ */
+export type CompactionBy = 'auto' | 'manual' | 'engine'
 
 /** One pending decision on a paused run. */
 export interface ConfirmRequirement {
@@ -861,6 +875,14 @@ export type MessageNotice =
   | ({ type: 'usage' } & Usage)
   | ({ type: 'engine_request' } & EngineRequest)
   | ({ type: 'engine_request_resolved' } & EngineRequestResolution)
+  | {
+      type: 'compaction'
+      by: CompactionBy
+      /** On a `compaction` row: the first message the summary kept word for word. */
+      first_kept_message_id?: number
+      /** On a `compaction` row: how many messages the summary stands for. */
+      folded_messages?: number
+    }
 
 export interface ChatMessage {
   id: number
@@ -1420,6 +1442,25 @@ export async function truncateConversation(
     `${AGENT_API_BASE}/conversations/${conversationId}/messages/${messageId}`
   )
   return response.data
+}
+
+/**
+ * Condense the conversation's earlier turns into a summary now.
+ *
+ * The chat's model writes it, so this waits for one model call. The latest
+ * exchange stays word for word, and the whole transcript stays on screen.
+ *
+ * @returns The stored `compaction` row.
+ */
+export async function compactConversation(
+  conversationId: number,
+  modelId: number | string | null
+): Promise<ChatMessage> {
+  const response = await webClient.post<{ data: ChatMessage }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/compact`,
+    modelId == null ? {} : { model_id: modelId }
+  )
+  return response.data.data
 }
 
 /**

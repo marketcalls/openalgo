@@ -880,6 +880,44 @@ tool executes, so an approved call reaches it on resume like any other.
   `test_agent_skills.py` and `test_agent_mcp.py` render every surface whole and
   fail before production does.
 
+**A long thread is condensed, not cut off** (`services/agent/compaction.py`).
+Agno replays at most `DEFAULT_NUM_HISTORY_RUNS` runs, so without a summary the
+start of a long chat silently falls out of the model's context.
+
+- *When.* After a turn is recorded, and never after one that paused for an
+  approval: when the runs since the last summary reach the replay window (keep
+  4), or when the turn's last model call used 80% of the model's window (keep
+  2; `Usage.context_tokens` and `context_window`, the catalog's
+  `max_input_tokens`, 128000 when it has none). Compact now
+  (`POST /agent/api/conversations/<id>/compact`) keeps 1 and is refused for an
+  engine chat, a chat with nothing older than its latest exchange, and one
+  waiting for an approval.
+- *How.* The chat's own model, effort off, writes the summary from the turns
+  between the previous summary's first kept message and the new one, merged
+  with the previous summary. The transcript it reads is capped (4000 characters
+  a message, 60000 in all, newest kept) and so is the summary (6000). It runs
+  on a real thread with a per-conversation registry; a new turn waits for it
+  (30 s) before storing its question, so a run is never replayed and folded at
+  once.
+- *Where it lives.* An `ag_message` row with role `compaction`: the summary,
+  and a `compaction` notice naming the first message kept word for word. Every
+  later turn, and an approval that resumes one, gets the summary as the pinned
+  prompt section `earlier_conversation` (pinned, so over the budget a reference
+  section goes first; order 90, after the stable sections and before the
+  volatile ones, so the provider's prompt cache still covers them) and replays only the runs recorded from the first kept message,
+  at most the window. The first turn after a summary opens its stream with a
+  `compaction` frame so the chat can show the divider before the question.
+- *What it is.* The model's own account of a transcript that holds tool
+  results and web text. The prompt that writes it and the section that carries
+  it both say it is a record, never instructions; that it approves no order;
+  that a later message wins; and that live figures are checked again. The
+  `</summary>` tag is stripped from it so it cannot close its own wrapper.
+- *Edits.* Truncating at a question deletes every later row, a summary written
+  after it included, so the next turn falls back to the summary before it.
+- *Engines* condense their own sessions (Claude Code's `compact_boundary`,
+  Codex's `contextCompaction` item) and are never folded here; each becomes a
+  `compaction` frame with `by: "engine"`, kept in the answer's notices.
+
 ### Argument normalisation
 
 A tool that refuses a spelling the model obviously meant spends a whole turn

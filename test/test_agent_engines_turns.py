@@ -227,6 +227,13 @@ class TestFrames:
         ]
         assert text(frames, "reasoning") == "Thinking it through."
 
+    def test_a_condensed_session_is_a_compaction_frame(self, engines):
+        set_knobs(engines.home, "claude", turn="compacted")
+        frames, _ = play(request())
+
+        assert kinds(frames) == ["start", "compaction", "token", "token", "usage", "done"]
+        assert frames[1] == {"type": "compaction", "by": "engine", "message_id": "", "summary": ""}
+
     def test_a_crash_before_the_result_ends_incomplete_with_the_exit_code(self, engines):
         set_knobs(engines.home, "claude", turn="exit-early")
         frames, run = play(request())

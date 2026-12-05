@@ -55,7 +55,8 @@ when none were named, and always on ``thread/resume``, as Codex does).
   ``thread/start`` answer), ``failed`` or ``silent`` (never reported).
 - ``turn``: ``happy`` (default), ``early`` (two deltas before the
   ``turn/start`` answer), ``reasoning``, ``messages`` (a streamed message, one
-  only completed, then the answer), ``stream`` (``deltas`` deltas),
+  only completed, then the answer), ``compacted`` (a ``contextCompaction``
+  item, then the answer), ``stream`` (``deltas`` deltas),
   ``bridge-call`` (``tool``, ``args``, ``calls`` as in ``fake_claude.py``),
   ``approvals`` (every request Codex can make, the answers appended to
   ``$HOME/.oa-fake/codex-answers.jsonl``, then the happy answer),
@@ -510,6 +511,10 @@ class Session:
         elif mode == "reasoning":
             self.turn_event("item/reasoning/summaryTextDelta", itemId="rs-1", delta="Thinking it ")
             self.turn_event("item/reasoning/summaryTextDelta", itemId="rs-1", delta="through.")
+            self.answer()
+        elif mode == "compacted":
+            self.item("item/started", {"type": "contextCompaction", "id": "cc-1"})
+            self.item("item/completed", {"type": "contextCompaction", "id": "cc-1"})
             self.answer()
         elif mode == "messages":
             self.agent_message(("Let me ", "check."), "msg-0")
