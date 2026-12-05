@@ -67,7 +67,7 @@ services/agent/
     market.py account.py orders.py symbols.py options.py instrument.py
     live.py indicators.py chart.py viz.py option_viz.py openui.py
     websearch.py strategy_gen.py flow_gen.py openscript_gen.py
-    skills.py mcp.py
+    skills.py mcp.py sdk_guide.py
 
 services/openscript_store.py  the one OpenScript write path, shared with /trading
 database/agent_db.py    schema + store
@@ -1364,6 +1364,16 @@ the audit, is what enforces policy.
 ## Generators
 
 ### Python strategies
+
+The SDK reference (the client setup, the methods by area, what they return and
+the rules every script follows) is not in the prompt. The prompt's SDK section
+says to write code for the operator against the `openalgo` SDK and to call
+`read_sdk_guide` once in the conversation before the first script; that tool
+returns `prompts.SDK_GUIDE`, about 1,180 tokens (o200k) no question that is not
+about code needs to carry. The guide is a constant of this repository, so the
+tool returns it unwrapped and the model follows it as it follows the prompt.
+An engine turn with no tools at all carries the reference in its prompt instead.
+Voice, which speaks no code, has neither the section nor the tool.
 
 Emit a script matching `strategies/README.md`: read `OPENALGO_API_KEY` and
 `HOST_SERVER`/`OPENALGO_HOST` from the environment, and `WEBSOCKET_URL` only

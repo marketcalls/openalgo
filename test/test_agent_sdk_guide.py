@@ -27,13 +27,23 @@ def _tool_names(context: ToolContext, **kwargs) -> set[str]:
     }
 
 
-@pytest.mark.parametrize("surface", [SURFACE_CHAT, SURFACE_CHART, SURFACE_VOICE])
-def test_every_surface_names_the_guide_tool_and_offers_it(surface):
+@pytest.mark.parametrize("surface", [SURFACE_CHAT, SURFACE_CHART])
+def test_a_typed_surface_names_the_guide_tool_and_offers_it(surface):
     prompt = prompts.build_system_prompt(surface=surface)
 
     assert f"Call `{prompts.SDK_GUIDE_TOOL}`" in prompt
     assert REFERENCE_LINE not in prompt
     assert prompts.SDK_GUIDE_TOOL in _tool_names(ToolContext(api_key="k", surface=surface))
+
+
+def test_voice_is_neither_taught_the_sdk_nor_offered_its_guide():
+    prompt = prompts.build_system_prompt(surface=SURFACE_VOICE)
+
+    assert prompts.OPENALGO_SDK_SECTION.title not in prompt
+    assert prompts.SDK_GUIDE_TOOL not in prompt
+    assert prompts.SDK_GUIDE_TOOL not in _tool_names(
+        ToolContext(api_key="k", surface=SURFACE_VOICE)
+    )
 
 
 def test_an_engine_turn_with_tools_is_offered_the_guide():

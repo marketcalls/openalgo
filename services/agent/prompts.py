@@ -1046,6 +1046,9 @@ VOICE_SURFACE_SECTION = voice_surface_section()
 #: a tool it does not have.
 #: It is omitted when the generated document is missing, because a heading over
 #: an empty body teaches the model a language it was not given.
+#: Voice speaks no code, so it is not taught the SDK and not offered its guide.
+_NO_SDK_SECTION = replace(OPENALGO_SDK_SECTION, title="", body="")
+
 SURFACE_SECTIONS: Mapping[str, tuple[PromptSection, ...]] = {
     "chat": tuple(
         section for section in (CHAT_SURFACE_SECTION, OPENUI_LANG_SECTION) if section.body.strip()
@@ -1056,8 +1059,13 @@ SURFACE_SECTIONS: Mapping[str, tuple[PromptSection, ...]] = {
     # reference: render_ui is registered for chat and voice, its description
     # points at that section, and a surface given a tool is taught its language
     # just as one without it is never taught it.
-    SURFACE_VOICE: tuple(
-        section for section in (VOICE_SURFACE_SECTION, OPENUI_LANG_SECTION) if section.body.strip()
+    SURFACE_VOICE: (
+        *(
+            section
+            for section in (VOICE_SURFACE_SECTION, OPENUI_LANG_SECTION)
+            if section.body.strip()
+        ),
+        _NO_SDK_SECTION,
     ),
 }
 

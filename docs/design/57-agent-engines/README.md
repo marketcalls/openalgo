@@ -1012,7 +1012,8 @@ window, which on these models is always.
 
 **How.** `bridge_tools.ALWAYS_LOADED` names the tools most trading questions
 call first: quotes, `show_instrument`, `search_symbols`, history, one
-indicator, positions, holdings, funds, the order book and `place_order`. With
+indicator, positions, holdings, funds, the order book and `place_order`, and
+`read_sdk_guide`, which a request for a script reads first. With
 `defer_tools`, the bridge's `tools/list` marks every other toolkit tool with
 `_meta: {"anthropic/alwaysLoad": false}`; extra tools, such as the Test's
 report tool, are always whole. Claude Code 2.1.337 honours the mark only on a
@@ -2476,7 +2477,8 @@ filled in, with its confinement verdict beside it; and these cases:
     section, now the read tools and the rule that there are no order tools;
     the SDK section is the agno turn's when the turn has the read tools,
     worded for tools that run in OpenAlgo's server rather than in the
-    engine's process, and the no-tools variant otherwise. A content entry that is not an object is
+    engine's process and pointing at `read_sdk_guide`, and the no-tools
+    variant, which carries the SDK reference itself, otherwise. A content entry that is not an object is
     a breach in an assistant message, in a stream event and in a tool result
     line, whatever the bridge offers. The picker and the panel follow the M4 refusals: kept off,
     switched off, not tested ("Run the safety test for <title> in Settings,

@@ -537,8 +537,8 @@ TOOLKITS: list[ToolkitSpec] = [
         key="sdk_guide",
         module="services.agent.tools.sdk_guide",
         attr="SdkGuideToolkit",
-        # Every surface: the SDK section of every prompt names its tool.
-        surfaces=ALL_SURFACES,
+        # Not voice, which speaks no code and is not taught the SDK.
+        surfaces=frozenset({SURFACE_CHAT, SURFACE_CHART}),
         order=57,
         description="Read the guide to writing Python against OpenAlgo with the SDK.",
     ),
