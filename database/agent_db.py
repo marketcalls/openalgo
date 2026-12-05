@@ -127,7 +127,7 @@ REASONING_EFFORTS = ("off", "low", "medium", "high")
 
 SURFACES = ("chat", "chart", "voice")
 
-MESSAGE_ROLES = ("user", "assistant", "system", "tool")
+MESSAGE_ROLES = ("user", "assistant", "system", "tool", "compaction")
 
 AUDIT_PHASES = ("attempt", "result", "decision")
 
@@ -2131,6 +2131,59 @@ def list_messages(conversation_id: int, limit: int = 500) -> list[dict]:
     except Exception:
         logger.exception("Could not list messages for agent conversation %s", conversation_id)
         return []
+
+
+def turn_rows(conversation_id: int, *, from_id: int = 0, with_text: bool = False) -> list[dict]:
+    """A conversation's rows from ``from_id`` on, oldest first, by id.
+
+    Without ``with_text`` only ``id``, ``role`` and ``notices`` are read, which
+    is what counting runs and reading the last usage needs; ``content`` and
+    ``tools`` can be large.
+
+    Args:
+        conversation_id: The conversation to read.
+        from_id: The first row id to include.
+        with_text: Also read ``content`` and ``tools``.
+
+    Returns:
+        One dict per row; an empty list when the read fails.
+    """
+    columns = [AgMessage.id, AgMessage.role, AgMessage.notices]
+    if with_text:
+        columns += [AgMessage.content, AgMessage.tools]
+    try:
+        rows = (
+            db_session.query(*columns)
+            .filter(AgMessage.conversation_id == conversation_id, AgMessage.id >= from_id)
+            .order_by(AgMessage.id.asc())
+            .all()
+        )
+    except Exception:
+        logger.exception("Could not read the turns of agent conversation %s", conversation_id)
+        return []
+    found = []
+    for row in rows:
+        entry = {"id": row.id, "role": row.role, "notices": row.notices or []}
+        if with_text:
+            entry["content"] = row.content or ""
+            entry["tools"] = row.tools or []
+        found.append(entry)
+    return found
+
+
+def latest_compaction(conversation_id: int) -> dict | None:
+    """The newest ``compaction`` row of a conversation, or None."""
+    try:
+        row = (
+            db_session.query(AgMessage)
+            .filter(AgMessage.conversation_id == conversation_id, AgMessage.role == "compaction")
+            .order_by(AgMessage.id.desc())
+            .first()
+        )
+    except Exception:
+        logger.exception("Could not read the summary of agent conversation %s", conversation_id)
+        return None
+    return message_to_dict(row) if row is not None else None
 
 
 def truncate_messages_from(conversation_id: int, message_id: int) -> list[dict]:

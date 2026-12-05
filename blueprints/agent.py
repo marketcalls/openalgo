@@ -66,6 +66,7 @@ from services.agent import (
     chatgpt_oauth,
     chatgpt_plan,
     chatgpt_transfer,
+    compaction,
     providers,
 )
 from services.agent import settings as agent_settings
@@ -80,7 +81,7 @@ from services.agent.engines import discovery as engine_discovery
 from services.agent.engines import run as engine_run
 from services.agent.engines.chat import ENGINE_MODEL_REFUSED, ENGINE_PROVIDER_KIND
 from services.agent.engines.spec import EngineSpec, UnknownEngine, current_platform, get_spec
-from services.agent.frames import SSE_HEADERS
+from services.agent.frames import SSE_HEADERS, Compaction, sse
 from services.agent.providers import litellm_model_id, reasoning_capable
 from services.agent.safety import audit
 from services.agent.tools import ToolContext
@@ -2935,6 +2936,52 @@ def truncate_conversation(conversation_id: int, message_id: int):
     return _ok({"removed": len(removed), "runs_forgotten": forgotten})
 
 
+@agent_bp.route("/api/conversations/<int:conversation_id>/compact", methods=["POST"])
+@check_session_validity
+@_api_limit
+def compact_conversation(conversation_id: int):
+    """Condense the conversation's earlier turns into a summary now, and answer it.
+
+    The chat's model writes the summary, so this waits for one model call. The
+    latest exchange stays word for word. An engine conversation is refused: its
+    engine condenses its own session.
+    """
+    _username, _row, error = _resolve_conversation(conversation_id)
+    if error:
+        return error
+    body, error = _json_body()
+    if error:
+        return error
+    if agent_db.conversation_engine_kinds([conversation_id]).get(conversation_id):
+        return _error(
+            "This chat runs on an engine, which condenses its own conversation when it needs to.",
+            409,
+            {"kind": "input"},
+        )
+    try:
+        builder.resolve_model(body.get("model_id"))
+    except builder.AgentBuildError as exc:
+        return _build_error(exc)
+    if not compaction.has_something_to_fold(conversation_id):
+        return _error(
+            "There is nothing to summarize yet: this chat is still short.", 409, {"kind": "input"}
+        )
+    row, reason = compaction.fold_now(conversation_id, body.get("model_id"))
+    if row is not None:
+        return _ok({"data": row})
+    if reason == "busy":
+        return _error(
+            "A summary of this chat is already being written. Try again in a moment.",
+            409,
+            {"kind": "busy"},
+        )
+    return _error(
+        "OpenAlgo could not summarize this chat. Try again, or start a new chat.",
+        502,
+        {"kind": "provider"},
+    )
+
+
 def _forget_agno_runs(run_ids: list[str]) -> int:
     """Delete runs from agno's own session store.
 
@@ -3095,6 +3142,8 @@ class _TurnRecorder:
             self.paused = True
             self.notices.append(payload)
         elif kind in ("engine_request", "engine_request_resolved"):
+            self.notices.append(payload)
+        elif kind == "compaction" and not payload.get("message_id"):
             self.notices.append(payload)
 
     def content(self) -> str:
@@ -3889,6 +3938,7 @@ def _chat_stream_body(ticket: stream_registry.StreamTicket):
     session_id = conversation.agno_session_id
     if not conversation.title:
         agent_db.update_conversation(conversation_id, username, title=message[:80])
+    history = compaction.History() if opened_here else _history_of(conversation_id, wait=True)
 
     runtime_lines = _runtime_lines(body.get("chart_context"))
     viz_sink = viz_sink_module.new_sink()
@@ -3908,8 +3958,10 @@ def _chat_stream_body(ticket: stream_registry.StreamTicket):
             model_id=body.get("model_id"),
             session_id=session_id,
             reasoning_effort=effort,
+            extra_sections=history.sections(),
             extra_runtime_lines=runtime_lines,
             require_vision=agent_attachments.has_image(files),
+            num_history_runs=history.runs,
         )
     except builder.AgentBuildError as exc:
         # A conversation opened by this request has nothing in it, and leaving
@@ -3973,7 +4025,45 @@ def _chat_stream_body(ticket: stream_registry.StreamTicket):
         user_message_id=user_message_id,
     )
 
-    return _stream_response(chunks, recorder, conversation_id, username, ticket)
+    return _stream_response(
+        _announced(history, chunks),
+        recorder,
+        conversation_id,
+        username,
+        ticket,
+        on_recorded=_fold_when_due(conversation_id, body.get("model_id")),
+    )
+
+
+def _history_of(conversation_id: int, *, wait: bool) -> compaction.History:
+    """The summary and replay window of a turn; the full window when they cannot be read.
+
+    With ``wait``, a fold of the conversation still running is waited for first,
+    so the turn neither replays nor misses the runs it folds.
+    """
+    try:
+        if wait and not compaction.wait_for(conversation_id):
+            logger.warning(
+                "The summary of conversation %s was still being written; the turn goes on",
+                conversation_id,
+            )
+        return compaction.history_for(conversation_id)
+    except Exception:
+        logger.exception("Could not read the summary of conversation %s", conversation_id)
+        return compaction.History()
+
+
+def _announced(history: compaction.History, chunks):
+    """The turn's frames, after a ``compaction`` frame for a summary the chat has not shown."""
+    if history.unseen and history.fold_id is not None:
+        yield sse(
+            Compaction(by=history.by, message_id=history.fold_id, summary=history.summary or "")
+        )
+    yield from chunks
+
+
+def _fold_when_due(conversation_id: int, model_id: Any) -> Callable[[], None]:
+    return lambda: compaction.after_turn(conversation_id, model_id)
 
 
 def _open_conversation(username: str, raw_id: Any, message: str, surface: str):
@@ -4191,6 +4281,7 @@ def _chat_confirm_body(ticket: stream_registry.StreamTicket):
     # order is not an occasion to hand the run a tool the original turn withheld,
     # so the resumed run gets the narrower of the two.
     web_search = stored_web_search and _web_search_of(body)
+    history = _history_of(conversation_id, wait=False)
 
     viz_sink = viz_sink_module.new_sink()
     context = _build_context(
@@ -4209,7 +4300,9 @@ def _chat_confirm_body(ticket: stream_registry.StreamTicket):
             model_id=body.get("model_id"),
             session_id=session_id,
             reasoning_effort=effort,
+            extra_sections=history.sections(),
             extra_runtime_lines=runtime_lines,
+            num_history_runs=history.runs,
         )
     except builder.AgentBuildError as exc:
         return _build_error(exc)
@@ -4244,7 +4337,14 @@ def _chat_confirm_body(ticket: stream_registry.StreamTicket):
         tool_frames=viz_sink_module.frame_hook(viz_sink),
     )
 
-    return _stream_response(chunks, recorder, conversation_id, username, ticket)
+    return _stream_response(
+        chunks,
+        recorder,
+        conversation_id,
+        username,
+        ticket,
+        on_recorded=_fold_when_due(conversation_id, body.get("model_id")),
+    )
 
 
 def _read_decisions(raw: Any) -> tuple[dict[str, bool], dict[str, str], str | None]:

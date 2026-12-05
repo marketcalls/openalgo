@@ -73,6 +73,8 @@ SSE_HEADERS: Mapping[str, str] = MappingProxyType(
 #: ``Usage.billing`` for a turn an engine (the operator's own coding-agent
 #: CLI) ran: it came out of that CLI's own sign-in, so ``cost_usd`` is None.
 BILLING_ENGINE = "engine"
+#: :attr:`Compaction.by` when an engine condensed its own session.
+COMPACTED_BY_ENGINE = "engine"
 
 
 class DoneReason(StrEnum):
@@ -453,6 +455,31 @@ class Usage(Frame):
     billing: str = "metered"
     model: str | None = None
     ttft_ms: float | None = None
+    #: Tokens the turn's last model call read and wrote: how much of the
+    #: model's context the conversation fills. None when no call reported any.
+    context_tokens: int | None = None
+    #: The model's input window from the catalog, or None when it is unknown.
+    context_window: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Compaction(Frame):
+    """Earlier turns of the conversation were condensed into a summary.
+
+    Attributes:
+        by: ``auto`` or ``manual`` for OpenAlgo's own summary,
+            :data:`COMPACTED_BY_ENGINE` when an engine condensed its own session
+            during the turn.
+        message_id: The stored ``compaction`` row of OpenAlgo's summary, which
+            the chat shows before the question it answers.
+        summary: That row's text.
+    """
+
+    FRAME_TYPE: ClassVar[str] = "compaction"
+
+    by: str
+    message_id: int | str = ""
+    summary: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -507,6 +534,7 @@ FRAME_CLASSES: Mapping[str, type[Frame]] = MappingProxyType(
         EngineRequestResolved.FRAME_TYPE: EngineRequestResolved,
         Notice.FRAME_TYPE: Notice,
         Usage.FRAME_TYPE: Usage,
+        Compaction.FRAME_TYPE: Compaction,
         Error.FRAME_TYPE: Error,
         Done.FRAME_TYPE: Done,
     }

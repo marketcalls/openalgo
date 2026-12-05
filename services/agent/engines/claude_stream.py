@@ -46,6 +46,8 @@ from services.agent.engines.turn import Step, TurnRequest, Violation
 from services.agent.error_messages import trader_message
 from services.agent.frames import (
     BILLING_ENGINE,
+    COMPACTED_BY_ENGINE,
+    Compaction,
     Done,
     DoneReason,
     Error,
@@ -474,6 +476,8 @@ class ClaudeStream:
             return Step(
                 violation=Violation(reason, tool_names([subtype, message.get("hook_name")]))
             )
+        if subtype == "compact_boundary":
+            return Step([Compaction(by=COMPACTED_BY_ENGINE)])
         if subtype != "init":
             return Step()
         refused = self._launch_check(message.get("tools"), message.get("mcp_servers"))
