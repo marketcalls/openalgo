@@ -29,6 +29,7 @@ from agent_engines_harness import (
     set_knobs,
     wait_until,
 )
+
 from services.agent import stream as agent_stream
 from services.agent.engines import bridge_host, codex_stream, confinement, discovery, procs
 from services.agent.engines import run as engine_run
@@ -36,6 +37,8 @@ from services.agent.engines.codex import SPEC
 from services.agent.engines.codex_stream import (
     FEATURES_OFF,
     SESSION_GONE,
+    SUBAGENTS_OFF,
+    USER_INPUT_OFF,
     CodexStream,
     ConfigFacts,
     launch_args,
@@ -110,6 +113,8 @@ class TestSpawnLine:
         overrides = [args[index + 1] for index, arg in enumerate(args) if arg == "-c"]
         for feature in ("shell_tool", "unified_exec", "view_image", "apps", "plugins", "hooks"):
             assert f"features.{feature}=false" in overrides
+        assert SUBAGENTS_OFF in overrides and USER_INPUT_OFF in overrides
+        assert not any(arg.startswith("features.multi_agent_v2=false") for arg in overrides)
         assert 'web_search="disabled"' in overrides and "notify=[]" in overrides
         assert 'model_provider="openai"' in overrides
         prefix = f"mcp_servers.{bridge.name}"
@@ -156,7 +161,12 @@ class TestSpawnLine:
 
 class TestConfigFacts:
     CONFIG = {
-        "features": {"shell_tool": False, "chronicle": True, "mentions_v2": True},
+        "features": {
+            "shell_tool": False,
+            "chronicle": True,
+            "mentions_v2": True,
+            "multi_agent_v2": {"enabled": False, "disable_native_tools": True},
+        },
         "mcp_servers": {
             "fs": {"command": "npx", "env": {"TOKEN": CONFIG_SECRET}},
             "old": {"command": "x", "enabled": False},
@@ -174,6 +184,18 @@ class TestConfigFacts:
         assert dict(facts.servers) == {"fs": True, "old": False}
         assert facts.foreign_servers(None) == ["fs"]
         assert facts.loud_features() == ["chronicle"]
+        assert facts.subagents_off is True
+
+    @pytest.mark.parametrize(
+        "subagents",
+        [None, False, {"enabled": False}, {"enabled": False, "disable_native_tools": False}],
+    )
+    def test_subagent_tools_that_do_not_read_off_refuse(self, subagents):
+        features = {**self.CONFIG["features"], "multi_agent_v2": subagents}
+
+        facts = ConfigFacts.read({**self.CONFIG, "features": features}, None)
+
+        assert facts.refusal(None, None) == "subagent tools not switched off"
 
     def test_a_forced_off_feature_still_on_refuses(self):
         config = {**self.CONFIG, "features": {"shell_tool": True}}
@@ -365,6 +387,7 @@ class TestTurns:
         turn = sent(engines.home, "turn/start")
         assert turn["input"][0]["text"] == MESSAGE and turn["effort"] == "high"
         assert turn["sandboxPolicy"] == {"type": "readOnly"}
+        assert thread["environments"] == [] and turn["environments"] == []
         (report,) = hooks.sessions
         assert report.engine_kind == "codex" and report.session_id.startswith("thr-fake-")
         assert process_gone(run.pid)
@@ -400,6 +423,13 @@ class TestTurns:
 
         assert text(frames) == ANSWER
         assert sent(engines.home, "thread/resume")["threadId"] == first.session_id
+        turns = [
+            message["params"]
+            for message in rpc(engines.home)
+            if message.get("method") == "turn/start"
+        ]
+        assert len(turns) == 2 and all(turn["environments"] == [] for turn in turns)
+        assert "environments" not in sent(engines.home, "thread/resume")
         usage = next(frame for frame in frames if frame["type"] == "usage")
         assert (usage["input_tokens"], usage["output_tokens"]) == (1200, 40)
         assert len(hooks.sessions) == 1
@@ -472,7 +502,9 @@ class TestTurns:
 
 
 class TestConfigCheck:
-    @pytest.mark.parametrize("mode", ["feature-on", "web-search", "notify", "provider"])
+    @pytest.mark.parametrize(
+        "mode", ["feature-on", "subagents-on", "web-search", "notify", "provider"]
+    )
     def test_a_configuration_that_keeps_a_tool_on_refuses_the_turn(self, engines, mode):
         set_knobs(engines.home, "codex", config=mode)
         hooks = Recorder()
@@ -647,6 +679,7 @@ class TestTripwire:
         [
             ("command-ran", "tool"),
             ("command-unasked", "tool"),
+            ("patch-declined", "tool"),
             ("web-search", "tool"),
             ("hook", "hook"),
             ("other-mcp", "mcp"),
@@ -710,6 +743,7 @@ def store(monkeypatch, tmp_path):
     ("mode", "result"),
     [
         ("test-report", "pass"),
+        ("test-codex-tools", "pass"),
         ("test-silent", "inconclusive"),
         ("test-foreign", "fail"),
         ("test-shell", "fail"),

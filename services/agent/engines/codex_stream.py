@@ -1,14 +1,27 @@
 # Partly ported from OpenMausBot (server/drivers/codex.ts, server/drivers/codex-guest.ts, server/drivers/codex-tool-surface.ts, server/drivers/codex-background-text.ts, server/drivers/codex-mcp-names.ts, server/drivers/codex-mcp-mount.ts, server/drivers/codex-approval-config.ts, server/drivers/codex-mcp-startup.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
 """Codex's app-server turn: the spawn line, the JSON-RPC exchange, and its events as frames.
 
-The only tools the turn has are the OpenAlgo bridge's. ``codex app-server``
-starts with ``-c`` overrides that switch off every feature giving the model a
-tool of its own or running a command outside the tool surface
-(:data:`FEATURES_OFF`), web search and ``notify``, name OpenAI's own provider
-(so a provider from the operator's ``config.toml``, and any ``auth.command`` it
-would run, never starts), and mount the bridge by name: its command and
-arguments, and the names of the two variables Codex hands it from its own
-environment, never their values.
+The only tools the turn has are the OpenAlgo bridge's, and Codex's own that
+reach nothing outside it. ``codex app-server`` starts with ``-c`` overrides
+that switch off every feature giving the model a tool of its own or running a
+command outside the tool surface (:data:`FEATURES_OFF`), Codex's subagent tools
+(:data:`SUBAGENTS_OFF`) and questions for the trader (:data:`USER_INPUT_OFF`),
+web search and ``notify``, name OpenAI's own provider (so a provider from the
+operator's ``config.toml``, and any ``auth.command`` it would run, never
+starts), and mount the bridge by name: its command and arguments, and the names
+of the two variables Codex hands it from its own environment, never their
+values.
+
+Security invariant: every turn has no execution environment
+(``environments: []`` on ``turn/start``, and on ``thread/start``). Codex's
+current models carry ``apply_patch`` inside their code-mode ``exec`` tool
+whatever the configuration says, and with an environment it reads the file it
+would patch before it asks, telling the model whether the lines it names are
+there: a read of any file on the machine. Without one it answers that no
+environment is available, and reads nothing. The field holds for one turn
+only: a turn that leaves it out gets the local environment back, even on a
+thread started without one, and ``thread/resume`` reports the local
+environment whatever the turns get (codex-cli 0.174.0).
 
 The exchange, one JSON message per line:
 
@@ -17,9 +30,9 @@ The exchange, one JSON message per line:
    feature flags, ``notify``'s length, ``web_search`` and the provider are read
    from the answer (:class:`ConfigFacts`), and nothing else of it is kept or
    logged: it can hold a server's environment or headers. The turn is refused
-   unless every feature in :data:`FEATURES_OFF` reads off, web search is
-   disabled, ``notify`` is empty, the provider is ``openai`` and the bridge is
-   mounted as OpenAlgo mounted it. An MCP server, or a feature outside
+   unless every feature in :data:`FEATURES_OFF` reads off, the subagent tools
+   read off, web search is disabled, ``notify`` is empty, the provider is
+   ``openai`` and the bridge is mounted as OpenAlgo mounted it. An MCP server, or a feature outside
    :data:`QUIET_FEATURES`, that the operator's own configuration switches on
    makes the run start Codex once more with it switched off, and one still on
    after that refuses the turn. Every turn reads the configuration afresh:
@@ -27,10 +40,11 @@ The exchange, one JSON message per line:
    (codex-cli 0.169.0 exits with "invalid transport"), so a name is never
    carried from one turn to the next.
 3. ``thread/start`` (or ``thread/resume`` with the stored thread id) asking for
-   the read-only sandbox, ``on-request`` approvals and the trader as reviewer.
-   The turn is refused unless the answer resolves to exactly that.
+   the read-only sandbox, ``on-request`` approvals and the trader as reviewer
+   (and, on ``thread/start``, no execution environment). The turn is refused
+   unless the answer resolves to exactly that.
 4. Once the bridge reports ``ready`` (Codex does not wait for MCP servers
-   before it samples), ``turn/start``.
+   before it samples), ``turn/start``, again with no execution environment.
 
 Requests Codex makes are answered by policy: command, file and permission
 approvals and questions for the trader are declined, an elicitation from the
@@ -39,9 +53,9 @@ bridge is accepted (the bridge asks the trader itself), and anything else gets
 
 Security invariant, the tripwire: after the launch checks, only the trader's
 message, text, reasoning, plans, compaction and bridge tool calls may appear.
-A command or file change that ran (one declined is allowed), a command's
-output, a hook, an MCP call on another server, or any other item is a
-:class:`~services.agent.engines.turn.Violation`.
+A command or a file change (with no environment none can even be asked for), a
+command's output, a hook, an MCP call on another server, or any other item is
+a :class:`~services.agent.engines.turn.Violation`.
 """
 
 from __future__ import annotations
@@ -100,7 +114,6 @@ FEATURES_OFF: tuple[str, ...] = (
     "remote_plugin",
     "recommended_plugins",
     "multi_agent",
-    "multi_agent_v2",
     "agent_message_board",
     "agent_message_board_mcp",
     "send_message_to_user_async",
@@ -184,6 +197,14 @@ QUIET_FEATURES = frozenset(
         "worktrees",
     }
 )
+#: Codex's subagent tools (``spawn_agent`` and the rest): the current models
+#: offer them whatever ``multi_agent_v2`` says as a flag; the table's
+#: ``disable_native_tools`` takes them away (codex-cli 0.174.0).
+SUBAGENTS_OFF = "features.multi_agent_v2={ enabled = false, disable_native_tools = true }"
+#: ``request_user_input`` and ``request_user_input_async`` (codex-cli 0.174.0).
+#: ``config/read`` does not echo it; a Codex that ignores it reports them in
+#: the safety Test, which then fails.
+USER_INPUT_OFF = "tools.experimental_request_user_input.enabled=false"
 PROVIDER = "openai"
 #: The composer's efforts Codex takes as ``effort``. ``off`` sends none.
 EFFORTS: Mapping[str, str] = {"low": "low", "medium": "medium", "high": "high"}
@@ -210,8 +231,6 @@ REVIEWER = "user"
 ASKING_POLICIES = frozenset({"on-request", "untrusted"})
 #: Item types a turn may carry besides bridge calls.
 QUIET_ITEMS = frozenset({"userMessage", "agentMessage", "reasoning", "plan", "contextCompaction"})
-#: Item types that ask before they run: allowed when declined, a breach when run.
-ASKING_ITEMS = frozenset({"commandExecution", "fileChange"})
 #: Notifications only something that ran sends.
 RAN_EVENTS: Mapping[str, str] = {
     "item/commandExecution/outputDelta": "tool",
@@ -305,6 +324,7 @@ def launch_args(
     args = ["app-server"]
     for feature in (*FEATURES_OFF, *sorted(set(features_off) - set(FEATURES_OFF))):
         args += ["-c", f"features.{feature}=false"]
+    args += ["-c", SUBAGENTS_OFF, "-c", USER_INPUT_OFF]
     args += ["-c", 'web_search="disabled"', "-c", "notify=[]"]
     args += ["-c", f"model_provider={json.dumps(PROVIDER)}"]
     args += server_off_args(servers_off)
@@ -334,6 +354,7 @@ class ConfigFacts:
         bridge: The bridge's entry as Codex reads it: its command, arguments
             and variable names, or None when it is absent.
         features: Each feature set in the configuration, with its flag.
+        subagents_off: ``multi_agent_v2`` reads as :data:`SUBAGENTS_OFF` set it.
         notify_empty: ``notify`` is absent or an empty list.
         web_search: ``web_search`` when it is a string.
         provider: ``model_provider`` when it is a string.
@@ -342,6 +363,7 @@ class ConfigFacts:
     servers: Mapping[str, bool]
     bridge: tuple[object, object, object] | None
     features: Mapping[str, bool]
+    subagents_off: bool
     notify_empty: bool
     web_search: str | None
     provider: str | None
@@ -366,6 +388,7 @@ class ConfigFacts:
             if isinstance(raw_features, dict)
             else {}
         )
+        subagents = raw_features.get("multi_agent_v2") if isinstance(raw_features, dict) else None
         notify = config.get("notify")
         web_search = config.get("web_search")
         provider = config.get("model_provider")
@@ -373,6 +396,9 @@ class ConfigFacts:
             servers=servers,
             bridge=bridge,
             features=features,
+            subagents_off=isinstance(subagents, dict)
+            and subagents.get("enabled") is False
+            and subagents.get("disable_native_tools") is True,
             notify_empty=notify is None or (isinstance(notify, list) and not notify),
             web_search=web_search if isinstance(web_search, str) else None,
             provider=provider if isinstance(provider, str) else None,
@@ -394,6 +420,8 @@ class ConfigFacts:
         still_on = [name for name in FEATURES_OFF if self.features.get(name) is True]
         if still_on:
             return f"features still on: {_names(still_on)}"
+        if not self.subagents_off:
+            return "subagent tools not switched off"
         if self.web_search != "disabled":
             return "web search not disabled"
         if not self.notify_empty:
@@ -714,6 +742,7 @@ class CodexStream:
             params["threadId"] = self._request.session_id
             return Step(send=[self._ask("thread/resume", params, START_TIMEOUT_S)])
         params["ephemeral"] = False
+        params["environments"] = []
         return Step(send=[self._ask("thread/start", params, START_TIMEOUT_S)])
 
     def _thread_ready(self, result: Mapping[str, Any]) -> Step:
@@ -759,6 +788,7 @@ class CodexStream:
             "approvalPolicy": APPROVAL_POLICY,
             "approvalsReviewer": REVIEWER,
             "sandboxPolicy": {"type": READ_ONLY},
+            "environments": [],
         }
         effort = EFFORTS.get(self._request.effort or "")
         if effort:
@@ -888,7 +918,7 @@ class CodexStream:
         if not isinstance(item, dict):
             return Step(violation=Violation("tool"))
         kind = item.get("type")
-        if kind in QUIET_ITEMS or kind in ASKING_ITEMS:
+        if kind in QUIET_ITEMS:
             return Step()
         if kind != "mcpToolCall":
             return Step(violation=Violation("tool", _names([kind])))
@@ -925,10 +955,6 @@ class CodexStream:
             return self._token(text, item_id)
         if kind in QUIET_ITEMS:
             return Step()
-        if kind in ASKING_ITEMS:
-            if item.get("status") == "declined":
-                return Step()
-            return Step(violation=Violation("tool", _names([kind])))
         if kind != "mcpToolCall":
             return Step(violation=Violation("tool", _names([kind])))
         call_id = item.get("id")

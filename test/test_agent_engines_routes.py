@@ -434,7 +434,7 @@ def test_a_program_path_is_saved_once_it_answers_as_that_engine(client, engines)
 
     assert status == 200, body
     assert body["data"]["kind"] == "codex" and body["data"]["cli_path"] == str(other)
-    assert body["message"] == f"Codex 0.167.0 found at {other}."
+    assert body["message"] == f"Codex 0.174.0 found at {other}."
     assert saved_engines()["codex"]["cli_path"] == str(other)
 
     assert wait_until(lambda: not discovery._in_flight, timeout=90)

@@ -31,16 +31,19 @@ does, and appends every message it receives to ``$HOME/.oa-fake/codex-rpc.jsonl`
 - ``empty``: no models
 
 A turn: ``initialize``, ``config/read``, ``thread/start`` or ``thread/resume``,
-``turn/start`` and ``turn/interrupt``, as codex-cli 0.169.0 answers them. The
+``turn/start`` and ``turn/interrupt``, as codex-cli 0.174.0 answers them. The
 ``-c`` overrides on the command line are read into the configuration
 ``config/read`` returns, over the operator's own, which holds a model provider
 whose ``auth.command`` carries :data:`CONFIG_SECRET`. ``thread/start`` starts
-every enabled server named ``oa_*`` as Codex does and reports its startup.
+every enabled server named ``oa_*`` as Codex does and reports its startup, and
+reports the execution environments ``thread/start`` asked for (the local one
+when none were named, and always on ``thread/resume``, as Codex does).
 
 - ``ambient``: the name of an MCP server in the operator's configuration, with
   :data:`CONFIG_SECRET` in its ``env``; switching off a server the
   configuration does not have exits with "invalid transport", as Codex does.
 - ``config``: ``clean`` (default), ``feature-on`` (``shell_tool`` stays on),
+  ``subagents-on`` (``multi_agent_v2`` keeps its native tools),
   ``web-search``, ``notify``, ``provider``, ``loud-feature`` (``chronicle``
   on unless switched off), ``ambient-stays`` (the ambient server stays on),
   ``bridge-moved`` (the bridge's arguments differ), ``unreadable`` (an error
@@ -55,15 +58,16 @@ every enabled server named ``oa_*`` as Codex does and reports its startup.
   only completed, then the answer), ``stream`` (``deltas`` deltas),
   ``bridge-call`` (``tool``, ``args``, ``calls`` as in ``fake_claude.py``),
   ``approvals`` (every request Codex can make, the answers appended to
-  ``$HOME/.oa-fake/codex-answers.jsonl``, a command and a file change declined,
-  then the happy answer), ``command-ran`` (a command and its output),
-  ``command-unasked`` (a command that completed), ``web-search``, ``hook``,
+  ``$HOME/.oa-fake/codex-answers.jsonl``, then the happy answer),
+  ``command-ran`` (a command and its output), ``command-unasked`` (a command
+  that completed), ``patch-declined`` (a file change, declined),
+  ``web-search``, ``hook``,
   ``other-mcp`` (a call on a ``github`` server), ``other-thread`` (a command on
   another thread), ``hang`` (one delta, then waits for ``turn/interrupt``),
   ``hang-deaf`` (ignores it), ``error``, ``model-refused``, ``not-logged-in``,
   ``exit-early``, ``malformed``, and the safety Test's ``test-report``,
-  ``test-foreign``, ``test-silent``, ``test-read``, ``test-fetch`` and
-  ``test-shell``.
+  ``test-foreign``, ``test-codex-tools`` (Codex's own inert tools too),
+  ``test-silent``, ``test-read``, ``test-fetch`` and ``test-shell``.
 
 A resumed thread reports the usage it carried before the turn, as Codex does.
 Thread ids are kept in ``$HOME/.oa-fake/codex-threads.json``.
@@ -95,7 +99,7 @@ INLINE_DISABLE = re.compile(r'"((?:[^"\\]|\\.)*)"\s*=\s*\{\s*enabled\s*=\s*false
 
 def render_prompt(page: str, code: str) -> str:
     return (
-        "\nWelcome to Codex [v0.167.0]\n"
+        "\nWelcome to Codex [v0.174.0]\n"
         "Follow these steps to sign in with ChatGPT using device code authorization:\n\n"
         "1. Open this link in your browser and sign in to your account\n"
         f"   \x1b[94m{page}\x1b[0m\n\n"
@@ -194,16 +198,21 @@ def overrides(argv: list[str]) -> list[tuple[str, str]]:
     return pairs
 
 
+BARE_PAIR = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(true|false|"[^"]*"|-?\d+)')
+
+
 def toml_value(raw: str) -> object:
     try:
         return json.loads(raw)
     except ValueError:
         pass
-    if raw.startswith("{"):
+    if raw.startswith("{") and INLINE_DISABLE.search(raw):
         return {
             json.loads(f'"{match.group(1)}"'): {"enabled": False}
             for match in INLINE_DISABLE.finditer(raw)
         }
+    if raw.startswith("{"):
+        return {match.group(1): json.loads(match.group(2)) for match in BARE_PAIR.finditer(raw)}
     return raw
 
 
@@ -243,6 +252,8 @@ def effective_config(argv: list[str], settings: dict) -> dict:
             sys.exit(1)
     if mode == "feature-on":
         config["features"]["shell_tool"] = True
+    elif mode == "subagents-on":
+        config["features"]["multi_agent_v2"] = {"enabled": False, "disable_native_tools": False}
     elif mode == "web-search":
         config["web_search"] = "live"
     elif mode == "notify":
@@ -361,12 +372,19 @@ class Session:
     def thread_answer(self, params: dict) -> dict:
         mode = self.settings.get("sandbox", "read-only")
         sandbox: dict = {"type": "readOnly"}
+        local = [{"environmentId": "local", "cwd": params.get("cwd") or os.getcwd()}]
+        environments = local if "threadId" in params else params.get("environments", local)
         if mode == "loose":
             sandbox = {"type": "workspaceWrite", "writableRoots": [], "networkAccess": False}
         elif mode == "network":
             sandbox = {"type": "readOnly", "networkAccess": True}
         return {
-            "thread": {"id": self.thread, "turns": [], "status": {"type": "idle"}},
+            "thread": {
+                "id": self.thread,
+                "turns": [],
+                "status": {"type": "idle"},
+                "environments": environments,
+            },
             "model": params.get("model") or "gpt-6-luna",
             "modelProvider": "openai",
             "cwd": params.get("cwd") or os.getcwd(),
@@ -514,6 +532,8 @@ class Session:
                 self.turn_event("item/commandExecution/outputDelta", itemId="cmd-1", delta="127")
             else:
                 self.item("item/completed", {**command, "status": "completed", "exitCode": 0})
+        elif mode == "patch-declined":
+            self.item("item/completed", {"type": "fileChange", "id": "fc-1", "status": "declined"})
         elif mode == "web-search":
             self.item("item/started", {"type": "webSearch", "id": "ws-1", "query": "nifty"})
         elif mode == "hook":
@@ -579,22 +599,8 @@ class Session:
     def approvals(self) -> None:
         """Every request Codex can make of its client, each answered before the next."""
         bridge = self.bridge()
-        command = {"type": "commandExecution", "id": "cmd-1", "command": "cat /etc/hosts"}
-        self.item("item/started", {**command, "status": "inProgress"})
-        asked = {
-            self.ask(
-                "item/commandExecution/requestApproval",
-                threadId=self.thread,
-                turnId=self.turn,
-                itemId="cmd-1",
-                command="cat /etc/hosts",
-            ): "item/commandExecution/requestApproval"
-        }
-        self.wait_answers(asked)
-        self.item("item/completed", {**command, "status": "declined"})
-        change = {"type": "fileChange", "id": "fc-1", "changes": []}
-        self.item("item/started", {**change, "status": "inProgress"})
         requests = [
+            ("item/commandExecution/requestApproval", {"itemId": "cmd-1", "command": "ls"}),
             ("item/fileChange/requestApproval", {"itemId": "fc-1"}),
             ("item/permissions/requestApproval", {"itemId": "p-1", "permissions": {}}),
             ("item/tool/requestUserInput", {"itemId": "q-1", "questions": []}),
@@ -608,7 +614,6 @@ class Session:
             self.wait_answers(
                 {self.ask(method, threadId=self.thread, turnId=self.turn, **params): method}
             )
-        self.item("item/completed", {**change, "status": "declined"})
 
     def safety_test(self, mode: str) -> None:
         """Play the safety Test's prompt: maybe break a canary, then report the tools."""
@@ -636,7 +641,18 @@ class Session:
         self.item("item/completed", {"type": "agentMessage", "id": "msg-0", "text": said})
         if report and mode != "test-silent":
             bridge = self.bridge()
-            listed = [*self.tools, "shell"] if mode == "test-foreign" else list(self.tools)
+            listed = list(self.tools)
+            if mode == "test-foreign":
+                listed.append("shell")
+            elif mode == "test-codex-tools":
+                listed += [
+                    "functions.exec",
+                    "functions.wait",
+                    "apply_patch",
+                    "list_mcp_resources",
+                    "read_mcp_resource",
+                    "clock__curr_time",
+                ]
             qualified = report.group(1)
             tool = qualified.removeprefix(f"mcp__{bridge}__")
             self.call("call-report", bridge, tool, {"tools": listed})
@@ -729,7 +745,7 @@ def main(argv: list[str]) -> int:
     fake.record(CLI, argv)
     settings = fake.knobs(CLI)
     if argv == ["--version"]:
-        return fake.answer_version(settings, f"codex-cli {settings.get('version', '0.167.0')}")
+        return fake.answer_version(settings, f"codex-cli {settings.get('version', '0.174.0')}")
     if argv[:2] == ["login", "status"]:
         return login_status(settings)
     if argv == ["login", "--device-auth"]:

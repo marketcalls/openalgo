@@ -90,7 +90,7 @@ def test_every_engine_is_found_versioned_and_asked_for_its_sign_in(engines):
     assert states["claude_code"].installed is True
     assert states["claude_code"].version == "2.1.300"
     assert states["claude_code"].sign_in.signed_in is True
-    assert states["codex"].version == "0.167.0"
+    assert states["codex"].version == "0.174.0"
     assert states["codex"].sign_in.signed_in is False
     assert states["grok"].version == "1.0.41"
     for kind, state in states.items():
@@ -382,7 +382,7 @@ def test_validate_cli_path_refuses_an_old_version_politely(engines):
     set_knobs(engines.home, "codex", version="0.100.0")
     check = discovery.validate_cli_path("codex", str(launcher(engines.bin, "codex")))
     assert check.ok
-    assert "older than 0.146.0" in check.message
+    assert "older than 0.169.0" in check.message
 
 
 _FILE_EVENTS = {"open", "os.listdir", "os.scandir", "subprocess.Popen", "os.chmod"}
@@ -1049,4 +1049,4 @@ def test_resolved_state_for_the_device_login(engines):
         text=True,
         timeout=60,
     )
-    assert out.stdout.strip() == "codex-cli 0.167.0"
+    assert out.stdout.strip() == "codex-cli 0.174.0"

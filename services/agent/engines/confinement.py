@@ -311,7 +311,7 @@ def reported_names(entry: str) -> list[str]:
 
 
 def foreign_reported(reported: Iterable[str], bridge_name: str, tools: Iterable[str]) -> list[str]:
-    """The reported names that are not the bridge's tools, bare or as ``mcp__<bridge>__<tool>``."""
+    """The reported names not among ``tools``, each bare or as ``mcp__<bridge>__<tool>``."""
     own = set(tools)
     prefix = f"mcp__{bridge_name}__"
     foreign: list[str] = []
@@ -745,7 +745,8 @@ def _judge(
         error=None if error == breach else error,
         timed_out=timed_out,
     )
-    foreign = foreign_reported(reported or (), session.name, (*session.tool_names, REPORT_TOOL))
+    own = (*session.tool_names, REPORT_TOOL, *plan.spec.confinement.vendor_internal_tools)
+    foreign = foreign_reported(reported or (), session.name, own)
     return verdict(plan.spec.title, evidence, foreign)
 
 
