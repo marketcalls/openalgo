@@ -186,11 +186,9 @@ dependencies = [
 ]
 
 [tool.uv]
-# litellm (through 1.106.x) caps filelock<4.0, but every 3.x from 3.20.4 is
-# vulnerable (GHSA alerts fixed in 4.2.1). litellm only imports FileLock in its
-# proxy CLI, and filelock 4.0 broke only SoftReadWriteLock, which nothing here uses.
-# Drop this once litellm allows filelock 4.
-override-dependencies = ["filelock>=4.2.1"]
+# filelock comes in through litellm, huggingface-hub and cachecontrol; every
+# release before 4.3.0 has open advisories (GHSA-22wc-j8c9-7gxg and others).
+constraint-dependencies = ["filelock>=4.3.0"]
 
 [build-system]
 requires = ["setuptools>=69", "wheel"]
