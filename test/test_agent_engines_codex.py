@@ -479,7 +479,9 @@ class TestTurns:
         frames, _ = play(request(session_id=first.session_id, system_prompt="Trading is enabled."))
 
         assert text(frames) == ANSWER
-        (given,) = [m["params"] for m in rpc(engines.home) if m.get("method") == "thread/inject_items"]
+        (given,) = [
+            m["params"] for m in rpc(engines.home) if m.get("method") == "thread/inject_items"
+        ]
         assert given["threadId"] == first.session_id
         (item,) = given["items"]
         assert item["role"] == "developer"
