@@ -22,6 +22,8 @@ from services.agent.engines.spec import (
 from services.agent.engines.status import parse_claude_auth_status
 
 #: Claude Code has no command that lists models, so OpenAlgo keeps this list.
+MCP_CALL_TIMEOUT_S = 540.0
+
 MODELS = ModelList(
     listed=(
         EngineModel("claude-fable-5-2", "Claude Fable 5.2"),
@@ -94,14 +96,16 @@ SPEC = EngineSpec(
             "CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1",
             "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
             # Claude Code gives up on an MCP tool call after this many
-            # milliseconds; its default is shorter than a slow broker call.
-            "MCP_TOOL_TIMEOUT": "240000",
+            # milliseconds; its default is shorter than an order waiting for
+            # the trader and then a slow broker call.
+            "MCP_TOOL_TIMEOUT": str(int(MCP_CALL_TIMEOUT_S * 1000)),
             # With tool search on, Claude Code can defer MCP tools behind its
             # own ToolSearch tool instead of listing them in init.
             "ENABLE_TOOL_SEARCH": "false",
         },
     },
     bridge_mount="claude_mcp_config",
+    mcp_call_timeout=MCP_CALL_TIMEOUT_S,
     confinement=Confinement(
         lever=(
             '--tools "", --strict-mcp-config with only the OpenAlgo bridge, --allowedTools '

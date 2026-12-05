@@ -1083,6 +1083,69 @@ section is bookkeeping only (`CLAUDE.md:535`).
 
   A deny reaches the engine as a tool result saying why, so it can tell the
   trader instead of retrying.
+- **Built in M5** (`services/agent/engines/approvals.py`, `bridge_host.py`):
+  - **One outcome.** The first end wins under the registry's lock. An answer
+    and an expiry that land together give one decision, and a second answer
+    gets 409. A request that is not the trader's answers 404, the same as one
+    that never existed.
+  - **The worker writes the decision row** before it runs the tool, for every
+    source. The route only claims the request and queues the parked call, so
+    a decided call goes to the workers directly and is never dropped with a
+    session's waiting calls: an automatic denial is recorded too.
+  - **A call missing a required argument is corrected at once.** No card is
+    opened: the engine reads which arguments are missing and calls again. The
+    card's `missing` guard stays, as the agno card's does.
+  - **One request waits per turn, of either kind.** A second gets "Wait for
+    the trader to answer the order already waiting." (or the connector
+    request).
+  - **Trading and the connectors are read afresh on allow.** A switch turned
+    off while a card waited sends nothing, and the risk guard inside the order
+    tool still runs after that.
+  - **Frame order.** The run takes the bridge's request frames before the
+    CLI's lines on each tick, so `engine_request_resolved` always comes before
+    the `tool_end` of the call it decided. `engine_request` may come before or
+    after that call's `tool_start`; the card is placed by `request_id`.
+  - **Who ended it.** The page leaving sets `disconnect` through the pump's
+    handle (`run.cancel(page_left=True)`); Stop, a cap, a breach and the server
+    stopping close the bridge with `turn_end`.
+    - The page leaving is seen when a stream write fails. The first heartbeat
+      after the peer closes still succeeds, so a card can wait up to about two
+      heartbeats (30 s measured under gunicorn) before it is denied.
+    - Under eventlet, the worker's SIGTERM handler
+      (`websocket_proxy/app_integration.py`) ends with `os._exit(0)`, so no run
+      cleanup runs. A stop that signals only the master leaves a waiting
+      request with no decision row; a systemd stop signals the CLI too, which
+      ends the turn with `turn_end`. No order can run either way.
+  - **Audit rows.** Request ids are `rq_` and 32 hex digits, so the audit
+    layer's redaction of bare hex keys leaves them whole. The bridge tells its
+    toolkits the run id on `attach`, so an order's attempt and result rows
+    carry it as an agno turn's do.
+  - **Claude Code waits the whole window.** With 2.1.337 and
+    `MCP_TOOL_TIMEOUT=540000`, a parked call waited 250 s for an allow and
+    300 s to its expiry, and the model read each result
+    (`scripts/engine_smoke.py --order allow|deny|expire`).
+
+```
+engine (CLI)     bridge child     bridge host (engine-bridge, workers)     route / trader
+  | tools/call place_order |                |                                  |
+  |----------------------->|---- call ----->| worker: request_view; missing?   |
+  |                        |                |   yes: the correction, at once   |
+  |                        |                |   no: approvals.open_request     |
+  |                        |                |   engine_request --------------> card on the stream
+  |                        |                |   (call parked, worker free)     |
+  |  ... waits; Claude Code sends a tool_progress heartbeat every 30 s ...      |
+  |                        |                |<---- POST .../requests/<id> -----| allow or deny
+  |                        |                |  or engine-bridge tick: timeout  |
+  |                        |                |  or session close: turn_end or   |
+  |                        |                |     disconnect                   |
+  |                        |                | engine_request_resolved -------> card on the stream
+  |                        |                | worker: the audit decision row   |
+  |                        |                |   allow: switches read afresh,   |
+  |                        |                |     then the toolkit (RiskGuard, |
+  |                        |                |     service, result rows)        |
+  |                        |                |   deny: the reason, as an error  |
+  |<-----------------------|<--- result ----|                                  |
+```
 
 ### MCP connectors
 
@@ -2362,7 +2425,8 @@ filled in, with its confinement verdict beside it; and these cases:
     `oa_<8 hex>` from the conversation id so a resumed session sees the same
     names; `--allowedTools` is one comma-joined argument of every
     `mcp__<bridge>__<tool>`; the M3 flags stay. The turn environment adds
-    `MCP_TOOL_TIMEOUT=240000`, above the bridge's 180-second longest call, and
+    `MCP_TOOL_TIMEOUT=240000` (540000 from M5: an approval's 300 seconds plus
+    the bridge's 180-second longest call, and a minute to spare), and
     `ENABLE_TOOL_SEARCH=false`, so the bridge tools are listed in `init`
     rather than deferred behind Claude Code's own search tool. The bridge's
     environment entry is its port and token only.
@@ -2425,7 +2489,19 @@ filled in, with its confinement verdict beside it; and these cases:
     unresolved request as expired; Approve is disabled while `missing` is
     non-empty.
 - **Exit:** Claude Code's row of engines.md 5 is complete.
-- **Diagrams:** the approval flow for engine turns.
+- **Diagrams:** the approval flow for engine turns (under **Approvals**).
+- **Built:**
+  - Gated tools are offered only when `bridge_host.can_ask_trader(spec.mcp_call_timeout)`;
+    Claude Code's spec sets 540 seconds. The order tools come with trading
+    on, and `request_mcp_action` with a connector that asks approval.
+  - The engine prompt's session section names the order tools, that each
+    waits for the trader's card, and the analyzer mode the turn opened in; a
+    turn without them still says plainly there are no order tools.
+  - The card (`EngineRequestCard`) sits in the answer where the request
+    arrived, shows the server's one-line summary, the arguments, a countdown
+    and the live-mode warning when analyzer mode is off; Approve stays off
+    while `missing` is non-empty or the stream has ended. A reloaded request
+    with no stored outcome shows "Expired.".
 
 ### M6. Codex engine and Codex sign-in
 

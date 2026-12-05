@@ -442,7 +442,9 @@ def bridge(monkeypatch):
     from services.agent.engines.bridge_tools import BridgeTools
 
     bridge_host.stop()
-    monkeypatch.setattr(bridge_host, "engine_tools", lambda context, extra: BridgeTools({}, extra))
+    monkeypatch.setattr(
+        bridge_host, "engine_tools", lambda context, extra, **_kw: BridgeTools({}, extra)
+    )
     yield bridge_host
     bridge_host.stop()
 

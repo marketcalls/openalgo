@@ -772,6 +772,55 @@ export interface ConfirmDecision {
   tool?: string
 }
 
+/** What an engine's parked call would do: place, change or cancel an order, or write to a connector. */
+export type EngineRequestKind = 'order' | 'connector'
+
+export type EngineRequestDecision = 'allow' | 'deny'
+
+/**
+ * Who decided a parked engine call: the trader (`user`), the server's time limit
+ * (`timeout`), the page closing (`disconnect`) or the reply ending first (`turn_end`).
+ */
+export type EngineRequestSource = 'user' | 'timeout' | 'disconnect' | 'turn_end'
+
+/**
+ * An engine's tool call, parked until the trader answers it, as the
+ * `engine_request` frame and its stored notice carry it.
+ */
+export interface EngineRequest {
+  run_id: string
+  request_id: string
+  kind: EngineRequestKind
+  /** The bare tool name, such as `place_order` or `request_mcp_action`. */
+  tool: string
+  /** The connector key for a connector call; null for an order. */
+  server: string | null
+  /**
+   * Redacted by the server for display. A connector call's are
+   * `{server, tool, arguments}` exactly as they will be sent.
+   */
+  args: Record<string, unknown>
+  /** One plain sentence written by the server, such as "Buy 1 SBIN on NSE at market (MIS)." */
+  summary: string
+  /** Required arguments the call does not carry. Approve is refused while any are named. */
+  missing: string[]
+  /** When the server stops waiting and declines, in epoch seconds. */
+  expires_at: number
+}
+
+/** How a parked engine call was decided, as `engine_request_resolved` and its stored notice carry it. */
+export interface EngineRequestResolution {
+  run_id: string
+  request_id: string
+  decision: EngineRequestDecision
+  source: EngineRequestSource
+}
+
+export interface EngineRequestAnswer {
+  status: string
+  decision: EngineRequestDecision
+}
+
 /**
  * Everything a stored turn carries beside its prose, in the order it happened.
  *
@@ -810,6 +859,8 @@ export type MessageNotice =
   | { type: 'ui'; content: string }
   | { type: 'viz'; kind: string; spec: Record<string, unknown>; title: string; source: string }
   | ({ type: 'usage' } & Usage)
+  | ({ type: 'engine_request' } & EngineRequest)
+  | ({ type: 'engine_request_resolved' } & EngineRequestResolution)
 
 export interface ChatMessage {
   id: number
@@ -1392,6 +1443,27 @@ export async function cancelRun(runId: string): Promise<CancelRunResult> {
     `${AGENT_API_BASE}/chat/${encodeURIComponent(runId)}/cancel`
   )
   return response.data
+}
+
+/**
+ * Answer an engine's parked call. No stream opens: the turn's own stream,
+ * still running, carries the outcome back as `engine_request_resolved`.
+ */
+export async function answerEngineRequest(
+  runId: string,
+  requestId: string,
+  decision: EngineRequestDecision,
+  note?: string
+): Promise<EngineRequestAnswer> {
+  const response = await webClient.post<EngineRequestAnswer>(
+    `${AGENT_API_BASE}/chat/${encodeURIComponent(runId)}/requests/${encodeURIComponent(requestId)}`,
+    note ? { decision, note } : { decision }
+  )
+  return response.data
+}
+
+export function isAlreadyAnswered(error: unknown): boolean {
+  return (error as { response?: { status?: unknown } } | null)?.response?.status === 409
 }
 
 /**

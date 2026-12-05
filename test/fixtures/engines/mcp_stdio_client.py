@@ -122,7 +122,10 @@ class StdioMcpClient:
     def list_tools(self):
         return self.request("tools/list")["result"]["tools"]
 
-    def call_tool(self, name, arguments=None, timeout=60.0):
+    def call_tool(self, name, arguments=None, timeout=None):
+        """Waits ``MCP_TOOL_TIMEOUT`` milliseconds by default, as Claude Code does."""
+        if timeout is None:
+            timeout = float(os.environ.get("MCP_TOOL_TIMEOUT") or 60000) / 1000
         return self.request(
             "tools/call", {"name": name, "arguments": arguments or {}}, timeout=timeout
         )["result"]

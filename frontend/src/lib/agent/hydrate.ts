@@ -16,6 +16,8 @@
  * | `{type: 'viz', kind, spec, title, source}` | one entry of `viz` |
  * | `{type: 'usage', ...}` | `usage` |
  * | `{type: 'confirm', run_id, session_id, requirements}` | `pending` |
+ * | `{type: 'engine_request', ...}` | one entry of `engineRequests`, never live again |
+ * | `{type: 'engine_request_resolved', ...}` | the outcome of that entry |
  *
  * **Usage lives in that sidecar and nowhere else**, which is the whole reason
  * this file exists: read the row without unpacking it and a reloaded turn shows
@@ -45,6 +47,7 @@
 
 import type { ChatMessage, MessageNotice, NoticeLevel, ToolCall, UsageBilling } from '@/api/agent'
 import type { AgentAttachmentMeta } from './attachments'
+import { type AgentEngineRequest, readEngineRequest, withResolution } from './engineRequests'
 import {
   type AgentMessage,
   type AgentNotice,
@@ -181,6 +184,7 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
   let markup = ''
   let usage: AgentUsage | null = null
   let pending: AgentPendingConfirm | null = null
+  let engineRequests: AgentEngineRequest[] = []
 
   for (const entry of row.notices ?? []) {
     if (!entry) continue
@@ -238,6 +242,17 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
             }
           : null
         break
+      case 'engine_request':
+        engineRequests.push({
+          request: readEngineRequest(entry),
+          outcome: { status: 'ended' },
+          at: content.length,
+          vizBefore: viz.length,
+        })
+        break
+      case 'engine_request_resolved':
+        engineRequests = withResolution(engineRequests, entry)
+        break
     }
   }
 
@@ -263,6 +278,7 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
     viz,
     usage,
     pending,
+    engineRequests,
     streaming: false,
     runId: pending?.runId ?? null,
     sessionId: pending?.sessionId ?? null,

@@ -46,8 +46,18 @@ class BridgeMount(Protocol):
         """The viz frames finished calls produced, oldest first. Never blocks."""
         ...
 
-    def close(self) -> None:
-        """Revoke the token; idempotent and never blocks."""
+    def attach(self, run_id: str, engine_kind: str) -> None:
+        """Name the turn the bridge serves, so a gated call can ask the trader."""
+        ...
+
+    def take_live_frames(self) -> list[Frame]:
+        """The ``engine_request`` and ``engine_request_resolved`` frames not yet taken.
+        Never blocks."""
+        ...
+
+    def close(self, source: str = "turn_end") -> None:
+        """Revoke the token and deny any request still waiting with ``source``
+        (``turn_end`` or ``disconnect``); idempotent and never blocks."""
         ...
 
 

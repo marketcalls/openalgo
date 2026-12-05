@@ -31,7 +31,15 @@
  * therefore render from one set of types rather than two that drift.
  */
 
-import type { ConfirmRequirement, DoneReason, ErrorKind, NoticeLevel, Usage } from '@/api/agent'
+import type {
+  ConfirmRequirement,
+  DoneReason,
+  EngineRequest,
+  EngineRequestResolution,
+  ErrorKind,
+  NoticeLevel,
+  Usage,
+} from '@/api/agent'
 import { fetchCSRFToken } from '@/api/client'
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || ''
@@ -173,6 +181,19 @@ export interface ConfirmFrame {
   requirements: ConfirmRequirement[]
 }
 
+/**
+ * An engine parked an order or connector call until the trader answers it.
+ *
+ * Unlike `confirm`, the stream stays open. The answer is posted to the
+ * requests route, and its outcome arrives on this same stream.
+ */
+export type EngineRequestFrame = { type: 'engine_request' } & EngineRequest
+
+/** The outcome of a parked engine call. The stream carries on after it. */
+export type EngineRequestResolvedFrame = {
+  type: 'engine_request_resolved'
+} & EngineRequestResolution
+
 /** An out-of-band message about the run rather than from the model. */
 export interface NoticeFrame {
   type: 'notice'
@@ -217,6 +238,8 @@ export type AgentFrame =
   | VizFrame
   | ChartCommandFrame
   | ConfirmFrame
+  | EngineRequestFrame
+  | EngineRequestResolvedFrame
   | NoticeFrame
   | UsageFrame
   | ErrorFrame

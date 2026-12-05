@@ -1,5 +1,4 @@
 import { useQuery } from '@tanstack/react-query'
-import type { ConfirmRequirement } from '@/api/agent'
 import { getMcpConnectors, mcpQueryKeys } from '@/api/agentMcp'
 
 function exactArguments(value: unknown): string {
@@ -14,8 +13,7 @@ function exactArguments(value: unknown): string {
 }
 
 /** One pending connector call: which connector, which tool, and the exact arguments that would leave this machine. */
-export function McpActionRequest({ requirement }: { requirement: ConfirmRequirement }) {
-  const args = requirement.args ?? {}
+export function McpActionRequest({ args }: { args: Record<string, unknown> }) {
   const server = typeof args.server === 'string' ? args.server : ''
   const tool = typeof args.tool === 'string' ? args.tool : ''
   const listing = useQuery({

@@ -126,6 +126,43 @@ describe('streamAgentFrames', () => {
     expect(frames).toEqual([{ type: 'token', delta: 'crlf' }])
   })
 
+  it('delivers an engine request and its outcome mid-stream, every field intact', async () => {
+    const request = {
+      type: 'engine_request',
+      run_id: 'run-1',
+      request_id: 'req-1',
+      kind: 'order',
+      tool: 'place_order',
+      server: null,
+      args: { symbol: 'SBIN', exchange: 'NSE', quantity: 1 },
+      summary: 'Buy 1 SBIN on NSE at market (MIS).',
+      missing: [],
+      expires_at: 1_800_000_300.5,
+    }
+    const resolved = {
+      type: 'engine_request_resolved',
+      run_id: 'run-1',
+      request_id: 'req-1',
+      decision: 'allow',
+      source: 'user',
+    }
+    respondWith(
+      `data: ${JSON.stringify(request)}\n\n` +
+        `data: ${JSON.stringify(resolved)}\n\n` +
+        'data: {"type":"token","delta":"Placed."}\n\n' +
+        'data: {"type":"done","reason":"stop"}\n\n'
+    )
+
+    const frames = await collect()
+
+    expect(frames).toEqual([
+      request,
+      resolved,
+      { type: 'token', delta: 'Placed.' },
+      { type: 'done', reason: 'stop' },
+    ])
+  })
+
   it('turns a pre-stream HTTP failure into an error frame', async () => {
     mockFetch().mockResolvedValue(
       new Response(JSON.stringify({ status: 'error', message: 'Set up a model first' }), {

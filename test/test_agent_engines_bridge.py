@@ -9,6 +9,7 @@ function preparation and the argument guard are the real ones.
 from __future__ import annotations
 
 import ast
+import dataclasses
 import json
 import os
 import socket
@@ -30,8 +31,10 @@ pytestmark = requires_agno
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "fixtures", "engines"))
 from mcp_stdio_client import StdioMcpClient  # noqa: E402
 
-from services.agent.engines import bridge_child, bridge_host  # noqa: E402
+from services.agent.engines import bridge_child, bridge_host, bridge_tools  # noqa: E402
+from services.agent.engines.approvals import RequestKind  # noqa: E402
 from services.agent.engines.bridge_tools import ExtraTool, ToolOutcome  # noqa: E402
+from services.agent.engines.claude import SPEC as CLAUDE_SPEC  # noqa: E402
 from services.agent.frames import Viz  # noqa: E402
 
 
@@ -303,9 +306,7 @@ def test_the_connectors_are_listed_without_the_action_that_asks_the_trader(
         assert "list_mcp_tools" not in session.tool_names
 
 
-def test_an_engine_turn_is_not_taught_the_action_it_is_not_offered(bridge, switches, monkeypatch):
-    from services.agent.engines import chat as engine_chat
-
+def _write_connector(monkeypatch, switches) -> None:
     connector = SimpleNamespace(
         spec=SimpleNamespace(
             key="acme", title="Acme", use_for="data", description="data", caveats="", provider=""
@@ -316,13 +317,60 @@ def test_an_engine_turn_is_not_taught_the_action_it_is_not_offered(bridge, switc
         monkeypatch.setattr(f"{where}.connectors_for_surface", lambda s: (connector,))
     switches["mcp"] = True
 
-    tools = engine_chat.open_tools(_context())
+
+def test_an_engine_that_cannot_wait_is_not_taught_the_action_it_is_not_offered(
+    bridge, switches, monkeypatch
+):
+    from services.agent.engines import chat as engine_chat
+
+    _write_connector(monkeypatch, switches)
+    switches["trading"] = True
+    spec = dataclasses.replace(CLAUDE_SPEC, mcp_call_timeout=240.0)
+
+    tools = engine_chat.open_tools(_context(trading_enabled=True), spec)
     try:
         assert "request_mcp_action" not in tools.bridge.tool_names
+        assert "place_order" not in tools.bridge.tool_names
+        assert tools.order_tools is False
         text = " ".join(section.body for section in tools.sections)
         assert "list_mcp_tools" in text
         assert "request_mcp_action" not in text
         assert "cannot be asked for in this conversation" in text
+    finally:
+        tools.bridge.close()
+
+
+def test_an_engine_that_waits_is_offered_the_gated_tools_and_taught_them(
+    bridge, switches, monkeypatch
+):
+    from services.agent.engines import chat as engine_chat
+    from services.agent.tools.orders import MUTATING_TOOLS
+
+    _write_connector(monkeypatch, switches)
+    switches["trading"] = True
+
+    tools = engine_chat.open_tools(_context(trading_enabled=True), CLAUDE_SPEC)
+    try:
+        names = set(tools.bridge.tool_names)
+        assert set(MUTATING_TOOLS) <= names and "request_mcp_action" in names
+        assert {tools.bridge.gate(name) for name in MUTATING_TOOLS} == {RequestKind.ORDER}
+        assert tools.bridge.gate("request_mcp_action") is RequestKind.CONNECTOR
+        assert tools.bridge.gate("get_quote") is None
+        assert tools.order_tools is True
+        assert "request_mcp_action" in " ".join(section.body for section in tools.sections)
+    finally:
+        tools.bridge.close()
+
+
+def test_with_trading_off_an_engine_that_waits_gets_no_order_tool(bridge, switches):
+    from services.agent.engines import chat as engine_chat
+    from services.agent.tools.orders import MUTATING_TOOLS
+
+    switches["trading"] = False
+    tools = engine_chat.open_tools(_context(trading_enabled=True), CLAUDE_SPEC)
+    try:
+        assert not set(MUTATING_TOOLS) & set(tools.bridge.tool_names)
+        assert tools.order_tools is False
     finally:
         tools.bridge.close()
 
@@ -340,10 +388,14 @@ def test_only_the_engine_toolkits_are_offered(bridge, switches):
     others = set().union(
         *(names for key, names in by_key.items() if key not in builder.ENGINE_TOOLKITS)
     )
-    assert {"render_ui", "place_order"} <= others
+    gated = set(bridge_tools.gated_kinds())
+    assert "render_ui" in others and "place_order" in allowed
     with bridge.open_session(context) as session:
-        assert set(session.tool_names) == allowed
+        assert set(session.tool_names) == allowed - gated
         assert not set(session.tool_names) & others
+    with bridge.open_session(context, ask_trader=True) as session:
+        assert set(session.tool_names) == allowed
+        assert {name for name in session.tool_names if session.gate(name)} == gated & allowed
 
 
 def test_the_bridge_name_is_stable_reserved_and_the_mount_carries_only_port_and_token(bridge):

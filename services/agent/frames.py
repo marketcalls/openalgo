@@ -339,6 +339,61 @@ class Confirm(Frame):
 
 
 @dataclass(frozen=True, slots=True)
+class EngineRequest(Frame):
+    """An engine turn asks the trader to approve one call. The stream stays open.
+
+    Unlike :class:`Confirm`, the turn is still running: the engine waits on the
+    call until the trader answers through ``POST /chat/<run_id>/requests/<request_id>``,
+    the request expires, or the turn ends, and an :class:`EngineRequestResolved`
+    follows.
+
+    Attributes:
+        run_id: The engine turn.
+        request_id: What the answer names.
+        kind: ``order`` or ``connector``.
+        tool: The bare tool name, ``place_order`` or ``request_mcp_action``.
+        server: The connector key for ``connector``, None for ``order``.
+        args: The arguments as the card shows them: redacted for an order, and
+            for a connector exactly as they would be sent.
+        summary: One plain sentence saying what approving does.
+        missing: Arguments the call lacks; Approve stays disabled while any is named.
+        expires_at: Epoch seconds after which the request is denied.
+    """
+
+    FRAME_TYPE: ClassVar[str] = "engine_request"
+
+    run_id: str
+    request_id: str
+    kind: str
+    tool: str
+    server: str | None
+    args: dict[str, Any]
+    summary: str
+    missing: list[str]
+    expires_at: float
+
+
+@dataclass(frozen=True, slots=True)
+class EngineRequestResolved(Frame):
+    """How an :class:`EngineRequest` ended.
+
+    Attributes:
+        run_id: The engine turn.
+        request_id: The request answered.
+        decision: ``allow`` or ``deny``.
+        source: ``user``, ``timeout``, ``disconnect`` or ``turn_end``. Every
+            source but ``user`` is a deny.
+    """
+
+    FRAME_TYPE: ClassVar[str] = "engine_request_resolved"
+
+    run_id: str
+    request_id: str
+    decision: str
+    source: str
+
+
+@dataclass(frozen=True, slots=True)
 class Notice(Frame):
     """An out-of-band message about the run rather than from the model.
 
@@ -448,6 +503,8 @@ FRAME_CLASSES: Mapping[str, type[Frame]] = MappingProxyType(
         Viz.FRAME_TYPE: Viz,
         ChartCommand.FRAME_TYPE: ChartCommand,
         Confirm.FRAME_TYPE: Confirm,
+        EngineRequest.FRAME_TYPE: EngineRequest,
+        EngineRequestResolved.FRAME_TYPE: EngineRequestResolved,
         Notice.FRAME_TYPE: Notice,
         Usage.FRAME_TYPE: Usage,
         Error.FRAME_TYPE: Error,

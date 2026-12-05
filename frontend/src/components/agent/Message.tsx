@@ -47,6 +47,9 @@
  * of an open fence is clamped to it, so a chart that landed while a code block
  * was still being written appears just before that block rather than splitting
  * it in half and leaving markdown to parse two unterminated fences.
+ *
+ * An engine's approval card is placed the same way, because the engine keeps
+ * writing in the same turn once the call is decided.
  */
 
 import { ChevronRight } from 'lucide-react'
@@ -57,11 +60,14 @@ import type { ConfirmRequirement } from '@/api/agent'
 import { isMcpActionRequirement } from '@/api/agentMcp'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import type { AgentEngineRequest } from '@/lib/agent/engineRequests'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { cn } from '@/lib/utils'
+import { MissingDetails, RequestedCall } from './ApprovalParts'
 import { AttachmentChip } from './AttachmentChip'
 import { CodeArtifact } from './CodeArtifact'
+import { EngineRequestCard } from './EngineRequestCard'
 import { McpActionRequest } from './McpActionRequest'
 import { MessageActions } from './MessageActions'
 import { MessageEditor } from './MessageEditor'
@@ -215,19 +221,45 @@ export function splitAtOpenFence(text: string): FenceSplit {
 }
 
 // ---------------------------------------------------------------------------
-// Interleaving the visualizations with the prose
+// Interleaving the visualizations and approval cards with the prose
 // ---------------------------------------------------------------------------
 
-/** One prose run and the visualization that follows it, if any. */
-interface TurnPart {
+interface TurnBlock {
   key: string
+  at: number
+  viz: AgentVizItem | null
+  request: AgentEngineRequest | null
+}
+
+/** One prose run and the block that follows it, if any. */
+interface TurnPart extends Omit<TurnBlock, 'at'> {
   /** Finished markdown. Empty when two blocks arrived with nothing between. */
   text: string
-  viz: AgentVizItem | null
+}
+
+function blocksInArrivalOrder(
+  viz: readonly AgentVizItem[],
+  requests: readonly AgentEngineRequest[]
+): TurnBlock[] {
+  const blocks: TurnBlock[] = []
+  let next = 0
+  const takeRequestsBefore = (vizCount: number) => {
+    while (next < requests.length && requests[next].vizBefore <= vizCount) {
+      const request = requests[next]
+      blocks.push({ key: `request-${next}`, at: request.at, viz: null, request })
+      next += 1
+    }
+  }
+  viz.forEach((item, index) => {
+    takeRequestsBefore(index)
+    blocks.push({ key: `viz-${index}`, at: item.at, viz: item, request: null })
+  })
+  takeRequestsBefore(Number.POSITIVE_INFINITY)
+  return blocks
 }
 
 /**
- * Cut the finished prose at each visualization's anchor.
+ * Cut the finished prose at each block's anchor.
  *
  * The anchors are non-decreasing because prose only grows, but they are read
  * off the wire, so each one is clamped forward to the previous cut and back to
@@ -236,24 +268,35 @@ interface TurnPart {
  *
  * @param prose - The finished markdown, before any unterminated fence.
  * @param viz - The turn's visualizations, in arrival order.
+ * @param requests - The turn's engine requests, in arrival order.
  * @returns The parts, in render order. Each prose run keeps a stable key, so
  *   a flush that appended one token re-parses the tail and nothing else.
  */
-export function splitByViz(prose: string, viz: readonly AgentVizItem[]): TurnPart[] {
-  if (viz.length === 0) {
-    return prose ? [{ key: 'prose-0', text: prose, viz: null }] : []
+export function splitTurn(
+  prose: string,
+  viz: readonly AgentVizItem[],
+  requests: readonly AgentEngineRequest[] = []
+): TurnPart[] {
+  const blocks = blocksInArrivalOrder(viz, requests)
+  if (blocks.length === 0) {
+    return prose ? [{ key: 'prose-0', text: prose, viz: null, request: null }] : []
   }
 
   const parts: TurnPart[] = []
   let cursor = 0
-  viz.forEach((item, index) => {
-    const at = Math.min(Math.max(item.at, cursor), prose.length)
-    parts.push({ key: `viz-${index}`, text: prose.slice(cursor, at), viz: item })
+  for (const block of blocks) {
+    const at = Math.min(Math.max(block.at, cursor), prose.length)
+    parts.push({
+      key: block.key,
+      text: prose.slice(cursor, at),
+      viz: block.viz,
+      request: block.request,
+    })
     cursor = at
-  })
+  }
 
   const tail = prose.slice(cursor)
-  if (tail) parts.push({ key: 'prose-tail', text: tail, viz: null })
+  if (tail) parts.push({ key: 'prose-tail', text: tail, viz: null, request: null })
   return parts
 }
 
@@ -354,11 +397,6 @@ function PendingConfirm({
     [onConfirm, pending.requirements]
   )
 
-  // A call missing a required argument would be approved as an order with no
-  // symbol or quantity, and refused by the tool only after the approval. The
-  // server names what is missing from the tool's own signature, so a tool that
-  // takes no arguments at all (cancel every order, close every position) is
-  // not mistaken for one whose details were lost.
   const missing = pending.requirements.flatMap(
     (requirement: ConfirmRequirement) => requirement.missing ?? []
   )
@@ -374,27 +412,18 @@ function PendingConfirm({
           isMcpActionRequirement(requirement) ? (
             <McpActionRequest
               key={requirement.id || requirement.tool_call_id}
-              requirement={requirement}
+              args={requirement.args ?? {}}
             />
           ) : (
-            <li
+            <RequestedCall
               key={requirement.id || requirement.tool_call_id}
-              className="rounded-md border border-amber-500/40 bg-background/60 p-2 dark:border-amber-600/40"
-            >
-              <p className="text-xs font-medium text-foreground">{requirement.tool_name}</p>
-              <pre className="mt-1 max-h-40 overflow-auto font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words text-muted-foreground">
-                {JSON.stringify(requirement.args ?? {}, null, 2)}
-              </pre>
-            </li>
+              tool={requirement.tool_name}
+              args={requirement.args ?? {}}
+            />
           )
         )}
       </ul>
-      {incomplete && (
-        <p className="text-xs text-amber-900 dark:text-amber-200">
-          Some details did not arrive ({missing.join(', ')}), so this cannot be approved. Reject it
-          and ask again.
-        </p>
-      )}
+      <MissingDetails missing={missing} />
       <div className="flex gap-2">
         <Button type="button" size="sm" onClick={() => decide(true)} disabled={incomplete}>
           Approve
@@ -449,8 +478,8 @@ export const Message = memo(function Message({
     [message.role, message.content]
   )
   const parts = useMemo(
-    () => splitByViz(split?.closed ?? '', message.viz),
-    [split?.closed, message.viz]
+    () => splitTurn(split?.closed ?? '', message.viz, message.engineRequests),
+    [split?.closed, message.viz, message.engineRequests]
   )
 
   if (message.role === 'user') {
@@ -505,7 +534,11 @@ export const Message = memo(function Message({
   }
 
   const empty =
-    !message.content && !message.reasoning && message.tools.length === 0 && message.viz.length === 0
+    !message.content &&
+    !message.reasoning &&
+    message.tools.length === 0 &&
+    message.viz.length === 0 &&
+    message.engineRequests.length === 0
 
   return (
     <div className={cn('group space-y-3', className)} data-message-id={message.id}>
@@ -517,6 +550,7 @@ export const Message = memo(function Message({
         <Fragment key={part.key}>
           {part.text ? <Prose text={part.text} /> : null}
           {part.viz ? <VizBlock item={part.viz} streaming={message.streaming} /> : null}
+          {part.request ? <EngineRequestCard item={part.request} live={message.streaming} /> : null}
         </Fragment>
       ))}
       {split?.hasOpenFence && (

@@ -650,7 +650,7 @@ def test_the_bridge_thread_never_calls_the_green_select(engines):
         from services.agent.engines.bridge_tools import BridgeTools
         from services.agent.tools import ToolContext
 
-        bridge_host.engine_tools = lambda _context, extras: BridgeTools({}, extras)
+        bridge_host.engine_tools = lambda _context, extras, **_kw: BridgeTools({}, extras)
         session = bridge_host.open_session(ToolContext(api_key="k", conversation_id=1))
         env = session.mcp_server["env"]
         link = bridge_child.connect(env[bridge_host.ADDR_ENV], env[bridge_host.TOKEN_ENV])
@@ -734,6 +734,107 @@ def test_a_tool_calling_turn_streams_while_the_hub_ticks(engines):
         assert end - start >= 1.0
         gap = longest_gap(ticks, start, end)
         assert gap < 0.5, f"the hub stalled for {gap:.2f}s while the turn called a tool"
+        bridge_host.stop()
+        print("OK")
+        """
+        ),
+    )
+    assert_ok(result)
+
+
+def test_an_order_waiting_three_seconds_for_the_trader_leaves_the_hub_ticking(engines):
+    """The order call is parked on the bridge, not on a worker or a greenlet; the
+    answer comes from a greenlet, as the route's does, and the stream only drains."""
+    set_knobs(
+        engines.home,
+        "claude",
+        turn="bridge-call",
+        tool="place_order",
+        args={
+            "symbol": "SBIN",
+            "exchange": "NSE",
+            "action": "BUY",
+            "quantity": 1,
+            "product": "MIS",
+        },
+    )
+    result = run_turn_case(
+        engines,
+        BRIDGE_PREAMBLE
+        + textwrap.dedent(
+            """
+        from services.agent.engines import approvals
+        from services.agent.engines.bridge_tools import BridgeTools, prepared_functions
+        from services.agent.tools.base import OpenAlgoToolkit
+
+        builder.settings.is_trading_enabled = lambda **_k: True
+        approvals.audit.record_decision = lambda tool, **_kw: None
+        placed = []
+
+        class StubOrders(OpenAlgoToolkit):
+            def __init__(self, context):
+                super().__init__(context, name="orders", tools=[self.place_order])
+
+            def place_order(
+                self, symbol: str, exchange: str, action: str, quantity: int, product: str
+            ) -> str:
+                \"\"\"Place an order.
+
+                Args:
+                    symbol: The symbol.
+                    exchange: The exchange.
+                    action: BUY or SELL.
+                    quantity: How many.
+                    product: The product.
+                \"\"\"
+                placed.append(symbol)
+                return '{"status": "success", "orderid": "SB-1"}'
+
+        def tools(context, extras=(), *, approvals=False):
+            functions, gated = prepared_functions([StubOrders(context)], approvals=approvals)
+            return BridgeTools(functions, extras, gated)
+
+        bridge_host.engine_tools = tools
+        session = bridge_host.open_session(
+            ToolContext(api_key="k", conversation_id=1, user_id="u", trading_enabled=True),
+            ask_trader=True,
+        )
+        run = engine_run.claim_turn(
+            TurnRequest(
+                engine_kind="claude_code",
+                conversation_id=1,
+                message="hi",
+                system_prompt="S",
+                bridge=session,
+            )
+        )
+        answered = []
+
+        def trader():
+            while not approvals.pending():
+                eventlet.sleep(0.05)
+            (request,) = approvals.pending()
+            eventlet.sleep(3.0)
+            answered.append(time.monotonic())
+            approvals.answer(run.run_id, request.request_id, user_id="u", allow=True)
+
+        g, ticks = hub_ticker()
+        answering = eventlet.spawn(trader)
+        eventlet.sleep(0.1)
+        start = time.monotonic()
+        text = "".join(agent_stream.stream_engine_turn(run))
+        end = time.monotonic()
+        answering.wait()
+        g.kill()
+
+        assert '"type":"engine_request"' in text, text[-2000:]
+        assert '"decision":"allow","source":"user"' in text, text[-2000:]
+        assert '"type":"done","reason":"stop"' in text, text[-2000:]
+        assert placed == ["SBIN"], placed
+        assert end - start >= 3.0 and answered and answered[0] < end
+        gap = longest_gap(ticks, start, end)
+        assert gap < 0.5, f"the hub stalled for {gap:.2f}s while an order waited for the trader"
+        assert session.closed and run.released.is_set()
         bridge_host.stop()
         print("OK")
         """
