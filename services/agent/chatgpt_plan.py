@@ -25,7 +25,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, override
 
+import httpx
+
 from services.agent import chatgpt_oauth
+from services.agent.error_messages import plan_error_sentence
 from utils.lazy import LazyInit
 from utils.logging import get_logger
 
@@ -261,16 +264,59 @@ def _build_handler_class() -> type:
             if not stream:
                 raise ChatGptPlanRequestError(STREAM_ONLY_SENTENCE)
             body = enforce(_parsed_body(json, data))
-            return super().post(
-                url,
-                json=body,
-                headers=headers,
-                stream=True,
-                timeout=timeout,
-                logging_obj=logging_obj,
-            )
+            try:
+                return super().post(
+                    url,
+                    json=body,
+                    headers=headers,
+                    stream=True,
+                    timeout=timeout,
+                    logging_obj=logging_obj,
+                )
+            except httpx.HTTPStatusError as exc:
+                keep_plan_code(exc)
+                raise
 
     return PlanHTTPHandler
+
+
+def keep_plan_code(exc: Any) -> None:
+    """Copy OpenAI's plan error code into the error's own message, in place.
+
+    LiteLLM 1.112 reports a failed call with the error body's ``message`` alone,
+    and only the ``code`` names a plan usage error
+    (:func:`services.agent.error_messages.plan_error_sentence`).
+    """
+    raw = getattr(exc, "text", None)
+    if not isinstance(raw, str | bytes):
+        return
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        return
+    error = body.get("error") if isinstance(body, dict) else None
+    if not isinstance(error, dict):
+        return
+    code = error.get("code")
+    message = str(error.get("message") or "")
+    if not isinstance(code, str) or plan_error_sentence(code) is None or code in message:
+        return
+    error["message"] = f"{message} ({code})" if message else code
+    patched = json.dumps(body)
+    exc.text = exc.message = patched.encode() if isinstance(raw, bytes) else patched
+    response = getattr(exc, "response", None)
+    if isinstance(response, httpx.Response):
+        headers = {
+            name: value
+            for name, value in response.headers.items()
+            if name.lower() not in ("content-encoding", "content-length")
+        }
+        exc.response = httpx.Response(
+            response.status_code,
+            headers=headers,
+            content=patched.encode(),
+            request=response.request,
+        )
 
 
 def _build_model_class() -> type:

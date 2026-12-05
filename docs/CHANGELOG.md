@@ -8,6 +8,24 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: LiteLLM 1.112.2 and newer models; filelock security fixes
+
+LiteLLM moves from 1.110.1 to 1.112.2. Nothing to configure: models you have
+already added keep working. A server that reaches GitHub was already fetching
+LiteLLM's online model list, so the models below are new mainly to a server
+without internet access.
+
+- **Newer models in the picker**, among them Claude Fable 5.2, GPT-6.2 Sol and
+  GPT-6.2 Astra, and Gemini 4 Carbon and Gemini 4 Neon, with their context
+  window and price.
+- **ChatGPT Plus or Pro**: `gpt-6.2-sol`, `gpt-6.2-astra` and
+  `gpt-6.2-astra-law` join the plan models offered before you sign in. Which of
+  them your plan may use is decided by OpenAI.
+- **filelock 4.3.3** closes 30 Dependabot advisories against 4.2.4 (5 moderate,
+  25 low). OpenAlgo does not use filelock itself; LiteLLM and the Hugging Face
+  client do. `requirements.txt` and `requirements-nginx.txt` now pin it, so
+  `update.sh` upgrades a server's copy too.
+
 ### Long Agent chats keep their earlier turns as a summary
 
 A long conversation with an API model no longer loses its start once it grows

@@ -38,6 +38,7 @@ services/agent/
   chatgpt_oauth.py      device flow, token custody, billing verdict
   chatgpt_models.py     plan models LiteLLM's registry does not list
   litellm_tool_args.py  restores parallel tool-call arguments LiteLLM drops
+  litellm_tokenizers.py LF copies of LiteLLM's tiktoken files (its Windows wheel is CRLF)
   tool_guard.py         agent-wide hook: a refused argument set -> a correction
   builder.py            Agent construction + the tool factory
   stream.py             real-thread bridge; agno events -> frames
@@ -758,11 +759,17 @@ each call's complete arguments arrive once in
 ignores both `done` events, so agno assembles `arguments: ""` and pydantic
 refuses the call before the tool body runs.
 
+LiteLLM 1.112 emits the `done` arguments itself, but only for a call whose
+`output_item.added` it saw. A call whose announcement never arrived still
+reaches agno with no name, no id and no arguments.
+
 **The repair.** `services/agent/litellm_tool_args.py` wraps the bridge's
 `chunk_parser`. It records, per stream, which output items have already
 delivered argument text, and when a `done` event arrives for one that delivered
 none, it emits the complete arguments as a single delta at the tool-call index
-the bridge already assigned. Agno concatenates argument fragments by index, so
+the bridge already assigned. On LiteLLM 1.112 and later it steps back for
+every call LiteLLM saw announced (`litellm_recovers`), so it covers only the
+missed announcement. Agno concatenates argument fragments by index, so
 the call is whole by the time it runs. An item that did stream its deltas is
 left alone, so nothing is delivered twice. Where the announcement itself was
 missed, the call id and name travel with the arguments.
@@ -779,10 +786,11 @@ Three properties keep it a repair rather than a second bridge:
   does not recognise costs the repair, never the agent.
 - **It has an expiry date, and a test says when.**
   `test/test_agent_litellm_tool_args.py` drives LiteLLM's real iterator with
-  event sequences captured from the backend. The first test fails on an
-  unpatched LiteLLM; `test_a_streamed_call_is_never_delivered_twice` fails the
-  day LiteLLM emits the `done` arguments itself. That failure is the signal to
-  delete the module, not to adjust it.
+  event sequences captured from the backend.
+  `test_a_call_whose_announcement_was_missed_carries_its_name_and_id` fails on
+  an unpatched LiteLLM 1.112, and fails with doubled arguments the day LiteLLM
+  also recovers that call. That failure is the signal to delete the module, not
+  to adjust it.
 
 The tool-use section of the prompt tells the model that independent reads may
 go out together in one turn, and the tool guard (see **Tools**) names the
