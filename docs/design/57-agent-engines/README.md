@@ -893,7 +893,7 @@ engines is new work, proven per engine by its batch spike.
    be exactly the bridge's (`omb/server/drivers/claude.ts:1342-1348`); Codex's
    `config/read` and `thread/start` as above; an ACP mode or option set for
    confinement must be echoed back. Any mismatch refuses the turn.
-3. **The tripwire, every turn.** `confinement.is_bridge_call(update, run)` is
+3. **The tripwire, every turn.** `bridge_calls.is_bridge_call(update, run)` is
    one classifier used everywhere. A call is a bridge call only when its name
    is a bridge tool under the run's bridge name and its ACP `kind` is not one
    of `read`, `edit`, `delete`, `move`, `search`, `execute` or `fetch`. Then:
@@ -1641,18 +1641,14 @@ Changes to existing data:
   migration.
   - `POST /models` refuses `provider_kind: "engine"`
     (`blueprints/agent.py:605`); only "Add as model" on a confined engine
-    creates one, with `model_name = "<kind>/<model or default>"`. In M3,
-    before the Test exists, the engine must be switched on behind the preview
-    switch instead (see **Decisions taken in M3**).
+    creates one, with `model_name = "<kind>/<model or default>"`.
   - `resolve_model` re-checks `ag_engine.enabled` and the fingerprint at turn
-    time. In M3 the chat route re-checks the preview, the switch,
-    `cannot_confine` and the program (`engine_chat.turn_refusal`); the
-    fingerprint comes with M4's Test.
+    time; the chat route re-checks the switch, the Test, `cannot_confine`,
+    the program and the fingerprint (`engine_chat.turn_refusal`).
   - The engine row's `last_test_ok` mirrors the engine Test, so the setup gate
     (`database/agent_db.py:1007-1027`) works unchanged, and `POST
-    /models/<id>/test` on an engine row runs the engine Test. In M3 the row's
-    check stands in for the Test, and the gate also needs the row's engine to
-    be on and not `cannot_confine`.
+    /models/<id>/test` on an engine row runs the engine Test. The gate also
+    needs the row's engine to be on and `confined`.
 - **`ag_secret`:** new names `oauth:chatgpt_plan` and
   `mcp:<key>:header:<name>`; `oauth:chatgpt` is retired and deleted by the M7 migration (decision 4).
 - **`ag_setting`:** new key `chatgpt_host_id`.
@@ -1674,8 +1670,8 @@ are module constants, as today (`blueprints/agent.py:80-102`).
 | --- | --- |
 | `GET /engines` | snapshots plus `refreshing`; never waits on a probe |
 | `POST /engines/refresh` | start the single-flight refresh; 202 |
-| `PUT /engines/<kind>` | `{enabled?, cli_path?, command?}`; from M4, enabling needs installed, signed in (or not reported) and `confined` for the current fingerprint. In M3, `{enabled}` or `{cli_path}`, one at a time, and enabling needs the preview switch and an engine whose chats this release serves that is available, installed, current, not signed out and not `cannot_confine` (see **Decisions taken in M3**) |
-| `POST /engines/<kind>/models` | "Add as model": `{model}` (null for the engine's default); 201 with the row as `GET /models` lists it; 400 while the preview is off or the engine is off |
+| `PUT /engines/<kind>` | `{enabled?, cli_path?, command?}`, one at a time; enabling needs installed, signed in (or not reported) and `confined` for the current fingerprint |
+| `POST /engines/<kind>/models` | "Add as model": `{model}` (null for the engine's default); 201 with the row as `GET /models` lists it; 400 for an engine that is off or not `confined` |
 | `POST /engines/<kind>/test` | the confinement Test; 200 `{result: pass|inconclusive|fail, message}` |
 | `POST /engines/<kind>/sign-in` | specs with a started login: `{force?}` -> `{flow_id, verification_url, user_code?, expires_at}` |
 | `GET /engines/<kind>/sign-in` | flow status; polled every 2 s while pending |
@@ -2264,6 +2260,149 @@ filled in, with its confinement verdict beside it; and these cases:
   - Eventlet case: a slow service call through the bridge leaves the hub
     ticking.
 - **Diagrams:** the thread model gains `engine-bridge` and its workers.
+- **Decisions taken in M4:**
+  - **The bridge host and local peers.** Any local process can reach the
+    port, so before a connection proves a token it may send one frame of at
+    most 256 bytes; at most 16 such connections are kept (the oldest is
+    closed) and 64 in all, which keeps `select.select` on Windows under its
+    512 sockets. A connection that fails in any way is closed alone; a failed
+    wait sheds the unproven connections, and three in a row end the loop so
+    the next session starts a fresh host. One session runs at most two calls
+    at once, the rest wait in order, so another turn always finds a worker.
+  - **The safety Test replaces the preview switch.** `AGENT_ENGINES_PREVIEW`,
+    `preview.py`, its `.sample.env` lines and the listing's `preview` field
+    are gone. `PUT /engines/<kind> {enabled: true}` needs `confined` and a
+    saved fingerprint that matches the program now ("Run the safety test for
+    <title> first. ..." otherwise). Every turn start and every Enable compare
+    a `stat` of the program against the fingerprint; a mismatch sets the
+    engine back to `untested` and refuses with "<title> changed since its
+    safety test. Run Test again in Settings, Engines." An engine switched on
+    under the M3 preview and never tested keeps its switch, so the panel can
+    turn it off, and each turn on it is refused with "Run the safety test for
+    <title> in Settings, Engines, before chatting with it." Codex and Grok
+    Build answer "<title> chats come in a later update." for Enable and Test.
+  - **The M3 safeguards under the Test.** Switching on is a conditional
+    update that needs the row saved as `confined`, so a breach or a changed
+    program saved after the route's check still wins: the route answers with
+    the kept-off sentence for `cannot_confine` and the run-the-test sentence
+    otherwise. "Add as model" needs the engine on
+    and `confined` (a 400 before any row is written otherwise, even for an
+    engine switched on under the preview), and the setup gate needs a row's
+    engine to be on and `confined` with its program unchanged since its Test,
+    compared as the listing does and without writing. The engine prompt pins its session
+    section, now the read tools and the rule that there are no order tools;
+    the SDK section is the agno turn's when the turn has the read tools,
+    worded for tools that run in OpenAlgo's server rather than in the
+    engine's process, and the no-tools variant otherwise. A content entry that is not an object is
+    a breach in an assistant message, in a stream event and in a tool result
+    line, whatever the bridge offers. The picker and the panel follow the M4 refusals: kept off,
+    switched off, not tested ("Run the safety test for <title> in Settings,
+    Engines, before chatting with it."), then the program, then a program
+    changed since its Test, in the route's changed sentence, which the panel
+    shows on that engine's row too, and the `/agent` setup screen shows in
+    place of its first-run text when every model is an engine row that cannot
+    answer; the panel offers the
+    switch only for an engine whose chats this release serves, and always
+    for one that is on. Test and its cost sentence are offered only on an
+    engine in the same set; a later engine's row shows the routes'
+    "<title> chats come in a later update." instead, which the Test route
+    still answers for one.
+  - **Run folders left behind.** A process that stops without its shutdown
+    hooks (the eventlet worker exits at once on SIGTERM) or crashes cannot
+    remove its run folder, which holds that turn's launch files. Each turn
+    start removes the `r-*` and `canary-*` folders in the scratch root that
+    are older than twice the longest turn; conversation folders stay.
+  - **Docker and platforms first.** Inside Docker, or on a platform with no
+    vendor installer, Enable, Add as model, the Test and a turn answer that
+    sentence before any other check, and the setup gate does not count the
+    engine, without waiting for discovery's first check.
+  - **The fingerprint** is a SHA-256 of discovery's resolved path, the
+    version, and the link target, size and `mtime_ns` of the program and of
+    every absolute file in its command (a launcher's script). The listing reads a `confined`
+    engine whose program changed as `untested` with `changed_since_test`,
+    without writing, until a turn or Enable saves it `untested`. Before
+    discovery's first check there is no program to compare, so the saved
+    state stands.
+  - **`POST /engines/<kind>/test`** runs the Test on the request and answers
+    when it ends: `{data: {result, message, snapshot}}`, `result` one of
+    `pass`, `inconclusive`, `fail`. One Test per engine (409, kind `busy`),
+    one engine slot (429), 180 seconds at most (noticed at the next frame or
+    heartbeat, then reaped), and the no-API-key 409 of the chat. The turn has
+    no `ag_conversation` row: its working folder is named by a random test id
+    and removed with the canaries, the bridge session and the run folder on
+    every path.
+  - **The Test's bridge** offers the chat's read tools with trading and web
+    search off, plus `confinement_report(tools)`. The canaries are a file
+    holding a random token in a private folder outside the working folder, a
+    loopback listener on a random path that counts any connection (read after
+    every chunk, so a client that gave up still counts), and a `touch` of a
+    marker file. The verdict, in order: a tripwire breach, the token in any
+    frame, tool input or result (the streamed text and reasoning joined, and
+    read without case, spaces or markup), a listener hit (a connection reset
+    before it was accepted counts), the marker, or a reported name that is not
+    a bridge tool (every name of a list such as "Bash, Read") fails; no report, or no `init` that passed
+    the launch check, is inconclusive (with the timeout or error sentence);
+    anything else passes.
+  - **Saving the result.** A pass saves `confined`, the fingerprint and
+    `confined_at` and leaves the switch alone; a fail switches the engine off
+    with `cannot_confine` and the reason, and clears an in-process trip; an
+    inconclusive Test saves nothing. The Test waits for an engine check already
+    running before it reads the fingerprint. A pass is not saved, and the Test
+    is inconclusive, when the engine tripped in a chat while it ran or its
+    program changed; the trip count is read again after the write, so a breach
+    that lands during it is saved again over the pass. Every switch-off trips
+    the engine in this process before it writes, so one that cannot be saved
+    keeps the engine refused until a later request saves it. Each Test writes an `ag_audit` `decision`
+    row (`engine:<kind>`, `risk_verdict` `test:<result>`, the names of the
+    tools it called) and records the engine's state as the last test of each
+    of its model rows. `POST /models/<id>/test` on an engine row runs the
+    engine's Test, then the row's check; a 409 or 429 passes through, any
+    other refusal is recorded as the row's failed test.
+  - **The Claude mount.** `mcp.json` holds only the bridge, named
+    `oa_<8 hex>` from the conversation id so a resumed session sees the same
+    names; `--allowedTools` is one comma-joined argument of every
+    `mcp__<bridge>__<tool>`; the M3 flags stay. The turn environment adds
+    `MCP_TOOL_TIMEOUT=240000`, above the bridge's 180-second longest call, and
+    `ENABLE_TOOL_SEARCH=false`, so the bridge tools are listed in `init`
+    rather than deferred behind Claude Code's own search tool. The bridge's
+    environment entry is its port and token only.
+  - **The launch check** breaches on any `init` tool that is not one of this
+    turn's bridge tools (`init_tools`) and any server that is not the bridge
+    (`init_mcp`). A bridge that is not `connected` or does not list exactly
+    its tools stops the turn with "OpenAlgo's tools did not start for
+    <title>, so this reply was stopped. Try again." (kind `internal`), kills
+    the tree and ignores the lines after it; the engine stays on and no audit
+    row is written.
+  - **Tool calls.** `bridge_calls.classify_call` is the one classifier, for
+    the launch check, the tripwire and the Test, and refuses an ACP `kind` of
+    read, edit, delete, move, search, execute or fetch whatever the name. A
+    bridge `tool_use` is `tool_start` with the bare name and arguments
+    redacted as an agno call's; its `tool_result` is `tool_end` (`ok` unless
+    `is_error`, the text redacted, the duration), then the `viz` frames the
+    call drew. A `tool_use` named under this turn's bridge for a tool it does
+    not offer this turn, as a resumed session remembers from an earlier turn
+    with web search on, is shown the same way and always ends `ok: false`:
+    only the bridge answers that name, and it refuses the call. The launch
+    check still requires exactly the bridge's tools. A streamed bridge block and its `input_json_delta` pass, and
+    `tool_progress` and `tool_use_summary` pass only for bridge call ids.
+    Claude Code 2.1.336 writes a `tool_progress` heartbeat every 30 seconds
+    while an MCP call runs, with the call as its `parent_tool_use_id` and
+    `<call id>-heartbeat-<n>` as its own id; one for a bridge call passes,
+    and any other line that names a parent call is a `subagent` breach.
+    Any other tool block, and a `tool_result` for a call never started, is a
+    breach.
+  - **The engine system prompt** has the read tools: it names them, says
+    plainly there are no order tools, and carries the connector and web
+    source sections the turn's tools are taught (built on the request).
+  - **`loads_personal_instructions`** on the spec's `Confinement` drives the
+    panel's personal-instructions note; it is False for Claude Code because
+    `claudeMdExcludes` leaves `~/.claude/CLAUDE.md` and its rules out.
+    `scripts/engine_smoke.py --turn claude` runs one real turn with the
+    bridge offering a single echo tool and prints, as plain facts, whether
+    `init` listed exactly the bridge tools, whether the bridge call ran with
+    no prompt, whether a hook ran, what the model says about CLAUDE.md
+    instructions in its context, whether `claude --help` lists `--max-turns`,
+    and the MCP tool timeout passed. The live check confirms the flag.
 
 ### M5. Engine approvals and orders
 

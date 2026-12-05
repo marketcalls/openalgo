@@ -19,10 +19,18 @@
  * | getEngineSignIn      | GET    /agent/api/engines/<kind>/sign-in |                  | EngineSignInFlow     |
  * | cancelEngineSignIn   | DELETE /agent/api/engines/<kind>/sign-in |                  | EngineSignInFlow     |
  * | signOutEngine        | POST   /agent/api/engines/<kind>/sign-out | `{}`            | EngineSnapshot       |
+ * | testEngine           | POST   /agent/api/engines/<kind>/test   | `{}`              | EngineTestOutcome    |
  *
  * `setEngineEnabled` and `addEngineModel` answer `{status, data, message}`;
  * the page shows that `message`. A PUT carries `enabled` or `cli_path`, never
- * both.
+ * both. Turning an engine on is refused (400) unless it passed the safety test
+ * for the program installed now; turning one off is always accepted.
+ *
+ * `testEngine` is the safety test: it starts the engine's program once with a
+ * fixed short prompt, on the account that program is signed in to, and can
+ * take about three minutes. It answers 409 while a test of that engine runs
+ * and 400 for an engine that cannot be tested now (not installed, signed out,
+ * outdated, or one whose chats come in a later update).
  *
  * Security invariants of this contract:
  *
@@ -125,7 +133,28 @@ export interface EngineSnapshot {
   account: string | null
   /** How the CLI is signed in, as it reported it; null unless `signed_in` is true. */
   sign_in_method: EngineSignInMethod | null
+  /**
+   * `confined` once the program passed the safety test. Turning the engine on,
+   * and every turn, also check that the program has not changed since.
+   */
   confinement: EngineConfinement
+  /**
+   * True when the program passed the safety test but is not the program
+   * found now. `confinement` then reads `untested`, and the next turn is
+   * refused as changed since its test. False when the server does not say.
+   */
+  changed_since_test: boolean
+  /**
+   * Why the engine cannot be confined: the sentence saved with
+   * `cannot_confine` by a failed safety test or a reply that was stopped.
+   * Null otherwise.
+   */
+  confinement_reason: string | null
+  /**
+   * True when the engine's launch cannot keep the operator's personal
+   * instructions file out of its chats. False when the server does not say.
+   */
+  loads_personal_instructions: boolean
   /** A trader-facing sentence about whatever is not right, or null. */
   reason: string | null
   /** The vendor's install command, complete and copyable, or null when there is none. */
@@ -162,12 +191,18 @@ export interface EnginesListing {
   refreshing: boolean
   run_as: EngineRunAs | null
   command_shell: EngineCommandShell
-  /**
-   * This server lets an engine be turned on for chats before the safety test
-   * exists, which only a test build allows. False everywhere else, and the
-   * panel then offers nothing new.
-   */
-  preview: boolean
+}
+
+/** How a safety test ended. Anything the server sends besides these reads as `fail`. */
+export type EngineTestResult = 'pass' | 'inconclusive' | 'fail'
+
+/** What the safety test answers. */
+export interface EngineTestOutcome {
+  result: EngineTestResult
+  /** The server's sentence about the result, shown as is; empty when it sent none. */
+  message: string
+  /** The engine as it stands after the test, or null when the reply carried none. */
+  snapshot: EngineSnapshot | null
 }
 
 /**
@@ -217,18 +252,44 @@ function engineUrl(kind: EngineKind, suffix = ''): string {
   return `${ENGINES_BASE}/${encodeURIComponent(kind)}${suffix}`
 }
 
+function readSnapshot(engine: EngineSnapshot): EngineSnapshot {
+  const confinementReason = engine.confinement_reason
+  return {
+    ...engine,
+    enabled: engine.enabled === true,
+    changed_since_test: engine.changed_since_test === true,
+    confinement_reason:
+      typeof confinementReason === 'string' && confinementReason.trim() ? confinementReason : null,
+    loads_personal_instructions: engine.loads_personal_instructions === true,
+  }
+}
+
 export async function getEngines(): Promise<EnginesListing> {
   const response = await webClient.get<{ data: EnginesListing }>(ENGINES_BASE)
   const listing = response.data?.data
   return {
-    engines: (listing?.engines ?? []).map((engine) => ({
-      ...engine,
-      enabled: engine.enabled === true,
-    })),
+    engines: (listing?.engines ?? []).map(readSnapshot),
     refreshing: listing?.refreshing === true,
     run_as: listing?.run_as ?? null,
     command_shell: listing?.command_shell === 'powershell' ? 'powershell' : 'sh',
-    preview: listing?.preview === true,
+  }
+}
+
+function readTestResult(result: unknown): EngineTestResult {
+  return result === 'pass' || result === 'inconclusive' ? result : 'fail'
+}
+
+/** Run the safety test. Resolves when the test has finished, which can take about three minutes. */
+export async function testEngine(kind: EngineKind): Promise<EngineTestOutcome> {
+  const response = await webClient.post<{ data?: Partial<EngineTestOutcome> }>(
+    engineUrl(kind, '/test'),
+    {}
+  )
+  const outcome = response.data?.data
+  return {
+    result: readTestResult(outcome?.result),
+    message: typeof outcome?.message === 'string' ? outcome.message : '',
+    snapshot: outcome?.snapshot ? readSnapshot(outcome.snapshot) : null,
   }
 }
 
@@ -241,7 +302,7 @@ export async function updateEngine(
   update: EngineUpdate
 ): Promise<EngineSnapshot> {
   const response = await webClient.put<{ data: EngineSnapshot }>(engineUrl(kind), update)
-  return response.data.data
+  return readSnapshot(response.data.data)
 }
 
 function changeFrom<T>(body: { data: T; message?: unknown }): EngineChange<T> {
@@ -257,7 +318,8 @@ export async function setEngineEnabled(
     engineUrl(kind),
     { enabled }
   )
-  return changeFrom(response.data)
+  const change = changeFrom(response.data)
+  return { ...change, data: readSnapshot(change.data) }
 }
 
 /**
@@ -300,7 +362,7 @@ export async function cancelEngineSignIn(kind: EngineKind): Promise<EngineSignIn
 
 export async function signOutEngine(kind: EngineKind): Promise<EngineSnapshot> {
   const response = await webClient.post<{ data: EngineSnapshot }>(engineUrl(kind, '/sign-out'), {})
-  return response.data.data
+  return readSnapshot(response.data.data)
 }
 
 /** The server's own sentence for a failed call, else `fallback`; never a transport error or status code. */

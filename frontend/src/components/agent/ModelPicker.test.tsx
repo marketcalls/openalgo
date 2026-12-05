@@ -15,9 +15,10 @@ import { ModelPicker } from './ModelPicker'
 let models: AgentModel[] = []
 
 const usable = () =>
-  listing([claudeSnapshot({ enabled: true }), codexSnapshot({ enabled: true })], {
-    preview: true,
-  })
+  listing([
+    claudeSnapshot({ enabled: true, confinement: 'confined' }),
+    codexSnapshot({ enabled: true }),
+  ])
 
 const getEngines = vi.fn(async () => usable())
 
@@ -136,7 +137,7 @@ describe('ModelPicker engines group', () => {
 
   it('disables an engine that is switched off for chats, with the route sentence', async () => {
     getEngines.mockImplementation(async () =>
-      listing([claudeSnapshot({ enabled: false }), codexSnapshot()], { preview: true })
+      listing([claudeSnapshot({ enabled: false, confinement: 'confined' }), codexSnapshot()])
     )
     renderPicker()
     await openMenu()
@@ -153,7 +154,7 @@ describe('ModelPicker engines group', () => {
 
   it('disables an engine that is on but signed out, and says so on the trigger', async () => {
     getEngines.mockImplementation(async () =>
-      listing([claudeSnapshot({ enabled: true, signed_in: false })], { preview: true })
+      listing([claudeSnapshot({ enabled: true, confinement: 'confined', signed_in: false })])
     )
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
@@ -175,7 +176,7 @@ describe('ModelPicker engines group', () => {
     expect(option(/GPT-6\.1 Sol/)).not.toHaveAttribute('aria-disabled')
   })
 
-  it('disables every engine row while the preview is off on the server', async () => {
+  it('disables an engine that is on but has not passed its safety test', async () => {
     getEngines.mockImplementation(async () =>
       listing([claudeSnapshot({ enabled: true }), codexSnapshot({ enabled: true })])
     )
@@ -187,7 +188,7 @@ describe('ModelPicker engines group', () => {
     await waitFor(() => expect(claudeRow).toHaveAttribute('aria-disabled', 'true'))
     expect(claudeRow).toHaveAttribute(
       'title',
-      'Chats on Claude Code are a preview, and the preview is switched off on this server. Choose an API model in a new conversation.'
+      'Run the safety test for Claude Code in Settings, Engines, before chatting with it.'
     )
     expect(option(/Codex: GPT-6-Luna/)).toHaveAttribute('aria-disabled', 'true')
     expect(option(/GPT-6\.1 Sol/)).not.toHaveAttribute('aria-disabled')

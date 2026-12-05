@@ -2,7 +2,7 @@
 
 A turn is claimed (one per conversation, two engine slots), streamed as SSE
 through the same pump agno turns use, and runs ``claude -p`` in stream-json
-with no tools at all. These tests check the frames each fake mode produces,
+with no tools at all, or with the OpenAlgo bridge as its only tools. These tests check the frames each fake mode produces,
 the spawn line and run files the fake records, the launch check and the
 tripwire, the turn cap, Stop, sessions, and that the claim is released only
 after the process tree is reaped.
@@ -17,6 +17,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -42,7 +44,6 @@ from services.agent.engines import discovery, procs
 from services.agent.engines import run as engine_run
 from services.agent.engines.claude import SPEC
 from services.agent.engines.claude_stream import SESSION_GONE, ClaudeStream
-from services.agent.engines.preview import PREVIEW_ENV, preview_enabled
 from services.agent.engines.run import (
     BUSY,
     PAGE_STALLED,
@@ -359,6 +360,17 @@ class TestSpawnLine:
             for name in ("mcp.json", "settings.json", "system.md"):
                 assert dump["run_files"][name] == oct(0o600), name
         assert not folder.exists(), "the run folder outlived the turn"
+
+    def test_a_turn_removes_a_run_folder_a_stopped_process_left(self, engines):
+        left = procs.scratch_root(check_markers=False) / "r-left"
+        left.mkdir()
+        (left / "mcp.json").write_text("{}", encoding="utf-8")
+        old = time.time() - engine_run.LEFT_BEHIND_AFTER_S - 60
+        os.utime(left, (old, old))
+
+        play(request())
+
+        assert not left.exists()
 
     def test_a_chosen_model_and_effort_are_passed(self, engines):
         play(request(model="claude-opus-5-5[1m]", effort="high"))
@@ -725,6 +737,236 @@ class TestConfinement:
         engine_run.clear_trip("claude_code")
         frames, _ = play(request(2))
         assert text(frames) == ANSWER
+
+
+@pytest.fixture
+def mounted(engines, monkeypatch):
+    """A real bridge session for conversation 1, with the read services stubbed."""
+    pytest.importorskip("agno")
+    from services import quotes_service
+    from services.agent import builder
+    from services.agent.engines import bridge_host
+    from services.agent.tools import ToolContext
+
+    monkeypatch.setattr(builder.settings, "is_trading_enabled", lambda **_k: False)
+    monkeypatch.setattr(builder.settings, "is_mcp_enabled", lambda **_k: False)
+    monkeypatch.setattr(
+        quotes_service,
+        "get_quotes",
+        lambda symbol, exchange, api_key=None: (
+            True,
+            {"status": "success", "data": {"ltp": 101.5}},
+            200,
+        ),
+    )
+    bridge_host.stop()
+    session = bridge_host.open_session(
+        ToolContext(api_key="k", conversation_id=1, web_search_enabled=False)
+    )
+    yield session
+    session.close()
+    bridge_host.stop()
+
+
+class TestBridgeTurns:
+    def test_a_bridge_call_is_tool_start_then_tool_end_and_the_bridge_closes(
+        self, engines, mounted
+    ):
+        set_knobs(
+            engines.home, "claude", turn="bridge-call", args={"symbol": "INFY", "exchange": "NSE"}
+        )
+
+        frames, _run = play(request(bridge=mounted))
+
+        assert kinds(frames) == [
+            "start",
+            "tool_start",
+            "tool_end",
+            "token",
+            "token",
+            "usage",
+            "done",
+        ]
+        start, end = frames[1], frames[2]
+        assert start["name"] == end["name"] == "get_quote" and start["id"] == end["id"]
+        assert end["ok"] is True and "101.5" in json.dumps(end["result"])
+        assert mounted.closed and mounted.calls_made == 1
+
+    def test_a_built_in_tool_use_beside_the_bridge_kills_the_tree(self, engines, mounted):
+        set_knobs(engines.home, "claude", turn="tool-calls")
+        hooks = Recorder()
+
+        frames, run = play(request(bridge=mounted), hooks.hooks())
+
+        assert frames[-2] == {"type": "error", "message": BREACH, "kind": "config"}
+        (breach,) = hooks.breaches
+        assert breach.reason == "tool_use" and breach.names == ("Bash",)
+        assert process_gone(run.pid)
+        assert mounted.closed
+
+    @pytest.mark.parametrize(
+        ("mode", "reason", "names"),
+        [("init-tools", "init_tools", ("Bash", "Read")), ("init-mcp", "init_mcp", ("github",))],
+    )
+    def test_an_init_beyond_the_bridge_fails_the_launch_check(
+        self, engines, mounted, mode, reason, names
+    ):
+        set_knobs(engines.home, "claude", turn=mode)
+        hooks = Recorder()
+
+        frames, run = play(request(bridge=mounted), hooks.hooks())
+
+        (breach,) = hooks.breaches
+        assert (breach.reason, breach.names) == (reason, names)
+        assert frames[-1]["reason"] == "incomplete"
+        assert process_gone(run.pid)
+
+    def test_the_dump_shows_only_the_bridge_and_its_tools(self, engines, mounted):
+        play(request(bridge=mounted))
+
+        (dump,) = turns(engines.home)
+        entry = {**mounted.mcp_server, "env": ["OA_BRIDGE_ADDR", "OA_BRIDGE_TOKEN"]}
+        assert dump["mcp_config"] == {"mcpServers": {mounted.name: entry}}
+        assert dump["allowed_tools"] == list(mounted.allowed_tools)
+        assert "MCP_TOOL_TIMEOUT" in dump["env_names"]
+        assert "ENABLE_TOOL_SEARCH" in dump["env_names"]
+
+
+@pytest.fixture
+def held_call(mounted, monkeypatch):
+    """``get_quote`` for ``SLOW`` held until released, so a turn can end mid-call."""
+    from services import quotes_service
+
+    release = threading.Event()
+    seen = threading.Event()
+
+    def get_quotes(symbol, exchange, api_key=None):
+        if symbol == "SLOW":
+            seen.set()
+            release.wait(30)
+        return True, {"status": "success", "data": {"ltp": 101.5}}, 200
+
+    monkeypatch.setattr(quotes_service, "get_quotes", get_quotes)
+    yield SimpleNamespace(release=release, seen=seen)
+    release.set()
+
+
+def child_pids(pid: int | None) -> list[int]:
+    psutil = pytest.importorskip("psutil")
+    assert pid is not None
+    try:
+        return [child.pid for child in psutil.Process(pid).children(recursive=True)]
+    except psutil.NoSuchProcess:
+        return []
+
+
+class TestBridgeExits:
+    """However a bridge turn ends, its token is revoked and no child is left."""
+
+    SLOW = {"symbol": "SLOW", "exchange": "NSE"}
+
+    def start_held(self, engines, mounted, held_call, **knobs):
+        set_knobs(engines.home, "claude", turn="bridge-call", args=self.SLOW, **knobs)
+        run = engine_run.claim_turn(request(bridge=mounted))
+        thread, chunks = stream_in_thread(run)
+        assert held_call.seen.wait(30)
+        assert wait_until(lambda: "tool_start" in kinds(parse(list(chunks))), 30)
+        return run, thread, chunks, child_pids(run.pid)
+
+    def assert_all_gone(self, run, mounted, children):
+        assert run.released.wait(30)
+        assert mounted.closed
+        assert process_gone(run.pid)
+        for pid in children:
+            assert process_gone(pid), pid
+
+    def test_cancel_mid_call(self, engines, mounted, held_call):
+        run, thread, chunks, children = self.start_held(engines, mounted, held_call)
+
+        assert engine_run.cancel_run(run.run_id)
+        thread.join(30)
+
+        assert parse(chunks)[-1] == {"type": "done", "reason": "cancelled"}
+        self.assert_all_gone(run, mounted, children)
+
+    def test_a_page_that_leaves_mid_call(self, engines, mounted, held_call):
+        set_knobs(engines.home, "claude", turn="bridge-call", args=self.SLOW)
+        run = engine_run.claim_turn(request(bridge=mounted))
+        stream = agent_stream.stream_engine_turn(run)
+        seen: list[dict] = []
+        for chunk in stream:
+            seen.extend(parse([chunk]))
+            if "tool_start" in kinds(seen):
+                break
+        assert held_call.seen.wait(30)
+        children = child_pids(run.pid)
+
+        stream.close()
+
+        self.assert_all_gone(run, mounted, children)
+
+    def test_stop_all_mid_call(self, engines, mounted, held_call):
+        run, thread, _chunks, children = self.start_held(engines, mounted, held_call)
+
+        engine_run.stop_all(timeout=30)
+        thread.join(30)
+
+        self.assert_all_gone(run, mounted, children)
+
+    def test_the_bridge_host_stopping_mid_call_refuses_the_call_and_the_turn_ends(
+        self, engines, mounted, held_call
+    ):
+        from services.agent.engines import bridge_child, bridge_host
+
+        run, thread, chunks, children = self.start_held(engines, mounted, held_call)
+
+        bridge_host.stop()
+        thread.join(30)
+
+        frames = parse(chunks)
+        end = next(frame for frame in frames if frame["type"] == "tool_end")
+        assert end["ok"] is False and bridge_child.CALL_GONE in json.dumps(end["result"])
+        assert frames[-1] == {"type": "done", "reason": "stop"}
+        self.assert_all_gone(run, mounted, children)
+
+    def test_the_turn_cap_mid_call(self, engines, mounted, held_call, monkeypatch):
+        monkeypatch.setattr(engine_run, "MAX_ENGINE_TURN_SECONDS", 2.0)
+        run, thread, chunks, children = self.start_held(engines, mounted, held_call)
+
+        thread.join(30)
+
+        frames = parse(chunks)
+        assert frames[-2] == {"type": "error", "message": TURN_TOO_LONG, "kind": "internal"}
+        assert frames[-1]["reason"] == "incomplete"
+        self.assert_all_gone(run, mounted, children)
+
+    def test_a_cli_that_cannot_start_closes_the_bridge(self, engines, mounted, monkeypatch):
+        def refuse(*_args, **_kwargs):
+            raise OSError("no process")
+
+        monkeypatch.setattr(procs, "spawn", refuse)
+
+        frames, run = play(request(bridge=mounted))
+
+        assert kinds(frames) == ["start", "error", "done"]
+        assert frames[-1]["reason"] == "incomplete"
+        assert run.pid is None and mounted.closed
+
+    def test_the_bridge_child_dying_mid_turn_fails_the_call_and_the_turn_ends(
+        self, engines, mounted
+    ):
+        set_knobs(engines.home, "claude", turn="bridge-lost")
+        hooks = Recorder()
+
+        frames, run = play(request(bridge=mounted), hooks.hooks())
+
+        start = next(frame for frame in frames if frame["type"] == "tool_start")
+        end = next(frame for frame in frames if frame["type"] == "tool_end")
+        assert start["name"] == end["name"] == "get_quote" and end["ok"] is False
+        assert frames[-1] == {"type": "done", "reason": "stop"}
+        assert hooks.breaches == []
+        assert mounted.closed and mounted.calls_made == 0
+        assert process_gone(run.pid)
 
 
 class TestSessions:
@@ -1177,7 +1419,13 @@ class TestPrompt:
         assert "Answer in one line." in text_ and "you have no tools at all" in text_
         assert prompts.SYMBOLS_SECTION.title not in text_
 
-    def test_an_operator_prompt_that_fills_the_budget_keeps_the_no_tools_line(self):
+    @pytest.mark.parametrize(
+        ("read_tools", "rule"),
+        [(False, "you have no tools at all"), (True, "You have no order tools")],
+    )
+    def test_an_operator_prompt_that_fills_the_budget_keeps_the_session_rule(
+        self, read_tools, rule
+    ):
         now = datetime(2026, 12, 4, 10, 0)
         budget = 40_000
         separator = "\n\n"
@@ -1188,12 +1436,12 @@ class TestPrompt:
 
         for size in (room - 400, room - 1, room):
             text_ = prompts.build_engine_system_prompt(
-                now=now, override="x" * size, max_chars=budget
+                now=now, override="x" * size, max_chars=budget, read_tools=read_tools
             )
-            assert "you have no tools at all" in text_, size
+            assert rule in text_, size
             assert len(text_) <= budget
 
-    def test_the_engine_is_taught_the_sdk_but_not_told_to_use_tools(self):
+    def test_an_engine_with_no_tools_is_taught_the_sdk_but_not_told_to_use_tools(self):
         tool_rule = "**To answer a question, use your tools.**"
         engine = prompts.build_engine_system_prompt()
 
@@ -1203,24 +1451,45 @@ class TestPrompt:
         assert "from openalgo import api" in engine and "from openalgo import ta" in engine
         assert tool_rule in prompts.build_system_prompt(surface="chat")
 
+    def test_an_engine_with_read_tools_is_told_to_use_them(self):
+        engine = prompts.build_engine_system_prompt(read_tools=True)
 
-@pytest.mark.parametrize(
-    ("value", "on"),
-    [
-        (None, False),
-        ("", False),
-        ("0", False),
-        ("false", False),
-        ("yes", False),
-        ("1", True),
-        ("true", True),
-        ("TRUE", True),
-        ("True", True),
-    ],
+        assert "**To answer a question, use OpenAlgo's tools.**" in engine
+        assert "You have no tools in this chat" not in engine
+        assert "from openalgo import api" in engine and "from openalgo import ta" in engine
+        assert "You have no order tools" in engine
+
+    def test_an_engine_is_not_told_its_tools_run_in_its_own_process(self):
+        engine = prompts.build_engine_system_prompt(read_tools=True)
+
+        assert "in this process" not in engine
+        assert "They run inside OpenAlgo's\n  own server" in engine
+        assert "in this process" in prompts.build_system_prompt(surface="chat")
+
+    def test_the_engine_prompt_without_tools_does_not_call_itself_a_preview(self):
+        engine = prompts.build_engine_system_prompt()
+
+        assert "preview" not in engine.lower()
+        assert "In this conversation you have no tools at all" in engine
+
+
+ENGINE_MODULES = sorted(
+    path.stem
+    for path in (Path(__file__).resolve().parents[1] / "services/agent/engines").glob("*.py")
+    if path.stem != "__init__"
 )
-def test_the_preview_switch_is_read_on_every_call(monkeypatch, value, on):
-    if value is None:
-        monkeypatch.delenv(PREVIEW_ENV, raising=False)
-    else:
-        monkeypatch.setenv(PREVIEW_ENV, value)
-    assert preview_enabled() is on
+
+
+@pytest.mark.parametrize("module", ENGINE_MODULES)
+def test_each_engine_module_imports_on_its_own(module):
+    result = subprocess.run(
+        [sys.executable, "-c", f"import services.agent.engines.{module}"],
+        cwd=Path(__file__).resolve().parents[1],
+        env=os.environ.copy(),
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr[-2000:]

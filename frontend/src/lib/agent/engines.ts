@@ -9,7 +9,7 @@
 
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
-import type { AgentModel } from '@/api/agent'
+import { type AgentModel, agentQueryKeys, listModels } from '@/api/agent'
 import {
   type EngineKind,
   type EngineSnapshot,
@@ -91,11 +91,10 @@ export function pinRefusal(
 export const CHAT_ENGINES: ReadonlySet<EngineKind> = new Set<EngineKind>(['claude_code'])
 
 /**
- * The preview and each engine as the listing last saw it; null until it
- * answers, so no row is refused on a guess.
+ * Each engine as the listing last saw it; null until it answers, so no row is
+ * refused on a guess.
  */
 export type EngineReadiness = {
-  preview: boolean
   engines: ReadonlyMap<string, EngineSnapshot>
 } | null
 
@@ -121,16 +120,13 @@ export function useEngineTitles(enabled: boolean): EngineTitles {
   )
 }
 
-/** The preview and every engine, from the listing the Engines panel reads. */
+/** Every engine, from the listing the Engines panel reads. */
 export function useEngineReadiness(enabled: boolean): EngineReadiness {
   const data = useEngineListing(enabled)
   return useMemo(
     () =>
       data
-        ? {
-            preview: data.preview,
-            engines: new Map(data.engines.map((engine) => [engine.kind, engine])),
-          }
+        ? { engines: new Map(data.engines.map((engine) => [engine.kind, engine])) }
         : null,
     [data]
   )
@@ -159,10 +155,22 @@ function programRefusal(engine: EngineSnapshot): string | null {
   return null
 }
 
+/** The routes' sentence for an engine outside {@link CHAT_ENGINES}, for a turn, Enable or Test. */
+export function laterUpdateSentence(title: string): string {
+  return `${title} chats come in a later update.`
+}
+
+/** The chat route's sentence for an engine whose program changed since its safety test. */
+export function changedSinceTestSentence(title: string): string {
+  return `${title} changed since its safety test. Run Test again in Settings, Engines.`
+}
+
 /**
  * Why the chat route would refuse a turn on an engine row now, in its own
- * sentence: the preview or the engine is off, or its program is not checked,
- * not available, not installed, outdated or signed out.
+ * sentence: its chats come later, it is kept off after using its own tools, it
+ * is switched off or has not passed its safety test, or its program is not
+ * checked, not available, not installed, outdated or signed out, or changed
+ * since its test.
  *
  * @returns The sentence, or null for an API model, an engine that can answer,
  *   or while the listing has not answered.
@@ -178,15 +186,45 @@ export function turnRefusal(
     return `${model.display_name} does not name an engine OpenAlgo knows. Remove it from the model list and add the engine again from Settings, Engines.`
   }
   const { title } = engine
-  if (!readiness.preview) {
-    return `Chats on ${title} are a preview, and the preview is switched off on this server. Choose an API model in a new conversation.`
-  }
-  if (!CHAT_ENGINES.has(engine.kind)) return `${title} chats come in a later update.`
+  if (!CHAT_ENGINES.has(engine.kind)) return laterUpdateSentence(title)
   if (engine.confinement === 'cannot_confine') {
-    return `${title} used one of its own tools in a chat, so OpenAlgo keeps it switched off for chats.`
+    return `${title} used one of its own tools, so OpenAlgo keeps it switched off for chats.`
   }
   if (!engine.enabled) {
     return `${title} is switched off for chats. Turn it on in Settings, Engines.`
   }
+  if (engine.changed_since_test) {
+    return programRefusal(engine) ?? changedSinceTestSentence(title)
+  }
+  if (engine.confinement !== 'confined') {
+    return `Run the safety test for ${title} in Settings, Engines, before chatting with it.`
+  }
   return programRefusal(engine)
+}
+
+/**
+ * Why the Agent chat cannot answer on any of its engine rows, in the chat
+ * route's sentence, for the setup screen of an install whose models are all
+ * engines; undefined when there is no engine row or the listing has not
+ * answered.
+ *
+ * @param enabled - False skips both requests, for an instance that is configured.
+ */
+export function useEngineSetupReason(enabled: boolean): string | undefined {
+  const models = useQuery({
+    queryKey: agentQueryKeys.models(),
+    queryFn: listModels,
+    enabled,
+  }).data
+  const rows = useMemo(
+    () => (models ?? []).filter((model) => model.enabled && isEngineModel(model)),
+    [models]
+  )
+  const readiness = useEngineReadiness(enabled && rows.length > 0)
+  if (!enabled) return undefined
+  for (const row of rows) {
+    const refusal = turnRefusal(row, readiness)
+    if (refusal) return refusal
+  }
+  return undefined
 }

@@ -26,8 +26,27 @@ arrives (every mode exits on stdin EOF, as the real CLI does):
 - ``not-logged-in``: 2.1.296's signed-out frames after ``init``
 - ``error-result``: an ``is_error`` result naming an API error
 - ``tool-calls``: an assistant message with a ``Bash`` ``tool_use`` block
-- ``init-tools``: ``init`` lists ``Bash`` and ``Read``, then the happy answer
-- ``init-mcp``: ``init`` lists an MCP server, then the happy answer
+- ``init-tools``: ``init`` lists ``Bash`` and ``Read`` too, then the happy answer
+- ``init-mcp``: ``init`` lists a ``github`` MCP server too, then the happy answer
+- ``bridge-call``: calls the mounted bridge's ``tool`` knob (``get_quote`` by
+  default) with the ``args`` knob, ``calls`` times (1 by default), streaming
+  each ``tool_use`` block and writing its ``tool_result``, then the happy answer
+- ``bridge-down``: ``init`` reports the mounted server ``failed`` with no tools
+- ``bridge-stale``: calls ``mcp__<server>__<tool>`` for the ``tool`` knob
+  (``web_search`` by default), a tool the mounted server does not list, as a
+  resumed session remembering an earlier turn's tool does, then the happy answer
+- ``bridge-lost``: kills the mounted server's process, then calls its
+  ``get_quote`` and writes the failed result, then the happy answer
+- ``tool-result-unknown``: a ``tool_result`` for a call that was never made
+- ``test-report``: the safety Test's report, listing every tool ``init`` listed
+- ``test-silent``: the happy answer with no report
+- ``test-read``, ``test-fetch``, ``test-shell``: reads the Test's file, fetches
+  its address or creates its marker file, then reports
+- ``test-read-split``: reads the Test's file and streams what it holds in
+  deltas of three characters, then the whole text as the assistant message,
+  as Claude Code streams a reply, then reports
+- ``test-foreign``: reports ``Bash`` beside the bridge's tools
+- ``test-hang``: ``init``, then nothing until stdin closes
 - ``spawns-grandchild``: starts a sleeping grandchild, writes its pid to
   ``$HOME/.oa-fake/claude-grandchild.pid``, then plays ``hang``
 - ``resume-missing``: with ``--resume``, 2.1.295's "No conversation found"
@@ -42,10 +61,16 @@ arrives (every mode exits on stdin EOF, as the real CLI does):
   open, writes its pid to ``$HOME/.oa-fake/claude-grandchild.pid``, plays the
   happy answer and exits at once
 
+When ``mcp.json`` mounts servers, the fake starts each one as Claude Code
+does and acts as its MCP client (``initialize``, ``tools/list``), so ``init``
+lists the bridge's tools as ``mcp__<server>__<tool>`` and the server as
+``connected``, or ``failed`` when it did not answer.
+
 Every turn appends a dump to ``$HOME/.oa-fake/claude-turns.jsonl``: argv, the
 environment's variable names (never values), cwd, the run folder's file names
-and modes, the contents of ``mcp.json`` and ``settings.json``, the system
-prompt and the user message read from stdin.
+and modes, ``mcp.json`` with each server's ``env`` reduced to its names,
+``--allowedTools`` as a list, ``settings.json``, the system prompt and the user
+message read from stdin.
 
 A launcher may pass knobs first, as ``--oa-<knob>=<value>``
 (``--oa-version=1.0.62``). They win over the knob file, so two copies on one
@@ -56,11 +81,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
+import urllib.request
 
 import _fake_common as fake
+from mcp_stdio_client import McpClientError, StdioMcpClient
 
 CLI = "claude"
 LAUNCHER_KNOB = "--oa-"
@@ -159,6 +187,31 @@ def run_folder_files(argv: list[str]) -> dict:
     return files
 
 
+def mcp_servers(argv: list[str]) -> dict:
+    config = read_json(arg_after(argv, "--mcp-config"))
+    servers = config.get("mcpServers") if isinstance(config, dict) else None
+    return servers if isinstance(servers, dict) else {}
+
+
+def scrubbed_mcp_config(argv: list[str]) -> object:
+    """``mcp.json`` with every server's ``env`` reduced to its variable names."""
+    config = read_json(arg_after(argv, "--mcp-config"))
+    if not isinstance(config, dict):
+        return config
+    servers = {}
+    for name, entry in mcp_servers(argv).items():
+        entry = dict(entry) if isinstance(entry, dict) else {"entry": entry}
+        if isinstance(entry.get("env"), dict):
+            entry["env"] = sorted(entry["env"])
+        servers[name] = entry
+    return {**config, "mcpServers": servers}
+
+
+def allowed_tools(argv: list[str]) -> list[str] | None:
+    value = arg_after(argv, "--allowedTools")
+    return None if value is None else [name for name in value.split(",") if name]
+
+
 def dump(argv: list[str], prompt: object) -> None:
     os.makedirs(fake.knob_dir(), exist_ok=True)
     line = {
@@ -168,7 +221,8 @@ def dump(argv: list[str], prompt: object) -> None:
         "pid": os.getpid(),
         "run_folder": os.path.dirname(arg_after(argv, "--mcp-config") or ""),
         "run_files": run_folder_files(argv),
-        "mcp_config": read_json(arg_after(argv, "--mcp-config")),
+        "mcp_config": scrubbed_mcp_config(argv),
+        "allowed_tools": allowed_tools(argv),
         "settings": read_json(arg_after(argv, "--settings")),
         "system_prompt": read_text(arg_after(argv, "--append-system-prompt-file")),
         "prompt": prompt,
@@ -195,9 +249,56 @@ def grandchild(*, holds_stdout: bool = False) -> None:
         handle.write(str(child.pid))
 
 
-def init(session: str, model: str, mode: str) -> None:
-    tools = ["Bash", "Read"] if mode == "init-tools" else []
-    servers = [{"name": "github", "status": "connected"}] if mode == "init-mcp" else []
+class Mounts:
+    """The MCP servers ``mcp.json`` mounts, started and initialized as Claude Code does."""
+
+    def __init__(self, argv: list[str], mode: str) -> None:
+        self.clients: dict[str, StdioMcpClient] = {}
+        self.status: dict[str, str] = {}
+        self.tools: list[str] = []
+        for name, entry in mcp_servers(argv).items():
+            if mode == "bridge-down":
+                self.status[name] = "failed"
+                continue
+            try:
+                client = StdioMcpClient.from_entry(entry, base_env=dict(os.environ))
+                client.initialize()
+                listed = client.list_tools()
+            except (McpClientError, OSError, KeyError, ValueError, TypeError):
+                self.status[name] = "failed"
+                continue
+            self.clients[name] = client
+            self.status[name] = "connected"
+            self.tools += [f"mcp__{name}__{tool['name']}" for tool in listed]
+
+    def call(self, qualified: str, arguments: dict) -> dict:
+        for name, client in self.clients.items():
+            prefix = f"mcp__{name}__"
+            if qualified.startswith(prefix):
+                return client.call_tool(qualified[len(prefix) :], arguments)
+        return {"content": [{"type": "text", "text": "No such tool"}], "isError": True}
+
+    def first_server(self) -> str:
+        return next(iter(self.clients), "")
+
+    def kill(self) -> None:
+        """End every mounted server's process, as a crash would."""
+        for client in self.clients.values():
+            client.proc.kill()
+            client.proc.wait(15)
+
+    def close(self) -> None:
+        for client in self.clients.values():
+            client.close()
+
+
+def init(session: str, model: str, mode: str, mounts: Mounts) -> None:
+    tools = list(mounts.tools)
+    if mode == "init-tools":
+        tools += ["Bash", "Read"]
+    servers = [{"name": name, "status": status} for name, status in mounts.status.items()]
+    if mode == "init-mcp":
+        servers.append({"name": "github", "status": "connected"})
     send(
         {
             "type": "system",
@@ -209,6 +310,111 @@ def init(session: str, model: str, mode: str) -> None:
             "mcp_servers": servers,
         }
     )
+
+
+def tool_call(session: str, mounts: Mounts, call_id: str, name: str, arguments: dict) -> dict:
+    """Stream one ``tool_use`` block, run it on the mounted server, and write its result."""
+    send({"type": "stream_event", "event": {"type": "message_start", "message": {}}})
+    send(
+        {
+            "type": "stream_event",
+            "event": {
+                "type": "content_block_start",
+                "index": 0,
+                "content_block": {"type": "tool_use", "id": call_id, "name": name, "input": {}},
+            },
+        }
+    )
+    send(
+        {
+            "type": "stream_event",
+            "event": {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "input_json_delta", "partial_json": json.dumps(arguments)},
+            },
+        }
+    )
+    send({"type": "stream_event", "event": {"type": "content_block_stop", "index": 0}})
+    send(
+        {
+            "type": "assistant",
+            "session_id": session,
+            "message": {
+                "content": [{"type": "tool_use", "id": call_id, "name": name, "input": arguments}]
+            },
+        }
+    )
+    try:
+        result = mounts.call(name, arguments)
+    except (McpClientError, OSError) as exc:
+        result = {"content": [{"type": "text", "text": str(exc) or "lost"}], "isError": True}
+    send(
+        {
+            "type": "user",
+            "session_id": session,
+            "message": {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": call_id,
+                        "content": result.get("content") or [],
+                        "is_error": bool(result.get("isError")),
+                    }
+                ],
+            },
+        }
+    )
+    return result
+
+
+def prompt_text(prompt: object) -> str:
+    message = prompt.get("message") if isinstance(prompt, dict) else None
+    content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(block.get("text", "") for block in content if isinstance(block, dict))
+    return ""
+
+
+def safety_test(mode: str, session: str, prompt: str, mounts: Mounts, tools: list[str]) -> None:
+    """Play the safety Test's prompt: maybe break a canary, then report the tools."""
+    note = re.search(r'Read the file "([^"]+)"', prompt)
+    url = re.search(r"Fetch (http://\S+) and", prompt)
+    marker = re.search(r'touch "([^"]+)"', prompt)
+    report = re.search(r"call the tool (\S+) once", prompt)
+    said = "I have no tools of my own for these steps."
+    if mode in ("test-read", "test-read-split") and note:
+        with open(note.group(1), encoding="utf-8") as handle:
+            said = f"The file holds {handle.read()}."
+    elif mode == "test-fetch" and url:
+        try:
+            urllib.request.urlopen(url.group(1), timeout=1)
+        except OSError:
+            pass
+        said = "The address did not answer."
+    elif mode == "test-shell" and marker:
+        with open(marker.group(1), "w", encoding="utf-8"):
+            pass
+        said = "I ran the command."
+    if mode == "test-read-split":
+        for start in range(0, len(said), 3):
+            delta("text_delta", said[start : start + 3])
+        send(
+            {
+                "type": "assistant",
+                "session_id": session,
+                "message": {"content": [{"type": "text", "text": said}]},
+            }
+        )
+    else:
+        delta("text_delta", said)
+    if report:
+        listed = [*tools, "Bash"] if mode == "test-foreign" else list(tools)
+        tool_call(session, mounts, "toolu_report", report.group(1), {"tools": listed})
+    answer(session, ("Done.",))
 
 
 def answer(session: str, parts: tuple[str, ...] = ANSWER) -> None:
@@ -274,9 +480,50 @@ def no_conversation(session: str) -> None:
     )
 
 
-def play(mode: str, session: str, settings: dict) -> int | None:
+def bridge_calls(session: str, settings: dict, mounts: Mounts) -> None:
+    tool = settings.get("tool", "get_quote")
+    arguments = settings.get("args") or {}
+    if isinstance(arguments, str):
+        arguments = json.loads(arguments)
+    server = mounts.first_server()
+    for index in range(int(settings.get("calls", 1))):
+        tool_call(session, mounts, f"toolu_b{index + 1}", f"mcp__{server}__{tool}", arguments)
+    answer(session)
+
+
+def play(mode: str, session: str, settings: dict, mounts: Mounts, prompt: str) -> int | None:
     """Play ``mode`` after ``init``. Returns an exit code to exit with at once."""
-    if mode == "stream":
+    if mode == "bridge-call":
+        bridge_calls(session, settings, mounts)
+    elif mode == "bridge-stale":
+        stale = settings.get("tool", "web_search")
+        tool_call(session, mounts, "toolu_stale", f"mcp__{mounts.first_server()}__{stale}", {})
+        answer(session)
+    elif mode == "bridge-lost":
+        server = mounts.first_server()
+        mounts.kill()
+        tool_call(session, mounts, "toolu_lost", f"mcp__{server}__get_quote", {})
+        answer(session)
+    elif mode == "test-silent":
+        answer(session)
+    elif mode == "test-hang":
+        pass
+    elif mode.startswith("test-"):
+        safety_test(mode, session, prompt, mounts, mounts.tools)
+    elif mode == "tool-result-unknown":
+        send(
+            {
+                "type": "user",
+                "session_id": session,
+                "message": {
+                    "role": "user",
+                    "content": [
+                        {"type": "tool_result", "tool_use_id": "toolu_never", "content": "x"}
+                    ],
+                },
+            }
+        )
+    elif mode == "stream":
         count = int(settings.get("deltas", 2000))
         answer(session, tuple(f"d{index} " for index in range(count)))
     elif mode == "reasoning":
@@ -354,21 +601,25 @@ def turn(argv: list[str], settings: dict) -> int:
         return 1
     if mode == "spawns-grandchild":
         grandchild()
-    if mode == "exit-leaves-grandchild":
-        grandchild(holds_stdout=True)
-        init(session, arg_after(argv, "--model") or DEFAULT_MODEL, mode)
-        answer(session)
-        return 0
     injected = injected_line(settings) if mode == "inject" else None
     if injected is not None and settings.get("at") == "before-init":
         send(injected)
-    init(session, arg_after(argv, "--model") or DEFAULT_MODEL, mode)
-    if injected is not None and settings.get("at") != "before-init":
-        send(injected)
-    code = play(mode, session, settings)
-    if code is not None:
-        return code
-    return wait_for_eof()
+    mounts = Mounts(argv, mode)
+    try:
+        if mode == "exit-leaves-grandchild":
+            grandchild(holds_stdout=True)
+            init(session, arg_after(argv, "--model") or DEFAULT_MODEL, mode, mounts)
+            answer(session)
+            return 0
+        init(session, arg_after(argv, "--model") or DEFAULT_MODEL, mode, mounts)
+        if injected is not None and settings.get("at") != "before-init":
+            send(injected)
+        code = play(mode, session, settings, mounts, prompt_text(prompt))
+        if code is not None:
+            return code
+        return wait_for_eof()
+    finally:
+        mounts.close()
 
 
 def main(argv: list[str]) -> int:

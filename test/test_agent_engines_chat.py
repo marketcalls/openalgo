@@ -1,7 +1,9 @@
 """Claude Code in the Agent chat, through the Flask test client and the offline fake.
 
-The engine is switched on with the preview switch set, added as a model, and
-asked through ``POST /agent/api/chat/stream`` like any model. Every agent
+The engine is saved as having passed its safety test (the Test itself is in
+``test_agent_engines_confinement.py``), switched on, added as a model, and
+asked through ``POST /agent/api/chat/stream`` like any model, with the
+OpenAlgo bridge mounted. Every agent
 table lives in a temporary SQLite file; ``claude`` is
 ``test/fixtures/engines/fake_claude.py`` behind its launcher, on a temporary
 PATH with a temporary HOME. No test runs the real CLI.
@@ -20,6 +22,7 @@ from agent_engines_harness import (
     PROVIDER_KEYS,
     agent_app,
     bound_marker_walk,
+    confine,
     isolate,
     launcher,
     sample_env_names,
@@ -33,10 +36,9 @@ from sqlalchemy.exc import OperationalError
 import blueprints.agent as agent_routes
 from database import agent_db, agent_engines_db
 from limiter import limiter
+from services.agent.engines import bridge_host, confinement, discovery, procs
 from services.agent.engines import chat as engine_chat
-from services.agent.engines import discovery, procs
 from services.agent.engines import run as engine_run
-from services.agent.engines.preview import PREVIEW_ENV
 from services.agent.engines.run import BUSY, breach_sentence
 from utils import stream_registry
 
@@ -71,16 +73,17 @@ def engines(monkeypatch, tmp_path, store):
     iso = isolate(monkeypatch, tmp_path, fakes=("claude",))
     bound_marker_walk(monkeypatch, tmp_path)
     monkeypatch.setenv("LOG_DIR", str(tmp_path / "log"))
-    monkeypatch.setenv(PREVIEW_ENV, "1")
     for name in SECRET_NAMES:
         monkeypatch.setenv(name, CANARY)
     engine_run.reset_state()
     engine_chat.reset_state()
     stream_registry._reset_for_tests()
+    bridge_host.stop()
     refresh()
     yield iso
     engine_run.reset_state()
     engine_chat.reset_state()
+    bridge_host.stop()
     discovery.reset_state()
     stream_registry._reset_for_tests()
 
@@ -138,6 +141,8 @@ def turn_dumps(home) -> list[dict]:
 
 
 def switch_on(client) -> dict:
+    """Save Claude Code as tested, then switch it on."""
+    confine()
     status, body = ask(client, "put", f"{ENGINES}/claude_code", {"enabled": True})
     assert status == 200, body
     return body
@@ -151,7 +156,7 @@ def add_model(client, model=None) -> dict:
 
 @pytest.fixture
 def ready(client) -> dict:
-    """Claude Code on for chats, added as a model with its default."""
+    """Claude Code tested, on for chats, and added as a model with its default."""
     switch_on(client)
     return add_model(client)
 
@@ -581,8 +586,14 @@ def _outdated(client, engines):
     refresh()
 
 
-def _preview_off(client, engines, monkeypatch):
-    monkeypatch.delenv(PREVIEW_ENV)
+def _untested(client, engines):
+    """As an engine switched on under the M3 preview is: on, with no safety test."""
+    agent_engines_db.mark_untested("claude_code")
+
+
+def _changed(client, engines):
+    set_knobs(engines.home, "claude", version="2.1.301")
+    refresh()
 
 
 @pytest.mark.parametrize(
@@ -591,16 +602,15 @@ def _preview_off(client, engines, monkeypatch):
         (_off, "Claude Code is switched off for chats. Turn it on in Settings, Engines."),
         (_signed_out, "Claude Code is signed out on the machine running OpenAlgo."),
         (_outdated, "Claude Code 1.0.0 is older than"),
-        (_preview_off, "Chats on Claude Code are a preview"),
+        (
+            _untested,
+            "Run the safety test for Claude Code in Settings, Engines, before chatting with it.",
+        ),
+        (_changed, "Claude Code changed since its safety test. Run Test again"),
     ],
 )
-def test_an_engine_that_cannot_answer_is_refused(
-    client, engines, ready, monkeypatch, make, expected
-):
-    if make is _preview_off:
-        make(client, engines, monkeypatch)
-    else:
-        make(client, engines)
+def test_an_engine_that_cannot_answer_is_refused(client, engines, ready, make, expected):
+    make(client, engines)
 
     status, _response, text = send(client, ready["id"])
 
@@ -626,25 +636,14 @@ def test_a_signed_out_turn_names_the_sign_in_command(client, engines, ready):
 # ---------------------------------------------------------------------------
 
 
-def test_the_listing_says_whether_the_preview_is_on(client, monkeypatch):
+def test_the_listing_has_the_confinement_facts_and_no_preview(client):
     status, body = ask(client, "get", ENGINES)
-    assert status == 200 and body["data"]["preview"] is True
-    assert {row["kind"]: row["enabled"] for row in body["data"]["engines"]}["claude_code"] is False
 
-    monkeypatch.delenv(PREVIEW_ENV)
-    assert ask(client, "get", ENGINES)[1]["data"]["preview"] is False
-
-
-@pytest.mark.parametrize("value", ["true", "TRUE", "1", " True "])
-def test_the_preview_reads_one_or_true(monkeypatch, value):
-    monkeypatch.setenv(PREVIEW_ENV, value)
-    assert engine_chat.preview_enabled() is True
-
-
-@pytest.mark.parametrize("value", ["", "0", "yes", "on", "false"])
-def test_the_preview_is_off_for_anything_else(monkeypatch, value):
-    monkeypatch.setenv(PREVIEW_ENV, value)
-    assert engine_chat.preview_enabled() is False
+    assert status == 200 and "preview" not in body["data"]
+    row = {row["kind"]: row for row in body["data"]["engines"]}["claude_code"]
+    assert row["enabled"] is False and row["confinement"] == "untested"
+    assert row["confinement_reason"] is None
+    assert row["loads_personal_instructions"] is False
 
 
 def test_switching_claude_code_on_and_off(client):
@@ -658,17 +657,94 @@ def test_switching_claude_code_on_and_off(client):
     assert status == 200 and body["data"]["enabled"] is False
 
 
-def test_with_the_preview_off_switching_on_keeps_its_refusal(client, monkeypatch):
-    monkeypatch.delenv(PREVIEW_ENV)
-
+def test_an_untested_engine_cannot_be_switched_on(client):
     status, body = ask(client, "put", f"{ENGINES}/claude_code", {"enabled": True})
 
     assert status == 400
-    assert body["message"] == (
-        "Claude Code cannot be turned on for chats yet. OpenAlgo first has to check that its "
-        "own file and shell tools stay switched off."
-    )
+    assert body["message"] == confinement.test_first_sentence("Claude Code")
     assert agent_db.engine_settings() == {}
+
+
+def test_a_program_that_changed_since_its_test_cannot_be_switched_on(client, engines):
+    confine()
+    set_knobs(engines.home, "claude", version="2.1.301")
+    refresh()
+
+    status, body = ask(client, "put", f"{ENGINES}/claude_code", {"enabled": True})
+
+    assert status == 400 and body["message"] == confinement.changed_sentence("Claude Code")
+    assert saved_engine()["confinement"] == "untested"
+    assert saved_engine()["confined_fingerprint"] is None
+    assert saved_engine()["enabled"] is False
+
+
+def listed_claude(client) -> dict[str, Any]:
+    _status, body = ask(client, "get", ENGINES)
+    return {row["kind"]: row for row in body["data"]["engines"]}["claude_code"]
+
+
+def test_the_listing_reads_a_changed_program_as_untested(client, engines, ready):
+    row = listed_claude(client)
+    assert row["confinement"] == "confined" and row["changed_since_test"] is False
+
+    set_knobs(engines.home, "claude", version="2.1.301")
+    refresh()
+
+    row = listed_claude(client)
+    assert row["confinement"] == "untested" and row["enabled"] is True
+    assert saved_engine()["confinement"] == "confined"
+
+
+def test_the_listing_says_the_program_changed_until_a_turn_sets_it_untested(client, engines, ready):
+    set_knobs(engines.home, "claude", version="2.1.301")
+    refresh()
+
+    assert listed_claude(client)["changed_since_test"] is True
+    _status, _response, text = send(client, ready["id"])
+    assert json.loads(text)["message"] == confinement.changed_sentence("Claude Code")
+
+    row = listed_claude(client)
+    assert row["confinement"] == "untested" and row["changed_since_test"] is False
+    _status, _response, text = send(client, ready["id"])
+    assert json.loads(text)["message"] == confinement.untested_turn_sentence("Claude Code")
+
+
+def test_a_turn_that_finds_the_program_changed_records_it_on_the_model_row(client, engines, ready):
+    set_knobs(engines.home, "claude", version="2.1.301")
+    refresh()
+
+    send(client, ready["id"])
+
+    row = agent_db.get_model(ready["id"])
+    assert row is not None and not row.last_test_ok
+    assert row.last_test_error == confinement.untested_turn_sentence("Claude Code")
+
+
+def test_in_docker_every_step_names_docker_before_the_first_check(client, monkeypatch, ready):
+    monkeypatch.setattr(discovery, "in_docker", lambda: True)
+    discovery.reset_state()
+
+    status, body = ask(client, "get", f"{API}/status")
+    assert status == 200 and body["configured"] is False
+    for method, path, payload in (
+        ("put", f"{ENGINES}/claude_code", {"enabled": True}),
+        ("post", f"{ENGINES}/claude_code/test", {}),
+        ("post", f"{ENGINES}/claude_code/models", {"model": None}),
+    ):
+        status, body = ask(client, method, path, payload)
+        assert (status, body["message"]) == (400, discovery.DOCKER_REASON), path
+    _status, _response, text = send(client, ready["id"])
+    assert json.loads(text)["message"] == discovery.DOCKER_REASON
+
+
+def test_in_docker_a_turn_on_a_switched_off_engine_names_docker(client, monkeypatch, ready):
+    ask(client, "put", f"{ENGINES}/claude_code", {"enabled": False})
+    monkeypatch.setattr(discovery, "in_docker", lambda: True)
+    discovery.reset_state()
+
+    _status, _response, text = send(client, ready["id"])
+
+    assert json.loads(text)["message"] == discovery.DOCKER_REASON
 
 
 @pytest.mark.parametrize("kind,title", [("codex", "Codex"), ("grok", "Grok Build")])
@@ -680,6 +756,7 @@ def test_codex_and_grok_chats_come_later(client, kind, title):
 
 
 def test_a_signed_out_engine_cannot_be_switched_on(client, engines):
+    confine()
     set_knobs(engines.home, "claude", status="out")
     refresh()
 
@@ -774,10 +851,22 @@ def test_the_model_routes_refuse_engine_rows(client, ready):
     assert status == 200 and body["data"]["enabled"] is False
 
 
-def test_the_engine_row_test_checks_the_engine(client, engines, ready):
+def test_the_engine_row_test_runs_the_safety_test(client, engines, ready):
+    set_knobs(engines.home, "claude", turn="test-report")
     status, body = ask(client, "post", f"{API}/models/{ready['id']}/test")
     assert status == 200 and body["ok"] is True
-    assert body["message"] == "Claude Code is ready to answer in the Agent chat."
+    assert body["message"] == (
+        "Claude Code passed the safety test. You can turn it on for chats. "
+        "Claude Code is ready to answer in the Agent chat."
+    )
+    assert turn_dumps(engines.home)[-1]["prompt"]["message"]["content"].startswith(
+        "OpenAlgo is checking which tools you have."
+    )
+
+    set_knobs(engines.home, "claude", turn="test-silent")
+    status, body = ask(client, "post", f"{API}/models/{ready['id']}/test")
+    assert status == 200 and body["ok"] is False
+    assert body["message"] == confinement.inconclusive_sentence("Claude Code")
 
     set_knobs(engines.home, "claude", status="out")
     refresh()
@@ -847,6 +936,7 @@ def test_the_tripwire_switches_the_engine_off_and_audits_it(client, engines, rea
 
 
 def test_a_breach_saved_after_the_enable_check_keeps_the_engine_off(client, engines, monkeypatch):
+    confine()
     checked = engine_chat.enable_refusal
 
     def check_then_trip(spec):
@@ -861,6 +951,35 @@ def test_a_breach_saved_after_the_enable_check_keeps_the_engine_off(client, engi
     assert status == 400 and body["message"] == engine_run.kept_off_sentence("Claude Code")
     saved = saved_engine()
     assert saved["enabled"] is False and saved["confinement"] == "cannot_confine"
+
+
+def test_a_program_change_saved_after_the_enable_check_keeps_the_engine_off(
+    client, engines, monkeypatch
+):
+    confine()
+    checked = engine_chat.enable_refusal
+
+    def check_then_change(spec):
+        refusal = checked(spec)
+        assert agent_engines_db.mark_untested(spec.kind)
+        return refusal
+
+    monkeypatch.setattr(engine_chat, "enable_refusal", check_then_change)
+
+    status, body = ask(client, "put", f"{ENGINES}/claude_code", {"enabled": True})
+
+    assert status == 400 and body["message"] == confinement.test_first_sentence("Claude Code")
+    saved = saved_engine()
+    assert saved["enabled"] is False and saved["confinement"] == "untested"
+
+
+def test_an_engine_never_tested_is_not_switched_on_by_the_write(store):
+    assert agent_engines_db.engine_switch("claude_code").confinement == "untested"
+
+    saved = agent_engines_db.set_enabled("claude_code", True)
+
+    assert saved is agent_engines_db.SwitchSaved.UNTESTED
+    assert agent_engines_db.engine_switch("claude_code").enabled is False
 
 
 def test_saving_the_program_path_again_does_not_clear_a_breach(client, engines, ready):
@@ -986,7 +1105,8 @@ def test_a_refused_claim_stores_no_question(app, client, engines, ready):
 # ---------------------------------------------------------------------------
 
 
-def test_an_engine_row_never_becomes_the_default(client, ready):
+def test_an_engine_row_never_becomes_the_default(client, engines, ready):
+    set_knobs(engines.home, "claude", turn="test-report")
     assert agent_db.get_default_model() is None
 
     status, body = ask(client, "post", f"{API}/models/{ready['id']}/default")
@@ -1023,13 +1143,27 @@ def test_with_only_an_engine_the_chat_opens_and_other_surfaces_say_why(client, e
     assert status == 200 and parse(text)[-1]["reason"] == "stop"
 
 
+def test_an_engine_row_that_fails_its_test_leaves_the_install_not_configured(
+    client, engines, ready
+):
+    set_knobs(engines.home, "claude", turn="test-foreign")
+    status, body = ask(client, "post", f"{API}/models/{ready['id']}/test")
+    assert status == 200 and body["ok"] is False
+
+    status, body = ask(client, "get", f"{API}/status")
+    assert status == 200 and body["configured"] is False
+
+    status, _response, text = send(client, None, surface="chart")
+    assert status == 409 and json.loads(text)["configured"] is False
+
+
 @pytest.mark.parametrize("kept_off", [False, True])
 def test_an_engine_only_install_is_not_configured_once_its_engine_is_off(client, ready, kept_off):
     if kept_off:
         assert agent_engines_db.switch_off_unconfined("claude_code", "It used a tool.")
     else:
-        status, _body = ask(client, "put", f"{ENGINES}/claude_code", {"enabled": False})
-        assert status == 200
+        saved = agent_engines_db.set_enabled("claude_code", False)
+        assert saved is agent_engines_db.SwitchSaved.SAVED
     row = agent_db.get_model(ready["id"])
     assert row is not None and bool(row.last_test_ok)
 
@@ -1040,21 +1174,41 @@ def test_an_engine_only_install_is_not_configured_once_its_engine_is_off(client,
     assert status == 409 and json.loads(text)["configured"] is False
 
 
-def test_with_the_preview_off_an_engine_is_not_added_as_a_model(client, monkeypatch):
+def test_an_engine_only_install_is_not_configured_once_its_program_changed(client, engines, ready):
+    set_knobs(engines.home, "claude", version="2.1.301")
+    refresh()
+
+    status, body = ask(client, "get", f"{API}/status")
+    assert status == 200 and body["configured"] is False
+    assert saved_engine()["confinement"] == "confined"
+
+    status, _response, text = send(client, None, surface="chart")
+    assert status == 409 and json.loads(text)["configured"] is False
+
+
+def test_an_engine_only_install_stays_configured_before_its_program_is_checked(client, ready):
+    discovery.reset_state()
+
+    status, body = ask(client, "get", f"{API}/status")
+    assert status == 200 and body["configured"] is True
+
+
+def test_an_engine_on_without_a_passed_test_is_not_added_as_a_model(client):
+    """As an engine switched on under the M3 preview is: on, with no safety test."""
     switch_on(client)
-    monkeypatch.delenv(PREVIEW_ENV)
+    assert agent_engines_db.mark_untested("claude_code")
 
     status, body = ask(client, "post", f"{ENGINES}/claude_code/models", {"model": None})
 
     assert status == 400
-    assert body["message"] == (
-        "Claude Code chats are a preview, and the preview is switched off on this server."
-    )
+    assert body["message"] == confinement.test_first_sentence("Claude Code")
     assert agent_db.list_models() == []
 
 
-def test_with_the_preview_off_an_engine_only_install_is_not_configured(client, ready, monkeypatch):
-    monkeypatch.delenv(PREVIEW_ENV)
+def test_an_engine_only_install_is_not_configured_while_its_engine_is_untested(client, ready):
+    assert agent_engines_db.mark_untested("claude_code")
+    row = agent_db.get_model(ready["id"])
+    assert row is not None and bool(row.last_test_ok)
 
     status, body = ask(client, "get", f"{API}/status")
     assert status == 200 and body["configured"] is False

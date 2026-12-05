@@ -104,6 +104,16 @@ def test_cross_platform_runtime_suite_covers_windows_mac_and_arm64():
     assert not any(step.get("continue-on-error") for step in job["steps"])
 
 
+def test_every_agent_engine_test_runs_in_the_backend_job_and_on_every_platform():
+    names = sorted(path.name for path in (ROOT / "test").glob("test_agent_engines_*.py"))
+    names.append("test_gthread_agent_engine_pins.py")
+    jobs = _jobs()
+    for job_name in ("backend-test", "gthread-platforms"):
+        script = _script(jobs[job_name])
+        missing = [name for name in names if f"test/{name}" not in script]
+        assert not missing, (job_name, missing)
+
+
 def test_images_are_built_only_after_the_new_jobs_pass():
     needs = set(_jobs()["docker-build"]["needs"])
     assert {

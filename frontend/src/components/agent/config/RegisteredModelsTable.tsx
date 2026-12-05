@@ -593,7 +593,7 @@ export function RegisteredModelsTable() {
                           onClick={() => test.mutate(model.id)}
                           title={
                             model.provider_kind === 'engine'
-                              ? 'Check that this engine is on, installed, up to date and signed in'
+                              ? "Run this engine's safety test: one short request on the account it is signed in to, which can take up to about three minutes"
                               : `Send one capped completion to ${providerLabel(model.provider_kind)}`
                           }
                         >

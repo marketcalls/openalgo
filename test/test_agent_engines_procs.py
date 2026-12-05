@@ -357,6 +357,26 @@ def test_run_and_login_folder_names_are_checked(monkeypatch, tmp_path):
     assert cwd.name == "login-codex" and tmp.parent == cwd
 
 
+def test_left_behind_run_and_canary_folders_go_once_older_than_any_turn(tmp_path):
+    old = time.time() - 3600
+    for name in ("r-gone", "canary-gone", "c-conversation", "probe", "r-fresh"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "mcp.json").write_text("{}", encoding="utf-8")
+        if name != "r-fresh":
+            os.utime(tmp_path / name, (old, old))
+    (tmp_path / "r-file").write_text("not a folder", encoding="utf-8")
+    os.utime(tmp_path / "r-file", (old, old))
+
+    procs.remove_left_behind(tmp_path, older_than_s=1800)
+
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        "c-conversation",
+        "probe",
+        "r-file",
+        "r-fresh",
+    ]
+
+
 def test_argv_is_checked_before_anything_starts():
     with pytest.raises(ArgvRefused):
         check_argv([])

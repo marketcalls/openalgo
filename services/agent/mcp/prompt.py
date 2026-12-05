@@ -44,6 +44,11 @@ _APPROVAL_RULE = (
     "Say what the call will do before asking."
 )
 
+_NO_APPROVAL_RULE = (
+    "- A tool list_mcp_tools marks approval_required needs the operator's approval, which "
+    "cannot be asked for in this conversation: do not call it, and say it cannot run here."
+)
+
 
 def _sentence(text: str) -> str:
     """``text`` ending in exactly one full stop, or "" for empty text."""
@@ -70,11 +75,14 @@ def _server_line(spec: McpServerSpec) -> str:
     return line
 
 
-def mcp_prompt_section(surface: str) -> PromptSection | None:
+def mcp_prompt_section(surface: str, *, approvals: bool = True) -> PromptSection | None:
     """The section for one surface, or None when no server is offered there.
 
     Args:
         surface: ``chat``, ``chart`` or ``voice``.
+        approvals: The run can ask the operator to approve a call with
+            ``request_mcp_action``. Without it a tool that needs approval is
+            described as unavailable.
 
     Returns:
         A :class:`PromptSection` keyed :data:`MCP_SECTION_KEY`, or None.
@@ -84,14 +92,18 @@ def mcp_prompt_section(surface: str) -> PromptSection | None:
         return None
     servers = [connector.spec for connector in offered]
     approval = any(connector.asks_approval for connector in offered)
-    intro = (
-        "External data services, reached with list_mcp_tools, call_mcp_tool and request_mcp_action."
-        if approval
-        else "Read-only data services, reached with list_mcp_tools and call_mcp_tool."
-    )
+    if approval and approvals:
+        intro = (
+            "External data services, reached with list_mcp_tools, call_mcp_tool and "
+            "request_mcp_action."
+        )
+    elif approval:
+        intro = "External data services, reached with list_mcp_tools and call_mcp_tool."
+    else:
+        intro = "Read-only data services, reached with list_mcp_tools and call_mcp_tool."
     lines = [intro, *(_server_line(spec) for spec in servers), _RULES.strip()]
     if approval:
-        lines.append(_APPROVAL_RULE)
+        lines.append(_APPROVAL_RULE if approvals else _NO_APPROVAL_RULE)
     providers = sorted({spec.provider for spec in servers if spec.provider})
     if providers:
         # Once for every server rather than once per server: it is the

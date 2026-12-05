@@ -859,6 +859,9 @@ class _Generation:
 _state_lock = real_threading.Lock()
 _generation: _Generation | None = None
 _in_flight = False
+#: Set while no refresh runs; cleared and set with ``_in_flight``, under ``_state_lock``.
+_idle = real_threading.Event()
+_idle.set()
 _follow_up: tuple[tuple[tuple[str, str], ...], bool] | None = None
 _invalidated = False
 
@@ -872,6 +875,16 @@ def unavailable_reason(spec: EngineSpec, platform: str | None = None) -> str | N
     if spec.install.step_for(platform or current_platform()) is not None:
         return None
     return spec.install.unavailable or f"{spec.title} is not available on this system."
+
+
+def never_runs_here(spec: EngineSpec, platform: str | None = None) -> str | None:
+    """Why ``spec`` cannot run on this server whatever is installed, or None.
+
+    Known without a probe: inside Docker, or on a platform with no vendor installer.
+    """
+    if in_docker():
+        return DOCKER_REASON
+    return unavailable_reason(spec, platform)
 
 
 def _probe_all(cli_paths: Mapping[str, str], rescan: bool, forced: bool) -> tuple[EngineState, ...]:
@@ -925,6 +938,7 @@ def _refresh(key: tuple[tuple[str, str], ...], rescan: bool, forced: bool) -> No
             _follow_up = None
             if follow is None:
                 _in_flight = False
+                _idle.set()
         if follow is not None:
             probe_worker.submit(lambda: _refresh(*follow, True))
 
@@ -948,6 +962,7 @@ def snapshot(cli_paths: Mapping[str, str] | None = None) -> Snapshot:
         start = stale and not _in_flight
         if start:
             _in_flight = True
+            _idle.clear()
             _invalidated = False
         refreshing = _in_flight
     if start:
@@ -974,9 +989,21 @@ def request_refresh(cli_paths: Mapping[str, str] | None = None, *, rescan: bool 
             _follow_up = (key, rescan or bool(_follow_up and _follow_up[1]))
             return False
         _in_flight = True
+        _idle.clear()
         _invalidated = False
     probe_worker.submit(lambda: _refresh(key, rescan, True))
     return True
+
+
+def wait_for_refresh(timeout: float) -> bool:
+    """Wait for a refresh already running, and any queued after it, to publish; start none.
+
+    Polls through ``real_threading.wait_for``, so a greenlet may wait.
+
+    Returns:
+        True once no refresh runs, False when ``timeout`` passed first.
+    """
+    return bool(real_threading.wait_for(_idle, timeout))
 
 
 def invalidate() -> None:
@@ -996,6 +1023,7 @@ def reset_state() -> None:
     with _state_lock:
         _generation = None
         _in_flight = False
+        _idle.set()
         _follow_up = None
         _invalidated = False
 

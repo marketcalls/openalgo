@@ -14,9 +14,8 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { CHAT_ENGINES } from '@/lib/agent/engines'
 import { CopyButton } from './CopyButton'
-import { EngineChatPreview } from './EngineChatPreview'
+import { EngineChats } from './EngineChats'
 import { EngineDeviceSignIn } from './EngineDeviceSignIn'
 import { EnginePathOverride } from './EnginePathOverride'
 import { type EngineRowState, engineRowState } from './engineRowState'
@@ -40,7 +39,7 @@ function stateLabel(state: EngineRowState, engine: EngineSnapshot): string {
     case 'ready':
       return 'Ready'
     case 'untested':
-      return engine.signed_in === true ? 'Signed in' : 'Installed'
+      return 'Not tested'
   }
 }
 
@@ -255,50 +254,17 @@ function NeedsAttention({
   )
 }
 
-function ConfinementNote({ state, title }: { state: EngineRowState; title: string }) {
-  if (state === 'cannot_confine') {
-    return (
-      <p className="text-sm text-muted-foreground">
-        OpenAlgo cannot yet keep {title}'s own file and shell tools switched off, so it cannot be
-        turned on for chats.
-      </p>
-    )
-  }
-  if (state === 'untested') {
-    return (
-      <p className="text-xs text-muted-foreground">
-        {title} cannot be used for chats yet. OpenAlgo first has to check that its own file and
-        shell tools stay switched off, and that check arrives in a later update.
-      </p>
-    )
-  }
-  return null
-}
-
-/**
- * Whether the row offers the chat switch: a usable engine whose chats this
- * release serves, while this server allows the preview, or one already on,
- * whatever its state, so it can be switched off.
- */
-function offersChats(preview: boolean, state: EngineRowState, engine: EngineSnapshot): boolean {
-  const usable = state === 'untested' || state === 'ready'
-  return preview && (engine.enabled || (usable && CHAT_ENGINES.has(engine.kind)))
-}
-
 interface RowProps extends RescanProps {
   engine: EngineSnapshot
-  preview: boolean
 }
 
 function RowBody({
   state,
   engine,
-  preview,
   onRescan,
   rescanBusy,
   commandShell,
 }: { state: EngineRowState } & RowProps) {
-  const chats = offersChats(preview, state, engine)
   switch (state) {
     case 'loading':
       return (
@@ -306,7 +272,7 @@ function RowBody({
           <p className="text-sm text-muted-foreground">
             Checking whether {engine.title} is installed on the machine running OpenAlgo.
           </p>
-          {chats ? <EngineChatPreview engine={engine} /> : null}
+          <EngineChats engine={engine} state={state} />
         </>
       )
     case 'unavailable':
@@ -316,7 +282,7 @@ function RowBody({
             {engine.unavailable_reason?.trim() ||
               `${engine.title} is not available on this server.`}
           </p>
-          {chats ? <EngineChatPreview engine={engine} /> : null}
+          <EngineChats engine={engine} state={state} />
         </>
       )
     case 'not_installed':
@@ -329,7 +295,7 @@ function RowBody({
             commandShell={commandShell}
           />
           <Reason text={engine.reason?.trim()} />
-          {chats ? <EngineChatPreview engine={engine} /> : null}
+          <EngineChats engine={engine} state={state} />
           <EnginePathOverride engine={engine} />
         </>
       )
@@ -339,7 +305,7 @@ function RowBody({
           <Facts engine={engine} />
           <EngineModels engine={engine} />
           <NeedsAttention engine={engine} onRescan={onRescan} rescanBusy={rescanBusy} />
-          {chats ? <EngineChatPreview engine={engine} /> : null}
+          <EngineChats engine={engine} state={state} />
           <EnginePathOverride engine={engine} />
         </>
       )
@@ -360,17 +326,14 @@ function RowBody({
               commandShell={commandShell}
             />
           )}
-          {chats && state === 'untested' ? null : (
-            <ConfinementNote state={state} title={engine.title} />
-          )}
-          {chats ? <EngineChatPreview engine={engine} /> : null}
+          <EngineChats engine={engine} state={state} />
           <EnginePathOverride engine={engine} />
         </>
       )
   }
 }
 
-function EngineRow({ engine, preview, onRescan, rescanBusy, commandShell }: RowProps) {
+function EngineRow({ engine, onRescan, rescanBusy, commandShell }: RowProps) {
   const headingId = useId()
   const state = engineRowState(engine)
 
@@ -385,7 +348,6 @@ function EngineRow({ engine, preview, onRescan, rescanBusy, commandShell }: RowP
       <RowBody
         state={state}
         engine={engine}
-        preview={preview}
         onRescan={onRescan}
         rescanBusy={rescanBusy}
         commandShell={commandShell}
@@ -495,7 +457,6 @@ export function EnginesPanel() {
             <EngineRow
               key={engine.kind}
               engine={engine}
-              preview={data?.preview === true}
               onRescan={onRescan}
               rescanBusy={rescanBusy}
               commandShell={data?.command_shell ?? 'sh'}

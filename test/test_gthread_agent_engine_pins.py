@@ -26,6 +26,7 @@ import pytest
 from agent_engines_harness import (
     agent_app,
     bound_marker_walk,
+    confine,
     isolate,
     scratch_agent_db,
     signed_in,
@@ -33,8 +34,8 @@ from agent_engines_harness import (
 )
 
 from database import agent_db, agent_engines_db
+from services.agent.engines import bridge_host, discovery
 from services.agent.engines import chat as engine_chat
-from services.agent.engines import discovery
 from services.agent.engines import run as engine_run
 
 USER = "engine-pins-gthread-tests"
@@ -64,11 +65,10 @@ def _register_gthread_worker() -> None:
 
 @pytest.fixture
 def chat(monkeypatch, tmp_path):
-    """The chat route under the gthread worker: Claude Code added as a model, and a
+    """The chat route under the gthread worker: Claude Code tested, added as a model, and a
     tested API-model default whose agent and stream are stubbed."""
     import blueprints.agent as agent_routes
     from limiter import limiter
-    from services.agent.engines.preview import PREVIEW_ENV
     from utils import runtime, stream_registry
 
     monkeypatch.setattr(runtime, "_registered", None)
@@ -81,7 +81,6 @@ def chat(monkeypatch, tmp_path):
     iso = isolate(monkeypatch, tmp_path, fakes=("claude",))
     bound_marker_walk(monkeypatch, tmp_path)
     monkeypatch.setenv("LOG_DIR", str(tmp_path / "log"))
-    monkeypatch.setenv(PREVIEW_ENV, "1")
     monkeypatch.setattr(limiter, "enabled", False)
     monkeypatch.setattr(agent_routes, "_openalgo_api_key", lambda _username: "oa-test-key")
     monkeypatch.setattr(agent_routes.builder, "build_agent", lambda *_a, **_k: object())
@@ -92,8 +91,10 @@ def chat(monkeypatch, tmp_path):
     )
     engine_run.reset_state()
     engine_chat.reset_state()
+    bridge_host.stop()
     discovery.request_refresh()
     assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+    confine()
 
     created, failure = agent_db.create_model(
         {
@@ -121,6 +122,7 @@ def chat(monkeypatch, tmp_path):
     )
     engine_run.reset_state()
     engine_chat.reset_state()
+    bridge_host.stop()
     discovery.reset_state()
     stream_registry._reset_for_tests()
     cleanup()
@@ -190,16 +192,19 @@ def test_an_engine_first_turn_landing_at_an_api_question_store_is_refused(chat, 
         STREAM,
         json={"message": "Ask GPT", "model_id": chat.api_id, "conversation_id": conversation_id},
     )
-    racer["thread"].join(60)
+    try:
+        racer["thread"].join(60)
 
-    assert not racer["thread"].is_alive()
-    assert api.status_code == 200, api.get_data(as_text=True)
-    assert racer["outcome"]["status"] == 409, racer["outcome"]
-    assert json.loads(racer["outcome"]["text"])["message"] == RUNS_ON_API
-    assert agent_engines_db.conversation_engine(conversation_id) is None
-    assert _contents(conversation_id) == [("user", "Ask GPT")]
-    assert _turns(chat.home) == []
-    assert engine_run.running() == []
+        assert not racer["thread"].is_alive()
+        assert api.status_code == 200
+        assert racer["outcome"]["status"] == 409, racer["outcome"]
+        assert json.loads(racer["outcome"]["text"])["message"] == RUNS_ON_API
+        assert agent_engines_db.conversation_engine(conversation_id) is None
+        assert _contents(conversation_id) == [("user", "Ask GPT")]
+        assert _turns(chat.home) == []
+        assert engine_run.running() == []
+    finally:
+        api.close()
 
 
 def test_an_api_question_landing_at_an_engine_first_pin_is_refused(chat, monkeypatch):

@@ -5,8 +5,12 @@ import { type EngineReadiness, turnRefusal } from './engines'
 
 const claudeRow = engineModelRow('claude_code', 'Claude Code', { id: 2 })
 
-function readiness(engines: EngineSnapshot[], preview = true): EngineReadiness {
-  return { preview, engines: new Map(engines.map((engine) => [engine.kind, engine])) }
+function readiness(engines: EngineSnapshot[]): EngineReadiness {
+  return { engines: new Map(engines.map((engine) => [engine.kind, engine])) }
+}
+
+function readyClaude(overrides: Partial<EngineSnapshot> = {}): EngineSnapshot {
+  return claudeSnapshot({ enabled: true, confinement: 'confined', ...overrides })
 }
 
 const OUTDATED =
@@ -18,7 +22,7 @@ const NOT_INSTALLED =
 
 describe('turnRefusal', () => {
   it('refuses nothing for an API model, an engine that can answer, or before the listing answers', () => {
-    const ready = readiness([claudeSnapshot({ enabled: true })])
+    const ready = readiness([readyClaude()])
     expect(turnRefusal(modelRow(), ready)).toBeNull()
     expect(turnRefusal(claudeRow, ready)).toBeNull()
     expect(turnRefusal(claudeRow, null)).toBeNull()
@@ -42,7 +46,22 @@ describe('turnRefusal', () => {
     [
       'kept off after it used its own tools',
       { confinement: 'cannot_confine' },
-      'Claude Code used one of its own tools in a chat, so OpenAlgo keeps it switched off for chats.',
+      'Claude Code used one of its own tools, so OpenAlgo keeps it switched off for chats.',
+    ],
+    [
+      'on without a passed safety test',
+      { confinement: 'untested', signed_in: false },
+      'Run the safety test for Claude Code in Settings, Engines, before chatting with it.',
+    ],
+    [
+      'changed since its safety test',
+      { confinement: 'untested', changed_since_test: true },
+      'Claude Code changed since its safety test. Run Test again in Settings, Engines.',
+    ],
+    [
+      'changed since its safety test and signed out, which the route names first',
+      { confinement: 'untested', changed_since_test: true, signed_in: false },
+      'Claude Code is signed out on the machine running OpenAlgo. Sign in to it as the Engines panel shows, then choose Check again.',
     ],
     [
       'switched off before its program is looked at',
@@ -55,18 +74,21 @@ describe('turnRefusal', () => {
     vectors
   )('refuses an engine that is %s, in the route sentence', (_name, overrides, sentence) => {
     expect(
-      turnRefusal(claudeRow, readiness([claudeSnapshot({ enabled: true, ...overrides })]))
+      turnRefusal(claudeRow, readiness([readyClaude(overrides)]))
     ).toBe(sentence)
   })
 
-  it('names the preview first, then an engine whose chats are not in this release', () => {
+  it('names an engine whose chats are not in this release before anything else', () => {
     const codexRow = engineModelRow('codex', 'Codex', { id: 3 })
-    const engines = [claudeSnapshot({ enabled: true }), codexSnapshot({ enabled: true })]
+    const engines = [readyClaude(), codexSnapshot({ enabled: true })]
 
-    expect(turnRefusal(codexRow, readiness(engines, false))).toBe(
-      'Chats on Codex are a preview, and the preview is switched off on this server. Choose an API model in a new conversation.'
-    )
     expect(turnRefusal(codexRow, readiness(engines))).toBe('Codex chats come in a later update.')
+    expect(
+      turnRefusal(
+        codexRow,
+        readiness([codexSnapshot({ enabled: false, confinement: 'cannot_confine' })])
+      )
+    ).toBe('Codex chats come in a later update.')
   })
 
   it('refuses a row that names no engine the listing knows', () => {
@@ -75,7 +97,7 @@ describe('turnRefusal', () => {
       display_name: 'Retired: its default model',
     })
 
-    expect(turnRefusal(stray, readiness([claudeSnapshot({ enabled: true })]))).toBe(
+    expect(turnRefusal(stray, readiness([readyClaude()]))).toBe(
       'Retired: its default model does not name an engine OpenAlgo knows. Remove it from the model list and add the engine again from Settings, Engines.'
     )
   })

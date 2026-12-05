@@ -4,7 +4,9 @@
  * The chat route enforces that; the page has to know it too, or the picker
  * offers a model the next turn is refused for. These tests pin where the page
  * learns it: the stored row when a conversation is opened, and the turn's own
- * model once the server accepts the first engine turn of a new one.
+ * model once the server accepts the first engine turn of a new one. They also
+ * pin that an engine turn's tool calls and charts read exactly as an API-model
+ * turn's do, live and after a reload.
  */
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -19,6 +21,62 @@ import AgentChat from './AgentChat'
 let replies: AgentFrame[] = []
 let realStream = false
 const sent: Record<string, unknown>[] = []
+
+const charts = vi.hoisted(() => {
+  const drawn: Array<{ host: HTMLElement; bars: unknown[] }> = []
+  const createChart = (host: HTMLElement) => {
+    const chart = { host, bars: [] as unknown[] }
+    drawn.push(chart)
+    return {
+      addSeries: () => ({
+        setData: (bars: unknown[]) => {
+          if (chart.bars.length === 0) chart.bars = bars
+        },
+        priceScale: () => ({ setOptions: () => {} }),
+      }),
+      primaryBars: () => chart.bars,
+      fitContent: () => {},
+      timeScale: { barSpacing: 6, setBarSpacing: () => {} },
+      addIndicator: () => {},
+      destroy: () => {},
+    }
+  }
+  return { drawn, createChart }
+})
+
+vi.mock('openalgo-charts', () => ({
+  createChart: charts.createChart,
+  isValidTimezone: () => false,
+  lightTheme: {},
+  darkTheme: {},
+}))
+
+vi.mock('openalgo-charts/transform', () => ({}))
+
+vi.mock('openalgo-charts/indicators', () => ({}))
+
+function bar(time: number, close: number) {
+  return { time, open: close, high: close, low: close, close, volume: 0 }
+}
+
+const NIFTY_DAILY = {
+  symbol: 'NIFTY',
+  exchange: 'NSE_INDEX',
+  interval: 'D',
+  chart_type: 'candlestick',
+  start_date: '2026-12-01',
+  end_date: '2026-12-03',
+  bar_count: 3,
+  bars: [bar(1795996800, 26110), bar(1796083200, 26180), bar(1796169600, 26150)],
+  indicators: [],
+}
+
+const HISTORY_ROWS = {
+  data: [
+    { date: '2026-12-02', close: 26180 },
+    { date: '2026-12-03', close: 26150 },
+  ],
+}
 
 vi.mock('@/lib/agent/stream', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/agent/stream')>()
@@ -67,8 +125,24 @@ const storedTurns: ChatMessage[] = [
     conversation_id: 41,
     role: 'assistant',
     content: 'The RBI policy on Friday.',
-    tools: [],
+    tools: [
+      {
+        id: 'toolu_01',
+        name: 'get_history',
+        args: { symbol: 'NIFTY', exchange: 'NSE_INDEX', interval: 'D' },
+        ok: true,
+        result: HISTORY_ROWS,
+        duration: 0.42,
+      },
+    ],
     notices: [
+      {
+        type: 'viz',
+        kind: 'candles',
+        spec: NIFTY_DAILY,
+        title: 'NIFTY NSE_INDEX D',
+        source: 'history_service',
+      },
       {
         type: 'usage',
         input_tokens: 900,
@@ -98,7 +172,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
 
 vi.mock('@/api/agentEngines', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agentEngines')>()),
-  getEngines: async () => listing([claudeSnapshot({ enabled: true })], { preview: true }),
+  getEngines: async () => listing([claudeSnapshot({ enabled: true, confinement: 'confined' })]),
 }))
 
 vi.mock('@/components/agent/VoiceButton', () => ({ VoiceButton: () => null }))
@@ -120,8 +194,16 @@ beforeEach(() => {
   replies = []
   realStream = false
   sent.length = 0
+  charts.drawn.length = 0
   localStorage.clear()
 })
+
+/** The chart a `candles` visualization drew, by the instrument it names. */
+async function drawnChart(symbol: string) {
+  const figure = await screen.findByRole('figure', { name: new RegExp(symbol) })
+  await waitFor(() => expect(charts.drawn.some((chart) => figure.contains(chart.host))).toBe(true))
+  return figure
+}
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -204,5 +286,85 @@ describe('AgentChat engine conversations', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(refusal)
     expect(alert.textContent).not.toMatch(/409|status/)
+  })
+
+  it("shows an engine turn's tool calls and chart as it streams, as on an API-model turn", async () => {
+    localStorage.setItem('oa-agent-model', '2')
+    replies = [
+      { type: 'start', run_id: 'run-2', session_id: 'session-2', conversation_id: 51 },
+      {
+        type: 'tool_start',
+        id: 'toolu_01',
+        name: 'get_history',
+        args: { symbol: 'NIFTY', exchange: 'NSE_INDEX', interval: 'D' },
+      },
+      {
+        type: 'tool_end',
+        id: 'toolu_01',
+        name: 'get_history',
+        ok: true,
+        result: HISTORY_ROWS,
+        duration: 0.42,
+      },
+      {
+        type: 'viz',
+        kind: 'candles',
+        spec: NIFTY_DAILY,
+        title: 'NIFTY NSE_INDEX D',
+        source: 'history_service',
+      },
+      { type: 'tool_start', id: 'toolu_02', name: 'get_quote', args: { symbol: 'NIFTY' } },
+      {
+        type: 'tool_end',
+        id: 'toolu_02',
+        name: 'get_quote',
+        ok: false,
+        result: 'This reply has used its 25 tool calls. Answer with what you have.',
+        duration: null,
+      },
+      { type: 'token', delta: 'NIFTY closed at 26150.' },
+      {
+        type: 'usage',
+        input_tokens: 1200,
+        output_tokens: 60,
+        total_tokens: 1260,
+        cached_tokens: 0,
+        reasoning_tokens: 0,
+        cost_usd: null,
+        model: 'claude-opus-5-5',
+        ttft_ms: 900,
+        billing: 'engine',
+      },
+      { type: 'done', reason: 'stop' },
+    ]
+    const user = userEvent.setup()
+    wrap(<AgentChat />)
+
+    await user.type(await screen.findByLabelText('Message the agent'), 'Plot NIFTY{Enter}')
+    expect(await screen.findByText('NIFTY closed at 26150.')).toBeInTheDocument()
+
+    const figure = await drawnChart('NIFTY')
+    expect(figure).toHaveTextContent('3 bars')
+
+    const timeline = screen.getByRole('button', { name: /2 tool calls/ })
+    expect(timeline).toHaveTextContent('1 failed')
+    await user.click(timeline)
+    expect(screen.getByRole('button', { name: /Get history/ })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: /Get quote/ }))
+    expect(screen.getByText(/used its 25 tool calls/)).toBeVisible()
+    expect(screen.getAllByText('billed to your Claude Code account').length).toBeGreaterThan(0)
+  })
+
+  it("shows a stored engine turn's tool calls and chart after a reload", async () => {
+    const user = userEvent.setup()
+    wrap(<AgentChat />)
+
+    await user.click(await screen.findByRole('button', { name: /^Nifty outlook/ }))
+    expect(await screen.findByText('The RBI policy on Friday.')).toBeInTheDocument()
+
+    await drawnChart('NIFTY')
+    await user.click(screen.getByRole('button', { name: /1 tool call/ }))
+    await user.click(screen.getByRole('button', { name: /Get history/ }))
+    expect(screen.getByRole('table')).toHaveTextContent('26180')
   })
 })

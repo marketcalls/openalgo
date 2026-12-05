@@ -1194,7 +1194,7 @@ def is_configured() -> bool:
     True only for an enabled API-model default whose last credential test
     passed. Every chat route returns 409 while this is False, so the frontend
     is not the only thing enforcing it; the Agent chat also accepts a ready
-    engine row (:func:`has_ready_engine_model`).
+    engine row (:func:`ready_engine_fingerprints`).
     """
     try:
         return (
@@ -1213,12 +1213,14 @@ def is_configured() -> bool:
         return False
 
 
-def has_ready_engine_model() -> bool:
-    """Whether an enabled engine row passed its last check and its engine is still
-    on and not kept off for breaking confinement, so the Agent chat can answer.
+def ready_engine_fingerprints() -> dict[str, str | None]:
+    """Each engine an enabled row that passed its last check runs on, while the
+    engine is still on and saved as having passed its safety Test, with the
+    fingerprint of the program that passed it.
 
-    An engine answers only in the Agent chat, so this opens that gate and no
-    other surface's.
+    The Agent chat can answer on one of them whose program is still that one.
+    An engine answers only in the Agent chat, so these open that gate and no
+    other surface's. Empty when none is ready or the tables cannot be read.
     """
     try:
         model_names = (
@@ -1232,20 +1234,20 @@ def has_ready_engine_model() -> bool:
         )
         kinds = {str(name).partition("/")[0] for (name,) in model_names}
         if not kinds:
-            return False
+            return {}
         usable = (
-            db_session.query(AgEngine.kind)
+            db_session.query(AgEngine.kind, AgEngine.confined_fingerprint)
             .filter(
                 AgEngine.kind.in_(sorted(kinds)),
                 AgEngine.enabled.is_(True),
-                AgEngine.confinement != "cannot_confine",
+                AgEngine.confinement == "confined",
             )
-            .first()
+            .all()
         )
-        return usable is not None
+        return {str(kind): fingerprint or None for kind, fingerprint in usable}
     except Exception:
         logger.exception("Could not read the agent engine models")
-        return False
+        return {}
 
 
 # ---------------------------------------------------------------------------
@@ -2076,7 +2078,8 @@ def engine_settings() -> dict[str, dict[str, Any]] | None:
     """Every saved engine row, by kind.
 
     Returns:
-        ``{kind: {cli_path, enabled, confinement, confinement_reason}}``, or
+        ``{kind: {cli_path, enabled, confinement, confinement_reason,
+        confined_fingerprint}}``, or
         None when the table cannot be read. A stored confinement outside
         ``ENGINE_CONFINEMENTS`` reads as ``untested``.
     """
@@ -2094,6 +2097,7 @@ def engine_settings() -> dict[str, dict[str, Any]] | None:
                 row.confinement if row.confinement in ENGINE_CONFINEMENTS else "untested"
             ),
             "confinement_reason": row.confinement_reason,
+            "confined_fingerprint": row.confined_fingerprint or None,
         }
         for row in rows
     }

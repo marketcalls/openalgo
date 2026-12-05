@@ -68,35 +68,66 @@ earlier sign-in, which borrowed another tool's device flow, is removed.
 - OpenAlgo's own model list stays as the fallback until a real account has
   confirmed the live list.
 
-### Chat with Claude Code in the Agent chat (preview)
+### Claude Code reads market data through OpenAlgo, after a safety test
 
-Claude Code can answer in the Agent chat, as a preview that a test install
-switches on. A reply comes from the Claude Code program signed in on the
-machine running OpenAlgo and is billed to that Claude account, not to an API
-key OpenAlgo holds. In this release Claude Code has no tools at all: its own
-file, shell and web tools are switched off, it gets no MCP server and no hooks,
-and slash commands, skills, `@file` mentions and its memory are off too, so
-nothing in a message runs or reads a file. OpenAlgo checks its start-up report
-and reads every reply as it streams. A reply with anything but text and
-thinking in it, or with a tool, hook, background task, MCP, file or memory
-event that Claude Code reports, is stopped, Claude Code is switched off for
-chats until the confinement check in a later update passes, and the agent's
-audit trail records it. A line of a kind OpenAlgo does not know is skipped,
-so this check is a second guard behind the switched-off tools, not a
-guarantee on its own.
+Claude Code in the Agent chat can use OpenAlgo's read tools: quotes, history,
+depth, symbols, expiries, option chains and Greeks, indicators, charts, funds,
+positions, holdings, the order book and the trade book, and web search and the
+data connectors when they are switched on. It reaches them only through
+OpenAlgo's own tool server for that reply. It has no order tools, and its own
+file, shell and web tools stay off. A tool call shows in the reply as it does
+for an API model, and a chart draws in the chat.
 
-- **Switching the preview on.** It is off unless OpenAlgo starts with
-  `AGENT_ENGINES_PREVIEW=true` (or `1`) in its environment or `.env`; the line
-  is in `.sample.env`, commented out. Use it on a test install, not on a server
-  you trade from. With it on, Settings, Engines offers "Use for chats
-  (preview)" for a Claude Code that is installed, up to date (2.1.299 or
-  later) and signed in, then "Add as model" with its default model or one from
-  its list. An engine is never the default model: pick it in the Agent chat.
-  With only an engine set up, the chart panel says it needs an API model.
+- **Run the safety test first.** In Settings, Engines, Test runs the Claude
+  Code program once with a fixed short prompt, billed to the Claude account it
+  is signed in to, and takes up to about three minutes. It plants a file, a
+  local web address and a shell command that Claude Code must not reach with
+  tools of its own, and asks it to list every tool it has. A pass lets you turn
+  Claude Code on for chats; a fail keeps it off and says why; an inconclusive
+  test changes nothing and can be run again. Testing a Claude Code row in the
+  model list runs the same test.
+- **The preview switch is gone.** `AGENT_ENGINES_PREVIEW` no longer does
+  anything and is removed from `.sample.env`. A Claude Code switched on under
+  the preview answers again once it passes the test; until then a chat on it
+  says to run the test.
+- **An updated Claude Code is tested again.** OpenAlgo remembers the program
+  that passed (its path, version, size and time) and checks it at the start of
+  every reply. After an update a reply is refused with "Claude Code changed
+  since its safety test. Run Test again in Settings, Engines." and the panel
+  offers Test. When Claude Code rows are the only models, the Agent page
+  shows that sentence in place of the first-run setup text.
+- **A reply that shows a tool of Claude Code's own** is still stopped, Claude
+  Code is switched off for chats until a new test passes, and the audit trail
+  records it, as does every test. If OpenAlgo's tools did not start for a
+  reply, that reply stops with a sentence and Claude Code stays on.
+- **Codex and Grok Build** chats, and their tests, come in a later update.
+
+### Chat with Claude Code in the Agent chat
+
+Claude Code can answer in the Agent chat. A reply comes from the Claude Code
+program signed in on the machine running OpenAlgo and is billed to that Claude
+account, not to an API key OpenAlgo holds. Its own file, shell and web tools
+are switched off, it gets no MCP server but OpenAlgo's own and no hooks, and
+slash commands, skills, `@file` mentions and its memory are off too, so nothing
+in a message runs or reads a file. OpenAlgo checks its start-up report and
+reads every reply as it streams. A reply with anything in it but text,
+thinking and calls to OpenAlgo's own tools, or with a tool of its own, a hook,
+a background task, or an MCP, file or memory event that Claude Code reports,
+is stopped, Claude Code is switched off for chats until it passes the safety
+test again, and the agent's audit trail records it. A line of a kind OpenAlgo
+does not know is skipped, so this check is a second guard behind the
+switched-off tools, not a guarantee on its own.
+
+- **Switching it on.** Settings, Engines offers "Use for chats" for a Claude
+  Code that is installed, up to date (2.1.299 or later), signed in and has
+  passed the safety test, then "Add as model" with its default model or one
+  from its list. An engine is never the default model: pick it in the Agent
+  chat. With only an engine set up, the chart panel says it needs an API model.
   Codex and Grok Build chats come in a later update. The model picker greys
-  out a Claude Code model that cannot answer right now (preview off, switched
-  off, signed out, outdated, not installed) and says why. From the model list
-  an engine model can be renamed, switched off and given a reasoning effort.
+  out a Claude Code model that cannot answer right now (switched off, not
+  tested, kept off after using its own tools, signed out, outdated, not
+  installed) and says why. From the model list an engine model can be
+  renamed, switched off and given a reasoning effort.
 - **One conversation, one engine.** The first Claude Code turn ties the
   conversation to Claude Code, even if that turn fails, and later replies
   continue Claude Code's own session. An API model in that conversation is
@@ -131,8 +162,8 @@ Agent settings have an Engines section that finds the coding-agent programs
 installed on the machine running OpenAlgo (Claude Code, Codex and Grok Build)
 and shows each one's version, install folder and sign-in, as the program itself
 reports it, with the vendor's own install and sign-in commands. Each engine row
-now also lists the models it can run. Chatting with an engine is the Claude
-Code preview described above.
+now also lists the models it can run. Chatting with an engine is described
+above.
 
 - **Codex lists its own.** Codex is asked for the models its signed-in account
   offers, and its default is marked. A signed-out Codex, or one that does not

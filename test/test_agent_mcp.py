@@ -1117,6 +1117,33 @@ class TestThePrompt:
             f"{builder.DEFAULT_MAX_PROMPT_CHARS} budget"
         )
 
+    @pytest.mark.parametrize("approvals", [True, False])
+    def test_a_run_that_cannot_ask_for_approval_is_told_not_to_call_such_tools(
+        self, monkeypatch, approvals
+    ):
+        from types import SimpleNamespace
+
+        from services.agent.mcp import prompt
+
+        spec = SimpleNamespace(
+            key="custom_desk",
+            title="Desk",
+            use_for="desk data",
+            description="",
+            caveats="",
+            provider="",
+        )
+        monkeypatch.setattr(
+            prompt,
+            "connectors_for_surface",
+            lambda _surface: (SimpleNamespace(spec=spec, asks_approval=True),),
+        )
+
+        body = mcp_prompt_section(SURFACE_CHAT, approvals=approvals).body
+
+        assert ("request_mcp_action" in body) is approvals
+        assert ("cannot be asked for in this conversation" in body) is (not approvals)
+
     def test_the_prompt_text_has_no_dashes_a_trader_would_not_type(self):
         body = mcp_prompt_section(SURFACE_CHAT).render()
         assert "—" not in body and "–" not in body

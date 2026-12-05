@@ -23,7 +23,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
 
 vi.mock('@/api/agentEngines', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agentEngines')>()),
-  getEngines: async () => listing([claudeSnapshot({ enabled: true })], { preview: true }),
+  getEngines: async () => listing([claudeSnapshot({ enabled: true, confinement: 'confined' })]),
 }))
 
 function renderThreadEngine(modelId: number | null) {

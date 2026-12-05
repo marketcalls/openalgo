@@ -230,11 +230,15 @@ class Confinement:
 
     ``confinable`` stays False until the engine's spike against the real CLI
     shows the lever holds; the Test is what enables an engine, never this flag.
+    ``loads_personal_instructions`` is True when the engine still reads the
+    operator's own instruction files (such as ``~/.claude/CLAUDE.md``) into a
+    turn; the Engines panel says so. ``scripts/engine_smoke.py`` checks it.
     """
 
     lever: str = ""
     confinable: bool = False
     vendor_internal_tools: tuple[str, ...] = ()
+    loads_personal_instructions: bool = False
 
 
 @dataclass(frozen=True)

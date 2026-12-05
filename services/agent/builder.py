@@ -80,6 +80,7 @@ __all__ = [
     "DEFAULT_NUM_HISTORY_RUNS",
     "DEFAULT_TOOL_CALL_LIMIT",
     "ENGINE_CHAT_ONLY",
+    "ENGINE_TOOLKITS",
     "AgentBuildError",
     "AgnoNotInstalled",
     "EngineOnlyInChat",
@@ -97,8 +98,10 @@ __all__ = [
     "effective_tool_switches",
     "reset_session_db",
     "resolve_model",
+    "run_toolkits",
     "session_db_path",
     "session_db",
+    "tool_prompt_sections",
     "tool_factory",
 ]
 
@@ -952,12 +955,15 @@ def _effective_mcp_enabled(context_flag: Any, surface: str) -> bool:
         return False
 
 
-def _mcp_section(surface: str, state: Mapping[str, Any]) -> prompts.PromptSection | None:
+def _mcp_section(
+    surface: str, state: Mapping[str, Any], *, approvals: bool = True
+) -> prompts.PromptSection | None:
     """The MCP prompt section, when this run is offered the MCP toolkit.
 
     Args:
         surface: The run's surface.
         state: The session state just built, which carries ``mcp_enabled``.
+        approvals: The run can ask the operator to approve a call.
 
     Returns:
         The section, or None when the toolkit is withheld from this run.
@@ -966,7 +972,46 @@ def _mcp_section(surface: str, state: Mapping[str, Any]) -> prompts.PromptSectio
         return None
     from services.agent.mcp.prompt import mcp_prompt_section
 
-    return mcp_prompt_section(surface)
+    return mcp_prompt_section(surface, approvals=approvals)
+
+
+def tool_prompt_sections(
+    context: ToolContext, *, approvals: bool = True
+) -> list[prompts.PromptSection]:
+    """The connector and web source sections a run with these tools is taught.
+
+    Args:
+        context: The run's tool context, as the session asked.
+        approvals: The run can ask the operator to approve a call; an engine
+            turn cannot yet, so it is not taught ``request_mcp_action``.
+
+    Returns:
+        The sections for the toolkits the run is offered, in prompt order.
+    """
+    return _tool_sections(context.surface, build_session_state(context), approvals=approvals)
+
+
+def _tool_sections(
+    surface: str, state: Mapping[str, Any], *, approvals: bool = True
+) -> list[prompts.PromptSection]:
+    """The MCP section, then the web sources section, each only when its tools are offered.
+
+    A section that cannot be built costs its own text, never the run.
+    """
+    sections: list[prompts.PromptSection] = []
+    try:
+        section = _mcp_section(surface, state, approvals=approvals)
+        if section is not None:
+            sections.append(section)
+    except Exception:
+        logger.exception("The agent MCP section could not be built; continuing without it")
+    try:
+        web_section = _web_section(state)
+        if web_section is not None:
+            sections.append(web_section)
+    except Exception:
+        logger.exception("The agent web sources section could not be built; continuing without it")
+    return sections
 
 
 def _web_section(state: Mapping[str, Any]) -> prompts.PromptSection | None:
@@ -1064,11 +1109,51 @@ def tool_factory(context: ToolContext) -> Callable[..., list[Any]]:
             session_id=session_id,
             extras=context.extras,
         )
-        switches = effective_tool_switches(asked)
-        per_run = replace(asked, trading_enabled=switches.trading, mcp_enabled=switches.mcp)
-        return agent_tools.build_toolkits(per_run)
+        return run_toolkits(asked)
 
     return build_tools
+
+
+#: The toolkits an engine is offered through the bridge: reads, drawing and
+#: the connectors. No order toolkit, whatever the run asked for and whatever
+#: the trading switch says, until the bridge can ask the trader.
+ENGINE_TOOLKITS: frozenset[str] = frozenset(
+    {
+        "market",
+        "account",
+        "symbols",
+        "options",
+        "instrument",
+        "indicators",
+        "viz",
+        "websearch",
+        "mcp",
+    }
+)
+
+
+def run_toolkits(context: ToolContext, *, engine: bool = False) -> list[Any]:
+    """Build the toolkits a run may use, once :func:`effective_tool_switches` has decided.
+
+    The one place the agno tool factory and the engine bridge build toolkits.
+    ``context`` carries what the run asked for; the switches AND it with the
+    database. An engine run is held to :data:`ENGINE_TOOLKITS` with trading off.
+
+    Args:
+        context: The run's tool context.
+        engine: Build for the engine bridge rather than an agno run.
+
+    Returns:
+        The toolkit instances.
+
+    Raises:
+        RuntimeError: agno is not installed.
+    """
+    switches = effective_tool_switches(context)
+    per_run = replace(
+        context, trading_enabled=switches.trading and not engine, mcp_enabled=switches.mcp
+    )
+    return agent_tools.build_toolkits(per_run, only=ENGINE_TOOLKITS if engine else None)
 
 
 # ---------------------------------------------------------------------------
@@ -1155,25 +1240,7 @@ def build_agent(
     except Exception:
         logger.exception("The agent skills section could not be built; continuing without it")
 
-    # The external data servers, taught only to a run that is offered the MCP
-    # toolkit. Generated from the registry; no network work.
-    mcp_sections: list[prompts.PromptSection] = []
-    try:
-        section = _mcp_section(context.surface, state)
-        if section is not None:
-            mcp_sections.append(section)
-    except Exception:
-        logger.exception("The agent MCP section could not be built; continuing without it")
-
-    # Where company figures are looked for first, taught only to a run that is
-    # offered the web tools.
-    web_sections: list[prompts.PromptSection] = []
-    try:
-        web_section = _web_section(state)
-        if web_section is not None:
-            web_sections.append(web_section)
-    except Exception:
-        logger.exception("The agent web sources section could not be built; continuing without it")
+    tool_sections = _tool_sections(context.surface, state)
 
     system_prompt = prompts.build_system_prompt(
         surface=context.surface,
@@ -1181,7 +1248,7 @@ def build_agent(
         analyzer_mode=bool(state["analyzer_mode"]),
         now=now or datetime.now(IST),
         override=settings.get_system_prompt_override(),
-        extra_sections=[*skill_sections, *mcp_sections, *web_sections, *extra_sections],
+        extra_sections=[*skill_sections, *tool_sections, *extra_sections],
         extra_runtime_lines=extra_runtime_lines,
         max_chars=max_prompt_chars,
     )
