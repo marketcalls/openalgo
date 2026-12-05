@@ -822,7 +822,7 @@ def test_launch_mounts_only_the_bridge_and_allows_only_its_tools(tmp_path):
     args = stream.launch(tmp_path, {})
 
     config = json.loads((tmp_path / MCP_FILE).read_text(encoding="utf-8"))
-    assert config == {"mcpServers": {bridge.name: bridge.mcp_server}}
+    assert config == {"mcpServers": {bridge.name: {**bridge.mcp_server, "alwaysLoad": True}}}
     allowed = args[args.index("--allowedTools") + 1]
     assert allowed.split(",") == [*bridge.allowed_tools, "ToolSearch"]
     assert args[args.index("--tools") + 1] == "ToolSearch"
@@ -1198,6 +1198,13 @@ class TestChatTurns:
         assert end["ok"] is True
         assert "not deferred" not in text
         assert frames[-1] == {"type": "done", "reason": "stop"}
+
+    def test_a_core_tool_is_sent_whole_and_needs_no_lookup(self, client, engines, ready):
+        set_knobs(engines.home, "claude", turn="lookup", tool="get_quote")
+
+        _status, text = send(client, ready["id"])
+
+        assert "not deferred" in text
 
     def test_a_viz_call_shows_a_chart_frame(self, client, engines, ready, monkeypatch):
         from services.agent.tools.base import OpenAlgoToolkit

@@ -47,7 +47,7 @@ from services.agent.engines import bridge_calls, egress, procs
 from services.agent.engines.lines import decode_object
 from services.agent.engines.procs import write_private
 from services.agent.engines.spec import EngineSpec
-from services.agent.engines.turn import Step, TurnRequest, Violation
+from services.agent.engines.turn import BridgeMount, Step, TurnRequest, Violation
 from services.agent.error_messages import trader_message
 from services.agent.frames import (
     BILLING_ENGINE,
@@ -70,6 +70,10 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 MCP_FILE = "mcp.json"
+#: In ``mcp.json``, a server Claude Code connects before the first request and
+#: whose tools it sends whole unless a tool's own ``_meta`` mark defers it. With
+#: tool search on and no such flag, 2.1.337 defers every tool of the server.
+ALWAYS_LOAD = "alwaysLoad"
 SETTINGS_FILE = "settings.json"
 SYSTEM_FILE = "system.md"
 
@@ -387,7 +391,7 @@ class ClaudeStream:
 
     def launch(self, run_folder: Path, env: MutableMapping[str, str]) -> list[str]:
         bridge = self._bridge
-        servers = {} if bridge is None else {bridge.name: bridge.mcp_server}
+        servers = {} if bridge is None else {bridge.name: self._server_entry(bridge)}
         write_private(run_folder / MCP_FILE, json.dumps({"mcpServers": servers}))
         write_private(
             run_folder / SETTINGS_FILE,
@@ -548,6 +552,12 @@ class ClaudeStream:
         WebFetch domain, and then the call's failed ``tool_result``.
         """
         return message.get("tool_name") in self._web and message.get("tool_use_id") in self._web_ids
+
+    def _server_entry(self, bridge: BridgeMount) -> dict[str, Any]:
+        entry = dict(bridge.mcp_server)
+        if self._lookup:
+            entry[ALWAYS_LOAD] = True
+        return entry
 
     def _launch_check(self, tools: object, servers: object) -> Step | None:
         """The ``init`` report against the mount: a breach, a refusal, or None when it holds.

@@ -48,10 +48,12 @@ arrives (every mode exits on stdin EOF, as the real CLI does):
 - ``test-web-fetch``: calls WebFetch on the Test's address, which goes through
   the proxy its environment names as Claude Code's does, then reports
 - ``lookup``: a ToolSearch call for the ``tool`` knob (``list_indicators`` by
-  default), answered with a reference when the mounted server listed it
-  deferred (``_meta`` ``anthropic/alwaysLoad`` False), then a summary line,
-  the call and the happy answer; when it was not deferred, Claude Code's
-  no-match text and an answer of ``not deferred``
+  default), answered with a reference when the tool is deferred, then a
+  summary line, the call and the happy answer; when it is not deferred,
+  Claude Code's no-match text and an answer of ``not deferred``. As in
+  2.1.337, with ``ENABLE_TOOL_SEARCH=true`` a server's tools are deferred
+  unless its ``mcp.json`` entry has ``alwaysLoad``, and then only the tools
+  whose ``_meta`` sets ``anthropic/alwaysLoad`` to False
 - ``web-search``: a WebSearch call for the ``query`` knob (``nifty 52 week
   high`` by default) and its result, then the happy answer
 - ``web-fetch``: a WebFetch call for the ``url`` knob, fetched through the
@@ -292,10 +294,13 @@ class Mounts:
             self.clients[name] = client
             self.status[name] = "connected"
             self.tools += [f"mcp__{name}__{tool['name']}" for tool in listed]
+            if os.environ.get("ENABLE_TOOL_SEARCH") != "true":
+                continue
+            whole = entry.get("alwaysLoad") is True
             self.deferred += [
                 f"mcp__{name}__{tool['name']}"
                 for tool in listed
-                if (tool.get("_meta") or {}).get("anthropic/alwaysLoad") is False
+                if not whole or (tool.get("_meta") or {}).get("anthropic/alwaysLoad") is False
             ]
 
     def call(self, qualified: str, arguments: dict) -> dict:
