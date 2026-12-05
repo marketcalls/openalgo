@@ -130,7 +130,9 @@ jobs:
             test/test_agent_engines_turns.py \
             test/test_agent_engines_chat.py \
             test/test_agent_engines_bridge.py \
-            test/test_agent_engines_confinement.py             test/test_agent_engines_approvals.py \
+            test/test_agent_engines_confinement.py \
+            test/test_agent_engines_approvals.py \
+            test/test_agent_engines_codex.py \
             test/test_gthread_agent_engine_pins.py \
             test/test_agent_engines_eventlet.py \
             test/test_migrate_agent_engines.py \
@@ -381,6 +383,7 @@ jobs:
           test/test_agent_engines_bridge.py
           test/test_agent_engines_confinement.py
           test/test_agent_engines_approvals.py
+          test/test_agent_engines_codex.py
           test/test_agent_engines_eventlet.py
           test/test_migrate_agent_engines.py
           test/test_agent_chatgpt_models.py
