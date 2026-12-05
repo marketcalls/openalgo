@@ -1033,11 +1033,14 @@ the bridge's tools, deferred ones included, so the launch check still holds the
 turn to exactly the bridge, and a lookup on a turn without the bridge is a
 breach.
 
-**Measured** with the trading benchmark on Claude Code 2.1.337, main and this
-change run alternately: input tokens fell from 1.07M to 1.13M per run to
-0.71M, about 35% fewer, with the same cases passing; 3 of 16 cases needed a
-lookup (batched indicators, one order's status, the option tools) and the
-median answer time stayed within run-to-run variation.
+**Measured** with the trading benchmark on Claude Code 2.1.337, two runs each,
+before and after alternately: input tokens per run fell from 1.07M to 1.10M to
+0.71M to 0.77M, with the same cases passing. The saving is in cache reads,
+about 24,000 tokens fewer per question; the deferred names add about 500
+uncached ones, and a lookup adds the loaded schemas uncached. Weighting a cache
+read at a tenth, a typical question costs about 15% less. 3 of 16 cases needed
+a lookup (batched indicators, one order's status, the option tools), and the
+median answer time went from 9.5 s to between 9.7 s and 10.0 s.
 
 ### Engine web tools
 

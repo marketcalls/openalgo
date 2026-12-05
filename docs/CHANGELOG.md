@@ -8,18 +8,21 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
-### Agent: Claude Code chats use about a third fewer tokens
+### Agent: Claude Code chats send about a third fewer tokens
 
 A chat on the Claude Code engine no longer sends every OpenAlgo tool's full
 description with each request. The tools most questions need (quotes, history,
 positions, holdings, funds, the order book, placing an order) go in full; the
 rest go by name, and Claude Code looks one up when a question needs it.
 
-- **About 35% fewer input tokens** across the trading benchmark, with the same
-  answers. That leaves more of your Claude plan's usage, and more of the
-  model's context, for the conversation itself.
-- **Answers as quick as before** for everyday questions. A question that needs
-  a less common tool, such as the option chain, takes one short lookup first.
+- **About a third fewer input tokens** per question across the trading
+  benchmark, with the same answers. Most of what is saved is input Claude had
+  cached, which counts for about a tenth as much, so a typical question costs
+  about 15% less of your Claude plan. Each request also leaves about 12,000
+  more tokens of the model's context for the conversation itself.
+- **Answers about as quick as before** for everyday questions. A question that
+  needs a less common tool, such as the option chain, takes one short lookup
+  first.
 - **Still confined.** The lookup reaches only OpenAlgo's tools for that chat,
   never Claude Code's own, and every turn still checks that Claude Code has
   nothing else. The safety Test runs with the lookup on; a pass you already
