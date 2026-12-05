@@ -244,6 +244,14 @@ class Confinement:
     behind :mod:`services.agent.engines.egress`, so they reach only public
     addresses; the Test's loopback canary must stay unreached with them on.
     Every engine declares its own; an engine without any has no web.
+
+    ``lookup_tools`` are the engine's own tool lookup, named as its stream
+    reports it: with one, the bridge sends its core tools whole and the rest
+    by name, and the model loads a schema when it needs that tool. A turn with
+    the bridge offers it, the launch check, the tripwire and the Test accept
+    it, and its calls are never shown as steps. Security invariant: it loads
+    only the turn's own deferred tools. Claude Code 2.1.337's ToolSearch,
+    asked for ``select:Bash`` with every built-in off, finds nothing.
     """
 
     lever: str = ""
@@ -251,6 +259,7 @@ class Confinement:
     vendor_internal_tools: tuple[str, ...] = ()
     loads_personal_instructions: bool = False
     web_tools: tuple[str, ...] = ()
+    lookup_tools: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

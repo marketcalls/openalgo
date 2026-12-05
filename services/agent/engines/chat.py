@@ -696,7 +696,9 @@ def open_tools(context: ToolContext, spec: EngineSpec) -> TurnTools:
     if own_web:
         context = replace(context, web_search_enabled=False)
     try:
-        bridge = bridge_host.open_session(context, ask_trader=ask_trader)
+        bridge = bridge_host.open_session(
+            context, ask_trader=ask_trader, defer_tools=bool(spec.confinement.lookup_tools)
+        )
     except bridge_host.BridgeUnavailable as exc:
         raise EngineRefusal(exc.sentence, status=500, kind=ErrorKind.INTERNAL) from None
     try:

@@ -99,16 +99,17 @@ SPEC = EngineSpec(
             # milliseconds; its default is shorter than an order waiting for
             # the trader and then a slow broker call.
             "MCP_TOOL_TIMEOUT": str(int(MCP_CALL_TIMEOUT_S * 1000)),
-            # With tool search on, Claude Code can defer MCP tools behind its
-            # own ToolSearch tool instead of listing them in init.
-            "ENABLE_TOOL_SEARCH": "false",
+            # Claude Code 2.1.312 defers by default, but holds a resumed
+            # session that ran without ToolSearch to the old way unless this
+            # is "true".
+            "ENABLE_TOOL_SEARCH": "true",
         },
     },
     bridge_mount="claude_mcp_config",
     mcp_call_timeout=MCP_CALL_TIMEOUT_S,
     confinement=Confinement(
         lever=(
-            "--tools with only WebSearch and WebFetch (none when the chat has no web), "
+            "--tools with only ToolSearch, and WebSearch and WebFetch when the chat has the web, "
             "--strict-mcp-config with only the OpenAlgo bridge, --allowedTools for its tools, "
             "slash commands, skill shell, file mentions, memory and hooks off, every "
             "connection through the egress guard; the init report and every line after it "
@@ -116,6 +117,7 @@ SPEC = EngineSpec(
         ),
         loads_personal_instructions=False,
         web_tools=("WebSearch", "WebFetch"),
+        lookup_tools=("ToolSearch",),
     ),
     models=MODELS,
 )
