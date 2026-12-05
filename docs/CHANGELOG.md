@@ -8,6 +8,25 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: engine chats see the current time and settings on every message
+
+A Claude Code or Codex chat kept the instructions OpenAlgo gave it on the first
+message, for the whole conversation. Every later message saw the time that
+first message was sent, and the trading, analyzer and web settings as they were
+then.
+
+- **Your settings are current on every message.** Switch trading on, analyzer
+  mode off or the web on mid-chat, and the next answer knows. Before, a chat
+  started in analyzer mode still told the model orders went to the sandbox
+  after you switched it off.
+- **The right date and time.** "Today" and "the last five sessions" are
+  counted from when you sent the message, in every chat.
+- **Long chats cost less on API models.** The time used to change OpenAlgo's
+  instructions every minute, so every message paid again for the whole
+  conversation; now it is read from the cache.
+- Answers that searched the web no longer remark on the search tool's own
+  reminder to list sources.
+
 ### Agent: Claude Code chats send about a third fewer tokens
 
 A chat on the Claude Code engine no longer sends every OpenAlgo tool's full
