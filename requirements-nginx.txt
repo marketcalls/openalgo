@@ -166,6 +166,16 @@ openscript==0.9.0
 litellm==1.110.1
 agno==3.0.5
 ddgs>=9.16.0
+# Holds the agent's own secret key in Windows Credential Manager or the macOS
+# Keychain; Linux keeps it in an owner-only file instead (database/agent_vault.py).
+keyring==25.7.0
+jaraco.classes==3.4.0
+jaraco.context==6.1.2
+jaraco.functools==4.6.0
+more-itertools==11.2.1
+pywin32-ctypes==0.2.3; sys_platform == "win32"
+jeepney==0.9.0; sys_platform == "linux"
+SecretStorage==3.5.0; sys_platform == "linux"
 
 # Production WSGI stack. eventlet is pinned rather than floating: it is the
 # one dependency that exists only on this path, greenlet is pinned hard, and

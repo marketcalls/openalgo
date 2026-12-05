@@ -19,17 +19,14 @@ what to build and which rules it must meet, and points at an engine's
 engines.md row rather than repeating it. Where this document and the code
 disagree, the code is right and this file is stale.
 
-The features come from OpenMausBot, a desktop app that drives the same CLIs.
-OpenMausBot is built for many bots, many accounts, phones and a Cloud. OpenAlgo
-has one trader on one machine, and that machine holds broker keys. So much of
-OpenMausBot is left behind on purpose. **What this skips** lists it, and **Do
-not port these** lists what breaks the compliance rules.
+OpenAlgo has one trader on one machine, and that machine holds broker keys.
+So much that an app for many users, accounts and devices would need is left
+out on purpose. **What this skips** lists it, and **Do not port these** lists
+what breaks the compliance rules.
 
 **Path conventions.**
 
 - Plain paths are relative to this repository.
-- `omb/` is the OpenMausBot repository at `cc8a59eb7`, the commit engines.md
-  was written against.
 - `agno/` is the agno 3.0.5 package as pinned (`pyproject.toml:181`), and
   `agno-docs/` is the offline agno documentation.
 - "engines.md 1, Kiro" means the Kiro row of section 1 of engines.md.
@@ -67,7 +64,7 @@ not port these** lists what breaks the compliance rules.
    CLI has its own device or link login, OpenAlgo may start it and shows only
    the vendor's code or link. Claude Code is signed in only in a terminal.
 6. **Sign in with ChatGPT.** OpenAI's documented local open-source flow
-   (`omb/docs/verification/chatgpt-plan.md:10-14`) replaces the current device
+   replaces the current device
    flow, which borrows the Codex CLI's client (see **Current state**). Plan
    turns go straight to OpenAI's public Responses API through the existing
    agno and LiteLLM path, with no CLI, on Windows, macOS, Linux and Docker. A
@@ -87,11 +84,10 @@ not port these** lists what breaks the compliance rules.
   `claude auth login` in the operator's own terminal. OpenAlgo shows status and
   the exact command.
 - **No reading of any CLI's credential store**, for any purpose, usage meters
-  included. engines.md 4 lists every store OpenMausBot reads and the question
-  to ask the CLI instead.
+  included. engines.md 4 lists every credential store not to read and the
+  question to ask the CLI instead.
 - **No automatic CLI installation.** OpenAlgo shows the vendor's command as
-  copyable text. Antigravity, which OpenMausBot downloads and updates itself
-  (`omb/server/drivers/antigravity-cli-release.ts:13-30`), is installed by the
+  copyable text. Antigravity, which some apps download and update themselves, is installed by the
   user with Google's own installer, and OpenAlgo finds `agy` on the search path
   or in `%LOCALAPPDATA%\agy\bin`.
 - **No CLI shell, file or web tools.** An engine gets OpenAlgo's tools and
@@ -146,9 +142,7 @@ As agreed for this work (decision 1 under **Risks and open questions**).
    none of the stores in engines.md 4. Sign-in state comes only from asking
    the CLI. OpenAlgo does not even `stat` these files.
 2. **No Claude.ai sign-in in OpenAlgo.** No button, no relayed authorization
-   code, no wrapped `claude auth login`. OpenMausBot's `ClaudeLoginController`
-   (`omb/server/drivers/claude-login-auth.ts:1-5,314-323`) is the pattern not
-   to copy.
+   code, no wrapped `claude auth login`.
 3. **ChatGPT plan access only through OpenAI's own routes.** Either the
    official Sign in with ChatGPT flow, or the unmodified Codex CLI's own login
    used by the Codex engine.
@@ -160,9 +154,8 @@ As agreed for this work (decision 1 under **Risks and open questions**).
      public Grok client" with scope `grok-cli:access`
      (`agno/models/xai/oauth.py:25-26`).
 5. **Never write into a CLI's own home or config.** No edits to
-   `~/.grok/config.toml` (`omb/server/drivers/acp/grok.ts:389`), and no
-   symlinking of a Codex login into an app folder
-   (`omb/server/drivers/codex-shared-home.ts:149-168`). Overrides go on the
+   `~/.grok/config.toml`, and no
+   symlinking of a Codex login into an app folder. Overrides go on the
    command line, in the child's environment, or in a file in the run's own
    folder that a flag or variable points at, for that one process.
 6. **Run vendor CLIs unmodified.** A vendor CLI's own device or link login may
@@ -220,8 +213,8 @@ As agreed for this work (decision 1 under **Risks and open questions**).
     (`CLAUDE.md:831-874,938-942`). `get_logger` and `logger.exception`
     (`CLAUDE.md:805-814`). A changelog stanza ships with every publish
     (`CLAUDE.md:920-936`).
-19. **Ported code keeps its notices.** Anything ported from OpenMausBot
-    carries its Apache-2.0 attribution (see **Porting and attribution**).
+19. **Ported code keeps its notices.** Anything ported from Apache-2.0
+    code carries its attribution (see **Porting and attribution**).
 
 ### Product rules
 
@@ -266,7 +259,7 @@ As agreed for this work (decision 1 under **Risks and open questions**).
     request at a time, one turn per conversation, and a turn time cap in every
     worker mode.
 28. **An engine never retries a turn after a tool has run.** A retry could
-    place a second order (`omb/server/drivers/retry.ts:233-237`).
+    place a second order.
 
 ## Current state
 
@@ -440,7 +433,7 @@ scripts/chatgpt_plan_probe.py     opt-in check of the plan path against a loopba
 scripts/chatgpt_sign_in.py        stdlib-only local sign-in tool for remote and Docker installs
 scripts/engine_smoke.py           opt-in real-CLI check per engine; records fixtures for the fakes
 scripts/nse_mcp_probe.py          opt-in live check of NSE's tool lists against the pinned 26
-third_party/openmausbot/          LICENSE and NOTICE for ported code
+third_party/                      LICENSE and NOTICE for ported code
 
 test/fixtures/engines/
   fake_claude.py  fake_codex_app_server.py  fake_acp_agent.py  fake_device_login.py
@@ -518,12 +511,10 @@ sign-outs, and turns.
   - `TMPDIR`, `TEMP` and `TMP` are set to the child's own `tmp/` folder under
     the scratch root, never copied: on systemd they point into the repository.
   - Then the spec's switches for that purpose, such as `DISABLE_AUTOUPDATER=1`
-    and `OPENCODE_DISABLE_AUTOUPDATE=1`
-    (`omb/server/drivers/acp/opencode-release.ts:25`).
+    and `OPENCODE_DISABLE_AUTOUPDATE=1`.
   - A status probe gets exactly the environment a turn would, so the answer
     matches the turn. A CLI that reports a provider key as a sign-in (`grok
-    models` prints "You are using XAI_API_KEY",
-    `omb/server/drivers/acp/grok-sign-in.ts:10-16`) never sees one.
+    models` prints "You are using XAI_API_KEY") never sees one.
   - Test: for every purpose, no child environment holds a key name from
     `.sample.env` or from the spec's `keep_out_env`.
 - **Scratch root, chosen explicitly.** Never `tempfile.gettempdir()`, which
@@ -538,7 +529,7 @@ sign-outs, and turns.
   - **Folders:** each conversation gets `<root>/c-<sha256(conversation_id)[:16]>`
     (0700) as its working folder. Each run gets `<root>/r-<run_id>` (0700) for
     `mcp.json`, `system.md`, launch files and `tmp/`, deleted in the run's
-    `finally` (`omb/server/drivers/claude.ts:1258`).
+    `finally`.
   - **Ancestor rule:** from the root up to the filesystem root, no folder may
     hold a name in any spec's `project_markers` (for example `CLAUDE.md`,
     `CLAUDE.local.md`, `AGENTS.md`, `GEMINI.md`, `QWEN.md`, `.mcp.json`,
@@ -556,7 +547,7 @@ sign-outs, and turns.
   argv list and never a shell. Windows shims are resolved by discovery.
   POSIX children get `start_new_session=True`; Windows children get
   `CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW`. argv is capped at 30,000
-  characters (`omb/server/procs.ts:39-58`) and logged, and holds no secret by
+  characters and logged, and holds no secret by
   construction.
 - **Pipes, by purpose.** These are the only `PIPE`s in this work:
 
@@ -575,46 +566,41 @@ sign-outs, and turns.
 
 ### Discovery
 
-`discovery.py` is a Python port of `omb/server/env-path.ts`. Steps 1 to 4
+`discovery.py` finds and probes each engine program. Steps 1 to 4
 resolve the program, steps 5 and 6 probe it, and step 7 caches the result.
 
 1. **Search path, built once and cached; a rescan rebuilds it.** In order:
    1. `os.environ["PATH"]`.
    2. The login-shell PATH, POSIX only.
       - `$SHELL -l -i -c 'printf "__OA_PATH__%s__OA_END__" "$PATH"'`, 5 s
-        timeout, 1 MiB cap (`omb/server/env-path.ts:147-200`), with
+        timeout, 1 MiB cap, with
         `child_env` and `start_new_session=True`. An interactive shell takes
         the terminal's foreground otherwise, and a terminal-run server stops on
-        SIGTTOU (`omb/server/env-path.ts:150-152`).
+        SIGTTOU.
       - Skipped when `$SHELL` is unset or `nologin`, as for a systemd web user.
    3. Known folders that exist: the union of every spec's `known_folders`,
       from engines.md "Finding the binary", plus `~/.npm-global/bin` and every
       `~/.nvm/versions/node/v*/bin`, newest first.
 2. **Candidates.** `shutil.which(name, path=folder)` for each of the spec's
    `cli_names` across the path, in order, keeping every match, so the panel can
-   show "2 copies found" and offer a path override
-   (`omb/server/routes/instances.ts:446-450`). On Windows, `.exe` and `.cmd`
+   show "2 copies found" and offer a path override. On Windows, `.exe` and `.cmd`
    win over an extensionless npm script. Names follow engines.md 1: for
-   example Command Code runs as `command-code`, never `cmd`
-   (`omb/server/drivers/acp/command-code.ts:1-4`).
+   example Command Code runs as `command-code`, never `cmd`.
 3. **Windows shims are resolved, never run through `cmd.exe`.**
    - CreateProcess runs a `.cmd` through `cmd.exe`, which re-parses the
-     arguments (`omb/server/env-path.ts:240-243`).
-   - Port `parseCmdShim` (`omb/server/env-path.ts:381-420`) and
-     `parseNodeShebang` (`omb/server/env-path.ts:422-443`). A PowerShell
-     `-File` shim is followed only to a `.ps1` in the same folder
-     (`omb/server/env-path.ts:329-378`).
+     arguments.
+   - Port `parseCmdShim` and
+     `parseNodeShebang`. A PowerShell
+     `-File` shim is followed only to a `.ps1` in the same folder.
    - **An unrecognised shim is refused** with "OpenAlgo cannot start this copy
      of `<cli>` safely; point it at the program itself".
 4. **Path override.** `ag_engine.cli_path` replaces the search when set. Saving
    it runs the version probe first and refuses a program whose `--version`
-   does not match the spec's pattern, which catches a pasted install line
-   (`omb/server/drivers/acp/core.ts:1396-1420`). Custom ACP stores its whole
+   does not match the spec's pattern, which catches a pasted install line. Custom ACP stores its whole
    command instead (see **Data model**).
-5. **Version.** `<cli> --version`, 8 s, 64 KiB; stderr when stdout is empty
-   (`omb/server/drivers/acp/version-probe.ts:4-9`). ENOENT is "not installed",
+5. **Version.** `<cli> --version`, 8 s, 64 KiB; stderr when stdout is empty. ENOENT is "not installed",
    EACCES or EPERM a permissions sentence, and a timeout is **unknown**, never
-   "not installed" (`omb/server/procs.ts:569-600`). A spec's `node_floor` is
+   "not installed". A spec's `node_floor` is
    checked against the `node` that would run the script.
    - **Which copy is the engine.** The first candidate whose version meets the
      spec's `min_version`. When every copy that answers is older, the first of
@@ -627,8 +613,7 @@ resolve the program, steps 5 and 6 probe it, and step 7 caches the result.
    - `EngineSnapshot`: `kind, installed, path, candidates, version, signed_in
      (true | false | null), account, sign_in_method (subscription | api_key |
      null), confinement (untested | confined | cannot_confine), reason,
-     install_command, sign_in_command, docs_url, checked_at`. This is OpenMausBot's `ProviderSnapshot` cut down
-     (`omb/server/contracts.ts:397-439`); "installed" and "signed in" stay
+     install_command, sign_in_command, docs_url, checked_at`. "Installed" and "signed in" stay
      separate fields.
    - Held in memory for 60 s and published as a whole generation under a real
      lock.
@@ -637,8 +622,7 @@ resolve the program, steps 5 and 6 probe it, and step 7 caches the result.
      and returns `refreshing: true`; the panel polls every 2 s.
    - "Check again", a sign-in or sign-out that ran the CLI at all (its status
      command included) and a path change force a refresh. Status answers are
-     never cached across a sign-in or sign-out
-     (`omb/server/cli-probe-cache.ts:4`).
+     never cached across a sign-in or sign-out.
 8. **The commands shown on a server are the real ones.**
    - When the process user is not the person at the keyboard, the panel
      prints `sudo -u <user> env HOME=<home> <absolute path> auth login`. The
@@ -665,11 +649,8 @@ resolve the program, steps 5 and 6 probe it, and step 7 caches the result.
      listing's `command_shell` (`powershell` or `sh`) tells the panel which
      shell to name.
 
-Skipped from OpenMausBot: the persistent probe cache keyed by inode
-(`omb/server/cli-probe-cache.ts`), the probe queue and back-off states
-(`omb/server/harness/probe-hold.ts`), status seeding at boot, app-managed npm
-prefixes and downloads, and the bot sandbox detector
-(`omb/server/bot-box/detect.ts`).
+Skipped on purpose: a persistent probe cache keyed by inode, a probe queue and back-off states, status seeding at boot, app-managed npm
+prefixes and downloads, and a sandbox detector.
 
 ### Engine runners
 
@@ -684,14 +665,12 @@ interrupt() -> None                 the protocol's own stop, if it has one
 Rules for every runner:
 
 - **One process per turn.** The next turn resumes from the stored cursor.
-  OpenMausBot's warm processes, spares and launch slots are skipped
-  (`omb/server/drivers/claude.ts:1077-1123,1915`,
-  `omb/server/drivers/codex-process.ts:8-56`).
+  Warm processes, spares and launch slots are skipped.
 - **One turn per conversation.** The run registry claims the conversation id
   under a real lock; a second `chat/stream` gets 409 "A reply is still running
   in this conversation". The claim is released only after the previous child
   has been reaped, so a turn sent right after Stop never resumes a session the
-  old process still holds (`omb/server/drivers/claude.ts:863-868`).
+  old process still holds.
 - **Limits.** `MAX_ENGINE_PROCESSES = 2`. `MAX_ENGINE_TURN_SECONDS = 900` in
   every worker mode, because the agno deadline is gthread-only
   (`services/agent/stream.py:1438`); on expiry the runner interrupts, then
@@ -703,8 +682,7 @@ Rules for every runner:
 The turn input for every engine:
 
 - **System prompt.** The same `prompts.py` assembly an agno turn gets, minus
-  agno-only sections. Delivered per protocol: a 0600 file for Claude Code
-  (`omb/server/drivers/claude.ts:954`), `developerInstructions` for Codex, and
+  agno-only sections. Delivered per protocol: a 0600 file for Claude Code, `developerInstructions` for Codex, and
   the spec's `prompt_text` hook for ACP (prepended to the first message for
   most; `_meta.antigravity.systemPrompt.append` for Antigravity, engines.md 1,
   Antigravity).
@@ -714,8 +692,7 @@ The turn input for every engine:
   `oa_<sha256(conversation_id)[:8]>`. It is reserved, stable across a
   conversation's resumed turns, and never `openalgo`.
 
-**Claude Code** (`claude.py`). The spawn line, after
-`omb/server/drivers/claude.ts:891-1213`:
+**Claude Code** (`claude.py`). The spawn line:
 
 ```
 claude -p --output-format stream-json --input-format stream-json --verbose
@@ -729,36 +706,30 @@ claude -p --output-format stream-json --input-format stream-json --verbose
 ```
 
 - **Built-ins off.** `--tools ""` from 2.1.257 (M3 needs 2.1.299 for the
-  file-mention switch). OpenMausBot marks that floor
-  "Not bisected" and passes the flag only on tool-free background calls
-  (`omb/server/drivers/claude-cli-version.ts:18-19`,
-  `omb/server/drivers/claude-background.ts:22-23`), so "built-ins off, MCP
+  file-mention switch). That floor is not
+  bisected, and the flag was known to work only on tool-free calls, so "built-ins off, MCP
   tools on" has never run on a real CLI. The Claude smoke script proves it
   before M4 exits.
-- **Hooks off.** `--settings` with `disableAllHooks:true`, as OpenMausBot's
-  background calls pass it (`omb/server/drivers/claude-background.ts:12,22`):
+- **Hooks off.** `--settings` with `disableAllHooks:true`:
   a flag, not a write to the CLI home. A user hook is a shell command
-  (`omb/server/drivers/claude.ts:1068`) that would receive prompts and, for
+  that would receive prompts and, for
   PostToolUse, the bridge's results. A CLI that rejects the flag is refused
   with "Update Claude Code".
 - **Personal instructions.** `claudeMdExcludes` in the same settings lists
-  `<home>/.claude/CLAUDE.md` and `<home>/.claude/rules/**`, as OpenMausBot
-  isolates them (`omb/server/drivers/claude.ts:1063`). The smoke script checks
+  `<home>/.claude/CLAUDE.md` and `<home>/.claude/rules/**`. The smoke script checks
   it holds; where it does not, the panel says personal instructions load.
-- **No `--setting-sources`.** OpenMausBot's isolation flag forced it to copy
-  auth settings out of `~/.claude/settings.json`
-  (`omb/server/drivers/claude.ts:160-183`), which is compliance rule 1.
+- **No `--setting-sources`.** That isolation flag would force copying auth
+  settings out of `~/.claude/settings.json`, which compliance rule 1 forbids.
 - **No `--permission-prompt-tool`.** With built-ins off and every bridge tool
   allowed, a headless run denies anything unlisted. The bridge asks the
   trader.
 - **`--max-turns`** where the installed version accepts it (the smoke script
   records it); the bridge's cap applies regardless.
-- **stdin.** One NDJSON user message (`omb/server/drivers/claude.ts:567-583`),
+- **stdin.** One NDJSON user message,
   closed once the `result` frame arrives.
-- **Stop.** No protocol interrupt, so stop kills the tree
-  (`omb/server/drivers/claude.ts:1714-1721`).
+- **Stop.** No protocol interrupt, so stop kills the tree.
 - **Environment additions:** `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`,
-  `CLAUDE_CODE_DISABLE_CRON=1` (`omb/server/drivers/claude.ts:1067`),
+  `CLAUDE_CODE_DISABLE_CRON=1`,
   `DISABLE_AUTOUPDATER=1`, and an MCP tool timeout above the approval timeout
   (`MCP_TOOL_TIMEOUT`, checked by the smoke script).
 
@@ -767,13 +738,11 @@ overrides:
 
 - **Tool surface off:** `features.shell_tool=false`,
   `features.unified_exec=false`, `features.view_image=false`,
-  `web_search="disabled"` (`omb/server/drivers/codex-guest.ts:17-19`);
+  `web_search="disabled"`;
   `features.browser_use=false`, `features.browser_use_external=false`,
   `features.computer_use=false`, `features.plugins=false` and the bundled
-  browser and computer plugins disabled
-  (`omb/server/drivers/codex-tool-surface.ts:4-16`); and the rest of the
-  tool-free feature list, `hooks` and `shell_snapshot` included
-  (`omb/server/drivers/codex-background-text.ts:89-94`).
+  browser and computer plugins disabled; and the rest of the
+  tool-free feature list, `hooks` and `shell_snapshot` included.
 - **Commands outside the tool surface off:** `-c notify=[]`.
 - **Subagents and questions off:**
   `features.multi_agent_v2={ enabled = false, disable_native_tools = true }`
@@ -786,16 +755,15 @@ overrides:
   Test, which then fails.
 - **The bridge:** `mcp_servers.<bridge>.command` and `.args`
   (`[-I, <bridge_child.py>]`), `.env_vars=["OA_BRIDGE_ADDR","OA_BRIDGE_TOKEN"]`
-  (names only, values in the child's environment,
-  `omb/server/drivers/codex-mcp-mount.ts:24-35`), and `.tool_timeout_sec`
+  (names only, values in the child's environment), and `.tool_timeout_sec`
   above the approval timeout.
 - **Ambient MCP servers off.** `codex app-server` loads every
   `[mcp_servers.*]` in the user's `config.toml`. A trader's filesystem server,
   or OpenAlgo's own `mcp/mcpserver.py`, would sit beside the bridge, and its
   read-hinted tools would run without any approval.
-  - **First choice:** `--ignore-user-config`, which OpenMausBot's tool-free
-    `codex exec` calls use to drop MCP servers, plugins, notify and profiles
-    while keeping the login (`omb/server/drivers/codex-background-text.ts:1-4`).
+  - **First choice:** `--ignore-user-config`, which drops MCP servers,
+    plugins, notify and profiles from tool-free `codex exec` calls while
+    keeping the login.
     The Codex smoke script checks whether `app-server` accepts it; the spec
     uses it only where it does. Built: `app-server --help` does not list it
     (codex-cli 0.169.0 to 0.174.0), so the check below is the mechanism.
@@ -804,19 +772,16 @@ overrides:
     configuration. OpenAlgo keeps from it only the `mcp_servers` keys with
     their `enabled` flags, `notify`, `features`, `web_search` and the sandbox.
     Everything else, including any `env` or header value, is dropped at parse
-    time and never logged; OpenMausBot also treats this response as sensitive
-    (`omb/server/drivers/codex.ts:596`).
+    time and never logged, because this response is sensitive.
   - If an enabled server other than the bridge is present, the process is
     stopped and launched once more with `-c mcp_servers.<name>.enabled=false`
     for each such name, using the inline-table form for names outside
-    `[A-Za-z0-9_-]` (`omb/server/drivers/codex-mcp-names.ts:47-54`; the
-    disabling pattern is tested at `omb/server/drivers/codex.test.ts:318-330`).
+    `[A-Za-z0-9_-]`.
     The names are kept in memory for the process lifetime only.
   - The reserved bridge name means a `-c` command override never lands on a
-    same-named `url` table, which Codex rejects as invalid configuration
-    (`omb/server/drivers/codex-mcp-names.ts:1-3`).
+    same-named `url` table, which Codex rejects as invalid configuration.
 
-The JSON-RPC sequence, after `omb/server/drivers/codex.ts:1173-1345`:
+The JSON-RPC sequence:
 
 1. `initialize {clientInfo, capabilities:{experimentalApi:true}}`, then
    `initialized`.
@@ -875,14 +840,13 @@ Engine approvals are answered by policy:
 | `item/permissions/requestApproval` | decline |
 | `mcpServer/elicitation/request` for the bridge | accept (the bridge asks the trader itself) |
 | `item/tool/requestUserInput` | decline in v1 |
-| anything else | error `-32601` (`omb/server/drivers/codex.ts:724-857`) |
+| anything else | error `-32601` |
 
 With no environment a command or file approval cannot even be asked for: any
 `commandExecution` or `fileChange` item, declined or not, is a breach.
 
-Other Codex details: stop is `turn/interrupt`, 750 ms, then a tree kill
-(`omb/server/drivers/codex.ts:646-668`); 60 s per RPC and 180 s for start-up
-methods (`omb/server/drivers/codex-process.ts:72-74`); the engines.md 3 Codex
+Other Codex details: stop is `turn/interrupt`, 750 ms, then a tree kill; 60 s per RPC and 180 s for start-up
+methods; the engines.md 3 Codex
 port list applies.
 
 **ACP** (`acp/core.py`, engines.md 2 in order, for all 18 ACP engines):
@@ -897,7 +861,7 @@ port list applies.
    during a turn.
 4. `session/load`, or the spec's `resume_method` (`session/resume` for
    DeepSeek and Antigravity), with `{sessionId, cwd, mcpServers}`, dropping
-   `_meta.isReplay` updates (`omb/server/drivers/acp/core.ts:688,709-780`);
+   `_meta.isReplay` updates;
    `session/new` when the session is not found.
 5. The spec's `configure_session` hook sets mode, model and effort. A value
    set for confinement must come back in the echoed `currentModeId` or
@@ -911,27 +875,22 @@ port list applies.
    outlive the turn and land in the CLI's own config.
 9. Vendor question methods (`_x.ai/ask_user_question`, `cursor/ask_question`)
    are refused through the spec's `vendor_requests` hook; anything else gets
-   `-32601` (`omb/server/drivers/acp/core.ts:558-561`).
-10. Stop: `session/cancel`, 5 s, tree kill
-    (`omb/server/drivers/acp/core.ts:1033-1046`). `session/close` when
+   `-32601`.
+10. Stop: `session/cancel`, 5 s, tree kill. `session/close` when
     advertised.
 
 Each per-engine module ports its engines.md 1 Quirks column and engines.md 3
 "Port, per engine" as hooks, for example: DeepSeek's permission requests carry
-only `toolCallId` and are merged with details from earlier `tool_call` updates
-(`omb/server/drivers/acp/deepseek.ts:380-399`); Hermes's re-sent reply is
+only `toolCallId` and are merged with details from earlier `tool_call` updates; Hermes's re-sent reply is
 dropped (engines.md 1, Hermes); Grok's `session/load` that never answers is
 treated as loaded after 2 s of quiet; and each engine's `-32000` meaning is
 classified as signed out or rate limited.
 
 ### Confinement
 
-This section implements non-negotiables 22 and 23 for every engine. OpenMausBot
-confines only Claude Code and Codex: they are its only drivers that declare
-`guestTurns: "confined"` (`omb/server/contracts.ts:311-312`,
-`omb/server/drivers/claude.ts:1878`, `omb/server/drivers/codex.ts:1521`), and
-its ACP core refuses native tool narrowing for every engine but Grok
-(`omb/server/drivers/acp/core.ts:852-854`). So confinement for 17 of the 18 ACP
+This section implements non-negotiables 22 and 23 for every engine. Claude
+Code and Codex have known ways to run confined, and among the ACP engines only
+Grok accepts native tool narrowing. So confinement for 17 of the 18 ACP
 engines is new work, proven per engine by its batch spike.
 
 **Four layers.**
@@ -942,7 +901,7 @@ engines is new work, proven per engine by its batch spike.
    reserved name.
 2. **Launch checks, every turn.** Whatever the CLI reports about its own
    surface is checked before the prompt: Claude's `system/init` tool list must
-   be exactly the bridge's (`omb/server/drivers/claude.ts:1342-1348`); Codex's
+   be exactly the bridge's; Codex's
    `config/read` and `thread/start` as above; an ACP mode or option set for
    confinement must be echoed back. Any mismatch refuses the turn.
 3. **The tripwire, every turn.** `bridge_calls.is_bridge_call(update, run)` is
@@ -986,15 +945,13 @@ engines is new work, proven per engine by its batch spike.
      the child environment so this stays rare.
 
 **Answering ACP permission requests.** The default is reject, chosen by kind,
-never by position, or `cancelled` when no reject option exists
-(`omb/server/drivers/acp/core.ts:558-683`). Bridge tools are pre-allowed in the
+never by position, or `cancelled` when no reject option exists. Bridge tools are pre-allowed in the
 CLI wherever the spec can do so (OpenCode's policy, Copilot's launch file), so
 every request that arrives is rejected. Where a spec cannot, a request is
 allowed once only when its `toolCallId` was announced in this session by a
 `tool_call` update that `is_bridge_call` accepts. The agent-supplied title is
-never enough on its own: OpenMausBot matches `toolCall.title`
-(`omb/server/drivers/acp/core.ts:593`), and some agents build that title from
-model text.
+never enough on its own: some agents build `toolCall.title` from model
+text.
 
 **Per engine.** Launch arguments are in engines.md 1. "Spike" is what the
 engine's batch must show against the real CLI before its spec ships
@@ -1005,23 +962,23 @@ engine's batch must show against the real CLI before its spec ships
 | --- | --- | --- | --- |
 | Claude Code | `--tools ""`, `--strict-mcp-config`, hooks off; init list checked every turn | `--mcp-config` file | `--tools ""` keeps MCP tools; `--settings` honoured |
 | Codex | features, subagents, questions and web search off, no execution environment on any turn, read-only sandbox, `notify=[]`, ambient servers off; `config/read` checked every turn | `-c mcp_servers.<bridge>` | `--ignore-user-config` on `app-server` (not offered); `environments: []` refuses `apply_patch` without a read |
-| Grok Build | `--permission-mode default`; `session/new` `_meta.agentProfile` with `injectDefaultTools:false`, `discoverSkills:false`, and only `search_tool` and `use_tool`, which Grok needs to reach MCP tools (`omb/server/drivers/acp/grok.ts:343-367,564-570`) | ACP `mcpServers` | the profile holds on the installed version (OpenMausBot verified only 1.0.41, `:346-349`); `search_tool` reaches only MCP tools |
-| OpenCode | `OPENCODE_PERMISSION` with `"*":"deny"` plus an explicit deny for each named permission, and allow for the bridge's tools only; `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1`, `OPENCODE_DISABLE_PROJECT_CONFIG=1` (`omb/server/drivers/acp/opencode-go.ts:763,767`) | ACP `mcpServers` | a shell and a file read are denied; servers from OpenCode's own config fall under `*` |
-| GitHub Copilot | `allow_all` stays off and `COPILOT_ALLOW_ALL` never reaches it, so every tool asks (`omb/server/drivers/acp/copilot.ts:6,200-202`) | launch file, `--additional-mcp-config @<run>/copilot-mcp.json`, with `mcpServers: []` over ACP (`:249-270`) | reads ask; servers from Copilot's own config are absent or ask |
-| Cursor | no `--force`, no `--auto-review` (`omb/server/drivers/acp/cursor.ts:504-507`) | ACP `mcpServers` | reads ask; whether the bridge needs `--approve-mcps`, and whether that flag also approves servers from Cursor's own config |
-| Kimi Code | `session/set_mode` to the advertised asking mode on every session, because a session reports `default` while running config.toml's yolo (`omb/server/drivers/acp/kimi.ts:615-629`) | ACP `mcpServers` | reads ask in that mode |
-| Qwen Code | `--approval-mode default` sent explicitly; 0.24 starts in `auto` without it (`omb/server/drivers/acp/qwen.ts:199-207`) | ACP `mcpServers` | reads ask |
-| Gemini CLI | `--approval-mode default`, never `--yolo` or `auto_edit` (`omb/server/drivers/acp/gemini.ts:30-35`) | ACP `mcpServers` | reads ask; OpenMausBot never ran it live (`:1-5`) |
-| Mistral Vibe | `session/set_mode ask` every session, refused when `ask` is not offered, since 3.1.2 acknowledges an unoffered mode and keeps its own (`omb/server/drivers/acp/mistral-vibe.ts:205-224`) | ACP `mcpServers` | reads ask |
-| Command Code | `session/set_mode default` every session (`omb/server/drivers/acp/command-code.ts:27,112-119`) | ACP `mcpServers` | reads ask |
-| Cline | `--auto-approve false` (`omb/server/drivers/acp/cline.ts:119`) | settings file through `CLINE_MCP_SETTINGS_PATH`, which also replaces Cline's own servers; ACP `mcpServers` are recorded but not connected (`:193-216`) | reads ask |
-| Kiro | `set_config_option autopilot off`, because sessions start on (`omb/server/drivers/acp/kiro.ts:7,116-125`) | ACP `mcpServers` | reads ask; whether Kiro's own hooks, which are commands, stay unserved without `_meta.kiro.hooks` (`:27-28`); `fetch_cloud_config`, Kiro reading its own cloud settings (`:30,69`), is its one vendor-internal tool |
-| Devin | `set_config_option mode ask`; `--permission-mode` does not reach an ACP session (`omb/server/drivers/acp/devin.ts:5-10,144-154`) | ACP `mcpServers` | reads ask in `ask` |
-| Hermes | `session/set_mode` to the advertised asking mode (`omb/server/drivers/acp/hermes.ts:462-473`); its MCP trust ask arrives as kind `execute` and is normalised by a hook (`omb/server/drivers/acp/hermes-mcp-trust.ts:3-6`) | ACP `mcpServers` | reads ask |
-| Factory Droid | `session/set_mode normal`, its strictest, which "auto-approves reads only" (`omb/server/drivers/acp/droid.ts:162`) | ACP `mcpServers` | a lever that makes reads ask; ships as "cannot be confined yet" without one |
-| OMP | none known: OpenMausBot sets no mode (`omb/server/drivers/acp/omp.ts`) | ACP `mcpServers` | an advertised mode in which every tool asks; ships as "cannot be confined yet" without one |
-| DeepSeek Harness | dsh runs tools in a workspace-write sandbox and asks to escalate; OpenMausBot's LLM reviewer for those asks is not ported (`omb/server/drivers/acp/dsh-approval-plugin.ts:2`) | ACP `mcpServers` | reads outside the working folder ask, and escalations arrive as ACP permission requests without OpenMausBot's plugin |
-| Antigravity | mode stays `default`, with `yolo` and `auto_edit` refused (`omb/server/drivers/antigravity-acp.ts:794-798`); it expects the client's file system (`omb/server/drivers/antigravity.ts:212`), which OpenAlgo never advertises | ACP `mcpServers` | without client `fs`, its file tools are absent or ask |
+| Grok Build | `--permission-mode default`; `session/new` `_meta.agentProfile` with `injectDefaultTools:false`, `discoverSkills:false`, and only `search_tool` and `use_tool`, which Grok needs to reach MCP tools | ACP `mcpServers` | the profile holds on the installed version (verified only on 1.0.41); `search_tool` reaches only MCP tools |
+| OpenCode | `OPENCODE_PERMISSION` with `"*":"deny"` plus an explicit deny for each named permission, and allow for the bridge's tools only; `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1`, `OPENCODE_DISABLE_PROJECT_CONFIG=1` | ACP `mcpServers` | a shell and a file read are denied; servers from OpenCode's own config fall under `*` |
+| GitHub Copilot | `allow_all` stays off and `COPILOT_ALLOW_ALL` never reaches it, so every tool asks | launch file, `--additional-mcp-config @<run>/copilot-mcp.json`, with `mcpServers: []` over ACP | reads ask; servers from Copilot's own config are absent or ask |
+| Cursor | no `--force`, no `--auto-review` | ACP `mcpServers` | reads ask; whether the bridge needs `--approve-mcps`, and whether that flag also approves servers from Cursor's own config |
+| Kimi Code | `session/set_mode` to the advertised asking mode on every session, because a session reports `default` while running config.toml's yolo | ACP `mcpServers` | reads ask in that mode |
+| Qwen Code | `--approval-mode default` sent explicitly; 0.24 starts in `auto` without it | ACP `mcpServers` | reads ask |
+| Gemini CLI | `--approval-mode default`, never `--yolo` or `auto_edit` | ACP `mcpServers` | reads ask; not yet run live |
+| Mistral Vibe | `session/set_mode ask` every session, refused when `ask` is not offered, since 3.1.2 acknowledges an unoffered mode and keeps its own | ACP `mcpServers` | reads ask |
+| Command Code | `session/set_mode default` every session | ACP `mcpServers` | reads ask |
+| Cline | `--auto-approve false` | settings file through `CLINE_MCP_SETTINGS_PATH`, which also replaces Cline's own servers; ACP `mcpServers` are recorded but not connected | reads ask |
+| Kiro | `set_config_option autopilot off`, because sessions start on | ACP `mcpServers` | reads ask; whether Kiro's own hooks, which are commands, stay unserved without `_meta.kiro.hooks`; `fetch_cloud_config`, Kiro reading its own cloud settings, is its one vendor-internal tool |
+| Devin | `set_config_option mode ask`; `--permission-mode` does not reach an ACP session | ACP `mcpServers` | reads ask in `ask` |
+| Hermes | `session/set_mode` to the advertised asking mode; its MCP trust ask arrives as kind `execute` and is normalised by a hook | ACP `mcpServers` | reads ask |
+| Factory Droid | `session/set_mode normal`, its strictest, which "auto-approves reads only" | ACP `mcpServers` | a lever that makes reads ask; ships as "cannot be confined yet" without one |
+| OMP | none known | ACP `mcpServers` | an advertised mode in which every tool asks; ships as "cannot be confined yet" without one |
+| DeepSeek Harness | dsh runs tools in a workspace-write sandbox and asks to escalate; an LLM reviewer for those asks is never used | ACP `mcpServers` | reads outside the working folder ask, and escalations arrive as ACP permission requests, with no plugin |
+| Antigravity | mode stays `default`, with `yolo` and `auto_edit` refused; it expects the client's file system, which OpenAlgo never advertises | ACP `mcpServers` | without client `fs`, its file tools are absent or ask |
 | Custom ACP | rejection by default and the tripwire only | ACP `mcpServers` | nothing in advance: the user runs the Test on their own command |
 
 ### Mapping engine events onto frames
@@ -1055,8 +1012,7 @@ OpenAlgo's MCP server for engines, and the only tool surface an engine has.
 - **`bridge_child.py`.** Imports nothing from OpenAlgo; launched as
   `sys.executable -I bridge_child.py`. Speaks MCP over stdio by hand:
   `initialize`, `notifications/initialized`, `ping`, `tools/list` and
-  `tools/call`, with unknown methods answered `-32601`
-  (`omb/server/drivers/agents-mcp.ts:39-76` does the same with no SDK). Each
+  `tools/call`, with unknown methods answered `-32601`, and no MCP SDK. Each
   request is forwarded to the host as one length-prefixed JSON message, after
   a handshake that proves `OA_BRIDGE_TOKEN`. It exits on stdin EOF.
 - **`bridge_host.py`.**
@@ -1277,12 +1233,12 @@ user's tutorial
     `McpServerSpec` and builds it from the connector modules plus the rows through a
     `LockedTTLCache` (30 s), dropped on every write.
   - Header values live in `ag_secret` as `mcp:<key>:header:<Header-Name>`,
-    Fernet-encrypted with a fingerprint, as web search keys are.
+    sealed with a fingerprint, as web search keys are.
   - Listings return header **names** only. On edit, `true` means "keep the
-    saved value" (`omb/server/mcp-registry.ts:280`).
+    saved value".
 - **URL policy.**
   - https, or http to a loopback host only.
-  - No credentials in the URL (`omb/server/mcp-registry.ts:214-225`).
+  - No credentials in the URL.
   - The metadata hosts are refused through the existing base URL guard
     (`blueprints/agent.py:157-169,341`).
   - Keys match `_KEY_PATTERN` (`services/agent/mcp/registry.py:55`).
@@ -1298,7 +1254,7 @@ user's tutorial
   - `PATCH {enabled:true}` is refused unless the last test passed against the
     current URL and headers. Any change to either clears it.
   - Secret values echoed in tool names or descriptions are redacted, and at
-    most 100 tools are listed (`omb/server/mcp-probe.ts:102-113`).
+    most 100 tools are listed.
 - **Trust is per tool and starts at none.**
   - After a test, the operator ticks the tools that may run without approval.
     The server's `readOnlyHint` is shown as a suggestion and never applied on
@@ -1317,8 +1273,7 @@ user's tutorial
   <name> <url> [--header "K: V"]`, an `{"mcpServers": {...}}` block with URL
   entries, or a vendor's `connector.json` (schema_version 1, its first server,
   or a choice when it lists several). stdio entries are refused with a sentence. `$VAR`, `${VAR}` and
-  `YOUR_API_KEY` placeholders are flagged and never saved as written
-  (`omb/src/lib/mcp-paste.ts:320-330`). The server validates again.
+  `YOUR_API_KEY` placeholders are flagged and never saved as written. The server validates again.
 
 **Both kinds.**
 
@@ -1445,11 +1400,9 @@ documents.
 
 **Status, for every engine, by asking the CLI** (engines.md 4):
 
-- a status command: Claude Code `claude auth status --json` (`loggedIn`;
-  `omb/server/drivers/claude-auth-status.ts:9-39`), Codex `codex login status`
-  (`omb/server/drivers/codex-login.ts:22-45`), Grok `grok models` with
+- a status command: Claude Code `claude auth status --json` (`loggedIn`), Codex `codex login status`, Grok `grok models` with
   "not authenticated" required twice in a row because the CLI refreshes inside
-  the first call (`omb/server/drivers/acp/grok-sign-in.ts:10-30`), Cursor
+  the first call, Cursor
   `cursor-agent status --format json`;
 - otherwise the standard ACP probe: spawn with the turn's environment,
   `initialize`, `session/new {cwd: <probe folder>, mcpServers: []}`; a `-32000`
@@ -1464,13 +1417,11 @@ documents.
 | --- | --- | --- |
 | `terminal` | shows the exact command, server-correct (see **Discovery**) | Claude Code always (compliance 2); OpenCode, Factory Droid, Hermes, Cline, Qwen Code, OMP; and every candidate below until its batch proves a code or link |
 | `device` | starts the vendor's own login and shows only its code and link | Codex `codex login --device-auth`, Grok `grok login --device-auth`, Kimi `kimi login`, Cursor `cursor-agent login` with `NO_OPEN_BROWSER=1`; candidates proven per batch: Copilot `copilot login`, Kiro `kiro-cli login`, Devin `devin auth login`, Command Code `cmd login` |
-| `acp_browser` | sends `authenticate {methodId:"browser-auth"}`; the CLI opens the browser on its own machine (`omb/server/drivers/acp/mistral-vibe.ts:7-11`), so only for a direct loopback request; otherwise a sentence | Mistral Vibe |
-| `pasted_code` | starts `agy acp --login`, which prints a Google link and waits for a code (`omb/server/drivers/antigravity-native-login.ts:35-37`); shows the link; OpenAlgo never forwards the pasted code (decision 13), so the panel shows the terminal command | Antigravity |
+| `acp_browser` | sends `authenticate {methodId:"browser-auth"}`; the CLI opens the browser on its own machine, so only for a direct loopback request; otherwise a sentence | Mistral Vibe |
+| `pasted_code` | starts `agy acp --login`, which prints a Google link and waits for a code; shows the link; OpenAlgo never forwards the pasted code (decision 13), so the panel shows the terminal command | Antigravity |
 | `none` | shows how the CLI is set up; status by the ACP probe | DeepSeek Harness (key configured in dsh itself), Custom ACP |
 
-**Device and link logins** (`device_login.py`), after
-`omb/server/drivers/device-auth.ts:118-166` and
-`omb/shared/device-sign-in.ts:11-71`:
+**Device and link logins** (`device_login.py`):
 
 1. **Status before login.** A working login is not replaced unless the
    operator asks to start over; for Cursor this matters doubly, because
@@ -1482,7 +1433,7 @@ documents.
    spec's `link_hosts` (Codex `auth.openai.com`; Grok `x.ai` and `grok.com`
    with only `user_code` in the query; Kimi `kimi.com` and `kimi.ai`; Cursor
    `cursor.com`), and the code must match the spec's pattern. Anything else is
-   a failure sentence (`omb/server/drivers/acp/grok.ts:57-68`).
+   a failure sentence.
 4. **The code goes only to the polling route.** Never logged, never in a chat
    frame. The login's output stays in its bounded in-memory buffer.
 5. **Completion.** On exit the status is asked again, discovery refreshes, and
@@ -1491,7 +1442,7 @@ documents.
    `grok logout`, ACP `logout` for Antigravity), then asks the status again.
    Otherwise the panel shows the vendor's own command.
 7. **Old CLI.** A CLI without the login flag gets "Update <title> on the
-   server" (`omb/server/drivers/acp/grok.ts:57-60`).
+   server".
 
 On a self-hosted server, Codex signed in with ChatGPT and used as an engine is
 one way to reach a ChatGPT plan; the transferred Sign in with ChatGPT below is
@@ -1506,13 +1457,10 @@ ensure_ready, status, start_login, login_status, cancel_login, forget,
 is_subscription_model, billing_mode, apply_billing
 ```
 
-That way `builder.py` and the four routes change little. Its inside ports
-the flow of `omb/server/drivers/chatgpt-plan-auth.ts:239-446`, with
-attribution, and nothing else: OpenMausBot runs plan turns through Codex
-app-server (`authMode: "chatgpt-plan"`, `omb/server/drivers/codex.ts:80-93`,
-and `omb/server/drivers/codex-plan-token.ts`), which OpenAlgo does not need,
-because OpenAI documents direct inference and the Codex route is an
-alternative, not a requirement.
+That way `builder.py` and the four routes change little. Its inside is a
+ported sign-in flow, with attribution, and nothing else. Plan turns go
+direct, not through Codex app-server, because OpenAI documents direct
+inference and the Codex route is an alternative, not a requirement.
 
 Facts from OpenAI's Sign in with ChatGPT documentation
 (`developers.openai.com/siwc/token-sharing-open-source/`) that this section
@@ -1526,8 +1474,7 @@ later sign-ins may vary the port only); access tokens last one hour
   - A loopback listener runs on a real thread using
     `runtime.original("socket")`, for at most 15 minutes and one valid
     request. It binds `127.0.0.1:1455` and falls back to `127.0.0.1:0` when
-    that port is taken (`omb/server/drivers/chatgpt-plan-auth.ts:279-283`
-    binds port 0). The host is always `127.0.0.1`, never `localhost`.
+    that port is taken. The host is always `127.0.0.1`, never `localhost`.
   - The browser goes to `https://auth.openai.com/api/accounts/authorize` with
     `client_id` (the stored one, or `dynamic_agent_client` on first sign-in),
     `ext_agent_host_id` (a `urn:uuid` kept in `ag_setting`),
@@ -1611,15 +1558,14 @@ later sign-ins may vary the port only); access tokens last one hour
   configuration, with an origin check, and the refresh token is posted to it,
   up to two tries. Tokens are cleared locally either way. If revocation is not
   confirmed, the route returns `revoked:false` and a sentence pointing at
-  ChatGPT Settings (`omb/server/drivers/chatgpt-plan-auth.ts:419-446`).
+  ChatGPT Settings.
 - **Where it can start.**
   - `POST /chatgpt/login` is refused with 403 unless the peer is loopback
     **and** no forwarding header is present (`X-Forwarded-For`, `X-Real-IP`,
-    `Forwarded`, `CF-Connecting-IP`). nginx makes every request look loopback
-    (`omb/server/routes/instances.ts:399-406`).
+    `Forwarded`, `CF-Connecting-IP`). nginx makes every request look loopback.
   - The refusal sentence points at the transferred sign-in below.
   - OpenAI's own docs say not to use the dynamic local client in a paid hosted
-    service (`omb/docs/verification/chatgpt-plan.md:58-59`).
+    service.
 - **Remote servers and Docker: sign in locally, then transfer.** OpenAI's
   documentation says a `127.0.0.1` callback "reaches the computer running the
   browser, not the remote VM. Complete OAuth locally", then move the protected
@@ -1648,26 +1594,23 @@ later sign-ins may vary the port only); access tokens last one hour
     when the borrowed flow is removed. The Codex engine stays a separate
     route for servers that have it.
 
-### What this skips from OpenMausBot
+### What this skips
 
 - **Engine processes:** prestart spares, keep-warm forks, warm app-servers,
   shared ACP processes, launch slots, steer grace timers, idle reaping.
 - **Approval settings:** the approval-mode matrix (`ask`, `edits`, `auto`,
-  `full`, `custom`) and command grants
-  (`omb/packages/phone-protocol/src/approval-mode.ts:5-35`). OpenAlgo has one
+  `full`, `custom`) and command grants. OpenAlgo has one
   mode: built-ins off or asking-and-rejected, bridge tools on, orders asked.
 - **Accounts and hosting:** named accounts, several accounts per engine, Cloud
   boxing, lent computers, phone pairing, bot ownership of MCP servers,
   Composio, MCP Apps.
 - **Probing machinery:** the persistent probe cache, probe queue, back-off
   states and status seeding.
-- **Install and update:** installing or updating CLIs
-  (`omb/server/engine-install.ts`), Antigravity's managed runtime, and
+- **Install and update:** installing or updating CLIs, Antigravity's managed runtime, and
   `claude --help` flag sniffing beyond the version floors.
-- **ChatGPT plan extras:** plan turns through Codex app-server
-  (`omb/server/drivers/codex.ts:80-93`, `omb/server/drivers/codex-plan-token.ts`),
+- **ChatGPT plan extras:** plan turns through Codex app-server,
   the cross-process credential lock (one worker) and
-  `server/chatgpt-plan-migration.ts`.
+  credential migration.
 - **Connector extras:** health files and 6-hour rechecks. The client's circuit
   breaker covers it (`services/agent/mcp/client.py:32-41`).
 - **The engines.md 3 skip list**, for every engine.
@@ -1676,45 +1619,42 @@ later sign-ins may vary the port only); access tokens last one hour
 
 All of these break a rule:
 
-| OpenMausBot code | What it does | Rule |
+| Pattern | What it does | Rule |
 | --- | --- | --- |
 | every "DO NOT COPY" cell of engines.md 1 and 4 | reads another CLI's token, credential, keychain or `.env` file | 1 |
-| `omb/server/plan-usage.ts` (117, 121-125, 722-861) | reads Claude, Codex, Grok and OpenCode tokens and the Keychain for usage meters | 1 |
-| `omb/server/drivers/claude.ts:160-183` (`readClaudeAuthSettings`) | copies auth values out of `~/.claude/settings.json` | 1 |
-| `omb/server/drivers/acp/cline.ts:22,129` (`savedProvider`) | copies an API key out of Cline's saved settings into the child | 1 |
-| `omb/server/drivers/codex-mcp-names.ts:32-45` (`codexConfigMcp`) | reads `config.toml`, which can hold server secrets; OpenAlgo asks `config/read` for names instead | 1 |
-| `omb/server/drivers/acp/grok.ts:288` (`grokInheritedProfile`) | reads Grok's `config.toml` and profile files | 5 (OpenAlgo passes its own profile and reads none) |
-| `omb/server/drivers/claude-login-auth.ts` | Claude sign-in inside the app | 2 |
-| `omb/server/drivers/codex-shared-home.ts:84-89,149-168` | links the person's Codex login into an app folder | 1, 5 |
-| `omb/server/drivers/acp/grok.ts:389` (`ensureGrokSteer`) | writes `~/.grok/config.toml` | 5 |
-| `omb/server/drivers/acp/dsh-approval-plugin.ts` | an LLM reviewer that replaces the human approval | 24 |
-| `omb/server/drivers/antigravity-cli-release.ts` | downloads and updates the Antigravity CLI | no automatic installation |
-| `omb/server/setup-import.ts:131-134` | imports MCP servers, with their headers, from other apps' configs | 1 |
+| Usage meters from tokens | reads Claude, Codex, Grok and OpenCode tokens and the Keychain for usage meters | 1 |
+| Copying Claude's auth settings | copies auth values out of `~/.claude/settings.json` | 1 |
+| Copying Cline's saved key | copies an API key out of Cline's saved settings into the child | 1 |
+| Reading Codex's `config.toml` | reads `config.toml`, which can hold server secrets; OpenAlgo asks `config/read` for names instead | 1 |
+| Reading Grok's profile | reads Grok's `config.toml` and profile files | 5 (OpenAlgo passes its own profile and reads none) |
+| In-app Claude sign-in | Claude sign-in inside the app | 2 |
+| Linking the Codex login | links the person's Codex login into an app folder | 1, 5 |
+| Writing Grok's config | writes `~/.grok/config.toml` | 5 |
+| An LLM approval reviewer | an LLM reviewer that replaces the human approval | 24 |
+| Self-updating Antigravity | downloads and updates the Antigravity CLI | no automatic installation |
+| Importing other apps' MCP servers | imports MCP servers, with their headers, from other apps' configs | 1 |
 | OpenAlgo's own `_bits()` device flow | the Codex client id and originator | 3, 4 |
 | `agno/models/xai/oauth.py` (SuperGrok) | the shared Grok CLI client | 4 |
 
 ### Porting and attribution
 
-OpenMausBot is Apache-2.0 (`omb/LICENSE`) and OpenAlgo is AGPLv3
+The ported code is Apache-2.0 and OpenAlgo is AGPLv3
 (`License.md`). Porting Apache-2.0 code into AGPLv3 work is compatible, and
 Apache section 4 sets the conditions.
 
 - **What is ported:** `parseCmdShim` and `parseNodeShebang`, the discovery
   path order, the Claude, Codex and ACP protocol handling and every per-engine
-  quirk module, the device sign-in parsing, the Sign in with ChatGPT flow of
-  `chatgpt-plan-auth.ts` (in `chatgpt_oauth.py` and
+  quirk module, the device sign-in parsing, the Sign in with ChatGPT flow (in `chatgpt_oauth.py` and
   `scripts/chatgpt_sign_in.py`), the `mcp-paste` parser, and the fake CLIs.
 - **Each ported Python or TypeScript file** starts with one header line naming
-  OpenMausBot, its copyright line ("Copyright 2026 Milind Soni and OpenMausBot
-  contributors", `omb/NOTICE:1-2`), the Apache License 2.0, and that the file
-  was changed (ported to Python, or adapted).
-- **`third_party/openmausbot/`** holds a copy of the Apache License 2.0 and a
-  `NOTICE` with OpenMausBot's notice text for the parts used. The Antigravity
-  integration adapts T3 Code under the MIT License (`omb/NOTICE:7-11`), so
+  the source project, its copyright line, the Apache License 2.0, and that the
+  file was changed (ported to Python, or adapted).
+- **`third_party/`** holds a copy of the Apache License 2.0 and a `NOTICE`
+  with the source project's notice text for the parts used. The Antigravity
+  integration adapts T3 Code under the MIT License, so
   `acp/antigravity.py` carries that notice too, with `third_party/t3-code/`.
-- **Nothing from `omb/enterprise/`**, which is source-available and not
-  Apache-2.0 (`omb/LICENSING.md:6-12`). A test asserts no ported file names a
-  path under it.
+- **Nothing that is not Apache-2.0** is ported. A test asserts no ported
+  file names a source-available path.
 - Each milestone's checklist includes the headers for the files it ports.
 
 ## Data model, HTTP surface and frontend
@@ -1861,15 +1801,13 @@ either.
     and asked afresh on any forced refresh; the M3 picker group reuses it.
   - No plan usage meters for now. When they come, they are asked of the CLI
     only (Codex `account/rateLimits/read`, Claude Code's turn
-    `rate_limit_event`), never read from a token as OpenMausBot's
-    `plan-usage.ts` does.
+    `rate_limit_event`), never read from a token.
 - **`DeviceCodeCard`.** Extracted from `ChatGptSubscriptionPanel.tsx:397-453`:
   code, copy with the plain-http fallback, link opened with `noopener`,
   countdown, anti-phishing line, Cancel. Reused by every started login.
 - **`ChatGptSubscriptionPanel`.** "Continue with ChatGPT" opens
   `authorization_url` only if it starts with
-  `https://auth.openai.com/api/accounts/authorize`
-  (`omb/src/components/DeviceSignIn.tsx:114-121`), then polls status. Connected
+  `https://auth.openai.com/api/accounts/authorize`, then polls status. Connected
   shows the email, "plan usage allowed", the fingerprint and Disconnect. A
   remote browser or Docker install gets "Sign in on your own computer": the
   tool download, the transfer step, and Import. A transferred sign-in's
@@ -2055,13 +1993,12 @@ milestone also means:
 - `fd-audit`, plus `react-audit` when `frontend/src` changed;
 - the docs diagrams named in the milestone, drawn with plain-text names and no
   vendor logos, and a changelog stanza where the change is visible;
-- the attribution headers for every file it ports from OpenMausBot;
+- the attribution headers for every file it ports;
 - a browser check against an **isolated** instance: a scratch copy of
   `openalgo.db`, analyzer mode on, never the trader's live data.
 
-Fakes live in `test/fixtures/engines/` and are Python ports of the parts of
-`omb/server/testing/fake-claude-cli.ts`, `fake-codex-app-server.ts` and
-`fake-acp-cli.ts` this plan uses.
+Fakes live in `test/fixtures/engines/`: offline stand-ins for each CLI,
+ported with attribution.
 
 - **Modes** by environment knobs: `happy`, `stream`, `hang`, `exit-early`,
   `malformed`, `not-logged-in`, `error-result`, `tool-calls`,
@@ -2646,7 +2583,7 @@ and Docker installs use the transferred sign-in.
   - The changelog stanza tells remote and Docker installs to use the local
     tool.
 - **Exit gate:** one real consent flow and one short reply are done with the
-  owner (`omb/docs/verification/chatgpt-plan.md:85-87`), and one transferred
+  owner, and one transferred
   sign-in on a remote or Docker install. Without the owner check, the old flow
   is still switched off and plan rows report "sign in again".
 - **Diagrams:** the SIWC listener and refresh threads replace the device-flow
@@ -2656,7 +2593,7 @@ and Docker installs use the transferred sign-in.
 
 The first batch proves the shared core on the engines with the most evidence:
 OpenCode (a permission policy in the environment), Grok (the only ACP engine
-OpenMausBot can narrow, plus a device login), Copilot (every tool asks, a
+whose native tools can be narrowed, plus a device login), Copilot (every tool asks, a
 clean ACP probe, a launch-file mount) and Cursor (a clean status command and a
 link login).
 
@@ -2720,8 +2657,7 @@ The engines with the most unusual runtime, and the generic one last.
 
 - Warm processes per conversation, if start-up cost matters in practice.
 - stdio connectors on desktop installs only, run by the bridge's thread model.
-- OAuth for remote connectors (RFC 9728 discovery, PKCE, dynamic registration,
-  `omb/docs/custom-mcp-servers.md:131-166`).
+- OAuth for remote connectors (RFC 9728 discovery, PKCE, dynamic registration).
 - Running engines as a separate OS user, or under bubblewrap, so confinement
   does not rest on CLI flags. This would also let the ACP engines that cannot
   be confined today be enabled.
@@ -2738,8 +2674,8 @@ The engines with the most unusual runtime, and the generic one last.
 
 ### Risks
 
-1. **Most ACP engines may stay "cannot be confined yet".** OpenMausBot confines
-   none of them; Factory Droid's strictest mode auto-approves reads; Kimi
+1. **Most ACP engines may stay "cannot be confined yet".** None has a known
+   confined mode yet; Factory Droid's strictest mode auto-approves reads; Kimi
    reports a mode it is not running in. Supported for all 20 is planned;
    enabled for all 20 is not promised. The panel says why per engine, and the
    OS-level sandbox in **Later** is the real fix.
