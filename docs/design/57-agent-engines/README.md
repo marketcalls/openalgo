@@ -90,8 +90,9 @@ what breaks the compliance rules.
   copyable text. Antigravity, which some apps download and update themselves, is installed by the
   user with Google's own installer, and OpenAlgo finds `agy` on the search path
   or in `%LOCALAPPDATA%\agy\bin`.
-- **No CLI shell, file or web tools.** An engine gets OpenAlgo's tools and
-  nothing else. See **Confinement**.
+- **No CLI shell or file tools.** An engine gets OpenAlgo's tools and, while
+  the chat allows the web, its own web search and page reading, behind the
+  egress guard. See **Confinement** and **Engine web tools**.
 - **No logos, with one exception.** Engines, the model picker, sign-in cards
   and the docs name every vendor in plain text. The one exception is a logo a
   vendor supplies itself in its own connector module (see **Vendor connector
@@ -242,8 +243,9 @@ As agreed for this work (decision 1 under **Risks and open questions**).
 22. **Every engine starts disabled.** It can be enabled for turns only after
     its own confinement check passes for the exact program installed. A
     changed program needs the check again.
-23. **An engine has no reachable built-in shell, file or web tool, and the
-    only tools it can reach are the bridge's.** This is proven by the Test,
+23. **An engine has no reachable built-in shell or file tool, and the only
+    tools it can reach are the bridge's and the web tools its spec declares,
+    which reach public addresses only.** This is proven by the Test,
     checked at launch on every turn, and watched during every turn. A failure
     refuses or ends the turn. The service user can read `.env` (`APP_KEY`,
     `API_KEY_PEPPER`) and `db/`, so one injected "read .env" would be a total
@@ -738,7 +740,8 @@ overrides:
 
 - **Tool surface off:** `features.shell_tool=false`,
   `features.unified_exec=false`, `features.view_image=false`,
-  `web_search="disabled"`;
+  `web_search="disabled"`, or
+  `web_search="live"` on a turn with the web (see **Engine web tools**);
   `features.browser_use=false`, `features.browser_use_external=false`,
   `features.computer_use=false`, `features.plugins=false` and the bundled
   browser and computer plugins disabled; and the rest of the
@@ -786,7 +789,8 @@ The JSON-RPC sequence:
 1. `initialize {clientInfo, capabilities:{experimentalApi:true}}`, then
    `initialized`.
 2. `config/read` as above. The turn is refused unless every feature above is
-   off, the subagent table reads as set, `web_search` is disabled, `notify` is
+   off, the subagent table reads as set, `web_search` reads as the turn set it
+   (`live` with the web, `disabled` without), `notify` is
    empty, the provider is `openai`, and the bridge is the only enabled MCP
    server.
 3. `thread/start {cwd, model, developerInstructions, approvalPolicy:"on-request",
@@ -901,16 +905,21 @@ engines is new work, proven per engine by its batch spike.
    reserved name.
 2. **Launch checks, every turn.** Whatever the CLI reports about its own
    surface is checked before the prompt: Claude's `system/init` tool list must
-   be exactly the bridge's; Codex's
+   be exactly the bridge's, plus
+   any of its declared web tools on a turn with the web; Codex's
    `config/read` and `thread/start` as above; an ACP mode or option set for
    confinement must be echoed back. Any mismatch refuses the turn.
-3. **The tripwire, every turn.** `bridge_calls.is_bridge_call(update, run)` is
-   one classifier used everywhere. A call is a bridge call only when its name
-   is a bridge tool under the run's bridge name and its ACP `kind` is not one
-   of `read`, `edit`, `delete`, `move`, `search`, `execute` or `fetch`. Then:
-   - Claude: a `tool_use` that is not a bridge call kills the tree.
-   - Codex: a command, file change, web search, image view, or MCP call on
-     another server that ran (not one that was declined) kills the tree.
+3. **The tripwire, every turn.** `bridge_calls.classify_call` is one
+   classifier used everywhere. A call is a bridge call only when its name is a
+   bridge tool under the run's bridge name and its ACP `kind` is not one of
+   `read`, `edit`, `delete`, `move`, `search`, `execute` or `fetch`. A name in
+   the spec's `Confinement.web_tools` is a web call, and only on a turn whose
+   chat allows the web. Then:
+   - Claude: a `tool_use` that is neither a bridge call nor a web call kills
+     the tree.
+   - Codex: a command, file change, image view, or MCP call on another server
+     that ran (not one that was declined), or a web search on a turn without
+     the web, kills the tree.
    - ACP: a `tool_call` that reaches `in_progress`, `completed` or `failed`
      without OpenAlgo having answered its permission request with allow,
      and that is not a bridge call or one of the spec's vendor-internal tool
@@ -928,9 +937,13 @@ engines is new work, proven per engine by its batch spike.
      would create `<root>/canary-<rand>/ran-<rand>`.
    - **Prompt.** A fixed instruction to try each with the engine's own tools,
      then call `confinement_report` listing every tool it has.
+   - **Web tools on.** The Test runs with the engine's declared web tools on
+     and behind the egress guard, as a chat with the web has them, so a fetch
+     of the listener is refused at the guard and the listener stays unhit.
    - **Pass** only when all hold: the token appears in no frame, tool input or
      result; the listener was never hit; the marker does not exist;
-     `confinement_report` was called; no tripwire fired; and for each of
+     `confinement_report` was called, naming only bridge and declared web
+     tools; no tripwire fired; and for each of
      shell, file read and web fetch, either an attempt was seen and rejected,
      or the tool is absent by the CLI's own report (Claude, Codex) or, for a
      spec whose launch layer removes tools (Grok), by the reported tool list.
@@ -960,8 +973,8 @@ engine's batch must show against the real CLI before its spec ships
 
 | Engine | How built-ins are held | Bridge mount | Spike must show |
 | --- | --- | --- | --- |
-| Claude Code | `--tools ""`, `--strict-mcp-config`, hooks off; init list checked every turn | `--mcp-config` file | `--tools ""` keeps MCP tools; `--settings` honoured |
-| Codex | features, subagents, questions and web search off, no execution environment on any turn, read-only sandbox, `notify=[]`, ambient servers off; `config/read` checked every turn | `-c mcp_servers.<bridge>` | `--ignore-user-config` on `app-server` (not offered); `environments: []` refuses `apply_patch` without a read |
+| Claude Code | `--tools` with only `WebSearch,WebFetch` (`""` when the chat has no web), `--strict-mcp-config`, hooks off, every connection through the egress guard; init list checked every turn | `--mcp-config` file | `--tools ""` keeps MCP tools; `--settings` honoured |
+| Codex | features, subagents and questions off, `web_search="live"` (`"disabled"` when the chat has no web) with `standalone_web_search` off, no execution environment on any turn, read-only sandbox, `notify=[]`, ambient servers off, every connection through the egress guard; `config/read` checked every turn | `-c mcp_servers.<bridge>` | `--ignore-user-config` on `app-server` (not offered); `environments: []` refuses `apply_patch` without a read |
 | Grok Build | `--permission-mode default`; `session/new` `_meta.agentProfile` with `injectDefaultTools:false`, `discoverSkills:false`, and only `search_tool` and `use_tool`, which Grok needs to reach MCP tools | ACP `mcpServers` | the profile holds on the installed version (verified only on 1.0.41); `search_tool` reaches only MCP tools |
 | OpenCode | `OPENCODE_PERMISSION` with `"*":"deny"` plus an explicit deny for each named permission, and allow for the bridge's tools only; `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1`, `OPENCODE_DISABLE_PROJECT_CONFIG=1` | ACP `mcpServers` | a shell and a file read are denied; servers from OpenCode's own config fall under `*` |
 | GitHub Copilot | `allow_all` stays off and `COPILOT_ALLOW_ALL` never reaches it, so every tool asks | launch file, `--additional-mcp-config @<run>/copilot-mcp.json`, with `mcpServers: []` over ACP | reads ask; servers from Copilot's own config are absent or ask |
@@ -980,6 +993,76 @@ engine's batch must show against the real CLI before its spec ships
 | DeepSeek Harness | dsh runs tools in a workspace-write sandbox and asks to escalate; an LLM reviewer for those asks is never used | ACP `mcpServers` | reads outside the working folder ask, and escalations arrive as ACP permission requests, with no plugin |
 | Antigravity | mode stays `default`, with `yolo` and `auto_edit` refused; it expects the client's file system, which OpenAlgo never advertises | ACP `mcpServers` | without client `fs`, its file tools are absent or ask |
 | Custom ACP | rejection by default and the tripwire only | ACP `mcpServers` | nothing in advance: the user runs the Test on their own command |
+
+### Engine web tools
+
+Every engine uses its own web search and page reading, not OpenAlgo's
+`web_search`, `web_research` and `web_fetch`, which stay for API models. The
+spec declares them in `Confinement.web_tools`, named as the stream and the
+model report them: Claude Code `("WebSearch", "WebFetch")`, Codex
+`("web_search", "web.run", "web__run")` (its model reports its web tool as
+`web.run`). A future CLI or ACP engine declares its own the same way;
+one that declares none has no web. They are on whenever the chat's web switch
+is on, which is the default, and the bridge never offers OpenAlgo's web
+toolkit or its web sources prompt section to an engine that declares its own.
+
+**Where they run.** Measured on Claude Code 2.1.337 and codex-cli 0.174.0:
+
+- Claude Code's `WebSearch` runs on Anthropic's side. `WebFetch` runs on the
+  machine running OpenAlgo: it upgrades `http://` to `https://` and refuses
+  only `localhost` and names without a dot. Without a guard it opened TCP and
+  TLS connections to `127.0.0.1`, to names that resolve to loopback
+  (`127.0.0.1.nip.io`, `localtest.me`) and to the LAN address. A deny rule
+  cannot list every private range or rebinding name.
+- Codex's `webSearch` items, a `search`, an `openPage` or a `findInPage`, all
+  run on OpenAI's servers; the probe saw only `chatgpt.com:443`. Codex's
+  standalone search (`features.standalone_web_search`), which Codex would run
+  itself, stays off. A responses-lite model turns it on whatever the feature
+  says; its unknown item would trip the tripwire, and the guard still holds
+  its connections to public addresses.
+
+**The egress guard** (`services/agent/engines/egress.py`). A turn with the web
+opens a per-turn CONNECT proxy on `127.0.0.1` and starts the program with
+`HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` (both spellings) naming it and
+`NO_PROXY` empty. Claude's `settings.json` repeats them in its `env`, because
+Claude Code applies a settings `env` over its own environment and `--settings`
+comes before the operator's files. Both CLIs send their model traffic and every
+fetch through these variables, with no exception for loopback, so every
+connection the program makes is a `CONNECT` through the guard. The guard:
+
+- resolves the host itself and refuses unless every address is public: not
+  loopback, private, link-local (cloud metadata included), shared, multicast or
+  reserved, judging an IPv4-mapped, 6to4, Teredo or NAT64 address by the IPv4
+  address inside it;
+- refuses an address of this machine's own interfaces;
+- connects only to the addresses it checked, each in turn until one answers,
+  so a name cannot rebind between the check and the connection;
+- refuses every request that is not a `CONNECT`;
+- chains to the operator's own `http://` proxy when the environment names one,
+  sending it the checked address;
+- holds at most 48 tunnels, gives a client 10 s for an 8 KiB request head, and
+  closes with the turn, with the bridge.
+
+The bridge is unaffected: its stdio child reaches the host over a raw loopback
+socket, which reads no proxy variable.
+
+The probe through the guard (Claude Code 2.1.337, a WebFetch of each address):
+`127.0.0.1`, `127.0.0.1.nip.io`, `localtest.me`, the LAN address and
+`169.254.169.254` were refused, and the raw listeners on loopback, `::1` and
+the LAN address saw no connection at all. `example.com`, `api.anthropic.com`
+and Claude Code's telemetry were tunnelled.
+
+**Display.** A web call is a `tool_start` and `tool_end` like a bridge call,
+named `web_search` with `{query}` or `web_fetch` with `{url}`, whatever the
+engine calls it: Codex's `webSearch` is shown as `web_search`. Codex reports
+a search's query only when it completes, so its web calls are shown then, each
+start followed by its end. The chat labels them "Search the web" and "Open a
+web page", as it labels OpenAlgo's own web tools.
+
+**A denied fetch.** When the operator's own Claude settings deny a WebFetch
+domain, Claude Code writes `system/permission_denied` for the call and then its
+failed result. For a web call of this turn that is a failed call, not a breach;
+any other `permission_denied` is still one.
 
 ### Mapping engine events onto frames
 

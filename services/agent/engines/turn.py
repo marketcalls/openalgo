@@ -86,6 +86,9 @@ class TurnRequest:
         bridge: The OpenAlgo bridge session the turn mounts, the only tool
             surface it has; None for a turn with no tools at all. The run
             owns it once claimed and closes it when the turn ends.
+        web: The engine's own web tools (``Confinement.web_tools``) are on
+            this turn, beside the bridge. The run then starts the program
+            behind its own egress guard.
 
     Raises:
         ValueError: A model or session id that could be read as a flag.
@@ -102,6 +105,7 @@ class TurnRequest:
     sign_in_command: str | None = None
     confinement: str = "untested"
     bridge: BridgeMount | None = None
+    web: bool = False
 
     def __post_init__(self) -> None:
         if self.model is not None and not _MODEL_ID.fullmatch(self.model):
