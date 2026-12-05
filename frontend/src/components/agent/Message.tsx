@@ -510,7 +510,7 @@ export const Message = memo(function Message({
   return (
     <div className={cn('group space-y-3', className)} data-message-id={message.id}>
       {message.reasoning && <Reasoning text={message.reasoning} />}
-      {message.tools.length > 0 && <ToolTimeline tools={message.tools} />}
+      {message.tools.length > 0 && <ToolTimeline tools={message.tools} live={message.streaming} />}
       {/* Fragments, not wrappers: the turn's `space-y-3` spaces DOM children,
           so a div per part would move every gap one level down. */}
       {parts.map((part) => (
