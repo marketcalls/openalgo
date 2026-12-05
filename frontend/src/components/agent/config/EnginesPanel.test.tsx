@@ -790,7 +790,8 @@ describe('EnginesPanel safety test', () => {
     renderPanel()
 
     expect(within(await row('Claude Code')).getByRole('button', { name: 'Test' })).toBeEnabled()
-    for (const title of ['Codex', 'Grok Build']) {
+    expect(within(await row('Codex')).getByRole('button', { name: 'Test' })).toBeEnabled()
+    for (const title of ['Grok Build']) {
       const engine = await row(title)
       expect(within(engine).getByText(`${title} chats come in a later update.`)).toBeVisible()
       expect(within(engine).queryByRole('button', { name: /^Test/ })).toBeNull()
@@ -876,25 +877,24 @@ describe('EnginesPanel chats', () => {
   it('offers no switch on a usable engine whose chats come in a later update', async () => {
     served = listing([
       claudeSnapshot({ confinement: 'confined' }),
-      codexSnapshot(),
+      codexSnapshot({ confinement: 'confined' }),
       grokSnapshot({ confinement: 'confined' }),
     ])
     renderPanel()
 
     expect(chatSwitch(await row('Claude Code'))).not.toBeNull()
-    for (const name of ['Codex', 'Grok Build']) {
-      expect(chatSwitch(await row(name))).toBeNull()
-    }
+    expect(chatSwitch(await row('Codex'))).not.toBeNull()
+    expect(chatSwitch(await row('Grok Build'))).toBeNull()
   })
 
   it('keeps the off switch on an engine whose chats come later but is on', async () => {
-    served = listing([codexSnapshot({ enabled: true, confinement: 'confined' })])
+    served = listing([grokSnapshot({ enabled: true, confinement: 'confined' })])
     renderPanel()
 
-    const codex = await row('Codex')
-    expect(chatSwitch(codex)).toBeChecked()
-    expect(chatSwitch(codex)).toBeEnabled()
-    expect(within(codex).queryByRole('button', { name: 'Add as model' })).toBeNull()
+    const grok = await row('Grok Build')
+    expect(chatSwitch(grok)).toBeChecked()
+    expect(chatSwitch(grok)).toBeEnabled()
+    expect(within(grok).queryByRole('button', { name: 'Add as model' })).toBeNull()
   })
 
   it('turns a ready engine on, shows the server sentence and offers Add as model', async () => {

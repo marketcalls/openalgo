@@ -36,8 +36,13 @@ _FAKE_SCRIPTS = {
 
 #: Windows PowerShell 5.1 drops an empty argument when it calls a native
 #: program, so ``--tools ""`` would reach a fake as ``--tools`` alone; passed
-#: as ``'""'`` it arrives as the empty string.
-_PS_KEEP_EMPTY_ARGS = "$a = @($args | ForEach-Object { if ($_ -eq '') { '\"\"' } else { $_ } })"
+#: as ``'""'`` it arrives as the empty string. It also passes an argument's
+#: double quotes through unescaped, so the program's C runtime takes them as
+#: grouping and drops them: ``-c web_search="disabled"`` would arrive as
+#: ``web_search=disabled``. Escaped as ``\"`` they arrive whole.
+_PS_KEEP_EMPTY_ARGS = (
+    "$a = @($args | ForEach-Object { if ($_ -eq '') { '\"\"' } else { $_ -replace '\"', '\\\"' } })"
+)
 
 
 def write_launcher(bin_dir: Path, name: str, script: str, args: tuple[str, ...] = ()) -> Path:

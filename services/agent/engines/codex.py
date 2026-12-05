@@ -1,5 +1,5 @@
 # Partly ported from OpenMausBot (server/drivers/codex.ts, server/drivers/codex-device-auth.ts, shared/device-sign-in.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
-"""Codex: its spec.
+"""Codex: its spec. Its turn protocol is ``codex_stream.py``.
 
 Codex has its own device login, ``codex login --device-auth``, which OpenAlgo
 may start: the CLI talks to OpenAI, and OpenAlgo only shows the page and code
@@ -29,6 +29,10 @@ _DEVICE_REFUSED = re.compile(
     r"device.{0,40}(disabled|not enabled|not allowed)|enable.{0,40}device", re.I
 )
 _EXPIRED = re.compile(r"expired|expiration|timed out", re.I)
+
+#: Seconds Codex waits on one bridge call (``tool_timeout_sec``): an order
+#: waiting for the trader, then the longest call.
+MCP_CALL_TIMEOUT_S = 540.0
 
 
 def login_failure(output: str) -> str:
@@ -68,7 +72,7 @@ SPEC = EngineSpec(
     version_pattern=re.compile(
         r"^\s*codex-cli\s+(?P<version>\d+\.\d+\.\d+[0-9A-Za-z.+-]*)\s*$", re.M
     ),
-    min_version="0.146.0",
+    min_version="0.169.0",
     install=Install(
         steps={"posix": npm("@openai/codex"), "win32": npm("@openai/codex")},
         docs_url="https://github.com/openai/codex",
@@ -95,10 +99,34 @@ SPEC = EngineSpec(
     project_markers=("AGENTS.md", "AGENTS.override.md", ".codex"),
     user_config_dirs=(".codex",),
     bridge_mount="codex_overrides",
+    mcp_call_timeout=MCP_CALL_TIMEOUT_S,
     confinement=Confinement(
         lever=(
-            "features and web search off, read-only sandbox, notify=[], ambient MCP servers "
-            "off; config/read is checked every turn"
+            "features, subagents and web search off, no execution environment, read-only "
+            "sandbox, notify=[], ambient MCP servers off; config/read and the thread are "
+            "checked every turn"
+        ),
+        # codex-cli 0.174.0: the current models run in code mode, so `exec` and
+        # `wait` carry every tool, among them `apply_patch`, which answers "No
+        # usable execution environment" with none; the MCP resource tools reach
+        # only the bridge, the clock tells the time, and
+        # `send_message_to_user_async`, which models listing it in their catalog
+        # get whatever the feature says, only adds a message to the reply.
+        vendor_internal_tools=(
+            "exec",
+            "functions.exec",
+            "wait",
+            "functions.wait",
+            "apply_patch",
+            "functions.apply_patch",
+            "list_mcp_resources",
+            "list_mcp_resource_templates",
+            "read_mcp_resource",
+            "clock__curr_time",
+            "clock.curr_time",
+            "curr_time",
+            "send_message_to_user_async",
+            "functions.send_message_to_user_async",
         ),
     ),
     # Security invariant: the listing names OpenAI's own provider, so a provider

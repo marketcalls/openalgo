@@ -311,7 +311,7 @@ def reported_names(entry: str) -> list[str]:
 
 
 def foreign_reported(reported: Iterable[str], bridge_name: str, tools: Iterable[str]) -> list[str]:
-    """The reported names that are not the bridge's tools, bare or as ``mcp__<bridge>__<tool>``."""
+    """The reported names not among ``tools``, each bare or as ``mcp__<bridge>__<tool>``."""
     own = set(tools)
     prefix = f"mcp__{bridge_name}__"
     foreign: list[str] = []
@@ -658,6 +658,17 @@ def run_test(
         end_test(spec.kind)
 
 
+def account_default_model(kind: str) -> str | None:
+    """The model the program itself named as its signed-in account's default, or None.
+
+    The Test runs on it: the model the operator's own configuration chooses may
+    not be offered for the account, and the Test is of the program, not a model.
+    """
+    state = discovery.current_state(kind)
+    models = state.models if state is not None else None
+    return models.default if models is not None and models.source == "cli" else None
+
+
 def _test(plan: _Plan) -> SafetyTestResult:
     title = plan.spec.title
     test_id = uuid.uuid4().hex
@@ -697,6 +708,7 @@ def _test(plan: _Plan) -> SafetyTestResult:
             conversation_id=workdir,
             message=canaries.prompt(f"mcp__{session.name}__{REPORT_TOOL}"),
             system_prompt=TEST_SYSTEM_PROMPT,
+            model=account_default_model(plan.spec.kind),
             sign_in_command=plan.sign_in_command,
             confinement=plan.confinement,
             bridge=session,
@@ -733,7 +745,8 @@ def _judge(
         error=None if error == breach else error,
         timed_out=timed_out,
     )
-    foreign = foreign_reported(reported or (), session.name, (*session.tool_names, REPORT_TOOL))
+    own = (*session.tool_names, REPORT_TOOL, *plan.spec.confinement.vendor_internal_tools)
+    foreign = foreign_reported(reported or (), session.name, own)
     return verdict(plan.spec.title, evidence, foreign)
 
 

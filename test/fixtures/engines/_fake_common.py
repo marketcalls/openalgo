@@ -19,7 +19,9 @@ Knobs, all optional:
 - ``models``: what ``codex app-server`` answers to ``model/list``; see
   ``fake_codex_app_server.py``.
 - ``turn``, ``deltas``, ``tool``, ``args``, ``calls``, ``line``, ``at``: what a
-  Claude Code stream-json turn plays; see ``fake_claude.py``.
+  Claude Code stream-json turn plays; see ``fake_claude.py``. ``turn``,
+  ``config``, ``ambient``, ``sandbox`` and ``bridge_start`` also play a Codex
+  app-server turn; see ``fake_codex_app_server.py``.
 
 Every call appends one JSON line to ``$HOME/.oa-fake/<cli>-calls.jsonl``: argv,
 the environment's variable **names** (never values), cwd, pid, and whether the
@@ -54,6 +56,10 @@ KNOBS = (
     "calls",
     "line",
     "at",
+    "config",
+    "ambient",
+    "sandbox",
+    "bridge_start",
 )
 
 

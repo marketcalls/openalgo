@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { EngineSnapshot } from '@/api/agentEngines'
-import { claudeSnapshot, codexSnapshot, engineModelRow, modelRow } from '@/test/engineFixtures'
+import {
+  claudeSnapshot,
+  codexSnapshot,
+  engineModelRow,
+  grokSnapshot,
+  modelRow,
+} from '@/test/engineFixtures'
 import { type EngineReadiness, turnRefusal } from './engines'
 
 const claudeRow = engineModelRow('claude_code', 'Claude Code', { id: 2 })
@@ -79,16 +85,32 @@ describe('turnRefusal', () => {
   })
 
   it('names an engine whose chats are not in this release before anything else', () => {
-    const codexRow = engineModelRow('codex', 'Codex', { id: 3 })
-    const engines = [readyClaude(), codexSnapshot({ enabled: true })]
+    const grokRow = engineModelRow('grok', 'Grok Build', { id: 3 })
+    const engines = [readyClaude(), grokSnapshot({ enabled: true })]
 
-    expect(turnRefusal(codexRow, readiness(engines))).toBe('Codex chats come in a later update.')
+    expect(turnRefusal(grokRow, readiness(engines))).toBe(
+      'Grok Build chats come in a later update.'
+    )
+    expect(
+      turnRefusal(
+        grokRow,
+        readiness([grokSnapshot({ enabled: false, confinement: 'cannot_confine' })])
+      )
+    ).toBe('Grok Build chats come in a later update.')
+  })
+
+  it('asks for the safety test of a Codex that is on and untested', () => {
+    const codexRow = engineModelRow('codex', 'Codex', { id: 3 })
+
+    expect(turnRefusal(codexRow, readiness([codexSnapshot({ enabled: true })]))).toBe(
+      'Run the safety test for Codex in Settings, Engines, before chatting with it.'
+    )
     expect(
       turnRefusal(
         codexRow,
-        readiness([codexSnapshot({ enabled: false, confinement: 'cannot_confine' })])
+        readiness([codexSnapshot({ enabled: true, confinement: 'confined' })])
       )
-    ).toBe('Codex chats come in a later update.')
+    ).toBeNull()
   })
 
   it('refuses a row that names no engine the listing knows', () => {

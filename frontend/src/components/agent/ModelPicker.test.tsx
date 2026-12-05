@@ -86,14 +86,17 @@ describe('ModelPicker engines group', () => {
     }
   })
 
-  it('disables an engine whose chats come in a later update, with the route sentence', async () => {
+  it('disables an engine that has not passed its safety test, with the route sentence', async () => {
     renderPicker()
     await openMenu()
     await screen.findByText('runs on Codex')
 
     const codexRow = option(/Codex: GPT-6-Luna/)
     await waitFor(() => expect(codexRow).toHaveAttribute('aria-disabled', 'true'))
-    expect(codexRow).toHaveAttribute('title', 'Codex chats come in a later update.')
+    expect(codexRow).toHaveAttribute(
+      'title',
+      'Run the safety test for Codex in Settings, Engines, before chatting with it.'
+    )
   })
 
   it('disables API models and other engines in a conversation pinned to an engine', async () => {

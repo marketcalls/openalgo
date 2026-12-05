@@ -57,10 +57,10 @@ ERROR_KIND_BUSY = "busy"
 CLAIM_WAIT_S = 10.0
 
 #: The engines that may be switched on for chats in this release.
-CHAT_ENGINES = frozenset({"claude_code"})
+CHAT_ENGINES = frozenset({"claude_code", "codex"})
 
 #: The engines whose CLI takes the composer's reasoning effort.
-TAKES_EFFORT = frozenset({"claude_code"})
+TAKES_EFFORT = frozenset({"claude_code", "codex"})
 
 TRIPWIRE_TOOL_PREFIX = "engine:"
 
