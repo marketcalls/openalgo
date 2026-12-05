@@ -32,6 +32,11 @@ from broker.hdfcsecurities.api.baseurl import (
     get_hdfcsecurities_headers,
     get_root_url,
 )
+from utils.auth_utils import (
+    is_confirmed_auth_error,
+    mark_broker_auth_rejected,
+    maybe_mark_http_auth_rejection,
+)
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 
@@ -102,6 +107,7 @@ def get_margin_data(auth_token):
         try:
             payload = response.json()
         except ValueError:
+            maybe_mark_http_auth_rejection(response, broker_label="HDFC Securities")
             logger.error(
                 f"Non-JSON HDFC Securities funds response (HTTP {response.status_code}): "
                 f"{response.text[:200]!r}"
@@ -124,6 +130,10 @@ def get_margin_data(auth_token):
         message = (
             payload.get("message") or payload.get("error") if isinstance(payload, dict) else payload
         )
+        if is_confirmed_auth_error(message, status_code=response.status_code):
+            mark_broker_auth_rejected(
+                str(message or f"HDFC Securities HTTP {response.status_code}")
+            )
         logger.error(
             f"Error fetching HDFC Securities margin data (HTTP {response.status_code}): {message}"
         )
