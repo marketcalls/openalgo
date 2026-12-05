@@ -802,7 +802,9 @@ class EngineRun:
                 stdio=procs.Stdio(stdin=procs.PIPE, stdout=procs.PIPE, stderr=procs.PIPE),
             )
         except FileNotFoundError:
-            sentence = f"{title} was not found. Choose Check again in Agent settings, then try once more."
+            sentence = (
+                f"{title} was not found. Choose Check again in Agent settings, then try once more."
+            )
         except PermissionError:
             sentence = (
                 f"OpenAlgo is not allowed to run {title}. Check that program's permissions, "
