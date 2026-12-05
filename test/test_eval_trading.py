@@ -174,6 +174,12 @@ class TestMarket:
     def test_a_weekend_ends_on_friday(self):
         assert market.build(date(2026, 12, 6)).session == date(2026, 12, 4)
 
+    def test_a_30_day_change_dated_from_a_weekend_differs_only_on_a_weekend(self):
+        sunday = market.facts(market.build(date(2026, 12, 6)))
+        friday = market.facts(market.build(date(2026, 12, 4)))
+        assert sunday["hist.INFY.ret_30d_pct_dated"] != sunday["hist.INFY.ret_30d_pct"]
+        assert friday["hist.INFY.ret_30d_pct_dated"] == friday["hist.INFY.ret_30d_pct"]
+
     def test_every_case_check_names_a_fact_the_market_computes(self):
         facts = market.facts(market.build(date(2026, 12, 5)))
         for case in load_cases():

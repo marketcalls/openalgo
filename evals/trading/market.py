@@ -371,6 +371,9 @@ def facts(market: Market) -> dict[str, Any]:
         after = next(c for c in candles if c.day > month_ago).close
         out[f"hist.{symbol}.ret_30d_pct"] = round((quote["ltp"] / before - 1) * 100, 2)
         out[f"hist.{symbol}.ret_30d_pct_next"] = round((quote["ltp"] / after - 1) * 100, 2)
+        calendar_ago = market.today - timedelta(days=30)
+        dated = [c for c in candles if c.day <= calendar_ago][-1].close
+        out[f"hist.{symbol}.ret_30d_pct_dated"] = round((quote["ltp"] / dated - 1) * 100, 2)
         out[f"ind.{symbol}.sma20"] = _sma(closes, 20)
         out[f"ind.{symbol}.sma50"] = _sma(closes, 50)
         out[f"ind.{symbol}.rsi14"] = _rsi(closes, 14)
