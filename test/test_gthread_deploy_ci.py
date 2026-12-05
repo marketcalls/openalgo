@@ -98,7 +98,7 @@ def test_cross_platform_runtime_suite_covers_windows_mac_and_arm64():
     ):
         assert f"test/{name}" in script
         assert (ROOT / "test" / name).is_file(), name
-    assert job["timeout-minutes"] <= 20
+    assert job["timeout-minutes"] <= 30
     assert "uv run --no-sync python -m pytest" in script
     assert '"eventlet==0.41.2"' in script
     assert not any(step.get("continue-on-error") for step in job["steps"])

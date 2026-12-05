@@ -89,7 +89,7 @@ function toLevel(value: unknown): NoticeLevel {
 /**
  * Which billing path a stored turn took, when the row records one.
  *
- * Read strictly against the two known values rather than passed through, so a
+ * Read strictly against the known values rather than passed through, so a
  * row carrying anything else falls back to unknown and the badge says what it
  * always said. Guessing `subscription` from an unrecognised value would tell an
  * operator a turn was covered by a plan when nobody said it was.
@@ -98,7 +98,7 @@ function toLevel(value: unknown): NoticeLevel {
  * @returns The billing path, or undefined when the row predates the field.
  */
 function toBilling(value: unknown): UsageBilling | undefined {
-  return value === 'subscription' || value === 'metered' ? value : undefined
+  return value === 'subscription' || value === 'metered' || value === 'engine' ? value : undefined
 }
 
 /**

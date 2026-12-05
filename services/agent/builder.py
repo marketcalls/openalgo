@@ -79,8 +79,10 @@ __all__ = [
     "AGENT_ID",
     "DEFAULT_NUM_HISTORY_RUNS",
     "DEFAULT_TOOL_CALL_LIMIT",
+    "ENGINE_CHAT_ONLY",
     "AgentBuildError",
     "AgnoNotInstalled",
+    "EngineOnlyInChat",
     "InvalidModelConfig",
     "MissingCredential",
     "ModelDisabled",
@@ -168,6 +170,9 @@ DEFAULT_MAX_PROMPT_CHARS = 40000
 #: run on IST. This is not configuration, it is what the exchanges do.
 IST = ZoneInfo("Asia/Kolkata")
 
+#: The refusal for an engine model anywhere but a plain Agent chat turn.
+ENGINE_CHAT_ONLY = "Engines answer in the Agent chat, without attachments, for now."
+
 
 # ---------------------------------------------------------------------------
 # Typed errors
@@ -237,6 +242,17 @@ class VisionUnsupported(AgentBuildError):
     ourselves and answering on the text alone is the same failure with our name
     on it. So the turn is refused, the model is named, and the operator picks a
     model that can see or removes the image.
+    """
+
+    kind = ErrorKind.INPUT
+    status = 400
+
+
+class EngineOnlyInChat(AgentBuildError):
+    """The resolved model runs on an engine, which answers only an Agent chat turn.
+
+    The chat route sends an engine row's turn to the engine before it builds
+    anything, so this is reached only from another surface or route.
     """
 
     kind = ErrorKind.INPUT
@@ -353,6 +369,7 @@ def resolve_model(model_id: int | str | None = None) -> ResolvedModel:
         ModelNotFound: The named model is not registered.
         ModelDisabled: The named model is registered but switched off.
         ModelNotConfigured: No model was named and no enabled default exists.
+        EngineOnlyInChat: The model runs on an engine.
         MissingCredential: The provider needs a key and none is stored.
         InvalidModelConfig: The row does not describe a usable model.
     """
@@ -378,6 +395,8 @@ def resolve_model(model_id: int | str | None = None) -> ResolvedModel:
             )
 
     kind = str(row.provider_kind or "").strip()
+    if kind == agent_db.ENGINE_PROVIDER_KIND:
+        raise EngineOnlyInChat(ENGINE_CHAT_ONLY)
     model_name = str(row.model_name or "").strip()
     base_url = str(row.base_url or "").strip() or None
     row_id = int(row.id)

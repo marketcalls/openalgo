@@ -33,7 +33,10 @@
  * catalog the server cannot build because LiteLLM is not installed, a provider
  * it does not list: none of those is evidence that a model cannot see. Refusing
  * to let the operator attach anything on a maybe is the worse failure, and the
- * turn would be refused server-side with a message written for them.
+ * turn would be refused server-side with a message written for them. The one
+ * exception is a picked model while the models call has not answered: it may
+ * be an engine row, which takes no attachment at all, so attaching waits for
+ * the list. The default model is never an engine row.
  *
  * The catalogue is package data that changes when `litellm` is bumped, and both
  * queries share their keys with the model picker and the config page, so this
@@ -48,6 +51,7 @@ import {
   listModels,
   type ProviderKind,
 } from '@/api/agent'
+import { ENGINE_CHAT_ONLY, isEngineModel } from './engines'
 
 /**
  * The LiteLLM provider prefix each kind resolves to.
@@ -55,9 +59,9 @@ import {
  * Mirrors `PROVIDER_KINDS` in `services/agent/providers.py`: an
  * `openai_compatible` row is addressed as `openai/{name}` and is looked up in
  * OpenAI's table, and a `litellm` row carries its own prefix, which is why it
- * has none here.
+ * has none here. An engine row is in no catalogue at all.
  */
-const PROVIDER_PREFIX: Record<ProviderKind, string> = {
+const PROVIDER_PREFIX: Record<Exclude<ProviderKind, 'engine'>, string> = {
   openai: 'openai',
   anthropic: 'anthropic',
   ollama: 'ollama',
@@ -82,7 +86,7 @@ interface CatalogTarget {
  */
 function catalogTarget(model: AgentModel): CatalogTarget | null {
   const name = (model.model_name || '').trim()
-  if (!name) return null
+  if (!name || model.provider_kind === 'engine') return null
   const prefix = PROVIDER_PREFIX[model.provider_kind] ?? ''
   if (prefix) {
     return {
@@ -95,11 +99,15 @@ function catalogTarget(model: AgentModel): CatalogTarget | null {
   return { provider: name.slice(0, cut), name: name.slice(cut + 1) }
 }
 
+const MODELS_LOADING = 'Your models are still loading.'
+
 export interface VisionCapability {
-  /** True when an image may be attached. True while the answer is unknown. */
+  /** True when an image may be attached. True while the answer is unknown, except for a picked model before the model list answers. */
   canSee: boolean
   /** The model the answer is about, for a message that names it. */
   label: string
+  /** The sentence for a model that takes no attachment at all, whatever it can see. */
+  refusal?: string
 }
 
 /**
@@ -128,9 +136,13 @@ export function useVisionCapable(modelId: number | null | undefined): VisionCapa
     staleTime: 10 * 60_000,
   })
 
+  if (models.isPending && modelId != null) {
+    return { canSee: false, label: '', refusal: MODELS_LOADING }
+  }
   if (!row) return { canSee: true, label: '' }
 
   const label = row.display_name || row.model_name
+  if (isEngineModel(row)) return { canSee: false, label, refusal: ENGINE_CHAT_ONLY }
 
   // Nothing to check against yet, so nothing is refused. The row's own column
   // is **not** the fallback here: it is the fallback for a model the catalogue

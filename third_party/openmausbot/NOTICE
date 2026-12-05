@@ -30,6 +30,11 @@ The ported parts are:
   the Claude Code and Grok Build model ids (services/agent/engines/claude.py
   and services/agent/engines/acp/grok.py, from
   server/model-manifest/model-manifest.json).
+- The Claude Code stream-json turn: its spawn line and run files, the mapping
+  of its output lines, the sign-in and lost-session errors and the tool-use
+  checks (services/agent/engines/claude_stream.py, from
+  server/drivers/claude.ts, server/drivers/claude-auth-recovery.ts,
+  server/drivers/claude-background.ts and server/drivers/retry.ts).
 - The offline CLI fakes used by the tests (test/fixtures/engines/, from
   server/testing/).
 - Sign in with ChatGPT: the loopback callback listener, PKCE, ID token

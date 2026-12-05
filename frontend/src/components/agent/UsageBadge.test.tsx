@@ -74,6 +74,29 @@ describe('UsageBadge', () => {
     expect(screen.queryByText('$0.0123')).not.toBeInTheDocument()
   })
 
+  it('says whose account an engine turn is billed to, and shows neither a dash nor a zero', () => {
+    render(
+      <UsageBadge
+        usage={usage({ cost_usd: null, billing: 'engine', model: 'claude-opus-5-5' })}
+        engineTitle="Claude Code"
+      />
+    )
+
+    const line = screen.getByText('billed to your Claude Code account')
+    expect(line).toHaveAttribute('title', expect.stringContaining('OpenAlgo has no price for them'))
+    expect(screen.queryByText('-')).not.toBeInTheDocument()
+    expect(screen.queryByText('$0.00')).not.toBeInTheDocument()
+    expect(screen.queryByText(/ChatGPT plan/)).not.toBeInTheDocument()
+    expect(screen.getByText('1,024 in')).toBeInTheDocument()
+  })
+
+  it('trusts the engine billing over a stray cost, and still says so before the title loads', () => {
+    render(<UsageBadge usage={usage({ cost_usd: 0.0123, billing: 'engine' })} />)
+
+    expect(screen.getByText("billed to the engine's own account")).toBeInTheDocument()
+    expect(screen.queryByText('$0.0123')).not.toBeInTheDocument()
+  })
+
   it('reads an unknown billing value as metered rather than as a plan', () => {
     render(<UsageBadge usage={usage({ billing: 'free' as unknown as 'metered' })} />)
 
@@ -94,6 +117,17 @@ describe('sumUsage', () => {
     expect(totals.hasUnpricedTurn).toBe(false)
   })
 
+  it('counts engine turns apart, never as unpriced and never in the money', () => {
+    const totals = sumUsage([
+      usage({ cost_usd: null, billing: 'engine' }),
+      usage({ cost_usd: null, billing: 'engine' }),
+    ])
+
+    expect(totals.engineTurns).toBe(2)
+    expect(totals.costUsd).toBeNull()
+    expect(totals.hasUnpricedTurn).toBe(false)
+  })
+
   it('still marks a genuinely unpriced turn as unknown', () => {
     const totals = sumUsage([usage(), usage({ cost_usd: null })])
 
@@ -108,6 +142,14 @@ describe('ConversationUsageBadge', () => {
     render(<ConversationUsageBadge totals={totals} />)
 
     expect(screen.getByText('included in your ChatGPT plan')).toBeInTheDocument()
+    expect(screen.queryByText('-')).not.toBeInTheDocument()
+  })
+
+  it("says a conversation an engine ran is billed to that engine's account", () => {
+    const totals = sumUsage([usage({ cost_usd: null, billing: 'engine' })])
+    render(<ConversationUsageBadge totals={totals} engineTitle="Claude Code" />)
+
+    expect(screen.getByText('billed to your Claude Code account')).toBeInTheDocument()
     expect(screen.queryByText('-')).not.toBeInTheDocument()
   })
 

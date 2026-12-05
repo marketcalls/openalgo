@@ -14,7 +14,9 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { CHAT_ENGINES } from '@/lib/agent/engines'
 import { CopyButton } from './CopyButton'
+import { EngineChatPreview } from './EngineChatPreview'
 import { EngineDeviceSignIn } from './EngineDeviceSignIn'
 import { EnginePathOverride } from './EnginePathOverride'
 import { type EngineRowState, engineRowState } from './engineRowState'
@@ -273,25 +275,49 @@ function ConfinementNote({ state, title }: { state: EngineRowState; title: strin
   return null
 }
 
+/**
+ * Whether the row offers the chat switch: a usable engine whose chats this
+ * release serves, while this server allows the preview, or one already on,
+ * whatever its state, so it can be switched off.
+ */
+function offersChats(preview: boolean, state: EngineRowState, engine: EngineSnapshot): boolean {
+  const usable = state === 'untested' || state === 'ready'
+  return preview && (engine.enabled || (usable && CHAT_ENGINES.has(engine.kind)))
+}
+
+interface RowProps extends RescanProps {
+  engine: EngineSnapshot
+  preview: boolean
+}
+
 function RowBody({
   state,
   engine,
+  preview,
   onRescan,
   rescanBusy,
   commandShell,
-}: { state: EngineRowState; engine: EngineSnapshot } & RescanProps) {
+}: { state: EngineRowState } & RowProps) {
+  const chats = offersChats(preview, state, engine)
   switch (state) {
     case 'loading':
       return (
-        <p className="text-sm text-muted-foreground">
-          Checking whether {engine.title} is installed on the machine running OpenAlgo.
-        </p>
+        <>
+          <p className="text-sm text-muted-foreground">
+            Checking whether {engine.title} is installed on the machine running OpenAlgo.
+          </p>
+          {chats ? <EngineChatPreview engine={engine} /> : null}
+        </>
       )
     case 'unavailable':
       return (
-        <p className="text-sm text-muted-foreground">
-          {engine.unavailable_reason?.trim() || `${engine.title} is not available on this server.`}
-        </p>
+        <>
+          <p className="text-sm text-muted-foreground">
+            {engine.unavailable_reason?.trim() ||
+              `${engine.title} is not available on this server.`}
+          </p>
+          {chats ? <EngineChatPreview engine={engine} /> : null}
+        </>
       )
     case 'not_installed':
       return (
@@ -303,6 +329,7 @@ function RowBody({
             commandShell={commandShell}
           />
           <Reason text={engine.reason?.trim()} />
+          {chats ? <EngineChatPreview engine={engine} /> : null}
           <EnginePathOverride engine={engine} />
         </>
       )
@@ -312,6 +339,7 @@ function RowBody({
           <Facts engine={engine} />
           <EngineModels engine={engine} />
           <NeedsAttention engine={engine} onRescan={onRescan} rescanBusy={rescanBusy} />
+          {chats ? <EngineChatPreview engine={engine} /> : null}
           <EnginePathOverride engine={engine} />
         </>
       )
@@ -332,19 +360,17 @@ function RowBody({
               commandShell={commandShell}
             />
           )}
-          <ConfinementNote state={state} title={engine.title} />
+          {chats && state === 'untested' ? null : (
+            <ConfinementNote state={state} title={engine.title} />
+          )}
+          {chats ? <EngineChatPreview engine={engine} /> : null}
           <EnginePathOverride engine={engine} />
         </>
       )
   }
 }
 
-function EngineRow({
-  engine,
-  onRescan,
-  rescanBusy,
-  commandShell,
-}: { engine: EngineSnapshot } & RescanProps) {
+function EngineRow({ engine, preview, onRescan, rescanBusy, commandShell }: RowProps) {
   const headingId = useId()
   const state = engineRowState(engine)
 
@@ -359,6 +385,7 @@ function EngineRow({
       <RowBody
         state={state}
         engine={engine}
+        preview={preview}
         onRescan={onRescan}
         rescanBusy={rescanBusy}
         commandShell={commandShell}
@@ -468,6 +495,7 @@ export function EnginesPanel() {
             <EngineRow
               key={engine.kind}
               engine={engine}
+              preview={data?.preview === true}
               onRescan={onRescan}
               rescanBusy={rescanBusy}
               commandShell={data?.command_shell ?? 'sh'}

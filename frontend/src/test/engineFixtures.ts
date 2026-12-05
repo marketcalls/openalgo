@@ -1,3 +1,4 @@
+import type { AgentModel } from '@/api/agent'
 import type { EngineSignInFlow, EngineSnapshot, EnginesListing } from '@/api/agentEngines'
 
 export function codexSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSnapshot {
@@ -26,6 +27,7 @@ export function codexSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSn
     models: null,
     models_note: null,
     checked_at: 1_800_000_000,
+    enabled: false,
     ...overrides,
   }
 }
@@ -65,7 +67,60 @@ export function listing(
   engines: EngineSnapshot[],
   overrides: Partial<EnginesListing> = {}
 ): EnginesListing {
-  return { engines, refreshing: false, run_as: null, command_shell: 'sh', ...overrides }
+  return {
+    engines,
+    refreshing: false,
+    run_as: null,
+    command_shell: 'sh',
+    preview: false,
+    ...overrides,
+  }
+}
+
+/**
+ * A model row as `GET /agent/api/models` lists it, an API model unless told
+ * otherwise: tested and passed, with a key stored for its provider.
+ */
+export function modelRow(overrides: Partial<AgentModel> = {}): AgentModel {
+  return {
+    id: 1,
+    provider_kind: 'openai',
+    model_name: 'gpt-6.1-sol',
+    display_name: 'GPT-6.1 Sol',
+    base_url: null,
+    enabled: true,
+    is_default: false,
+    supports_reasoning: false,
+    default_reasoning_effort: 'off',
+    supports_vision: false,
+    tools_unreliable: false,
+    last_tested_at: '2026-12-04T09:00:00+00:00',
+    last_test_ok: true,
+    last_test_error: null,
+    has_api_key: true,
+    api_key_fingerprint: '...wxyz sha256:0123456789ab',
+    api_key_source: 'provider:openai',
+    created_at: '2026-12-04T09:00:00+00:00',
+    updated_at: '2026-12-04T09:00:00+00:00',
+    ...overrides,
+  }
+}
+
+/** The row "Add as model" makes for an engine: `<kind>/<model id>`, or `<kind>/default`. */
+export function engineModelRow(
+  kind: EngineSnapshot['kind'],
+  title: string,
+  overrides: Partial<AgentModel> = {}
+): AgentModel {
+  return modelRow({
+    provider_kind: 'engine',
+    model_name: `${kind}/default`,
+    display_name: `${title}: its default model`,
+    has_api_key: false,
+    api_key_fingerprint: null,
+    api_key_source: null,
+    ...overrides,
+  })
 }
 
 export function signInFlow(overrides: Partial<EngineSignInFlow> = {}): EngineSignInFlow {

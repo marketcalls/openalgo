@@ -38,12 +38,15 @@ vi.mock('@/lib/agent/stream', async (importOriginal) => ({
 /** Whether this instance has a usable model, for the setup gate. */
 let configured = true
 
+/** The API model a request with none named runs on; null when only an engine is set up. */
+let defaultModelId: number | null = 1
+
 /** The operator's trading switch, as the config page stores it. */
 let tradingOn = false
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
-  getStatus: async () => ({ configured, default_model_id: 1, model_count: 1 }),
+  getStatus: async () => ({ configured, default_model_id: defaultModelId, model_count: 1 }),
   // The composer asks which model the turn will run on so it knows whether a
   // file may be attached, and the picker lists them. Most tests configure
   // none, and no model means the question cannot be answered, which is not a
@@ -111,6 +114,7 @@ beforeEach(() => {
   streams.length = 0
   replies = []
   configured = true
+  defaultModelId = 1
   tradingOn = false
   models = []
   localStorage.clear()
@@ -392,6 +396,27 @@ describe('AgentPanel setup gate', () => {
     expect(streams).toHaveLength(0)
   })
 
+  it('says why when only an engine is set up, which answers only in the Agent chat', async () => {
+    defaultModelId = null
+    models = [
+      model(5, 'claude_code/default', {
+        provider_kind: 'engine',
+        display_name: 'Claude Code: its default model',
+      }),
+    ]
+    localStorage.setItem('oa-agent-model', '5')
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+
+    expect(
+      await screen.findByText(
+        'Engines answer only in the Agent chat. To ask about charts here, add an API model and make it the default.'
+      )
+    ).toBeVisible()
+    expect(screen.queryByLabelText('Message the agent')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Configure the agent/ })).toBeInTheDocument()
+    expect(streams).toHaveLength(0)
+  })
+
   it('shows the composer once one is', async () => {
     wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
 
@@ -425,6 +450,49 @@ describe('AgentPanel model choice', () => {
     await userEvent.type(box(), 'read this chart{Enter}')
     await waitFor(() => expect(streams).toHaveLength(1))
     expect(streams[0].body).not.toHaveProperty('model_id')
+  })
+
+  const engineRow = () =>
+    model(5, 'claude_code/default', {
+      provider_kind: 'engine',
+      display_name: 'Claude Code: its default model',
+    })
+
+  it('leaves engine rows out of the picker, because engines answer only in the Agent chat', async () => {
+    models = [...both(), engineRow()]
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+
+    await userEvent.click(await screen.findByRole('button', { name: /gpt-4\.1/ }))
+    await screen.findByRole('menu')
+    expect(screen.getAllByRole('menuitemradio')).toHaveLength(2)
+    expect(screen.queryByText(/Claude Code/)).toBeNull()
+    expect(screen.queryByText('Engines')).toBeNull()
+  })
+
+  it('runs on the default model, with a note, when an engine was picked on /agent', async () => {
+    models = [...both(), engineRow()]
+    localStorage.setItem('oa-agent-model', '5')
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+
+    expect(
+      await screen.findByText(
+        'The engine picked in the Agent chat answers only there, so this panel uses your default model.'
+      )
+    ).toBeVisible()
+    expect(screen.getByRole('button', { name: /gpt-4\.1/ })).toBeInTheDocument()
+    await userEvent.type(box(), 'read this chart{Enter}')
+    await waitFor(() => expect(streams).toHaveLength(1))
+    expect(streams[0].body).not.toHaveProperty('model_id')
+    expect(localStorage.getItem('oa-agent-model')).toBe('5')
+  })
+
+  it('shows no note while the remembered model is an API model', async () => {
+    models = [...both(), engineRow()]
+    localStorage.setItem('oa-agent-model', '2')
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+
+    expect(await screen.findByRole('button', { name: /claude-sonnet-5-5/ })).toBeInTheDocument()
+    expect(screen.queryByText(/answers only there/)).toBeNull()
   })
 
   it('forgets a remembered model that is no longer enabled and runs the default', async () => {

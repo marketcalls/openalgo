@@ -27,8 +27,24 @@ import { webClient } from './client'
 // Vocabularies
 // =============================================================================
 
-/** The five provider kinds `ag_provider_model.provider_kind` accepts. */
-export type ProviderKind = 'openai' | 'anthropic' | 'ollama' | 'openai_compatible' | 'litellm'
+/**
+ * The provider kinds `ag_provider_model.provider_kind` accepts.
+ *
+ * `engine` is a row made by "Add as model" in the Engines panel, never by the
+ * model routes: it runs on a CLI engine signed in on the machine running
+ * OpenAlgo, and its `model_name` is `<engine kind>/<model id>` or
+ * `<engine kind>/default`.
+ */
+export type ProviderKind =
+  | 'openai'
+  | 'anthropic'
+  | 'ollama'
+  | 'openai_compatible'
+  | 'litellm'
+  | 'engine'
+
+/** The kinds `POST /agent/api/models` accepts: every kind but `engine`. */
+export type ApiProviderKind = Exclude<ProviderKind, 'engine'>
 
 /** Reasoning effort, per model and optionally per run. */
 export type ReasoningEffort = 'off' | 'low' | 'medium' | 'high'
@@ -90,7 +106,7 @@ export interface CatalogProvider {
   /** An icon slug the frontend resolves to its own asset, or an empty string. */
   icon: string
   /** The suggested provider_kind for models of this provider. Advisory. */
-  provider_kind: ProviderKind
+  provider_kind: ApiProviderKind
   needs_key: boolean
   needs_base_url: boolean
   /** How many of this provider's models are conversational. */
@@ -183,7 +199,7 @@ export interface AgentModel {
 }
 
 export interface CreateModelPayload {
-  provider_kind: ProviderKind
+  provider_kind: ApiProviderKind
   model_name: string
   /** Defaults to model_name on the server when blank. */
   display_name?: string
@@ -648,6 +664,12 @@ export interface Conversation {
   surface: AgentSurface
   /** Agno's own session id, needed to resume a paused run. */
   agno_session_id: string | null
+  /**
+   * The engine this conversation is pinned to (`ag_engine_session`), or null
+   * when no engine turn has run in it. A pinned conversation refuses every
+   * other model, and a conversation with API-model turns refuses every engine.
+   */
+  engine_kind: string | null
   created_at: string
   updated_at: string
 }
@@ -673,18 +695,21 @@ export interface ToolCall {
 }
 
 /**
- * Which of two places a turn was billed to.
+ * Which of three places a turn was billed to.
  *
  * `metered` is a per-token price against a provider key. `subscription` is a
  * ChatGPT plan, which has no per-token price at all: the turn is
- * covered by a monthly fee that was paid whether or not it happened.
+ * covered by a monthly fee that was paid whether or not it happened. `engine`
+ * is a CLI engine's turn, billed to whatever account that CLI is signed in to
+ * on the machine running OpenAlgo; OpenAlgo has no price for it, so its
+ * `cost_usd` is null.
  *
  * The distinction is not cosmetic. Eight of the ten `chatgpt/` models share a
  * bare name with an `openai/` model, so two rows in the registry can both read
  * GPT-5.4 and bill to different places. This field is what tells them apart
  * after the fact, on the turn itself.
  */
-export type UsageBilling = 'subscription' | 'metered'
+export type UsageBilling = 'subscription' | 'metered' | 'engine'
 
 /**
  * What a turn consumed, in tokens and money.

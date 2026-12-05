@@ -1,0 +1,192 @@
+/**
+ * Engine model rows in the chat: which conversation takes which model, and
+ * the plain-text name each engine is shown by.
+ *
+ * An engine row is `provider_kind: 'engine'` with a `model_name` of
+ * `<engine kind>/<model id>` or `<engine kind>/default`. An engine's title is
+ * read from the engines listing and nowhere else.
+ */
+
+import { useQuery } from '@tanstack/react-query'
+import { useMemo } from 'react'
+import type { AgentModel } from '@/api/agent'
+import {
+  type EngineKind,
+  type EngineSnapshot,
+  engineQueryKeys,
+  getEngines,
+} from '@/api/agentEngines'
+
+type ModelIdentity = Pick<AgentModel, 'provider_kind' | 'model_name'>
+
+type EngineRowIdentity = Pick<AgentModel, 'provider_kind' | 'model_name' | 'display_name'>
+
+/** Engine kind to its plain-text title. */
+export type EngineTitles = ReadonlyMap<string, string>
+
+/**
+ * Which models a conversation can still take, as the chat route decides it.
+ *
+ * - `null`: a new or empty conversation takes any model.
+ * - `{ engine }`: its first engine turn pinned it to that engine.
+ * - `'api'`: it has API-model turns, so it takes no engine.
+ */
+export type ConversationPin = { engine: string } | 'api' | null
+
+const API_MODELS = 'API models'
+
+/** The chat route's sentence for an engine turn with an attachment or off the Agent chat. */
+export const ENGINE_CHAT_ONLY = 'Engines answer in the Agent chat, without attachments, for now.'
+
+const UNKNOWN_ENGINE = 'an engine'
+
+export function isEngineModel(
+  model: Pick<AgentModel, 'provider_kind'> | null | undefined
+): boolean {
+  return model?.provider_kind === 'engine'
+}
+
+/** The engine kind an engine row runs on, or null for an API model. */
+export function engineKindOf(model: ModelIdentity | null | undefined): string | null {
+  if (!model || !isEngineModel(model)) return null
+  const cut = model.model_name.indexOf('/')
+  return cut > 0 ? model.model_name.slice(0, cut) : null
+}
+
+export function conversationPin(
+  engineKind: string | null | undefined,
+  hasTurns: boolean
+): ConversationPin {
+  if (engineKind) return { engine: engineKind }
+  return hasTurns ? 'api' : null
+}
+
+/** The engine's title, or a neutral phrase while the listing has not answered. */
+export function engineTitle(titles: EngineTitles, kind: string | null | undefined): string {
+  return (kind && titles.get(kind)) || UNKNOWN_ENGINE
+}
+
+function runsOn(model: ModelIdentity, titles: EngineTitles): string {
+  return isEngineModel(model) ? engineTitle(titles, engineKindOf(model)) : API_MODELS
+}
+
+/**
+ * Why the open conversation refuses a model, in the chat route's own sentence.
+ *
+ * @returns The sentence, or null when the conversation takes the model.
+ */
+export function pinRefusal(
+  model: ModelIdentity | null | undefined,
+  pin: ConversationPin,
+  titles: EngineTitles
+): string | null {
+  if (!model || pin === null) return null
+  if (pin === 'api' && !isEngineModel(model)) return null
+  if (pin !== 'api' && engineKindOf(model) === pin.engine) return null
+  const current = pin === 'api' ? API_MODELS : engineTitle(titles, pin.engine)
+  return `This conversation runs on ${current}. Start a new conversation to use ${runsOn(model, titles)}.`
+}
+
+/** The engines the chat route lets answer in this release; the others' chats come later. */
+export const CHAT_ENGINES: ReadonlySet<EngineKind> = new Set<EngineKind>(['claude_code'])
+
+/**
+ * The preview and each engine as the listing last saw it; null until it
+ * answers, so no row is refused on a guess.
+ */
+export type EngineReadiness = {
+  preview: boolean
+  engines: ReadonlyMap<string, EngineSnapshot>
+} | null
+
+function useEngineListing(enabled: boolean) {
+  return useQuery({
+    queryKey: engineQueryKeys.list(),
+    queryFn: getEngines,
+    enabled,
+    staleTime: 60_000,
+  }).data
+}
+
+/**
+ * Every engine's title, from the listing the Engines panel reads.
+ *
+ * @param enabled - False skips the request, for a page with no engine rows.
+ */
+export function useEngineTitles(enabled: boolean): EngineTitles {
+  const data = useEngineListing(enabled)
+  return useMemo(
+    () => new Map((data?.engines ?? []).map((engine) => [engine.kind, engine.title])),
+    [data]
+  )
+}
+
+/** The preview and every engine, from the listing the Engines panel reads. */
+export function useEngineReadiness(enabled: boolean): EngineReadiness {
+  const data = useEngineListing(enabled)
+  return useMemo(
+    () =>
+      data
+        ? {
+            preview: data.preview,
+            engines: new Map(data.engines.map((engine) => [engine.kind, engine])),
+          }
+        : null,
+    [data]
+  )
+}
+
+/** Why the engine's program cannot answer now, in the chat route's own sentence, or null. */
+function programRefusal(engine: EngineSnapshot): string | null {
+  const { title } = engine
+  if (engine.checked_at === null) {
+    return `OpenAlgo has not checked ${title} yet. Choose Check again in the Engines panel, then try once more.`
+  }
+  if (!engine.available) {
+    return engine.unavailable_reason?.trim() || `${title} is not available on this server.`
+  }
+  if (!engine.installed || engine.version === null) {
+    return `${title} is not installed on the machine running OpenAlgo. Install it, choose Check again in the Engines panel, then try once more.`
+  }
+  if (engine.needs_update) {
+    return (
+      engine.reason?.trim() || `Update ${title} on the machine running OpenAlgo, then try again.`
+    )
+  }
+  if (engine.signed_in === false) {
+    return `${title} is signed out on the machine running OpenAlgo. Sign in to it as the Engines panel shows, then choose Check again.`
+  }
+  return null
+}
+
+/**
+ * Why the chat route would refuse a turn on an engine row now, in its own
+ * sentence: the preview or the engine is off, or its program is not checked,
+ * not available, not installed, outdated or signed out.
+ *
+ * @returns The sentence, or null for an API model, an engine that can answer,
+ *   or while the listing has not answered.
+ */
+export function turnRefusal(
+  model: EngineRowIdentity | null | undefined,
+  readiness: EngineReadiness
+): string | null {
+  if (!model || !readiness || !isEngineModel(model)) return null
+  const kind = engineKindOf(model)
+  const engine = kind === null ? undefined : readiness.engines.get(kind)
+  if (!engine) {
+    return `${model.display_name} does not name an engine OpenAlgo knows. Remove it from the model list and add the engine again from Settings, Engines.`
+  }
+  const { title } = engine
+  if (!readiness.preview) {
+    return `Chats on ${title} are a preview, and the preview is switched off on this server. Choose an API model in a new conversation.`
+  }
+  if (!CHAT_ENGINES.has(engine.kind)) return `${title} chats come in a later update.`
+  if (engine.confinement === 'cannot_confine') {
+    return `${title} used one of its own tools in a chat, so OpenAlgo keeps it switched off for chats.`
+  }
+  if (!engine.enabled) {
+    return `${title} is switched off for chats. Turn it on in Settings, Engines.`
+  }
+  return programRefusal(engine)
+}

@@ -285,7 +285,10 @@ def _sentence(category: str | None, label: str | None) -> str:
             return "ChatGPT could not run the model chosen in agent settings. Choose another model there."
     sentences = {
         _CONTEXT: "This conversation has grown too long for the model. Start a new chat and ask again.",
-        _QUOTA: f"Your {who} account has no credits left. Add credits under billing, then try again.",
+        _QUOTA: (
+            f"Your {label or 'AI provider'} account has no credits left. "
+            "Add credits under billing, then try again."
+        ),
         _AUTH: f"{Who} did not accept the API key for this model. Enter a valid key in agent settings.",
         _PERMISSION: (
             f"{Who} does not allow this API key to use this model. "

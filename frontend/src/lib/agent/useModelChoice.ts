@@ -13,11 +13,16 @@
  * stale value is forgotten, so a deleted model never produces a failed turn.
  * Every storage access is guarded: a private window or blocked storage still
  * gets a working picker, it just does not remember.
+ *
+ * Engines answer only in the Agent chat. A surface that passes
+ * `engines: false` runs on the configured default while the remembered choice
+ * is an engine row, and keeps that choice for the Agent chat.
  */
 
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useState } from 'react'
-import { agentQueryKeys, listModels } from '@/api/agent'
+import { type AgentModel, agentQueryKeys, listModels } from '@/api/agent'
+import { isEngineModel } from './engines'
 
 export const MODEL_CHOICE_KEY = 'oa-agent-model'
 
@@ -41,8 +46,19 @@ function writeStored(id: number | null): void {
   }
 }
 
-/** The chosen model id (null for the configured default) and its setter. */
-export function useModelChoice(): [number | null, (id: number | null) => void] {
+export interface ModelChoiceOptions {
+  /** False on a surface engines do not answer on. True by default. */
+  engines?: boolean
+}
+
+/**
+ * The chosen model id (null for the configured default), its setter, and the
+ * engine row this surface set aside for the default, or null.
+ */
+export function useModelChoice(
+  options: ModelChoiceOptions = {}
+): [number | null, (id: number | null) => void, AgentModel | null] {
+  const allowEngines = options.engines ?? true
   const [chosen, setChosen] = useState<number | null>(readStored)
 
   const { data } = useQuery({
@@ -74,5 +90,7 @@ export function useModelChoice(): [number | null, (id: number | null) => void] {
     setChosen(id)
   }, [])
 
-  return [chosen, choose]
+  const chosenRow = chosen == null ? null : (data?.find((model) => model.id === chosen) ?? null)
+  if (!allowEngines && chosenRow && isEngineModel(chosenRow)) return [null, choose, chosenRow]
+  return [chosen, choose, null]
 }

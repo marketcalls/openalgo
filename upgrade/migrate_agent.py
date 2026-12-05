@@ -117,6 +117,7 @@ TABLES = (
     "ag_message",
     "ag_audit",
     "ag_engine",
+    "ag_engine_session",
     "ag_mcp_server",
 )
 

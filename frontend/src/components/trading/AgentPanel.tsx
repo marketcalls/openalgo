@@ -107,14 +107,19 @@ export interface AgentPanelProps {
   onCaptureChart?: () => Promise<File | null>
 }
 
+const ENGINE_ONLY =
+  'Engines answer only in the Agent chat. To ask about charts here, add an API model and make it the default.'
+
 export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: AgentPanelProps) {
-  const { configured, loading } = useAgentConfigured()
+  const { configured, loading, defaultModelId } = useAgentConfigured()
   const threadRef = useRef<HTMLDivElement>(null)
 
-  // The same model as /agent, remembered in this browser. Effort belongs to
-  // the question, so it is per turn and not remembered.
-  const [modelId, setModelId] = useModelChoice()
+  // The same model as /agent, remembered in this browser, except an engine,
+  // which answers only there. Effort belongs to the question, so it is per
+  // turn and not remembered.
+  const [modelId, setModelId, engineSetAside] = useModelChoice({ engines: false })
   const [effort, setEffort] = useState<ReasoningEffort>('off')
+  const engineOnly = configured && defaultModelId === null && modelId === null
 
   // The trading switch lives on the config page; the panel only reads it, and
   // shares the cache entry the chat page reads, so both agree.
@@ -180,8 +185,8 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
         </Button>
       </div>
 
-      {!loading && !configured ? (
-        <AgentSetupGate compact />
+      {!loading && (!configured || engineOnly) ? (
+        <AgentSetupGate compact reason={engineOnly ? ENGINE_ONLY : undefined} />
       ) : (
         <>
           {/* The one scrolling region. Positioned, because the pin reads
@@ -226,6 +231,12 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
                 <AlertDescription className="text-xs">{error}</AlertDescription>
               </Alert>
             )}
+            {engineSetAside && (
+              <p className="text-[11px] leading-snug text-muted-foreground">
+                The engine picked in the Agent chat answers only there, so this panel uses your
+                default model.
+              </p>
+            )}
             {/* Above the box, and withheld while a turn runs: a chip that
                 appeared under a streaming answer would move the composer down
                 mid-read for a suggestion that cannot be acted on yet. */}
@@ -262,6 +273,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
                   effort={effort}
                   onEffortChange={setEffort}
                   disabled={running}
+                  hideEngines
                 />
               }
               onCaptureChart={onCaptureChart}

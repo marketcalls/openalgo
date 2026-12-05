@@ -460,6 +460,8 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
             cost_usd: frame.cost_usd,
             model: frame.model,
             ttft_ms: frame.ttft_ms,
+            // Without it a plan or engine turn reads as unpriced until a reload.
+            ...(frame.billing ? { billing: frame.billing } : {}),
           }
           scheduleFlush()
           break

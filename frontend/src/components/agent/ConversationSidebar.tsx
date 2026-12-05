@@ -152,8 +152,8 @@ export interface ConversationSidebarProps {
   busy?: boolean
   /** Clear the thread and start fresh. Must not create a conversation row. */
   onNewChat: () => void
-  /** Load a stored conversation, with its messages already hydrated. */
-  onSelect: (id: number, messages: AgentMessage[]) => void
+  /** Load a stored conversation, with its messages already hydrated, and its row. */
+  onSelect: (id: number, messages: AgentMessage[], conversation: Conversation) => void
   className?: string
 }
 
@@ -230,7 +230,7 @@ export function ConversationSidebar({
       try {
         const detail = await getConversation(id)
         if (openToken.current !== token) return
-        onSelect(id, hydrateMessages(detail.messages))
+        onSelect(id, hydrateMessages(detail.messages), detail.conversation)
       } catch (cause) {
         if (openToken.current !== token) return
         setOpenError(agentErrorMessage(cause, 'Could not open that conversation'))
@@ -472,6 +472,9 @@ export function ConversationSidebar({
               {pendingDelete ? `"${titleOf(pendingDelete)}" and every message in it go. ` : null}
               This cannot be undone. Audit rows are kept: they are a trade record and they outlive
               the conversation the trade was typed into.
+              {pendingDelete?.engine_kind
+                ? " The engine keeps its own copy of this chat, in its program's folder on the machine running OpenAlgo."
+                : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
           {deleteError && (

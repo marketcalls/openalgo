@@ -12,11 +12,17 @@
  * | -------------------- | --------------------------------------- | ----------------- | -------------------- |
  * | getEngines           | GET    /agent/api/engines               |                   | EnginesListing       |
  * | refreshEngines       | POST   /agent/api/engines/refresh (202) | `{}`              | `{refreshing: true}` |
- * | updateEngine         | PUT    /agent/api/engines/<kind>        | EngineUpdate      | EngineSnapshot       |
+ * | updateEngine         | PUT    /agent/api/engines/<kind>        | `{cli_path}`      | EngineSnapshot       |
+ * | setEngineEnabled     | PUT    /agent/api/engines/<kind>        | `{enabled}`       | EngineSnapshot       |
+ * | addEngineModel (201) | POST   /agent/api/engines/<kind>/models | `{model}`         | AgentModel           |
  * | startEngineSignIn    | POST   /agent/api/engines/<kind>/sign-in | `{force}`        | EngineSignInFlow     |
  * | getEngineSignIn      | GET    /agent/api/engines/<kind>/sign-in |                  | EngineSignInFlow     |
  * | cancelEngineSignIn   | DELETE /agent/api/engines/<kind>/sign-in |                  | EngineSignInFlow     |
  * | signOutEngine        | POST   /agent/api/engines/<kind>/sign-out | `{}`            | EngineSnapshot       |
+ *
+ * `setEngineEnabled` and `addEngineModel` answer `{status, data, message}`;
+ * the page shows that `message`. A PUT carries `enabled` or `cli_path`, never
+ * both.
  *
  * Security invariants of this contract:
  *
@@ -29,7 +35,7 @@
  *   terminal. OpenAlgo never installs or wraps a CLI.
  */
 
-import { agentQueryKeys } from './agent'
+import { type AgentModel, agentQueryKeys } from './agent'
 import { webClient } from './client'
 
 /** The engines this release serves. */
@@ -146,6 +152,8 @@ export interface EngineSnapshot {
   models_note: string | null
   /** Unix seconds of the last probe; null before the first one finishes. */
   checked_at: number | null
+  /** Turned on for chats (`ag_engine.enabled`); false when the engine has no row. */
+  enabled: boolean
 }
 
 export interface EnginesListing {
@@ -154,12 +162,25 @@ export interface EnginesListing {
   refreshing: boolean
   run_as: EngineRunAs | null
   command_shell: EngineCommandShell
+  /**
+   * This server lets an engine be turned on for chats before the safety test
+   * exists, which only a test build allows. False everywhere else, and the
+   * panel then offers nothing new.
+   */
+  preview: boolean
 }
 
-/** A partial update. Saving `cli_path` runs the version probe and is refused when the program is not this CLI. */
-export interface EngineUpdate {
-  /** A full path to the program, or null to go back to the automatic search. */
-  cli_path?: string | null
+/**
+ * One change per call. Saving `cli_path` (a full path, or null for the
+ * automatic search) runs the version probe and is refused when the program is
+ * not this CLI.
+ */
+export type EngineUpdate = { cli_path: string | null } | { enabled: boolean }
+
+/** What a turn-on, turn-off or add answers: the changed object and the server's own sentence. */
+export interface EngineChange<T> {
+  data: T
+  message: string
 }
 
 /**
@@ -200,10 +221,14 @@ export async function getEngines(): Promise<EnginesListing> {
   const response = await webClient.get<{ data: EnginesListing }>(ENGINES_BASE)
   const listing = response.data?.data
   return {
-    engines: listing?.engines ?? [],
+    engines: (listing?.engines ?? []).map((engine) => ({
+      ...engine,
+      enabled: engine.enabled === true,
+    })),
     refreshing: listing?.refreshing === true,
     run_as: listing?.run_as ?? null,
     command_shell: listing?.command_shell === 'powershell' ? 'powershell' : 'sh',
+    preview: listing?.preview === true,
   }
 }
 
@@ -217,6 +242,40 @@ export async function updateEngine(
 ): Promise<EngineSnapshot> {
   const response = await webClient.put<{ data: EngineSnapshot }>(engineUrl(kind), update)
   return response.data.data
+}
+
+function changeFrom<T>(body: { data: T; message?: unknown }): EngineChange<T> {
+  return { data: body.data, message: typeof body.message === 'string' ? body.message : '' }
+}
+
+/** Turn an engine on or off for chats. Turning one off keeps the models added for it. */
+export async function setEngineEnabled(
+  kind: EngineKind,
+  enabled: boolean
+): Promise<EngineChange<EngineSnapshot>> {
+  const response = await webClient.put<{ data: EngineSnapshot; message?: string }>(
+    engineUrl(kind),
+    { enabled }
+  )
+  return changeFrom(response.data)
+}
+
+/**
+ * Register a model row that runs on this engine.
+ *
+ * @param model - One of the engine's listed model ids, or null for the model
+ *   the engine picks itself.
+ * @returns The new row, in the shape `GET /agent/api/models` lists it.
+ */
+export async function addEngineModel(
+  kind: EngineKind,
+  model: string | null
+): Promise<EngineChange<AgentModel>> {
+  const response = await webClient.post<{ data: AgentModel; message?: string }>(
+    engineUrl(kind, '/models'),
+    { model }
+  )
+  return changeFrom(response.data)
 }
 
 export async function startEngineSignIn(

@@ -109,7 +109,7 @@ def test_under_gthread_a_stream_over_the_cap_is_refused_before_any_work(app, mon
         for _ in range(agent_bp.MAX_CONCURRENT_STREAMS)
     ]
 
-    def must_not_run():
+    def must_not_run(**_gate):
         raise AssertionError("a refused turn reached the preconditions")
 
     monkeypatch.setattr(agent_bp, "_chat_preconditions", must_not_run)
@@ -131,7 +131,7 @@ def test_off_gthread_streams_are_counted_but_never_refused(app, monkeypatch):
     monkeypatch.setattr(
         agent_bp,
         "_chat_preconditions",
-        lambda: calls.append(1) or (None, None, agent_bp._error("Not authenticated", 401)),
+        lambda **_gate: calls.append(1) or (None, None, agent_bp._error("Not authenticated", 401)),
     )
     with app.test_request_context("/agent/api/chat/stream", method="POST", json={}):
         _body, status = inspect.unwrap(agent_bp.chat_stream)()
@@ -166,7 +166,7 @@ def test_under_gthread_a_turn_past_its_limit_ends_cleanly(monkeypatch):
     agent = _IdleAgent()
     translator = agent_stream.EventTranslator(1)
     started = time.monotonic()
-    chunks = list(agent_stream._pump(agent, _idle_events, translator, label="test"))
+    chunks = list(agent_stream._pump_agent(agent, _idle_events, translator, label="test"))
     took = time.monotonic() - started
 
     frames = "".join(chunks)
@@ -181,7 +181,7 @@ def test_a_turn_ends_when_the_server_begins_shutting_down():
     translator = agent_stream.EventTranslator(1)
     timer = threading.Timer(0.3, stream_registry.request_drain)
     timer.start()
-    chunks = list(agent_stream._pump(agent, _idle_events, translator, label="test"))
+    chunks = list(agent_stream._pump_agent(agent, _idle_events, translator, label="test"))
     timer.join()
     assert agent_stream.SERVER_STOPPING_MESSAGE in "".join(chunks)
 

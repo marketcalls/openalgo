@@ -1,11 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { codexSnapshot, listing, signInFlow } from '@/test/engineFixtures'
 import {
+  claudeSnapshot,
+  codexSnapshot,
+  engineModelRow,
+  listing,
+  signInFlow,
+} from '@/test/engineFixtures'
+import {
+  addEngineModel,
   cancelEngineSignIn,
   engineErrorMessage,
   getEngineSignIn,
   getEngines,
   refreshEngines,
+  setEngineEnabled,
   signOutEngine,
   startEngineSignIn,
   updateEngine,
@@ -44,6 +52,61 @@ describe('engine routes', () => {
       refreshing: false,
       run_as: null,
       command_shell: 'sh',
+      preview: false,
+    })
+  })
+
+  it('reads the preview switch and each engine as off unless the server says true', async () => {
+    const { enabled: _omitted, ...withoutEnabled } = codexSnapshot()
+    client.get.mockResolvedValue({
+      data: {
+        status: 'success',
+        data: {
+          engines: [claudeSnapshot({ enabled: true }), withoutEnabled],
+          preview: 'yes',
+        },
+      },
+    })
+
+    const read = await getEngines()
+    expect(read.preview).toBe(false)
+    expect(read.engines.map((engine) => engine.enabled)).toEqual([true, false])
+
+    client.get.mockResolvedValue({ data: { status: 'success', data: { preview: true } } })
+    expect((await getEngines()).preview).toBe(true)
+  })
+
+  it('turns an engine on for chats and keeps the server sentence', async () => {
+    client.put.mockResolvedValue({
+      data: {
+        status: 'success',
+        data: claudeSnapshot({ enabled: true }),
+        message: 'Claude Code is on for chats.',
+      },
+    })
+
+    const change = await setEngineEnabled('claude_code', true)
+    expect(client.put).toHaveBeenCalledWith('/agent/api/engines/claude_code', { enabled: true })
+    expect(change.data.enabled).toBe(true)
+    expect(change.message).toBe('Claude Code is on for chats.')
+  })
+
+  it('adds an engine model, its default or a listed one, and reads the new row', async () => {
+    const row = engineModelRow('claude_code', 'Claude Code', { id: 9 })
+    client.post.mockResolvedValue({
+      data: { status: 'success', data: row, message: 'Added Claude Code: its default model.' },
+    })
+
+    const added = await addEngineModel('claude_code', null)
+    expect(client.post).toHaveBeenLastCalledWith('/agent/api/engines/claude_code/models', {
+      model: null,
+    })
+    expect(added).toEqual({ data: row, message: 'Added Claude Code: its default model.' })
+
+    client.post.mockResolvedValue({ data: { status: 'success', data: row } })
+    expect((await addEngineModel('claude_code', 'claude-opus-5-5')).message).toBe('')
+    expect(client.post).toHaveBeenLastCalledWith('/agent/api/engines/claude_code/models', {
+      model: 'claude-opus-5-5',
     })
   })
 

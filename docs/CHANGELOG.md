@@ -68,14 +68,71 @@ earlier sign-in, which borrowed another tool's device flow, is removed.
 - OpenAlgo's own model list stays as the fallback until a real account has
   confirmed the live list.
 
+### Chat with Claude Code in the Agent chat (preview)
+
+Claude Code can answer in the Agent chat, as a preview that a test install
+switches on. A reply comes from the Claude Code program signed in on the
+machine running OpenAlgo and is billed to that Claude account, not to an API
+key OpenAlgo holds. In this release Claude Code has no tools at all: its own
+file, shell and web tools are switched off, it gets no MCP server and no hooks,
+and slash commands, skills, `@file` mentions and its memory are off too, so
+nothing in a message runs or reads a file. OpenAlgo checks its start-up report
+and reads every reply as it streams. A reply with anything but text and
+thinking in it, or with a tool, hook, background task, MCP, file or memory
+event that Claude Code reports, is stopped, Claude Code is switched off for
+chats until the confinement check in a later update passes, and the agent's
+audit trail records it. A line of a kind OpenAlgo does not know is skipped,
+so this check is a second guard behind the switched-off tools, not a
+guarantee on its own.
+
+- **Switching the preview on.** It is off unless OpenAlgo starts with
+  `AGENT_ENGINES_PREVIEW=true` (or `1`) in its environment or `.env`; the line
+  is in `.sample.env`, commented out. Use it on a test install, not on a server
+  you trade from. With it on, Settings, Engines offers "Use for chats
+  (preview)" for a Claude Code that is installed, up to date (2.1.299 or
+  later) and signed in, then "Add as model" with its default model or one from
+  its list. An engine is never the default model: pick it in the Agent chat.
+  With only an engine set up, the chart panel says it needs an API model.
+  Codex and Grok Build chats come in a later update. The model picker greys
+  out a Claude Code model that cannot answer right now (preview off, switched
+  off, signed out, outdated, not installed) and says why. From the model list
+  an engine model can be renamed, switched off and given a reasoning effort.
+- **One conversation, one engine.** The first Claude Code turn ties the
+  conversation to Claude Code, even if that turn fails, and later replies
+  continue Claude Code's own session. An API model in that conversation is
+  refused, and so is Claude Code in a conversation that already has
+  API-model replies: start a new conversation instead. Editing a question
+  starts a new Claude Code session, so the reply after an edit does not
+  remember the earlier turns; a message sent while an edit is being saved is
+  refused with a sentence asking you to send it again.
+- **Agent chat only.** Claude Code answers in /agent without attachments; the
+  chart panel and voice refuse it with a sentence, and the composer offers no
+  attachment for it. Stop ends the reply and the Claude Code process. A
+  message sent right after Stop waits up to ten seconds for the stopped reply
+  to be saved and is stored after it; if Claude Code has not stopped by then,
+  the message is refused because a reply is still running, and you can send
+  it again. One reply runs per conversation, and two at most at once. A reply
+  whose page stops reading is ended.
+- **Errors in plain words.** An error Claude Code's provider reports is shown
+  with the same sentences as an API model's (for example "The AI provider is
+  having trouble right now"), and its text, redacted, goes to the server log.
+  An error that means Claude Code is signed out says so instead and names the
+  command to sign in again.
+- **Usage** shows Claude Code's token counts with no cost, because the reply
+  is billed to your Claude account.
+- **Deleting a conversation** removes it from OpenAlgo; Claude Code keeps its
+  own copy in its own folder, and the confirmation says so.
+- **Upgrade:** a new table, `ag_engine_session`, is created at start and by
+  `upgrade/migrate_agent_engines.py`.
+
 ### Agent engines list their models
 
 Agent settings have an Engines section that finds the coding-agent programs
 installed on the machine running OpenAlgo (Claude Code, Codex and Grok Build)
 and shows each one's version, install folder and sign-in, as the program itself
 reports it, with the vendor's own install and sign-in commands. Each engine row
-now also lists the models it can run. Engines cannot answer in the agent chat
-yet; that comes in a later release.
+now also lists the models it can run. Chatting with an engine is the Claude
+Code preview described above.
 
 - **Codex lists its own.** Codex is asked for the models its signed-in account
   offers, and its default is marked. A signed-out Codex, or one that does not

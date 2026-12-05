@@ -110,6 +110,17 @@ describe('hydrateMessages', () => {
     expect(sumUsage([message.usage]).subscriptionTurns).toBe(0)
   })
 
+  it('carries an engine turn billing through a reload', () => {
+    const [message] = hydrateMessages([
+      storedMessage({ notices: [{ ...USAGE, cost_usd: null, billing: 'engine' }] }),
+    ])
+
+    expect(message.usage?.billing).toBe('engine')
+    const totals = sumUsage([message.usage])
+    expect(totals.engineTurns).toBe(1)
+    expect(totals.hasUnpricedTurn).toBe(false)
+  })
+
   // A row written before the field existed, and a row written by something that
   // put an unrecognised value there. Neither may be read as a plan turn: saying
   // a turn was covered by a subscription when nobody said so is the reading

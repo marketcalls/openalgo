@@ -33,12 +33,14 @@ const REQUEST = 'Buy 1 share of RELIANCE on NSE at market.'
 
 /** What `GET /agent/api/models` answers with for this test. */
 let models: AgentModel[] = []
+/** Holds `GET /agent/api/models` unanswered while set. */
+let modelsPending: Promise<AgentModel[]> | null = null
 /** What `GET /agent/api/catalog/models` answers with for this test. */
 let catalog: CatalogModel[] = []
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
-  listModels: async () => models,
+  listModels: async () => modelsPending ?? models,
   listCatalogModels: async () => ({ available: true, provider: null, data: catalog }),
 }))
 
@@ -110,6 +112,7 @@ function picker(): HTMLInputElement {
 
 beforeEach(() => {
   models = [model()]
+  modelsPending = null
   catalog = [entry()]
 })
 
@@ -276,6 +279,56 @@ describe('attaching follows what the model can actually read', () => {
       'aria-disabled',
       'true'
     )
+  })
+
+  it('is withheld while the model list has not answered, since the pick may be an engine', async () => {
+    const user = userEvent.setup()
+    modelsPending = new Promise(() => {})
+    renderComposer(<Composer onSend={vi.fn()} onStop={vi.fn()} running={false} modelId={2} />)
+
+    await user.click(screen.getByRole('button', { name: 'Add to this message' }))
+
+    expect(await screen.findByText('Your models are still loading.')).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Attach files' })).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    )
+  })
+
+  it('is withheld on an engine row, with the chat route sentence, pasted files included', async () => {
+    const user = userEvent.setup()
+    models = [
+      model(),
+      model({
+        id: 2,
+        provider_kind: 'engine',
+        model_name: 'claude_code/default',
+        display_name: 'Claude Code: its default model',
+        is_default: false,
+        has_api_key: false,
+        api_key_source: null,
+      }),
+    ]
+    catalog = [entry({ supports_vision: true })]
+    renderComposer(<Composer modelId={2} onSend={vi.fn()} onStop={vi.fn()} running={false} />)
+    const sentence = 'Engines answer in the Agent chat, without attachments, for now.'
+
+    await user.click(screen.getByRole('button', { name: 'Add to this message' }))
+    expect(await screen.findByText(sentence)).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Attach files' })).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    )
+    await user.keyboard('{Escape}')
+
+    fireEvent.paste(box(), {
+      clipboardData: {
+        files: [new File(['png bytes'], 'shot.png', { type: 'image/png' })],
+        types: ['Files'],
+      },
+    })
+    expect(await screen.findByText(sentence)).toBeInTheDocument()
+    expect(screen.queryByText('shot.png')).not.toBeInTheDocument()
   })
 
   it('falls back to the operator checkbox for a model the catalogue never heard of', async () => {

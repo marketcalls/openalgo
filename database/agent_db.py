@@ -3,7 +3,7 @@
 Persistence for the /agent module: the LLM agent with a chat surface and a
 docked chart surface.
 
-Eight tables, all ``ag_`` prefixed. The prefix is not decoration: this codebase
+Nine tables, all ``ag_`` prefixed. The prefix is not decoration: this codebase
 already carries ``strategy_``, ``sm_`` and ``flow_`` prefixes for unrelated
 things, and "model" and "message" are words several of them would otherwise
 want.
@@ -15,6 +15,7 @@ want.
 - ``ag_message``         what the UI renders
 - ``ag_audit``           append-only record of every mutating tool call
 - ``ag_engine``          per engine CLI: the program path override and its switches
+- ``ag_engine_session``  the engine a conversation runs on, and the engine's session id
 - ``ag_mcp_server``      per MCP connector: its switch, test state and tool trust
 
 Three rules this module exists to hold:
@@ -106,7 +107,15 @@ _settings_cache: LockedTTLCache = LockedTTLCache(maxsize=64, ttl=300)
 # and at the API boundary, where it can return a useful error.
 # ---------------------------------------------------------------------------
 
-PROVIDER_KINDS = ("openai", "anthropic", "ollama", "openai_compatible", "litellm")
+PROVIDER_KINDS = ("openai", "anthropic", "ollama", "openai_compatible", "litellm", "engine")
+
+#: A model row that runs on a coding-agent CLI engine rather than through LiteLLM.
+#: Only the Engines section creates one; ``model_name`` is ``<kind>/<model id>``.
+ENGINE_PROVIDER_KIND = "engine"
+ENGINE_NOT_DEFAULT = (
+    "An engine answers only in the Agent chat, so it cannot be the default model. Pick it "
+    "in the Agent chat instead."
+)
 
 # Kinds that address a private endpoint and therefore cannot work without one.
 PROVIDER_KINDS_REQUIRING_BASE_URL = ("ollama", "openai_compatible")
@@ -377,6 +386,46 @@ class AgEngine(Base):
     )
 
 
+class AgEngineSession(Base):
+    """The engine a conversation runs on, written by its first engine turn.
+
+    A conversation is pinned to one engine for its whole life: the row exists
+    from the moment that turn is claimed, and ``engine_session_id`` is filled
+    in once the engine reports the session it resumes from (Claude Code's
+    ``session_id``). A conversation with no row has had no engine turn, and
+    one has at most one row.
+
+    Removing messages clears ``engine_session_id`` and raises ``generation``.
+    A turn stores the session its engine reports only while the generation
+    is still the one it read, so a turn that started before the edit cannot
+    bring the old session back.
+    """
+
+    __tablename__ = "ag_engine_session"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    conversation_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("ag_conversation.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    engine_kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    engine_session_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    generation: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        nullable=False,
+        default=lambda: datetime.now(UTC).replace(tzinfo=None),
+        onupdate=lambda: datetime.now(UTC).replace(tzinfo=None),
+    )
+
+    __table_args__ = (Index("uq_ag_engine_session_conversation", "conversation_id", unique=True),)
+
+
 class AgMcpServer(Base):
     """One MCP connector's per-install state.
 
@@ -621,17 +670,40 @@ def secret_to_dict(row: AgSecret) -> dict:
     }
 
 
-def conversation_to_dict(row: AgConversation) -> dict:
-    """One conversation row as plain JSON-safe data."""
+def conversation_to_dict(row: AgConversation, engine_kind: str | None = None) -> dict:
+    """One conversation row as plain JSON-safe data.
+
+    Args:
+        row: The conversation.
+        engine_kind: The engine it runs on (:func:`conversation_engine_kinds`),
+            or None for a conversation that has had no engine turn.
+    """
     return {
         "id": row.id,
         "user_id": row.user_id,
         "title": row.title,
         "surface": row.surface,
         "agno_session_id": row.agno_session_id,
+        "engine_kind": engine_kind,
         "created_at": _iso(row.created_at),
         "updated_at": _iso(row.updated_at),
     }
+
+
+def conversation_engine_kinds(conversation_ids: Sequence[int]) -> dict[int, str]:
+    """The engine each of these conversations runs on; one missing has had no engine turn."""
+    if not conversation_ids:
+        return {}
+    rows = (
+        db_session.query(AgEngineSession.conversation_id, AgEngineSession.engine_kind)
+        .filter(AgEngineSession.conversation_id.in_(list(conversation_ids)))
+        .order_by(AgEngineSession.id.asc())
+        .all()
+    )
+    kinds: dict[int, str] = {}
+    for conversation_id, engine_kind in rows:
+        kinds.setdefault(int(conversation_id), str(engine_kind))
+    return kinds
 
 
 def message_to_dict(row: AgMessage) -> dict:
@@ -737,6 +809,7 @@ def _promote_replacement_default(excluded_id: int) -> None:
             AgProviderModel.id != excluded_id,
             AgProviderModel.enabled.is_(True),
             AgProviderModel.last_test_ok.is_(True),
+            AgProviderModel.provider_kind != ENGINE_PROVIDER_KIND,
         )
         .order_by(AgProviderModel.id.asc())
         .first()
@@ -970,7 +1043,9 @@ def get_default_model() -> AgProviderModel | None:
     The ``enabled`` filter is part of the query rather than a caller's
     responsibility: a disabled default is a contradiction the store already
     prevents, and reading it back would resolve a run onto a model the operator
-    switched off.
+    switched off. An engine row is never the default: every surface resolves
+    a request without a model to it, and an engine answers only in the Agent
+    chat.
     """
     try:
         return (
@@ -978,6 +1053,7 @@ def get_default_model() -> AgProviderModel | None:
             .filter(
                 AgProviderModel.is_default.is_(True),
                 AgProviderModel.enabled.is_(True),
+                AgProviderModel.provider_kind != ENGINE_PROVIDER_KIND,
             )
             .order_by(AgProviderModel.id.asc())
             .first()
@@ -1019,6 +1095,7 @@ def set_default_model(model_id: int) -> tuple[bool, str | None]:
     Refuses an untested model. A model may be saved untested; it may not be made
     the default untested, because the default is what an unqualified request
     resolves to and a failure there surfaces mid-stream instead of at setup.
+    Refuses an engine row too, which answers only in the Agent chat.
 
     Args:
         model_id: The model to promote.
@@ -1032,6 +1109,8 @@ def set_default_model(model_id: int) -> tuple[bool, str | None]:
             return False, "Model not found"
         if not row.enabled:
             return False, "Enable the model before making it the default"
+        if row.provider_kind == ENGINE_PROVIDER_KIND:
+            return False, ENGINE_NOT_DEFAULT
         if not row.last_test_ok:
             return False, "Test the model's credentials before making it the default"
 
@@ -1055,7 +1134,8 @@ def record_model_test(model_id: int, ok: bool, error: str | None = None) -> tupl
     model holds it: the first model an operator tests successfully is the one
     they meant to use, and leaving the platform unconfigured after a passing
     test is a dead end with no obvious next click. Promotion happens in this
-    transaction, so there is never a committed state with two defaults.
+    transaction, so there is never a committed state with two defaults. An
+    engine row is never promoted.
 
     On failure the provider's own message is stored verbatim, and a model that
     was the default loses it: resolution must not send a run to credentials that
@@ -1079,13 +1159,14 @@ def record_model_test(model_id: int, ok: bool, error: str | None = None) -> tupl
         row.last_test_error = None if ok else (error or "The provider rejected the request")
 
         if ok:
-            if row.enabled:
+            if row.enabled and row.provider_kind != ENGINE_PROVIDER_KIND:
                 has_default = (
                     db_session.query(AgProviderModel.id)
                     .filter(
                         AgProviderModel.is_default.is_(True),
                         AgProviderModel.enabled.is_(True),
                         AgProviderModel.id != model_id,
+                        AgProviderModel.provider_kind != ENGINE_PROVIDER_KIND,
                     )
                     .first()
                     is not None
@@ -1110,9 +1191,10 @@ def record_model_test(model_id: int, ok: bool, error: str | None = None) -> tupl
 def is_configured() -> bool:
     """Whether ``/agent`` has a usable model, which is what the setup gate asks.
 
-    True only for an enabled default whose last credential test passed. Every
-    chat route returns 409 while this is False, so the frontend is not the only
-    thing enforcing it.
+    True only for an enabled API-model default whose last credential test
+    passed. Every chat route returns 409 while this is False, so the frontend
+    is not the only thing enforcing it; the Agent chat also accepts a ready
+    engine row (:func:`has_ready_engine_model`).
     """
     try:
         return (
@@ -1121,12 +1203,48 @@ def is_configured() -> bool:
                 AgProviderModel.is_default.is_(True),
                 AgProviderModel.enabled.is_(True),
                 AgProviderModel.last_test_ok.is_(True),
+                AgProviderModel.provider_kind != ENGINE_PROVIDER_KIND,
             )
             .first()
             is not None
         )
     except Exception:
         logger.exception("Could not read the agent configuration state")
+        return False
+
+
+def has_ready_engine_model() -> bool:
+    """Whether an enabled engine row passed its last check and its engine is still
+    on and not kept off for breaking confinement, so the Agent chat can answer.
+
+    An engine answers only in the Agent chat, so this opens that gate and no
+    other surface's.
+    """
+    try:
+        model_names = (
+            db_session.query(AgProviderModel.model_name)
+            .filter(
+                AgProviderModel.provider_kind == ENGINE_PROVIDER_KIND,
+                AgProviderModel.enabled.is_(True),
+                AgProviderModel.last_test_ok.is_(True),
+            )
+            .all()
+        )
+        kinds = {str(name).partition("/")[0] for (name,) in model_names}
+        if not kinds:
+            return False
+        usable = (
+            db_session.query(AgEngine.kind)
+            .filter(
+                AgEngine.kind.in_(sorted(kinds)),
+                AgEngine.enabled.is_(True),
+                AgEngine.confinement != "cannot_confine",
+            )
+            .first()
+        )
+        return usable is not None
+    except Exception:
+        logger.exception("Could not read the agent engine models")
         return False
 
 
@@ -1586,7 +1704,8 @@ def list_conversations(
             .limit(limit)
             .all()
         )
-        return [conversation_to_dict(row) for row in rows]
+        kinds = conversation_engine_kinds([row.id for row in rows])
+        return [conversation_to_dict(row, kinds.get(row.id)) for row in rows]
     except Exception:
         logger.exception("Could not list agent conversations for %s", user_id)
         return []
@@ -1623,7 +1742,7 @@ def update_conversation(
             row.agno_session_id = agno_session_id
         row.updated_at = utcnow()
         db_session.commit()
-        return conversation_to_dict(row), None
+        return conversation_to_dict(row, conversation_engine_kinds([row.id]).get(row.id)), None
     except Exception:
         db_session.rollback()
         logger.exception("Could not update agent conversation %s", conversation_id)
@@ -1667,7 +1786,9 @@ def delete_conversation(conversation_id: int, user_id: str) -> tuple[bool, str |
     module offers and growing without bound in a process that never restarts.
 
     The audit rows stay. They are a trade record and they outlive the
-    conversation the trade was typed into.
+    conversation the trade was typed into. The ``ag_engine_session`` row goes,
+    for the same reason as the messages; the engine keeps its own copy of the
+    chat in its own folder.
 
     Args:
         conversation_id: The row id.
@@ -1684,6 +1805,9 @@ def delete_conversation(conversation_id: int, user_id: str) -> tuple[bool, str |
         db_session.query(AgMessage).filter(AgMessage.conversation_id == conversation_id).delete(
             synchronize_session=False
         )
+        db_session.query(AgEngineSession).filter(
+            AgEngineSession.conversation_id == conversation_id
+        ).delete(synchronize_session=False)
         db_session.delete(row)
         db_session.commit()
         return True, None
@@ -1779,6 +1903,10 @@ def truncate_messages_from(conversation_id: int, message_id: int) -> list[dict]:
     can share a timestamp to the resolution stored, and an ordering that ties is
     an ordering that can drop the wrong row.
 
+    A conversation that runs on an engine forgets the engine's session in the
+    same commit, because the engine's own copy of the chat cannot be cut:
+    either both happen or neither does.
+
     Args:
         conversation_id: The conversation to truncate.
         message_id: The first message to remove, kept in the removal.
@@ -1799,6 +1927,17 @@ def truncate_messages_from(conversation_id: int, message_id: int) -> list[dict]:
         removed = [message_to_dict(row) for row in rows]
         for row in rows:
             db_session.delete(row)
+        if rows:
+            db_session.query(AgEngineSession).filter(
+                AgEngineSession.conversation_id == conversation_id
+            ).update(
+                {
+                    "engine_session_id": None,
+                    "generation": AgEngineSession.generation + 1,
+                    "updated_at": utcnow(),
+                },
+                synchronize_session=False,
+            )
         db_session.commit()
         return removed
     except Exception:
@@ -1964,8 +2103,12 @@ def set_engine_cli_path(kind: str, cli_path: str | None) -> tuple[bool, str | No
     """Save one engine's program path, or clear it with None.
 
     The caller has already checked the program with its version probe. A path
-    that changes turns the engine off and clears its confinement result,
+    that changes turns the engine off and clears a ``confined`` result,
     because that result was for the program at the old path.
+
+    Security invariant: ``cannot_confine`` survives a path change. The path
+    can name the same program again, so only a passing confinement Test
+    clears it.
 
     Args:
         kind: An engine kind from ``services.agent.engines.spec.ENGINE_KINDS``.
@@ -1996,8 +2139,9 @@ def set_engine_cli_path(kind: str, cli_path: str | None) -> tuple[bool, str | No
             else:
                 row.cli_path = value
                 row.enabled = False
-                row.confinement = "untested"
-                row.confinement_reason = None
+                if row.confinement != "cannot_confine":
+                    row.confinement = "untested"
+                    row.confinement_reason = None
                 row.confined_fingerprint = None
                 row.confined_at = None
             db_session.commit()

@@ -63,6 +63,9 @@ __all__ = [
     "CHART_SURFACE_SECTION",
     "CHAT_SURFACE_SECTION",
     "DATA_NOT_INSTRUCTIONS",
+    "ENGINE_CHAT_SURFACE_SECTION",
+    "ENGINE_EXCLUDED_KEYS",
+    "ENGINE_SDK_SECTION",
     "INDICATORS_SECTION",
     "LIVE_SECTION",
     "PromptSection",
@@ -74,7 +77,9 @@ __all__ = [
     "TAG_TOOL_RESULT",
     "TAG_USER_TEXT",
     "TAG_WEB_RESULT",
+    "build_engine_system_prompt",
     "build_system_prompt",
+    "engine_runtime_section",
     "escape_attribute",
     "render_sections",
     "runtime_section",
@@ -558,22 +563,13 @@ each one as soon as its fence closes. Emit them in exactly this shape.
 """,
 )
 
-OPENALGO_SDK_SECTION = PromptSection(
-    key="openalgo_sdk",
-    title="WRITING PYTHON AGAINST OPENALGO",
-    order=45,
-    body="""
-This section is about code you WRITE FOR THE OPERATOR TO RUN. It is not how
-you read the platform yourself.
-
-- **To answer a question, use your tools.** They call OpenAlgo's service layer
-  directly, in this process, and they are the only correct way for you to read
-  funds, positions, quotes, history or a chain. Never write a script to answer a
-  question you have a tool for, and never tell the operator to run one instead.
+_SDK_CODE_TO_RUN = """
 - **To give the operator something to run, write SDK code.** A strategy, an
   indicator, a snippet: that code executes later, in its own process, so it
   reaches OpenAlgo over the `openalgo` SDK.
+"""
 
+_SDK_REFERENCE = """
 For that generated code the SDK is the only supported way. It is already
 installed. Never build a URL, never import `requests` or `httpx`, and never post
 to `/api/v1/...` by hand: the SDK owns the endpoints, the payload shapes and the
@@ -660,7 +656,22 @@ is one more thing the operator has to read before they can trust it.
 Every response is a dict carrying `status`, except `history` and `instruments`,
 which return DataFrames. Check `response["status"] == "success"` before trusting
 a result, and report the `message` when it is not.
-""",
+"""
+
+OPENALGO_SDK_SECTION = PromptSection(
+    key="openalgo_sdk",
+    title="WRITING PYTHON AGAINST OPENALGO",
+    order=45,
+    body="""
+This section is about code you WRITE FOR THE OPERATOR TO RUN. It is not how
+you read the platform yourself.
+
+- **To answer a question, use your tools.** They call OpenAlgo's service layer
+  directly, in this process, and they are the only correct way for you to read
+  funds, positions, quotes, history or a chain. Never write a script to answer a
+  question you have a tool for, and never tell the operator to run one instead."""
+    + _SDK_CODE_TO_RUN
+    + _SDK_REFERENCE,
 )
 
 
@@ -1288,6 +1299,108 @@ def build_system_prompt(
     sections = sections_for(surface, extra_sections=extra_sections, override=override)
     sections.append(runtime_section(trading_enabled=trading_enabled, analyzer_mode=analyzer_mode))
     volatile = volatile_section(now=now, extra_lines=extra_runtime_lines)
+    if volatile is not None:
+        sections.append(volatile)
+    sections.sort(key=lambda item: item.order)
+    return render_sections(sections, max_chars=max_chars)
+
+
+#: Sections an engine turn leaves out: each teaches a tool or a renderer that
+#: an engine turn does not have.
+ENGINE_EXCLUDED_KEYS: frozenset[str] = frozenset(
+    {
+        TOOL_USE_SECTION.key,
+        INDICATORS_SECTION.key,
+        VISUALIZATION_SECTION.key,
+        LIVE_SECTION.key,
+        OPENUI_LANG_SECTION.key,
+    }
+)
+
+ENGINE_CHAT_SURFACE_SECTION = PromptSection(
+    key="surface",
+    title="THIS SURFACE: THE CHAT PAGE",
+    order=70,
+    body="""
+You are on the full conversation page, running inside the coding agent program
+the operator installed and signed in to on the machine that runs OpenAlgo. Your
+answer is shown as markdown, with code and files as described above.
+""",
+)
+
+#: The SDK section of an engine turn: the same reference for code the operator
+#: runs, without the agno turn's instruction to read the platform with tools.
+ENGINE_SDK_SECTION = replace(
+    OPENALGO_SDK_SECTION,
+    body="""
+This section is about code you WRITE FOR THE OPERATOR TO RUN.
+
+- **You cannot read the platform here.** You have no tools in this chat, so
+  funds, positions, quotes, history and option chains are out of your reach.
+  Say so when the operator asks for one, and never present what a script would
+  print as something you read."""
+    + _SDK_CODE_TO_RUN
+    + _SDK_REFERENCE,
+)
+
+_ENGINE_REPLACEMENTS: Mapping[str, PromptSection] = {ENGINE_SDK_SECTION.key: ENGINE_SDK_SECTION}
+
+
+def engine_runtime_section() -> PromptSection:
+    """The session section for an engine turn, which has no tools in this preview.
+
+    Pinned, so an operator prompt long enough to fill the budget cannot trim
+    away the rule that the engine has no tools and must not answer as though it
+    had read or placed anything.
+    """
+    return PromptSection(
+        key="runtime",
+        title="THIS SESSION",
+        pinned=True,
+        order=15,
+        body=(
+            "- This is a preview of engine replies, and here you have no tools at all: "
+            "you cannot read market data, quotes, history, positions, holdings, funds or "
+            "orders, and you cannot place, modify or cancel an order, so when the operator "
+            "asks for any of that, or another section tells you to use a tool, say plainly "
+            "that it cannot be done here yet and never answer as though you had done it."
+        ),
+    )
+
+
+def build_engine_system_prompt(
+    *,
+    now: datetime | None = None,
+    override: str | None = None,
+    max_chars: int | None = None,
+) -> str:
+    """Compose the system prompt for one engine turn on the chat surface.
+
+    The same assembly an agno chat turn gets, without the sections in
+    :data:`ENGINE_EXCLUDED_KEYS` and the agno-only sections a caller adds
+    (skills, connectors, web sources), with :data:`ENGINE_SDK_SECTION` in place
+    of the SDK section and :func:`engine_runtime_section` in place of the
+    trading and analyzer lines.
+
+    Args:
+        now: Current time in the operator's timezone, or None to omit it.
+        override: The operator's replacement prompt from agent settings. The
+            pinned security rules are kept regardless.
+        max_chars: Character budget. Unpinned sections are dropped to fit.
+
+    Returns:
+        The system prompt text, with the anti-injection rule first.
+    """
+    sections = [
+        _ENGINE_REPLACEMENTS.get(section.key, section)
+        for section in sections_for(
+            "chat",
+            extra_sections=(ENGINE_CHAT_SURFACE_SECTION, engine_runtime_section()),
+            override=override,
+        )
+        if section.key not in ENGINE_EXCLUDED_KEYS
+    ]
+    volatile = volatile_section(now=now)
     if volatile is not None:
         sections.append(volatile)
     sections.sort(key=lambda item: item.order)

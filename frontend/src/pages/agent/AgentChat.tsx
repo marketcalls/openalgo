@@ -38,6 +38,10 @@
  * The turn's model is resolved before the first stream byte, so switching the
  * picker mid-conversation applies to the next turn and never disturbs the one
  * in flight.
+ *
+ * A conversation runs on one engine, or on API models, for its whole life. The
+ * engine comes from the stored row when a conversation is opened, and from the
+ * turn's own model once the server accepts the first engine turn of a new one.
  */
 
 import { useQuery } from '@tanstack/react-query'
@@ -47,6 +51,7 @@ import { Link } from 'react-router'
 import {
   agentErrorMessage,
   agentQueryKeys,
+  type Conversation,
   getSettings,
   getVoiceConfig,
   type ReasoningEffort,
@@ -61,8 +66,10 @@ import { ConversationUsageBadge, sumUsage } from '@/components/agent/UsageBadge'
 import { VoiceButton } from '@/components/agent/VoiceButton'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { conversationPin } from '@/lib/agent/engines'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
 import { useModelChoice } from '@/lib/agent/useModelChoice'
+import { useThreadEngine } from '@/lib/agent/useThreadEngine'
 import { usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import type { VoiceController, VoiceTranscriptLine } from '@/lib/agent/voice'
 import { cn } from '@/lib/utils'
@@ -97,6 +104,13 @@ export default function AgentChat() {
     queryFn: getSettings,
     staleTime: 30_000,
   })
+  const {
+    kind: threadEngine,
+    title: threadEngineTitle,
+    setKind: setThreadEngine,
+    noteTurnStarted,
+  } = useThreadEngine(modelId)
+
   const { messages, running, error, conversationId, send, stop, confirm, reset, setConversation } =
     useAgentStream({
       surface: 'chat',
@@ -113,6 +127,7 @@ export default function AgentChat() {
       // message list the ordinary way; this reads two things off the side of
       // them - the words to speak, and the fact that a tool is taking a while.
       onFrame: (frame) => {
+        if (frame.type === 'start') noteTurnStarted()
         if (!spokenAnswer.current) return
         if (frame.type === 'token') spokenAnswer.current.text += frame.delta
         else if (frame.type === 'tool_start') voiceController.current?.sayWorking(frame.name)
@@ -253,6 +268,8 @@ export default function AgentChat() {
 
   const totals = useMemo(() => sumUsage(messages.map((message) => message.usage)), [messages])
 
+  const pin = conversationPin(threadEngine, conversationId !== null && messages.length > 0)
+
   usePinNewestQuestion(threadRef, messages)
 
   /**
@@ -366,11 +383,17 @@ export default function AgentChat() {
   }, [handleEdit, lastUserMessage])
 
   const handleSelectConversation = useCallback(
-    (id: number, loaded: AgentMessage[]) => {
+    (id: number, loaded: AgentMessage[], conversation: Conversation) => {
+      setThreadEngine(conversation.engine_kind ?? null)
       setConversation(id, loaded)
     },
-    [setConversation]
+    [setConversation, setThreadEngine]
   )
+
+  const handleNewChat = useCallback(() => {
+    setThreadEngine(null)
+    reset()
+  }, [reset, setThreadEngine])
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
@@ -381,7 +404,7 @@ export default function AgentChat() {
         activeId={conversationId}
         surface={AGENT_SURFACES}
         busy={running}
-        onNewChat={reset}
+        onNewChat={handleNewChat}
         onSelect={handleSelectConversation}
       />
 
@@ -398,7 +421,7 @@ export default function AgentChat() {
                 <span className="text-[11px] leading-none tracking-wide text-muted-foreground uppercase">
                   Total
                 </span>
-                <ConversationUsageBadge totals={totals} />
+                <ConversationUsageBadge totals={totals} engineTitle={threadEngineTitle} />
               </div>
             )}
             {/* The only route from the conversation to its own settings. The
@@ -477,6 +500,7 @@ export default function AgentChat() {
                         : undefined
                     }
                     busy={running}
+                    engineTitle={threadEngineTitle}
                   />
                   {(linesByAnchor.get(index + 1) ?? []).map((line) => (
                     <SpokenLine key={line.id} line={line} agentName={voiceName} />
@@ -498,7 +522,11 @@ export default function AgentChat() {
                 <AlertDescription className="text-xs">{error || editError}</AlertDescription>
               </Alert>
             )}
-            <ConversationUsageBadge totals={totals} className="px-1 sm:hidden" />
+            <ConversationUsageBadge
+              totals={totals}
+              engineTitle={threadEngineTitle}
+              className="px-1 sm:hidden"
+            />
             <Composer
               onSend={handleSend}
               onStop={handleStop}
@@ -514,6 +542,7 @@ export default function AgentChat() {
                     effort={effort}
                     onEffortChange={setEffort}
                     disabled={running}
+                    pin={pin}
                   />
                   {/* Renders nothing unless voice is configured and switched
                       on. A spoken turn runs on the same model the picker beside

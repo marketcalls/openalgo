@@ -1,0 +1,82 @@
+import { describe, expect, it } from 'vitest'
+import type { EngineSnapshot } from '@/api/agentEngines'
+import { claudeSnapshot, codexSnapshot, engineModelRow, modelRow } from '@/test/engineFixtures'
+import { type EngineReadiness, turnRefusal } from './engines'
+
+const claudeRow = engineModelRow('claude_code', 'Claude Code', { id: 2 })
+
+function readiness(engines: EngineSnapshot[], preview = true): EngineReadiness {
+  return { preview, engines: new Map(engines.map((engine) => [engine.kind, engine])) }
+}
+
+const OUTDATED =
+  'Claude Code 2.0.1 is older than 2.1.0, the version OpenAlgo needs. Update Claude Code on the machine running OpenAlgo.'
+const DOCKER =
+  "Engines do not run inside OpenAlgo's Docker image. Install OpenAlgo directly on the machine to use them."
+const NOT_INSTALLED =
+  'Claude Code is not installed on the machine running OpenAlgo. Install it, choose Check again in the Engines panel, then try once more.'
+
+describe('turnRefusal', () => {
+  it('refuses nothing for an API model, an engine that can answer, or before the listing answers', () => {
+    const ready = readiness([claudeSnapshot({ enabled: true })])
+    expect(turnRefusal(modelRow(), ready)).toBeNull()
+    expect(turnRefusal(claudeRow, ready)).toBeNull()
+    expect(turnRefusal(claudeRow, null)).toBeNull()
+  })
+
+  const vectors: Array<[string, Partial<EngineSnapshot>, string]> = [
+    [
+      'not checked yet',
+      { checked_at: null },
+      'OpenAlgo has not checked Claude Code yet. Choose Check again in the Engines panel, then try once more.',
+    ],
+    ['not available on this server', { available: false, unavailable_reason: DOCKER }, DOCKER],
+    ['not installed', { installed: false, path: null, version: null }, NOT_INSTALLED],
+    ['found, but it could not be asked', { version: null }, NOT_INSTALLED],
+    ['outdated', { needs_update: true, version: '2.0.1', reason: OUTDATED }, OUTDATED],
+    [
+      'signed out',
+      { signed_in: false },
+      'Claude Code is signed out on the machine running OpenAlgo. Sign in to it as the Engines panel shows, then choose Check again.',
+    ],
+    [
+      'kept off after it used its own tools',
+      { confinement: 'cannot_confine' },
+      'Claude Code used one of its own tools in a chat, so OpenAlgo keeps it switched off for chats.',
+    ],
+    [
+      'switched off before its program is looked at',
+      { enabled: false, signed_in: false },
+      'Claude Code is switched off for chats. Turn it on in Settings, Engines.',
+    ],
+  ]
+
+  it.each(
+    vectors
+  )('refuses an engine that is %s, in the route sentence', (_name, overrides, sentence) => {
+    expect(
+      turnRefusal(claudeRow, readiness([claudeSnapshot({ enabled: true, ...overrides })]))
+    ).toBe(sentence)
+  })
+
+  it('names the preview first, then an engine whose chats are not in this release', () => {
+    const codexRow = engineModelRow('codex', 'Codex', { id: 3 })
+    const engines = [claudeSnapshot({ enabled: true }), codexSnapshot({ enabled: true })]
+
+    expect(turnRefusal(codexRow, readiness(engines, false))).toBe(
+      'Chats on Codex are a preview, and the preview is switched off on this server. Choose an API model in a new conversation.'
+    )
+    expect(turnRefusal(codexRow, readiness(engines))).toBe('Codex chats come in a later update.')
+  })
+
+  it('refuses a row that names no engine the listing knows', () => {
+    const stray = engineModelRow('claude_code', 'Claude Code', {
+      model_name: 'retired/default',
+      display_name: 'Retired: its default model',
+    })
+
+    expect(turnRefusal(stray, readiness([claudeSnapshot({ enabled: true })]))).toBe(
+      'Retired: its default model does not name an engine OpenAlgo knows. Remove it from the model list and add the engine again from Settings, Engines.'
+    )
+  })
+})
