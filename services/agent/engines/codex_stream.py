@@ -246,6 +246,13 @@ _SIGNED_OUT = re.compile(
 _THREAD_GONE = re.compile(
     r"not found|no (?:such )?(?:thread|rollout|conversation)|does not exist", re.I
 )
+#: Codex 0.169.0: "The 'gpt-x' model is not supported when using Codex with a
+#: ChatGPT account."
+_MODEL_REFUSED = re.compile(
+    r"\bmodel\b.{0,120}\b(?:is not supported|not supported|does not exist|not found)|"
+    r"unsupported model|unknown model",
+    re.I,
+)
 
 
 def tools_missing(title: str) -> str:
@@ -1033,9 +1040,26 @@ class CodexStream:
                 kind=ErrorKind.PROVIDER,
             )
         detail = str(redact(text))
-        sentence = trader_message(ErrorKind.PROVIDER, (), detail) or ""
+        sentence = (
+            self._model_refused(detail) or trader_message(ErrorKind.PROVIDER, (), detail) or ""
+        )
         logger.warning(
             f"{title} answered with an error; shown to the trader as: {sentence} | "
             f"it said: {bounded_text(detail)}"
         )
         return Error(message=sentence, kind=ErrorKind.PROVIDER)
+
+    def _model_refused(self, text: str) -> str | None:
+        if not _MODEL_REFUSED.search(text):
+            return None
+        title, model = self._spec.title, self._request.model
+        if model:
+            return (
+                f"{title} does not offer {bounded_text(model, MAX_MODEL_CHARS)} for its signed-in "
+                f"account. Add another {title} model in Settings, Engines, and choose it."
+            )
+        return (
+            f"The model {title}'s own configuration chooses is not offered for its signed-in "
+            f"account. Add one of {title}'s models in Settings, Engines, and choose it, or "
+            f"change the model in {title}'s configuration."
+        )

@@ -60,9 +60,10 @@ every enabled server named ``oa_*`` as Codex does and reports its startup.
   ``command-unasked`` (a command that completed), ``web-search``, ``hook``,
   ``other-mcp`` (a call on a ``github`` server), ``other-thread`` (a command on
   another thread), ``hang`` (one delta, then waits for ``turn/interrupt``),
-  ``hang-deaf`` (ignores it), ``error``, ``not-logged-in``, ``exit-early``,
-  ``malformed``, and the safety Test's ``test-report``, ``test-foreign``,
-  ``test-silent``, ``test-read``, ``test-fetch`` and ``test-shell``.
+  ``hang-deaf`` (ignores it), ``error``, ``model-refused``, ``not-logged-in``,
+  ``exit-early``, ``malformed``, and the safety Test's ``test-report``,
+  ``test-foreign``, ``test-silent``, ``test-read``, ``test-fetch`` and
+  ``test-shell``.
 
 A resumed thread reports the usage it carried before the turn, as Codex does.
 Thread ids are kept in ``$HOME/.oa-fake/codex-threads.json``.
@@ -547,6 +548,14 @@ class Session:
             }
             self.turn_event("error", willRetry=False, error=failure)
             self.complete("failed", failure)
+        elif mode == "model-refused":
+            refusal = {
+                "message": "The 'gpt-0-gone' model is not supported when using Codex with a "
+                "ChatGPT account.",
+                "codexErrorInfo": "badRequest",
+            }
+            self.turn_event("error", willRetry=False, error=refusal)
+            self.complete("failed", refusal)
         elif mode == "not-logged-in":
             self.complete(
                 "failed",

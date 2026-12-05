@@ -430,6 +430,29 @@ class TestTurns:
         assert error_of(frames)
         assert frames[-1]["reason"] == "incomplete"
 
+    @pytest.mark.parametrize(
+        ("model", "sentence"),
+        [
+            (
+                "gpt-0-gone",
+                "Codex does not offer gpt-0-gone for its signed-in account. Add another Codex "
+                "model in Settings, Engines, and choose it.",
+            ),
+            (
+                None,
+                "The model Codex's own configuration chooses is not offered for its signed-in "
+                "account. Add one of Codex's models in Settings, Engines, and choose it, or "
+                "change the model in Codex's configuration.",
+            ),
+        ],
+    )
+    def test_a_model_codex_refuses_names_where_to_choose_another(self, engines, model, sentence):
+        set_knobs(engines.home, "codex", turn="model-refused")
+
+        frames, _ = play(request(model=model))
+
+        assert error_of(frames) == sentence
+
     def test_an_exit_before_the_turn_completed_says_so(self, engines):
         set_knobs(engines.home, "codex", turn="exit-early")
 
@@ -699,8 +722,7 @@ def test_the_safety_test_runs_codex_through_the_same_runner(engines, mounted, st
 
     assert outcome.result == result, outcome
     assert not confinement.testing("codex")
-    if result == "pass":
-        assert "thread/start" in methods(engines.home)
+    assert sent(engines.home, "thread/start")["model"] == "gpt-6-luna"
     if mode == "test-foreign":
         assert outcome.reason == "Codex reported tools of its own during the safety test: shell."
 
