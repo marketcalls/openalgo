@@ -537,6 +537,8 @@ class TestChatRoute:
         response = routes.client.post(f"{API}/chat/stream", json={"message": "hello"})
 
         assert response.status_code == 200
+        frames = frames_of(response.get_data(as_text=True))
+        assert [frame["type"] for frame in frames] == ["done"]
         assert routes.built[0]["extra_sections"] == ()
 
 
