@@ -244,9 +244,7 @@ class TestTranscript:
         assert text.endswith("[cut]") and len(text) < compaction.MAX_MESSAGE_CHARS + 30
 
     def test_past_the_cap_the_newest_turns_are_kept(self):
-        rows = [
-            {"role": "user", "content": f"turn {index} " + "z" * 3000} for index in range(40)
-        ]
+        rows = [{"role": "user", "content": f"turn {index} " + "z" * 3000} for index in range(40)]
 
         text = compaction.transcript(rows)
 
@@ -280,6 +278,7 @@ class TestHistory:
     def test_after_a_fold_the_turn_replays_only_the_kept_runs(self, store, model):
         conversation_id, _rows = chat_with(compaction.HISTORY_RUNS)
         row = compaction.fold(conversation_id, None, keep=4, by=compaction.BY_AUTO)
+        assert row is not None
 
         history = compaction.history_for(conversation_id)
 
@@ -403,7 +402,9 @@ class TestContextMeasure:
             ),
         )
 
-        usage = self.usage(monkeypatch, 200_000, model_call(1000, 200), model_call(3000, 100), finished)
+        usage = self.usage(
+            monkeypatch, 200_000, model_call(1000, 200), model_call(3000, 100), finished
+        )
 
         assert usage.context_tokens == 3100 and usage.context_window == 200_000
         assert usage.input_tokens == 4000
@@ -496,6 +497,7 @@ class TestChatRoute:
     def test_a_new_summary_is_announced_once_and_carried_every_turn(self, routes):
         conversation_id, _rows = chat_with(compaction.HISTORY_RUNS)
         fold_row = compaction.fold(conversation_id, None, keep=4, by=compaction.BY_AUTO)
+        assert fold_row is not None
 
         first = ask(routes, conversation_id)
         second = ask(routes, conversation_id)
@@ -581,6 +583,7 @@ class TestCompactRoute:
 
     def test_another_users_chat_is_not_found(self, routes):
         row, _error = agent_db.create_conversation("somebody-else")
+        assert row is not None
         exchange(int(row["id"]), 0)
         exchange(int(row["id"]), 1)
 
