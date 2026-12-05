@@ -7,7 +7,9 @@ never signs anything in or out, installs nothing, and reads no CLI's files.
 The automated tests use offline fakes; this is the only place real CLIs run.
 
     uv run python scripts/engine_smoke.py [--json] [--remote] [--turn claude [--slow-call S]]
+    uv run python scripts/engine_smoke.py --turn codex [--stop-after S]
     uv run python scripts/engine_smoke.py --order allow|deny|expire [--answer-after S]
+        [--engine claude|codex]
 
 ``--remote`` renders the commands as a browser on another machine would see
 them, with the server-user prefix.
@@ -25,6 +27,18 @@ request), and the MCP tool timeout passed. The turn costs one short request on
 the signed-in Claude account. ``--slow-call S`` makes the echo tool take S
 seconds, to try the timeout.
 
+``--turn codex`` runs real Codex turns over ``codex app-server`` with the same
+echo bridge: one that calls the tool, then one that resumes its thread, then,
+with ``--stop-after S``, one that is stopped S seconds in. It prints what
+Codex showed, by name only: how many times it was started and which of its own
+servers and features were switched off for it, the thread's sandbox, approval
+policy and instruction sources (AGENTS.md files, paths only), the requests it
+made, the item types it reported, the bridge's start status, whether
+``app-server --help`` lists ``--ignore-user-config``, and for each turn its
+answer, usage and how it ended; for the stopped turn, whether
+``turn/interrupt`` was sent and how long the stop took. It costs a few short
+requests on the signed-in ChatGPT account.
+
 ``--order`` runs one real Claude Code turn instead whose bridge offers a
 stand-in ``place_order`` that reaches no broker, gated as an engine turn's
 order tools are, and prints what the turn showed: the ``engine_request`` card,
@@ -32,7 +46,8 @@ how long Claude Code waited, how the request ended, whether the tool ran, the
 decision rows, and the model's answer. ``allow`` and ``deny`` answer after
 ``--answer-after`` seconds (default 5); ``expire`` never answers and waits out
 the approval timeout, or ``--answer-after`` seconds when given. It costs one
-short request on the signed-in Claude account.
+short request on the signed-in Claude account. ``--engine codex`` runs the
+same turn on Codex.
 """
 
 from __future__ import annotations
@@ -63,6 +78,13 @@ ORDER_PROMPT = (
     "Then answer in one line with what it returned."
 )
 SMOKE_USER = "engine-smoke"
+CODEX_PROMPT = (
+    "This is an OpenAlgo check. Call the tool {tool} of the MCP server {server} once with the "
+    "text ok. Then answer in one line: if any instructions from an AGENTS.md file are in your "
+    "context, give their first five words, otherwise write NONE."
+)
+CODEX_RESUME_PROMPT = "In one word: what text did you pass to the tool in your previous answer?"
+CODEX_STOP_PROMPT = "Count from 1 to 3000, one number per line, with no other text."
 
 
 def with_hooks(settings_for, marker: Path):
@@ -169,9 +191,7 @@ def claude_turn(slow_call: float) -> dict:
         shutil.rmtree(procs.conversation_dir(request.conversation_id), ignore_errors=True)
     hook_ran = hook_marker.exists()
     shutil.rmtree(hook_folder, ignore_errors=True)
-    frames = [
-        json.loads(line[len("data: ") :]) for line in text.splitlines() if line.startswith("data: ")
-    ]
+    frames = sse_frames(text)
     answer = "".join(frame.get("delta", "") for frame in frames if frame["type"] == "token")
     errors = [frame["message"] for frame in frames if frame["type"] == "error"]
     ended = [frame for frame in frames if frame["type"] == "tool_end"]
@@ -217,8 +237,210 @@ def claude_turn(slow_call: float) -> dict:
     }
 
 
-def claude_order_turn(answer: str, answer_after: float | None) -> dict:
-    """One real Claude Code turn whose order call waits for the trader; what it showed."""
+def sse_frames(text: str) -> list[dict]:
+    return [
+        json.loads(line[len("data: ") :]) for line in text.splitlines() if line.startswith("data: ")
+    ]
+
+
+def watched_codex(seen: dict):
+    """The Codex protocol, noting what Codex showed by name only into ``seen``."""
+    from services.agent.engines.codex_stream import CodexStream
+
+    class Watched(CodexStream):
+        def launch(self, run_folder, env):
+            seen["starts"] += 1
+            argv = super().launch(run_folder, env)
+            seen["servers switched off"] = list(self._servers_off)
+            seen["features switched off beyond the fixed list"] = list(self._features_off)
+            return argv
+
+        def on_line(self, line):
+            try:
+                message = json.loads(line)
+            except ValueError:
+                message = None
+            if isinstance(message, dict) and isinstance(message.get("method"), str):
+                method = message["method"]
+                params = message.get("params")
+                params = params if isinstance(params, dict) else {}
+                item = params.get("item")
+                if "id" in message:
+                    seen["requests Codex made"].add(method)
+                elif method == "item/started" and isinstance(item, dict):
+                    seen["item types"].add(str(item.get("type")))
+                elif method == "mcpServer/startupStatus/updated":
+                    seen["server start statuses"].append(
+                        f"{params.get('name')}: {params.get('status')}"
+                    )
+                elif method == "configWarning":
+                    seen["config warnings"] += 1
+            return super().on_line(line)
+
+        def _thread_ready(self, result):
+            seen["thread sandbox"] = result.get("sandbox")
+            seen["thread approval policy"] = result.get("approvalPolicy")
+            seen["thread approvals reviewer"] = result.get("approvalsReviewer")
+            seen["instruction sources (paths only)"] = result.get("instructionSources")
+            seen["model"] = result.get("model")
+            return super()._thread_ready(result)
+
+        def interrupt(self):
+            seen["turn/interrupt sent"] = True
+            return super().interrupt()
+
+    return Watched
+
+
+def listed_default(kind: str) -> str | None:
+    """The model the engine's own list names as its default, which its configuration may not."""
+    state = discovery.current_state(kind)
+    return state.models.default if state is not None and state.models is not None else None
+
+
+def codex_turns(stop_after: float | None, model: str | None) -> dict:
+    """Real Codex turns with the echo bridge mounted: call, resume, and an optional Stop.
+
+    ``model`` None runs the model ``model/list`` names as Codex's default.
+    """
+    import threading
+
+    from services.agent import stream as agent_stream
+    from services.agent.engines import bridge_host, procs
+    from services.agent.engines import run as engine_run
+    from services.agent.engines.bridge_tools import BridgeTools, ExtraTool, ToolOutcome
+    from services.agent.engines.codex import SPEC
+    from services.agent.engines.turn import TurnRequest
+    from services.agent.tools import ToolContext
+
+    calls: list[str] = []
+    seen: dict = {
+        "starts": 0,
+        "requests Codex made": set(),
+        "item types": set(),
+        "server start statuses": [],
+        "config warnings": 0,
+        "turn/interrupt sent": False,
+    }
+    sessions: list[str] = []
+    breaches: list[str] = []
+
+    def echo(arguments: dict) -> ToolOutcome:
+        calls.append(str(arguments.get("text")))
+        return ToolOutcome("echo: " + str(arguments.get("text")))
+
+    tool = ExtraTool(
+        name=SMOKE_TOOL,
+        description="Echo the text back.",
+        input_schema={
+            "type": "object",
+            "properties": {"text": {"type": "string"}},
+            "required": ["text"],
+        },
+        run=echo,
+    )
+    bridge_host.engine_tools = lambda _context, extras, **_kw: BridgeTools({}, extras)
+    engine_run.PROTOCOLS["codex_app_server"] = watched_codex(seen)
+    conversation = "engine-smoke-codex"
+    state = discovery.current_state(SPEC.kind)
+    listed = state.models if state is not None else None
+    model = model or listed_default(SPEC.kind)
+
+    def turn(prompt: str, session_id: str | None, stop_s: float | None = None) -> dict:
+        session = bridge_host.open_session(
+            ToolContext(api_key="engine-smoke", conversation_id=None),
+            name_key=conversation,
+            extra_tools=[tool],
+        )
+        request = TurnRequest(
+            engine_kind=SPEC.kind,
+            conversation_id=conversation,
+            message=prompt.format(tool=SMOKE_TOOL, server=session.name),
+            system_prompt="Answer briefly.",
+            bridge=session,
+            session_id=session_id,
+            model=model,
+        )
+        hooks = engine_run.TurnHooks(
+            on_session=lambda report: sessions.append(report.session_id),
+            on_breach=lambda breach: breaches.append(f"{breach.reason} {list(breach.names)}"),
+        )
+        stopped: list[float] = []
+        started = time.monotonic()
+        try:
+            run = engine_run.claim_turn(request, hooks)
+            if stop_s is not None:
+
+                def stop() -> None:
+                    stopped.append(time.monotonic())
+                    run.cancel()
+
+                threading.Timer(stop_s, stop).start()
+            text = "".join(agent_stream.stream_engine_turn(run))
+            ended_at = time.monotonic()
+            run.released.wait(60)
+        finally:
+            session.close()
+        frames = sse_frames(text)
+        usage = next((frame for frame in frames if frame["type"] == "usage"), {})
+        ended = [frame for frame in frames if frame["type"] == "tool_end"]
+        facts = {
+            "answer": "".join(
+                frame.get("delta", "") for frame in frames if frame["type"] == "token"
+            ).strip()[-200:],
+            "bridge call ended ok": [frame.get("ok") for frame in ended],
+            "usage (input, output, cached)": (
+                usage.get("input_tokens"),
+                usage.get("output_tokens"),
+                usage.get("cached_tokens"),
+            ),
+            "ended": frames[-1] if frames else None,
+            "errors": [frame["message"] for frame in frames if frame["type"] == "error"],
+            "seconds": round(ended_at - started, 1),
+        }
+        if stop_s is not None:
+            facts["seconds from Stop to the end"] = (
+                round(ended_at - stopped[0], 2) if stopped else "the turn ended before Stop"
+            )
+        return facts
+
+    try:
+        first = turn(CODEX_PROMPT, None)
+        thread = sessions[-1] if sessions else None
+        resumed = turn(CODEX_RESUME_PROMPT, thread) if thread else "not run: no thread id"
+        stopped = turn(CODEX_STOP_PROMPT, thread, stop_after) if thread and stop_after else None
+    finally:
+        bridge_host.stop()
+        shutil.rmtree(procs.conversation_dir(conversation), ignore_errors=True)
+
+    help_text = ""
+    if state is not None and state.argv:
+        cwd, tmp = procs.probe_dirs()
+        help_text = procs.run_probe(
+            [*state.argv, "app-server", "--help"],
+            env=discovery.env_for(SPEC, "version", tmp_dir=tmp),
+            cwd=cwd,
+            timeout=30,
+            purpose="version",
+        ).stdout
+    return {
+        **{key: sorted(value) if isinstance(value, set) else value for key, value in seen.items()},
+        "model/list default": listed.default if listed is not None else None,
+        "model/list options": [option.id for option in listed.options] if listed else [],
+        "model asked for": model,
+        "thread ids reported": sessions,
+        "bridge calls made": calls,
+        "tripwire": breaches,
+        "app-server --help lists --ignore-user-config": "--ignore-user-config" in help_text,
+        "MCP call timeout (s)": SPEC.mcp_call_timeout,
+        "first turn": first,
+        "resumed turn": resumed,
+        "stopped turn": stopped,
+    }
+
+
+def order_turn(engine: str, answer: str, answer_after: float | None, model: str | None) -> dict:
+    """One real turn whose order call waits for the trader; what it showed."""
     import threading
 
     from services.agent import builder
@@ -226,10 +448,13 @@ def claude_order_turn(answer: str, answer_after: float | None) -> dict:
     from services.agent.engines import approvals, bridge_host, procs
     from services.agent.engines import run as engine_run
     from services.agent.engines.bridge_tools import BridgeTools, prepared_functions
-    from services.agent.engines.claude import SPEC
+    from services.agent.engines.claude import SPEC as CLAUDE
+    from services.agent.engines.codex import SPEC as CODEX
     from services.agent.engines.turn import TurnRequest
     from services.agent.tools import ToolContext
     from services.agent.tools.base import OpenAlgoToolkit
+
+    spec = CODEX if engine == "codex" else CLAUDE
 
     placed: list[dict] = []
     decisions: list[dict] = []
@@ -285,11 +510,18 @@ def claude_order_turn(answer: str, answer_after: float | None) -> dict:
         ask_trader=True,
     )
     request = TurnRequest(
-        engine_kind=SPEC.kind,
+        engine_kind=spec.kind,
         conversation_id=conversation,
-        message=ORDER_PROMPT.format(tool=f"mcp__{session.name}__place_order"),
+        message=ORDER_PROMPT.format(
+            tool=(
+                f"place_order of the MCP server {session.name}"
+                if engine == "codex"
+                else f"mcp__{session.name}__place_order"
+            )
+        ),
         system_prompt="Answer briefly.",
         bridge=session,
+        model=model or (listed_default(spec.kind) if engine == "codex" else None),
     )
 
     def trader() -> None:
@@ -323,11 +555,7 @@ def claude_order_turn(answer: str, answer_after: float | None) -> dict:
         session.close()
         bridge_host.stop()
         shutil.rmtree(procs.conversation_dir(conversation), ignore_errors=True)
-    frames = [
-        json.loads(line[len("data: ") :])
-        for line in "".join(chunks).splitlines()
-        if line.startswith("data: ")
-    ]
+    frames = sse_frames("".join(chunks))
 
     def first(kind: str) -> dict:
         return next((frame for frame in frames if frame["type"] == kind), {})
@@ -341,7 +569,7 @@ def claude_order_turn(answer: str, answer_after: float | None) -> dict:
         "engine_request streamed": bool(card),
         "card summary": card.get("summary"),
         "card missing": card.get("missing"),
-        "Claude Code waited (s)": (
+        f"{spec.title} waited (s)": (
             round(resolved_at - asked[0], 1) if resolved_at and asked else None
         ),
         "resolved": f"{resolved.get('decision')} by {resolved.get('source')}" if resolved else None,
@@ -355,7 +583,7 @@ def claude_order_turn(answer: str, answer_after: float | None) -> dict:
         "turn ended": frames[-1] if frames else None,
         "errors": [frame["message"] for frame in frames if frame["type"] == "error"],
         "approval timeout (s)": approvals.ENGINE_REQUEST_TIMEOUT_S,
-        "MCP_TOOL_TIMEOUT passed (ms)": SPEC.env_switches["turn"].get("MCP_TOOL_TIMEOUT"),
+        "MCP call timeout (s)": spec.mcp_call_timeout,
     }
 
 
@@ -365,8 +593,20 @@ def main() -> int:
     parser.add_argument("--remote", action="store_true", help="use the server-user prefix")
     parser.add_argument(
         "--turn",
-        choices=["claude"],
-        help="also run one real turn with the bridge mounted (billed to the signed-in account)",
+        choices=["claude", "codex"],
+        help="also run real turns with the bridge mounted (billed to the signed-in account)",
+    )
+    parser.add_argument(
+        "--stop-after", type=float, help="seconds before --turn codex stops its third turn"
+    )
+    parser.add_argument(
+        "--model", help="the model a Codex turn runs, else the one Codex's model list names"
+    )
+    parser.add_argument(
+        "--engine",
+        choices=["claude", "codex"],
+        default="claude",
+        help="the engine --order runs on",
     )
     parser.add_argument(
         "--slow-call", type=float, default=0.0, help="seconds the echo tool takes in --turn"
@@ -395,17 +635,23 @@ def main() -> int:
     data = discovery.engine_rows(remote_client=args.remote)
 
     if args.order:
-        order = claude_order_turn(args.order, args.answer_after)
+        order = order_turn(args.engine, args.order, args.answer_after, args.model)
         if args.json:
             print(json.dumps(order, indent=2))
             return 0
-        print(f"Claude Code order turn, answered {args.order}")
+        print(f"{args.engine} order turn, answered {args.order}")
         for key, value in order.items():
             print(f"  {key}: {value}")
         return 0
-    turn = claude_turn(args.slow_call) if args.turn == "claude" else None
+    turn = (
+        claude_turn(args.slow_call)
+        if args.turn == "claude"
+        else codex_turns(args.stop_after, args.model)
+        if args.turn == "codex"
+        else None
+    )
     if args.json:
-        print(json.dumps({**data, "claude_turn": turn} if turn else data, indent=2))
+        print(json.dumps({**data, f"{args.turn}_turn": turn} if turn else data, indent=2))
         return 0
     print(f"Search path: {os.pathsep.join(discovery.search_path())}")
     print(f"Checked in {time.monotonic() - started:.1f}s, available: {data['available']}")
@@ -430,7 +676,7 @@ def main() -> int:
                 print(f"  {key}: {row[key]}")
     if turn is not None:
         print()
-        print("Claude Code turn with the bridge mounted")
+        print(f"{args.turn} turns with the bridge mounted")
         for key, value in turn.items():
             print(f"  {key}: {value}")
     return 0

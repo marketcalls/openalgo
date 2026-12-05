@@ -866,9 +866,12 @@ class CodexStream:
         return Step()
 
     def _token(self, delta: object, item_id: object) -> Step:
+        """Codex's messages are separate items; each after the first starts a paragraph."""
         if not isinstance(delta, str) or not delta:
             return Step()
-        if isinstance(item_id, str):
+        if isinstance(item_id, str) and item_id not in self._streamed_items:
+            if self._streamed_items:
+                delta = "\n\n" + delta
             self._streamed_items.add(item_id)
         if self._first_token_at is None:
             self._first_token_at = time.monotonic()

@@ -51,7 +51,8 @@ every enabled server named ``oa_*`` as Codex does and reports its startup.
 - ``bridge_start``: ``ready`` (default), ``early`` (reported before the
   ``thread/start`` answer), ``failed`` or ``silent`` (never reported).
 - ``turn``: ``happy`` (default), ``early`` (two deltas before the
-  ``turn/start`` answer), ``reasoning``, ``stream`` (``deltas`` deltas),
+  ``turn/start`` answer), ``reasoning``, ``messages`` (a streamed message, one
+  only completed, then the answer), ``stream`` (``deltas`` deltas),
   ``bridge-call`` (``tool``, ``args``, ``calls`` as in ``fake_claude.py``),
   ``approvals`` (every request Codex can make, the answers appended to
   ``$HOME/.oa-fake/codex-answers.jsonl``, a command and a file change declined,
@@ -431,11 +432,14 @@ class Session:
     def item(self, method: str, item: dict) -> None:
         self.turn_event(method, item=item)
 
-    def answer(self, parts: tuple[str, ...] = ANSWER, item_id: str = "msg-1") -> None:
+    def agent_message(self, parts: tuple[str, ...], item_id: str) -> None:
         self.item("item/started", {"type": "agentMessage", "id": item_id, "text": ""})
         for part in parts:
             self.delta(item_id, part)
         self.item("item/completed", {"type": "agentMessage", "id": item_id, "text": "".join(parts)})
+
+    def answer(self, parts: tuple[str, ...] = ANSWER, item_id: str = "msg-1") -> None:
+        self.agent_message(parts, item_id)
         self.complete()
 
     def complete(self, status: str = "completed", error: dict | None = None) -> None:
@@ -483,6 +487,10 @@ class Session:
         elif mode == "reasoning":
             self.turn_event("item/reasoning/summaryTextDelta", itemId="rs-1", delta="Thinking it ")
             self.turn_event("item/reasoning/summaryTextDelta", itemId="rs-1", delta="through.")
+            self.answer()
+        elif mode == "messages":
+            self.agent_message(("Let me ", "check."), "msg-0")
+            self.item("item/completed", {"type": "agentMessage", "id": "msg-x", "text": "Seen."})
             self.answer()
         elif mode == "stream":
             count = int(self.settings.get("deltas", 2000))

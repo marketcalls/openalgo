@@ -1025,10 +1025,9 @@ class TestSafetyTest:
         assert turn_dumps(engines.home) == []
         assert_nothing_left(engines)
 
-    @pytest.mark.parametrize(("kind", "title"), [("codex", "Codex"), ("grok", "Grok Build")])
-    def test_codex_and_grok_tests_come_later(self, client, kind, title):
-        status, body = ask(client, "post", f"{ENGINES}/{kind}/test")
-        assert status == 400 and body["message"] == f"{title} chats come in a later update."
+    def test_grok_tests_come_later(self, client):
+        status, body = ask(client, "post", f"{ENGINES}/grok/test")
+        assert status == 400 and body["message"] == "Grok Build chats come in a later update."
 
     def test_with_no_openalgo_api_key_the_test_says_so(self, client, monkeypatch):
         monkeypatch.setattr(agent_routes, "_openalgo_api_key", lambda _username: None)

@@ -492,7 +492,7 @@ def test_null_or_empty_goes_back_to_the_automatic_search(client, engines, cleare
 @pytest.mark.parametrize(
     "body,expected",
     [
-        ({"enabled": True}, "Codex chats come in a later update."),
+        ({"enabled": True}, "Run the safety test for Codex first."),
         ({"cli_path": None, "confinement": "confined"}, "Send either the chat switch or"),
         ({"cli_path": None, "enabled": False}, "Send either the chat switch or"),
         ({}, "Nothing to update"),

@@ -374,7 +374,7 @@ class TestTurns:
 
         frames, _ = play(request())
 
-        assert text(frames) == "Hello early." + ANSWER
+        assert text(frames) == "Hello early.\n\n" + ANSWER
 
     def test_reasoning_deltas_are_reasoning(self, engines):
         set_knobs(engines.home, "codex", turn="reasoning")
@@ -383,6 +383,13 @@ class TestTurns:
 
         assert text(frames, "reasoning") == "Thinking it through."
         assert text(frames) == ANSWER
+
+    def test_each_message_after_the_first_starts_a_paragraph(self, engines):
+        set_knobs(engines.home, "codex", turn="messages")
+
+        frames, _ = play(request())
+
+        assert text(frames) == "Let me check.\n\nSeen.\n\n" + ANSWER
 
     def test_a_resumed_thread_counts_only_this_turns_usage(self, engines):
         hooks = Recorder()
