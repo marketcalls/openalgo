@@ -7,7 +7,7 @@ import traceback
 from datetime import datetime, timedelta
 from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from utils import real_threading as _real_threading
 from utils.url_redaction import redact_url_credentials
@@ -215,11 +215,24 @@ class WebSocketHandshakeFilter(logging.Filter):
         return True
 
 
+#: Maskers for values no pattern can recognise, such as a saved key pasted
+#: without a label. Each takes text and returns it masked, and must not log.
+_EXTRA_REDACTORS: list[Callable[[str], str]] = []
+
+
+def add_redactor(redactor: Callable[[str], str]) -> None:
+    """Run ``redactor`` over every log line after the built-in patterns."""
+    if redactor not in _EXTRA_REDACTORS:
+        _EXTRA_REDACTORS.append(redactor)
+
+
 def redact_text(text: str) -> str:
     """Apply every sensitive pattern to a piece of text."""
     text = redact_url_credentials(text)
     for pattern, replacement in SENSITIVE_PATTERNS:
         text = re.sub(pattern, replacement, text, flags=re.IGNORECASE)
+    for redactor in tuple(_EXTRA_REDACTORS):
+        text = redactor(text)
     return text
 
 
