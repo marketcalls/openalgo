@@ -1225,7 +1225,7 @@ user's tutorial
     `McpServerSpec` and builds it from the connector modules plus the rows through a
     `LockedTTLCache` (30 s), dropped on every write.
   - Header values live in `ag_secret` as `mcp:<key>:header:<Header-Name>`,
-    Fernet-encrypted with a fingerprint, as web search keys are.
+    sealed with a fingerprint, as web search keys are.
   - Listings return header **names** only. On edit, `true` means "keep the
     saved value" (`omb/server/mcp-registry.ts:280`).
 - **URL policy.**

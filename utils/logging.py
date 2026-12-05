@@ -4,10 +4,11 @@ import os
 import re
 import sys
 import traceback
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Optional
 
 from utils import real_threading as _real_threading
 from utils.url_redaction import redact_url_credentials

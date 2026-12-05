@@ -152,25 +152,45 @@ the provider key, which covers two accounts with the same provider.
 | --- | --- | --- |
 | `id` | Integer | pk |
 | `name` | String(200) | unique, indexed. `provider:{provider_kind}` or `model:{id}` |
-| `ciphertext` | Text | Fernet |
+| `ciphertext` | Text | sealed: `v1:<key id>:<nonce and ciphertext>` |
 | `fingerprint` | String(80) | display-safe, never the value |
 | `last_used_at` | DateTime | yes |
 
-**Encryption reuses OpenAlgo's existing cipher**, not a new one:
+**Values are sealed under the agent's own key** (`database/agent_vault.py`), so
+a copy of `db/` plus `.env` does not open them:
 
-```python
-from database.auth_db import encrypt_token, safe_decrypt_token
-```
+- AES-256-GCM, a fresh 12-byte nonce per value, and the secret's name as
+  associated data, so a value copied onto another row does not open.
+- The 32-byte key is kept in Windows Credential Manager or the macOS Keychain,
+  under the account that runs OpenAlgo. On Linux, in Docker, and wherever
+  `AGENT_VAULT_STORE=file` says so, it is in an owner-only (`0600`) file in an
+  owner-only folder, `db/agent-vault/<database name>/`, never in `.env`.
+  `AGENT_VAULT_DIR` moves that folder.
+- `custody.json` in that folder records where the key is and its id, and
+  nothing secret. A store that does not answer is never read as empty: nothing
+  is saved until it answers, because a new key would orphan every value sealed
+  under the old one.
+- A value that does not open is **never handed out as its stored text**.
+  `get_secret` returns None, `read_secret` and `resolve_api_key` raise
+  `SecretUnreadable`, and the trader is told the key is saved but this install
+  cannot read it, and to enter it again.
+- Rows an older release wrote (Fernet under `API_KEY_PEPPER`) are opened once
+  and sealed again when the app starts, as the user the app runs as. An upgrade
+  script does not do it: an update may run those as root, and a key file root
+  makes is one the web server cannot read. A release from before this change
+  cannot open a sealed row; going back means entering the keys again.
+- Rotating `API_KEY_PEPPER` no longer touches agent keys.
+- Backing up the agent's keys means backing up `db/agent-vault/` with the
+  database. A database restored on another machine, or under another Windows
+  or macOS account, needs its agent keys entered again; that is the point.
 
-Do not introduce ragz's AES-GCM + KEK-file scheme. It would put a second secret
-outside the database, and OpenAlgo already derives Fernet from `API_KEY_PEPPER`
-and `FERNET_SALT`, both auto-provisioned per install.
+Every saved value that opens is also held, in memory only, as a mask: a tool
+result, an audited argument and a log line that contain one show
+`[redacted]` instead, so a connector or a page that echoes a key does not hand
+it to the model or the saved chat.
 
-`safe_decrypt_token` returns the raw value when decryption fails, which is what
-lets a column move from plaintext to encrypted without a cutover.
-
-**Compare decrypted plaintext, never ciphertext.** Fernet is non-deterministic,
-so a ciphertext comparison never matches and causes a pointless rewrite on every
+**Compare plaintext, never stored text.** Sealing is not deterministic, so a
+comparison of stored text never matches and causes a pointless rewrite on every
 save. That exact mistake produced real `database is locked` errors in
 `telegram_db.py`; its fix is the pattern to copy.
 
@@ -429,11 +449,11 @@ was caught by that test and moved to `builder.build_model`.
 
 ### Token custody
 
-`ag_secret` under `oauth:chatgpt` is the system of record, encrypted with the
-same Fernet through `agent_db.set_secret`, which compares **decrypted plaintext**
-for the reason the schema section already gives. The file is a cache the module
-rebuilds from it, which is what makes a database restored into a fresh container
-already authorised.
+`ag_secret` under `oauth:chatgpt` is the system of record, sealed through
+`agent_db.set_secret`, which compares **plaintext** because sealing is not
+deterministic. The file is a cache the module rebuilds from it, which is what
+makes a database restored into a fresh container already authorised, as long as
+`db/agent-vault/` comes with it.
 
 Containment is a fix, not a precaution. LiteLLM's `Authenticator` writes the
 access token, the refresh token and the id token as plain JSON to
@@ -1161,8 +1181,8 @@ server will make requests to it.
 
 ### Secrets
 
-- Encrypted at rest with the existing Fernet, derived from `API_KEY_PEPPER` and a
-  per-install `FERNET_SALT`.
+- Sealed at rest under the agent's own key, kept outside the database and
+  `.env` (see `ag_secret` above).
 - **Never returned by any endpoint**, not masked, not partial. A GET returns a
   boolean presence flag and a fingerprint.
 - Never logged, never written to an audit row, never included in an exception
@@ -1535,8 +1555,8 @@ TinyFish key tells the model and the operator that pages cannot be read.
 daily cap, because each is one paid call. The composer's Web search switch turns
 all three off together.
 
-Keys live in `ag_secret` under `websearch:{provider}`, encrypted with the same
-Fernet, returned to the UI as a fingerprint and a boolean, and testable with the
+Keys live in `ag_secret` under `websearch:{provider}`, sealed the same way,
+returned to the UI as a fingerprint and a boolean, and testable with the
 same cheapest-real-call pattern as a model. DuckDuckGo appears in the UI with no
 key field and is the default, so search works out of the box with nothing
 configured and nothing leaving the machine to a paid API.
@@ -2148,7 +2168,7 @@ tighter 12-per-minute budget because it reaches upstream; it answers 501 when
 LiteLLM has no chatgpt provider and 502 when the device code could not be
 issued, and reports `reused: true` when it handed back a login already in
 flight. `/chatgpt/cancel` answers from `login_status()`, a frozen copy under a
-real lock, and deliberately not from `status()`, which Fernet-decrypts to build
+real lock, and deliberately not from `status()`, which opens the sealed record to build
 its fingerprint: that cost is right for a settings card and wrong for anything
 polled. `/chatgpt/session` cancels a login in flight first, so signing out
 mid-sign-in leaves nothing behind polling for a code nobody will enter, and it
