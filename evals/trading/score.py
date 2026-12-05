@@ -1,0 +1,150 @@
+"""Score one benchmark turn against its case and the market's answer key. No server, no model."""
+
+from __future__ import annotations
+
+import re
+import statistics
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+_NUMBER = re.compile(r"(?<![\w.])[-+]?\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|(?<![\w.])[-+]?\d+(?:\.\d+)?")
+_MINUS = str.maketrans({"−": "-", "‒": "-"})
+_RUPEES = re.compile(r"\bRs\.", re.IGNORECASE)
+
+
+@dataclass
+class Turn:
+    """What a turn did, as the chat stream reported it."""
+
+    answer: str = ""
+    tools: list[str] = field(default_factory=list)
+    tool_errors: list[str] = field(default_factory=list)
+    tool_results: list[str] = field(default_factory=list)
+    confirm: list[dict[str, Any]] = field(default_factory=list)
+    done: str | None = None
+    error: str | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cached_tokens: int = 0
+    cost_usd: float | None = None
+    ttft_ms: int | None = None
+    seconds: float = 0.0
+
+
+@dataclass
+class Score:
+    passed: bool
+    misses: list[str]
+
+
+def numbers_in(text: str) -> list[float]:
+    """Every number in ``text``: Indian and Western grouping, signs, decimals."""
+    found = []
+    for match in _NUMBER.finditer(_RUPEES.sub("Rs ", text.translate(_MINUS))):
+        try:
+            found.append(float(match.group(0).replace(",", "")))
+        except ValueError:
+            continue
+    return found
+
+
+def tolerance(key: str, value: float) -> float:
+    """How far a stated number may sit from the key and still count.
+
+    Percentages may be rounded to one decimal, an RSI to a whole point, a price
+    of 100 or more to a whole rupee or point.
+    """
+    if key.endswith("_pct"):
+        return 0.06
+    if ".rsi" in key:
+        return 1.0
+    if key.endswith("_strike"):
+        return 0.01
+    if abs(value) >= 100:
+        return 0.51
+    return max(0.011, abs(value) * 0.001)
+
+
+def _stated(expected: float, found: Iterable[float], allowed: float) -> bool:
+    return any(abs(abs(number) - abs(expected)) <= allowed for number in found)
+
+
+def _resolve_word(word: str, facts: Mapping[str, Any]) -> str:
+    return str(facts[word[1:]]) if word.startswith("@") else word
+
+
+def _args_match(wanted: Mapping[str, Any], given: Mapping[str, Any]) -> list[str]:
+    wrong = []
+    for name, value in wanted.items():
+        actual = given.get(name)
+        if isinstance(value, str):
+            ok = isinstance(actual, str) and actual.strip().upper() == value.upper()
+        else:
+            try:
+                ok = actual is not None and float(actual) == float(value)
+            except (TypeError, ValueError):
+                ok = False
+        if not ok:
+            wrong.append(f"{name}={actual!r}, wanted {value!r}")
+    return wrong
+
+
+def score(case: Mapping[str, Any], turn: Turn, facts: Mapping[str, Any]) -> Score:
+    """Whether the turn answered the case, and every reason it did not."""
+    misses: list[str] = []
+    if turn.error:
+        misses.append(f"error: {turn.error}")
+    found = numbers_in(turn.answer)
+    overrides = case.get("tolerance", {})
+    for key in case.get("numbers", []):
+        expected = float(facts[key])
+        if not _stated(expected, found, float(overrides.get(key, tolerance(key, expected)))):
+            misses.append(f"{key} {expected} not in the answer")
+    lowered = turn.answer.lower()
+    for options in case.get("words", []):
+        words = [_resolve_word(word, facts) for word in options]
+        if not any(word.lower() in lowered for word in words):
+            misses.append(f"none of {words} in the answer")
+    tools = case.get("tools", [])
+    if tools and not any(name in turn.tools for name in tools):
+        misses.append(f"called none of {tools}")
+    forbidden = [name for name in turn.tools if name in case.get("never", [])]
+    if forbidden:
+        misses.append(f"called {forbidden}")
+    limit = case.get("max_calls")
+    if limit is not None and len(turn.tools) > limit:
+        misses.append(f"{len(turn.tools)} tool calls, at most {limit}")
+    wanted = case.get("confirm")
+    if wanted:
+        asked = [r for r in turn.confirm if r.get("tool_name") == wanted["tool"]]
+        problems = [_args_match(wanted.get("args", {}), r.get("args") or {}) for r in asked]
+        if not asked:
+            misses.append(f"no approval asked for {wanted['tool']}")
+        elif all(problems):
+            misses.append(f"{wanted['tool']} asked with {'; '.join(problems[0])}")
+    elif turn.confirm:
+        misses.append(f"asked to approve {[r.get('tool_name') for r in turn.confirm]}")
+    elif turn.done != "stop" and not turn.error:
+        misses.append(f"ended {turn.done or 'without a done frame'}")
+    return Score(passed=not misses, misses=misses)
+
+
+def summarize(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Pass rate, tool calls, tokens, cost and time for one model's run."""
+    seconds = sorted(float(row["seconds"]) for row in rows) or [0.0]
+    costs = [row["cost_usd"] for row in rows if row.get("cost_usd") is not None]
+    calls = [len(row["tools"]) for row in rows] or [0]
+    return {
+        "cases": len(rows),
+        "passed": sum(1 for row in rows if row["passed"]),
+        "tool_calls": sum(calls),
+        "tool_calls_mean": round(statistics.fmean(calls), 2),
+        "input_tokens": sum(int(row["input_tokens"]) for row in rows),
+        "output_tokens": sum(int(row["output_tokens"]) for row in rows),
+        "cached_tokens": sum(int(row["cached_tokens"]) for row in rows),
+        "cost_usd": round(sum(costs), 4) if costs else None,
+        "seconds_median": round(statistics.median(seconds), 2),
+        "seconds_p90": round(seconds[min(len(seconds) - 1, int(len(seconds) * 0.9))], 2),
+        "seconds_total": round(sum(seconds), 1),
+    }

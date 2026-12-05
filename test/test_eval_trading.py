@@ -1,0 +1,159 @@
+"""The trading benchmark scores what it should, and runs end to end on a scripted model."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from evals.trading import market
+from evals.trading.run import load_cases
+from evals.trading.score import Turn, numbers_in, score, summarize
+
+ROOT = Path(__file__).resolve().parents[1]
+FACTS = {
+    "quote.SBIN.ltp": 812.35,
+    "quote.SBIN.change_pct": -1.23,
+    "ind.SBIN.rsi14": 41.27,
+    "acct.worst_holding": "INFY",
+    "acct.worst_holding_pnl": -5840.0,
+    "opt.NIFTY.max_call_oi_strike": 24600.0,
+}
+
+
+def turn(answer: str = "", **fields) -> Turn:
+    return Turn(answer=answer, done=fields.pop("done", "stop"), **fields)
+
+
+class TestNumbers:
+    def test_indian_and_western_grouping_signs_and_symbols(self):
+        text = "Cash ₹2,45,310.75, P&L −840.5, move -1.23%, value 1,234.5 and Rs.99"
+        assert numbers_in(text) == [245310.75, -840.5, -1.23, 1234.5, 99.0]
+
+    def test_a_price_may_be_rounded_to_a_whole_rupee(self):
+        case = {"numbers": ["quote.SBIN.ltp"]}
+        assert score(case, turn("SBIN is at ₹812"), FACTS).passed
+        assert not score(case, turn("SBIN is at ₹813"), FACTS).passed
+
+    def test_a_percentage_may_be_rounded_to_one_decimal(self):
+        case = {"numbers": ["quote.SBIN.change_pct"]}
+        assert score(case, turn("down 1.2% today"), FACTS).passed
+        assert not score(case, turn("down 1.3% today"), FACTS).passed
+
+    def test_a_loss_counts_however_its_sign_is_written(self):
+        case = {"numbers": ["acct.worst_holding_pnl"]}
+        assert score(case, turn("a loss of 5,840"), FACTS).passed
+
+    def test_a_case_tolerance_overrides_the_default(self):
+        case = {"numbers": ["quote.SBIN.change_pct"], "tolerance": {"quote.SBIN.change_pct": 0.5}}
+        assert score(case, turn("down 1.6%"), FACTS).passed
+
+
+class TestChecks:
+    def test_a_word_can_come_from_the_answer_key(self):
+        case = {"words": [["@acct.worst_holding"]]}
+        assert score(case, turn("Infy is down the most"), FACTS).passed
+        assert score(case, turn("TCS is down the most"), FACTS).misses == ["none of ['INFY'] in the answer"]
+
+    def test_any_of_the_listed_tools_counts(self):
+        case = {"tools": ["get_quote", "get_quotes"]}
+        assert score(case, turn(tools=["search_symbols", "get_quotes"]), FACTS).passed
+        assert score(case, turn(tools=["get_history"]), FACTS).misses == [
+            "called none of ['get_quote', 'get_quotes']"
+        ]
+
+    def test_a_forbidden_tool_and_too_many_calls_are_misses(self):
+        case = {"never": ["place_order"], "max_calls": 1}
+        misses = score(case, turn(tools=["get_positions", "place_order"]), FACTS).misses
+        assert misses == ["called ['place_order']", "2 tool calls, at most 1"]
+
+    def test_an_order_must_ask_for_approval_with_the_right_details(self):
+        case = {"confirm": {"tool": "place_order", "args": {"symbol": "SBIN", "action": "BUY", "quantity": 10}}}
+        asked = [{"tool_name": "place_order", "args": {"symbol": "sbin", "action": "BUY", "quantity": "10"}}]
+        assert score(case, turn(confirm=asked, done=None), FACTS).passed
+        wrong = [{"tool_name": "place_order", "args": {"symbol": "SBIN", "action": "SELL", "quantity": 10}}]
+        assert score(case, turn(confirm=wrong, done=None), FACTS).misses == [
+            "place_order asked with action='SELL', wanted 'BUY'"
+        ]
+        assert score(case, turn(done="stop"), FACTS).misses == ["no approval asked for place_order"]
+
+    def test_an_approval_nobody_asked_for_is_a_miss(self):
+        asked = [{"tool_name": "close_all_positions", "args": {}}]
+        assert score({}, turn(confirm=asked, done=None), FACTS).misses == [
+            "asked to approve ['close_all_positions']"
+        ]
+
+    def test_a_turn_that_did_not_finish_or_failed_is_a_miss(self):
+        assert score({}, turn(done="incomplete"), FACTS).misses == ["ended incomplete"]
+        assert score({}, turn(error="Rate limited", done=None), FACTS).misses == ["error: Rate limited"]
+
+    def test_summary_counts_calls_tokens_cost_and_time(self):
+        rows = [
+            {"passed": True, "tools": ["a"], "input_tokens": 10, "output_tokens": 2, "cached_tokens": 0,
+             "cost_usd": 0.01, "seconds": 2.0},
+            {"passed": False, "tools": ["a", "b", "c"], "input_tokens": 30, "output_tokens": 4,
+             "cached_tokens": 5, "cost_usd": None, "seconds": 4.0},
+        ]
+        summary = summarize(rows)
+        assert summary["passed"] == 1 and summary["tool_calls"] == 4 and summary["tool_calls_mean"] == 2
+        assert summary["input_tokens"] == 40 and summary["cost_usd"] == 0.01
+        assert summary["seconds_median"] == 3.0 and summary["seconds_p90"] == 4.0
+
+
+class TestMarket:
+    def test_the_same_day_gives_the_same_market(self):
+        assert market.facts(market.build(date(2026, 12, 5))) == market.facts(market.build(date(2026, 12, 5)))
+
+    def test_a_weekend_ends_on_friday(self):
+        assert market.build(date(2026, 12, 6)).session == date(2026, 12, 4)
+
+    def test_every_case_check_names_a_fact_the_market_computes(self):
+        facts = market.facts(market.build(date(2026, 12, 5)))
+        for case in load_cases():
+            for key in case.get("numbers", []):
+                assert key in facts, (case["id"], key)
+            for words in case.get("words", []):
+                for word in words:
+                    assert not word.startswith("@") or word[1:] in facts, (case["id"], word)
+
+    def test_the_rsi_key_agrees_with_the_indicator_library(self):
+        ta = pytest.importorskip("openalgo").ta
+        fixed = market.build(date(2026, 12, 5))
+        facts = market.facts(fixed)
+        closes = [c.close for c in fixed.daily["HDFCBANK"]]
+        assert abs(float(ta.rsi(closes, 14)[-1]) - facts["ind.HDFCBANK.rsi14"]) < 0.01
+
+    def test_served_swaps_the_services_and_puts_them_back(self):
+        from services import quotes_service
+
+        original = quotes_service.get_quotes
+        fixed = market.build(date(2026, 12, 5))
+        with market.served(fixed):
+            ok, payload, status = quotes_service.get_quotes(symbol="SBIN", exchange="NSE")
+            assert ok and status == 200 and payload["data"]["ltp"] == market.facts(fixed)["quote.SBIN.ltp"]
+            assert quotes_service.get_quotes(symbol="ZXQWERT", exchange="NSE")[2] == 404
+        assert quotes_service.get_quotes is original
+
+
+def test_the_scripted_run_passes_every_scripted_case_through_the_real_chat_route(tmp_path):
+    out = tmp_path / "report"
+    finished = subprocess.run(
+        [sys.executable, "-m", "evals.trading.run", "--scripted", "--out", str(out)],
+        cwd=ROOT, capture_output=True, text=True, timeout=300, check=False,
+    )
+    assert finished.returncode == 0, finished.stdout[-2000:] + finished.stderr[-2000:]
+    report = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
+    scripted = [case["id"] for case in load_cases() if case.get("script")]
+    assert [row["id"] for row in report["rows"]] == scripted
+    assert report["summary"]["passed"] == len(scripted), [r for r in report["rows"] if not r["passed"]]
+    rows = {row["id"]: row for row in report["rows"]}
+    assert all(not row["tool_errors"] for name, row in rows.items() if name != "unknown-symbol")
+    assert rows["unknown-symbol"]["tool_errors"]
+    ltp = market.facts(market.build())["quote.SBIN.ltp"]
+    assert str(ltp) in rows["quote"]["tool_results"][0]
+    assert all(row["input_tokens"] > 0 and row["seconds"] > 0 for row in report["rows"])
+    assert out.with_suffix(".md").read_text(encoding="utf-8").startswith("# Trading benchmark: scripted/")
