@@ -92,6 +92,7 @@ from decimal import Decimal, InvalidOperation
 from enum import Enum
 from typing import TYPE_CHECKING, Any, NoReturn
 
+from database.agent_vault import mask
 from utils import real_threading
 from utils.logging import get_logger
 
@@ -554,7 +555,8 @@ def redact_arguments(args: Any) -> Any:
 
     Returns:
         The same structure with every value whose key looks like a credential
-        replaced by a fixed marker. Nested mappings are covered too.
+        replaced by a fixed marker, and every saved agent key masked wherever
+        it appears in text. Nested mappings are covered too.
     """
     if isinstance(args, Mapping):
         return {
@@ -567,6 +569,8 @@ def redact_arguments(args: Any) -> Any:
         }
     if isinstance(args, (list, tuple)):
         return [redact_arguments(item) for item in args]
+    if isinstance(args, str):
+        return mask(args)
     return args
 
 
