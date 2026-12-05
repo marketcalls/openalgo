@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   columnTotal,
   expiryPeaks,
+  exposureScale,
   formatExposure,
+  formatExposureWithUnit,
   nearestStrikeIndex,
   rangeCovered,
   shadeStrength,
@@ -26,6 +28,30 @@ describe('formatExposure', () => {
     expect(formatExposure(-4200, true)).toBe('-4.2K')
     expect(formatExposure(0.01, true)).toBe('0.0')
     expect(formatExposure(-0.01)).toBe('0.0')
+  })
+})
+
+describe('formatExposureWithUnit', () => {
+  it('scales signed crores to Cr, L, and K', () => {
+    expect(formatExposureWithUnit(1.25)).toBe('+1.25 Cr')
+    expect(formatExposureWithUnit(-1)).toBe('-1.00 Cr')
+    expect(formatExposureWithUnit(0.9)).toBe('+90.0 L')
+    expect(formatExposureWithUnit(-0.1)).toBe('-10.0 L')
+    expect(formatExposureWithUnit(0.01)).toBe('+1.0 L')
+    expect(formatExposureWithUnit(0.00452)).toBe('+45.2 K')
+    expect(formatExposureWithUnit(-0.000001)).toBe('-0.01 K')
+    expect(formatExposureWithUnit(0)).toBe('0.0 K')
+  })
+
+  it('uses one scale for all chart coordinates based on the largest magnitude', () => {
+    const values = [-0.09, 0.00452, 0]
+    const scale = exposureScale(0.09)
+    expect(scale.unit).toBe('L')
+    expect(values.map((value) => (value * scale.multiplier).toFixed(3))).toEqual([
+      '-9.000',
+      '0.452',
+      '0.000',
+    ])
   })
 })
 
