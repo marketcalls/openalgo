@@ -64,7 +64,7 @@ describe('Strike Profile exposure units', () => {
       gexCoord: 30,
       dexCoord: -10,
     },
-  ])('formats $symbol in summary badges and chart config', async (fixture) => {
+  ])('formats $symbol badges and shares one scale across chart strikes', async (fixture) => {
     const { exchange, symbol, gex, dex, gexLabel, dexLabel, gexUnit, dexUnit, gexCoord, dexCoord } =
       fixture
     harness.exchanges.defaultToolsFnoExchange = exchange
@@ -75,7 +75,7 @@ describe('Strike Profile exposure units', () => {
       exchange,
       underlying: symbol,
       spot_price: 100,
-      strikes: [100],
+      strikes: [99, 100, 101],
       expiries: [
         {
           available: true,
@@ -83,18 +83,20 @@ describe('Strike Profile exposure units', () => {
           expiry_ts: null,
           dte: 11,
           cells: [
-            {
-              gex,
-              dex,
-              ce_gex: gex,
-              pe_gex: 0,
-              ce_dex: dex,
-              pe_dex: 0,
-              ce_oi: 1,
-              pe_oi: 0,
-              unpriced: false,
-            },
-          ],
+            [gex / 20, dex / 20],
+            [gex, dex],
+            [-gex / 20, -dex / 20],
+          ].map(([cellGex, cellDex]) => ({
+            gex: cellGex,
+            dex: cellDex,
+            ce_gex: cellGex,
+            pe_gex: 0,
+            ce_dex: cellDex,
+            pe_dex: 0,
+            ce_oi: 1,
+            pe_oi: 0,
+            unpriced: false,
+          })),
         },
       ],
     })
@@ -118,8 +120,17 @@ describe('Strike Profile exposure units', () => {
       fireEvent.click(button)
       const chart = harness.plot.mock.lastCall?.[0]
       expect(chart?.data[0]).toMatchObject({
-        x: [expect.closeTo(coordinate, 4)],
-        customdata: [[label, expect.stringContaining(label)]],
+        x: [
+          expect.closeTo(-coordinate / 20, 4),
+          expect.closeTo(coordinate, 4),
+          expect.closeTo(coordinate / 20, 4),
+        ],
+        y: [101, 100, 99],
+        customdata: [
+          [expect.any(String), expect.any(String)],
+          [label, expect.stringContaining(label)],
+          [expect.any(String), expect.any(String)],
+        ],
         hovertemplate: expect.stringContaining('%{customdata[0]}'),
       })
       expect(chart?.layout.xaxis?.ticksuffix).toBe(` ${unit}`)
