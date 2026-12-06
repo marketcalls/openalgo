@@ -519,6 +519,7 @@ export default function AgentChat() {
     reopen: reopenChat,
     send,
     stop,
+    steers: threadEngine !== null,
   })
   const { queue: queueNext, remove: removeQueued } = waiting
   const tradingEnabled = settings.data?.data.trading_enabled ?? false
@@ -827,6 +828,7 @@ export default function AgentChat() {
             <QueuedMessages
               items={waiting.items}
               running={running}
+              steers={threadEngine !== null}
               error={waiting.error}
               onRemove={removeQueued}
               onEdit={handleEditQueued}
@@ -836,6 +838,7 @@ export default function AgentChat() {
               onSend={handleSend}
               onStop={handleStop}
               onQueue={conversationId === null ? undefined : handleQueue}
+              steers={threadEngine !== null}
               running={running}
               disabled={compacting}
               // The same row the picker is showing, so the attach control and

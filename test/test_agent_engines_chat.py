@@ -1612,7 +1612,7 @@ def test_a_question_claude_never_reads_is_reported_and_the_reply_ends(
     assert frames[-1] == {"type": "done", "reason": "stop"}
 
 
-def test_a_question_waits_when_no_reply_runs(client, ready):
+def test_a_question_steered_after_the_reply_ended_is_sent_as_the_next_turn(client, ready):
     _status, _response, text = send(client, ready["id"])
     conversation_id = parse(text)[0]["conversation_id"]
     agent_db.queue_message(conversation_id, USER, "Later")
@@ -1623,4 +1623,6 @@ def test_a_question_waits_when_no_reply_runs(client, ready):
     )
 
     assert status == 200 and body["steered"] is False
-    assert [item["content"] for item in body["data"]] == ["Later"]
+    assert body["started"] is True and body["data"] == []
+    assert wait_until(lambda: stored(conversation_id)[-1][0] == "assistant", 30)
+    assert [content for role, content in stored(conversation_id) if role == "user"][-1] == "Later"

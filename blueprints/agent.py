@@ -3091,22 +3091,31 @@ def steer_queued_message(conversation_id: int, queued_id: int):
 
     ``steered`` false leaves it waiting: no answer runs, it runs on an API
     model, or its engine cannot take a message now. Once sent it no longer
-    waits; the answer's stream says when the engine took it in.
+    waits; the answer's stream says when the engine took it in. ``started``
+    says the answer ended meanwhile and the oldest waiting question was sent
+    as the next turn, as it would have been at the end.
     """
     username, _row, error = _resolve_conversation(conversation_id)
     if error:
         return error
     turn = live_turns.running(conversation_id, username)
     run_id = turn.run_id if turn is not None and not turn.stopping else None
-    if not run_id or not engine_run.is_engine_run(run_id):
-        return _ok({"steered": False, "data": agent_db.list_queued(conversation_id)})
-    item = agent_db.take_queued(conversation_id, queued_id)
-    if item is None:
-        return _error("That message is no longer waiting", 404)
-    steered = engine_run.steer_run(run_id, item["content"])
-    if not steered:
-        agent_db.restore_queued(item)
-    return _ok({"steered": steered, "data": agent_db.list_queued(conversation_id)})
+    steered = False
+    if run_id and engine_run.is_engine_run(run_id):
+        item = agent_db.take_queued(conversation_id, queued_id)
+        if item is None:
+            return _error("That message is no longer waiting", 404)
+        steered = engine_run.steer_run(run_id, item["content"])
+        if not steered:
+            agent_db.restore_queued(item)
+    started = (
+        not steered
+        and not live_turns.busy(conversation_id, username)
+        and _drain_queue(conversation_id, username)
+    )
+    return _ok(
+        {"steered": steered, "started": started, "data": agent_db.list_queued(conversation_id)}
+    )
 
 
 @agent_bp.route("/api/conversations/<int:conversation_id>/live", methods=["POST"])
