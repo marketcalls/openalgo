@@ -27,18 +27,26 @@ def is_local_url(target: str | None) -> bool:
     if not target or not isinstance(target, str):
         return False
 
-    # Browsers treat "//host" and "/\\host" as network-path references.
     stripped = target.strip()
     if not stripped:
-        return False
-    if stripped.startswith("//") or stripped.startswith("/\\") or stripped.startswith("\\\\"):
         return False
 
     # Reject control characters and embedded whitespace/newlines.
     if any(ch.isspace() or ord(ch) < 0x20 for ch in stripped):
         return False
 
-    parsed = urlparse(stripped)
+    # Browsers normalise backslashes to forward slashes, so "/\\evil.example",
+    # "\\\\evil.example" and "\\//evil.example" all become network-path
+    # references ("//evil.example"). Normalise the same way before deciding.
+    normalised = stripped.replace("\\", "/")
+    if normalised.startswith("//"):
+        return False
+
+    try:
+        parsed = urlparse(normalised)
+    except ValueError:
+        # Malformed authorities such as "http://[::1" raise from urllib.
+        return False
 
     if parsed.scheme and parsed.scheme.lower() not in ALLOWED_SCHEMES:
         return False
