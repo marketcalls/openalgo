@@ -8,14 +8,16 @@ from openalgo import api as OAClient
 load_dotenv()
 
 
+@unittest.skipUnless(
+    os.getenv("OPENALGO_LIVE_TESTS") == "1" and os.getenv("OPENALGO_API_KEY"),
+    "set OPENALGO_LIVE_TESTS=1 and OPENALGO_API_KEY to run live broker tests",
+)
 class TestMstockBroker(unittest.TestCase):
     def setUp(self):
         """Set up for the test case."""
         # The test assumes that the OpenAlgo server is running and
         # the user is already logged into the mstock broker.
-        self.api_key = os.getenv(
-            "OPENALGO_API_KEY", "3bb8d260915ff680a7258108c0483b9eb7675ced31309a36f5846366943ee9fa"
-        )
+        self.api_key = os.environ["OPENALGO_API_KEY"]
         self.client = OAClient(api_key=self.api_key, host="http://127.0.0.1:5000")
 
     def test_place_order(self):
