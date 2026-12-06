@@ -89,6 +89,18 @@ def for_engine(
     return Quick(route.quick, label)
 
 
+def _rows_like(current: Any) -> dict[str, Mapping[str, Any]]:
+    """Enabled, tested API rows of ``current``'s provider and address, by model name."""
+    return {
+        str(row["model_name"]): row
+        for row in agent_db.list_models(enabled_only=True)
+        if row["id"] != current.id
+        and row["provider_kind"] == current.provider_kind
+        and (row["base_url"] or None) == (current.base_url or None)
+        and row["last_test_ok"] is True
+    }
+
+
 def for_api(
     current: Any, message: str, *, attachments: int, conversation_id: int | None
 ) -> Quick | None:
@@ -102,15 +114,7 @@ def for_api(
     """
     if not settings.is_quick_model_enabled():
         return None
-    rows = [
-        row
-        for row in agent_db.list_models(enabled_only=True)
-        if row["id"] != current.id
-        and row["provider_kind"] == current.provider_kind
-        and (row["base_url"] or None) == (current.base_url or None)
-        and row["last_test_ok"] is True
-    ]
-    by_name = {str(row["model_name"]): row for row in rows}
+    by_name = _rows_like(current)
     signals = _signals(conversation_id)
     route = turn_route.route(
         message,
@@ -125,3 +129,12 @@ def for_api(
         return None
     row = by_name[route.quick]
     return Quick(route.quick, str(row["display_name"] or route.quick), int(row["id"]))
+
+
+def for_summary(current: Any) -> int | None:
+    """The quick model row that writes a conversation's summary, or None for ``current``."""
+    if not settings.is_quick_model_enabled():
+        return None
+    by_name = _rows_like(current)
+    quick = turn_route.fast_model(by_name, str(current.model_name))
+    return int(by_name[quick]["id"]) if quick is not None else None

@@ -326,9 +326,13 @@ def _ask(model: Any, work: _Work) -> str:
 
 
 def _summary_model(model_id: int | str | None) -> Any:
-    from services.agent import builder
+    from services.agent import builder, quick_model
 
-    model = builder.build_model(builder.resolve_model(model_id), reasoning_effort="off")
+    resolved = builder.resolve_model(model_id)
+    quick = quick_model.for_summary(resolved)
+    if quick is not None:
+        resolved = builder.resolve_model(quick)
+    model = builder.build_model(resolved, reasoning_effort="off")
     if hasattr(model, "request_params"):
         model.request_params = {**(model.request_params or {}), "timeout": SUMMARY_TIMEOUT_S}
     return model

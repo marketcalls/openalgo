@@ -610,6 +610,9 @@ class TestCompactRoute:
         assert status == 502 and body["kind"] == "provider"
 
 
+SUMMARY_MODEL = compaction._summary_model
+
+
 class TestQuickModel:
     @pytest.fixture
     def quick(self, routes, monkeypatch) -> dict:
@@ -672,3 +675,23 @@ class TestQuickModel:
         ((context, kwargs),) = calls
         assert kwargs["model_id"] is None
         assert context.trading_enabled is True
+
+    def test_the_summary_is_written_by_the_quick_row(self, routes, quick, monkeypatch):
+        current = builder.resolve_model(None)
+        quick_row = types.SimpleNamespace(id=quick["id"], model_name="gpt-test-mini")
+        monkeypatch.setattr(
+            builder,
+            "resolve_model",
+            lambda model_id: quick_row if model_id == quick["id"] else current,
+        )
+        built: list[Any] = []
+
+        def build_model(resolved, **_kwargs):
+            built.append(resolved)
+            return types.SimpleNamespace(request_params={})
+
+        monkeypatch.setattr(builder, "build_model", build_model)
+
+        SUMMARY_MODEL(None)
+
+        assert built == [quick_row]
