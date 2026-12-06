@@ -35,16 +35,13 @@ export function LearnedSkills({ owner }: { owner: MemoryOwner }) {
     queryFn: () => getBotSkillChanges(owner),
     staleTime: 0,
   })
-  const settled = {
-    onSuccess: () => void client.invalidateQueries({ queryKey: agentQueryKeys.botSkills(owner) }),
-  }
   const remove = useMutation({
     mutationFn: (skill: LearnedSkill) => deleteBotSkill(owner, skill.name, skill.revision),
-    ...settled,
+    onSuccess: () => client.invalidateQueries({ queryKey: agentQueryKeys.botSkills(owner) }),
   })
   const undo = useMutation({
     mutationFn: (change: BotSkillChange) => undoBotSkillChange(owner, change.id),
-    ...settled,
+    onSuccess: () => client.invalidateQueries({ queryKey: agentQueryKeys.botSkills(owner) }),
   })
   const busy = remove.isPending || undo.isPending
   const failure = failureOf(skills.error ?? changes.error, remove.error, undo.error)
