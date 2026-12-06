@@ -10,6 +10,7 @@ const STEP_WORDS: Record<string, string> = {
   webfetch: 'Open a web page',
   fetch: 'Open a web page',
   open_url: 'Open a web page',
+  ask_trader: 'Ask you',
 }
 
 /** The OpenAlgo tools that reach a connector; the step is the connector tool they name. */
