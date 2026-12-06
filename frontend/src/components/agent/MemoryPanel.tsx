@@ -60,7 +60,6 @@ export function MemoryPanel({ open, bot, onOpenChange }: MemoryPanelProps) {
 function MemoryForm({ bot }: { bot: MemoryBot }) {
   const owner = memoryOwner(bot)
   const client = useQueryClient()
-  const notesId = useId()
   const memory = useQuery({
     queryKey: agentQueryKeys.botMemory(owner),
     queryFn: () => getBotMemory(owner),
@@ -105,10 +104,11 @@ function MemoryForm({ bot }: { bot: MemoryBot }) {
     void memory.refetch()
     void changes.refetch()
   }
-  const failure =
-    (!conflict && save.error && agentErrorMessage(save.error, 'Could not save the memory')) ||
-    (undo.error && agentErrorMessage(undo.error, 'Could not undo the change')) ||
-    (memory.error && agentErrorMessage(memory.error, 'Could not load the memory'))
+  const failure = failureOf({
+    save: conflict ? null : save.error,
+    undo: undo.error,
+    load: memory.error,
+  })
 
   return (
     <form
@@ -132,55 +132,16 @@ function MemoryForm({ bot }: { bot: MemoryBot }) {
         {memory.isPending ? (
           <Skeleton className="h-48 w-full" />
         ) : (
-          <div className="space-y-1.5">
-            <div className="flex items-baseline justify-between gap-2">
-              <Label htmlFor={notesId}>Notes</Label>
-              {memory.data && (
-                <span
-                  className={cn(
-                    'text-[11px] text-muted-foreground',
-                    memoryNearlyFull(memory.data) && 'text-amber-700 dark:text-amber-400'
-                  )}
-                >
-                  {memoryUsage(memory.data)}
-                </span>
-              )}
-            </div>
-            <Textarea
-              id={notesId}
-              value={shown}
-              onChange={(event) => setDraft(event.target.value)}
-              rows={14}
-              className="font-mono text-xs"
-              placeholder="Nothing yet. Ask the bot to remember something, or write a fact here, one per line."
-            />
-            {memory.data !== undefined && memory.data.archived > 0 && (
-              <p className="text-[11px] text-muted-foreground">
-                {memory.data.archived} older {memory.data.archived === 1 ? 'entry' : 'entries'}{' '}
-                moved out to make room. No chat reads them.
-              </p>
-            )}
-          </div>
+          <NotesField memory={memory.data} value={shown} onChange={setDraft} />
         )}
 
         {conflict && (
-          <div className="space-y-2 rounded-lg border border-amber-500/40 p-3" role="alert">
-            <p className="text-sm">{bot.name} changed its memory while you were editing.</p>
-            <div className="flex gap-2">
-              <Button type="button" size="sm" variant="outline" onClick={reload}>
-                Reload
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => save.mutate({ latest: true })}
-                disabled={save.isPending}
-              >
-                Overwrite with mine
-              </Button>
-            </div>
-          </div>
+          <ConflictNotice
+            name={bot.name}
+            saving={save.isPending}
+            onReload={reload}
+            onOverwrite={() => save.mutate({ latest: true })}
+          />
         )}
         {failure && (
           <p className="flex items-start gap-1.5 text-sm leading-relaxed text-destructive">
@@ -191,37 +152,13 @@ function MemoryForm({ bot }: { bot: MemoryBot }) {
 
         <section aria-label="Changes" className="space-y-2">
           <h3 className="text-sm font-medium">Changes</h3>
-          {changes.isPending ? (
-            <Skeleton className="h-10 w-full" />
-          ) : (changes.data ?? []).length === 0 ? (
-            <p className="text-[11px] text-muted-foreground">No changes yet.</p>
-          ) : (
-            <ul className="space-y-1.5">
-              {(changes.data ?? []).map((change) => (
-                <li key={change.id} className="flex items-start gap-2 text-xs">
-                  <div className="min-w-0 flex-1">
-                    <p className="break-words">{change.summary}</p>
-                    <p className="text-[11px] text-muted-foreground">
-                      {changeActor(change)}, {formatRelative(change.at)}
-                    </p>
-                  </div>
-                  {change.revision === memory.data?.revision && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => undo.mutate(change)}
-                      disabled={dirty || undo.isPending}
-                      title={dirty ? 'Save or discard your edit first' : undefined}
-                    >
-                      <Undo2 className="h-3.5 w-3.5" aria-hidden />
-                      Undo
-                    </Button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
+          <ChangesList
+            changes={changes.isPending ? undefined : (changes.data ?? [])}
+            revision={memory.data?.revision}
+            dirty={dirty}
+            undoing={undo.isPending}
+            onUndo={(change) => undo.mutate(change)}
+          />
         </section>
       </div>
 
@@ -237,5 +174,120 @@ function MemoryForm({ bot }: { bot: MemoryBot }) {
         </Button>
       </SheetFooter>
     </form>
+  )
+}
+
+function failureOf(errors: { save: unknown; undo: unknown; load: unknown }): string | null {
+  if (errors.save) return agentErrorMessage(errors.save, 'Could not save the memory')
+  if (errors.undo) return agentErrorMessage(errors.undo, 'Could not undo the change')
+  if (errors.load) return agentErrorMessage(errors.load, 'Could not load the memory')
+  return null
+}
+
+interface NotesFieldProps {
+  memory: BotMemory | undefined
+  value: string
+  onChange: (value: string) => void
+}
+
+function NotesField({ memory, value, onChange }: NotesFieldProps) {
+  const id = useId()
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-baseline justify-between gap-2">
+        <Label htmlFor={id}>Notes</Label>
+        {memory && (
+          <span
+            className={cn(
+              'text-[11px] text-muted-foreground',
+              memoryNearlyFull(memory) && 'text-amber-700 dark:text-amber-400'
+            )}
+          >
+            {memoryUsage(memory)}
+          </span>
+        )}
+      </div>
+      <Textarea
+        id={id}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        rows={14}
+        className="font-mono text-xs"
+        placeholder="Nothing yet. Ask the bot to remember something, or write a fact here, one per line."
+      />
+      {memory !== undefined && memory.archived > 0 && (
+        <p className="text-[11px] text-muted-foreground">
+          {memory.archived} older {memory.archived === 1 ? 'entry' : 'entries'} moved out to make
+          room. No chat reads them.
+        </p>
+      )}
+    </div>
+  )
+}
+
+interface ConflictNoticeProps {
+  name: string
+  saving: boolean
+  onReload: () => void
+  onOverwrite: () => void
+}
+
+function ConflictNotice({ name, saving, onReload, onOverwrite }: ConflictNoticeProps) {
+  return (
+    <div className="space-y-2 rounded-lg border border-amber-500/40 p-3" role="alert">
+      <p className="text-sm">{name} changed its memory while you were editing.</p>
+      <div className="flex gap-2">
+        <Button type="button" size="sm" variant="outline" onClick={onReload}>
+          Reload
+        </Button>
+        <Button type="button" size="sm" variant="outline" onClick={onOverwrite} disabled={saving}>
+          Overwrite with mine
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+interface ChangesListProps {
+  /** Undefined while loading. */
+  changes: BotMemoryChange[] | undefined
+  /** The memory's current revision: only the change that made it can be undone. */
+  revision: number | undefined
+  dirty: boolean
+  undoing: boolean
+  onUndo: (change: BotMemoryChange) => void
+}
+
+function ChangesList({ changes, revision, dirty, undoing, onUndo }: ChangesListProps) {
+  if (changes === undefined) return <Skeleton className="h-10 w-full" />
+  if (changes.length === 0) {
+    return <p className="text-[11px] text-muted-foreground">No changes yet.</p>
+  }
+  return (
+    <ul className="space-y-1.5">
+      {changes.map((change) => (
+        <li key={change.id} className="flex items-start gap-2 text-xs">
+          <div className="min-w-0 flex-1">
+            <p className="break-words">{change.summary}</p>
+            <p className="text-[11px] text-muted-foreground">
+              {changeActor(change)}, {formatRelative(change.at)}
+            </p>
+          </div>
+          {change.revision === revision && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => onUndo(change)}
+              disabled={dirty || undoing}
+              title={dirty ? 'Save or discard your edit first' : undefined}
+            >
+              <Undo2 className="h-3.5 w-3.5" aria-hidden />
+              Undo
+            </Button>
+          )}
+        </li>
+      ))}
+    </ul>
   )
 }
