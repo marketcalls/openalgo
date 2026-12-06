@@ -121,6 +121,8 @@ KEY_QUICK_MODEL = "quick_model"
 KEY_BACKUP_MODEL_ID = "backup_model_id"
 # US dollars that API models billed per token may spend in one IST calendar month.
 KEY_MONTHLY_SPEND_LIMIT_USD = "monthly_spend_limit_usd"
+# Whether a model reads finished chats for lasting facts the trader stated about themselves.
+KEY_MEMORY_NOTICE = "memory_notice"
 
 
 @dataclass(frozen=True)
@@ -225,6 +227,9 @@ _SPEC: Mapping[str, _Field] = MappingProxyType(
         # Zero is no limit, the default: a fresh install has spent nothing and
         # the operator has said nothing about a budget.
         KEY_MONTHLY_SPEND_LIMIT_USD: _Field("money", Decimal("0"), minimum=Decimal("0")),
+        # Off by default: it is a model call the trader did not ask for, billed
+        # like an answer.
+        KEY_MEMORY_NOTICE: _Field("bool", False),
     }
 )
 
@@ -2245,6 +2250,19 @@ def is_quick_model_enabled(*, fresh: bool = False) -> bool:
     if values is _EMPTY:
         return False
     return bool(_typed(values, KEY_QUICK_MODEL))
+
+
+def is_memory_notice_enabled(*, fresh: bool = False) -> bool:
+    """Whether finished chats are read for facts to keep in their bot's memory.
+
+    Returns:
+        False when the store cannot be read: nothing is noticed unless the
+        operator asked for it.
+    """
+    values = _load_all(fresh=fresh)
+    if values is _EMPTY:
+        return False
+    return bool(_typed(values, KEY_MEMORY_NOTICE))
 
 
 def get_monthly_spend_limit(*, fresh: bool = False) -> Decimal | None:

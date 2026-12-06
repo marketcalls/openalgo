@@ -41,6 +41,7 @@ MAX_ARCHIVE_BYTES = 200_000
 RULES_KEY = "memory_rules"
 NOTES_KEY = "memory_notes"
 ACTIONS = ("append", "supersede", "remove", "forget")
+NOTICED = "noticed"
 MAX_FORGOTTEN = 100
 MAX_FORGOTTEN_CHARS = 100
 _WRITE_ATTEMPTS = 3
@@ -123,10 +124,16 @@ def is_expired(line: str, today: date) -> bool:
     return until is not None and until.group(1) < today.isoformat()
 
 
-def entry_line(text: str, *, today: date, chat: str | None, until: date | None) -> str:
+def entry_line(
+    text: str, *, today: date, chat: str | None, until: date | None, noticed: bool = False
+) -> str:
+    """One dated entry. A noticed one was kept by a noticing pass, not asked for."""
     parts = [f"- {today.isoformat()}"]
-    if chat:
-        parts.append(f'from chat "{clean(chat)[:80]}"')
+    source = f'from chat "{clean(chat)[:80]}"' if chat else ""
+    if noticed:
+        source = f"{source} ({NOTICED})" if source else NOTICED
+    if source:
+        parts.append(source)
     parts.append(text)
     if until is not None:
         parts.append(f"until {until.isoformat()}")
@@ -141,7 +148,7 @@ def _fact(line: str) -> str:
     fields = body.split(_SEP)
     if fields and re.fullmatch(_DAY, fields[0]):
         fields = fields[1:]
-    if fields and fields[0].startswith('from chat "'):
+    if fields and (fields[0].startswith('from chat "') or fields[0] == NOTICED):
         fields = fields[1:]
     while len(fields) > 1 and re.match(rf"^(until|superseded|moved) {_DAY}$", fields[-1]):
         fields = fields[:-1]
@@ -265,18 +272,24 @@ def _with_entry(state: MemoryState, lines: list[str], line: str, today: date) ->
 
 
 def append(
-    state: MemoryState, text: str, *, today: date, chat: str | None, until: str = ""
+    state: MemoryState,
+    text: str,
+    *,
+    today: date,
+    chat: str | None,
+    until: str = "",
+    noticed: bool = False,
 ) -> Written:
     fact = _fact_text(text)
     day = _until(until, today)
     lines = _lines(state.notes)
     if any(not is_struck(line) and _same_fact(_fact(line), fact) for line in lines):
         return Written(reply="That is already in your memory; nothing was saved.")
-    line = entry_line(fact, today=today, chat=chat, until=day)
+    line = entry_line(fact, today=today, chat=chat, until=day, noticed=noticed)
     return Written(
         reply=f"Saved to your memory: {fact}",
         state=_with_entry(state, lines, line, today),
-        summary=f"Saved: {fact}",
+        summary=f"{'Noticed' if noticed else 'Saved'}: {fact}",
     )
 
 
@@ -399,12 +412,13 @@ def forget(state: MemoryState, words: str) -> Written:
 
 @dataclass(frozen=True)
 class Request:
-    """One ``memory_update`` call of the model's."""
+    """One ``memory_update`` call of the model's, or one fact a noticing pass keeps."""
 
     action: str
     text: str = ""
     old_text: str = ""
     until: str = ""
+    noticed: bool = False
 
 
 @dataclass(frozen=True)
@@ -421,7 +435,7 @@ def applied(state: MemoryState, request: Request, *, today: date, chat: str | No
     """What ``request`` makes of ``state``."""
     action, text, old_text, until = request.action, request.text, request.old_text, request.until
     if action == "append":
-        return append(state, text, today=today, chat=chat, until=until)
+        return append(state, text, today=today, chat=chat, until=until, noticed=request.noticed)
     if action == "supersede":
         return supersede(state, old_text, text, today=today, chat=chat, until=until)
     if action == "remove":

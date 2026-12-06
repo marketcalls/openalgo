@@ -33,6 +33,7 @@ MONTH_ZONE = ZoneInfo("Asia/Kolkata")
 BILLINGS = (BILLING_METERED, BILLING_SUBSCRIPTION, BILLING_ENGINE)
 TURN = "turn"
 COMPACTION = "compaction"
+MEMORY = "memory"
 
 _TOKEN_FIELDS = ("input_tokens", "output_tokens", "cached_tokens", "reasoning_tokens")
 
@@ -51,7 +52,7 @@ def book(
 
     Args:
         usage: A ``usage`` frame as it went out on the wire, or None.
-        kind: :data:`TURN` or :data:`COMPACTION`.
+        kind: :data:`TURN`, :data:`COMPACTION` or :data:`MEMORY`.
         conversation_id: The chat it was spent in.
         run_id: Agno's run id, when there was one.
     """
@@ -102,8 +103,11 @@ class Tokens:
         self.reasoning_tokens += _count(reasoning_tokens)
 
 
-def book_summary(model_id: str | None, tokens: Tokens, *, conversation_id: int) -> bool:
-    """Book a summary of a chat's earlier turns, priced and billed as an answer on ``model_id`` is."""
+def book_summary(
+    model_id: str | None, tokens: Tokens, *, conversation_id: int, kind: str = COMPACTION
+) -> bool:
+    """Book a model call made for a chat outside its turns, such as a summary of its earlier
+    turns, priced and billed as an answer on ``model_id`` is."""
     billing, cost = chatgpt_oauth.apply_billing(model_id, _price(model_id, tokens))
     return book(
         {
@@ -115,7 +119,7 @@ def book_summary(model_id: str | None, tokens: Tokens, *, conversation_id: int) 
             "billing": billing,
             "model": model_id,
         },
-        kind=COMPACTION,
+        kind=kind,
         conversation_id=conversation_id,
     )
 

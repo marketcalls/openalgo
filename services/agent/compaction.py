@@ -307,9 +307,23 @@ def _prompt(work: _Work) -> str:
 
 
 def _ask(model: Any, prompt: str, conversation_id: int) -> str:
-    """Have ``model`` write the summary, booking what it used. Runs on a real thread: it is a network call.
+    return ask_once(
+        model, instructions=SUMMARY_INSTRUCTIONS, prompt=prompt, conversation_id=conversation_id
+    )
 
-    Streamed, because a ChatGPT plan model answers on the streaming path only.
+
+def ask_once(
+    model: Any,
+    *,
+    instructions: str,
+    prompt: str,
+    conversation_id: int,
+    kind: str = usage_ledger.COMPACTION,
+) -> str:
+    """One model call for a chat outside its turns, its tokens booked as ``kind``.
+
+    Runs on a real thread: it is a network call. Streamed, because a ChatGPT
+    plan model answers on the streaming path only.
     """
     from agno.models.message import Message
     from agno.models.response import ModelResponse, ModelResponseEvent
@@ -319,7 +333,7 @@ def _ask(model: Any, prompt: str, conversation_id: int) -> str:
     try:
         for response in model.response_stream(
             messages=[
-                Message(role="system", content=SUMMARY_INSTRUCTIONS),
+                Message(role="system", content=instructions),
                 Message(role="user", content=prompt),
             ]
         ):
@@ -338,7 +352,7 @@ def _ask(model: Any, prompt: str, conversation_id: int) -> str:
                 text.append(response.content)
     finally:
         usage_ledger.book_summary(
-            getattr(model, "id", None), spent, conversation_id=conversation_id
+            getattr(model, "id", None), spent, conversation_id=conversation_id, kind=kind
         )
     return "".join(text).strip()
 
