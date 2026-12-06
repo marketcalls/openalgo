@@ -43,6 +43,7 @@ services/agent/
   tool_guard.py         agent-wide hook: a refused argument set -> a correction
   builder.py            Agent construction + the tool factory
   stream.py             real-thread bridge; agno events -> frames
+  turn_watch.py         the repeat notice and the silence watchdog, from a turn's frames
   usage_ledger.py       what each answer and summary used, kept by IST month
   frames.py             the wire contract, standalone, no agno import
   viz_sink.py           per-run side channel a viz tool's payload travels on
@@ -1607,6 +1608,17 @@ An agent that loops is a cost and a risk, not merely a bug.
   leaves, to be stored and followed again; any other surface's run, and a
   chat answer waiting on an approval, is cancelled server-side once nobody
   follows it rather than left running and billing.
+- **The repeat notice** (`services/agent/turn_watch.py`). The same tool called
+  with the same arguments at the 5th, 10th and 20th time in one reply puts a
+  warning notice in the answer: which call, credentials masked, and that Stop
+  ends it. It only tells; a message sent mid-answer starts the count again.
+- **The silence watchdog**, in the same module. A turn that sends no frame for
+  10 minutes is ended with an error and cancelled, or after 30 minutes while
+  one of its tools is still running, which it names. A turn waiting on an
+  engine approval is never ended by silence; the approval's expiry ends that
+  wait. It runs inside `stream._pump`, so it covers API models and engines on
+  every surface, and under eventlet, where a turn has no overall limit, it is
+  the only thing that ends a wedged one.
 
 ### Rendering
 

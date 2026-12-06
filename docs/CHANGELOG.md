@@ -8,6 +8,15 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: a notice for a repeated call, and an end to a silent reply
+
+- **A reply that calls the same tool with the same input again and again now
+  says so** at the 5th, 10th and 20th time, naming the call, so you can Stop a
+  model that is stuck.
+- **A reply that sends nothing for 10 minutes is stopped** and says so, or after
+  30 minutes while one of its tools is still running. A reply waiting for you
+  to approve an order is never stopped this way.
+
 ### Agent: attach PDF files
 
 - **PDFs** can be attached in an API chat on a model that reads them (GPT-4o,
