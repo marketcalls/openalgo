@@ -92,6 +92,10 @@ _ANALYZE_NOTE = (
     "Analyzer mode is on, so these are sandbox figures and not the live broker account. "
     "Say so when you report them."
 )
+_PAPER_NOTE = (
+    "This bot trades on paper, so these are sandbox figures and not the live broker "
+    "account. Say so when you report them."
+)
 
 _UNEXPECTED_SHAPE_NOTE = (
     "The broker returned this book in a shape OpenAlgo does not recognise as a row list, so it "
@@ -269,7 +273,7 @@ class AccountToolkit(OpenAlgoToolkit):
         if payload.get("currency") is None:
             payload.pop("currency")
         if payload["mode"] == _MODE_ANALYZE:
-            payload["mode_note"] = _ANALYZE_NOTE
+            payload["mode_note"] = _PAPER_NOTE if self.paper else _ANALYZE_NOTE
         return payload
 
     def _result(self, tool: str, payload: Mapping[str, Any], **labels: Any) -> str:

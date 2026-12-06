@@ -1094,10 +1094,19 @@ SURFACE_SECTIONS: Mapping[str, tuple[PromptSection, ...]] = {
 }
 
 
+PAPER_LINE = (
+    "- This bot trades on paper. Every order goes to the sandbox with its virtual "
+    "funds, and the funds, positions, holdings and order and trade books you read "
+    "are the sandbox's, whatever mode the platform is in. Say so whenever you report "
+    "an order as placed or a figure from the account."
+)
+
+
 def runtime_section(
     *,
     trading_enabled: bool = False,
     analyzer_mode: bool = False,
+    paper: bool = False,
 ) -> PromptSection:
     """Build the section describing how this session is set up.
 
@@ -1112,6 +1121,8 @@ def runtime_section(
             stops the model promising an action it has no way to take.
         analyzer_mode: Whether the platform analyzer toggle is on, which routes
             every order to the sandbox instead of the broker.
+        paper: Whether the run's bot trades on paper, which routes its orders
+            and account reads to the sandbox whatever the platform's mode.
 
     Returns:
         A :class:`PromptSection` for the current run.
@@ -1132,7 +1143,9 @@ def runtime_section(
             "rather than pretending to have done it."
         )
 
-    if analyzer_mode:
+    if paper:
+        lines.append(PAPER_LINE)
+    elif analyzer_mode:
         lines.append(
             "- Analyzer mode is on. Any order goes to the sandbox, not to the "
             "broker. Say so whenever you report an order as placed."
@@ -1348,6 +1361,7 @@ def build_system_prompt(
     surface: str = "chat",
     trading_enabled: bool = False,
     analyzer_mode: bool = False,
+    paper: bool = False,
     override: str | None = None,
     extra_sections: Iterable[PromptSection] = (),
     max_chars: int | None = None,
@@ -1363,6 +1377,7 @@ def build_system_prompt(
         surface: ``chat``, ``chart`` or ``voice``.
         trading_enabled: Whether this session may place orders.
         analyzer_mode: Whether the platform analyzer toggle is on.
+        paper: Whether the run's bot trades on paper.
         override: The operator's replacement prompt from agent settings. The
             pinned security rules are prepended to it regardless.
         extra_sections: Sections a caller adds or replaces.
@@ -1375,7 +1390,9 @@ def build_system_prompt(
     sections = for_toolkits(
         sections_for(surface, extra_sections=extra_sections, override=override), toolkits
     )
-    sections.append(runtime_section(trading_enabled=trading_enabled, analyzer_mode=analyzer_mode))
+    sections.append(
+        runtime_section(trading_enabled=trading_enabled, analyzer_mode=analyzer_mode, paper=paper)
+    )
     sections.sort(key=lambda item: item.order)
     return render_sections(sections, max_chars=max_chars)
 
@@ -1468,6 +1485,7 @@ def engine_runtime_section(
     *,
     order_tools: bool = False,
     analyzer_mode: bool = False,
+    paper: bool = False,
     web: bool = False,
 ) -> PromptSection:
     """The session section for an engine turn.
@@ -1482,6 +1500,8 @@ def engine_runtime_section(
         order_tools: The bridge also offers the order tools, each of which
             waits for the trader's approval.
         analyzer_mode: The platform routes orders to the sandbox.
+        paper: The turn's bot trades on paper: its orders and account reads
+            go to the sandbox whatever the platform's mode.
         web: With ``read_tools``, the engine's own web tools are on too.
     """
     other_tools = (
@@ -1503,8 +1523,10 @@ def engine_runtime_section(
             "means nothing was sent: say so, and do not ask again unless the trader asks you "
             "to.\n"
             + (
-                "- Analyzer mode is on. Any order goes to the sandbox, not to the broker. Say "
-                "so whenever you report an order as placed."
+                PAPER_LINE
+                if paper
+                else "- Analyzer mode is on. Any order goes to the sandbox, not to the broker. "
+                "Say so whenever you report an order as placed."
                 if analyzer_mode
                 else "- Analyzer mode is off. An order that is approved reaches the real broker "
                 "account and real money."
@@ -1540,6 +1562,7 @@ def build_engine_system_prompt(
     read_tools: bool = False,
     order_tools: bool = False,
     analyzer_mode: bool = False,
+    paper: bool = False,
     web: bool = False,
     extra_sections: Sequence[PromptSection] = (),
     toolkits: Collection[str] | None = None,
@@ -1561,6 +1584,7 @@ def build_engine_system_prompt(
         order_tools: The bridge also offers the order tools, gated by the
             trader's approval.
         analyzer_mode: The platform routes orders to the sandbox.
+        paper: The turn's bot trades on paper.
         web: The engine's own web search and page reading are on.
         extra_sections: Sections the caller adds, such as the connector and
             web source sections of ``builder.tool_prompt_sections``.
@@ -1578,7 +1602,11 @@ def build_engine_system_prompt(
             extra_sections=(
                 ENGINE_CHAT_SURFACE_SECTION,
                 engine_runtime_section(
-                    read_tools, order_tools=order_tools, analyzer_mode=analyzer_mode, web=web
+                    read_tools,
+                    order_tools=order_tools,
+                    analyzer_mode=analyzer_mode,
+                    paper=paper,
+                    web=web,
                 ),
                 *extra_sections,
             ),

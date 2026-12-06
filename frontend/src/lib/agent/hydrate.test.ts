@@ -422,6 +422,7 @@ describe('hydrateMessages engine requests', () => {
           summary: 'Buy 1 SBIN on NSE at market (MIS).',
           missing: [],
           expires_at: 1_800_000_300,
+          paper: false,
         },
         outcome: { status: 'ended' },
         at: 'Placing it.'.length,
@@ -493,6 +494,7 @@ describe('hydrateMessages engine requests', () => {
       summary: '',
       missing: ['arguments'],
       expires_at: 0,
+      paper: false,
     })
   })
 
