@@ -639,7 +639,9 @@ class CodexStream:
         self._launched_at = time.monotonic()
         self._first_token_at: float | None = None
         self._streamed_items: set[str] = set()
-        self._answer_items = 0
+        #: The message items of the answer streaming now, which starts again
+        #: when a message sent mid-answer is taken in.
+        self._answer_items: set[str] = set()
         #: Bridge calls started and not answered yet: item id to bare name and start.
         self._calls: dict[str, tuple[str, float]] = {}
         self._not_offered: set[str] = set()
@@ -846,7 +848,7 @@ class CodexStream:
             return Step(
                 [Notice(level=NoticeLevel.WARNING, message=steer_refused(self._spec.title))]
             )
-        self._answer_items = 0
+        self._answer_items = set()
         return Step([Steered(content=text)])
 
     @property
@@ -1090,7 +1092,7 @@ class CodexStream:
             if self._answer_items:
                 delta = "\n\n" + delta
             self._streamed_items.add(item_id)
-            self._answer_items += 1
+            self._answer_items.add(item_id)
         if self._first_token_at is None:
             self._first_token_at = time.monotonic()
         return Step([Token(delta=delta)])
