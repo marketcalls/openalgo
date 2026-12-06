@@ -38,7 +38,7 @@ from database import agent_db, agent_engines_db
 from limiter import limiter
 from services.agent import prompts
 from services.agent import settings as agent_settings
-from services.agent.engines import bridge_host, confinement, discovery, procs
+from services.agent.engines import bridge_host, claude_stream, confinement, discovery, procs
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import run as engine_run
 from services.agent.engines.run import BUSY, breach_sentence
@@ -1535,3 +1535,94 @@ def test_an_empty_question_is_refused(client, ready):
 
     assert queue(client, conversation_id, "   ")[0] == 400
     assert queue(client, conversation_id + 1000, "Hello")[0] == 404
+
+
+# ---------------------------------------------------------------------------
+# A question sent into the reply running now
+# ---------------------------------------------------------------------------
+
+
+def steer(client, conversation_id: int, message: str) -> dict:
+    status, body = queue(client, conversation_id, message)
+    assert status == 201, body
+    queued_id = body["data"]["id"]
+    status, body = ask(
+        client, "post", f"{API}/conversations/{conversation_id}/queue/{queued_id}/steer"
+    )
+    assert status == 200, body
+    return body
+
+
+def read_until(chunks, text: str) -> str:
+    """Read the stream until ``text`` has arrived, as a person waits for the first words."""
+    seen = ""
+    while text not in seen:
+        chunk = next(chunks)
+        seen += chunk.decode() if isinstance(chunk, bytes) else chunk
+    return seen
+
+
+def stored(conversation_id: int) -> list[tuple[str, str]]:
+    return [(row["role"], row["content"]) for row in agent_db.list_messages(conversation_id)]
+
+
+def test_claude_takes_a_question_in_mid_answer_and_the_answer_splits_there(
+    app, client, engines, ready
+):
+    set_knobs(engines.home, "claude", turn="steer")
+    response, chunks, start = open_stream(app, ready["id"])
+    conversation_id = start["conversation_id"]
+    seen = read_until(chunks, "Looking at NIFTY")
+
+    body = steer(client, conversation_id, "And BANKNIFTY?")
+
+    assert body["steered"] is True and body["data"] == []
+    frames = parse(seen) + drain(response, chunks)
+    steered = next(frame for frame in frames if frame["type"] == "steered")
+    after = frames[frames.index(steered) + 1 :]
+    assert steered["content"] == "And BANKNIFTY?"
+    assert "".join(f["delta"] for f in after if f["type"] == "token") == "Answering: And BANKNIFTY?"
+    assert [f["type"] for f in frames].count("usage") == 1
+    assert frames[-1] == {"type": "done", "reason": "stop"}
+
+    rows = agent_db.list_messages(conversation_id)
+    assert stored(conversation_id) == [
+        ("user", "Wait for me"),
+        ("assistant", "Looking at NIFTY. "),
+        ("user", "And BANKNIFTY?"),
+        ("assistant", "Answering: And BANKNIFTY?"),
+    ]
+    assert (steered["answer_id"], steered["message_id"]) == (rows[1]["id"], rows[2]["id"])
+    assert wait_until(lambda: engine_run.running() == [], 15)
+
+
+def test_a_question_claude_never_reads_is_reported_and_the_reply_ends(
+    app, client, engines, ready, monkeypatch
+):
+    monkeypatch.setattr(claude_stream, "STEERED_START_GRACE_S", 0.2)
+    set_knobs(engines.home, "claude", turn="steer-dropped")
+    response, chunks, start = open_stream(app, ready["id"])
+    seen = read_until(chunks, "Looking at NIFTY")
+
+    assert steer(client, start["conversation_id"], "And BANKNIFTY?")["steered"] is True
+
+    frames = parse(seen) + drain(response, chunks)
+    assert {"type": "notice", "level": "warning", "message": claude_stream.NOT_TAKEN_IN} in frames
+    assert "steered" not in kinds(frames)
+    assert frames[-1] == {"type": "done", "reason": "stop"}
+
+
+def test_a_question_steered_after_the_reply_ended_is_sent_as_the_next_turn(client, ready):
+    _status, _response, text = send(client, ready["id"])
+    conversation_id = parse(text)[0]["conversation_id"]
+    agent_db.queue_message(conversation_id, USER, "Later")
+    queued_id = agent_db.list_queued(conversation_id)[0]["id"]
+
+    status, body = ask(
+        client, "post", f"{API}/conversations/{conversation_id}/queue/{queued_id}/steer"
+    )
+
+    assert status == 200 and body["steered"] is False
+    assert body["started"] is True and body["data"] == []
+    assert wait_until(lambda: stored(conversation_id)[-1][0] == "assistant", 30)
+    assert [content for role, content in stored(conversation_id) if role == "user"][-1] == "Later"

@@ -1588,6 +1588,26 @@ export async function queueMessage(
   return { data: response.data.data, started: Boolean(response.data.started) }
 }
 
+export interface SteerResult {
+  /** False leaves it waiting: no answer runs, or it cannot take a message now. */
+  steered: boolean
+  /** The answer had ended, so the server sent the oldest waiting question as the next turn. */
+  started: boolean
+  data: QueuedMessage[]
+}
+
+/** Send a waiting question into the engine answer running now. */
+export async function steerQueued(conversationId: number, queuedId: number): Promise<SteerResult> {
+  const response = await webClient.post<Partial<SteerResult>>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/queue/${queuedId}/steer`
+  )
+  return {
+    steered: Boolean(response.data.steered),
+    started: Boolean(response.data.started),
+    data: response.data.data ?? [],
+  }
+}
+
 /** Remove a waiting question. 404 when it was sent in the meantime. */
 export async function deleteQueued(
   conversationId: number,

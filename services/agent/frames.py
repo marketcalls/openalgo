@@ -483,6 +483,27 @@ class Compaction(Frame):
 
 
 @dataclass(frozen=True, slots=True)
+class Steered(Frame):
+    """The engine took in a message the trader sent while it answered.
+
+    What came before it is the answer so far; what follows answers with the
+    message in mind. The chat shows the message between the two.
+
+    Attributes:
+        content: The message as the trader wrote it.
+        message_id: Its stored ``user`` row, once the turn's recorder stored it.
+        answer_id: The stored ``assistant`` row of the answer before it, or
+            empty when there was none.
+    """
+
+    FRAME_TYPE: ClassVar[str] = "steered"
+
+    content: str
+    message_id: int | str = ""
+    answer_id: int | str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class QuickModel(Frame):
     """The provider's quick model answers this message, not the model chosen.
 
@@ -548,6 +569,7 @@ FRAME_CLASSES: Mapping[str, type[Frame]] = MappingProxyType(
         Notice.FRAME_TYPE: Notice,
         Usage.FRAME_TYPE: Usage,
         Compaction.FRAME_TYPE: Compaction,
+        Steered.FRAME_TYPE: Steered,
         QuickModel.FRAME_TYPE: QuickModel,
         Error.FRAME_TYPE: Error,
         Done.FRAME_TYPE: Done,

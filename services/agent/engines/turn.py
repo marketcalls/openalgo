@@ -177,6 +177,12 @@ class TurnProtocol(Protocol):
         kill; empty when it has no such request."""
         ...
 
+    def steer(self, text: str, now: float) -> list[bytes] | None:
+        """The stdin lines that give the running turn ``text`` to take in, or None
+        when it cannot take one now. A :class:`~services.agent.frames.Steered`
+        frame follows once the CLI has taken it in."""
+        ...
+
     def on_exit(self, returncode: int | None) -> list[Frame]:
         """The terminal frames for a child that exited before its turn finished."""
         ...

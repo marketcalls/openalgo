@@ -873,10 +873,38 @@ ends, whether or not a page is open.
 - **Deleting a chat deletes its waiting questions.**
 
 The page shows them above the composer, where each can be edited (taken back
-into the box) or removed. The first can be sent now: while an answer runs that
-means stopping it, and the server then sends it. When an answer ends with
+into the box) or removed. The first can be sent now: while an API model answers
+that means stopping it, and the server then sends it. When an answer ends with
 questions waiting, the page reads the chat until the next turn is there and
 follows it.
+
+#### Into the answer running now, on an engine
+
+Claude Code and Codex can take a message while they answer, as their own
+terminals do, so on an engine chat Enter sends a question into the answer
+when nothing else is waiting, and Send now does for the first waiting one.
+`POST /conversations/<id>/queue/<queued_id>/steer` takes it out of the queue
+and hands it to the run; `steered` false puts it back (no answer runs, the run
+is stopping, it is an API model's, or the engine cannot take one yet).
+
+- **One thread speaks to the CLI.** The route leaves the message for the run's
+  reader and waits up to two seconds for it; one the reader has not reached by
+  then is withdrawn, so it is never both refused and sent.
+- **Claude Code** gets it on stdin as a user message with a `uuid`, and runs
+  with `--replay-user-messages`. 2.1.337 ends the first answer with a `result`
+  whose `queued_turn_count` is 0, starts a turn with a new `init` about 20 ms
+  later, and replays the message with that `uuid`. The run holds the first
+  `result`, and the replay is where the answer splits. With a message still
+  unread, a `result` waits two seconds for that `init`; none, and the reply
+  ends with a notice to send it again. A turn that starts and then writes
+  nothing for 30 seconds is closed. Usage adds both answers.
+- **Codex** gets `turn/steer` with the running turn's id as `expectedTurnId`;
+  its success reply is where the answer splits, and a refusal is a notice.
+- **The split is stored as it happens.** On the `steered` frame the route
+  stores the answer so far and the message as rows, then records the rest as
+  a new answer. The frame carries both row ids, so a page following live and
+  a page opened later show the same thread, and a page that rejoins skips the
+  rows it loaded.
 
 ## Tools
 
@@ -2468,12 +2496,13 @@ limit, CSRF on by default.
 | POST | `/conversations/<id>/live` | follow the answer running there, from frame `after`; 204 when none |
 | GET/POST | `/conversations/<id>/queue` | the questions waiting there, add one; `started` when it was sent at once |
 | DELETE | `/conversations/<id>/queue/<queued_id>` | remove a waiting question; 404 once it was sent |
+| POST | `/conversations/<id>/queue/<queued_id>/steer` | send a waiting question into the engine answer running now; `steered` false leaves it waiting |
 | DELETE | `/conversations/<id>/messages/<message_id>` | drop one message |
 | POST | `/chat/stream` | SSE |
 | POST | `/chat/confirm` | SSE, resume a paused run |
 | POST | `/chat/<run_id>/cancel` | cancel |
 
-Thirty-four routes in all, counting each method separately, plus the eight voice
+Thirty-five routes in all, counting each method separately, plus the eight voice
 routes documented in `docs/design/56-voice-agent/`. The shared limit is 240 per
 minute, with 30 on the streaming routes and 12 on the ones that reach upstream.
 The external data switch has no route of its own: it is the `mcp_enabled` field

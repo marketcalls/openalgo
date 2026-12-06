@@ -108,6 +108,8 @@ export interface ComposerProps {
    * wait.
    */
   onQueue?: (text: string, turn: Omit<ComposerTurn, 'attachments'>) => void
+  /** A message kept while a turn runs goes into that turn, as an engine takes it. */
+  steers?: boolean
   /** True while a turn is streaming. The button becomes stop. */
   running: boolean
   /** Blocks sending entirely, for a surface that is not ready to run a turn. */
@@ -153,6 +155,7 @@ export function Composer({
   onSend,
   onStop,
   onQueue,
+  steers = false,
   running,
   controls,
   canOrder = true,
@@ -526,7 +529,7 @@ export function Composer({
         {running ? (
           <span className="inline-flex items-center gap-1.5">
             <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
-            {onQueue ? RUNNING_QUEUES : RUNNING_STOPS}
+            {runningHint(Boolean(onQueue), steers)}
           </span>
         ) : (
           idleHint(attachments.length > 0, hasText)
@@ -537,8 +540,12 @@ export function Composer({
   )
 }
 
-const RUNNING_QUEUES = 'Running. Enter keeps your message for when it ends.'
-const RUNNING_STOPS = 'Running. Stop ends the turn on the server, not just here.'
+function runningHint(queues: boolean, steers: boolean): string {
+  if (!queues) return 'Running. Stop ends the turn on the server, not just here.'
+  return steers
+    ? 'Running. Enter sends your message into this answer.'
+    : 'Running. Enter keeps your message for when it ends.'
+}
 
 function idleHint(hasFiles: boolean, hasText: boolean): string {
   return hasFiles && !hasText

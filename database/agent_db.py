@@ -2610,20 +2610,21 @@ def delete_queued(conversation_id: int, queued_id: int) -> bool:
         return False
 
 
-def take_queued(conversation_id: int) -> dict | None:
-    """Remove and return the oldest waiting question, options included, or None.
+def take_queued(conversation_id: int, queued_id: int | None = None) -> dict | None:
+    """Remove and return a waiting question, options included, or None.
 
-    A question two callers reach at once goes to one of them: the delete that
-    finds the row is the one that takes it.
+    Takes ``queued_id`` when given, else the oldest. A question two callers
+    reach at once goes to one of them: the delete that finds the row is the
+    one that takes it.
     """
     try:
         while True:
-            row = (
-                db_session.query(AgQueuedMessage)
-                .filter(AgQueuedMessage.conversation_id == conversation_id)
-                .order_by(AgQueuedMessage.created_at, AgQueuedMessage.id)
-                .first()
+            query = db_session.query(AgQueuedMessage).filter(
+                AgQueuedMessage.conversation_id == conversation_id
             )
+            if queued_id is not None:
+                query = query.filter(AgQueuedMessage.id == queued_id)
+            row = query.order_by(AgQueuedMessage.created_at, AgQueuedMessage.id).first()
             if row is None:
                 return None
             taken = {

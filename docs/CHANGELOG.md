@@ -28,6 +28,17 @@ times its system prompt. It now lists 37 and reaches the other 16 by name.
   directory saved nothing: codex-cli already keeps tool schemas out of each
   request, and the lookups added 14% input over the benchmark.
 
+### Agent: Claude Code and Codex take your message mid-answer
+
+- **On a Claude Code or Codex chat, Enter while it answers sends your message
+  into that answer**, as their own terminals do. It reads it before its next
+  step, and the chat shows the answer so far, your message, then the answer
+  to it.
+- **Send now on a waiting message does the same**, without stopping the
+  answer. API model chats still stop the answer for it.
+- **A message the engine cannot take keeps waiting** and is sent when the
+  answer ends.
+
 ### Agent: type the next question while an answer runs
 
 - **Enter while an answer runs keeps your message** above the box, and it is
