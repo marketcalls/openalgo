@@ -41,6 +41,7 @@ import {
   webSearchStatus,
 } from '@/components/agent/config/settingsStatus'
 import { QuickModelRow } from '@/components/agent/config/QuickModelRow'
+import { SpendLimitRow } from '@/components/agent/config/SpendLimitRow'
 import { TradingRow } from '@/components/agent/config/TradingRow'
 import { VoicePanel } from '@/components/agent/config/VoicePanel'
 import { WebSearchPanel } from '@/components/agent/config/WebSearchPanel'
@@ -111,6 +112,7 @@ function AiGroup() {
       </SettingsItem>
       <EngineRows />
       <QuickModelRow />
+      <SpendLimitRow />
     </SettingsGroup>
   )
 }
