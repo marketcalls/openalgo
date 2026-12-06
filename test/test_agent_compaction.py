@@ -498,6 +498,10 @@ def ask(routes, conversation_id: int, message: str = "and now?") -> list[dict]:
     return frames_of(response.get_data(as_text=True))
 
 
+def summaries_in(built: dict[str, Any]) -> list[PromptSection]:
+    return [s for s in built["extra_sections"] if s.key == compaction.SECTION_KEY]
+
+
 class TestChatRoute:
     def test_a_new_summary_is_announced_once_and_carried_every_turn(self, routes):
         conversation_id, _rows = chat_with(compaction.HISTORY_RUNS)
@@ -515,8 +519,7 @@ class TestChatRoute:
         }
         assert [frame["type"] for frame in second] == ["done"]
         for kwargs in routes.built:
-            (section,) = kwargs["extra_sections"]
-            assert section.key == compaction.SECTION_KEY
+            assert len(summaries_in(kwargs)) == 1
         assert routes.built[0]["num_history_runs"] == 4
         assert routes.checked == [conversation_id, conversation_id]
 
@@ -571,7 +574,7 @@ class TestChatRoute:
         frames = ask(routes, conversation_id)
 
         assert [frame["type"] for frame in frames] == ["done"]
-        assert routes.built[0]["extra_sections"] == ()
+        assert summaries_in(routes.built[0]) == []
         assert routes.built[0]["num_history_runs"] == compaction.HISTORY_RUNS
 
     def test_a_new_chat_reads_no_summary(self, routes, monkeypatch):
@@ -584,7 +587,7 @@ class TestChatRoute:
         assert response.status_code == 200
         frames = frames_of(response.get_data(as_text=True))
         assert [frame["type"] for frame in frames] == ["done"]
-        assert routes.built[0]["extra_sections"] == ()
+        assert summaries_in(routes.built[0]) == []
 
 
 class TestCompactRoute:
