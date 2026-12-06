@@ -850,7 +850,7 @@ surface the tools outside a core are reached by name
   `search_symbols`, history, one indicator, positions, holdings, funds, the
   order book, `place_order`, `read_sdk_guide`), `NAMED_BY_PROMPT` (every tool
   the chat prompt names: `render_ui`, the indicator, scan, stream and plot
-  tools, the MCP and skill tools, web search and fetch; a test fails when the
+  tools, the MCP and skill tools, web search, fetch and research; a test fails when the
   prompt names one that is not listed) and every tool that asks the trader
   before it runs. A gated tool is never behind the directory, so `call_tool`
   never needs an approval. A tool behind the directory costs a model request
