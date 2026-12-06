@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import itertools
 import json
+import re
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
+import jsonschema
 import pytest
 from agent_engines_harness import scratch_agent_db
 
-from services.agent import tool_directory
+from services.agent import prompts, tool_directory
 from services.agent.engines import bridge_tools
+from services.agent.engines.bridge_tools import ToolOutcome
 from services.agent.tools import ToolContext
 
 pytest.importorskip("agno")
@@ -31,14 +36,16 @@ def offered(surface: str = "chat", *, trading: bool = False) -> dict[str, Any]:
     builder.settings.set_trading_enabled(trading)
     context = ToolContext(api_key="k", conversation_id=7, surface=surface, trading_enabled=trading)
     state = builder.build_session_state(context)
-
-    class RunContext:
-        session_state = state
-        run_id = "r"
-        session_id = "s"
-
-    toolkits = builder.tool_factory(context)(RunContext())
+    run_context = SimpleNamespace(session_state=state, run_id="r", session_id="s")
+    toolkits = builder.tool_factory(context)(run_context)
     return {name: f for toolkit in toolkits for name, f in toolkit.functions.items()}
+
+
+def whole(monkeypatch: pytest.MonkeyPatch, surface: str = "chat", **kwargs: Any) -> dict[str, Any]:
+    """What ``offered`` would give with nothing behind the directory."""
+    with monkeypatch.context() as patch:
+        patch.setattr(tool_directory, "behind_directory", list)
+        return offered(surface, **kwargs)
 
 
 def size(functions: dict[str, Any]) -> int:
@@ -46,62 +53,115 @@ def size(functions: dict[str, Any]) -> int:
     return len(json.dumps(listed, separators=(",", ":"), ensure_ascii=False))
 
 
-def call(functions: dict[str, Any], name: str, arguments: dict[str, Any] | None = None) -> str:
-    return functions[tool_directory.CALL_TOOL].entrypoint(name=name, arguments=arguments)
+def call(
+    functions: dict[str, Any], name: str, arguments: dict[str, Any] | None = None
+) -> ToolOutcome:
+    """``call_tool`` run the way agno runs a model's call, with its preparation and guard."""
+    prepared = bridge_tools.prepare(functions[tool_directory.CALL_TOOL])
+    return bridge_tools.run_function(prepared, {"name": name, "arguments": arguments or {}})
 
 
 @pytest.mark.usefixtures("store")
 class TestListing:
     def test_a_chat_lists_the_core_and_names_the_rest(self, monkeypatch):
         directed = offered()
-        monkeypatch.setattr(tool_directory, "behind_directory", list)
-        whole = offered()
+        every = whole(monkeypatch)
 
         assert {"get_quote", "get_history", "render_ui", "read_sdk_guide"} <= set(directed)
-        behind = set(whole) - set(directed)
-        assert {"get_depth", "get_option_chain", "plot_price_chart"} <= behind
+        behind = set(every) - set(directed)
+        assert {"get_depth", "get_option_chain"} <= behind
         index = directed[tool_directory.DESCRIBE_TOOL].description or ""
         assert all(f"- {name}: " in index for name in behind)
-        assert size(directed) < size(whole) / 2
+        assert size(directed) < size(every) * 0.75
 
-    def test_every_tool_that_asks_the_trader_is_listed_whole(self):
+    def test_every_tool_the_chat_prompt_names_is_listed_whole(self, monkeypatch):
         directed = offered(trading=True)
+        every = whole(monkeypatch, trading=True)
+        text = "\n".join(
+            prompts.build_system_prompt(surface="chat", trading_enabled=t, analyzer_mode=a)
+            for t, a in itertools.product((False, True), repeat=2)
+        )
 
-        assert "place_order" in directed
-        asking = [name for name, f in directed.items() if bridge_tools.asks_a_person(f)]
+        named = {name for name in every if re.search(rf"\b{re.escape(name)}\b", text)}
+
+        assert named, "the prompt names no tool"
+        assert named - set(directed) == set()
+
+    def test_every_tool_that_asks_the_trader_is_listed_whole(self, monkeypatch):
+        directed = offered(trading=True)
+        every = whole(monkeypatch, trading=True)
+
+        asking = {name for name, f in every.items() if bridge_tools.asks_a_person(f)}
+
         assert "place_order" in asking
-        assert "no tool named place_order" in call(directed, "place_order", {})
+        assert asking <= set(directed)
+        refused = call(directed, "place_order")
+        assert refused.is_error and "no tool named place_order" in refused.text
 
-    def test_the_chart_surface_keeps_every_tool_listed(self):
-        charted = offered("chart")
+    def test_the_chart_surface_keeps_every_tool_listed(self, monkeypatch):
+        assert set(offered("chart")) == set(whole(monkeypatch, "chart"))
+        assert tool_directory.CALL_TOOL not in offered("chart")
 
-        assert tool_directory.CALL_TOOL not in charted
-        assert "get_option_chain" in charted
+
+@pytest.mark.usefixtures("store")
+class TestSchemas:
+    def test_call_tool_takes_any_arguments_a_tool_behind_it_needs(self):
+        prepared = bridge_tools.prepare(offered()[tool_directory.CALL_TOOL])
+        schema = prepared.to_dict()["parameters"]
+
+        jsonschema.validate(
+            {"name": "get_depth", "arguments": {"symbol": "SBIN", "exchange": "NSE", "depth": 5}},
+            schema,
+        )
+        jsonschema.validate(
+            {"name": "plot", "arguments": {"symbols": ["SBIN"], "on": True}}, schema
+        )
+
+    def test_describe_tools_is_held_to_its_limit(self):
+        prepared = bridge_tools.prepare(offered()[tool_directory.DESCRIBE_TOOL])
+        schema = prepared.to_dict()["parameters"]
+
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate({"names": ["a"] * (tool_directory.MAX_DESCRIBED + 1)}, schema)
 
 
 @pytest.mark.usefixtures("store")
 class TestCalls:
     def test_call_tool_runs_a_tool_behind_it(self):
-        assert '"rsi"' in call(offered(), "list_indicators", {})
+        from agno.tools.toolkit import Toolkit
 
-    def test_a_refused_argument_says_to_call_again_through_call_tool(self):
-        answer = call(offered(), "describe_indicator", {"nme": 1})
+        def depth_of(symbol: str) -> str:
+            """The order book of one symbol.
 
-        assert "Missing: name" in answer
-        assert answer.endswith("describe_indicator is reached only through call_tool.")
+            Args:
+                symbol: The trading symbol.
+            """
+            return f"depth of {symbol}"
 
-    def test_an_unknown_name_lists_the_tools_there_are(self):
-        answer = call(offered(), "buy_everything")
+        sent = tool_directory.behind_directory([Toolkit(name="market", tools=[depth_of])])
+        functions = {name: f for toolkit in sent for name, f in toolkit.functions.items()}
 
-        assert "buy_everything" in answer and "get_option_chain" in answer
+        assert "depth_of" not in functions
+        assert call(functions, "depth_of", {"symbol": "SBIN"}) == ToolOutcome("depth of SBIN")
+
+    def test_a_refused_argument_is_a_failed_call_that_says_to_go_through_call_tool(self):
+        outcome = call(offered(), "get_depth", {"symbl": "SBIN"})
+
+        assert outcome.is_error
+        assert outcome.text.endswith("get_depth is reached only through call_tool.")
+
+    def test_an_unknown_name_is_a_failed_call_that_lists_the_tools_there_are(self):
+        outcome = call(offered(), "buy_everything")
+
+        assert outcome.is_error
+        assert "buy_everything" in outcome.text and "get_option_chain" in outcome.text
 
     def test_describe_tools_answers_the_schemas_asked_for(self):
-        directed = offered()
+        prepared = bridge_tools.prepare(offered()[tool_directory.DESCRIBE_TOOL])
 
-        answer = json.loads(
-            directed[tool_directory.DESCRIBE_TOOL].entrypoint(names=["get_depth", "nope"])
-        )
+        outcome = bridge_tools.run_function(prepared, {"names": ["get_depth", "nope"]})
 
+        answer = json.loads(outcome.text)
         (described,) = answer["tools"]
         assert described["name"] == "get_depth" and "symbol" in json.dumps(described["parameters"])
         assert answer["unknown"] == ["nope"]
@@ -126,8 +186,7 @@ class TestShown:
         )
 
     def test_the_stream_names_the_tool_call_tool_ran(self):
-        from types import SimpleNamespace
-
+        from services.agent.frames import ToolEnd, ToolStart
         from services.agent.stream import (
             EVENT_TOOL_CALL_COMPLETED,
             EVENT_TOOL_CALL_STARTED,
@@ -135,7 +194,12 @@ class TestShown:
         )
 
         seen: list[str] = []
-        translator = EventTranslator(1, tool_frames=lambda name, _result: seen.append(name) or [])
+
+        def tool_frames(name: str, _result: Any) -> list[Any]:
+            seen.append(name)
+            return []
+
+        translator = EventTranslator(1, tool_frames=tool_frames)
         execution = SimpleNamespace(
             tool_name=tool_directory.CALL_TOOL,
             tool_call_id="c1",
@@ -150,7 +214,7 @@ class TestShown:
             SimpleNamespace(event=EVENT_TOOL_CALL_COMPLETED, tool=execution)
         )
 
-        start = next(frame for frame in started if frame.FRAME_TYPE == "tool_start")
-        end = next(frame for frame in ended if frame.FRAME_TYPE == "tool_end")
+        start = next(frame for frame in started if isinstance(frame, ToolStart))
+        end = next(frame for frame in ended if isinstance(frame, ToolEnd))
         assert (start.name, start.args) == ("get_depth", {"symbol": "SBIN"})
         assert end.name == "get_depth" and seen == ["get_depth"]

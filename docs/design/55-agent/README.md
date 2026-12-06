@@ -848,17 +848,21 @@ surface the tools outside a core are reached by name
 
 - *Listed whole.* `bridge_tools.ALWAYS_LOADED` (quotes, `show_instrument`,
   `search_symbols`, history, one indicator, positions, holdings, funds, the
-  order book, `place_order`, `read_sdk_guide`), `NAMED_BY_PROMPT` (the tools a
-  prompt section tells the model to call: `render_ui`, the MCP and skill tools,
-  web search and fetch) and every tool that asks the trader before it runs. A
-  gated tool is never behind the directory, so `call_tool` never needs an
-  approval.
+  order book, `place_order`, `read_sdk_guide`), `NAMED_BY_PROMPT` (every tool
+  the chat prompt names: `render_ui`, the indicator, scan, stream and plot
+  tools, the MCP and skill tools, web search and fetch; a test fails when the
+  prompt names one that is not listed) and every tool that asks the trader
+  before it runs. A gated tool is never behind the directory, so `call_tool`
+  never needs an approval. A tool behind the directory costs a model request
+  to look up, so a tool the prompt points the model at stays listed.
 - *Behind it.* Every other tool is one line in the description of
   `describe_tools`, which answers the full description and JSON Schema of up
   to 8 of them. `call_tool` runs one by name, through the same preparation
   and argument guard as a listed tool; a refused argument says the tool is
   reached only through `call_tool`, and an unknown name lists the names there
-  are.
+  are. Both fail the way a listed tool does, with `RetryAgentRun`, so the
+  chat marks the step failed. Their schemas are set whole: agno 3.0.5 derives
+  `dict[str, Any]` as an object whose every value must be an empty object.
 - *What the chat shows.* A `call_tool` step is shown as the tool it ran, with
   that tool's arguments (`tool_directory.shown`, in the stream's tool frames).
 - *Where not.* The chart and voice surfaces keep every tool listed: their
@@ -867,8 +871,9 @@ surface the tools outside a core are reached by name
   listing cut from 48,748 to 21,796 characters left its input tokens per
   request unchanged, and the lookups added 14% over the benchmark), and
   Claude Code has its own `ToolSearch`.
-- *Measured.* A chat with trading and web search on lists 29 tools instead of
-  53, and sends 40,049 characters of tool definitions instead of 84,507.
+- *Measured.* A chat with trading and web search on lists 37 tools (and the
+  two directory tools) instead of 53, and sends 58,561 characters of tool
+  definitions instead of 84,507.
 
 ### Refused arguments come back as a correction
 
@@ -928,7 +933,7 @@ tool executes, so an approved call reaches it on resume like any other.
   tools whole plus the deferred names, and Codex's whole list. A change that
   crosses one raises it in the same pull request, with the measured cost.
   Measured when set: chat 25,233, chart 18,132, voice 26,054; the engine prompt
-  16,212 with tools and 13,596 without; tool definitions chat 40,049 as sent
+  16,212 with tools and 13,596 without; tool definitions chat 58,561 as sent
   behind the tool directory (84,507 whole), chart 89,971, voice 79,905; Claude
   Code 19,129 and Codex 56,379.
 

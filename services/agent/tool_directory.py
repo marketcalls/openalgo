@@ -12,6 +12,7 @@ argument guard as a listed tool. A gated tool is never behind the directory, so
 
 from __future__ import annotations
 
+import copy
 import json
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
@@ -40,6 +41,16 @@ NAMED_BY_PROMPT: frozenset[str] = frozenset(
         "web_search",
         "web_fetch",
         "web_research",
+        "list_indicators",
+        "describe_indicator",
+        "compute_indicators_batch",
+        "scan_symbols",
+        "stream_quotes",
+        "stream_combo",
+        "plot_price_chart",
+        "plot_open_interest",
+        "plot_gamma_exposure",
+        "plot_volatility_surface",
     }
 )
 MAX_DESCRIBED = 8
@@ -160,18 +171,35 @@ def behind_directory(toolkits: Sequence[Any]) -> list[Any]:
 
 
 def _directory_toolkit(directory: Directory) -> Any:
+    """The two tools as an agno toolkit.
+
+    A failed outcome is raised as ``RetryAgentRun``, the way a listed tool
+    fails, so the chat marks the call failed and the model reads the
+    correction. The schemas are set whole: agno 3.0.5 derives
+    ``dict[str, Any]`` as an object whose every value must be an empty object.
+    """
+    from agno.exceptions import RetryAgentRun
     from agno.tools.toolkit import Toolkit
 
+    def answered(outcome: ToolOutcome) -> str:
+        if outcome.is_error:
+            raise RetryAgentRun(outcome.text)
+        return outcome.text
+
     def describe_tools(names: list[str]) -> str:
-        return directory.describe(names).text
+        return answered(directory.describe(names))
 
     def call_tool(name: str, arguments: dict[str, Any] | None = None) -> str:
-        return directory.call(name, arguments).text
+        return answered(directory.call(name, arguments))
 
     describe_tools.__name__, call_tool.__name__ = DESCRIBE_TOOL, CALL_TOOL
     toolkit = Toolkit(name="tool_directory", tools=[describe_tools, call_tool])
-    toolkit.functions[DESCRIBE_TOOL].description = directory.describe_description()
-    toolkit.functions[CALL_TOOL].description = CALL_DESCRIPTION
+    for name, description, schema in (
+        (DESCRIBE_TOOL, directory.describe_description(), DESCRIBE_SCHEMA),
+        (CALL_TOOL, CALL_DESCRIPTION, CALL_SCHEMA),
+    ):
+        toolkit.functions[name].description = description
+        toolkit.functions[name].parameters = copy.deepcopy(dict(schema))
     return toolkit
 
 
