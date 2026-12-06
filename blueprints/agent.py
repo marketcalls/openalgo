@@ -2892,7 +2892,10 @@ def list_bots():
         {
             "data": agent_db.list_bots(username),
             "builtin": {"id": None, "name": bots.BUILTIN_NAME},
-            "toolkits": list(bots.toolkit_choices()),
+            "toolkits": [
+                {"key": key, "description": description}
+                for key, description in bots.toolkit_choices().items()
+            ],
         }
     )
 

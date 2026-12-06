@@ -2263,7 +2263,8 @@ What a bot changes about a run:
 - **It narrows, never widens.** `toolkits` and `connectors` are allow-lists over
   what the run would get anyway. `may_trade` is ANDed with the request and the
   operator's trading switch, so a bot cannot trade where the chat could not. A
-  new bot may not trade until it is told so.
+  new bot may not trade until it is told so. `may_trade` is the only control
+  of the order tools: `orders` is not one of the toolkits a bot lists.
 - **A toolkit takes its switch with it.** A bot without `websearch` runs with web
   search off, and one without `mcp` with the connectors off, so their prompt
   sections and an engine's own web tools go too.
@@ -2291,7 +2292,7 @@ in `POST /conversations`.
 
 | method | path | purpose |
 | --- | --- | --- |
-| GET | `/bots` | the user's bots, the built-in bot, and the toolkits a bot can be given |
+| GET | `/bots` | the user's bots, the built-in bot, and the toolkits a bot can be given, each with its description |
 | POST | `/bots` | create; 400 names the field that is wrong; at most 50 a user |
 | PATCH/DELETE | `/bots/<id>` | change the fields the body names, remove |
 | GET | `/conversations?bot_id=` | one bot's chats: its id, or `builtin` |

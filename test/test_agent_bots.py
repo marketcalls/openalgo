@@ -243,7 +243,12 @@ class TestScope:
 
         keys = {spec.key for spec in agent_tools.select_specs(bots.scoped(context(), bot))}
 
-        assert keys == {"market", "symbols"}
+        assert keys == {"market", "symbols", bots.ORDERS_TOOLKIT}
+
+    def test_may_trade_alone_decides_the_order_tools(self) -> None:
+        with pytest.raises(ValueError, match="does not exist: orders"):
+            bots.checked({"name": "x", "toolkits": ["market", "orders"]}, creating=True)
+        assert bots.ORDERS_TOOLKIT not in bots.toolkit_choices()
 
     def test_a_bot_that_may_not_trade_never_gets_the_order_tools(self) -> None:
         bot = bots.Bot(id=1, name="b", may_trade=False)
@@ -397,7 +402,9 @@ class TestRoutes:
         assert status == 200
         assert [row["name"] for row in listed["data"]] == ["Scalper"]
         assert listed["builtin"] == {"id": None, "name": bots.BUILTIN_NAME}
-        assert "market" in listed["toolkits"]
+        (market,) = [item for item in listed["toolkits"] if item["key"] == "market"]
+        assert market["description"]
+        assert bots.ORDERS_TOOLKIT not in {item["key"] for item in listed["toolkits"]}
 
         status, changed = call(routes, "patch", f"/bots/{bot_id}", {"toolkits": ["market"]})
         assert status == 200 and changed["data"]["toolkits"] == ["market"]
@@ -423,7 +430,7 @@ class TestRoutes:
         chat(routes, bot_id=bot["id"], trading_enabled=True)
 
         (asked, kwargs) = routes.built[0]
-        assert asked.toolkits == {"market", "options"}
+        assert asked.toolkits == {"market", "options", bots.ORDERS_TOOLKIT}
         assert asked.trading_enabled is False
         assert kwargs["model_id"] == model_id
         assert kwargs["reasoning_effort"] == "high"
@@ -522,7 +529,7 @@ class TestRoutes:
 
     def test_an_approval_resumes_as_the_chats_bot(self, routes: Any, monkeypatch: Any) -> None:
         model_id = model_row("bot-model")
-        bot = new_bot(model_id=model_id, toolkits=["market", "orders"], may_trade=True)
+        bot = new_bot(model_id=model_id, toolkits=["market"], may_trade=True)
         chat_id = conversation(bot_id=bot["id"])
         question, _failure = agent_db.add_message(chat_id, "user", "Buy one lot")
         assert question is not None
@@ -548,7 +555,7 @@ class TestRoutes:
         response.get_data()
         ((asked, kwargs),) = routes.built
         assert kwargs["model_id"] == model_id
-        assert asked.toolkits == {"market", "orders"}
+        assert asked.toolkits == {"market", bots.ORDERS_TOOLKIT}
 
 
 class TestEngineRoute:
@@ -595,7 +602,7 @@ class TestEngineRoute:
         )
 
         assert response.status_code == 503
-        assert seen["context"].toolkits == {"market", "options"}
+        assert seen["context"].toolkits == {"market", "options", bots.ORDERS_TOOLKIT}
         assert seen["context"].web_search_enabled is False
         assert [section.key for section in seen["tools"].sections] == [bots.SECTION_KEY]
 

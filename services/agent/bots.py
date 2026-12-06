@@ -28,6 +28,7 @@ BUILTIN_NAME = "OpenAlgo"
 SECTION_KEY = "bot"
 WEB_TOOLKIT = "websearch"
 MCP_TOOLKIT = "mcp"
+ORDERS_TOOLKIT = "orders"
 
 
 @dataclass(frozen=True)
@@ -40,7 +41,8 @@ class Bot:
         instructions: Its own instructions, added to the system prompt.
         model_id: Its model row, None for the default model.
         reasoning_effort: Its effort, None for the model row's own.
-        toolkits: The toolkit keys it may use, None for every one.
+        toolkits: The toolkit keys it may use, None for every one. The order
+            toolkit is never listed: ``may_trade`` alone decides it.
         connectors: The connector keys it may reach, None for every enabled one.
         may_trade: Whether its runs may be offered the order tools at all.
     """
@@ -116,7 +118,7 @@ def scoped(context: ToolContext, bot: Bot) -> ToolContext:
         trading_enabled=context.trading_enabled and bot.may_trade,
         web_search_enabled=context.web_search_enabled and may_use(bot, WEB_TOOLKIT),
         mcp_enabled=context.mcp_enabled and may_use(bot, MCP_TOOLKIT),
-        toolkits=bot.toolkits,
+        toolkits=bot.toolkits | {ORDERS_TOOLKIT} if bot.toolkits is not None else None,
         connectors=bot.connectors,
     )
 
@@ -133,13 +135,13 @@ def section(bot: Bot) -> prompts.PromptSection | None:
     )
 
 
-def toolkit_choices() -> tuple[str, ...]:
-    """The toolkit keys a chat bot can be given."""
-    return tuple(
-        spec.key
+def toolkit_choices() -> dict[str, str]:
+    """The toolkits a chat bot can be given, key to description, in registry order."""
+    return {
+        spec.key: spec.description
         for spec in agent_tools.registered_specs()
-        if agent_tools.SURFACE_CHAT in spec.surfaces
-    )
+        if agent_tools.SURFACE_CHAT in spec.surfaces and spec.key != ORDERS_TOOLKIT
+    }
 
 
 def _text(values: Mapping[str, Any], field: str, limit: int, *, required: bool) -> str | None:
