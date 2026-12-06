@@ -887,6 +887,17 @@ tool executes, so an approved call reaches it on resume like any other.
   it is offered on. The budget tests in `test_agent_openui_tool.py`,
   `test_agent_skills.py` and `test_agent_mcp.py` render every surface whole and
   fail before production does.
+- **What every request carries has a ceiling.** `test_agent_prompt_size.py` pins,
+  in characters, 3 to 7 percent above the size measured when each was set
+  (rounded up to a multiple of 500), the system prompt of each surface (its
+  largest trading and analyzer variant),
+  the engine prompt with and without tools, the tool definitions of each API
+  surface, and the bridge tools an engine is sent: Claude Code's always-loaded
+  tools whole plus the deferred names, and Codex's whole list. A change that
+  crosses one raises it in the same pull request, with the measured cost.
+  Measured when set: chat 25,233, chart 18,132, voice 26,054; the engine prompt
+  16,212 with tools and 13,596 without; tool definitions chat 84,507 (50
+  tools), chart 89,971, voice 79,905; Claude Code 19,129 and Codex 56,379.
 
 **A long thread is condensed, not cut off** (`services/agent/compaction.py`).
 Agno replays at most `DEFAULT_NUM_HISTORY_RUNS` runs, so without a summary the
