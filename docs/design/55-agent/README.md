@@ -700,6 +700,7 @@ We do not use `arun`. There is no asyncio anywhere in this module.
 | `confirm` | `run_id`, `session_id`, `requirements: [...]` |
 | `notice` | `level`, `message` |
 | `usage` | `input_tokens`, `output_tokens`, `total_tokens`, `cached_tokens`, `reasoning_tokens`, `cost_usd`, `billing`, `model`, `ttft_ms` |
+| `quick_model` | `model` (the quick model's name, when it answers instead of the chosen one) |
 | `error` | `message`, `kind` |
 | `done` | `reason` (`stop`/`cancelled`/`incomplete`) |
 
@@ -900,7 +901,8 @@ start of a long chat silently falls out of the model's context.
   (`POST /agent/api/conversations/<id>/compact`) keeps 1 and is refused for an
   engine chat, a chat with nothing older than its latest exchange, and one
   waiting for an approval.
-- *How.* The chat's own model, effort off, writes the summary from the turns
+- *How.* The chat's own model, effort off, or its quick row when the quick
+  model is on (below), writes the summary from the turns
   between the previous summary's first kept message and the new one, merged
   with the previous summary. The transcript it reads is capped (4000 characters
   a message, 60000 in all, newest kept) and so is the summary (6000). It runs
@@ -925,6 +927,30 @@ start of a long chat silently falls out of the model's context.
 - *Engines* condense their own sessions (Claude Code's `compact_boundary`,
   Codex's `contextCompaction` item) and are never folded here; each becomes a
   `compaction` frame with `by: "engine"`, kept in the answer's notices.
+
+**A simple question can go to a quick model** (`services/agent/turn_route.py`,
+`services/agent/quick_model.py`). Off by default; the `quick_model` setting is
+the switch under AI in Agent settings.
+
+- *Which messages.* `turn_route.classify` calls a message simple only when it
+  is short (280 characters, 4 lines), carries no file, no code, no more than
+  two questions, does not continue the last answer, follows an answer that
+  used no tools (unless it is a plain thanks), and names no action and no
+  order word (buy, sell, exit, square, modify, cancel, stop loss, quantity and
+  the rest). The order words fail toward the chosen model: "how much cash do I
+  have to trade" stays there.
+- *Which model.* An engine takes the first fast model (a name with Haiku, mini, flash,
+  lite, nano and the like) of its own list from the same vendor; a row on the
+  engine's default is never moved, since its next message names no model and a
+  resumed session could stay on the fast one. An API chat takes an enabled row
+  whose last test passed, of the same provider and base URL. A conversation
+  whose last request used more than 60% of the quick model's window stays put.
+- *What changes.* The routed run is built with `trading_enabled` off, so it is
+  offered no order tool at all, and with no reasoning effort. Its stream opens
+  with a `quick_model` frame after `start`, kept in the answer's notices, and
+  the answer names the model under it.
+- *Summaries.* With the switch on, a chat's summary is written by the same
+  quick row.
 
 ### Argument normalisation
 
