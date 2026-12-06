@@ -1,7 +1,7 @@
 import type { AgentModel, ChatGptStatus, VoiceConfig, WebSearchConfig } from '@/api/agent'
 import type { EngineSnapshot } from '@/api/agentEngines'
 import type { McpConnector } from '@/api/agentMcp'
-import { CHAT_ENGINES } from '@/lib/agent/engines'
+import { CHAT_ENGINES, isEngineModel } from '@/lib/agent/engines'
 import type { ChatGptPanelState } from './chatGptSignIn'
 import { engineRowState } from './engineRowState'
 
@@ -137,6 +137,21 @@ export function spendStatus(limit: number, spent: number | undefined): RowStatus
     tone: spent >= limit ? 'attention' : 'ready',
     text: `${usd.format(spent)} of ${usd.format(limit)} this month`,
   }
+}
+
+/** The models that can answer for an engine: switched on, and not an engine themselves. */
+export function backupChoices(models: AgentModel[] | undefined): AgentModel[] {
+  return (models ?? []).filter((model) => model.enabled && !isEngineModel(model))
+}
+
+/** `chosen` is the stored row id; 0 is off. */
+export function backupStatus(chosen: number, models: AgentModel[] | undefined): RowStatus {
+  if (chosen === 0) return { tone: null, text: 'Off' }
+  if (!models) return { tone: null, text: 'Checking' }
+  const model = backupChoices(models).find((row) => row.id === chosen)
+  return model
+    ? { tone: 'ready', text: model.display_name }
+    : { tone: 'attention', text: 'Its model is gone or switched off' }
 }
 
 export function webSearchStatus(config: WebSearchConfig | undefined): RowStatus {

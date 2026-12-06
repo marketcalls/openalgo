@@ -290,6 +290,11 @@ export interface AgentSettings {
   mcp_enabled: boolean
   /** A short message with nothing to act on goes to the provider's quick model. Off by default. */
   quick_model: boolean
+  /**
+   * The model row that answers an engine chat while its engine has reached its
+   * usage limit or is signed out. 0 is off, the default; never an engine row.
+   */
+  backup_model_id: number
   /** Decimal string in US dollars. '0.00' is no limit, the default. */
   monthly_spend_limit_usd: string
 }
@@ -979,6 +984,7 @@ export type MessageNotice =
       folded_messages?: number
     }
   | { type: 'quick_model'; model: string }
+  | { type: 'backup_model'; model: string; reason: string }
   | { type: 'question'; id: string; questions: unknown[] }
 
 export interface ChatMessage {

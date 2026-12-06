@@ -13,7 +13,9 @@ from typing import Any
 import pytest
 from agent_engines_harness import set_knobs
 from test_agent_engines_chat import (  # noqa: F401  (fixtures)
+    API,
     app,
+    ask,
     client,
     engines,
     kinds,
@@ -263,3 +265,26 @@ class TestTheRoute:
             m["content"] for m in agent_db.list_messages(conversation_id) if m["role"] == "user"
         ]
         assert stored[-1] == "And TCS?"
+
+
+class TestTheChoice:
+    def test_only_a_switched_on_api_model_can_be_the_backup(self, client, ready, backup):
+        status, body = ask(client, "put", f"{API}/settings", {"backup_model_id": ready["id"]})
+        assert status == 400 and body["message"].startswith("An engine cannot be the backup")
+
+        status, body = ask(client, "put", f"{API}/settings", {"backup_model_id": 9999})
+        assert status == 400 and "not in your models" in body["message"]
+
+        status, body = ask(client, "put", f"{API}/settings", {"backup_model_id": 0})
+        assert status == 200 and body["data"]["backup_model_id"] == 0
+        assert agent_settings.get_backup_model_id(fresh=True) is None
+
+        status, body = ask(client, "put", f"{API}/settings", {"backup_model_id": backup["id"]})
+        assert status == 200 and body["data"]["backup_model_id"] == backup["id"]
+
+    def test_a_backup_that_is_no_longer_a_model_is_off(self, client, backup):
+        assert backup_model.chosen() == backup_model.Backup(backup["id"], "GPT Test")
+
+        agent_db.delete_model(backup["id"])
+
+        assert backup_model.chosen() is None

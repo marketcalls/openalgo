@@ -1139,6 +1139,18 @@ def get_usage():
     return _ok({"data": month.to_dict()})
 
 
+def _backup_choice_refusal(chosen: Any) -> str | None:
+    """Why ``chosen`` cannot be the backup model, or None. 0, or no value, is off."""
+    if chosen is None or chosen == 0 or isinstance(chosen, bool) or not isinstance(chosen, int):
+        return None
+    row = agent_db.get_model(chosen)
+    if row is None or not row.enabled:
+        return "That model is not in your models, or is switched off."
+    if engine_chat.is_engine_row(row):
+        return "An engine cannot be the backup: choose an API model or a ChatGPT plan model."
+    return None
+
+
 @agent_bp.route("/api/settings", methods=["PUT"])
 @check_session_validity
 @_api_limit
@@ -1155,6 +1167,9 @@ def put_settings():
         return error
     if not body:
         return _error("Nothing to update", 400)
+    refusal = _backup_choice_refusal(body.get(agent_settings.KEY_BACKUP_MODEL_ID))
+    if refusal:
+        return _error(refusal, 400)
 
     try:
         return _ok({"data": agent_settings.update(body)})

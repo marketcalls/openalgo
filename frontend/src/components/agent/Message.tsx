@@ -590,6 +590,12 @@ export const Message = memo(function Message({
           Answered by the quick model, {message.quickModel}
         </p>
       )}
+      {message.backup && (
+        <p className="text-xs text-muted-foreground" data-testid="backup-model-note">
+          {message.backup.reason} {message.backup.model}, your backup model, answered instead. It
+          cannot place orders.
+        </p>
+      )}
       {message.usage && <UsageBadge usage={message.usage} engineTitle={engineTitle} />}
       {/* Actions last, so they sit under the answer rather than over it. Not
           offered mid-stream: copying half an answer is rarely what was meant. */}

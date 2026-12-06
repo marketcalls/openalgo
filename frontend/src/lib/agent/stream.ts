@@ -236,6 +236,16 @@ export interface QuickModelFrame {
 }
 
 /**
+ * The backup model answers this message because the chat's engine cannot:
+ * `reason` is the engine's own sentence, its usage limit or a sign-out.
+ */
+export interface BackupModelFrame {
+  type: 'backup_model'
+  model: string
+  reason: string
+}
+
+/**
  * An engine took in a message sent mid-answer: the answer so far ends here,
  * and what follows answers that message.
  *
@@ -289,6 +299,7 @@ export type AgentFrame =
   | UsageFrame
   | CompactionFrame
   | QuickModelFrame
+  | BackupModelFrame
   | SteeredFrame
   | QuestionFrame
   | ErrorFrame
