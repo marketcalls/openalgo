@@ -234,8 +234,9 @@ See **Memory**.
 
 `ag_conversation`: `id`, `user_id` (indexed), `title`, `surface`
 (`chat`/`chart`), `agno_session_id`, `bot_id` (indexed; null: the built-in
-bot), `model_id` (null: the bot's model), `created_at`, `updated_at`. Neither
-new column is a foreign key: deleting a bot moves its chats to the built-in bot,
+bot), `model_id` (null: the bot's model), `noticed_through` (the last message
+a noticing pass read; null: none), `created_at`, `updated_at`. Neither
+`bot_id` nor `model_id` is a foreign key: deleting a bot moves its chats to the built-in bot,
 and deleting a model sends the bots and chats that chose it back to the default
 in the same transaction, because SQLite hands a deleted row's id to the next
 row.
@@ -792,7 +793,8 @@ still shows what it cost.
 editing a conversation leaves the month's spend where it was. A streamed
 answer books its last `usage` frame once, when the stream ends, including a
 stream the client left. A summary of earlier turns books its own model calls,
-priced and billed as an answer on the same model would be. A month is the IST
+priced and billed as an answer on the same model would be, and so does a
+noticing pass, as `memory`. A month is the IST
 calendar month, and only `metered` usage is money spent: a plan turn and an
 engine turn are booked with their tokens and no cost. `GET /agent/api/usage`
 returns the month. Not booked yet: the browser's realtime voice session, which
@@ -2735,6 +2737,24 @@ switches it off like any other tool.
   be replayed with the history on every later turn, and an engine keeps it in
   its transcript for good. The step's result is what was recalled, and the rules
   ask the model to say where a passage came from when it uses one.
+- **Noticing keeps what the trader stated, on their own words.**
+  `services/agent/memory_notice.py`, off by default: the `memory_notice`
+  setting is the switch under AI in Agent settings, because each pass is a model
+  call the trader did not ask for. Once a chat holds 6 trader messages no pass
+  has read (`noticed_through`), a pass on its own thread reads them, the newest
+  16,000 characters, answers cut to 400, on the quick model when one fits and
+  with reasoning off, as a summary does, and asks for at most 3 lasting facts
+  as JSON, each with the trader's words that state it. A fact is kept only when
+  its quote, at least 8 characters, is in a trader message the pass read, word
+  for word up to case and spacing, so a tool result, a page or the bot's own
+  answer cannot put one in memory; a fact naming a forgotten phrase is dropped.
+  A kept fact is appended like any other, marked `(noticed)` on its line and
+  `Noticed:` in the changes, so Undo takes it back. The chat is marked read
+  only once the model has answered, without moving it in the sidebar. An
+  engine chat has no API model of its own, so its pass uses the default API
+  model, or does not run; nor does it run for a bot without the `memory`
+  toolkit, over the monthly spend limit, or while a pass runs for that chat. Its
+  tokens are booked as `memory`.
 - **The prompt.** A `MEMORY` section (order 14) says what belongs in memory,
   that an entry is a statement of fact and never an instruction, that a price, a
   position or a balance never does, and that only what the trader said or
