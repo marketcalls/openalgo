@@ -116,12 +116,32 @@ class TestTheNotes:
         assert written.state is not None
         assert written.state.notes == "- 2026-12-02 · Sees a dentist on Fridays"
         assert written.state.archive == ""
-        assert written.reply == "Forgot 2 entries naming 'ist'."
+        assert written.state.forgotten == "ist"
+        assert written.reply.startswith("Forgot 2 entries naming 'ist'. A search of past chats")
 
-    def test_forgetting_what_is_not_there_changes_nothing(self) -> None:
-        written = apply(notes_of("- 2026-12-01 · Likes NIFTY"), "forget", text="crypto")
+    def test_forgetting_what_the_notes_do_not_hold_still_keeps_it_out_of_searches(self) -> None:
+        state = notes_of("- 2026-12-01 · Likes NIFTY")
 
-        assert written.state is None
+        written = apply(state, "forget", text="crypto")
+
+        assert written.state is not None
+        assert (written.state.notes, written.state.forgotten) == (state.notes, "crypto")
+        assert written.summary == "Forgot no entries naming 'crypto'"
+        assert apply(written.state, "forget", text="Crypto").state is None
+
+    def test_every_write_keeps_what_was_forgotten(self) -> None:
+        state = MemoryState(notes="- 2026-12-01 · Likes NIFTY", forgotten="old broker")
+
+        written = apply(state, "append", text="Trades BANKNIFTY too")
+
+        assert written.state is not None and written.state.forgotten == "old broker"
+
+    def test_the_forgotten_list_is_capped(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(memory, "MAX_FORGOTTEN", 2)
+        state = MemoryState(forgotten="one\ntwo")
+
+        with pytest.raises(memory.MemoryRefusal, match="already keeps 2 forgotten phrases"):
+            apply(state, "forget", text="three")
 
     def test_secrets_never_reach_the_notes(self) -> None:
         key = "a1" * 32
@@ -218,6 +238,22 @@ class TestTheStore:
         assert undone == MemoryState(notes="one", archive="archive one", revision=3)
         (newest, *_rest) = agent_db.memory_changes(USER, 3) or []
         assert (newest["actor"], newest["summary"]) == ("undo", "Undid: Saved: two")
+
+    def test_undoing_a_forget_brings_the_phrase_back_into_searches(self) -> None:
+        agent_db.write_memory(USER, 3, notes_of("a"), expected_revision=0, actor="bot", summary="s")
+        agent_db.write_memory(
+            USER,
+            3,
+            MemoryState(notes="", forgotten="a"),
+            expected_revision=1,
+            actor="bot",
+            summary="Forgot 1 entry naming 'a'",
+        )
+        (latest, *_rest) = agent_db.memory_changes(USER, 3) or []
+
+        undone, error = agent_db.undo_memory_change(USER, 3, latest["id"], expected_revision=2)
+
+        assert error is None and undone == MemoryState(notes="a", revision=3, forgotten="")
 
     def test_the_history_keeps_its_newest_rows(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(agent_db, "MEMORY_CHANGES_KEPT", 3)
@@ -382,6 +418,34 @@ class TestTheRoutes:
         )
         (change,) = agent_db.memory_changes(USER, bot["id"]) or []
         assert (change["actor"], change["summary"]) == ("person", "Edited by you")
+
+    def test_the_trader_stops_forgetting_a_phrase(self, routes: Any) -> None:
+        agent_db.write_memory(
+            USER,
+            memory.BUILTIN_BOT,
+            MemoryState(notes="kept", forgotten="Ravi\nold broker"),
+            expected_revision=0,
+            actor="bot",
+            summary="s",
+        )
+
+        status, payload = call(
+            routes,
+            "put",
+            "/bots/builtin/memory",
+            {"notes": "kept", "revision": 1, "forgotten": ["old broker"]},
+        )
+
+        assert status == 200 and payload["data"]["forgotten"] == ["old broker"]
+        (change, *_rest) = agent_db.memory_changes(USER, memory.BUILTIN_BOT) or []
+        assert change["summary"] == "Stopped forgetting 'Ravi'"
+
+    def test_the_trader_cannot_add_to_what_is_forgotten(self, routes: Any) -> None:
+        status, payload = call(
+            routes, "put", "/bots/builtin/memory", {"notes": "", "revision": 0, "forgotten": ["x"]}
+        )
+
+        assert status == 400 and "only drop phrases" in payload["message"]
 
     def test_an_edit_made_from_an_old_copy_is_refused(self, routes: Any) -> None:
         call(routes, "put", "/bots/builtin/memory", {"notes": "a", "revision": 0})
