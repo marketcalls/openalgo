@@ -4058,6 +4058,8 @@ def _api_quick(
     model_id: Any, message: str, attachments: int, conversation_id: int | None
 ) -> quick_model.Quick | None:
     """The quick model row for this message, or None to run on the model asked for."""
+    if not agent_settings.is_quick_model_enabled():
+        return None
     try:
         current = builder.resolve_model(model_id)
     except builder.AgentBuildError:

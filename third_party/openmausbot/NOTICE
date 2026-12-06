@@ -66,6 +66,11 @@ The ported parts are:
   (services/agent/engines/claude.py and services/agent/engines/bridge_tools.py,
   from server/drivers/claude-tool-search.ts and
   server/drivers/agents-claude-defer.ts).
+- The turn router: which message is simple, which model counts as quick and
+  of which vendor, and the share of the quick model's window a conversation
+  may use (services/agent/turn_route.py, from server/turn-route.ts), changed
+  to Python with trading and order words added and no effort or variant
+  handling.
 
 Nothing is taken from OpenMausBot's enterprise/ folder, which is not licensed
 under the Apache License.

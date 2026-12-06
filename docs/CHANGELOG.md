@@ -8,6 +8,26 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: a quick model for simple questions
+
+A new switch under AI in Agent settings, off by default. With it on, a short
+question with nothing to act on goes to a faster, cheaper model from the same
+provider, such as Haiku or a mini model, and the answer names the model that
+gave it.
+
+- **Orders never move.** A message that names an order, an action, code or a
+  file, or that follows an answer that used tools, stays on the model you
+  chose. A message the quick model answers is offered no order tool at all.
+- **Engines** use their own fast model when the chat's model is named: Claude
+  Code moves to Haiku. A chat on the engine's default model never moves.
+  **API chats** need a second model row of the same provider that passed its
+  test.
+- **Faster, with the same answers.** On Claude Code with Opus 5.5, the eight
+  benchmark questions that route passed 16 of 16 both ways. The median reply
+  took 5.1 seconds instead of 7.7, and the slowest tenth 6.5 instead of 11.2.
+- **Summaries** of long API chats are written by the quick model too while the
+  switch is on.
+
 ### Agent: engine chats see the current time and settings on every message
 
 A Claude Code or Codex chat kept the instructions OpenAlgo gave it on the first

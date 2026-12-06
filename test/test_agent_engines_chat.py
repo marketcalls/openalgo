@@ -1344,3 +1344,21 @@ class TestQuickModel:
         assert status == 200
         assert "quick_model" not in kinds(parse(text))
         assert "--model" not in turn_dumps(engines.home)[-1]["argv"]
+
+    def test_a_quick_message_leaves_the_conversation_prompt_unchanged(self, client, engines, opus):
+        _status, _response, text = send(
+            client, opus["id"], message="Buy 1 SBIN at market", trading_enabled=True
+        )
+        start = next(frame for frame in parse(text) if frame["type"] == "start")
+
+        send(
+            client,
+            opus["id"],
+            message="What is a covered call?",
+            trading_enabled=True,
+            conversation_id=start["conversation_id"],
+        )
+
+        chosen, quick = turn_dumps(engines.home)[-2:]
+        assert quick["argv"][quick["argv"].index("--model") + 1] == "claude-haiku-5-5"
+        assert quick["system_prompt"] == chosen["system_prompt"]

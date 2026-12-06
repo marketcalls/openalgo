@@ -740,3 +740,14 @@ class TestQuickModel:
         SUMMARY_MODEL(None)
 
         assert built == [quick_row]
+
+    def test_with_the_setting_off_no_model_row_is_read_for_it(self, routes, quick, monkeypatch):
+        agent_settings.update({agent_settings.KEY_QUICK_MODEL: False})
+        resolved: list[Any] = []
+        monkeypatch.setattr(agent_routes.builder, "resolve_model", resolved.append)
+        calls = self.built(routes, monkeypatch)
+
+        frames = self.post(routes, "What is a covered call?")
+
+        assert "quick_model" not in [frame["type"] for frame in frames]
+        assert resolved == [] and calls[0][1]["model_id"] is None
