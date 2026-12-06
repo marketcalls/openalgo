@@ -951,6 +951,7 @@ export type MessageNotice =
       folded_messages?: number
     }
   | { type: 'quick_model'; model: string }
+  | { type: 'question'; id: string; questions: unknown[] }
 
 export interface ChatMessage {
   id: number

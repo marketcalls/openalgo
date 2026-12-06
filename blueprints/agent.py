@@ -85,7 +85,7 @@ from services.agent.engines import discovery as engine_discovery
 from services.agent.engines import run as engine_run
 from services.agent.engines.chat import ENGINE_MODEL_REFUSED, ENGINE_PROVIDER_KIND
 from services.agent.engines.spec import EngineSpec, UnknownEngine, current_platform, get_spec
-from services.agent.frames import SSE_HEADERS, Compaction, QuickModel, Steered, sse
+from services.agent.frames import SSE_HEADERS, Compaction, Question, QuickModel, Steered, sse
 from services.agent.providers import litellm_model_id, reasoning_capable
 from services.agent.safety import audit
 from services.agent.tools import ToolContext
@@ -3433,7 +3433,7 @@ class _TurnRecorder:
         elif kind == "confirm":
             self.paused = True
             self.notices.append(payload)
-        elif kind in ("engine_request", "engine_request_resolved"):
+        elif kind in ("engine_request", "engine_request_resolved", Question.FRAME_TYPE):
             self.notices.append(payload)
         elif kind == "compaction" and not payload.get("message_id"):
             self.notices.append(payload)

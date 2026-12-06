@@ -536,6 +536,16 @@ export default function AgentChat() {
     [effort, queueNext, tradingEnabled]
   )
 
+  const answerable = !running || conversationId !== null
+  const handleAnswer = useCallback(
+    (text: string) => {
+      const turn = { webSearch: lastWebSearch.current }
+      if (running) handleQueue(text, turn)
+      else handleSend(text, { ...turn, attachments: [] })
+    },
+    [handleQueue, handleSend, running]
+  )
+
   const handleEditQueued = useCallback(
     (item: QueuedMessage) => {
       removeQueued(item)
@@ -784,6 +794,11 @@ export default function AgentChat() {
                     onRetry={
                       message.role === 'assistant' && message.id === lastAssistantId
                         ? handleRetry
+                        : undefined
+                    }
+                    onAnswer={
+                      answerable && message.role === 'assistant' && index === messages.length - 1
+                        ? handleAnswer
                         : undefined
                     }
                     busy={running}
