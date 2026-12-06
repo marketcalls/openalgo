@@ -301,6 +301,19 @@ describe('useAgentStream rejoin', () => {
   })
 })
 
+describe('useAgentStream questions', () => {
+  it('puts the questions asked on the answer', async () => {
+    const answer = await answerWith([
+      { type: 'question', id: 'q_1', questions: [{ question: 'Which expiry?', options: [] }] },
+      { type: 'question', id: 'q_2', questions: [] },
+    ])
+
+    expect(answer?.questions).toEqual([
+      { id: 'q_1', questions: [{ question: 'Which expiry?', options: [] }] },
+    ])
+  })
+})
+
 describe('useAgentStream steer', () => {
   const steered = (answerId: number | string): AgentFrame => ({
     type: 'steered',

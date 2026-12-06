@@ -64,6 +64,7 @@ import {
   compactionMessage,
   createAgentMessage,
 } from './useAgentStream'
+import { type AgentQuestionSet, readQuestionSet } from './questions'
 import { type AgentVizItem, OPENUI_VIZ, openUiSpec } from './viz'
 
 /** The levels `Message.tsx` has a style for. Anything else is read as info. */
@@ -218,6 +219,7 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
   let engineRequests: AgentEngineRequest[] = []
   let compaction: AgentCompaction | null = null
   let quickModel: string | null = null
+  const questions: AgentQuestionSet[] = []
 
   for (const entry of row.notices ?? []) {
     if (!entry) continue
@@ -292,6 +294,11 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
       case 'quick_model':
         quickModel = toText(entry.model) || null
         break
+      case 'question': {
+        const asked = readQuestionSet(entry)
+        if (asked) questions.push(asked)
+        break
+      }
     }
   }
 
@@ -320,6 +327,7 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
     engineRequests,
     compaction,
     quickModel,
+    questions,
     streaming: false,
     runId: pending?.runId ?? null,
     sessionId: pending?.sessionId ?? null,

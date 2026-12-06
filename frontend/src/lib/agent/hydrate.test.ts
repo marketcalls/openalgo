@@ -52,6 +52,24 @@ describe('hydrateMessages', () => {
     expect(chosen.quickModel).toBeNull()
   })
 
+  it('keeps the questions a stored turn asked', () => {
+    const [message] = hydrateMessages([
+      storedMessage({
+        notices: [
+          {
+            type: 'question',
+            id: 'q_1',
+            questions: [{ question: 'Which expiry?', options: [{ label: 'Weekly' }] }],
+          },
+        ],
+      }),
+    ])
+
+    expect(message.questions).toEqual([
+      { id: 'q_1', questions: [{ question: 'Which expiry?', options: [{ label: 'Weekly' }] }] },
+    ])
+  })
+
   it('carries a stored turn usage onto the message and into the total', () => {
     const [message] = hydrateMessages([storedMessage({ notices: [USAGE] })])
 
