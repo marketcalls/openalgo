@@ -116,6 +116,16 @@ MAX_MODEL_CHARS = 128
 
 SESSION_GONE = "Claude Code no longer has this conversation. Start a new conversation."
 
+#: What a compaction run sends, as its only message. ``--disable-slash-commands``
+#: is off for that run alone, because Claude Code 2.1.337 refuses ``/compact``
+#: with it on ("/compact isn't available in this environment").
+COMPACT_COMMAND = (
+    "/compact Keep the trader's requests and questions still open, and every symbol, "
+    "order, position, level and number they may come back to."
+)
+#: The local command a compaction run's replayed message names; any other is a breach.
+COMPACT_LOCAL_COMMAND = "compact"
+
 #: How long after a ``result`` Claude Code may take to start the turn for a
 #: message sent mid-answer; 2.1.337 starts it about 20 ms later, and reports
 #: ``queued_turn_count`` 0 before it does.
@@ -222,7 +232,7 @@ def turn_args(
         "default",
         "--tools",
         ",".join((*lookup_tools, *web_tools)),
-        "--disable-slash-commands",
+        *(() if request.compact else ("--disable-slash-commands",)),
         "--include-hook-events",
         "--strict-mcp-config",
         "--mcp-config",
@@ -247,6 +257,10 @@ def turn_args(
         # prompt of its first turn unless this is off (checked on 2.1.337), so
         # trading, analyzer mode and the web would stay as they were then.
         args += ["--resume", request.session_id, "--system-prompt-snapshot", "off"]
+        if request.compact:
+            # The summary goes into a new session, so a compaction that fails or is
+            # stopped leaves the one the chat resumes untouched.
+            args.append("--fork-session")
     else:
         args += ["--session-id", session_id]
     return args
@@ -452,6 +466,8 @@ class ClaudeStream:
         self._resuming = request.session_id is not None
         self._session_id = request.session_id or str(uuid.uuid4())
         self._reported = request.session_id
+        self._named: str | None = None
+        self._compacted = False
         self._saw_init = False
         self._explained = False
         self._ended = False
@@ -501,7 +517,7 @@ class ClaudeStream:
         )
 
     def opening(self) -> list[bytes]:
-        return [user_message(self._request.message)]
+        return [user_message(COMPACT_COMMAND if self._request.compact else self._request.message)]
 
     def on_tick(self, now: float) -> Step:
         if self._ended or not self._holding:
@@ -589,12 +605,24 @@ class ClaudeStream:
         if kind == "assistant":
             return self._assistant(message)
         if kind == "user":
+            ran = message.get("local_command_run")
+            if ran is not None and not self._own_compaction(ran):
+                command = ran.get("command") if isinstance(ran, dict) else None
+                return Step(violation=Violation("local_command", tool_names([command])))
             if message.get("isReplay") is True:
                 return self._replayed(message)
             return self._tool_results(message)
         if kind == "result":
             return self._result(message)
         return Step()
+
+    def _own_compaction(self, ran: object) -> bool:
+        """Whether a local command is the ``/compact`` this compaction run sent."""
+        return (
+            self._request.compact
+            and isinstance(ran, dict)
+            and ran.get("command") == COMPACT_LOCAL_COMMAND
+        )
 
     def _heartbeat(self, message: Mapping[str, Any]) -> bool:
         """Whether a line is Claude Code's heartbeat for one of this turn's bridge or web calls.
@@ -651,6 +679,7 @@ class ClaudeStream:
                 violation=Violation(reason, tool_names([subtype, message.get("hook_name")]))
             )
         if subtype == "compact_boundary":
+            self._compacted = True
             return Step([Compaction(by=COMPACTED_BY_ENGINE)])
         if subtype != "init":
             return Step()
@@ -665,14 +694,28 @@ class ClaudeStream:
         if isinstance(model, str) and model.strip():
             self._model = bounded_text(model, MAX_MODEL_CHARS)
         session = message.get("session_id")
-        if (
-            isinstance(session, str)
-            and _SESSION_ID.fullmatch(session)
-            and session != self._reported
-        ):
-            self._reported = session
-            return Step(session_id=session)
-        return Step()
+        if isinstance(session, str) and _SESSION_ID.fullmatch(session):
+            self._named = session
+        return Step(session_id=self._new_session())
+
+    def _new_session(self) -> str | None:
+        """The session ``init`` named, the first time it differs from the stored one.
+
+        A compaction's fork is named before its ``compact_boundary``, and a refused
+        ``/compact`` forks too, so a compaction's is given only by its ``result``,
+        once a ``compact_boundary`` came and nothing broke confinement: the chat
+        never moves to a fork holding no summary.
+        """
+        if self._request.compact:
+            return None
+        return self._take_named()
+
+    def _take_named(self) -> str | None:
+        session = self._named
+        if session is None or session == self._reported:
+            return None
+        self._reported = session
+        return session
 
     def _web_denied(self, message: Mapping[str, Any]) -> bool:
         """Whether a ``permission_denied`` line is about one of this turn's web calls.
@@ -919,7 +962,8 @@ class ClaudeStream:
             self._start_by = time.monotonic() + STEERED_START_GRACE_S
             return Step()
         self._ended = True
-        return Step(self._closing(message.get("usage")), finished=True)
+        fork = self._take_named() if self._request.compact and self._compacted else None
+        return Step(self._closing(message.get("usage")), session_id=fork, finished=True)
 
     def _closing(self, usage: object) -> list[Frame]:
         """The reply's usage over every turn it took, then its end."""

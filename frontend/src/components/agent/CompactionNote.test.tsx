@@ -25,6 +25,16 @@ describe('the summary divider', () => {
     expect(screen.getByText(SUMMARY)).toBeInTheDocument()
   })
 
+  it("says what an engine's Compact now did, having no summary to show", async () => {
+    const user = userEvent.setup()
+    const { container } = render(<Message message={compactionMessage(9, 'engine', '')} />)
+
+    await user.click(screen.getByRole('button', { name: ENGINE_COMPACTION_TITLE }))
+
+    expect(screen.getByText(ENGINE_COMPACTION_HINT)).toBeInTheDocument()
+    expect(container.querySelectorAll('p')).toHaveLength(1)
+  })
+
   it('says so when an engine condensed its own session', () => {
     render(
       <Message

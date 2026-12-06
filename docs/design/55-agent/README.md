@@ -1055,9 +1055,9 @@ start of a long chat silently falls out of the model's context.
   4), or when the turn's last model call used 80% of the model's window (keep
   2; `Usage.context_tokens` and `context_window`, the catalog's
   `max_input_tokens`, 128000 when it has none). Compact now
-  (`POST /agent/api/conversations/<id>/compact`) keeps 1 and is refused for an
-  engine chat, a chat with nothing older than its latest exchange, and one
-  waiting for an approval.
+  (`POST /agent/api/conversations/<id>/compact`) keeps 1 and is refused for a
+  chat with nothing older than its latest exchange, and one waiting for an
+  approval. In an engine chat the engine condenses instead (below).
 - *How.* The chat's own model, effort off, or its quick row when the quick
   model is on (below), writes the summary from the turns
   between the previous summary's first kept message and the new one, merged
@@ -1084,6 +1084,18 @@ start of a long chat silently falls out of the model's context.
 - *Engines* condense their own sessions (Claude Code's `compact_boundary`,
   Codex's `contextCompaction` item) and are never folded here; each becomes a
   `compaction` frame with `by: "engine"`, kept in the answer's notices.
+- *Compact now in an engine chat* (`engine_chat.compact_now`) is a turn of its
+  own, `TurnRequest.compact`, holding the conversation's claim like an answer,
+  for at most 240 s (under nginx's 300 s read timeout). It asks nothing and
+  offers no tools. Claude Code resumes the session with `--fork-session` and
+  slash commands on, and sends
+  `/compact` with what to keep; the chat moves to the fork only when the
+  `result` ends a run that crossed its `compact_boundary`, so a refused or
+  failed compaction leaves the session as it was, and any other local command
+  trips the wire. Codex sends `thread/compact/start` and condenses the thread
+  in place. Success stores a `compaction` row with no text (the engine's
+  summary stays in its session) and a `compaction` notice `by: "engine"`; the
+  divider says the chat was condensed instead of showing a summary.
 
 **The chat shows how full the model's context is** (`lib/agent/context.ts`,
 `ContextReadingPill`). Every answer's `usage` carries `context_tokens`, what
@@ -1104,7 +1116,8 @@ until the next answer measures again.
   50%, in that chat; a bare `/compact` is Compact now. Neither is sent: anything
   after the word, such as `/compact keep the order ids`, goes to the model as
   typed (`lib/agent/composerCommands.ts`). The engines' own slash commands stay
-  off.
+  off in every answer; only Compact now turns Claude Code's on, for its own
+  `/compact`.
 
 **A simple question can go to a quick model** (`services/agent/turn_route.py`,
 `services/agent/quick_model.py`). Off by default; the `quick_model` setting is

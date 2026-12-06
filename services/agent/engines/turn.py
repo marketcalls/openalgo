@@ -89,9 +89,13 @@ class TurnRequest:
         web: The engine's own web tools (``Confinement.web_tools``) are on
             this turn, beside the bridge. The run then starts the program
             behind its own egress guard.
+        compact: The turn only condenses the session it resumes, at the
+            trader's request: no question, no tools, and ``message`` unused.
+            The engine's own command for it is the only thing sent.
 
     Raises:
-        ValueError: A model or session id that could be read as a flag.
+        ValueError: A model or session id that could be read as a flag, or a
+            compaction with no session to resume or with tools.
     """
 
     engine_kind: str
@@ -106,12 +110,15 @@ class TurnRequest:
     confinement: str = "untested"
     bridge: BridgeMount | None = None
     web: bool = False
+    compact: bool = False
 
     def __post_init__(self) -> None:
         if self.model is not None and not _MODEL_ID.fullmatch(self.model):
             raise ValueError("bad engine model id")
         if self.session_id is not None and not _SESSION_ID.fullmatch(self.session_id):
             raise ValueError("bad engine session id")
+        if self.compact and (self.session_id is None or self.bridge is not None or self.web):
+            raise ValueError("a compaction resumes a session and has no tools")
 
 
 @dataclass(frozen=True)

@@ -495,6 +495,7 @@ export const Message = memo(function Message({
       <CompactionDivider
         id={message.id}
         summary={message.compaction?.summary ?? message.content}
+        by={message.compaction?.by}
         className={className}
       />
     )

@@ -162,8 +162,8 @@ function toCompactedBy(value: unknown): CompactionBy {
   return COMPACTED_BY.find((by) => by === value) ?? 'auto'
 }
 
-/** A stored `compaction` row: OpenAlgo's summary of the turns before it. */
-function hydrateCompaction(row: ChatMessage): AgentMessage {
+/** A stored `compaction` row: a summary of the turns before it, OpenAlgo's or an engine's. */
+export function hydrateCompaction(row: ChatMessage): AgentMessage {
   const meta = (row.notices ?? []).find((entry) => entry?.type === 'compaction')
   return compactionMessage(row.id, toCompactedBy(meta?.by), toText(row.content))
 }

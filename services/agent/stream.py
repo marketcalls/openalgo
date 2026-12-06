@@ -96,6 +96,7 @@ nothing, so every primitive here behaves correctly whatever it is made of.
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from dataclasses import dataclass
@@ -1805,6 +1806,51 @@ def stream_engine_turn(run: EngineRun) -> Generator[str, None, None]:
         run.cancel(page_left=handle.client_gone)
 
     yield from _pump(run.start, cancel, max_seconds=None)
+
+
+def drain_engine_turn(
+    run: EngineRun, limit_s: float, *, on_chunk: Callable[[], None] | None = None
+) -> tuple[list[dict[str, Any]], bool]:
+    """Run a claimed engine turn to its end with no page reading it.
+
+    Runs on the request's greenlet or thread: the pump never blocks on the run,
+    and its heartbeats bound how late ``limit_s`` is noticed. Returns once the
+    last frame is read; the tree may still be being reaped, which
+    ``run.released`` tells.
+
+    Args:
+        run: From ``services.agent.engines.run.claim_turn``, not started.
+        limit_s: Seconds after which the turn is stopped.
+        on_chunk: Called after every chunk, heartbeats included.
+
+    Returns:
+        ``(frames, timed_out)``: every frame the turn sent, as dicts, and whether
+        it was stopped at ``limit_s``.
+    """
+    frames: list[dict[str, Any]] = []
+    timed_out = False
+    deadline = time.monotonic() + limit_s
+    chunks = stream_engine_turn(run)
+    try:
+        for chunk in chunks:
+            frames.extend(_sse_frames(chunk))
+            if on_chunk is not None:
+                on_chunk()
+            if not timed_out and time.monotonic() >= deadline:
+                timed_out = True
+                run.cancel()
+    finally:
+        chunks.close()
+        run.abandon()
+    return frames, timed_out
+
+
+def _sse_frames(chunk: str) -> Iterator[dict[str, Any]]:
+    for line in chunk.splitlines():
+        if line.startswith("data: "):
+            frame = json.loads(line[len("data: ") :])
+            if isinstance(frame, dict):
+                yield frame
 
 
 def _resolve_requirements(

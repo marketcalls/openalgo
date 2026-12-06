@@ -15,12 +15,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentModel, ChatMessage, Conversation } from '@/api/agent'
 import type { AgentFrame, AgentStreamRequest } from '@/lib/agent/stream'
 import { claudeSnapshot, engineModelRow, listing, modelRow } from '@/test/engineFixtures'
-import { render, screen, userEvent, waitFor } from '@/test/test-utils'
+import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
+import { ENGINE_COMPACTION_HINT, ENGINE_COMPACTION_TITLE } from '@/components/agent/CompactionNote'
+import { COMPACT_NOW } from '@/components/agent/ContextReading'
 import AgentChat from './AgentChat'
 
 let replies: AgentFrame[] = []
 let realStream = false
 const sent: Record<string, unknown>[] = []
+const compacted: Array<[number, unknown]> = []
+let openedModel: number | null = null
 
 const charts = vi.hoisted(() => {
   const drawn: Array<{ host: HTMLElement; bars: unknown[] }> = []
@@ -162,6 +166,16 @@ const storedTurns: ChatMessage[] = [
   },
 ]
 
+const engineCompaction: ChatMessage = {
+  id: 303,
+  conversation_id: 41,
+  role: 'compaction',
+  content: '',
+  tools: [],
+  notices: [{ type: 'compaction', by: 'engine' }],
+  created_at: '2026-12-04T09:06:00+00:00',
+}
+
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   listModels: async () => models,
@@ -169,7 +183,14 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   getSettings: async () => ({ data: { trading_enabled: false } }),
   getVoiceConfig: async () => ({ data: {} }),
   listConversations: async () => [pinnedRow],
-  getConversation: async () => ({ conversation: pinnedRow, messages: storedTurns }),
+  getConversation: async () => ({
+    conversation: { ...pinnedRow, model_id: openedModel },
+    messages: storedTurns,
+  }),
+  compactConversation: async (conversationId: number, modelId: unknown) => {
+    compacted.push([conversationId, modelId])
+    return engineCompaction
+  },
   listBots: async () => ({ bots: [], builtin: { id: null, name: 'OpenAlgo' }, toolkits: [] }),
 }))
 
@@ -206,6 +227,8 @@ beforeEach(() => {
   replies = []
   realStream = false
   sent.length = 0
+  compacted.length = 0
+  openedModel = null
   charts.drawn.length = 0
   localStorage.clear()
 })
@@ -382,6 +405,36 @@ describe('AgentChat engine conversations', () => {
 
     const readings = await screen.findAllByTestId('context-reading')
     expect(readings[0]).toHaveTextContent('Context 12K (6% of 200K)')
+    expect(screen.getByLabelText('Message the agent')).toHaveValue('')
+  })
+
+  it('compacts an engine chat from its context reading', async () => {
+    openedModel = claude.id
+    const user = userEvent.setup()
+    wrap(<AgentChat />)
+
+    await user.click(await screen.findByRole('button', { name: /^Nifty outlook/ }))
+    expect(await screen.findByText('The RBI policy on Friday.')).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Message the agent'), '/context{Enter}')
+    const [reading] = await screen.findAllByTestId('context-reading')
+    await user.click(within(reading).getByRole('button', { name: COMPACT_NOW }))
+
+    expect(await screen.findByRole('button', { name: ENGINE_COMPACTION_TITLE })).toBeInTheDocument()
+    expect(compacted).toEqual([[41, claude.id]])
+  })
+
+  it('compacts an engine chat on /compact', async () => {
+    openedModel = claude.id
+    const user = userEvent.setup()
+    wrap(<AgentChat />)
+
+    await user.click(await screen.findByRole('button', { name: /^Nifty outlook/ }))
+    expect(await screen.findByText('The RBI policy on Friday.')).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Message the agent'), '/compact{Enter}')
+
+    await user.click(await screen.findByRole('button', { name: ENGINE_COMPACTION_TITLE }))
+    expect(screen.getByText(ENGINE_COMPACTION_HINT)).toBeInTheDocument()
+    expect(compacted).toEqual([[41, claude.id]])
     expect(screen.getByLabelText('Message the agent')).toHaveValue('')
   })
 
