@@ -15,11 +15,17 @@ import pytest
 import services.intervals_service as intervals_service
 
 
-def make_broker_module(timeframe_map):
-    """Build a fake broker module exposing BrokerData(auth_token)."""
+def make_broker_module(timeframe_map, seen=None):
+    """Build a fake broker module exposing BrokerData(auth_token).
+
+    ``seen`` records the token the service hands over, so a test can assert the
+    credential is forwarded rather than silently dropped.
+    """
 
     class BrokerData:
         def __init__(self, auth_token):
+            if seen is not None:
+                seen["auth_token"] = auth_token
             self.auth_token = auth_token
             self.timeframe_map = timeframe_map
 
@@ -28,11 +34,11 @@ def make_broker_module(timeframe_map):
 
 @pytest.fixture
 def stub_broker(monkeypatch):
-    def _install(timeframe_map):
+    def _install(timeframe_map, seen=None):
         monkeypatch.setattr(
             intervals_service,
             "import_broker_module",
-            lambda broker: make_broker_module(timeframe_map),
+            lambda broker: make_broker_module(timeframe_map, seen),
         )
 
     return _install
@@ -184,3 +190,14 @@ def test_get_intervals_passes_direct_credentials_through(monkeypatch):
 
     assert ok is True and status == 200
     assert payload["data"]["broker"] == "upstox"
+
+
+def test_auth_token_reaches_the_broker(stub_broker):
+    """The service must hand the caller's auth token to the broker module."""
+    seen = {}
+    stub_broker({"5m": "5minute"}, seen)
+
+    ok, _, _ = intervals_service.get_intervals_with_auth("t", "fake")
+
+    assert ok is True
+    assert seen["auth_token"] == "t"
