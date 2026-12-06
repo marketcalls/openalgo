@@ -22,22 +22,14 @@ class MemoryToolkit(OpenAlgoToolkit):
     def memory_update(
         self, action: str, text: str = "", old_text: str = "", until: str = ""
     ) -> str:
-        """Change your memory, the notes shown under YOUR MEMORY in every chat with this trader.
-
-        Use it when the trader asks you to remember or forget something, or a
-        fact in your memory has changed. One fact per call.
+        """Change your memory, the notes under YOUR MEMORY. One fact per call.
 
         Args:
-            action: ``append`` saves ``text`` as a new entry. ``supersede``
-                replaces the entry containing ``old_text`` with ``text``.
-                ``remove`` deletes the entry containing ``old_text``.
-                ``forget`` removes every entry naming the words in ``text``.
-            text: The fact, as a plain statement about the trader; for
-                ``forget``, a few words that name what to forget.
-            old_text: A few words of the entry to supersede or remove, exactly
-                as written in YOUR MEMORY.
-            until: For a fact that stops holding on a known day, that day as
-                YYYY-MM-DD.
+            action: append, supersede, remove or forget.
+            text: For append and supersede, the fact as a plain statement; for
+                forget, words that name what to forget.
+            old_text: For supersede and remove, a few words of that entry as written.
+            until: YYYY-MM-DD, for a fact that ends on a known day.
 
         Returns:
             What changed.
