@@ -193,6 +193,20 @@ def drain(response, chunks) -> list[dict]:
     return parse(text)
 
 
+def read_until(chunks, text: str) -> str:
+    """Read the stream until ``text`` has arrived, as a person waits for the first words."""
+    seen = ""
+    while text not in seen:
+        chunk = next(chunks)
+        seen += chunk.decode() if isinstance(chunk, bytes) else chunk
+    return seen
+
+
+def until_hanging(chunks) -> None:
+    """Read a ``hang`` turn up to its one delta, by which time the fake CLI has read its knobs."""
+    read_until(chunks, "Working")
+
+
 def turn_threads() -> list[str]:
     """The ``engine-<kind>-out`` and ``-in`` threads still alive."""
     return [
@@ -1478,6 +1492,7 @@ def test_a_question_typed_while_a_reply_runs_is_sent_when_it_ends(app, client, e
     assert status == 201 and body["started"] is False
     assert waiting(client, conversation_id) == ["And BANKNIFTY?"]
 
+    until_hanging(chunks)
     set_knobs(engines.home, "claude")
     ask(client, "post", f"{API}/chat/{start['run_id']}/cancel")
     assert drain(response, chunks)[-1] == {"type": "done", "reason": "cancelled"}
@@ -1551,15 +1566,6 @@ def steer(client, conversation_id: int, message: str) -> dict:
     )
     assert status == 200, body
     return body
-
-
-def read_until(chunks, text: str) -> str:
-    """Read the stream until ``text`` has arrived, as a person waits for the first words."""
-    seen = ""
-    while text not in seen:
-        chunk = next(chunks)
-        seen += chunk.decode() if isinstance(chunk, bytes) else chunk
-    return seen
 
 
 def stored(conversation_id: int) -> list[tuple[str, str]]:
