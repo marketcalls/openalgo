@@ -78,7 +78,6 @@ from pathlib import Path
 from typing import Any
 
 from services.agent import stream as agent_stream
-from services.agent import tool_directory
 from services.agent.engines import bridge_calls, procs
 from services.agent.engines.lines import decode_object
 from services.agent.engines.spec import EngineSpec
@@ -1115,9 +1114,10 @@ class CodexStream:
         if name is None:
             name = bounded_text(str(tool), MAX_NAME_CHARS)
             self._not_offered.add(call_id)
-        name, arguments = tool_directory.shown(name, item.get("arguments"))
         self._calls[call_id] = (name, time.monotonic())
-        return Step([ToolStart(id=call_id, name=name, args=agent_stream._safe_args(arguments))])
+        return Step(
+            [ToolStart(id=call_id, name=name, args=agent_stream._safe_args(item.get("arguments")))]
+        )
 
     def _item_completed(self, item: object) -> Step:
         if not isinstance(item, dict):

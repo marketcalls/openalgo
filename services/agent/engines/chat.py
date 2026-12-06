@@ -679,9 +679,7 @@ def open_tools(context: ToolContext, spec: EngineSpec) -> TurnTools:
     while trading is on and connector actions, are offered only when the
     engine's CLI waits on one MCP call long enough for the trader to answer.
     An engine with web tools of its own uses them while the chat allows the
-    web, and is never offered OpenAlgo's. An engine with no tool lookup of its
-    own reaches the tools outside the core through ``describe_tools`` and
-    ``call_tool``.
+    web, and is never offered OpenAlgo's.
 
     Raises:
         EngineRefusal: 500 when the bridge could not be opened.
@@ -693,10 +691,7 @@ def open_tools(context: ToolContext, spec: EngineSpec) -> TurnTools:
         context = replace(context, web_search_enabled=False)
     try:
         bridge = bridge_host.open_session(
-            context,
-            ask_trader=ask_trader,
-            defer_tools=bool(spec.confinement.lookup_tools),
-            directory=not spec.confinement.lookup_tools,
+            context, ask_trader=ask_trader, defer_tools=bool(spec.confinement.lookup_tools)
         )
     except bridge_host.BridgeUnavailable as exc:
         raise EngineRefusal(exc.sentence, status=500, kind=ErrorKind.INTERNAL) from None

@@ -539,7 +539,6 @@ def open_session(
     call_limit: int = DEFAULT_TOOL_CALL_LIMIT,
     ask_trader: bool = False,
     defer_tools: bool = False,
-    directory: bool = False,
 ) -> BridgeSession:
     """Open the bridge for one turn, or for the confinement Test.
 
@@ -559,8 +558,6 @@ def open_session(
             (:func:`can_ask_trader`), and that calls :meth:`BridgeSession.attach`.
         defer_tools: Send the tools outside ``bridge_tools.ALWAYS_LOADED`` by
             name, for an engine whose own lookup loads them (``Confinement.lookup_tools``).
-        directory: Offer the tools outside the core through ``describe_tools``
-            and ``call_tool``, for an engine with no lookup of its own.
 
     Raises:
         ValueError: Neither ``name_key`` nor a conversation id was given.
@@ -573,7 +570,7 @@ def open_session(
     sink = _SharedSink()
     tool_context = replace(context, extras={**context.extras, viz_sink.SINK_KEY: sink})
     try:
-        tools = engine_tools(tool_context, extra_tools, approvals=ask_trader, directory=directory)
+        tools = engine_tools(tool_context, extra_tools, approvals=ask_trader)
     except Exception:
         logger.exception("Could not build the engine bridge's tools")
         raise BridgeUnavailable(TOOLS_UNAVAILABLE) from None

@@ -694,35 +694,6 @@ class TestBridge:
         assert f'mcp_servers.{mounted.name}.env_vars=["OA_BRIDGE_ADDR", "OA_BRIDGE_TOKEN"]' in argv
         assert mounted.mcp_server["env"]["OA_BRIDGE_TOKEN"] not in json.dumps(argv)
 
-    def test_a_tool_behind_the_directory_is_shown_as_itself(self, engines, monkeypatch):
-        pytest.importorskip("agno")
-        from services.agent import builder
-        from services.agent.tools import ToolContext
-
-        monkeypatch.setattr(builder.settings, "is_trading_enabled", lambda **_k: False)
-        monkeypatch.setattr(builder.settings, "is_mcp_enabled", lambda **_k: False)
-        bridge_host.stop()
-        session = bridge_host.open_session(
-            ToolContext(api_key="k", conversation_id=1, web_search_enabled=False),
-            directory=True,
-        )
-        set_knobs(
-            engines.home,
-            "codex",
-            turn="bridge-call",
-            tool="call_tool",
-            args={"name": "list_indicators", "arguments": {}},
-        )
-        try:
-            frames, _ = play(request(bridge=session))
-        finally:
-            session.close()
-            bridge_host.stop()
-
-        start, end = frames[1], frames[2]
-        assert start["name"] == end["name"] == "list_indicators" and start["args"] == {}
-        assert end["ok"] is True and "rsi" in json.dumps(end["result"])
-
     def test_the_turn_waits_for_the_bridge_reported_before_the_thread(self, engines, mounted):
         set_knobs(engines.home, "codex", turn="bridge-call", bridge_start="early")
 

@@ -1,6 +1,7 @@
-"""Tools sent by name and reached through a directory, for a model with no tool lookup of its own.
+"""An API chat's tools beyond the core, sent by name and reached through a directory.
 
-A turn lists its core tools whole: :data:`~services.agent.engines.bridge_tools.ALWAYS_LOADED`,
+agno sends every tool definition with every model request, so an API chat
+lists its core tools whole: :data:`~services.agent.engines.bridge_tools.ALWAYS_LOADED`,
 the tools the prompt's sections name, and every tool that asks the trader
 before it runs. The rest are one line each in the description of
 ``describe_tools``, which answers the full schemas of the tools it is asked
@@ -12,7 +13,7 @@ argument guard as a listed tool. A gated tool is never behind the directory, so
 from __future__ import annotations
 
 import json
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from services.agent.engines.bridge_tools import (
@@ -124,16 +125,6 @@ class Directory:
 
     def _unknown(self, name: str) -> str:
         return UNKNOWN.format(name=name, names=", ".join(self._functions))
-
-
-def split(
-    functions: Mapping[str, Function], gated: Collection[str]
-) -> tuple[dict[str, Function], Directory]:
-    """``functions`` as the ones listed whole and the directory of the rest."""
-    keep = ALWAYS_LOADED | NAMED_BY_PROMPT | frozenset(gated)
-    listed = {name: function for name, function in functions.items() if name in keep}
-    behind = {name: function for name, function in functions.items() if name not in keep}
-    return listed, Directory(behind)
 
 
 def behind_directory(toolkits: Sequence[Any]) -> list[Any]:
