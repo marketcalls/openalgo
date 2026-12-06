@@ -45,6 +45,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertCircle,
+  Brain,
   ChevronRight,
   Loader2,
   PanelLeftClose,
@@ -80,6 +81,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { hydrateMessages } from '@/lib/agent/hydrate'
+import type { MemoryBot } from '@/lib/agent/memory'
 import { formatRelative } from '@/lib/agent/relativeTime'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import { cn } from '@/lib/utils'
@@ -164,6 +166,8 @@ export interface ConversationSidebarProps {
   onFocusMessage?: (messageId: number) => void
   /** Open a bot's settings, or a new bot's with null. Absent, bots are not edited here. */
   onEditBot?: (bot: Bot | null) => void
+  /** Open a bot's memory, the built-in bot's too. Absent, memory is not shown here. */
+  onOpenMemory?: (bot: MemoryBot) => void
   className?: string
 }
 
@@ -223,6 +227,7 @@ export function ConversationSidebar({
   onSelect,
   onFocusMessage,
   onEditBot,
+  onOpenMemory,
   className,
 }: ConversationSidebarProps) {
   const queryClient = useQueryClient()
@@ -430,6 +435,7 @@ export function ConversationSidebar({
                 onOpen={handleOpen}
                 onNewChat={startFresh}
                 onEditBot={onEditBot}
+                onOpenMemory={onOpenMemory}
                 onDelete={(conversation) => {
                   setDeleteError(null)
                   setPendingDelete(conversation)
@@ -528,6 +534,7 @@ interface BotSectionProps {
   onOpen: (id: number) => void
   onNewChat: (botId: number | null) => void
   onEditBot?: (bot: Bot | null) => void
+  onOpenMemory?: (bot: MemoryBot) => void
   onDelete: (conversation: Conversation) => void
 }
 
@@ -542,6 +549,7 @@ function BotSection({
   onOpen,
   onNewChat,
   onEditBot,
+  onOpenMemory,
   onDelete,
 }: BotSectionProps) {
   const listId = useId()
@@ -605,6 +613,21 @@ function BotSection({
             title="Bot settings"
           >
             <Settings2 className="h-3.5 w-3.5" aria-hidden />
+          </Button>
+        )}
+        {onOpenMemory && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className={cn('size-7 text-muted-foreground', ON_HOVER)}
+            onClick={() =>
+              onOpenMemory({ id: section.id, name: section.name, color: section.color })
+            }
+            aria-label={`${section.name} memory`}
+            title="Memory"
+          >
+            <Brain className="h-3.5 w-3.5" aria-hidden />
           </Button>
         )}
         <Button
