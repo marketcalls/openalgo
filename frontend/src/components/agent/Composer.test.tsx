@@ -24,7 +24,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AgentModel, CatalogModel } from '@/api/agent'
+import { type AgentModel, agentQueryKeys, type CatalogModel } from '@/api/agent'
 import { prefillComposer, useComposerPrefill } from '@/lib/agent/composer'
 import { act, fireEvent, render, renderHook, screen, userEvent } from '@/test/test-utils'
 import { Composer } from './Composer'
@@ -97,16 +97,10 @@ function entry(overrides: Partial<CatalogModel> = {}): CatalogModel {
   }
 }
 
-function renderComposer(node: ReactElement) {
+function renderComposer(node: ReactElement, { modelsKnown = false } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  if (modelsKnown) client.setQueryData(agentQueryKeys.models(), models)
   return render(<QueryClientProvider client={client}>{node}</QueryClientProvider>)
-}
-
-/** Lets the model list and catalogue queries answer before a file is pasted. */
-async function settled(): Promise<void> {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0))
-  })
 }
 
 function box(): HTMLTextAreaElement {
@@ -326,8 +320,9 @@ describe('attaching follows what the model can actually read', () => {
     unmount()
 
     models = [model({ display_name: 'DeepSeek Chat', supports_pdf: false })]
-    renderComposer(<Composer onSend={vi.fn()} onStop={vi.fn()} running={false} />)
-    await settled()
+    renderComposer(<Composer onSend={vi.fn()} onStop={vi.fn()} running={false} />, {
+      modelsKnown: true,
+    })
     fireEvent.paste(box(), { clipboardData: { files: [pdf()], types: ['Files'] } })
     expect(
       await screen.findByText(
@@ -365,8 +360,9 @@ describe('attaching follows what the model can actually read', () => {
     expect(await screen.findByText('q3.pdf')).toBeInTheDocument()
     unmount()
 
-    renderComposer(<Composer modelId={3} onSend={vi.fn()} onStop={vi.fn()} running={false} />)
-    await settled()
+    renderComposer(<Composer modelId={3} onSend={vi.fn()} onStop={vi.fn()} running={false} />, {
+      modelsKnown: true,
+    })
     fireEvent.paste(box(), { clipboardData: { files: [pdf], types: ['Files'] } })
     expect(
       await screen.findByText(

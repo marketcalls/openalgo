@@ -222,8 +222,9 @@ class TestOnlyOnItsOwnTurn:
 def test_an_api_chat_hands_the_pdf_to_the_run_and_asks_for_a_model_that_reads_it(
     monkeypatch, tmp_path
 ):
-    import blueprints.agent as agent_routes
     from agent_engines_harness import agent_app, scratch_agent_db, signed_in
+
+    import blueprints.agent as agent_routes
     from database import agent_db
     from limiter import limiter
     from utils import stream_registry
