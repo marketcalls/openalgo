@@ -55,12 +55,13 @@ from zoneinfo import ZoneInfo
 from database import agent_db
 from database.agent_vault import SecretUnreadable, unreadable_sentence
 from database.engine_factory import create_db_engine
-from services.agent import chatgpt_oauth, chatgpt_plan, prompts, settings
+from services.agent import chatgpt_oauth, chatgpt_plan, litellm_model, prompts, settings
 from services.agent import tools as agent_tools
 from services.agent.frames import ErrorKind
 from services.agent.providers import (
     litellm_kwargs,
     litellm_model_id,
+    pdf_capable,
     reasoning_capable,
     validate_provider_config,
     vision_capable,
@@ -252,6 +253,13 @@ class VisionUnsupported(AgentBuildError):
     status = 400
 
 
+class PdfUnsupported(AgentBuildError):
+    """The turn carries a PDF and the resolved model cannot read one; refused as an image is."""
+
+    kind = ErrorKind.INPUT
+    status = 400
+
+
 class EngineOnlyInChat(AgentBuildError):
     """The resolved model runs on an engine, which answers only an Agent chat turn.
 
@@ -285,7 +293,7 @@ def _require_agno() -> tuple[type, type, type]:
     """Import the agno classes this module builds with.
 
     Returns:
-        The ``Agent``, ``LiteLLM`` and ``SqliteDb`` classes.
+        The ``Agent`` class, :func:`litellm_model.model_class` and ``SqliteDb``.
 
     Raises:
         AgnoNotInstalled: When the package is not installed, carrying the
@@ -294,13 +302,14 @@ def _require_agno() -> tuple[type, type, type]:
     try:
         from agno.agent import Agent
         from agno.db.sqlite import SqliteDb
-        from agno.models.litellm import LiteLLM
+
+        model_cls = litellm_model.model_class()
     except ImportError as exc:
         raise AgnoNotInstalled(
             "The agent module requires the 'agno' package, which is not installed. "
             "Install it with: uv add agno"
         ) from exc
-    return Agent, LiteLLM, SqliteDb
+    return Agent, model_cls, SqliteDb
 
 
 # ---------------------------------------------------------------------------
@@ -333,6 +342,7 @@ class ResolvedModel:
         supports_vision: Resolved against LiteLLM, not the raw column. The
             operator's checkbox only decides for a model LiteLLM has never
             heard of.
+        supports_pdf: Whether LiteLLM says the model reads a PDF file part.
         tools_unreliable: Operator-set flag. A tool-driven agent has to know.
         is_default: Whether this is the ``is_default`` row.
         has_key: Whether a key is stored for this model or its provider.
@@ -352,6 +362,7 @@ class ResolvedModel:
     is_default: bool
     has_key: bool
     secret_name: str | None
+    supports_pdf: bool = False
 
 
 def resolve_model(model_id: int | str | None = None) -> ResolvedModel:
@@ -444,6 +455,7 @@ def resolve_model(model_id: int | str | None = None) -> ResolvedModel:
         supports_reasoning=reasoning_capable(litellm_id, bool(row.supports_reasoning)),
         default_reasoning_effort=str(row.default_reasoning_effort or "off").strip().lower(),
         supports_vision=vision_capable(litellm_id, bool(row.supports_vision)),
+        supports_pdf=pdf_capable(litellm_id),
         tools_unreliable=bool(row.tools_unreliable),
         is_default=bool(row.is_default),
         has_key=has_key,
@@ -1201,6 +1213,7 @@ def build_agent(
     reasoning_effort: str | None = None,
     extra_sections: Iterable[prompts.PromptSection] = (),
     require_vision: bool = False,
+    require_pdf: bool = False,
     tool_call_limit: int = DEFAULT_TOOL_CALL_LIMIT,
     num_history_runs: int = DEFAULT_NUM_HISTORY_RUNS,
     max_prompt_chars: int | None = DEFAULT_MAX_PROMPT_CHARS,
@@ -1222,6 +1235,8 @@ def build_agent(
         extra_sections: Prompt sections the surface adds or replaces.
         require_vision: True when the turn carries an image. The build is
             refused, by name, on a model that cannot read one.
+        require_pdf: True when the turn carries a PDF, refused the same way on
+            a model that cannot read one.
         tool_call_limit: Maximum tool calls for the whole run.
         num_history_runs: How many previous runs are replayed into context.
         max_prompt_chars: Budget for the system prompt. The pinned security
@@ -1247,6 +1262,11 @@ def build_agent(
         raise VisionUnsupported(
             f"{resolved.display_name} cannot read images. Remove the image, or "
             "choose a model that supports vision."
+        )
+    if require_pdf and not resolved.supports_pdf:
+        raise PdfUnsupported(
+            f"{resolved.display_name} cannot read PDF files. Remove the PDF, or "
+            "choose a model that reads them."
         )
 
     model = build_model(resolved, reasoning_effort=reasoning_effort)

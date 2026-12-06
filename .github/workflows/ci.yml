@@ -163,6 +163,7 @@ jobs:
             test/test_agent_ask_tool.py \
             test/test_agent_search.py \
             test/test_agent_documents.py \
+            test/test_agent_pdf_attachments.py \
             test/test_agent_usage_ledger.py \
             test/test_agent_prompt_size.py \
             test/test_agent_tool_directory.py \
@@ -428,6 +429,7 @@ jobs:
           test/test_agent_ask_tool.py
           test/test_agent_search.py
           test/test_agent_documents.py
+          test/test_agent_pdf_attachments.py
           test/test_agent_usage_ledger.py
           -o addopts="" --timeout=120 -rs
 

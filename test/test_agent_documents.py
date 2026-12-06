@@ -341,9 +341,9 @@ class TestAttachments:
         with pytest.raises(attachments.AttachmentError, match=r"^broken\.docx is damaged"):
             attachments.parse_attachments([attach(bad, name="broken.docx")])
 
-    def test_a_pdf_is_still_refused_with_what_is_supported(self):
-        with pytest.raises(attachments.AttachmentError, match="Word, Excel or zip file"):
-            attachments.parse_attachments([attach(b"%PDF-1.7\n", name="a.pdf")])
+    def test_a_refused_file_is_told_that_a_pdf_is_supported(self):
+        with pytest.raises(attachments.AttachmentError, match="a PDF, a text file, or a Word"):
+            attachments.parse_attachments([attach(b"Rar!\x1a\x07" + b"0" * 40, name="a.rar")])
 
     def test_a_document_counts_as_text_for_the_message(self):
         files = attachments.parse_attachments(

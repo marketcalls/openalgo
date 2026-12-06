@@ -320,9 +320,9 @@ def keep_plan_code(exc: Any) -> None:
 
 
 def _build_model_class() -> type:
-    from agno.models.litellm import LiteLLM
+    from services.agent import litellm_model
 
-    class ChatGptPlanModel(LiteLLM):
+    class ChatGptPlanModel(litellm_model.model_class()):  # type: ignore[misc]
         """agno's LiteLLM model for a ChatGPT plan row."""
 
         @property

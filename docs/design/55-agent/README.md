@@ -39,6 +39,7 @@ services/agent/
   chatgpt_models.py     plan models LiteLLM's registry does not list
   litellm_tool_args.py  restores parallel tool-call arguments LiteLLM drops
   litellm_tokenizers.py LF copies of LiteLLM's tiktoken files (its Windows wheel is CRLF)
+  litellm_model.py      the one LiteLLM model class: a PDF goes only on its own turn
   tool_guard.py         agent-wide hook: a refused argument set -> a correction
   builder.py            Agent construction + the tool factory
   stream.py             real-thread bridge; agno events -> frames
@@ -325,6 +326,30 @@ which is default, the encrypted keys, and test results.
 credentials because it is live-account discovery. Its correct use is a
 per-provider "what can this key actually reach" action after a key is saved,
 which is a genuinely useful verification step and nothing more.
+
+### A PDF goes to the model as itself
+
+There is no PDF reader in this repository. An attached PDF keeps its bytes
+(`attachments.py` sniffs `%PDF-` and refuses one with an `/Encrypt` entry, which
+no model can open) and goes to the model as a document the model reads itself:
+
+- **An API model** gets agno's `File`, which agno's LiteLLM model sends as a
+  `file` part with a `data:application/pdf;base64,` URL; LiteLLM's Responses
+  bridge turns it into `input_file` for the plan models. Whether a model reads one
+  is `litellm.supports_pdf_input` (`providers.pdf_capable`), with no operator
+  checkbox: a model LiteLLM does not know reads none. Verified against
+  `litellm==1.99.0`: true for gpt-4o-mini, gpt-5, the Claude and Gemini models;
+  false for DeepSeek, Groq, Grok 4, Mistral and Ollama. A turn with a PDF on a
+  model that reads none is refused by name before the model is built
+  (`builder.PdfUnsupported`), as an image is on one that cannot see.
+- **Claude Code** gets a base64 `document` block in the stream-json message
+  (read correctly on 2.1.337 with every file tool off). **Codex** has no input
+  for a document and is refused by name (`engines.chat.file_refusal`).
+- **Only on its own turn.** agno replays the last eight runs with their files,
+  so a 4 MB PDF would be paid for again on every later turn. `litellm_model.py`
+  holds the one model class every API and plan model is built from; it drops the
+  file from a replayed message and leaves a note naming it, so the model can ask
+  for it again rather than answer from memory of a page it no longer has.
 
 ### The provider UI
 

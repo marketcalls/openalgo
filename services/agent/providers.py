@@ -541,6 +541,19 @@ def reasoning_capable(litellm_id: str, operator_flag: bool) -> bool:
     return _resolved_capability(litellm_id, operator_flag, "supports_reasoning", "reasoning")
 
 
+def pdf_capable(litellm_id: str) -> bool:
+    """Whether this model reads a PDF sent as a file part.
+
+    LiteLLM alone decides: there is no operator checkbox for it, and a model
+    LiteLLM has never heard of is taken as unable, so a PDF on it is refused by
+    name rather than sent to a provider that may drop it unread.
+
+    Args:
+        litellm_id: The id that will be sent, provider prefix included.
+    """
+    return bool(_litellm_opinion(litellm_id, "supports_pdf_input"))
+
+
 def vision_capable(litellm_id: str, operator_flag: bool) -> bool:
     """Whether this model can actually read an image.
 
