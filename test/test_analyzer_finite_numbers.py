@@ -73,3 +73,65 @@ def test_finite_values_are_unchanged():
 def test_finite_boundaries_still_validated():
     assert "Quantity must be greater than 0" in analyze(quantity="0")["message"]
     assert "Price cannot be negative" in analyze(pricetype="LIMIT", price="-1")["message"]
+
+
+# ---------------------------------------------------------------------------
+# Remaining numeric fields and the other validator entrypoints.
+# ---------------------------------------------------------------------------
+
+SMART_ORDER = dict(VALID_ORDER, position_size="1")
+
+MODIFY_ORDER = dict(
+    VALID_ORDER,
+    orderid="250101000000001",
+    pricetype="LIMIT",
+)
+
+
+@pytest.mark.parametrize("field", ["trigger_price", "disclosed_quantity"])
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+def test_secondary_price_fields_reject_non_finite(field, value):
+    result = analyze(pricetype="SL", **{field: value})
+    assert result["status"] == "error"
+    assert "Invalid numeric value" in result["message"]
+
+
+def test_huge_int_is_reported_not_raised():
+    """float(10**400) raises OverflowError; it must surface as invalid input."""
+    result = analyze(quantity=10**400)
+    assert result["status"] == "error"
+    assert "Invalid quantity" in result["message"]
+
+
+def test_float_overflow_string_is_rejected():
+    result = analyze(quantity="1e400")  # parses to inf
+    assert result["status"] == "error"
+    assert "Invalid quantity" in result["message"]
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+def test_smart_order_quantity_and_position_size(value):
+    for field in ("quantity", "position_size"):
+        result = analyzer.analyze_smart_order_request(dict(SMART_ORDER, **{field: value}))
+        assert result["status"] == "error", (field, value, result["message"])
+
+
+def test_smart_order_finite_values_still_valid():
+    result = analyzer.analyze_smart_order_request(
+        dict(SMART_ORDER, quantity="5", position_size="0")
+    )
+    assert result["status"] == "success", result["message"]
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+def test_modify_order_rejects_non_finite(value):
+    for field in ("quantity", "price", "trigger_price", "disclosed_quantity"):
+        result = analyzer.analyze_modify_order_request(dict(MODIFY_ORDER, **{field: value}))
+        assert result["status"] == "error", (field, value, result["message"])
+
+
+def test_modify_order_finite_values_still_valid():
+    result = analyzer.analyze_modify_order_request(
+        dict(MODIFY_ORDER, quantity="5", price="100", trigger_price="0", disclosed_quantity="0")
+    )
+    assert result["status"] == "success", result["message"]

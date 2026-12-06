@@ -42,11 +42,16 @@ def _to_finite_float(value):
     the analyzer boundary instead.
 
     Raises:
-        ValueError: the value is not a finite number. Callers already treat
-            ValueError as invalid numeric input.
+        ValueError: the value is not a finite number, or is too large to
+            represent as a float. Callers already treat ValueError as invalid
+            numeric input.
         TypeError: the value is not convertible to float at all.
     """
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        # Integers beyond float range raise OverflowError rather than ValueError.
+        raise ValueError(f"expected a finite number, got {value!r}") from exc
     if not math.isfinite(number):
         raise ValueError(f"expected a finite number, got {value!r}")
     return number
