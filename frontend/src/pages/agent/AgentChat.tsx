@@ -99,7 +99,7 @@ import { hydrateMessages } from '@/lib/agent/hydrate'
 import { type AgentMessage, compactionMessage, useAgentStream } from '@/lib/agent/useAgentStream'
 import { useChatQueue } from '@/lib/agent/useChatQueue'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
-import { usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
+import { useFocusMessage, usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import type { VoiceController, VoiceTranscriptLine } from '@/lib/agent/voice'
 import { cn } from '@/lib/utils'
 
@@ -366,6 +366,9 @@ export default function AgentChat() {
   }, [appendCompaction, chatModel, compacting, conversationId, running])
 
   usePinNewestQuestion(threadRef, messages)
+  const [foundMessage, setFoundMessage] = useState<number | null>(null)
+  const clearFound = useCallback(() => setFoundMessage(null), [])
+  useFocusMessage(threadRef, messages, foundMessage, clearFound)
 
   /**
    * The web-search switch as the last sent turn had it.
@@ -545,8 +548,9 @@ export default function AgentChat() {
   )
 
   const handleSelectConversation = useCallback(
-    (id: number, loaded: AgentMessage[], conversation: Conversation) => {
+    (id: number, loaded: AgentMessage[], conversation: Conversation, focus?: number) => {
       showConversation(id, loaded, conversation)
+      setFoundMessage(focus ?? null)
       navigate(`/agent/c/${id}`)
     },
     [navigate, showConversation]
@@ -653,6 +657,7 @@ export default function AgentChat() {
         answering={running}
         onNewChat={handleNewChat}
         onSelect={handleSelectConversation}
+        onFocusMessage={setFoundMessage}
         onEditBot={(edited) => setEditing({ bot: edited })}
       />
       <BotPanel

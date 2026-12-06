@@ -16,7 +16,7 @@
  * less, because there is less of the answer on screen at once.
  */
 
-import { type RefObject, useEffect, useMemo } from 'react'
+import { type RefObject, useEffect, useMemo, useRef } from 'react'
 import type { AgentMessage } from './useAgentStream'
 
 /**
@@ -25,6 +25,52 @@ import type { AgentMessage } from './useAgentStream'
  * it gets the viewport.
  */
 const PIN_OFFSET_PX = 8
+
+/** How long a message opened from a search stays outlined, in ms. */
+export const FOUND_FLASH_MS = 1800
+
+const FOUND_OUTLINE = [
+  'rounded-lg',
+  'ring-2',
+  'ring-primary/40',
+  'ring-offset-4',
+  'ring-offset-background',
+]
+
+/**
+ * Bring a stored message into the middle of the thread and outline it
+ * briefly, for a search result that opened the chat on it.
+ *
+ * Runs once the message is on screen, after the thread has pinned its newest
+ * question, so it is the scroll that stays.
+ *
+ * @param target - The stored message id, or null for none.
+ * @param onFound - Called once it has been brought into view.
+ */
+export function useFocusMessage(
+  thread: RefObject<HTMLElement | null>,
+  messages: readonly AgentMessage[],
+  target: number | null,
+  onFound: () => void
+): void {
+  const timers = useRef<number[]>([])
+  useEffect(() => () => timers.current.forEach((timer) => window.clearTimeout(timer)), [])
+
+  useEffect(() => {
+    if (target === null || messages.length === 0) return
+    const element = thread.current?.querySelector<HTMLElement>(
+      `[data-message-id="stored-${target}"]`
+    )
+    if (!element) return
+    onFound()
+    // jsdom has no scrollIntoView; a missing method must not take the page down.
+    if (typeof element.scrollIntoView === 'function') element.scrollIntoView({ block: 'center' })
+    element.classList.add(...FOUND_OUTLINE)
+    timers.current.push(
+      window.setTimeout(() => element.classList.remove(...FOUND_OUTLINE), FOUND_FLASH_MS)
+    )
+  }, [messages, onFound, target, thread])
+}
 
 /**
  * Scroll the newest question to the top of its thread as it is asked.

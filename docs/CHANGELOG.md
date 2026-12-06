@@ -8,6 +8,14 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: find anything you asked or were told in past chats
+
+- **A search box above the bots** finds a question or an answer in any of your
+  chats, newest first, with the words around it and the match marked.
+- **Choosing a result opens that chat on that message**, even one far back in
+  a long chat, and outlines it for a moment.
+- **Escape clears the search** and brings the bots back.
+
 ### Agent: Claude Code and Codex take your message mid-answer
 
 - **On a Claude Code or Codex chat, Enter while it answers sends your message

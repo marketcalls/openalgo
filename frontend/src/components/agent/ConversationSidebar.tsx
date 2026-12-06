@@ -33,6 +33,10 @@
  *   followed again by opening it. `busy` is only for work that leaving would
  *   lose.
  *
+ * The search box above the bots finds a question or answer in any chat;
+ * while it holds a search the list shows what it found, and choosing one
+ * opens that chat on that message.
+ *
  * The collapsed state is remembered per browser under an `oa-` key, and a
  * viewport too narrow to hold both the list and a readable answer starts
  * collapsed when there is no stored preference.
@@ -46,8 +50,10 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  Search,
   Settings2,
   Trash2,
+  X,
 } from 'lucide-react'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
@@ -62,6 +68,7 @@ import {
   type ListConversationsParams,
   listBots,
   listConversations,
+  type MessageHit,
 } from '@/api/agent'
 import {
   AlertDialog,
@@ -74,11 +81,14 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { hydrateMessages } from '@/lib/agent/hydrate'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import { cn } from '@/lib/utils'
+import { formatRelative } from '@/lib/agent/relativeTime'
 import { BotAvatar } from './BotAvatar'
+import { isSearching, MessageSearchResults } from './MessageSearchResults'
 
 /** Where the collapsed preference is remembered, namespaced like every oa- key. */
 const COLLAPSED_KEY = 'oa-agent-sidebar-collapsed'
@@ -88,11 +98,6 @@ const NARROW_VIEWPORT = '(max-width: 767px)'
 
 /** How many placeholder rows the first load shows. */
 const SKELETON_ROWS = 5
-
-const MINUTE = 60
-const HOUR = 60 * MINUTE
-const DAY = 24 * HOUR
-const WEEK = 7 * DAY
 
 /**
  * Read the remembered collapsed state.
@@ -116,25 +121,6 @@ function readCollapsed(): boolean {
   } catch {
     return false
   }
-}
-
-/**
- * How long ago something happened, in the shortest honest form.
- *
- * @param iso - An explicit-offset UTC timestamp, as every agent route emits.
- * @returns A short relative label, or an empty string for an unreadable value.
- */
-export function formatRelative(iso: string | null | undefined): string {
-  if (!iso) return ''
-  const then = new Date(iso).getTime()
-  if (!Number.isFinite(then)) return ''
-  // Negative when the server clock is a little ahead, which reads as just now.
-  const seconds = Math.round((Date.now() - then) / 1000)
-  if (seconds < MINUTE) return 'just now'
-  if (seconds < HOUR) return `${Math.round(seconds / MINUTE)}m ago`
-  if (seconds < DAY) return `${Math.round(seconds / HOUR)}h ago`
-  if (seconds < WEEK) return `${Math.round(seconds / DAY)}d ago`
-  return new Date(then).toLocaleDateString()
 }
 
 /**
@@ -168,8 +154,18 @@ export interface ConversationSidebarProps {
   answering?: boolean
   /** Clear the thread and start fresh with a bot. Must not create a conversation row. */
   onNewChat: (botId: number | null) => void
-  /** Load a stored conversation, with its messages already hydrated, and its row. */
-  onSelect: (id: number, messages: AgentMessage[], conversation: Conversation) => void
+  /**
+   * Load a stored conversation, with its messages already hydrated, and its
+   * row; `focus` is the message a search result opened it on.
+   */
+  onSelect: (
+    id: number,
+    messages: AgentMessage[],
+    conversation: Conversation,
+    focus?: number
+  ) => void
+  /** Bring a message of the conversation on screen into view, for a search result in it. */
+  onFocusMessage?: (messageId: number) => void
   /** Open a bot's settings, or a new bot's with null. Absent, bots are not edited here. */
   onEditBot?: (bot: Bot | null) => void
   className?: string
@@ -229,6 +225,7 @@ export function ConversationSidebar({
   answering = false,
   onNewChat,
   onSelect,
+  onFocusMessage,
   onEditBot,
   className,
 }: ConversationSidebarProps) {
@@ -238,6 +235,7 @@ export function ConversationSidebar({
   const [openError, setOpenError] = useState<string | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<Conversation | null>(null)
+  const [search, setSearch] = useState('')
   const activeKey = sectionKey(activeBotId)
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set([activeKey]))
   // The bot of the chat on screen is always open, so its row is never hidden.
@@ -277,16 +275,16 @@ export function ConversationSidebar({
   const openToken = useRef(0)
 
   const handleOpen = useCallback(
-    async (id: number) => {
+    async (id: number, focus?: number) => {
       if (busy || id === activeId) return
       const token = openToken.current + 1
       openToken.current = token
       setOpeningId(id)
       setOpenError(null)
       try {
-        const detail = await getConversation(id)
+        const detail = await getConversation(id, focus)
         if (openToken.current !== token) return
-        onSelect(id, hydrateMessages(detail.messages), detail.conversation)
+        onSelect(id, hydrateMessages(detail.messages), detail.conversation, focus)
       } catch (cause) {
         if (openToken.current !== token) return
         setOpenError(agentErrorMessage(cause, 'Could not open that conversation'))
@@ -334,6 +332,21 @@ export function ConversationSidebar({
       setDeleteError(agentErrorMessage(cause, 'Could not delete that conversation'))
     },
   })
+
+  const openHit = useCallback(
+    (hit: MessageHit) => {
+      setSearch('')
+      if (hit.conversation_id === activeId) onFocusMessage?.(hit.message_id)
+      else void handleOpen(hit.conversation_id, hit.message_id)
+    },
+    [activeId, handleOpen, onFocusMessage]
+  )
+
+  const botName = useCallback(
+    (botId: number | null) =>
+      (botId === null ? null : bots.find((bot) => bot.id === botId)?.name) ?? builtin.name,
+    [bots, builtin.name]
+  )
 
   const toggle = useCallback((id: number | null) => {
     const key = sectionKey(id)
@@ -407,8 +420,18 @@ export function ConversationSidebar({
         </Button>
       </div>
 
+      <SearchBox value={search} onChange={setSearch} />
+
       <div className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-2">
-        {listing.isPending ? (
+        {isSearching(search) ? (
+          <MessageSearchResults
+            query={search}
+            surface={surface}
+            botName={botName}
+            busy={busy}
+            onOpen={openHit}
+          />
+        ) : listing.isPending ? (
           <div className="space-y-1.5 px-0.5 pt-1">
             {Array.from({ length: SKELETON_ROWS }, (_, index) => (
               <Skeleton key={`row-${index}`} className="h-9 w-full" />
@@ -687,6 +710,44 @@ interface ChatRowProps {
   busy: boolean
   onOpen: (id: number) => void
   onDelete: (conversation: Conversation) => void
+}
+
+function SearchBox({ value, onChange }: { value: string; onChange: (next: string) => void }) {
+  return (
+    <div className="relative mx-2 mb-1.5 shrink-0">
+      <Search
+        className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
+        aria-hidden
+      />
+      <Input
+        type="search"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && value) {
+            event.preventDefault()
+            onChange('')
+          }
+        }}
+        placeholder="Search chats"
+        aria-label="Search chats"
+        className="h-8 px-8 [&::-webkit-search-cancel-button]:hidden"
+      />
+      {value && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="absolute top-1/2 right-0.5 size-7 -translate-y-1/2 text-muted-foreground"
+          onClick={() => onChange('')}
+          aria-label="Clear the search"
+          title="Clear"
+        >
+          <X className="h-3.5 w-3.5" aria-hidden />
+        </Button>
+      )}
+    </div>
+  )
 }
 
 function ChatRow({ conversation, active, opening, busy, onOpen, onDelete }: ChatRowProps) {
