@@ -14,6 +14,18 @@ fix, live in [docs/releases](releases/).
   button in its corner: as a PNG, or as a one-page PDF the size of the card.
   Candle charts and 3D surfaces are saved exactly as they are drawn.
 
+### Agent: attach Word, Excel and zip files
+
+- **Word, Excel and zip files** can be attached in any chat, API or engine.
+  OpenAlgo reads their text on the server: a Word file's paragraphs and
+  tables, every sheet of a workbook as CSV with dates shown as dates, and a
+  zip's file list with its small text files. Up to 20,000 characters of each
+  file are read, and the model is told when a file was cut short.
+- **Models that cannot read images** now take text, Word, Excel and zip files;
+  only an image is refused, with the reason.
+- An old `.doc` or `.xls`, or a password-protected file, is refused with how to
+  save it so it can be read.
+
 ### Agent: attach images and text files in Claude Code and Codex chats
 
 - **Engine chats take files** as API chats do: up to four images or text

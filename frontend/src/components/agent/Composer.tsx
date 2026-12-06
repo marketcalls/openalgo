@@ -44,10 +44,12 @@
  *   apply to one route and not another. Paste is the one that matters most: a
  *   screenshot arrives on the clipboard, not as a file on disk.
  * - **A refusal happens here when the browser can already tell**, which is
- *   count and size. What a file *is* stays the server's decision, because it
- *   reads the bytes and this can only read what the operating system guessed.
- * - **Attaching is withheld from a model that cannot see**, with the reason in
- *   the menu naming the model. See `lib/agent/useVisionCapable.ts` for why that
+ *   count, size and an image's signature. What a file *is* stays the server's
+ *   decision, because it reads the bytes and this can only read what the
+ *   operating system guessed.
+ * - **An image is refused on a model that cannot see**, with the reason in the
+ *   menu naming the model. A text, Word, Excel or zip file needs no vision and
+ *   attaches on any model. See `lib/agent/useVisionCapable.ts` for why that
  *   answer is assembled rather than read off the model row.
  */
 
@@ -192,12 +194,10 @@ export function Composer({
   const dragDepthRef = useRef(0)
   const [dragging, setDragging] = useState(false)
 
-  const { canSee, label, refusal } = useVisionCapable(modelId)
-  const visionRefusal =
-    refusal ??
-    (label
-      ? `${label} cannot read images. Pick a model that supports vision to attach a file.`
-      : 'This model cannot read images.')
+  const { canSee, label } = useVisionCapable(modelId)
+  const imageRefusal = label
+    ? `${label} cannot read images. Pick a model that supports vision to attach one.`
+    : 'This model cannot read images.'
 
   const total = useMemo(() => attachmentTotal(attachments), [attachments])
 
@@ -234,10 +234,6 @@ export function Composer({
   const addFiles = useCallback(
     async (incoming: File[]) => {
       if (incoming.length === 0) return
-      if (!canSee) {
-        setAttachError(visionRefusal)
-        return
-      }
       const accepted: AgentAttachment[] = []
       let refusal: string | null = null
       for (const file of incoming) {
@@ -247,7 +243,12 @@ export function Composer({
           break
         }
         try {
-          accepted.push(await readAttachment(file))
+          const item = await readAttachment(file)
+          if (item.kind === 'image' && !canSee) {
+            refusal = imageRefusal
+            break
+          }
+          accepted.push(item)
         } catch (cause) {
           refusal = cause instanceof Error ? cause.message : 'That file could not be read.'
           break
@@ -260,7 +261,7 @@ export function Composer({
       }
       setAttachError(refusal)
     },
-    [canSee, visionRefusal]
+    [canSee, imageRefusal]
   )
 
   const removeAttachment = useCallback((id: string) => {
@@ -476,7 +477,6 @@ export function Composer({
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="min-w-[15rem]">
                 <DropdownMenuItem
-                  disabled={!canSee}
                   onSelect={() => fileInputRef.current?.click()}
                   className="text-xs"
                 >
@@ -497,7 +497,7 @@ export function Composer({
                 )}
                 {!canSee && (
                   <p className="px-2 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
-                    {visionRefusal}
+                    {imageRefusal} Text, Word, Excel and zip files still attach.
                   </p>
                 )}
                 <DropdownMenuSeparator />
