@@ -3540,9 +3540,9 @@ def _stream_response(
 
     The turn holds ``ticket`` until its answer is stored, and the response only
     follows it. A chat turn goes on when the page leaves, unless it is waiting
-    on the trader to approve a call, and when it ends the oldest question
-    waiting in the chat is sent; any other surface's turn is stopped once
-    nobody follows it.
+    on the trader to approve a call; any other surface's turn is stopped once
+    nobody follows it. When it ends, the oldest question waiting in the
+    conversation is sent.
     """
     turn = live_turns.begin(
         conversation_id, username, keep_unwatched=surface == "chat", cancel=cancel
@@ -3556,7 +3556,7 @@ def _stream_response(
     follower = turn.drive(
         _record_stream(chunks, recorder, conversation_id, username, ticket, recorded),
         wrap=copy_current_request_context,
-        then=_send_next_queued if surface == "chat" else None,
+        then=_send_next_queued,
     )
     response = Response(follower, mimetype="text/event-stream")
     for header, value in SSE_HEADERS.items():
@@ -3565,7 +3565,7 @@ def _stream_response(
 
 
 def _send_next_queued(turn: live_turns.LiveTurn) -> None:
-    """Send the oldest question waiting in a chat whose answer just ended.
+    """Send the oldest question waiting in a conversation whose answer just ended.
 
     A run paused for the trader's approval has not ended for them: its
     questions wait for the run it resumes into.

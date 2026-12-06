@@ -51,7 +51,7 @@
  *   answer is assembled rather than read off the model row.
  */
 
-import { Camera, Globe, Loader2, Paperclip, Plus, Send, Square } from 'lucide-react'
+import { Camera, Globe, ListPlus, Loader2, Paperclip, Plus, Send, Square } from 'lucide-react'
 import type { ChangeEvent, ClipboardEvent, DragEvent, ReactNode } from 'react'
 import {
   type KeyboardEvent,
@@ -102,6 +102,12 @@ export interface ComposerProps {
   onSend: (text: string, turn: ComposerTurn) => void
   /** Called when the operator stops a running turn. */
   onStop: () => void
+  /**
+   * Called instead of `onSend` while a turn runs, with a message to send once
+   * it ends. Without it nothing can be sent until the turn ends. Files do not
+   * wait.
+   */
+  onQueue?: (text: string, turn: Omit<ComposerTurn, 'attachments'>) => void
   /** True while a turn is streaming. The button becomes stop. */
   running: boolean
   /** Blocks sending entirely, for a surface that is not ready to run a turn. */
@@ -141,9 +147,12 @@ export interface ComposerProps {
   onCaptureChart?: () => Promise<File | null>
 }
 
+const FILES_DO_NOT_WAIT = 'Files cannot wait for the answer. Send them once it ends.'
+
 export function Composer({
   onSend,
   onStop,
+  onQueue,
   running,
   controls,
   canOrder = true,
@@ -250,9 +259,13 @@ export function Composer({
 
   const submit = useCallback(() => {
     const element = textareaRef.current
-    if (!element || running || disabled) return
+    if (!element || disabled || (running && !onQueue)) return
     const text = element.value.trim()
     if (!text) return
+    if (running && attachmentsRef.current.length > 0) {
+      setAttachError(FILES_DO_NOT_WAIT)
+      return
+    }
 
     const carried = attachmentsRef.current
     element.value = ''
@@ -262,8 +275,9 @@ export function Composer({
     setAttachments([])
     setAttachError(null)
     resize()
-    onSend(text, { attachments: carried, webSearch })
-  }, [disabled, onSend, resize, running, webSearch])
+    if (running) onQueue?.(text, { webSearch })
+    else onSend(text, { attachments: carried, webSearch })
+  }, [disabled, onQueue, onSend, resize, running, webSearch])
 
   useEffect(
     () =>
@@ -480,16 +494,30 @@ export function Composer({
             {controls}
           </div>
           {running ? (
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="outline"
-              onClick={onStop}
-              aria-label="Stop the running turn"
-              title="Stop"
-            >
-              <Square className="h-3.5 w-3.5 fill-current" aria-hidden />
-            </Button>
+            <div className="flex shrink-0 items-center gap-1">
+              {onQueue && hasText && (
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="secondary"
+                  onClick={submit}
+                  aria-label="Send after this answer"
+                  title="Send after this answer"
+                >
+                  <ListPlus className="h-3.5 w-3.5" aria-hidden />
+                </Button>
+              )}
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="outline"
+                onClick={onStop}
+                aria-label="Stop the running turn"
+                title="Stop"
+              >
+                <Square className="h-3.5 w-3.5 fill-current" aria-hidden />
+              </Button>
+            </div>
           ) : (
             <Button
               type="button"
@@ -528,7 +556,9 @@ export function Composer({
         {running ? (
           <span className="inline-flex items-center gap-1.5">
             <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
-            Running. Stop ends the turn on the server, not just here.
+            {onQueue
+              ? 'Running. Enter keeps your message for when it ends.'
+              : 'Running. Stop ends the turn on the server, not just here.'}
           </span>
         ) : attachments.length > 0 && !hasText ? (
           'A file is not a question. Say what you want done with it.'

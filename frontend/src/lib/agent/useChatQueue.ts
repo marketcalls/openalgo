@@ -39,8 +39,6 @@ export interface UseChatQueueOptions {
   /** Whether the chat on screen is answering. */
   running: boolean
   messages: readonly AgentMessage[]
-  /** The switches a waiting question carries, read when it is left. */
-  turnOptions: () => Omit<QueueMessagePayload, 'message'>
   /** Put the stored chat on screen, following its answer if one runs. */
   reopen: (id: number, detail: ConversationDetail) => void
   send: (text: string, turn?: AgentTurnOptions) => Promise<void>
@@ -50,8 +48,8 @@ export interface UseChatQueueOptions {
 export interface UseChatQueueResult {
   items: QueuedMessage[]
   error: string | null
-  /** Leave a question for when the answer ends. */
-  queue: (text: string) => void
+  /** Leave a question for when the answer ends, with the switches it runs with. */
+  queue: (text: string, options: Omit<QueueMessagePayload, 'message'>) => void
   remove: (item: QueuedMessage) => void
   /** Send the first question now: stop the answer, or send it if nothing runs. */
   sendNow: (item: QueuedMessage) => void
@@ -61,7 +59,6 @@ export function useChatQueue({
   conversationId,
   running,
   messages,
-  turnOptions,
   reopen,
   send,
   stop,
@@ -123,7 +120,7 @@ export function useChatQueue({
     void followNext(id, newestShownQuestion(latest.current.messages))
   }, [running, conversationId, followNext])
 
-  const add = useMutation({
+  const { mutate: addQueued } = useMutation({
     mutationFn: ({ id, payload }: { id: number; payload: QueueMessagePayload }) =>
       queueMessage(id, payload),
     onSuccess: (result, { id }) => {
@@ -138,7 +135,7 @@ export function useChatQueue({
     onError: (cause) => setError(agentErrorMessage(cause, 'Could not keep that message')),
   })
 
-  const drop = useMutation({
+  const { mutate: dropQueued } = useMutation({
     mutationFn: ({ id, item }: { id: number; item: QueuedMessage }) => deleteQueued(id, item.id),
     onSuccess: (left, { id }) => {
       setError(null)
@@ -148,18 +145,18 @@ export function useChatQueue({
   })
 
   const queue = useCallback(
-    (text: string) => {
+    (text: string, options: Omit<QueueMessagePayload, 'message'>) => {
       if (conversationId === null) return
-      add.mutate({ id: conversationId, payload: { ...turnOptions(), message: text } })
+      addQueued({ id: conversationId, payload: { ...options, message: text } })
     },
-    [add, conversationId, turnOptions]
+    [addQueued, conversationId]
   )
 
   const remove = useCallback(
     (item: QueuedMessage) => {
-      if (conversationId !== null) drop.mutate({ id: conversationId, item })
+      if (conversationId !== null) dropQueued({ id: conversationId, item })
     },
-    [conversationId, drop]
+    [conversationId, dropQueued]
   )
 
   const sendNow = useCallback(
@@ -169,12 +166,9 @@ export function useChatQueue({
         void stop()
         return
       }
-      drop.mutate(
-        { id: conversationId, item },
-        { onSuccess: () => void send(item.content) }
-      )
+      dropQueued({ id: conversationId, item }, { onSuccess: () => void send(item.content) })
     },
-    [conversationId, drop, running, send, stop]
+    [conversationId, dropQueued, running, send, stop]
   )
 
   return { items, error, queue, remove, sendNow }
