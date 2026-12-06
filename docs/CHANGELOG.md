@@ -8,6 +8,15 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: the duplicate-order check spans chats
+
+- **An order identical to one another chat sent a moment ago is refused.** The
+  duplicate-order window (10 seconds by default) used to hold within one chat
+  only; now two chats, or a chat and an engine, asking for the same order
+  inside it send it once. The refusal says it came from another chat.
+- A paper order and the same order on the broker are not duplicates of each
+  other.
+
 ### Agent: read a link with no key
 
 - **The agent can open a page with no Firecrawl or TinyFish key.** When no

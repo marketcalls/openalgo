@@ -1305,6 +1305,19 @@ deviation check alone is. Refusing a human-approved order because the feed is
 down is the worse failure, and such an order has already passed every gate that
 does not need a number from outside.
 
+**The duplicate window spans chats.** An order identical to one allowed inside
+`duplicate_order_window_seconds` (10 by default) is refused, whether the first
+came from this chat or another: two chats, or a chat and an engine, asking for
+the same order a moment apart are far likelier one request sent twice than two
+decisions. Each session's guard keeps its own record, and every guard
+`get_guard` makes also checks and records into one `AccountOrders` under the
+same hold, so two chats racing the same order send it once. A refusal for
+another chat's order says so and carries `other_chat`. Entries are kept per
+account the order reaches, the analyzer mode the tool passed, so a paper
+order never blocks the same order on the broker. A released claim takes its
+entry back unless a later claim replaced it. The registry lives in the process:
+a second worker would not see the first's orders.
+
 ### Asking the trader
 
 `ask_trader` (`tools/ask.py`, the chat only) shows the trader up to six
@@ -1617,8 +1630,8 @@ the refresh token.
 An agent that loops is a cost and a risk, not merely a bug.
 
 - `tool_call_limit` is set on the agent and enforced across the whole run.
-- A per-session cap on orders, and a duplicate-order window, both live in the
-  risk guard.
+- A per-session cap on orders, and a duplicate-order window across every
+  chat, both live in the risk guard.
 - Every run is cancellable with Stop. A chat answer goes on when its page
   leaves, to be stored and followed again; any other surface's run, and a
   chat answer waiting on an approval, is cancelled server-side once nobody
