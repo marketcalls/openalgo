@@ -162,6 +162,7 @@ jobs:
             test/test_agent_queue.py \
             test/test_agent_search.py \
             test/test_agent_prompt_size.py \
+            test/test_agent_tool_directory.py \
             -v --timeout=60
 
   # The web server launcher, booted for real. install/openalgo-gunicorn.sh is
@@ -419,6 +420,7 @@ jobs:
           test/test_agent_vault.py
           test/test_agent_compaction.py
           test/test_agent_turn_route.py
+          test/test_agent_tool_directory.py
           test/test_agent_bots.py
           test/test_agent_search.py
           -o addopts="" --timeout=120 -rs
