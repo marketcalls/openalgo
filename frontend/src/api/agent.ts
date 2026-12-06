@@ -406,9 +406,11 @@ export interface WebSearchUsage {
 export interface WebSearchConfig {
   /** Which provider answers web_search. Perplexity leaves it on DuckDuckGo. */
   provider: WebSearchProviderId
-  /** Which provider web_fetch tries first. It has no keyless provider. */
+  /** Which keyed provider web_fetch tries first. */
   fetch_provider: WebFetchProviderId
-  /** True when a Firecrawl or TinyFish key is stored, so web_fetch can run. */
+  /** Whether web_fetch reads a page from this server when no keyed provider does. On by default. */
+  fetch_direct: boolean
+  /** True when web_fetch can run: a Firecrawl or TinyFish key is stored, or `fetch_direct` is on. */
   fetch_ready: boolean
   /**
    * Where company fundamentals are looked for first, best first. A search for
@@ -430,6 +432,7 @@ export interface WebSearchConfig {
 export interface WebSearchDefaults {
   provider: WebSearchProviderId
   fetch_provider: WebFetchProviderId
+  fetch_direct: boolean
   preferred_sources: string[]
   perplexity_model: string
   max_calls_per_turn: number
