@@ -1,8 +1,9 @@
 """Ceilings on what every request carries: the system prompt and the tool definitions.
 
 Each ceiling is the size measured when it was set, in characters, plus 3 to 7
-percent, rounded up to a multiple of 500. A change that crosses one either earns its place, with its measured
-cost in the pull request and a raised ceiling, or finds the room elsewhere.
+percent, rounded up to a multiple of 500. A change that crosses one either earns
+its place, with its measured cost in the pull request and a raised ceiling, or
+finds the room elsewhere.
 """
 
 from __future__ import annotations

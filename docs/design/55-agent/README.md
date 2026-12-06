@@ -889,8 +889,8 @@ tool executes, so an approved call reaches it on resume like any other.
   fail before production does.
 - **What every request carries has a ceiling.** `test_agent_prompt_size.py` pins,
   in characters, 3 to 7 percent above the size measured when each was set
-  (rounded up to a multiple of 500),
-  the system prompt of each surface (its largest trading and analyzer variant),
+  (rounded up to a multiple of 500), the system prompt of each surface (its
+  largest trading and analyzer variant),
   the engine prompt with and without tools, the tool definitions of each API
   surface, and the bridge tools an engine is sent: Claude Code's always-loaded
   tools whole plus the deferred names, and Codex's whole list. A change that
