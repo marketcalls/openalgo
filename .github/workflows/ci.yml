@@ -164,6 +164,7 @@ jobs:
             test/test_agent_search.py \
             test/test_agent_documents.py \
             test/test_agent_pdf_attachments.py \
+            test/test_agent_turn_watch.py \
             test/test_agent_usage_ledger.py \
             test/test_agent_page_reader.py \
             test/test_agent_spend_cap.py \
@@ -432,6 +433,7 @@ jobs:
           test/test_agent_search.py
           test/test_agent_documents.py
           test/test_agent_pdf_attachments.py
+          test/test_agent_turn_watch.py
           test/test_agent_usage_ledger.py
           test/test_agent_page_reader.py
           test/test_agent_spend_cap.py
