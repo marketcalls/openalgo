@@ -226,6 +226,7 @@ def test_the_frames_carry_every_field():
         "summary",
         "missing",
         "expires_at",
+        "paper",
     }
     assert frame["type"] == "engine_request" and frame["kind"] == "order"
     assert frame["summary"] == "Buy 1 SBIN on NSE at market (MIS)."

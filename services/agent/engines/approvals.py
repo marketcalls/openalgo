@@ -88,6 +88,7 @@ class Ask:
         args: The arguments as the card shows them.
         summary: One sentence saying what approving does.
         missing: Arguments the call lacks.
+        paper: An order that goes to the sandbox because the bot trades on paper.
     """
 
     kind: RequestKind
@@ -96,6 +97,7 @@ class Ask:
     args: Mapping[str, Any]
     summary: str
     missing: tuple[str, ...]
+    paper: bool = False
 
 
 @dataclass(frozen=True)
@@ -118,6 +120,7 @@ class PendingRequest:
         expires_at: Epoch seconds, for the card's countdown.
         deadline: ``time.monotonic()`` seconds after which it is denied.
         on_decided: The bridge's callback, called once, outside the lock.
+        paper: An order that goes to the sandbox because the bot trades on paper.
     """
 
     request_id: str
@@ -135,6 +138,7 @@ class PendingRequest:
     expires_at: float
     deadline: float
     on_decided: Callable[[Decision], None] = field(repr=False, compare=False)
+    paper: bool = False
 
     def frame(self) -> EngineRequest:
         return EngineRequest(
@@ -147,6 +151,7 @@ class PendingRequest:
             summary=self.summary,
             missing=list(self.missing),
             expires_at=round(self.expires_at, 3),
+            paper=self.paper,
         )
 
 
@@ -215,6 +220,7 @@ def open_request(asker: Asker, ask: Ask, on_decided: Callable[[Decision], None])
         args=dict(ask.args),
         summary=ask.summary,
         missing=tuple(ask.missing),
+        paper=ask.paper,
         expires_at=time.time() + timeout_s,
         deadline=time.monotonic() + timeout_s,
         on_decided=on_decided,

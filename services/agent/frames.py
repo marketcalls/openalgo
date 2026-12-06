@@ -365,6 +365,8 @@ class EngineRequest(Frame):
         summary: One plain sentence saying what approving does.
         missing: Arguments the call lacks; Approve stays disabled while any is named.
         expires_at: Epoch seconds after which the request is denied.
+        paper: The order goes to the sandbox because the chat's bot trades on
+            paper, whatever the platform's mode.
     """
 
     FRAME_TYPE: ClassVar[str] = "engine_request"
@@ -378,6 +380,7 @@ class EngineRequest(Frame):
     summary: str
     missing: list[str]
     expires_at: float
+    paper: bool = False
 
 
 @dataclass(frozen=True, slots=True)
