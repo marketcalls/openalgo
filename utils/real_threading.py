@@ -409,7 +409,7 @@ def run_on_hub(fn, *args, timeout, **kwargs):
     if not _needs_marshal():
         return fn(*args, **kwargs)
 
-    fn = _with_caller_values(fn)
+    run = _with_caller_values(fn)
     done = Event()
     state_lock = Lock()
     box = {"state": "queued"}
@@ -420,7 +420,7 @@ def run_on_hub(fn, *args, timeout, **kwargs):
                 return
             box["state"] = "running"
         try:
-            box["value"] = fn(*args, **kwargs)
+            box["value"] = run(*args, **kwargs)
         except BaseException as exc:  # noqa: BLE001 - re-raised in the caller
             box["error"] = exc
         finally:
@@ -459,11 +459,11 @@ def submit_to_hub(fn, *args, **kwargs) -> None:
         fn(*args, **kwargs)
         return
 
-    fn = _with_caller_values(fn)
+    run = _with_caller_values(fn)
 
     def task():
         try:
-            fn(*args, **kwargs)
+            run(*args, **kwargs)
         except Exception:
             name = getattr(fn, "__qualname__", repr(fn))
             _log().exception(f"Background call {name} failed on the web server's main loop")
