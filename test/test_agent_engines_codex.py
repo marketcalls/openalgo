@@ -851,6 +851,59 @@ class TestStop:
         assert process_gone(run.pid)
 
 
+class TestSteer:
+    def started(self, engines, mode: str):
+        set_knobs(engines.home, "codex", turn=mode)
+        run = engine_run.claim_turn(request())
+        chunks: list[str] = []
+        thread = threading.Thread(
+            target=lambda: chunks.extend(agent_stream.stream_engine_turn(run)), daemon=True
+        )
+        thread.start()
+        assert wait_until(lambda: "Working" in "".join(chunks), 30)
+        return run, chunks, thread
+
+    def test_a_message_sent_mid_answer_is_steered_into_the_turn(self, engines):
+        run, chunks, thread = self.started(engines, "steer")
+
+        assert engine_run.steer_run(run.run_id, "And BANKNIFTY?") is True
+        thread.join(30)
+
+        frames = parse(chunks)
+        steered = kinds(frames).index("steered")
+        assert frames[steered]["content"] == "And BANKNIFTY?"
+        assert text(frames[:steered]) == "Working"
+        assert text(frames[steered:]) == "Answering: And BANKNIFTY?"
+        assert frames[-1] == {"type": "done", "reason": "stop"}
+        steer = sent(engines.home, "turn/steer")
+        assert steer["input"] == [{"type": "text", "text": "And BANKNIFTY?"}]
+        assert steer["threadId"].startswith("thr-fake-")
+        assert steer["expectedTurnId"].startswith("turn-")
+
+    def test_a_message_codex_refuses_is_said_so_and_the_reply_ends(self, engines):
+        run, chunks, thread = self.started(engines, "steer-refused")
+
+        assert engine_run.steer_run(run.run_id, "And BANKNIFTY?") is True
+        thread.join(30)
+
+        frames = parse(chunks)
+        assert {
+            "type": "notice",
+            "level": "warning",
+            "message": codex_stream.steer_refused("Codex"),
+        } in frames
+        assert "steered" not in kinds(frames)
+        assert frames[-1] == {"type": "done", "reason": "stop"}
+
+    def test_a_turn_being_stopped_takes_nothing(self, engines):
+        run, chunks, thread = self.started(engines, "hang")
+        run.cancel()
+
+        assert engine_run.steer_run(run.run_id, "And BANKNIFTY?") is False
+        thread.join(30)
+        assert "turn/steer" not in methods(engines.home)
+
+
 # ---------------------------------------------------------------------------
 # The safety Test
 # ---------------------------------------------------------------------------

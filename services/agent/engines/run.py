@@ -90,6 +90,9 @@ FEED_JOIN_S = 5.0
 STOP_ALL_WAIT_S = 20.0
 #: How long a stopped turn waits for the CLI to end it after the protocol's interrupt.
 INTERRUPT_GRACE_S = 0.75
+
+#: How long a page's message waits for the turn's reader to hand it to the CLI.
+STEER_WAIT_S = 2.0
 #: Processes one turn may start: the first, and one relaunch the protocol asks for.
 MAX_LAUNCHES = 2
 
@@ -426,6 +429,13 @@ def cancel_run(run_id: str) -> bool:
     return True
 
 
+def steer_run(run_id: str, text: str) -> bool:
+    """Give a running engine turn a message to take in. False when it cannot take it now."""
+    with _lock:
+        run = _runs.get(run_id)
+    return run is not None and run.steer(text)
+
+
 def is_engine_run(run_id: str) -> bool:
     """Whether ``run_id`` is an engine turn still running or being reaped."""
     with _lock:
@@ -505,6 +515,38 @@ class _StderrLog:
             self._handle = None
 
 
+class _SteerAsk:
+    """A page's message waiting for the turn's reader, and what became of it."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.answered = real_threading.Event()
+        self.sent = False
+        self._lock = real_threading.Lock()
+        self._state = "waiting"
+
+    def claim(self) -> bool:
+        """Whether the reader may still send it. Once claimed it cannot be withdrawn."""
+        with self._lock:
+            if self._state != "waiting":
+                return False
+            self._state = "claimed"
+            return True
+
+    def answer(self, sent: bool) -> None:
+        self.sent = sent
+        self.answered.set()
+
+    def withdraw(self) -> bool:
+        """Withdraw it unless the reader claimed it; then say what the reader did."""
+        with self._lock:
+            if self._state == "waiting":
+                self._state = "withdrawn"
+                return False
+        real_threading.wait_for(self.answered, STEER_WAIT_S)
+        return self.sent
+
+
 class EngineRun:
     """One claimed engine turn.
 
@@ -558,6 +600,7 @@ class EngineRun:
         self._end_source = TURN_END
         self._relaunch_asked = False
         self._grace_until: float | None = None
+        self._steers: Any = real_threading.Queue()
         if request.bridge is not None:
             request.bridge.attach(self.run_id, spec.kind)
 
@@ -880,6 +923,7 @@ class EngineRun:
                 return False
             for frame in self._live_frames():
                 self._emit(frame)
+            self._take_steers(time.monotonic())
             if self._take_lines(lines) or self._take_step(self._protocol.on_tick(time.monotonic())):
                 return self._relaunch_asked
             if len(self._pending) > MAX_PENDING_FRAMES:
@@ -936,6 +980,34 @@ class EngineRun:
             if feeder.is_alive():
                 logger.warning(f"The {self.spec.title} stdin thread did not stop")
         self._feeder = None
+
+    def steer(self, text: str) -> bool:
+        """Give the running turn ``text`` to take in; False when it cannot take it now.
+
+        Waits up to :data:`STEER_WAIT_S` for the turn's reader, the only thread
+        that speaks to the CLI. A message it has not reached by then is
+        withdrawn, so it is never both refused and sent.
+        """
+        ask = _SteerAsk(text)
+        self._steers.put(ask)
+        if real_threading.wait_for(ask.answered, STEER_WAIT_S):
+            return ask.sent
+        return ask.withdraw()
+
+    def _take_steers(self, now: float) -> None:
+        while True:
+            try:
+                ask = self._steers.get_nowait()
+            except real_threading.Empty:
+                return
+            if not ask.claim():
+                continue
+            lines = None
+            if not self._ended and not self._cancel.is_set():
+                lines = self._protocol.steer(ask.text, now)
+            for line in lines or ():
+                self._outbox.put(line)
+            ask.answer(bool(lines))
 
     def _interrupted(self, now: float) -> bool:
         """Kill the tree and end the turn on Stop, once the protocol's interrupt had its

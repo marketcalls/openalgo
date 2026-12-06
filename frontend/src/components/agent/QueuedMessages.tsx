@@ -3,7 +3,8 @@
  *
  * The server sends the first one when the answer ends, then the next when that
  * answer ends. Only the first can be sent ahead of its turn: while an answer
- * runs that means stopping it, and the button says so.
+ * runs, an engine takes it into that answer, and any other model's answer is
+ * stopped for it, which the button says.
  */
 
 import { Pencil, X } from 'lucide-react'
@@ -14,6 +15,8 @@ import { cn } from '@/lib/utils'
 interface QueuedMessagesProps {
   items: readonly QueuedMessage[]
   running: boolean
+  /** The running answer can take the first message without stopping. */
+  steers: boolean
   error: string | null
   onRemove: (item: QueuedMessage) => void
   /** Take the message back into the composer to change it. */
@@ -25,6 +28,7 @@ interface QueuedMessagesProps {
 export function QueuedMessages({
   items,
   running,
+  steers,
   error,
   onRemove,
   onEdit,
@@ -61,7 +65,7 @@ export function QueuedMessages({
                 className="h-7 shrink-0 px-2 text-xs"
                 onClick={() => onSendNow(item)}
               >
-                {running ? 'Stop and send' : 'Send now'}
+                {running && !steers ? 'Stop and send' : 'Send now'}
               </Button>
             )}
             <Button

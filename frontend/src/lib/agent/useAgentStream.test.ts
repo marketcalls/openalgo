@@ -300,3 +300,87 @@ describe('useAgentStream rejoin', () => {
     expect(result.current.running).toBe(false)
   })
 })
+
+describe('useAgentStream steer', () => {
+  const steered = (answerId: number | string): AgentFrame => ({
+    type: 'steered',
+    content: 'And BANKNIFTY?',
+    message_id: 41,
+    answer_id: answerId,
+  })
+
+  it('closes the answer so far, then shows the message, then streams the rest', async () => {
+    replies = [
+      { type: 'start', run_id: 'run-1', session_id: 'session-1', conversation_id: 7 },
+      { type: 'token', delta: 'Looking at NIFTY.' },
+      steered(40),
+      { type: 'token', delta: 'BANKNIFTY is up.' },
+      { type: 'done', reason: 'stop' },
+    ]
+    const { result } = renderHook(() => useAgentStream())
+
+    await act(async () => {
+      await result.current.send('How is NIFTY?')
+    })
+
+    expect(result.current.messages.map((item) => [item.id, item.role, item.content])).toEqual([
+      [expect.stringMatching(/^user-/), 'user', 'How is NIFTY?'],
+      ['stored-40', 'assistant', 'Looking at NIFTY.'],
+      ['stored-41', 'user', 'And BANKNIFTY?'],
+      [expect.stringMatching(/^assistant-/), 'assistant', 'BANKNIFTY is up.'],
+    ])
+    expect(result.current.messages[1].streaming).toBe(false)
+  })
+
+  it('shows only the message when the answer had nothing yet', async () => {
+    replies = [
+      { type: 'start', run_id: 'run-1', session_id: 'session-1', conversation_id: 7 },
+      steered(''),
+      { type: 'token', delta: 'BANKNIFTY is up.' },
+      { type: 'done', reason: 'stop' },
+    ]
+    const { result } = renderHook(() => useAgentStream())
+
+    await act(async () => {
+      await result.current.send('How is NIFTY?')
+    })
+
+    expect(result.current.messages.map((item) => [item.role, item.content])).toEqual([
+      ['user', 'How is NIFTY?'],
+      ['user', 'And BANKNIFTY?'],
+      ['assistant', 'BANKNIFTY is up.'],
+    ])
+  })
+
+  it('adds nothing twice for a page that rejoined after the split was stored', async () => {
+    replies = [
+      {
+        type: 'start',
+        run_id: 'run-9',
+        session_id: 'session-9',
+        conversation_id: 7,
+        user_message_id: 31,
+      },
+      { type: 'token', delta: 'Looking at NIFTY.' },
+      steered(40),
+      { type: 'token', delta: 'BANKNIFTY is up.' },
+    ]
+    const { result } = renderHook(() => useAgentStream())
+
+    await act(async () => {
+      result.current.setConversation(7, [
+        createAgentMessage('user', 'How is NIFTY?', { id: 'stored-31' }),
+        createAgentMessage('assistant', 'Looking at NIFTY.', { id: 'stored-40' }),
+        createAgentMessage('user', 'And BANKNIFTY?', { id: 'stored-41' }),
+      ])
+      await result.current.rejoin()
+    })
+
+    expect(result.current.messages.map((item) => [item.id, item.content])).toEqual([
+      ['stored-31', 'How is NIFTY?'],
+      ['stored-40', 'Looking at NIFTY.'],
+      ['stored-41', 'And BANKNIFTY?'],
+      [expect.stringMatching(/^assistant-/), 'BANKNIFTY is up.'],
+    ])
+  })
+})

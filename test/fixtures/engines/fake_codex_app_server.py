@@ -67,6 +67,9 @@ when none were named, and always on ``thread/resume``, as Codex does).
   writes them, then the happy answer), ``hook``,
   ``other-mcp`` (a call on a ``github`` server), ``other-thread`` (a command on
   another thread), ``hang`` (one delta, then waits for ``turn/interrupt``),
+  ``steer`` (one delta, then answers ``turn/steer`` and completes with an
+  answer quoting it), ``steer-refused`` (answers ``turn/steer`` with an error,
+  then completes),
   ``hang-deaf`` (ignores it), ``error``, ``model-refused``, ``not-logged-in``,
   ``exit-early``, ``malformed``, and the safety Test's ``test-report``,
   ``test-foreign``, ``test-codex-tools`` (Codex's own inert tools too),
@@ -565,7 +568,7 @@ class Session:
                 turnId="turn-helper",
                 item={"type": "commandExecution", "id": "cmd-h", "command": "ls"},
             )
-        elif mode in ("hang", "hang-deaf"):
+        elif mode in ("hang", "hang-deaf", "steer", "steer-refused"):
             self.item("item/started", {"type": "agentMessage", "id": "msg-1", "text": ""})
             self.delta("msg-1", "Working")
         elif mode == "error":
@@ -781,6 +784,28 @@ def serve(session: Session, mode: str) -> int:
             code = session.start_turn(request_id, params)
             if code is not None:
                 return code
+        elif method == "turn/steer":
+            text = "".join(
+                str(item.get("text", ""))
+                for item in params.get("input", [])
+                if isinstance(item, dict)
+            )
+            if (
+                settings.get("turn") == "steer-refused"
+                or params.get("expectedTurnId") != session.turn
+            ):
+                refusal = {"code": -32600, "message": "no active turn to steer"}
+                send({"jsonrpc": "2.0", "id": request_id, "error": refusal})
+                session.item(
+                    "item/completed", {"type": "agentMessage", "id": "msg-1", "text": "Working"}
+                )
+                session.complete()
+            else:
+                send({"jsonrpc": "2.0", "id": request_id, "result": {"turnId": session.turn}})
+                session.item(
+                    "item/completed", {"type": "agentMessage", "id": "msg-1", "text": "Working"}
+                )
+                session.answer(("Answering: ", text), "msg-2")
         elif method == "turn/interrupt":
             send({"jsonrpc": "2.0", "id": request_id, "result": {}})
             if settings.get("turn") != "hang-deaf":

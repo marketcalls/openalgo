@@ -9,9 +9,11 @@ function item(id: number, content: string): QueuedMessage {
 
 const TWO = [item(1, 'And BANKNIFTY?'), item(2, 'Then the option chain')]
 
-function renderStrip(running: boolean, items = TWO, error: string | null = null) {
+function renderStrip(running: boolean, items = TWO, error: string | null = null, steers = false) {
   const handlers = { onRemove: vi.fn(), onEdit: vi.fn(), onSendNow: vi.fn() }
-  render(<QueuedMessages items={items} running={running} error={error} {...handlers} />)
+  render(
+    <QueuedMessages items={items} running={running} steers={steers} error={error} {...handlers} />
+  )
   return handlers
 }
 
@@ -35,6 +37,12 @@ describe('QueuedMessages', () => {
   it('says Send now when no answer runs', () => {
     renderStrip(false)
     expect(screen.getByRole('button', { name: 'Send now' })).toBeInTheDocument()
+  })
+
+  it('says Send now on an engine, whose answer takes it without stopping', () => {
+    renderStrip(true, TWO, null, true)
+    expect(screen.getByRole('button', { name: 'Send now' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Stop and send' })).toBeNull()
   })
 
   it('edits and removes the message it is beside', async () => {

@@ -22,6 +22,12 @@ arrives (every mode exits on stdin EOF, as the real CLI does):
 - ``compacted``: the ``compact_boundary`` system message 2.1.336 writes when it
   condenses its own session, then the happy answer
 - ``hang``: ``init`` and one delta, then nothing until stdin closes
+- ``steer``: one delta, then, once a second stdin message arrives, what
+  2.1.337 writes for it: the first answer's ``result`` with
+  ``queued_turn_count`` 0, a new ``init``, the message replayed with its
+  ``uuid``, and an answer that quotes it
+- ``steer-dropped``: the same up to that ``result``, then nothing until stdin
+  closes
 - ``exit-early``: ``init`` and one delta, then exit 3
 - ``malformed``: two lines that are not JSON and one line over 1 MiB, then the
   happy answer
@@ -678,6 +684,8 @@ def play(
         answer(session)
     elif mode in ("hang", "spawns-grandchild"):
         delta("text_delta", "Working")
+    elif mode in ("steer", "steer-dropped"):
+        steered(mode, session, mounts, argv)
     elif mode == "exit-early":
         delta("text_delta", "half an answer")
         fake.err("fake-claude: simulated crash before result\n")
@@ -719,6 +727,43 @@ def play(
     else:
         answer(session)
     return None
+
+
+def steered(mode: str, session: str, mounts: Mounts, argv: list[str]) -> None:
+    first = "Looking at NIFTY. "
+    delta("text_delta", first)
+    line = sys.stdin.readline()
+    message = json.loads(line) if line else None
+    send(
+        {
+            "type": "assistant",
+            "session_id": session,
+            "message": {"content": [{"type": "text", "text": first}]},
+        }
+    )
+    send(
+        {
+            "type": "result",
+            "subtype": "success",
+            "is_error": False,
+            "session_id": session,
+            "queued_turn_count": 0,
+            "usage": USAGE,
+        }
+    )
+    if mode != "steer" or not isinstance(message, dict):
+        return
+    init(session, arg_after(argv, "--model") or DEFAULT_MODEL, mode, mounts, builtin_tools(argv))
+    send(
+        {
+            "type": "user",
+            "isReplay": True,
+            "uuid": message.get("uuid"),
+            "session_id": session,
+            "message": message.get("message"),
+        }
+    )
+    answer(session, ("Answering: ", prompt_text(message)))
 
 
 def injected_line(settings: dict) -> object:
@@ -764,6 +809,16 @@ def turn(argv: list[str], settings: dict) -> int:
             mounts,
             builtin_tools(argv),
         )
+        if "--replay-user-messages" in argv and isinstance(prompt, dict):
+            send(
+                {
+                    "type": "user",
+                    "isReplay": True,
+                    "uuid": "prompt-replay",
+                    "session_id": session,
+                    "message": prompt.get("message"),
+                }
+            )
         if injected is not None and settings.get("at") != "before-init":
             send(injected)
         code = play(mode, session, settings, mounts, prompt_text(prompt), argv)

@@ -58,7 +58,10 @@ from services.agent.frames import (
     Error,
     ErrorKind,
     Frame,
+    Notice,
+    NoticeLevel,
     Reasoning,
+    Steered,
     Token,
     ToolEnd,
     ToolStart,
@@ -111,6 +114,21 @@ MAX_NAME_CHARS = 64
 MAX_MODEL_CHARS = 128
 
 SESSION_GONE = "Claude Code no longer has this conversation. Start a new conversation."
+
+#: How long after a ``result`` Claude Code may take to start the turn for a
+#: message sent mid-answer; 2.1.337 starts it about 20 ms later, and reports
+#: ``queued_turn_count`` 0 before it does.
+STEERED_START_GRACE_S = 2.0
+
+#: How long that turn may write nothing but its ``init`` and the replayed
+#: message before the reply is closed; its first other line ends the wait.
+STEERED_SILENCE_S = 30.0
+
+NOT_TAKEN_IN = "Claude Code finished before it read the message you sent mid-answer. Send it again."
+STEERED_SILENT = (
+    "Claude Code began on the message you sent mid-answer, then went silent, so the reply "
+    "was closed."
+)
 #: ``system/init`` ``mcp_servers[].status`` for a server Claude Code connected;
 #: a server that could not start reads ``failed``.
 CONNECTED = "connected"
@@ -198,6 +216,7 @@ def turn_args(
         "stream-json",
         "--verbose",
         "--include-partial-messages",
+        "--replay-user-messages",
         "--permission-mode",
         "default",
         "--tools",
@@ -232,9 +251,15 @@ def turn_args(
     return args
 
 
-def user_message(text: str) -> bytes:
-    """One NDJSON user message for ``--input-format stream-json``."""
-    message = {"type": "user", "message": {"role": "user", "content": text}}
+def user_message(text: str, ident: str | None = None) -> bytes:
+    """One NDJSON user message for ``--input-format stream-json``.
+
+    ``ident`` is the message's uuid, which ``--replay-user-messages`` repeats
+    when a model call takes the message in.
+    """
+    message: dict[str, Any] = {"type": "user", "message": {"role": "user", "content": text}}
+    if ident is not None:
+        message["uuid"] = ident
     return (json.dumps(message, separators=(",", ":")) + "\n").encode("ascii")
 
 
@@ -289,6 +314,28 @@ def _count(value: object) -> int:
 
 def _incomplete() -> Done:
     return Done(reason=DoneReason.INCOMPLETE)
+
+
+_USAGE_COUNTS = (
+    "input_tokens",
+    "output_tokens",
+    "cache_read_input_tokens",
+    "cache_creation_input_tokens",
+)
+
+
+def _begins_continuation(message: Mapping[str, Any]) -> bool:
+    """The ``init`` and replayed message that open the turn for a message sent mid-answer."""
+    if message.get("type") == "system":
+        return message.get("subtype") == "init"
+    return message.get("type") == "user" and message.get("isReplay") is True
+
+
+def _added(held: dict[str, int] | None, usage: object) -> dict[str, int] | None:
+    """The token counts of two ``result`` lines of one reply, added."""
+    if not isinstance(usage, dict):
+        return held
+    return {key: _count(usage.get(key)) + (held or {}).get(key, 0) for key in _USAGE_COUNTS}
 
 
 def unconfined_reason(message: Mapping[str, Any]) -> str | None:
@@ -379,6 +426,12 @@ class ClaudeStream:
         self._warned_malformed = False
         self._model: str | None = None
         self._launched_at = time.monotonic()
+        # Messages sent mid-answer that no model call has taken in yet, by uuid.
+        self._steers: dict[str, str] = {}
+        self._held: dict[str, int] | None = None
+        self._holding = False
+        self._start_by: float | None = None
+        self._silent_by: float | None = None
         self._first_token_at: float | None = None
         #: Bridge and web calls started and not answered yet: ``tool_use`` id to
         #: shown name and start.
@@ -414,11 +467,34 @@ class ClaudeStream:
     def opening(self) -> list[bytes]:
         return [user_message(self._request.message)]
 
-    def on_tick(self, _now: float) -> Step:
+    def on_tick(self, now: float) -> Step:
+        if self._ended or not self._holding:
+            return Step()
+        if self._start_by is not None and now >= self._start_by:
+            self._ended = True
+            return Step(self._closing(None), finished=True)
+        if self._silent_by is not None and now >= self._silent_by:
+            self._ended = True
+            self._explained = True
+            frames: list[Frame] = []
+            usage = self._usage(self._held)
+            if usage is not None:
+                frames.append(usage)
+            frames += [Error(message=STEERED_SILENT, kind=ErrorKind.PROVIDER), _incomplete()]
+            return Step(frames, finished=True)
         return Step()
 
     def interrupt(self) -> list[bytes]:
         return []
+
+    def steer(self, text: str, now: float) -> list[bytes] | None:
+        if self._ended or self._refused or not self._saw_init:
+            return None
+        ident = str(uuid.uuid4())
+        self._steers[ident] = text
+        if self._start_by is not None:
+            self._start_by = now + STEERED_START_GRACE_S
+        return [user_message(text, ident)]
 
     def on_line(self, line: bytes) -> Step:
         if self._refused:
@@ -435,6 +511,8 @@ class ClaudeStream:
             return step
         if was_ended:
             return Step()
+        if self._silent_by is not None and not _begins_continuation(message):
+            self._silent_by = None
         if was_explained:
             step.frames = [frame for frame in step.frames if isinstance(frame, Done)]
         return step
@@ -475,6 +553,8 @@ class ClaudeStream:
         if kind == "assistant":
             return self._assistant(message)
         if kind == "user":
+            if message.get("isReplay") is True:
+                return self._replayed(message)
             return self._tool_results(message)
         if kind == "result":
             return self._result(message)
@@ -542,6 +622,9 @@ class ClaudeStream:
         if refused is not None:
             return refused
         self._saw_init = True
+        if self._holding:
+            self._start_by = None
+            self._silent_by = time.monotonic() + STEERED_SILENCE_S
         model = message.get("model")
         if isinstance(model, str) and model.strip():
             self._model = bounded_text(model, MAX_MODEL_CHARS)
@@ -777,19 +860,44 @@ class ClaudeStream:
         origin = message.get("origin")
         if isinstance(origin, dict) and origin.get("kind") == "task-notification":
             return Step(violation=Violation("task", ("task-notification",)))
-        self._ended = True
         if message.get("is_error") is True:
+            self._ended = True
             return Step(self._error_end(message), finished=True)
         if not self._saw_init:
+            self._ended = True
             return Step(violation=Violation("no_init"))
         if self._explained:
+            self._ended = True
             return Step([Done(reason=DoneReason.INCOMPLETE)], finished=True)
+        if self._steers or _count(message.get("queued_turn_count")) > 0:
+            # Another turn of the same reply follows for a message sent mid-answer.
+            self._held = _added(self._held, message.get("usage"))
+            self._holding = True
+            self._silent_by = None
+            self._start_by = time.monotonic() + STEERED_START_GRACE_S
+            return Step()
+        self._ended = True
+        return Step(self._closing(message.get("usage")), finished=True)
+
+    def _closing(self, usage: object) -> list[Frame]:
+        """The reply's usage over every turn it took, then its end."""
         frames: list[Frame] = []
-        usage = self._usage(message.get("usage"))
-        if usage is not None:
-            frames.append(usage)
+        total = self._usage(_added(self._held, usage))
+        if total is not None:
+            frames.append(total)
+        if self._steers:
+            self._steers.clear()
+            frames.append(Notice(level=NoticeLevel.WARNING, message=NOT_TAKEN_IN))
         frames.append(Done(reason=DoneReason.STOP))
-        return Step(frames, finished=True)
+        return frames
+
+    def _replayed(self, message: Mapping[str, Any]) -> Step:
+        """A model call took in a stdin message: for one sent mid-answer, say so."""
+        ident = message.get("uuid")
+        text = self._steers.pop(ident, None) if isinstance(ident, str) else None
+        if text is None:
+            return Step()
+        return Step([Steered(content=text)])
 
     def _error_end(self, message: Mapping[str, Any]) -> list[Frame]:
         done = Done(reason=DoneReason.INCOMPLETE)

@@ -235,6 +235,20 @@ export interface QuickModelFrame {
   model: string
 }
 
+/**
+ * An engine took in a message sent mid-answer: the answer so far ends here,
+ * and what follows answers that message.
+ *
+ * `answer_id` is the stored row of the answer so far, empty when it had
+ * nothing to keep; `message_id` is the stored row of the message.
+ */
+export interface SteeredFrame {
+  type: 'steered'
+  content: string
+  message_id: number | string
+  answer_id: number | string
+}
+
 /** The run failed. The upstream message is carried verbatim. */
 export interface ErrorFrame {
   type: 'error'
@@ -265,6 +279,7 @@ export type AgentFrame =
   | UsageFrame
   | CompactionFrame
   | QuickModelFrame
+  | SteeredFrame
   | ErrorFrame
   | DoneFrame
 

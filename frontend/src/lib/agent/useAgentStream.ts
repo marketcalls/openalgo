@@ -60,6 +60,7 @@ import {
   type AgentFrame,
   type AgentStreamPath,
   type CompactionFrame,
+  type SteeredFrame,
   type NoticeFrame,
   streamAgentFrames,
   type UsageFrame,
@@ -248,6 +249,65 @@ function onCompactionFrame(
   setMessages((prev) => withCompaction(prev, divider))
 }
 
+function storedId(id: number | string | null | undefined): string | null {
+  return id === '' || id == null ? null : `stored-${id}`
+}
+
+/**
+ * Put what a message sent mid-answer split off ahead of the answer streaming
+ * now. A page that rejoined already loaded them as stored rows; those stay as
+ * they are.
+ */
+export function withSteer(
+  messages: AgentMessage[],
+  draftId: string,
+  split: AgentMessage[]
+): AgentMessage[] {
+  const known = new Set(messages.map((message) => message.id))
+  const fresh = split.filter((message) => !known.has(message.id))
+  if (fresh.length === 0) return messages
+  const at = messages.findIndex((message) => message.id === draftId)
+  if (at < 0) return [...messages, ...fresh]
+  return [...messages.slice(0, at), ...fresh, ...messages.slice(at)]
+}
+
+/** The answer so far, closed, or null when it showed nothing. */
+function answerSoFar(draft: AgentMessage, frame: SteeredFrame): AgentMessage | null {
+  const stored = storedId(frame.answer_id)
+  const shown = draft.content.trim() !== '' || draft.tools.length > 0 || draft.viz.length > 0
+  if (!stored && !shown) return null
+  return {
+    ...draft,
+    id: stored ?? createAgentMessage('assistant').id,
+    tools: draft.tools.map((tool) => ({ ...tool })),
+    notices: [...draft.notices],
+    viz: draft.viz.map((item) => ({ ...item })),
+    engineRequests: [...draft.engineRequests],
+    usage: null,
+    pending: null,
+    streaming: false,
+  }
+}
+
+function onSteeredFrame(
+  frame: SteeredFrame,
+  draft: AgentMessage,
+  setMessages: (update: (prev: AgentMessage[]) => AgentMessage[]) => void
+): void {
+  const answered = answerSoFar(draft, frame)
+  const stored = storedId(frame.message_id)
+  const question = createAgentMessage('user', frame.content, stored ? { id: stored } : {})
+  const split = answered ? [answered, question] : [question]
+  draft.content = ''
+  draft.reasoning = ''
+  draft.viz = []
+  draft.tools = []
+  draft.notices = []
+  draft.engineRequests = []
+  draft.compaction = null
+  setMessages((prev) => withSteer(prev, draft.id, split))
+}
+
 export interface UseAgentStreamOptions {
   /** Which surface the run belongs to. Decides which tools it is given. */
   surface?: AgentSurface
@@ -434,6 +494,9 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           const storedUser = Number(frame.user_message_id)
           if (Number.isFinite(storedUser) && storedUser > 0) {
             setMessages((prev) => {
+              // A page that rejoined has it stored already, and after a message
+              // sent mid-answer it is no longer the newest question.
+              if (prev.some((item) => item.id === `stored-${storedUser}`)) return prev
               // A plain reverse scan: findLastIndex needs a newer lib target
               // than this project sets, and one loop is not worth moving it.
               let index = -1
@@ -443,7 +506,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
                   break
                 }
               }
-              if (index < 0 || prev[index].id === `stored-${storedUser}`) return prev
+              if (index < 0) return prev
               const next = [...prev]
               next[index] = { ...next[index], id: `stored-${storedUser}` }
               return next
@@ -557,6 +620,10 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           break
         case 'quick_model':
           draft.quickModel = frame.model
+          scheduleFlush()
+          break
+        case 'steered':
+          onSteeredFrame(frame, draft, setMessages)
           scheduleFlush()
           break
         case 'usage':
