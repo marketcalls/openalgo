@@ -1,0 +1,154 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { ReactNode } from 'react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ChatMessage, ConversationDetail, QueuedMessage } from '@/api/agent'
+import { act, renderHook, waitFor } from '@/test/test-utils'
+import type { AgentMessage } from './useAgentStream'
+import { type UseChatQueueOptions, useChatQueue } from './useChatQueue'
+
+const CHAT = 7
+
+const api = vi.hoisted(() => ({
+  waiting: [] as QueuedMessage[],
+  details: [] as ConversationDetail[],
+  started: false,
+  queued: [] as unknown[],
+  deleted: [] as number[],
+}))
+
+vi.mock('@/api/agent', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/agent')>()),
+  listQueued: async () => api.waiting,
+  queueMessage: async (_id: number, payload: { message: string }) => {
+    api.queued.push(payload)
+    return { data: item(10, payload.message), started: api.started }
+  },
+  deleteQueued: async (_id: number, queuedId: number) => {
+    api.deleted.push(queuedId)
+    api.waiting = api.waiting.filter((entry) => entry.id !== queuedId)
+    return api.waiting
+  },
+  getConversation: async () => api.details.shift() ?? api.details[0],
+}))
+
+function item(id: number, content: string): QueuedMessage {
+  return { id, conversation_id: CHAT, content, created_at: '2026-12-06T10:00:00' }
+}
+
+function row(id: number, role: ChatMessage['role']): ChatMessage {
+  return {
+    id,
+    conversation_id: CHAT,
+    role,
+    content: '',
+    tools: [],
+    notices: [],
+    created_at: '2026-12-06T10:00:00',
+  }
+}
+
+function detail(rows: ChatMessage[], running: boolean): ConversationDetail {
+  return {
+    conversation: { id: CHAT, running } as ConversationDetail['conversation'],
+    messages: rows,
+  }
+}
+
+const ON_SCREEN = [{ id: 'stored-5', role: 'user', content: 'NIFTY?' } as AgentMessage]
+
+function renderQueue(overrides: Partial<UseChatQueueOptions> = {}) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  )
+  const props: UseChatQueueOptions = {
+    conversationId: CHAT,
+    running: true,
+    messages: ON_SCREEN,
+    reopen: vi.fn(),
+    send: vi.fn(async () => undefined),
+    stop: vi.fn(async () => undefined),
+    ...overrides,
+  }
+  const view = renderHook((current: UseChatQueueOptions) => useChatQueue(current), {
+    wrapper,
+    initialProps: props,
+  })
+  return { ...view, props }
+}
+
+beforeEach(() => {
+  api.waiting = []
+  api.details = []
+  api.started = false
+  api.queued = []
+  api.deleted = []
+})
+
+describe('useChatQueue', () => {
+  it('keeps a message with its switches and lists it', async () => {
+    const { result } = renderQueue()
+
+    act(() => result.current.queue('And BANKNIFTY?', { trading_enabled: false, web_search: false }))
+
+    await waitFor(() =>
+      expect(result.current.items.map((entry) => entry.content)).toEqual(['And BANKNIFTY?'])
+    )
+    expect(api.queued).toEqual([
+      { trading_enabled: false, web_search: false, message: 'And BANKNIFTY?' },
+    ])
+  })
+
+  it('opens the turn the server sent once the answer on screen ends', async () => {
+    api.waiting = [item(1, 'And BANKNIFTY?')]
+    const answered = [row(5, 'user'), row(6, 'assistant')]
+    api.details = [detail(answered, false), detail([...answered, row(7, 'user')], true)]
+    const { result, rerender, props } = renderQueue()
+    await waitFor(() => expect(result.current.items).toHaveLength(1))
+
+    rerender({ ...props, running: false })
+
+    await waitFor(() => expect(props.reopen).toHaveBeenCalledTimes(1), { timeout: 3000 })
+    const [id, opened] = vi.mocked(props.reopen).mock.calls[0]
+    expect(id).toBe(CHAT)
+    expect(opened.messages.at(-1)?.id).toBe(7)
+  })
+
+  it('follows nothing when the answer ended with nothing waiting', async () => {
+    api.details = [detail([row(5, 'user'), row(6, 'assistant')], false)]
+    const { rerender, props } = renderQueue()
+
+    rerender({ ...props, running: false })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+
+    expect(props.reopen).not.toHaveBeenCalled()
+  })
+
+  it('follows a message the server sent at once because the answer had just ended', async () => {
+    api.started = true
+    api.details = [detail([row(5, 'user'), row(6, 'assistant'), row(7, 'user')], true)]
+    const { result, props } = renderQueue({ running: false })
+
+    act(() => result.current.queue('And BANKNIFTY?', { trading_enabled: false }))
+
+    await waitFor(() => expect(props.reopen).toHaveBeenCalledTimes(1))
+  })
+
+  it('stops the answer to send the first message now, and sends it itself when none runs', async () => {
+    api.waiting = [item(1, 'And BANKNIFTY?')]
+    const running = renderQueue()
+    await waitFor(() => expect(running.result.current.items).toHaveLength(1))
+
+    act(() => running.result.current.sendNow(running.result.current.items[0]))
+    expect(running.props.stop).toHaveBeenCalledTimes(1)
+    expect(api.deleted).toEqual([])
+    running.unmount()
+
+    const idle = renderQueue({ running: false })
+    await waitFor(() => expect(idle.result.current.items).toHaveLength(1))
+    act(() => idle.result.current.sendNow(idle.result.current.items[0]))
+
+    await waitFor(() => expect(idle.props.send).toHaveBeenCalledWith('And BANKNIFTY?'))
+    expect(api.deleted).toEqual([1])
+  })
+})

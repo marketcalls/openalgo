@@ -68,11 +68,13 @@ import {
   agentQueryKeys,
   type Bot,
   type Conversation,
+  type ConversationDetail,
   compactConversation,
   getConversation,
   getSettings,
   getVoiceConfig,
   listBots,
+  type QueuedMessage,
   type ReasoningEffort,
   recordVoiceTranscript,
   setConversationModel,
@@ -85,14 +87,17 @@ import { ContextReadingPill } from '@/components/agent/ContextReading'
 import { ConversationSidebar } from '@/components/agent/ConversationSidebar'
 import { Message } from '@/components/agent/Message'
 import { ModelPicker } from '@/components/agent/ModelPicker'
+import { QueuedMessages } from '@/components/agent/QueuedMessages'
 import { ConversationUsageBadge, sumUsage } from '@/components/agent/UsageBadge'
 import { VoiceButton } from '@/components/agent/VoiceButton'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { prefillComposer } from '@/lib/agent/composer'
 import { contextReading, showsContext } from '@/lib/agent/context'
 import { conversationPin } from '@/lib/agent/engines'
 import { hydrateMessages } from '@/lib/agent/hydrate'
 import { type AgentMessage, compactionMessage, useAgentStream } from '@/lib/agent/useAgentStream'
+import { useChatQueue } from '@/lib/agent/useChatQueue'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
 import { usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import type { VoiceController, VoiceTranscriptLine } from '@/lib/agent/voice'
@@ -502,6 +507,42 @@ export default function AgentChat() {
     [followAnswer, setConversation, setThreadEngine]
   )
 
+  const reopenChat = useCallback(
+    (id: number, detail: ConversationDetail) =>
+      showConversation(id, hydrateMessages(detail.messages), detail.conversation),
+    [showConversation]
+  )
+  const waiting = useChatQueue({
+    conversationId,
+    running,
+    messages,
+    reopen: reopenChat,
+    send,
+    stop,
+  })
+  const { queue: queueNext, remove: removeQueued } = waiting
+  const tradingEnabled = settings.data?.data.trading_enabled ?? false
+
+  const handleQueue = useCallback(
+    (text: string, turn: Omit<ComposerTurn, 'attachments'>) => {
+      lastWebSearch.current = turn.webSearch
+      queueNext(text, {
+        ...(turn.webSearch ? {} : { web_search: false as const }),
+        trading_enabled: tradingEnabled,
+        reasoning_effort: effort === 'off' ? null : effort,
+      })
+    },
+    [effort, queueNext, tradingEnabled]
+  )
+
+  const handleEditQueued = useCallback(
+    (item: QueuedMessage) => {
+      removeQueued(item)
+      prefillComposer(item.content)
+    },
+    [removeQueued]
+  )
+
   const handleSelectConversation = useCallback(
     (id: number, loaded: AgentMessage[], conversation: Conversation) => {
       showConversation(id, loaded, conversation)
@@ -783,9 +824,18 @@ export default function AgentChat() {
               engineTitle={threadEngineTitle}
               className="px-1 sm:hidden"
             />
+            <QueuedMessages
+              items={waiting.items}
+              running={running}
+              error={waiting.error}
+              onRemove={removeQueued}
+              onEdit={handleEditQueued}
+              onSendNow={waiting.sendNow}
+            />
             <Composer
               onSend={handleSend}
               onStop={handleStop}
+              onQueue={conversationId === null ? undefined : handleQueue}
               running={running}
               disabled={compacting}
               // The same row the picker is showing, so the attach control and

@@ -847,6 +847,37 @@ it replays the frames after a position, then follows the live ones.
   two minutes, for a page that asked again just as the turn ended. A
   follower's position is a count of `data:` frames, not an SSE event id.
 
+### Messages that wait for the answer
+
+A question typed while a chat answers waits on the server
+(`ag_queued_message`) and is sent as the chat's next turn when the answer
+ends, whether or not a page is open.
+
+- **Sent one at a time, oldest first.** When a turn's drive has stored its
+  answer, and before its tape ends, it takes the oldest waiting question
+  and starts it in the same request context, with a stream slot of its own. A
+  page following the old answer therefore finds the new one already running.
+  However the answer ended counts: done, error, Stop. A spoken turn on the
+  chat page is a turn of the same chat, so it sends them too.
+- **A run paused for approval keeps its questions waiting.** It has not ended
+  for the trader; the run it resumes into sends them when it ends.
+- **Sent as typed, on the chat's model then.** A waiting question keeps its
+  text and its switches (web search, trading, reasoning effort), not files;
+  the model is the chat's when it is sent.
+- **Queued while nothing runs, sent at once.** A question that arrives just as
+  the answer ended would otherwise wait for a turn that will not come;
+  `started` in the reply says it was sent.
+- **One that cannot start goes back in its place**, for the trader to send or
+  remove, and the reason is logged.
+- **At most ten per chat.** The eleventh is refused with 409.
+- **Deleting a chat deletes its waiting questions.**
+
+The page shows them above the composer, where each can be edited (taken back
+into the box) or removed. The first can be sent now: while an answer runs that
+means stopping it, and the server then sends it. When an answer ends with
+questions waiting, the page reads the chat until the next turn is there and
+follows it.
+
 ## Tools
 
 ### The base
@@ -2435,12 +2466,14 @@ limit, CSRF on by default.
 | GET/POST | `/conversations` | list, create |
 | GET/DELETE | `/conversations/<id>` | fetch, delete |
 | POST | `/conversations/<id>/live` | follow the answer running there, from frame `after`; 204 when none |
+| GET/POST | `/conversations/<id>/queue` | the questions waiting there, add one; `started` when it was sent at once |
+| DELETE | `/conversations/<id>/queue/<queued_id>` | remove a waiting question; 404 once it was sent |
 | DELETE | `/conversations/<id>/messages/<message_id>` | drop one message |
 | POST | `/chat/stream` | SSE |
 | POST | `/chat/confirm` | SSE, resume a paused run |
 | POST | `/chat/<run_id>/cancel` | cancel |
 
-Thirty-one routes in all, counting each method separately, plus the eight voice
+Thirty-four routes in all, counting each method separately, plus the eight voice
 routes documented in `docs/design/56-voice-agent/`. The shared limit is 240 per
 minute, with 30 on the streaming routes and 12 on the ones that reach upstream.
 The external data switch has no route of its own: it is the `mcp_enabled` field

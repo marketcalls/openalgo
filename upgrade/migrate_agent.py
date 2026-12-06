@@ -10,6 +10,7 @@ Adds the tables backing the LLM agent, all prefixed ``ag_``:
 - ag_bot              one row per bot: its instructions, model and tool scope
 - ag_conversation     what the chat and chart surfaces list
 - ag_message          what those surfaces render
+- ag_queued_message   a question typed while its chat answered, sent next
 - ag_audit            append-only record of every mutating tool call
 - ag_engine           per engine CLI: the program path override and its switches
                       (also created by migrate_agent_engines.py; either finds it
@@ -117,6 +118,7 @@ TABLES = (
     "ag_bot",
     "ag_conversation",
     "ag_message",
+    "ag_queued_message",
     "ag_audit",
     "ag_engine",
     "ag_engine_session",

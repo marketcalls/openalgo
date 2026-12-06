@@ -51,7 +51,7 @@
  *   answer is assembled rather than read off the model row.
  */
 
-import { Camera, Globe, Loader2, Paperclip, Plus, Send, Square } from 'lucide-react'
+import { Camera, Globe, ListPlus, Loader2, Paperclip, Plus, Send, Square } from 'lucide-react'
 import type { ChangeEvent, ClipboardEvent, DragEvent, ReactNode } from 'react'
 import {
   type KeyboardEvent,
@@ -102,6 +102,12 @@ export interface ComposerProps {
   onSend: (text: string, turn: ComposerTurn) => void
   /** Called when the operator stops a running turn. */
   onStop: () => void
+  /**
+   * Called instead of `onSend` while a turn runs, with a message to send once
+   * it ends. Without it nothing can be sent until the turn ends. Files do not
+   * wait.
+   */
+  onQueue?: (text: string, turn: Omit<ComposerTurn, 'attachments'>) => void
   /** True while a turn is streaming. The button becomes stop. */
   running: boolean
   /** Blocks sending entirely, for a surface that is not ready to run a turn. */
@@ -141,9 +147,12 @@ export interface ComposerProps {
   onCaptureChart?: () => Promise<File | null>
 }
 
+const FILES_DO_NOT_WAIT = 'Files cannot wait for the answer. Send them once it ends.'
+
 export function Composer({
   onSend,
   onStop,
+  onQueue,
   running,
   controls,
   canOrder = true,
@@ -250,9 +259,13 @@ export function Composer({
 
   const submit = useCallback(() => {
     const element = textareaRef.current
-    if (!element || running || disabled) return
+    if (!element || disabled || (running && !onQueue)) return
     const text = element.value.trim()
     if (!text) return
+    if (running && attachmentsRef.current.length > 0) {
+      setAttachError(FILES_DO_NOT_WAIT)
+      return
+    }
 
     const carried = attachmentsRef.current
     element.value = ''
@@ -262,8 +275,9 @@ export function Composer({
     setAttachments([])
     setAttachError(null)
     resize()
-    onSend(text, { attachments: carried, webSearch })
-  }, [disabled, onSend, resize, running, webSearch])
+    if (running) onQueue?.(text, { webSearch })
+    else onSend(text, { attachments: carried, webSearch })
+  }, [disabled, onQueue, onSend, resize, running, webSearch])
 
   useEffect(
     () =>
@@ -479,29 +493,13 @@ export function Composer({
             </DropdownMenu>
             {controls}
           </div>
-          {running ? (
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="outline"
-              onClick={onStop}
-              aria-label="Stop the running turn"
-              title="Stop"
-            >
-              <Square className="h-3.5 w-3.5 fill-current" aria-hidden />
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              size="icon-sm"
-              onClick={submit}
-              disabled={disabled || !hasText}
-              aria-label="Send the message"
-              title="Send"
-            >
-              <Send className="h-3.5 w-3.5" aria-hidden />
-            </Button>
-          )}
+          <SendControls
+            running={running}
+            canQueue={Boolean(onQueue) && hasText}
+            canSend={!disabled && hasText}
+            onSubmit={submit}
+            onStop={onStop}
+          />
         </div>
       </div>
 
@@ -528,15 +526,75 @@ export function Composer({
         {running ? (
           <span className="inline-flex items-center gap-1.5">
             <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
-            Running. Stop ends the turn on the server, not just here.
+            {onQueue ? RUNNING_QUEUES : RUNNING_STOPS}
           </span>
-        ) : attachments.length > 0 && !hasText ? (
-          'A file is not a question. Say what you want done with it.'
         ) : (
-          'Enter to send, Shift and Enter for a new line.'
+          idleHint(attachments.length > 0, hasText)
         )}
         {!webSearch && <span className="ml-2">Web search is off for this conversation.</span>}
       </p>
+    </div>
+  )
+}
+
+const RUNNING_QUEUES = 'Running. Enter keeps your message for when it ends.'
+const RUNNING_STOPS = 'Running. Stop ends the turn on the server, not just here.'
+
+function idleHint(hasFiles: boolean, hasText: boolean): string {
+  return hasFiles && !hasText
+    ? 'A file is not a question. Say what you want done with it.'
+    : 'Enter to send, Shift and Enter for a new line.'
+}
+
+interface SendControlsProps {
+  running: boolean
+  /** A running turn with text in the box that can wait for it. */
+  canQueue: boolean
+  canSend: boolean
+  onSubmit: () => void
+  onStop: () => void
+}
+
+/** Send when idle; Stop, and keep for later when there is text, while a turn runs. */
+function SendControls({ running, canQueue, canSend, onSubmit, onStop }: SendControlsProps) {
+  if (!running) {
+    return (
+      <Button
+        type="button"
+        size="icon-sm"
+        onClick={onSubmit}
+        disabled={!canSend}
+        aria-label="Send the message"
+        title="Send"
+      >
+        <Send className="h-3.5 w-3.5" aria-hidden />
+      </Button>
+    )
+  }
+  return (
+    <div className="flex shrink-0 items-center gap-1">
+      {canQueue && (
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="secondary"
+          onClick={onSubmit}
+          aria-label="Send after this answer"
+          title="Send after this answer"
+        >
+          <ListPlus className="h-3.5 w-3.5" aria-hidden />
+        </Button>
+      )}
+      <Button
+        type="button"
+        size="icon-sm"
+        variant="outline"
+        onClick={onStop}
+        aria-label="Stop the running turn"
+        title="Stop"
+      >
+        <Square className="h-3.5 w-3.5 fill-current" aria-hidden />
+      </Button>
     </div>
   )
 }

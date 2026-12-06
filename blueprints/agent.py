@@ -3021,6 +3021,66 @@ def get_conversation(conversation_id: int):
     )
 
 
+@agent_bp.route("/api/conversations/<int:conversation_id>/queue", methods=["GET", "POST"])
+@check_session_validity
+@_api_limit
+def conversation_queue(conversation_id: int):
+    """The questions waiting for a chat's answer to end, or add one.
+
+    A question added while nothing runs there is sent at once, so one that
+    arrives just as the answer ended is not left waiting for a turn that will
+    not come. ``started`` says so.
+    """
+    username, _row, error = _resolve_conversation(conversation_id)
+    if error:
+        return error
+    if request.method == "GET":
+        return _ok({"data": agent_db.list_queued(conversation_id)})
+
+    body, error = _json_body()
+    if error:
+        return error
+    message = str(body.get("message") or "").strip()
+    if not message:
+        return _error("A message is required", 400)
+    if len(message) > MAX_MESSAGE_CHARS:
+        return _error(f"A message may be at most {MAX_MESSAGE_CHARS} characters", 400)
+    effort, effort_error = _reasoning_effort_of(body)
+    if effort_error:
+        return _error(effort_error, 400)
+    options: dict[str, Any] = {"trading_enabled": bool(body.get("trading_enabled"))}
+    if body.get("web_search") is False:
+        options["web_search"] = False
+    if effort is not None:
+        options["reasoning_effort"] = effort
+
+    item, queue_error = agent_db.queue_message(conversation_id, username, message, options)
+    if item is None:
+        return _error(
+            queue_error or "Could not save the message",
+            409 if queue_error == agent_db.QUEUE_FULL else 500,
+        )
+    started = not live_turns.busy(conversation_id, username) and _drain_queue(
+        conversation_id, username
+    )
+    return _ok({"data": item, "started": started}, 201)
+
+
+@agent_bp.route(
+    "/api/conversations/<int:conversation_id>/queue/<int:queued_id>", methods=["DELETE"]
+)
+@check_session_validity
+@_api_limit
+def delete_queued_message(conversation_id: int, queued_id: int):
+    """Remove a waiting question; 404 when it is gone or was just sent."""
+    _username, _row, error = _resolve_conversation(conversation_id)
+    if error:
+        return error
+    if not agent_db.delete_queued(conversation_id, queued_id):
+        return _error("That message is no longer waiting", 404)
+    return _ok({"data": agent_db.list_queued(conversation_id)})
+
+
 @agent_bp.route("/api/conversations/<int:conversation_id>/live", methods=["POST"])
 @check_session_validity
 @_api_limit
@@ -3481,7 +3541,8 @@ def _stream_response(
     The turn holds ``ticket`` until its answer is stored, and the response only
     follows it. A chat turn goes on when the page leaves, unless it is waiting
     on the trader to approve a call; any other surface's turn is stopped once
-    nobody follows it.
+    nobody follows it. When it ends, the oldest question waiting in the
+    conversation is sent.
     """
     turn = live_turns.begin(
         conversation_id, username, keep_unwatched=surface == "chat", cancel=cancel
@@ -3495,11 +3556,63 @@ def _stream_response(
     follower = turn.drive(
         _record_stream(chunks, recorder, conversation_id, username, ticket, recorded),
         wrap=copy_current_request_context,
+        then=_send_next_queued,
     )
     response = Response(follower, mimetype="text/event-stream")
     for header, value in SSE_HEADERS.items():
         response.headers[header] = value
     return response
+
+
+def _send_next_queued(turn: live_turns.LiveTurn) -> None:
+    """Send the oldest question waiting in a conversation whose answer just ended.
+
+    A run paused for the trader's approval has not ended for them: its
+    questions wait for the run it resumes into.
+    """
+    if not turn.paused:
+        _drain_queue(turn.conversation_id, turn.user_id)
+
+
+def _drain_queue(conversation_id: int, username: str) -> bool:
+    """Start the oldest waiting question as the chat's next turn, with no page following it.
+
+    Runs in a request's context, which is where the session and the stream
+    slot come from. A question that cannot start goes back in its place, for
+    the trader to send or remove.
+
+    Returns:
+        Whether a turn started.
+    """
+    item = agent_db.take_queued(conversation_id)
+    if item is None:
+        return False
+    body = {
+        **item["options"],
+        "message": item["content"],
+        "conversation_id": conversation_id,
+        "surface": "chat",
+    }
+
+    def start(ticket: stream_registry.StreamTicket):
+        session_user, api_key, error = _chat_preconditions(api_model=False)
+        if error:
+            return error
+        if session_user != username:
+            return _error(NOT_FOUND, 404)
+        return _start_chat_turn(ticket, session_user, api_key, body)
+
+    try:
+        response = _with_stream_slot(start)
+    except Exception:
+        logger.exception("Could not send a waiting question in conversation %s", conversation_id)
+        response = None
+    if isinstance(response, Response) and response.is_streamed:
+        response.close()
+        return True
+    agent_db.restore_queued(item)
+    logger.warning("A waiting question in conversation %s could not start", conversation_id)
+    return False
 
 
 def _persist_turn(recorder: _TurnRecorder, conversation_id: int, username: str) -> None:
@@ -4103,7 +4216,11 @@ def _chat_stream_body(ticket: stream_registry.StreamTicket):
     body, error = _json_body()
     if error:
         return error
+    return _start_chat_turn(ticket, username, api_key, body)
 
+
+def _start_chat_turn(ticket: stream_registry.StreamTicket, username: str, api_key: str, body: dict):
+    """Start one turn from a ``/chat/stream`` body: its SSE response, or an error response."""
     message = str(body.get("message") or "").strip()
     if not message:
         return _error("A message is required", 400)

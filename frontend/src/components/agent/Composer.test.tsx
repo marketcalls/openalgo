@@ -385,3 +385,56 @@ describe('the "+" menu', () => {
     expect(onSend.mock.calls[0][1].webSearch).toBe(false)
   })
 })
+
+describe('while a turn runs', () => {
+  it('keeps the message for when the answer ends, and clears the box', async () => {
+    const user = userEvent.setup()
+    const onSend = vi.fn()
+    const onQueue = vi.fn()
+    renderComposer(<Composer onSend={onSend} onStop={vi.fn()} onQueue={onQueue} running />)
+
+    await user.type(box(), 'and BANKNIFTY?{Enter}')
+
+    expect(onQueue).toHaveBeenCalledWith('and BANKNIFTY?', { webSearch: true })
+    expect(onSend).not.toHaveBeenCalled()
+    expect(box().value).toBe('')
+  })
+
+  it('offers a button for it beside Stop once there is text', async () => {
+    const user = userEvent.setup()
+    const onQueue = vi.fn()
+    renderComposer(<Composer onSend={vi.fn()} onStop={vi.fn()} onQueue={onQueue} running />)
+    expect(screen.queryByRole('button', { name: 'Send after this answer' })).toBeNull()
+
+    await user.type(box(), 'and BANKNIFTY?')
+    await user.click(screen.getByRole('button', { name: 'Send after this answer' }))
+
+    expect(onQueue).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('button', { name: 'Stop the running turn' })).toBeInTheDocument()
+  })
+
+  it('does not keep files, and says so', async () => {
+    const user = userEvent.setup()
+    const onQueue = vi.fn()
+    renderComposer(<Composer onSend={vi.fn()} onStop={vi.fn()} onQueue={onQueue} running />)
+
+    await user.upload(picker(), new File(['abc'], 'note.txt', { type: 'text/plain' }))
+    await screen.findByText('note.txt')
+    await user.type(box(), 'what is in this file{Enter}')
+
+    expect(onQueue).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent('Files cannot wait')
+    expect(box().value).toBe('what is in this file')
+  })
+
+  it('sends nothing on a surface that cannot keep a message', async () => {
+    const user = userEvent.setup()
+    const onSend = vi.fn()
+    renderComposer(<Composer onSend={onSend} onStop={vi.fn()} running />)
+
+    await user.type(box(), 'and BANKNIFTY?{Enter}')
+
+    expect(onSend).not.toHaveBeenCalled()
+    expect(box().value).toBe('and BANKNIFTY?')
+  })
+})
