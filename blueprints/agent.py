@@ -3089,12 +3089,16 @@ def compact_conversation(conversation_id: int):
     latest exchange stays word for word. An engine conversation is refused: its
     engine condenses its own session.
     """
-    _username, _row, error = _resolve_conversation(conversation_id)
+    username, row, error = _resolve_conversation(conversation_id)
     if error:
         return error
     body, error = _json_body()
     if error:
         return error
+    model_id = body.get("model_id")
+    if model_id in (None, "") and row.surface == "chat":
+        conversation = agent_db.conversation_to_dict(row)
+        model_id = bots.model_for(bots.of_conversation(conversation, username), conversation)
     if agent_db.conversation_engine_kinds([conversation_id]).get(conversation_id):
         return _error(
             "This chat runs on an engine, which condenses its own conversation when it needs to.",
@@ -3102,7 +3106,7 @@ def compact_conversation(conversation_id: int):
             {"kind": "input"},
         )
     try:
-        builder.resolve_model(body.get("model_id"))
+        builder.resolve_model(model_id)
     except builder.AgentBuildError as exc:
         return _build_error(exc)
     refusal = compaction.refusal_by_hand(conversation_id)
@@ -3116,9 +3120,9 @@ def compact_conversation(conversation_id: int):
         return _error(
             "There is nothing to summarize yet: this chat is still short.", 409, {"kind": "input"}
         )
-    row, reason = compaction.fold_now(conversation_id, body.get("model_id"))
-    if row is not None:
-        return _ok({"data": row})
+    folded, reason = compaction.fold_now(conversation_id, model_id)
+    if folded is not None:
+        return _ok({"data": folded})
     if reason == "busy":
         return _error(
             "A summary of this chat is already being written. Try again in a moment.",
@@ -4081,7 +4085,7 @@ def _chat_stream_body(ticket: stream_registry.StreamTicket):
         return gate
 
     conversation, opened_here, error = _open_conversation(
-        username, body.get("conversation_id"), message, surface, turn_bot.bot.id
+        username, body.get("conversation_id"), message, surface, turn_bot
     )
     if error:
         return error
@@ -4265,10 +4269,15 @@ def _fold_when_due(conversation_id: int, model_id: Any) -> Callable[[], None]:
 
 @dataclass(frozen=True)
 class _TurnBot:
-    """The bot a chat turn runs as, and the model it runs on (None: the default)."""
+    """The bot a chat turn runs as, and the model it runs on (None: the default).
+
+    ``own_model`` is the model a new chat keeps as its own: the one its first
+    request named, when that is not its bot's.
+    """
 
     bot: bots.Bot
     model_id: Any
+    own_model: int | None = None
 
     def sections(self) -> tuple[prompts.PromptSection, ...]:
         section = bots.section(self.bot)
@@ -4310,21 +4319,36 @@ def _turn_bot(username: str, body: dict, surface: str):
             return None, error
         bot = named
     asked = body.get("model_id")
-    model_id = asked if asked not in (None, "") else bots.model_for(bot, conversation)
-    return _TurnBot(bot, model_id), None
+    if asked in (None, ""):
+        return _TurnBot(bot, bots.model_for(bot, conversation)), None
+    own = _whole(asked) if conversation is None else None
+    return _TurnBot(bot, asked, own if own != bot.model_id else None), None
+
+
+def _whole(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    text = str(value).strip()
+    return int(text) if text.isdigit() else None
 
 
 def _open_conversation(
-    username: str, raw_id: Any, message: str, surface: str, bot_id: int | None = None
+    username: str, raw_id: Any, message: str, surface: str, turn_bot: _TurnBot | None = None
 ):
     """``(conversation, opened_here, error_response)`` for a chat turn.
 
     No ``conversation_id`` opens a new conversation titled from the message,
-    under ``bot_id``.
+    under ``turn_bot``'s bot and with its own model.
     """
     if raw_id in (None, ""):
         created, store_message = agent_db.create_conversation(
-            username, title=message[:80], surface=surface, bot_id=bot_id
+            username,
+            title=message[:80],
+            surface=surface,
+            bot_id=turn_bot.bot.id if turn_bot is not None else None,
+            model_id=turn_bot.own_model if turn_bot is not None else None,
         )
         if created is None:
             return None, True, _error(store_message or "Could not create the conversation", 500)
@@ -4381,7 +4405,7 @@ def _engine_chat_turn(
     raw_id = body.get("conversation_id")
     if raw_id not in (None, ""):
         conversation, _opened, error = _open_conversation(
-            username, raw_id, ask.message, "chat", ask.turn_bot.bot.id
+            username, raw_id, ask.message, "chat", ask.turn_bot
         )
         if error:
             return error
@@ -4401,7 +4425,7 @@ def _engine_chat_turn(
     opened_here = conversation is None
     if conversation is None:
         conversation, _opened, error = _open_conversation(
-            username, None, ask.message, "chat", ask.turn_bot.bot.id
+            username, None, ask.message, "chat", ask.turn_bot
         )
         if error:
             return error
@@ -4616,7 +4640,7 @@ def _chat_confirm_body(ticket: stream_registry.StreamTicket):
         conversation_id,
         username,
         ticket,
-        on_recorded=_fold_when_due(conversation_id, body.get("model_id")),
+        on_recorded=_fold_when_due(conversation_id, turn_bot.model_id),
     )
 
 

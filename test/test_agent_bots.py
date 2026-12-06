@@ -393,6 +393,18 @@ def chat(routes: types.SimpleNamespace, **body: Any) -> int:
 
 
 class TestRoutes:
+    def test_a_chat_has_a_page_address_of_its_own(self) -> None:
+        from flask import Flask
+
+        from blueprints.react_app import react_bp
+
+        app = Flask(__name__)
+        app.register_blueprint(react_bp)
+        pages = app.url_map.bind("localhost")
+
+        assert pages.match("/agent/c/42") == ("react.react_agent_chat", {"conversation_id": 42})
+        assert pages.match("/agent") == ("react.react_agent", {})
+
     def test_bots_are_created_listed_changed_and_deleted(self, routes: Any) -> None:
         status, created = call(routes, "post", "/bots", {"name": "Scalper", "may_trade": True})
         assert status == 201
@@ -466,6 +478,46 @@ class TestRoutes:
         chat(routes, bot_id=bot["id"], model_id=asked_for)
 
         assert routes.built[0][1]["model_id"] == asked_for
+
+    def test_a_new_chat_keeps_the_model_its_first_message_named(self, routes: Any) -> None:
+        bot = new_bot(model_id=model_row("bot-model"))
+        asked_for = model_row("asked-for")
+
+        chat(routes, bot_id=bot["id"], model_id=asked_for)
+        (row,) = agent_db.list_conversations(USER)
+        chat(routes, conversation_id=row["id"])
+
+        assert row["model_id"] == asked_for
+        assert [kwargs["model_id"] for _asked, kwargs in routes.built] == [asked_for, asked_for]
+
+    def test_a_new_chat_that_names_its_bots_model_follows_the_bot(self, routes: Any) -> None:
+        bot_model = model_row("bot-model")
+        bot = new_bot(model_id=bot_model)
+
+        chat(routes, bot_id=bot["id"], model_id=bot_model)
+
+        (row,) = agent_db.list_conversations(USER)
+        assert row["model_id"] is None
+
+    def test_a_summary_by_hand_is_written_by_the_chats_model(
+        self, routes: Any, monkeypatch: Any
+    ) -> None:
+        bot = new_bot(model_id=model_row("bot-model"))
+        chat_id = conversation(bot_id=bot["id"])
+        folded_with: list[Any] = []
+        monkeypatch.setattr(agent_routes.compaction, "refusal_by_hand", lambda _cid: None)
+        monkeypatch.setattr(agent_routes.builder, "resolve_model", lambda _model_id: None)
+
+        def fold_now(_cid: int, model_id: Any) -> tuple[dict, str]:
+            folded_with.append(model_id)
+            return {"id": 1}, "folded"
+
+        monkeypatch.setattr(agent_routes.compaction, "fold_now", fold_now)
+
+        status, body = call(routes, "post", f"/conversations/{chat_id}/compact", {})
+
+        assert status == 200, body
+        assert folded_with == [bot["model_id"]]
 
     def test_a_missing_bot_is_refused_before_a_chat_opens(self, routes: Any) -> None:
         response = routes.client.post(f"{API}/chat/stream", json={"message": "Hi", "bot_id": 999})

@@ -8,6 +8,24 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: bots on the chat page
+
+The chat page lists your bots, each with its chats under it, and makes and
+edits them.
+
+- **The sidebar is your bots.** The built-in bot comes first. Open a bot to see
+  its chats, and use its "+" to start a chat with it. "New bot" opens an empty
+  bot; it is saved only when you create it.
+- **The header names the chat's bot.** Click it to change the bot's
+  instructions, model, reasoning, tools, connectors, colour and whether it may
+  place orders, or to delete it.
+- **The model picker is per chat.** Its first row follows the bot's model; any
+  other model is kept on that chat. The page no longer remembers a model per
+  browser: a new chat starts on its bot's model, and the built-in bot's is the
+  default model in Agent settings. The chart panel still remembers its own.
+- **A chat has its own address**, `/agent/c/<id>`, so a reload or a link opens
+  it again.
+
 ### Agent: bots, on the server
 
 A bot is a name, instructions of its own, a model and the tools it may use. This

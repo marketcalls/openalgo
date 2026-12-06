@@ -2298,6 +2298,35 @@ in `POST /conversations`.
 | GET | `/conversations?bot_id=` | one bot's chats: its id, or `builtin` |
 | PUT | `/conversations/<id>/model` | the chat's own model, or null for its bot's |
 
+### The chat page
+
+The sidebar lists the bots, the built-in bot first, each with its chats under
+it, newest first. A bot's chats are fetched with `?bot_id=` when its row is
+opened, so a long history under a closed bot costs nothing; the bot of the chat
+on screen is always open. Six chats show, the rest behind "Show all", and the
+open chat stays in view past the first six. A row's "+" starts a new chat with
+that bot; nothing is stored until its first message, which carries `bot_id`.
+
+The header names the chat's bot and opens its settings, a side panel that also
+makes a new bot, which exists only once saved. "All tools" and "All
+connectors" store null, so whatever is added later is included; a chosen list
+starts from everything ticked. "May place orders" is its own switch.
+
+The model picker's first row is "Use {bot}'s model". A pick in a new chat goes
+with its first message, and the server keeps it on the chat when it differs
+from the bot's; a pick in an open chat is saved on the chat at once with `PUT
+/conversations/<id>/model`, and that row clears it. A summary by hand runs on
+the same model a turn would. The page keeps no model of its own: a new chat
+runs on its bot's model, and the built-in bot's is the default model.
+
+The open chat is in the address, `/agent/c/<id>`, so a reload, a link and the
+back button open it again; a new chat is `/agent`, or `/agent?bot=<id>`. A new
+chat's first answer gives it an id and the address takes it with a replace, so
+the chat on screen is never reloaded. A link to a chat that cannot be opened
+says so and leaves the address on the chat that is shown. Flask registers
+`/agent/c/<int:id>` like `/agent`, so a bookmark opened while logged out is not
+counted as a 404 toward an IP ban.
+
 ## HTTP surface
 
 All under `/agent/api`, all `@check_session_validity`, all behind a shared rate

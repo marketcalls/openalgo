@@ -1918,6 +1918,7 @@ def create_conversation(
     surface: str = "chat",
     agno_session_id: str | None = None,
     bot_id: int | None = None,
+    model_id: int | None = None,
 ) -> tuple[dict | None, str | None]:
     """Open a conversation on one surface.
 
@@ -1929,6 +1930,7 @@ def create_conversation(
         agno_session_id: The agno session this conversation is joined to, when
             it is already known.
         bot_id: The bot it belongs to, None for the built-in one.
+        model_id: Its own model, None to follow its bot's.
 
     Returns:
         ``(payload, error)``. Exactly one of the two is not None.
@@ -1942,6 +1944,7 @@ def create_conversation(
             surface=surface,
             agno_session_id=agno_session_id,
             bot_id=bot_id,
+            model_id=model_id,
         )
         db_session.add(row)
         db_session.commit()

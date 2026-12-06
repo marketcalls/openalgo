@@ -254,8 +254,10 @@ export interface UseAgentStreamOptions {
    * send open a new conversation in the same round trip.
    */
   conversationId?: number | null
-  /** The model row to run. Omitted means the configured default. */
+  /** The model row to run. Omitted means the chat's own, its bot's, or the default. */
   modelId?: number | null
+  /** The bot a new conversation opens under. Ignored once it has an id. */
+  botId?: number | null
   reasoningEffort?: ReasoningEffort | null
   /**
    * Whether this session is asking for order tools. The backend ANDs this with
@@ -640,6 +642,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
       const {
         surface: hookSurface = 'chat',
         modelId,
+        botId,
         reasoningEffort,
         tradingEnabled,
         getChartContext,
@@ -655,6 +658,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
         trading_enabled: Boolean(tradingEnabled),
       }
       if (modelId != null) body.model_id = modelId
+      if (botId != null && conversationIdRef.current === null) body.bot_id = botId
       if (reasoningEffort) body.reasoning_effort = reasoningEffort
       if (chartContext) body.chart_context = chartContext
 
