@@ -155,7 +155,11 @@ jobs:
             test/test_attribution_names.py \
             test/test_agent_vault.py \
             test/test_agent_compaction.py \
+<<<<<<< HEAD
             test/test_agent_turn_route.py \
+=======
+            test/test_agent_prompt_size.py \
+>>>>>>> origin/main
             -v --timeout=60
 
   # The web server launcher, booted for real. install/openalgo-gunicorn.sh is
