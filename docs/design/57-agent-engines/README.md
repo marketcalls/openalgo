@@ -1515,8 +1515,11 @@ documents.
 - **Review checklist** (in the guide): https and a stable host; median
   `initialize` under 2 s and tool calls under 5 s from India (NSE's stalls
   are the reason); `read` tools that truly change nothing; write tools named
-  for what they do; `use_for` and `caveats` within the prompt budget;
-  disclaimer and terms present; logo rules met; a support contact that
+  for what they do; `use_for` and `caveats` within the prompt budget, with
+  `caveats` naming what a trader might expect from the publisher that the
+  server does not hold (the model is told a server holds only what its line
+  names, and otherwise spends a tool listing finding out); disclaimer and terms
+  present; logo rules met; a support contact that
   answers.
 - **Delisting.** A module whose server stalls or misbehaves can be switched
   off by default or removed in a release, with a changelog stanza naming why.
