@@ -107,7 +107,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from services.agent import prompts
+from services.agent import page_reader, prompts
 from services.agent.tools import context_value
 from services.agent.tools.base import OpenAlgoToolkit, call_on_hub, dumps_capped
 from utils import real_threading
@@ -148,6 +148,9 @@ PROVIDER_TAVILY = "tavily"
 PROVIDER_PERPLEXITY = "perplexity"
 PROVIDER_FIRECRAWL = "firecrawl"
 PROVIDER_TINYFISH = "tinyfish"
+#: ``web_fetch`` reading the page from this server, keyless, after any keyed provider.
+PROVIDER_DIRECT = "direct"
+DIRECT_LABEL = "Reading it from this server"
 
 #: Providers that answer ``web_search`` with a list of links.
 LINK_PROVIDERS: frozenset[str] = frozenset(
@@ -181,6 +184,7 @@ SECRET_PREFIX = "websearch:"
 #: ``ag_setting`` keys. All optional; every one of them has a default here.
 SETTING_PROVIDER = "websearch_provider"
 SETTING_FETCH_PROVIDER = "webfetch_provider"
+SETTING_FETCH_DIRECT = "webfetch_direct"
 SETTING_PREFERRED_SOURCES = "websearch_preferred_sources"
 SETTING_PERPLEXITY_MODEL = "websearch_perplexity_model"
 SETTING_MAX_CALLS_PER_TURN = "websearch_max_calls_per_turn"
@@ -845,6 +849,20 @@ def _configured_fetch_provider() -> str:
         DEFAULT_FETCH_PROVIDER,
     )
     return DEFAULT_FETCH_PROVIDER
+
+
+def _direct_fetch_enabled() -> bool:
+    """Whether ``web_fetch`` may read a page from this server when no keyed provider does.
+
+    Returns:
+        True unless the operator switched it off.
+    """
+    value = _get_setting(SETTING_FETCH_DIRECT, "true").strip().lower()
+    return value not in ("0", "false", "off", "no")
+
+
+def _fetch_label(provider: str) -> str:
+    return DIRECT_LABEL if provider == PROVIDER_DIRECT else PROVIDER_LABELS[provider]
 
 
 def _provider_key(provider: str) -> str:
@@ -1748,10 +1766,50 @@ _LINK_SEARCH = MappingProxyType(
     }
 )
 
+
+def _direct_fetch(url: str, _api_key: str) -> ProviderOutcome:
+    """Read one page from this server, on the hub, through :mod:`page_reader`.
+
+    Args:
+        url: A URL that has already passed :func:`check_fetch_url`.
+        _api_key: Unused; the direct read needs no key.
+
+    Returns:
+        A :class:`ProviderOutcome` carrying ``text`` and ``title``.
+    """
+    started = time.monotonic()
+    try:
+        page = call_on_hub(
+            lambda: page_reader.read(url),
+            hub_wait=page_reader.DEADLINE_SECONDS + HUB_WAIT_MARGIN_SECONDS,
+        )
+    except (real_threading.HubQueueFull, TimeoutError):
+        return _busy_outcome(PROVIDER_DIRECT, "Web fetch")
+    except page_reader.PageUnreadable as exc:
+        return ProviderOutcome(ok=False, provider=PROVIDER_DIRECT, error=exc.message)
+    except Exception as exc:
+        logger.error("Direct page read failed: %s", type(exc).__name__)
+        return ProviderOutcome(
+            ok=False, provider=PROVIDER_DIRECT, error="The page could not be read."
+        )
+    logger.info(
+        "Direct read fetched %d character(s) in %d ms",
+        len(page.text),
+        int((time.monotonic() - started) * 1000),
+    )
+    text = page.text
+    if page.truncated:
+        text += "\n\n[The page is longer than this; the rest was not read.]"
+    return ProviderOutcome(
+        ok=True, provider=PROVIDER_DIRECT, text=text, title=page.title, final_url=page.final_url
+    )
+
+
 _PAGE_FETCH = MappingProxyType(
     {
         PROVIDER_FIRECRAWL: _firecrawl_fetch,
         PROVIDER_TINYFISH: _tinyfish_fetch,
+        PROVIDER_DIRECT: _direct_fetch,
     }
 )
 
@@ -2074,6 +2132,7 @@ class WebSearchToolkit(OpenAlgoToolkit):
         self.operator_history = redact(operator_history(context))
         self.link_provider = _configured_provider()
         self.fetch_provider = _configured_fetch_provider()
+        self.fetch_direct = _direct_fetch_enabled()
         # Per run, like the rest of the toolkit: the URLs a search of this run
         # returned (the only ones web_fetch accepts besides the operator's own)
         # and the pages already read, so reading on with offset is free.
@@ -2574,10 +2633,10 @@ class WebSearchToolkit(OpenAlgoToolkit):
                     "ok": False,
                     "error": "not_configured",
                     "message": (
-                        "Reading a page needs a Firecrawl or TinyFish key, and neither is stored in "
-                        "the agent settings. Tell the operator they can add one under Web search "
-                        "in the agent settings. Until then, answer from the search snippets and say "
-                        "the page itself was not read."
+                        "Reading a page needs a Firecrawl or TinyFish key, or reading pages from "
+                        "this server switched on, and neither is set. Tell the operator both are "
+                        "under Web search in the agent settings. Until then, answer from the search "
+                        "snippets and say the page itself was not read."
                     ),
                 }
             )
@@ -2606,7 +2665,7 @@ class WebSearchToolkit(OpenAlgoToolkit):
             self.budget.record_attempt()
             if index + 1 < len(providers):
                 notices.append(
-                    f"{outcome.error} {PROVIDER_LABELS[providers[index + 1][0]]} was tried instead."
+                    f"{outcome.error} {_fetch_label(providers[index + 1][0])} was tried instead."
                 )
 
         assert outcome is not None
@@ -2766,10 +2825,12 @@ class WebSearchToolkit(OpenAlgoToolkit):
         return max(0, int(offset))
 
     def _fetch_candidates(self) -> list[tuple[str, str]]:
-        """The fetch providers that hold a key, the configured one first.
+        """The fetch providers to try: those holding a key, the configured one first,
+        then the direct read unless it is switched off.
 
         Returns:
-            ``(provider, key)`` pairs. Empty when no fetch provider has a key.
+            ``(provider, key)`` pairs. Empty when no keyed provider has a key and
+            the direct read is off.
         """
         order = [self.fetch_provider] + [n for n in FETCH_PROVIDERS if n != self.fetch_provider]
         found: list[tuple[str, str]] = []
@@ -2777,6 +2838,8 @@ class WebSearchToolkit(OpenAlgoToolkit):
             key = _provider_key(name)
             if key:
                 found.append((name, key))
+        if self.fetch_direct:
+            found.append((PROVIDER_DIRECT, ""))
         return found
 
     def _fetch_payload(
