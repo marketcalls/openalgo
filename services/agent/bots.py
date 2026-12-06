@@ -18,6 +18,9 @@ from database import agent_db
 from services.agent import prompts
 from services.agent import tools as agent_tools
 from services.agent.tools import ToolContext
+from utils.logging import get_logger
+
+logger = get_logger(__name__)
 
 NAME_CHARS = 80
 DESCRIPTION_CHARS = 300
@@ -45,6 +48,8 @@ class Bot:
             toolkit is never listed: ``may_trade`` alone decides it.
         connectors: The connector keys it may reach, None for every enabled one.
         may_trade: Whether its runs may be offered the order tools at all.
+        paper: Whether its orders and account reads go to the sandbox, whatever
+            the platform's mode.
     """
 
     id: int | None
@@ -55,6 +60,7 @@ class Bot:
     toolkits: frozenset[str] | None = None
     connectors: frozenset[str] | None = None
     may_trade: bool = True
+    paper: bool = False
 
 
 BUILTIN = Bot(id=None, name=BUILTIN_NAME)
@@ -75,6 +81,7 @@ def from_row(row: Mapping[str, Any]) -> Bot:
         toolkits=_keys(row.get("toolkits")),
         connectors=_keys(row.get("connectors")),
         may_trade=bool(row.get("may_trade")),
+        paper=bool(row.get("paper")),
     )
 
 
@@ -111,16 +118,39 @@ def scoped(context: ToolContext, bot: Bot) -> ToolContext:
     """``context`` narrowed to what ``bot`` may use.
 
     The web and connector switches go off with their toolkits, which also keeps
-    their prompt sections and an engine's own web tools out of the run.
+    their prompt sections and an engine's own web tools out of the run. A paper
+    bot's run is a paper run, and never the other way round.
     """
     return replace(
         context,
+        paper=context.paper or bot.paper,
         trading_enabled=context.trading_enabled and bot.may_trade,
         web_search_enabled=context.web_search_enabled and may_use(bot, WEB_TOOLKIT),
         mcp_enabled=context.mcp_enabled and may_use(bot, MCP_TOOLKIT),
         toolkits=bot.toolkits | {ORDERS_TOOLKIT} if bot.toolkits is not None else None,
         connectors=bot.connectors,
     )
+
+
+def run_the_sandbox() -> None:
+    """Start the sandbox's execution engine and square-off scheduler for a paper bot.
+
+    The platform starts them with analyzer mode, and a paper bot on a live
+    platform needs them as much: they fill its pending orders and square off
+    its positions. Both starts do nothing when already running.
+    """
+    from sandbox.execution_thread import start_execution_engine
+    from sandbox.squareoff_thread import start_squareoff_scheduler
+
+    try:
+        started, message = start_execution_engine()
+        if not started:
+            logger.warning(
+                "The sandbox execution engine did not start for a paper bot: %s", message
+            )
+        start_squareoff_scheduler()
+    except Exception:
+        logger.exception("Could not start the sandbox for a paper bot")
 
 
 def section(bot: Bot) -> prompts.PromptSection | None:
@@ -200,6 +230,13 @@ def _connectors(values: Mapping[str, Any]) -> list[str] | None:
     return _key_list(values, "connectors", known)
 
 
+def _paper(values: Mapping[str, Any]) -> bool:
+    paper = values.get("paper", False)
+    if not isinstance(paper, bool):
+        raise ValueError("paper must be true or false")
+    return paper
+
+
 def _position(values: Mapping[str, Any]) -> int:
     position = values.get("position", 0)
     if isinstance(position, bool) or not isinstance(position, int):
@@ -219,6 +256,7 @@ _CHECKS: dict[str, Callable[[Mapping[str, Any]], Any]] = {
     "toolkits": lambda values: _key_list(values, "toolkits", frozenset(toolkit_choices())),
     "connectors": _connectors,
     "may_trade": lambda values: bool(values.get("may_trade", False)),
+    "paper": _paper,
     "position": _position,
 }
 

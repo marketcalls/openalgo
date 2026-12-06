@@ -697,6 +697,7 @@ def system_prompt(*, tools: TurnTools | None = None) -> str:
         read_tools=tools is not None,
         order_tools=tools is not None and tools.order_tools,
         analyzer_mode=tools is not None and tools.analyzer_mode,
+        paper=tools is not None and tools.paper,
         web=tools is not None and tools.web,
         extra_sections=tools.sections if tools is not None else (),
         toolkits=tools.toolkits if tools is not None else None,
@@ -713,6 +714,7 @@ class TurnTools:
         order_tools: The bridge offers order tools, each gated by the trader.
         analyzer_mode: The platform routed orders to the sandbox when the turn
             opened.
+        paper: The turn's bot trades on paper.
         web: The engine's own web tools are on this turn.
         toolkits: The toolkits the turn's bot may use, None for every one.
     """
@@ -721,6 +723,7 @@ class TurnTools:
     sections: tuple[prompts.PromptSection, ...]
     order_tools: bool = False
     analyzer_mode: bool = False
+    paper: bool = False
     web: bool = False
     toolkits: frozenset[str] | None = None
 
@@ -772,6 +775,7 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
         sections=sections,
         order_tools=order_tools,
         analyzer_mode=bool(context.analyzer_mode),
+        paper=context.paper,
         web=web,
         toolkits=context.toolkits,
     )

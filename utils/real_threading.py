@@ -40,6 +40,8 @@ import queue
 import sys
 import threading
 import time
+from contextvars import ContextVar
+from typing import Any
 
 from utils import runtime as _runtime
 from utils.runtime import is_monkey_patched
@@ -352,6 +354,32 @@ def start_hub_worker() -> bool:
     return True
 
 
+_carried: list[ContextVar[Any]] = []
+
+
+def carry_across_hub(var: ContextVar[Any]) -> None:
+    """Hand the caller's value of ``var`` to every call the hub runs for it.
+
+    The hub runs a queued call in its own green thread, which sees none of the
+    caller's context variables. ``var`` must have a default.
+    """
+    _carried.append(var)
+
+
+def _with_caller_values(fn):
+    values = [(var, var.get()) for var in _carried]
+
+    def call(*args, **kwargs):
+        tokens = [(var, var.set(value)) for var, value in values]
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            for var, token in reversed(tokens):
+                var.reset(token)
+
+    return call
+
+
 def run_on_hub(fn, *args, timeout, **kwargs):
     """Call ``fn(*args, **kwargs)`` in the green world and return its result.
 
@@ -381,6 +409,7 @@ def run_on_hub(fn, *args, timeout, **kwargs):
     if not _needs_marshal():
         return fn(*args, **kwargs)
 
+    fn = _with_caller_values(fn)
     done = Event()
     state_lock = Lock()
     box = {"state": "queued"}
@@ -429,6 +458,8 @@ def submit_to_hub(fn, *args, **kwargs) -> None:
     if not _needs_marshal():
         fn(*args, **kwargs)
         return
+
+    fn = _with_caller_values(fn)
 
     def task():
         try:

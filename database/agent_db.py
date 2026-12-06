@@ -301,6 +301,8 @@ class AgBot(Base):
     #: MCP connector keys the bot may reach; None means every enabled connector.
     connectors = Column(JSON, nullable=True)
     may_trade = Column(Boolean, nullable=False, default=False)
+    #: Its orders and account reads go to the sandbox, whatever the platform's mode.
+    paper = Column(Boolean, nullable=False, default=False)
     position = Column(Integer, nullable=False, default=0)
 
     created_at = Column(
@@ -2283,6 +2285,7 @@ BOT_FIELDS = (
     "toolkits",
     "connectors",
     "may_trade",
+    "paper",
     "position",
 )
 
@@ -2310,6 +2313,16 @@ def list_bots(user_id: str) -> list[dict]:
     except Exception:
         logger.exception("Could not list the agent bots of %s", user_id)
         return []
+
+
+def any_paper_bot() -> bool:
+    """Whether any bot trades on paper; False when the store cannot be read."""
+    try:
+        return db_session.query(AgBot.id).filter(AgBot.paper.is_(True)).first() is not None
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read whether any agent bot trades on paper")
+        return False
 
 
 def get_bot(bot_id: int, user_id: str) -> AgBot | None:
