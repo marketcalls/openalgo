@@ -111,6 +111,9 @@ class ErrorKind(StrEnum):
         PROVIDER: The upstream model provider refused or failed the call.
         TOOL: A tool raised in a way the run could not recover from.
         INTERNAL: Anything else, including a bug in this module.
+        LIMIT: An engine's plan reached its usage limit, so it cannot answer
+            until the limit resets.
+        SIGNED_OUT: An engine is not signed in on the machine running OpenAlgo.
     """
 
     CONFIG = "config"
@@ -118,6 +121,8 @@ class ErrorKind(StrEnum):
     PROVIDER = "provider"
     TOOL = "tool"
     INTERNAL = "internal"
+    LIMIT = "limit"
+    SIGNED_OUT = "signed_out"
 
 
 @dataclass(frozen=True, slots=True)

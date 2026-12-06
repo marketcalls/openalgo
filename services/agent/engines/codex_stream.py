@@ -79,7 +79,7 @@ from typing import Any
 
 from services.agent import stream as agent_stream
 from services.agent.catalog import input_window
-from services.agent.engines import bridge_calls, procs
+from services.agent.engines import bridge_calls, limits, procs
 from services.agent.engines.lines import decode_object
 from services.agent.engines.spec import EngineSpec
 from services.agent.engines.turn import Step, TurnRequest, Violation
@@ -1318,13 +1318,15 @@ class CodexStream:
 
     def _error_frame(self, text: str, info: object) -> Error:
         title = self._spec.title
+        if info == limits.CODEX_LIMIT_INFO or limits.USAGE_LIMIT.search(text):
+            return Error(message=limits.codex_sentence(title, text), kind=ErrorKind.LIMIT)
         if info == "unauthorized" or _SIGNED_OUT.search(text):
             return Error(
                 message=(
                     f"{title} is not signed in on the machine running OpenAlgo. Sign in to "
                     f"{title} in Agent settings, then send your message again."
                 ),
-                kind=ErrorKind.CONFIG,
+                kind=ErrorKind.SIGNED_OUT,
             )
         if not text.strip():
             return Error(

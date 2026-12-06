@@ -66,7 +66,14 @@ export type MessageRole = 'user' | 'assistant' | 'system' | 'tool' | 'compaction
 export type NoticeLevel = 'info' | 'warning' | 'error'
 
 /** Which layer failed, so the client can suggest the right fix. */
-export type ErrorKind = 'config' | 'input' | 'provider' | 'tool' | 'internal'
+export type ErrorKind =
+  | 'config'
+  | 'input'
+  | 'provider'
+  | 'tool'
+  | 'internal'
+  | 'limit'
+  | 'signed_out'
 
 /** What a paused tool call is waiting for. */
 export type RequirementKind = 'confirmation' | 'user_input' | 'external_execution'

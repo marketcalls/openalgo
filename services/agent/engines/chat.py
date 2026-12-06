@@ -615,7 +615,8 @@ def check_turn(
     spec, target = _spec_of(row)
     refusal = turn_refusal(spec)
     if refusal is not None:
-        raise EngineRefusal(refusal)
+        signed_out = refusal == _signed_out(spec)
+        raise EngineRefusal(refusal, kind=ErrorKind.SIGNED_OUT if signed_out else ErrorKind.CONFIG)
     unreadable = file_refusal(spec, files)
     if unreadable is not None:
         raise EngineRefusal(unreadable, kind=ErrorKind.INPUT)

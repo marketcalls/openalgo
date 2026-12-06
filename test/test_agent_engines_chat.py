@@ -846,26 +846,27 @@ def _changed(client, engines):
 
 
 @pytest.mark.parametrize(
-    "make,expected",
+    "make,kind,expected",
     [
-        (_off, "Claude Code is switched off for chats. Turn it on in Agent settings."),
-        (_signed_out, "Claude Code is signed out on the machine running OpenAlgo."),
-        (_outdated, "Claude Code 1.0.0 is older than"),
+        (_off, "config", "Claude Code is switched off for chats. Turn it on in Agent settings."),
+        (_signed_out, "signed_out", "Claude Code is signed out on the machine running OpenAlgo."),
+        (_outdated, "config", "Claude Code 1.0.0 is older than"),
         (
             _untested,
+            "config",
             "Run the safety test for Claude Code in Agent settings, before chatting with it.",
         ),
-        (_changed, "Claude Code changed since its safety test. Run Test again"),
+        (_changed, "config", "Claude Code changed since its safety test. Run Test again"),
     ],
 )
-def test_an_engine_that_cannot_answer_is_refused(client, engines, ready, make, expected):
+def test_an_engine_that_cannot_answer_is_refused(client, engines, ready, make, kind, expected):
     make(client, engines)
 
     status, _response, text = send(client, ready["id"])
 
     assert status == 400
     body = json.loads(text)
-    assert body["kind"] == "config" and body["message"].startswith(expected)
+    assert body["kind"] == kind and body["message"].startswith(expected)
     assert agent_db.list_conversations(USER) == []
     assert turn_dumps(engines.home) == []
 
@@ -876,7 +877,7 @@ def test_a_signed_out_turn_names_the_sign_in_command(client, engines, ready):
     _status, _response, text = send(client, ready["id"])
 
     error = next(frame for frame in parse(text) if frame["type"] == "error")
-    assert error["kind"] == "config"
+    assert error["kind"] == "signed_out"
     assert "auth login" in error["message"]
 
 
