@@ -622,7 +622,9 @@ class TestCompactRoute:
 
         assert status == 409 and "approval" in body["message"]
 
-    def test_an_engine_chat_is_refused(self, routes, monkeypatch):
+    def test_an_engine_chat_asked_with_an_api_model_is_refused_and_not_summarised(
+        self, routes, monkeypatch
+    ):
         conversation_id, _rows = chat_with(3)
         monkeypatch.setattr(
             agent_db, "conversation_engine_kinds", lambda ids: {ids[0]: "claude_code"}
@@ -630,7 +632,8 @@ class TestCompactRoute:
 
         status, body = self.post(routes, conversation_id)
 
-        assert status == 409 and "engine" in body["message"]
+        assert status == 409
+        assert body["message"] == "This chat runs on Claude Code. Pick its model, then compact."
         assert routes.model.asked == []
 
     def test_another_users_chat_is_not_found(self, routes):
