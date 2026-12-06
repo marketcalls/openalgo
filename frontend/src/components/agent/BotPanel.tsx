@@ -61,6 +61,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { BOT_COLORS, type BotColor, isBotColor } from '@/lib/agent/botColors'
 import { cn } from '@/lib/utils'
 import { BotAvatar } from './BotAvatar'
+import { BotHistory } from './BotHistory'
 
 /** The server's caps, so the form refuses what the route would. */
 const BOT_LIMITS = { name: 80, description: 300, instructions: 6000 } as const
@@ -218,6 +219,13 @@ function BotForm({ bot, onClose, onSaved, onDeleted }: BotFormProps) {
         <IdentityFields draft={draft} set={set} name={name} />
         <ModelFields draft={draft} set={set} />
         <ScopeFields draft={draft} set={set} toolkits={listing.data?.toolkits ?? []} />
+        {bot !== null && (
+          <BotHistory
+            botId={bot.id}
+            instructions={draft.instructions}
+            onUse={(text) => set('instructions', text)}
+          />
+        )}
         {error && (
           <p className="flex items-start gap-1.5 text-sm leading-relaxed text-destructive">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
