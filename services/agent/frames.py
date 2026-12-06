@@ -542,6 +542,22 @@ class QuickModel(Frame):
 
 
 @dataclass(frozen=True, slots=True)
+class BackupModel(Frame):
+    """The backup model answers this message because the chat's engine cannot.
+
+    Attributes:
+        model: The backup model's name, as the picker shows it.
+        reason: The engine's own sentence for why it cannot answer: its usage
+            limit, or that it is signed out.
+    """
+
+    FRAME_TYPE: ClassVar[str] = "backup_model"
+
+    model: str
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
 class Error(Frame):
     """The run failed. No further frames follow except a :class:`Done`.
 
@@ -596,6 +612,7 @@ FRAME_CLASSES: Mapping[str, type[Frame]] = MappingProxyType(
         Compaction.FRAME_TYPE: Compaction,
         Steered.FRAME_TYPE: Steered,
         QuickModel.FRAME_TYPE: QuickModel,
+        BackupModel.FRAME_TYPE: BackupModel,
         Error.FRAME_TYPE: Error,
         Done.FRAME_TYPE: Done,
     }
