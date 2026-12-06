@@ -643,7 +643,7 @@ class TestEngineRoute:
                 spec=spec, target=types.SimpleNamespace(model=None)
             ),
         )
-        monkeypatch.setattr(agent_routes.quick_model, "for_engine", lambda *_a: None)
+        monkeypatch.setattr(agent_routes.quick_model, "for_engine", lambda *_a, **_k: None)
         monkeypatch.setattr(engine_chat, "effort_for", lambda *_a: None)
         monkeypatch.setattr(agent_routes, "_engine_sign_in_command", lambda _kind: None)
         monkeypatch.setattr(engine_chat, "open_tools", open_tools)
