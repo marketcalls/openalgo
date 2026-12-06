@@ -297,6 +297,8 @@ export interface AgentSettings {
   backup_model_id: number
   /** Decimal string in US dollars. '0.00' is no limit, the default. */
   monthly_spend_limit_usd: string
+  /** A model reads finished chats for lasting facts the trader stated. Off by default. */
+  memory_notice: boolean
 }
 
 /**

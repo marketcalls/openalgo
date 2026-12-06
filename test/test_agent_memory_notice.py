@@ -20,6 +20,7 @@ from services.agent import memory, memory_notice, usage_ledger
 from services.agent import settings as agent_settings
 
 store = bot_tests.store
+routes = bot_tests.routes
 
 USER = bot_tests.USER
 TODAY = date(2026, 12, 7)
@@ -285,3 +286,30 @@ class TestWhenItRuns:
 
     def test_the_switch_ships_off(self) -> None:
         assert agent_settings.get_setting_defaults()[agent_settings.KEY_MEMORY_NOTICE] is False
+
+
+class TestTheChatRoute:
+    def test_a_turn_hands_its_chat_and_bot_to_noticing(
+        self, routes: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen: list[memory_notice.Chat | None] = []
+        monkeypatch.setattr(memory_notice, "after_turn", seen.append)
+        bot = bot_tests.new_bot()
+
+        bot_tests.chat(routes, bot_id=bot["id"])
+
+        (chat,) = seen
+        assert chat is not None and (chat.user_id, chat.bot_id) == (USER, bot["id"])
+        (listed, *_rest) = agent_db.list_conversations(USER)
+        assert chat.conversation_id == listed["id"]
+
+    def test_a_bot_that_keeps_no_memory_hands_nothing(
+        self, routes: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen: list[memory_notice.Chat | None] = []
+        monkeypatch.setattr(memory_notice, "after_turn", seen.append)
+        bot = bot_tests.new_bot(toolkits=["market"])
+
+        bot_tests.chat(routes, bot_id=bot["id"])
+
+        assert seen == [None]
