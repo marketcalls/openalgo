@@ -38,7 +38,7 @@ from sqlalchemy.exc import OperationalError
 import blueprints.agent as agent_routes
 from database import agent_db, agent_engines_db
 from limiter import limiter
-from services.agent import prompts
+from services.agent import memory_notice, prompts
 from services.agent import settings as agent_settings
 from services.agent.engines import bridge_host, claude_stream, confinement, discovery, procs
 from services.agent.engines import chat as engine_chat
@@ -225,6 +225,24 @@ def open_streams() -> int:
 # ---------------------------------------------------------------------------
 # A conversation
 # ---------------------------------------------------------------------------
+
+
+def test_a_recorded_reply_hands_its_chat_to_noticing_with_no_model_of_its_own(
+    client, engines, ready, monkeypatch
+):
+    seen: list[memory_notice.Chat | None] = []
+    handed = threading.Event()
+
+    def after_turn(chat: memory_notice.Chat | None) -> None:
+        seen.append(chat)
+        handed.set()
+
+    monkeypatch.setattr(memory_notice, "after_turn", after_turn)
+
+    status, _response, text = send(client, ready["id"])
+
+    assert status == 200 and handed.wait(10)
+    assert seen == [memory_notice.Chat(parse(text)[0]["conversation_id"], USER, None)]
 
 
 def test_a_reply_streams_and_a_reload_shows_the_conversation(client, engines, ready):
