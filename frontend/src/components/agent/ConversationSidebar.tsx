@@ -50,10 +50,8 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
-  Search,
   Settings2,
   Trash2,
-  X,
 } from 'lucide-react'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
@@ -68,7 +66,6 @@ import {
   type ListConversationsParams,
   listBots,
   listConversations,
-  type MessageHit,
 } from '@/api/agent'
 import {
   AlertDialog,
@@ -81,14 +78,13 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { hydrateMessages } from '@/lib/agent/hydrate'
+import { formatRelative } from '@/lib/agent/relativeTime'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import { cn } from '@/lib/utils'
-import { formatRelative } from '@/lib/agent/relativeTime'
 import { BotAvatar } from './BotAvatar'
-import { isSearching, MessageSearchResults } from './MessageSearchResults'
+import { ChatSearch } from './ChatSearch'
 
 /** Where the collapsed preference is remembered, namespaced like every oa- key. */
 const COLLAPSED_KEY = 'oa-agent-sidebar-collapsed'
@@ -235,7 +231,6 @@ export function ConversationSidebar({
   const [openError, setOpenError] = useState<string | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<Conversation | null>(null)
-  const [search, setSearch] = useState('')
   const activeKey = sectionKey(activeBotId)
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set([activeKey]))
   // The bot of the chat on screen is always open, so its row is never hidden.
@@ -259,7 +254,8 @@ export function ConversationSidebar({
     queryFn: listBots,
     staleTime: 30_000,
   })
-  const { bots, builtin } = listing.data ?? NO_BOTS
+  const botListing = listing.data ?? NO_BOTS
+  const { bots, builtin } = botListing
   const sections = useMemo<Section[]>(
     () => [
       { id: null, name: builtin.name, color: null, bot: null },
@@ -333,21 +329,6 @@ export function ConversationSidebar({
     },
   })
 
-  const openHit = useCallback(
-    (hit: MessageHit) => {
-      setSearch('')
-      if (hit.conversation_id === activeId) onFocusMessage?.(hit.message_id)
-      else void handleOpen(hit.conversation_id, hit.message_id)
-    },
-    [activeId, handleOpen, onFocusMessage]
-  )
-
-  const botName = useCallback(
-    (botId: number | null) =>
-      (botId === null ? null : bots.find((bot) => bot.id === botId)?.name) ?? builtin.name,
-    [bots, builtin.name]
-  )
-
   const toggle = useCallback((id: number | null) => {
     const key = sectionKey(id)
     setOpened((current) => {
@@ -420,18 +401,15 @@ export function ConversationSidebar({
         </Button>
       </div>
 
-      <SearchBox value={search} onChange={setSearch} />
-
-      <div className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-2">
-        {isSearching(search) ? (
-          <MessageSearchResults
-            query={search}
-            surface={surface}
-            botName={botName}
-            busy={busy}
-            onOpen={openHit}
-          />
-        ) : listing.isPending ? (
+      <ChatSearch
+        surface={surface}
+        bots={botListing}
+        activeId={activeId}
+        busy={busy}
+        onOpenChat={handleOpen}
+        onFocusMessage={onFocusMessage}
+      >
+        {listing.isPending ? (
           <div className="space-y-1.5 px-0.5 pt-1">
             {Array.from({ length: SKELETON_ROWS }, (_, index) => (
               <Skeleton key={`row-${index}`} className="h-9 w-full" />
@@ -479,7 +457,7 @@ export function ConversationSidebar({
             )}
           </>
         )}
-      </div>
+      </ChatSearch>
 
       {(openError || deleteError) && (
         <p className="shrink-0 border-t border-border px-3 py-2 text-[11px] leading-relaxed text-destructive">
@@ -710,44 +688,6 @@ interface ChatRowProps {
   busy: boolean
   onOpen: (id: number) => void
   onDelete: (conversation: Conversation) => void
-}
-
-function SearchBox({ value, onChange }: { value: string; onChange: (next: string) => void }) {
-  return (
-    <div className="relative mx-2 mb-1.5 shrink-0">
-      <Search
-        className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
-        aria-hidden
-      />
-      <Input
-        type="search"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape' && value) {
-            event.preventDefault()
-            onChange('')
-          }
-        }}
-        placeholder="Search chats"
-        aria-label="Search chats"
-        className="h-8 px-8 [&::-webkit-search-cancel-button]:hidden"
-      />
-      {value && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          className="absolute top-1/2 right-0.5 size-7 -translate-y-1/2 text-muted-foreground"
-          onClick={() => onChange('')}
-          aria-label="Clear the search"
-          title="Clear"
-        >
-          <X className="h-3.5 w-3.5" aria-hidden />
-        </Button>
-      )}
-    </div>
-  )
 }
 
 function ChatRow({ conversation, active, opening, busy, onOpen, onDelete }: ChatRowProps) {

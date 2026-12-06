@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MessageHit } from '@/api/agent'
 import { render, screen } from '@/test/test-utils'
-import { MessageSearchResults } from './MessageSearchResults'
+import { MessageSearchResults } from './ChatSearch'
 
 const api = vi.hoisted(() => ({ hits: [] as MessageHit[], fails: false }))
 
