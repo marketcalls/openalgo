@@ -62,7 +62,10 @@ ASK_SCHEMA: Mapping[str, Any] = {
             "items": {
                 "type": "object",
                 "properties": {
-                    "question": {"type": "string", "description": "The question, as the trader reads it."},
+                    "question": {
+                        "type": "string",
+                        "description": "The question, as the trader reads it.",
+                    },
                     "header": {
                         "type": "string",
                         "description": "A label of a word or two for it, such as Expiry.",

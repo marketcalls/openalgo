@@ -209,7 +209,10 @@ def test_a_run_ends_with_the_question_and_asks_the_model_nothing_more():
     sink = viz_sink.new_sink()
     agent = Agent(model=scripted_model(calls), tools=[toolkit(sink)])
 
-    events = [type(event).__name__ for event in agent.run("Sell my straddle", stream=True, stream_events=True)]
+    events = [
+        type(event).__name__
+        for event in agent.run("Sell my straddle", stream=True, stream_events=True)
+    ]
 
     assert calls == ["request"]
     assert "RunPausedEvent" not in events and events[-1] == "RunCompletedEvent"
