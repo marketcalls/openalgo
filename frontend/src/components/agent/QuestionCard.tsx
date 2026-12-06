@@ -55,6 +55,7 @@ export function QuestionCard({ set, onAnswer }: QuestionCardProps) {
   const current = questions[index]
   const draft = drafts[index] ?? EMPTY
   const multi = current.multiSelect === true
+  const chosen = new Set(draft.picked)
   const oneTap = questions.length === 1 && !multi && current.options.length > 0
   const answered = questions.map((_, at) => answersOf(drafts[at]).length > 0)
 
@@ -124,7 +125,7 @@ export function QuestionCard({ set, onAnswer }: QuestionCardProps) {
             <OptionButton
               key={option.label}
               option={option}
-              picked={draft.picked.includes(option.label)}
+              picked={chosen.has(option.label)}
               onPick={() => choose(option.label)}
             />
           ))}
