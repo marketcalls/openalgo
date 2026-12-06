@@ -283,6 +283,8 @@ export interface AgentSettings {
   mcp_enabled: boolean
   /** A short message with nothing to act on goes to the provider's quick model. Off by default. */
   quick_model: boolean
+  /** Decimal string in US dollars. '0.00' is no limit, the default. */
+  monthly_spend_limit_usd: string
 }
 
 /**
@@ -294,11 +296,28 @@ export interface AgentSettings {
  * a string; send an empty string to clear `system_prompt`.
  */
 export type AgentSettingsUpdate = Partial<
-  Omit<AgentSettings, 'max_order_value' | 'max_price_deviation_pct' | 'max_funds_utilization_pct'>
+  Omit<
+    AgentSettings,
+    | 'max_order_value'
+    | 'max_price_deviation_pct'
+    | 'max_funds_utilization_pct'
+    | 'monthly_spend_limit_usd'
+  >
 > & {
   max_order_value?: string | number
   max_price_deviation_pct?: string | number
   max_funds_utilization_pct?: string | number
+  monthly_spend_limit_usd?: string | number
+}
+
+/** This IST calendar month of the usage ledger, from `GET /agent/api/usage`. */
+export interface AgentUsageMonth {
+  /** `YYYY-MM`. */
+  month: string
+  /** What API models billed per token cost this month, in US dollars. */
+  spent_usd: number
+  /** Metered answers on a model with no published price, missing from `spent_usd`. */
+  unpriced: number
 }
 
 export interface AgentSettingsResponse {
@@ -1111,6 +1130,12 @@ export async function getSettings(): Promise<AgentSettingsResponse> {
   return { data: response.data.data, defaults: response.data.defaults }
 }
 
+/** What the agent has spent this month, for the monthly limit's meter. */
+export async function getUsage(): Promise<AgentUsageMonth> {
+  const response = await webClient.get<{ data: AgentUsageMonth }>(`${AGENT_API_BASE}/usage`)
+  return response.data.data
+}
+
 /**
  * Persist a partial settings update and return the full settings after it.
  */
@@ -1793,6 +1818,7 @@ export const agentQueryKeys = {
   models: () => [...agentQueryKeys.all, 'models'] as const,
   model: (id: number) => [...agentQueryKeys.models(), id] as const,
   settings: () => [...agentQueryKeys.all, 'settings'] as const,
+  usage: () => [...agentQueryKeys.all, 'usage'] as const,
   // One key for the whole web search config. Every mutation here (provider,
   // tunables, a stored key, a passing test that updates a key's last use)
   // answers with the same refreshed object, so one cache entry stays correct

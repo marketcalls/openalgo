@@ -18,6 +18,16 @@ fix, live in [docs/releases](releases/).
 - A switch under Web search in the agent settings turns it off. A PDF link is
   answered with how to attach the file, so the model can read it whole.
 
+### Agent: a monthly spend limit for API models
+
+- **Agent settings has a monthly spend limit**, in US dollars, with this
+  month's spend beside it. Once the month's spend on API models billed per
+  token reaches it, a new message to one of them is refused with the figures
+  and the day the limit resets. An answer already running finishes.
+- ChatGPT plan models and engines are not counted and keep answering.
+- At 80% of the limit, the next answer opens with a warning, once a month.
+- Off by default. Months follow India time.
+
 ### Agent: attach PDF files
 
 - **PDFs** can be attached in an API chat on a model that reads them (GPT-4o,

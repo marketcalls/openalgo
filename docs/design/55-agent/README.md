@@ -44,6 +44,7 @@ services/agent/
   builder.py            Agent construction + the tool factory
   stream.py             real-thread bridge; agno events -> frames
   usage_ledger.py       what each answer and summary used, kept by IST month
+  spend_cap.py          the monthly limit on metered spend, checked before a turn
   frames.py             the wire contract, standalone, no agno import
   viz_sink.py           per-run side channel a viz tool's payload travels on
   attachments.py        files the operator adds to a turn
@@ -783,6 +784,20 @@ calendar month, and only `metered` usage is money spent: a plan turn and an
 engine turn are booked with their tokens and no cost. `GET /agent/api/usage`
 returns the month. Not booked yet: the browser's realtime voice session, which
 talks to the provider directly, and the model Test.
+
+**The monthly spend limit** (`monthly_spend_limit_usd`, zero by default, which
+is no limit; `services/agent/spend_cap.py`) is checked before an API-model chat
+turn opens its conversation row, so a refused turn leaves nothing behind. Once
+the month's metered spend reaches it, a new turn on a metered model is refused
+with 409 `config`, naming the spend, the limit and the day it resets. Plan
+models and engines still answer, because the limit cannot save money on a
+subscription; a turn already running finishes, and resuming after an approval
+and summarising a chat are never refused. An unreadable ledger refuses rather
+than guess, while an unreadable settings store leaves the limit unknown and
+refuses nothing. At 80% the turn's stream opens with a `warning` notice, once
+a month for each run of the app. Usage on a model with no published price is
+not in the spend, and the settings row says how many answers that was. A
+queued question refused by the limit goes back in its place.
 
 Four measured agno behaviours the translator must handle:
 

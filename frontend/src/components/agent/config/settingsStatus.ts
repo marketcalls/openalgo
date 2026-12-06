@@ -117,6 +117,28 @@ export function voiceStatus(config: VoiceConfig | undefined): {
   return { status: { tone: 'ready', text: 'On' }, action: 'Manage' }
 }
 
+const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
+
+/**
+ * The monthly spend limit's line.
+ *
+ * @param limit - The stored limit in dollars; zero is no limit.
+ * @param spent - This month's metered spend, or undefined before it is read.
+ */
+export function spendStatus(limit: number, spent: number | undefined): RowStatus {
+  if (limit <= 0) {
+    return {
+      tone: null,
+      text: spent === undefined ? 'Off' : `Off. ${usd.format(spent)} spent this month`,
+    }
+  }
+  if (spent === undefined) return { tone: null, text: `${usd.format(limit)} a month` }
+  return {
+    tone: spent >= limit ? 'attention' : 'ready',
+    text: `${usd.format(spent)} of ${usd.format(limit)} this month`,
+  }
+}
+
 export function webSearchStatus(config: WebSearchConfig | undefined): RowStatus {
   if (!config) return { tone: null, text: 'Checking' }
   const provider = config.providers.find((entry) => entry.id === config.provider)

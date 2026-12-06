@@ -72,6 +72,7 @@ from services.agent import (
     prompts,
     providers,
     quick_model,
+    spend_cap,
     usage_ledger,
 )
 from services.agent import settings as agent_settings
@@ -86,7 +87,16 @@ from services.agent.engines import discovery as engine_discovery
 from services.agent.engines import run as engine_run
 from services.agent.engines.chat import ENGINE_MODEL_REFUSED, ENGINE_PROVIDER_KIND
 from services.agent.engines.spec import EngineSpec, UnknownEngine, current_platform, get_spec
-from services.agent.frames import SSE_HEADERS, Compaction, Question, QuickModel, Steered, sse
+from services.agent.frames import (
+    SSE_HEADERS,
+    Compaction,
+    Notice,
+    NoticeLevel,
+    Question,
+    QuickModel,
+    Steered,
+    sse,
+)
 from services.agent.providers import litellm_model_id, pdf_capable, reasoning_capable
 from services.agent.safety import audit
 from services.agent.tools import ToolContext
@@ -4432,6 +4442,9 @@ def _start_chat_turn(ticket: stream_registry.StreamTicket, username: str, api_ke
     gate = _api_model_gate(surface)
     if gate is not None:
         return gate
+    spend = _spend_verdict(body.get("model_id"))
+    if spend.refusal is not None:
+        return _error(spend.refusal, 409, {"kind": "config"})
 
     conversation, opened_here, error = _open_conversation(
         username, body.get("conversation_id"), message, surface, turn_bot
@@ -4553,7 +4566,7 @@ def _start_chat_turn(ticket: stream_registry.StreamTicket, username: str, api_ke
     )
 
     return _stream_response(
-        _announced(history, chunks, quick),
+        _announced(history, chunks, quick, warning=spend.notice),
         recorder,
         conversation_id,
         username,
@@ -4604,16 +4617,35 @@ def _announced(
     history: compaction.History | None,
     chunks: Iterable[str],
     quick: quick_model.Quick | None = None,
+    *,
+    warning: str | None = None,
 ) -> Iterator[str]:
     """The turn's frames, after a ``compaction`` frame for a summary the chat has not
-    shown and a ``quick_model`` frame when the quick model answers."""
+    shown, a ``quick_model`` frame when the quick model answers and a warning notice."""
     if history is not None and history.unseen and history.fold_id is not None:
         yield sse(
             Compaction(by=history.by, message_id=history.fold_id, summary=history.summary or "")
         )
     if quick is not None:
         yield sse(QuickModel(model=quick.label))
+    if warning is not None:
+        yield sse(Notice(level=NoticeLevel.WARNING, message=warning))
     yield from chunks
+
+
+def _spend_verdict(model_id: Any) -> spend_cap.Verdict:
+    """What the monthly spend limit says about an API turn on ``model_id``.
+
+    A model that does not resolve is let through, to be refused by the build
+    with the reason it does not resolve.
+    """
+    if not spend_cap.limited():
+        return spend_cap.Verdict()
+    try:
+        resolved = builder.resolve_model(model_id)
+    except builder.AgentBuildError:
+        return spend_cap.Verdict()
+    return spend_cap.check(resolved.litellm_id)
 
 
 def _fold_when_due(conversation_id: int, model_id: Any) -> Callable[[], None]:

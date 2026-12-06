@@ -117,6 +117,8 @@ KEY_VOICE_IDLE_TIMEOUT_SECONDS = "voice_idle_timeout_seconds"
 KEY_MCP_ENABLED = "mcp_enabled"
 # A short message with nothing to act on goes to the provider's quick model.
 KEY_QUICK_MODEL = "quick_model"
+# US dollars that API models billed per token may spend in one IST calendar month.
+KEY_MONTHLY_SPEND_LIMIT_USD = "monthly_spend_limit_usd"
 
 
 @dataclass(frozen=True)
@@ -217,6 +219,9 @@ _SPEC: Mapping[str, _Field] = MappingProxyType(
         # reads the default until the operator turns it off.
         KEY_MCP_ENABLED: _Field("bool", True),
         KEY_QUICK_MODEL: _Field("bool", False),
+        # Zero is no limit, the default: a fresh install has spent nothing and
+        # the operator has said nothing about a budget.
+        KEY_MONTHLY_SPEND_LIMIT_USD: _Field("money", Decimal("0"), minimum=Decimal("0")),
     }
 )
 
@@ -2223,6 +2228,19 @@ def is_quick_model_enabled(*, fresh: bool = False) -> bool:
     if values is _EMPTY:
         return False
     return bool(_typed(values, KEY_QUICK_MODEL))
+
+
+def get_monthly_spend_limit(*, fresh: bool = False) -> Decimal | None:
+    """The month's limit on metered model spend, in US dollars.
+
+    Returns:
+        The limit, zero when there is none, or None when the store cannot be
+        read and the limit is not known.
+    """
+    values = _load_all(fresh=fresh)
+    if values is _EMPTY:
+        return None
+    return Decimal(_typed(values, KEY_MONTHLY_SPEND_LIMIT_USD))
 
 
 def is_mcp_enabled(*, fresh: bool = True) -> bool:
