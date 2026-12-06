@@ -23,8 +23,11 @@ NAME_CHARS = 80
 DESCRIPTION_CHARS = 300
 INSTRUCTIONS_CHARS = 6000
 COLOR_CHARS = 20
+MAX_BOTS = 50
 BUILTIN_NAME = "OpenAlgo"
 SECTION_KEY = "bot"
+WEB_TOOLKIT = "websearch"
+MCP_TOOLKIT = "mcp"
 
 
 @dataclass(frozen=True)
@@ -97,11 +100,22 @@ def model_for(bot: Bot, conversation: Mapping[str, Any] | None) -> int | None:
     return moved if moved is not None else bot.model_id
 
 
+def may_use(bot: Bot, toolkit: str) -> bool:
+    """Whether ``bot`` may use the toolkit keyed ``toolkit``."""
+    return bot.toolkits is None or toolkit in bot.toolkits
+
+
 def scoped(context: ToolContext, bot: Bot) -> ToolContext:
-    """``context`` narrowed to what ``bot`` may use."""
+    """``context`` narrowed to what ``bot`` may use.
+
+    The web and connector switches go off with their toolkits, which also keeps
+    their prompt sections and an engine's own web tools out of the run.
+    """
     return replace(
         context,
         trading_enabled=context.trading_enabled and bot.may_trade,
+        web_search_enabled=context.web_search_enabled and may_use(bot, WEB_TOOLKIT),
+        mcp_enabled=context.mcp_enabled and may_use(bot, MCP_TOOLKIT),
         toolkits=bot.toolkits,
         connectors=bot.connectors,
     )
@@ -152,8 +166,12 @@ def _key_list(values: Mapping[str, Any], field: str, known: frozenset[str]) -> l
     return sorted(set(raw))
 
 
-def _model(values: Mapping[str, Any]) -> int | None:
-    raw = values.get("model_id")
+def checked_model(raw: Any) -> int | None:
+    """``raw`` as an enabled model's id; None stays None, the default model.
+
+    Raises:
+        ValueError: ``raw`` is not a whole number or names no enabled model.
+    """
     if raw is None:
         return None
     if isinstance(raw, bool) or not isinstance(raw, int):
@@ -194,7 +212,7 @@ _CHECKS: dict[str, Callable[[Mapping[str, Any]], Any]] = {
         values, "instructions", INSTRUCTIONS_CHARS, required=False
     ),
     "color": lambda values: _text(values, "color", COLOR_CHARS, required=False),
-    "model_id": _model,
+    "model_id": lambda values: checked_model(values.get("model_id")),
     "reasoning_effort": _effort,
     "toolkits": lambda values: _key_list(values, "toolkits", frozenset(toolkit_choices())),
     "connectors": _connectors,

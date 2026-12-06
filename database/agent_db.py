@@ -52,6 +52,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -1965,8 +1966,18 @@ def get_conversation(conversation_id: int, user_id: str) -> AgConversation | Non
         return None
 
 
+@dataclass(frozen=True)
+class OfBot:
+    """Conversations of one bot: ``bot_id`` None is the built-in bot."""
+
+    bot_id: int | None
+
+
 def list_conversations(
-    user_id: str, surface: str | Sequence[str] | None = None, limit: int = 100
+    user_id: str,
+    surface: str | Sequence[str] | None = None,
+    limit: int = 100,
+    of_bot: OfBot | None = None,
 ) -> list[dict]:
     """A user's conversations, most recently updated first.
 
@@ -1977,6 +1988,7 @@ def list_conversations(
             questions into the same thread list, and listing only `chat` there
             hid every spoken session an operator had ever had.
         limit: Maximum rows to return.
+        of_bot: Restrict to one bot's conversations; None lists every bot's.
 
     Returns:
         A list of conversation dicts.
@@ -1987,6 +1999,12 @@ def list_conversations(
             query = query.filter(AgConversation.surface == surface)
         elif surface:
             query = query.filter(AgConversation.surface.in_(list(surface)))
+        if of_bot is not None:
+            query = query.filter(
+                AgConversation.bot_id.is_(None)
+                if of_bot.bot_id is None
+                else AgConversation.bot_id == of_bot.bot_id
+            )
         rows = (
             query.order_by(AgConversation.updated_at.desc(), AgConversation.id.desc())
             .limit(limit)
@@ -2058,6 +2076,7 @@ def set_conversation_model(
         return None, "Could not change the conversation's model"
 
 
+BOT_NOT_FOUND = "Bot not found"
 BOT_FIELDS = (
     "name",
     "description",
@@ -2134,7 +2153,7 @@ def update_bot(
     try:
         row = get_bot(bot_id, user_id)
         if row is None:
-            return None, "Bot not found"
+            return None, BOT_NOT_FOUND
         for field, value in values.items():
             if field in BOT_FIELDS:
                 setattr(row, field, value)
@@ -2156,7 +2175,7 @@ def delete_bot(bot_id: int, user_id: str) -> tuple[bool, str | None]:
     try:
         row = get_bot(bot_id, user_id)
         if row is None:
-            return False, "Bot not found"
+            return False, BOT_NOT_FOUND
         db_session.query(AgConversation).filter_by(bot_id=bot_id, user_id=user_id).update(
             {AgConversation.bot_id: None}, synchronize_session=False
         )

@@ -1,0 +1,581 @@
+"""Bots: what is stored, what a bot's run is offered and taught, and the routes.
+
+Every agent table lives in a scratch SQLite file. No test calls a model: the
+chat route's agent and stream are stubbed and record what they were given.
+"""
+
+from __future__ import annotations
+
+import re
+import types
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from agent_engines_harness import agent_app, scratch_agent_db, signed_in
+
+import blueprints.agent as agent_routes
+from database import agent_db, agent_engines_db
+from limiter import limiter
+from services.agent import bots, prompts
+from services.agent import tools as agent_tools
+from services.agent.engines import chat as engine_chat
+from services.agent.engines.chat import TurnTools
+from services.agent.mcp import prompt as mcp_prompt
+from services.agent.mcp import registry
+from services.agent.tools import ToolContext
+from utils import stream_registry
+
+USER = "bots-tests"
+OTHER = "someone-else"
+API = "/agent/api"
+DONE = 'data: {"type": "done", "reason": "stop"}\n\n'
+NO_BRIDGE: Any = None
+
+
+@pytest.fixture
+def store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
+    _session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
+    yield
+    cleanup()
+
+
+def connector(key: str) -> Any:
+    spec = types.SimpleNamespace(
+        key=key,
+        title=key.upper(),
+        use_for=f"{key} data",
+        description="",
+        caveats="",
+        provider="",
+        surfaces=("chat",),
+    )
+    return types.SimpleNamespace(spec=spec, enabled=True, asks_approval=False)
+
+
+@pytest.fixture
+def two_connectors(monkeypatch: pytest.MonkeyPatch) -> None:
+    pinned = (connector("alpha"), connector("beta"))
+    monkeypatch.setattr(registry, "connectors", lambda: pinned)
+
+
+def model_row(name: str = "gpt-test", **extra: Any) -> int:
+    created, failure = agent_db.create_model(
+        {"provider_kind": "openai", "model_name": name, "display_name": name, **extra}
+    )
+    assert created is not None, failure
+    return int(created["id"])
+
+
+def new_bot(user: str = USER, **values: Any) -> dict:
+    created, failure = agent_db.create_bot(
+        user, bots.checked({"name": "Options desk", **values}, creating=True)
+    )
+    assert created is not None, failure
+    return created
+
+
+def conversation(user: str = USER, bot_id: int | None = None) -> int:
+    created, failure = agent_db.create_conversation(user, title="t", bot_id=bot_id)
+    assert created is not None, failure
+    return int(created["id"])
+
+
+def context(**values: Any) -> ToolContext:
+    asked: dict[str, Any] = {
+        "conversation_id": 7,
+        "trading_enabled": True,
+        "web_search_enabled": True,
+        "mcp_enabled": True,
+    }
+    return ToolContext(api_key="k", **{**asked, **values})
+
+
+@pytest.mark.usefixtures("store")
+class TestStore:
+    def test_a_bot_is_listed_only_to_its_owner_in_its_order(self) -> None:
+        second = new_bot(name="Second", position=2)
+        first = new_bot(name="First", position=1)
+        new_bot(OTHER, name="Theirs")
+
+        assert [row["id"] for row in agent_db.list_bots(USER)] == [first["id"], second["id"]]
+        assert agent_db.get_bot(first["id"], OTHER) is None
+
+    def test_a_new_bot_may_not_trade_and_uses_every_tool(self) -> None:
+        created = new_bot()
+
+        assert created["may_trade"] is False
+        assert created["toolkits"] is None
+        assert created["connectors"] is None
+        assert created["model_id"] is None
+
+    def test_an_update_changes_only_the_fields_it_names(self) -> None:
+        created = new_bot(instructions="Watch NIFTY.")
+
+        updated, failure = agent_db.update_bot(
+            created["id"], USER, bots.checked({"name": "Renamed"}, creating=False)
+        )
+
+        assert failure is None and updated is not None
+        assert updated["name"] == "Renamed"
+        assert updated["instructions"] == "Watch NIFTY."
+
+    def test_deleting_a_bot_keeps_its_chats_under_the_built_in_bot(self) -> None:
+        created = new_bot()
+        kept = conversation(bot_id=created["id"])
+
+        assert agent_db.delete_bot(created["id"], USER) == (True, None)
+
+        row = agent_db.get_conversation(kept, USER)
+        assert row is not None and row.bot_id is None
+        assert agent_db.delete_bot(created["id"], USER) == (False, agent_db.BOT_NOT_FOUND)
+
+    def test_somebody_else_cannot_change_or_delete_a_bot(self) -> None:
+        created = new_bot()
+
+        assert agent_db.update_bot(created["id"], OTHER, {"name": "x"}) == (
+            None,
+            agent_db.BOT_NOT_FOUND,
+        )
+        assert agent_db.delete_bot(created["id"], OTHER) == (False, agent_db.BOT_NOT_FOUND)
+
+    def test_the_chat_list_filters_by_bot(self) -> None:
+        created = new_bot()
+        mine = conversation(bot_id=created["id"])
+        builtin = conversation()
+
+        def ids(of_bot: agent_db.OfBot | None) -> set[int]:
+            return {row["id"] for row in agent_db.list_conversations(USER, of_bot=of_bot)}
+
+        assert ids(agent_db.OfBot(created["id"])) == {mine}
+        assert ids(agent_db.OfBot(None)) == {builtin}
+        assert ids(None) == {mine, builtin}
+
+    def test_a_chat_keeps_its_own_model_until_set_back(self) -> None:
+        chat = conversation()
+        model_id = model_row()
+
+        moved, failure = agent_db.set_conversation_model(chat, USER, model_id)
+        assert failure is None and moved is not None and moved["model_id"] == model_id
+
+        back, _failure = agent_db.set_conversation_model(chat, USER, None)
+        assert back is not None and back["model_id"] is None
+
+
+@pytest.mark.usefixtures("store")
+class TestChecked:
+    def test_a_name_is_required(self) -> None:
+        with pytest.raises(ValueError, match="name is required"):
+            bots.checked({"name": "  "}, creating=True)
+
+    def test_instructions_are_capped(self) -> None:
+        with pytest.raises(ValueError, match="instructions is longer"):
+            bots.checked(
+                {"name": "x", "instructions": "a" * (bots.INSTRUCTIONS_CHARS + 1)}, creating=True
+            )
+
+    def test_a_toolkit_that_does_not_exist_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="toolkits names what does not exist: nope"):
+            bots.checked({"name": "x", "toolkits": ["market", "nope"]}, creating=True)
+
+    def test_a_toolkit_of_another_surface_is_refused(self) -> None:
+        chart_only = {
+            spec.key
+            for spec in agent_tools.registered_specs()
+            if agent_tools.SURFACE_CHAT not in spec.surfaces
+        }
+        for key in chart_only:
+            with pytest.raises(ValueError, match="does not exist"):
+                bots.checked({"name": "x", "toolkits": [key]}, creating=True)
+
+    @pytest.mark.usefixtures("two_connectors")
+    def test_a_connector_that_does_not_exist_is_refused(self) -> None:
+        assert bots.checked({"name": "x", "connectors": ["beta", "alpha"]}, creating=True)[
+            "connectors"
+        ] == ["alpha", "beta"]
+        with pytest.raises(ValueError, match="connectors names what does not exist: gamma"):
+            bots.checked({"name": "x", "connectors": ["gamma"]}, creating=True)
+
+    def test_a_model_must_be_enabled(self) -> None:
+        enabled = model_row("on")
+        disabled = model_row("off", enabled=False)
+
+        assert bots.checked({"name": "x", "model_id": enabled}, creating=True)["model_id"] == (
+            enabled
+        )
+        with pytest.raises(ValueError, match="no enabled model"):
+            bots.checked({"name": "x", "model_id": disabled}, creating=True)
+        with pytest.raises(ValueError, match="model's id"):
+            bots.checked({"name": "x", "model_id": True}, creating=True)
+
+    def test_an_effort_must_be_known(self) -> None:
+        with pytest.raises(ValueError, match="reasoning_effort"):
+            bots.checked({"name": "x", "reasoning_effort": "max"}, creating=True)
+
+    def test_an_update_checks_only_what_it_names(self) -> None:
+        assert bots.checked({"may_trade": True}, creating=False) == {"may_trade": True}
+
+
+class TestScope:
+    def test_the_built_in_bot_leaves_the_context_alone(self) -> None:
+        asked = context()
+
+        scoped = bots.scoped(asked, bots.BUILTIN)
+
+        assert scoped == asked
+
+    def test_a_bot_offers_only_its_toolkits(self) -> None:
+        bot = bots.Bot(id=1, name="b", toolkits=frozenset({"market", "symbols"}), may_trade=True)
+
+        keys = {spec.key for spec in agent_tools.select_specs(bots.scoped(context(), bot))}
+
+        assert keys == {"market", "symbols"}
+
+    def test_a_bot_that_may_not_trade_never_gets_the_order_tools(self) -> None:
+        bot = bots.Bot(id=1, name="b", may_trade=False)
+
+        scoped = bots.scoped(context(), bot)
+
+        assert scoped.trading_enabled is False
+        assert "orders" not in {spec.key for spec in agent_tools.select_specs(scoped)}
+
+    def test_may_trade_never_turns_trading_on(self) -> None:
+        bot = bots.Bot(id=1, name="b", may_trade=True)
+
+        assert bots.scoped(context(trading_enabled=False), bot).trading_enabled is False
+
+    def test_without_their_toolkits_the_web_and_connector_switches_go_off(self) -> None:
+        bot = bots.Bot(id=1, name="b", toolkits=frozenset({"market"}))
+
+        scoped = bots.scoped(context(), bot)
+
+        assert scoped.web_search_enabled is False
+        assert scoped.mcp_enabled is False
+
+    @pytest.mark.usefixtures("two_connectors")
+    def test_a_bot_reaches_only_its_connectors_and_is_taught_only_those(self) -> None:
+        offered = registry.connectors_for_surface("chat", frozenset({"beta"}))
+        section = mcp_prompt.mcp_prompt_section("chat", connectors=frozenset({"beta"}))
+
+        assert [item.spec.key for item in offered] == ["beta"]
+        assert section is not None
+        assert "- beta (BETA)" in section.body
+        assert "alpha" not in section.body
+        assert mcp_prompt.mcp_prompt_section("chat", connectors=frozenset()) is None
+
+
+def tool_owners(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, str]:
+    _session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
+    owners: dict[str, str] = {}
+    try:
+        for surface in sorted(agent_tools.ALL_SURFACES):
+            asked = context(surface=surface, mcp_enabled=False)
+            for spec in agent_tools.select_specs(asked):
+                for toolkit in agent_tools.build_toolkits(asked, only={spec.key}):
+                    for name in toolkit.functions:
+                        owners.setdefault(name, spec.key)
+    finally:
+        cleanup()
+    return owners
+
+
+def every_section_a_bot_is_taught() -> list[prompts.PromptSection]:
+    found: list[prompts.PromptSection] = []
+    pending = [
+        *prompts.sections_for(agent_tools.SURFACE_CHAT),
+        prompts.ENGINE_SDK_SECTION,
+        prompts.ENGINE_BRIDGE_SDK_SECTION,
+    ]
+    while pending:
+        section = pending.pop()
+        if section not in found:
+            found.append(section)
+        if section.fallback is not None:
+            pending.append(section.fallback)
+    return found
+
+
+class TestPromptTies:
+    def test_each_section_is_tied_to_the_toolkits_whose_tools_it_names(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        owners = tool_owners(monkeypatch, tmp_path)
+        assert len(owners) > 20
+
+        for section in every_section_a_bot_is_taught():
+            named = {name for name in owners if re.search(rf"\b{re.escape(name)}\b", section.body)}
+            assert section.toolkits == {owners[name] for name in named}, (
+                f"{section.key} names {sorted(named)}"
+            )
+
+    def test_a_bot_without_a_sections_toolkits_is_not_taught_it(self) -> None:
+        text = prompts.build_system_prompt(toolkits=frozenset({"market"}))
+
+        assert prompts.INDICATORS_SECTION.title not in text
+        assert prompts.OPENUI_LANG_SECTION.title not in text
+        assert prompts.SDK_GUIDE_TOOL not in text
+        assert prompts.OPENALGO_SDK_SECTION.title in text
+
+    def test_every_toolkit_keeps_the_prompt_as_it_was(self) -> None:
+        every = prompts.build_system_prompt(toolkits=frozenset(bots.toolkit_choices()))
+
+        assert every == prompts.build_system_prompt()
+
+    def test_an_engine_bot_without_the_sdk_guide_gets_the_reference(self) -> None:
+        text = prompts.build_engine_system_prompt(read_tools=True, toolkits=frozenset({"market"}))
+
+        assert prompts.SDK_GUIDE_TOOL not in text
+        assert "the `openalgo` SDK is the only supported way" in text
+
+    def test_the_bot_section_carries_its_instructions_and_name(self) -> None:
+        bot = bots.Bot(id=3, name="Options desk", instructions="  Only talk about options.  ")
+
+        section = bots.section(bot)
+
+        assert section is not None
+        assert section.title == "YOU ARE OPTIONS DESK"
+        assert section.body == "Only talk about options."
+        assert bots.section(bots.BUILTIN) is None
+        assert bots.section(bots.Bot(id=3, name="x", instructions=" ")) is None
+
+
+@pytest.fixture
+def routes(monkeypatch: pytest.MonkeyPatch, store: None) -> Iterator[types.SimpleNamespace]:
+    """The agent blueprint with a default API model whose agent and stream are stubbed."""
+    monkeypatch.setattr(limiter, "enabled", False)
+    monkeypatch.setattr(agent_routes, "_openalgo_api_key", lambda _username: "oa-test-key")
+    stream_registry._reset_for_tests()
+    built: list[tuple[ToolContext, dict]] = []
+
+    def build_agent(asked: ToolContext, **kwargs: Any) -> object:
+        built.append((asked, kwargs))
+        return object()
+
+    monkeypatch.setattr(agent_routes.builder, "build_agent", build_agent)
+    monkeypatch.setattr(agent_routes.agent_stream, "stream_run", lambda *_a, **_k: iter([DONE]))
+    default = model_row("default-model")
+    assert agent_db.record_model_test(default, True) == (True, None)
+    assert agent_db.set_default_model(default) == (True, None)
+    client = signed_in(agent_app(), USER)
+    yield types.SimpleNamespace(client=client, built=built, default=default)
+    stream_registry._reset_for_tests()
+
+
+def call(routes: types.SimpleNamespace, method: str, path: str, body: Any = None) -> Any:
+    response = getattr(routes.client, method)(f"{API}{path}", json=body)
+    return response.status_code, response.get_json(silent=True)
+
+
+def chat(routes: types.SimpleNamespace, **body: Any) -> int:
+    response = routes.client.post(f"{API}/chat/stream", json={"message": "Hello", **body})
+    assert response.status_code == 200, response.get_data(as_text=True)
+    response.get_data()
+    return response.status_code
+
+
+class TestRoutes:
+    def test_bots_are_created_listed_changed_and_deleted(self, routes: Any) -> None:
+        status, created = call(routes, "post", "/bots", {"name": "Scalper", "may_trade": True})
+        assert status == 201
+        bot_id = created["data"]["id"]
+
+        status, listed = call(routes, "get", "/bots")
+        assert status == 200
+        assert [row["name"] for row in listed["data"]] == ["Scalper"]
+        assert listed["builtin"] == {"id": None, "name": bots.BUILTIN_NAME}
+        assert "market" in listed["toolkits"]
+
+        status, changed = call(routes, "patch", f"/bots/{bot_id}", {"toolkits": ["market"]})
+        assert status == 200 and changed["data"]["toolkits"] == ["market"]
+
+        assert call(routes, "delete", f"/bots/{bot_id}")[0] == 200
+        assert call(routes, "delete", f"/bots/{bot_id}")[0] == 404
+
+    def test_a_bad_bot_is_refused_with_the_reason(self, routes: Any) -> None:
+        status, body = call(routes, "post", "/bots", {"name": "x", "toolkits": ["nope"]})
+
+        assert status == 400
+        assert "nope" in body["message"]
+
+    def test_a_chat_opened_with_a_bot_runs_as_that_bot(self, routes: Any) -> None:
+        model_id = model_row("bot-model")
+        bot = new_bot(
+            instructions="Only options.",
+            toolkits=["market", "options"],
+            model_id=model_id,
+            reasoning_effort="high",
+        )
+
+        chat(routes, bot_id=bot["id"], trading_enabled=True)
+
+        (asked, kwargs) = routes.built[0]
+        assert asked.toolkits == {"market", "options"}
+        assert asked.trading_enabled is False
+        assert kwargs["model_id"] == model_id
+        assert kwargs["reasoning_effort"] == "high"
+        assert [section.key for section in kwargs["extra_sections"]] == [bots.SECTION_KEY]
+        (row,) = agent_db.list_conversations(USER, of_bot=agent_db.OfBot(bot["id"]))
+        assert row["bot_id"] == bot["id"]
+
+    def test_a_chat_keeps_its_bot_and_its_own_model_on_later_turns(self, routes: Any) -> None:
+        bot = new_bot(model_id=model_row("bot-model"))
+        chat_id = conversation(bot_id=bot["id"])
+        own = model_row("own-model")
+        assert agent_db.set_conversation_model(chat_id, USER, own)[0] is not None
+
+        chat(routes, conversation_id=chat_id)
+
+        (asked, kwargs) = routes.built[0]
+        assert kwargs["model_id"] == own
+        assert asked.trading_enabled is False
+
+    def test_the_built_in_bot_runs_on_the_default_model_with_every_tool(self, routes: Any) -> None:
+        chat(routes)
+
+        (asked, kwargs) = routes.built[0]
+        assert asked.toolkits is None
+        assert asked.connectors is None
+        assert kwargs["model_id"] is None
+        assert kwargs["extra_sections"] == ()
+
+    def test_a_model_named_in_the_request_still_wins(self, routes: Any) -> None:
+        bot = new_bot(model_id=model_row("bot-model"))
+        asked_for = model_row("asked-for")
+
+        chat(routes, bot_id=bot["id"], model_id=asked_for)
+
+        assert routes.built[0][1]["model_id"] == asked_for
+
+    def test_a_missing_bot_is_refused_before_a_chat_opens(self, routes: Any) -> None:
+        response = routes.client.post(f"{API}/chat/stream", json={"message": "Hi", "bot_id": 999})
+
+        assert response.status_code == 404
+        assert agent_db.list_conversations(USER) == []
+
+    def test_the_chat_list_filters_by_bot(self, routes: Any) -> None:
+        bot = new_bot()
+        mine = conversation(bot_id=bot["id"])
+        builtin = conversation()
+
+        _status, of_bot = call(routes, "get", f"/conversations?bot_id={bot['id']}")
+        _status, of_builtin = call(routes, "get", "/conversations?bot_id=builtin")
+        status, _body = call(routes, "get", "/conversations?bot_id=x")
+
+        assert [row["id"] for row in of_bot["data"]] == [mine]
+        assert [row["id"] for row in of_builtin["data"]] == [builtin]
+        assert status == 400
+
+    def test_a_chat_moves_to_another_model_and_back(self, routes: Any) -> None:
+        chat_id = conversation()
+        other = model_row("other")
+
+        status, moved = call(routes, "put", f"/conversations/{chat_id}/model", {"model_id": other})
+        assert status == 200 and moved["data"]["model_id"] == other
+
+        status, back = call(routes, "put", f"/conversations/{chat_id}/model", {"model_id": None})
+        assert status == 200 and back["data"]["model_id"] is None
+
+    def test_a_chat_on_an_engine_cannot_move_to_an_api_model(self, routes: Any) -> None:
+        chat_id = conversation()
+        assert agent_engines_db.pin_conversation(chat_id, "claude_code") is not None
+
+        status, body = call(
+            routes, "put", f"/conversations/{chat_id}/model", {"model_id": model_row("api")}
+        )
+
+        assert status == 409
+        assert body["message"] == engine_chat.pin_sentence("claude_code", None)
+
+    def test_somebody_elses_chat_cannot_be_moved(self, routes: Any) -> None:
+        chat_id = conversation(OTHER)
+
+        status, _body = call(routes, "put", f"/conversations/{chat_id}/model", {"model_id": None})
+
+        assert status == 404
+
+    def test_an_approval_resumes_as_the_chats_bot(self, routes: Any, monkeypatch: Any) -> None:
+        model_id = model_row("bot-model")
+        bot = new_bot(model_id=model_id, toolkits=["market", "orders"], may_trade=True)
+        chat_id = conversation(bot_id=bot["id"])
+        question, _failure = agent_db.add_message(chat_id, "user", "Buy one lot")
+        assert question is not None
+        notices = [{"type": "confirm", "tool": "place_order"}, {"type": "run", "run_id": "paused"}]
+        answer, _failure = agent_db.add_message(chat_id, "assistant", "", notices=notices)
+        assert answer is not None
+        monkeypatch.setattr(
+            agent_routes.agent_stream, "stream_continue", lambda *_a, **_k: iter([DONE])
+        )
+
+        response = routes.client.post(
+            f"{API}/chat/confirm",
+            json={
+                "conversation_id": chat_id,
+                "run_id": "paused",
+                "session_id": "session-1",
+                "decisions": {"call-1": True},
+                "trading_enabled": True,
+            },
+        )
+
+        assert response.status_code == 200, response.get_data(as_text=True)
+        response.get_data()
+        ((asked, kwargs),) = routes.built
+        assert kwargs["model_id"] == model_id
+        assert asked.toolkits == {"market", "orders"}
+
+
+class TestEngineRoute:
+    def test_an_engine_chat_opened_with_a_bot_is_scoped_and_taught_as_that_bot(
+        self, routes: Any, monkeypatch: Any
+    ) -> None:
+        created, failure = agent_db.create_model(
+            {
+                "provider_kind": "engine",
+                "model_name": "claude_code/default",
+                "display_name": "Claude Code",
+            }
+        )
+        assert created is not None, failure
+        bot = new_bot(
+            model_id=created["id"], instructions="Only options.", toolkits=["market", "options"]
+        )
+        seen: dict[str, Any] = {}
+        spec = types.SimpleNamespace(kind="claude_code")
+
+        def open_tools(asked: ToolContext, _spec: Any, *, orders: bool) -> TurnTools:
+            seen["context"] = asked
+            return TurnTools(bridge=NO_BRIDGE, sections=())
+
+        def claim(_turn: Any, **kwargs: Any) -> None:
+            seen["tools"] = kwargs["tools"]
+            raise engine_chat.EngineRefusal("stopped before the engine", status=503)
+
+        monkeypatch.setattr(
+            engine_chat,
+            "check_turn",
+            lambda *_a, **_k: types.SimpleNamespace(
+                spec=spec, target=types.SimpleNamespace(model=None)
+            ),
+        )
+        monkeypatch.setattr(agent_routes.quick_model, "for_engine", lambda *_a: None)
+        monkeypatch.setattr(engine_chat, "effort_for", lambda *_a: None)
+        monkeypatch.setattr(agent_routes, "_engine_sign_in_command", lambda _kind: None)
+        monkeypatch.setattr(engine_chat, "open_tools", open_tools)
+        monkeypatch.setattr(engine_chat, "claim", claim)
+
+        response = routes.client.post(
+            f"{API}/chat/stream", json={"message": "Hello", "bot_id": bot["id"]}
+        )
+
+        assert response.status_code == 503
+        assert seen["context"].toolkits == {"market", "options"}
+        assert seen["context"].web_search_enabled is False
+        assert [section.key for section in seen["tools"].sections] == [bots.SECTION_KEY]
+
+    def test_an_engine_turns_prompt_follows_its_toolkits(self) -> None:
+        scoped = TurnTools(bridge=NO_BRIDGE, sections=(), toolkits=frozenset({"market"}))
+        every = TurnTools(bridge=NO_BRIDGE, sections=())
+
+        assert prompts.SDK_GUIDE_TOOL not in engine_chat.system_prompt(tools=scoped)
+        assert prompts.SDK_GUIDE_TOOL in engine_chat.system_prompt(tools=every)
