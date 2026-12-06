@@ -953,8 +953,8 @@ def compact_now(
     """Have the conversation's engine condense its session now, and store the divider.
 
     Claude Code writes the summary into a fork of the session, which the chat
-    resumes from once the fork reports its ``compact_boundary``; Codex condenses
-    its thread in place (``thread/compact/start``). The run is claimed like a
+    resumes from once the run ends cleanly after the fork's ``compact_boundary``;
+    Codex condenses its thread in place (``thread/compact/start``). The run is claimed like a
     chat turn, so no answer runs beside it, and holds the conversation until the
     divider is stored, so it lands before the next question.
 
