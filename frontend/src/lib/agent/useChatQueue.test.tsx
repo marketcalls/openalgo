@@ -91,7 +91,9 @@ describe('useChatQueue', () => {
 
     act(() => result.current.queue('And BANKNIFTY?', { trading_enabled: false, web_search: false }))
 
-    await waitFor(() => expect(result.current.items.map((entry) => entry.content)).toEqual(['And BANKNIFTY?']))
+    await waitFor(() =>
+      expect(result.current.items.map((entry) => entry.content)).toEqual(['And BANKNIFTY?'])
+    )
     expect(api.queued).toEqual([
       { trading_enabled: false, web_search: false, message: 'And BANKNIFTY?' },
     ])

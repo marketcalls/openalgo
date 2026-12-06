@@ -493,43 +493,13 @@ export function Composer({
             </DropdownMenu>
             {controls}
           </div>
-          {running ? (
-            <div className="flex shrink-0 items-center gap-1">
-              {onQueue && hasText && (
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant="secondary"
-                  onClick={submit}
-                  aria-label="Send after this answer"
-                  title="Send after this answer"
-                >
-                  <ListPlus className="h-3.5 w-3.5" aria-hidden />
-                </Button>
-              )}
-              <Button
-                type="button"
-                size="icon-sm"
-                variant="outline"
-                onClick={onStop}
-                aria-label="Stop the running turn"
-                title="Stop"
-              >
-                <Square className="h-3.5 w-3.5 fill-current" aria-hidden />
-              </Button>
-            </div>
-          ) : (
-            <Button
-              type="button"
-              size="icon-sm"
-              onClick={submit}
-              disabled={disabled || !hasText}
-              aria-label="Send the message"
-              title="Send"
-            >
-              <Send className="h-3.5 w-3.5" aria-hidden />
-            </Button>
-          )}
+          <SendControls
+            running={running}
+            canQueue={Boolean(onQueue) && hasText}
+            canSend={!disabled && hasText}
+            onSubmit={submit}
+            onStop={onStop}
+          />
         </div>
       </div>
 
@@ -556,17 +526,75 @@ export function Composer({
         {running ? (
           <span className="inline-flex items-center gap-1.5">
             <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
-            {onQueue
-              ? 'Running. Enter keeps your message for when it ends.'
-              : 'Running. Stop ends the turn on the server, not just here.'}
+            {onQueue ? RUNNING_QUEUES : RUNNING_STOPS}
           </span>
-        ) : attachments.length > 0 && !hasText ? (
-          'A file is not a question. Say what you want done with it.'
         ) : (
-          'Enter to send, Shift and Enter for a new line.'
+          idleHint(attachments.length > 0, hasText)
         )}
         {!webSearch && <span className="ml-2">Web search is off for this conversation.</span>}
       </p>
+    </div>
+  )
+}
+
+const RUNNING_QUEUES = 'Running. Enter keeps your message for when it ends.'
+const RUNNING_STOPS = 'Running. Stop ends the turn on the server, not just here.'
+
+function idleHint(hasFiles: boolean, hasText: boolean): string {
+  return hasFiles && !hasText
+    ? 'A file is not a question. Say what you want done with it.'
+    : 'Enter to send, Shift and Enter for a new line.'
+}
+
+interface SendControlsProps {
+  running: boolean
+  /** A running turn with text in the box that can wait for it. */
+  canQueue: boolean
+  canSend: boolean
+  onSubmit: () => void
+  onStop: () => void
+}
+
+/** Send when idle; Stop, and keep for later when there is text, while a turn runs. */
+function SendControls({ running, canQueue, canSend, onSubmit, onStop }: SendControlsProps) {
+  if (!running) {
+    return (
+      <Button
+        type="button"
+        size="icon-sm"
+        onClick={onSubmit}
+        disabled={!canSend}
+        aria-label="Send the message"
+        title="Send"
+      >
+        <Send className="h-3.5 w-3.5" aria-hidden />
+      </Button>
+    )
+  }
+  return (
+    <div className="flex shrink-0 items-center gap-1">
+      {canQueue && (
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="secondary"
+          onClick={onSubmit}
+          aria-label="Send after this answer"
+          title="Send after this answer"
+        >
+          <ListPlus className="h-3.5 w-3.5" aria-hidden />
+        </Button>
+      )}
+      <Button
+        type="button"
+        size="icon-sm"
+        variant="outline"
+        onClick={onStop}
+        aria-label="Stop the running turn"
+        title="Stop"
+      >
+        <Square className="h-3.5 w-3.5 fill-current" aria-hidden />
+      </Button>
     </div>
   )
 }

@@ -102,9 +102,12 @@ def test_deleting_a_chat_deletes_its_waiting_questions(store):
 
 def test_a_run_paused_for_approval_sends_nothing(monkeypatch):
     sent: list[tuple[int, str]] = []
-    monkeypatch.setattr(
-        agent_routes, "_drain_queue", lambda chat, user: sent.append((chat, user)) or True
-    )
+
+    def drain(chat: int, user: str) -> bool:
+        sent.append((chat, user))
+        return True
+
+    monkeypatch.setattr(agent_routes, "_drain_queue", drain)
     turn = live_turns.LiveTurn(7, USER, keep_unwatched=True)
 
     turn.append('data: {"type": "confirm", "run_id": "run-1", "requirements": []}\n\n')
