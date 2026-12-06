@@ -76,6 +76,21 @@ class TurnImage:
 
 
 @dataclass(frozen=True)
+class TurnDocument:
+    """A PDF the trader attached, sent to the engine beside the message.
+
+    Attributes:
+        name: Its filename, a label the engine is shown.
+        mime: ``application/pdf``.
+        data: Its bytes, base64-encoded.
+    """
+
+    name: str
+    mime: str
+    data: str
+
+
+@dataclass(frozen=True)
 class TurnRequest:
     """One engine turn, as the chat route asks for it.
 
@@ -86,6 +101,7 @@ class TurnRequest:
         message: The trader's text for this turn, with the blocks of any
             text files attached to it.
         images: The images attached to the message, in order.
+        documents: The PDFs attached to the message, in order.
         system_prompt: ``prompts.build_engine_system_prompt(...)``.
         user_message_id: The stored ``ag_message`` row of ``message``, carried
             on the ``start`` frame.
@@ -118,6 +134,7 @@ class TurnRequest:
     message: str
     system_prompt: str
     images: tuple[TurnImage, ...] = ()
+    documents: tuple[TurnDocument, ...] = ()
     user_message_id: int | str = ""
     model: str | None = None
     effort: str | None = None
@@ -134,9 +151,13 @@ class TurnRequest:
         if self.session_id is not None and not _SESSION_ID.fullmatch(self.session_id):
             raise ValueError("bad engine session id")
         if self.compact and (
-            self.session_id is None or self.bridge is not None or self.web or self.images
+            self.session_id is None
+            or self.bridge is not None
+            or self.web
+            or self.images
+            or self.documents
         ):
-            raise ValueError("a compaction resumes a session and has no tools or images")
+            raise ValueError("a compaction resumes a session and has no tools or files")
 
 
 @dataclass(frozen=True)

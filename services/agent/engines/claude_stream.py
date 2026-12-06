@@ -51,6 +51,7 @@ from services.agent.engines.spec import EngineSpec
 from services.agent.engines.turn import (
     BridgeMount,
     Step,
+    TurnDocument,
     TurnImage,
     TurnRequest,
     Violation,
@@ -272,15 +273,21 @@ def turn_args(
     return args
 
 
-def user_message(text: str, ident: str | None = None, images: Sequence[TurnImage] = ()) -> bytes:
+def user_message(
+    text: str,
+    ident: str | None = None,
+    images: Sequence[TurnImage] = (),
+    documents: Sequence[TurnDocument] = (),
+) -> bytes:
     """One NDJSON user message for ``--input-format stream-json``.
 
     ``ident`` is the message's uuid, which ``--replay-user-messages`` repeats
     when a model call takes the message in. ``images`` follow the text as
-    base64 ``image`` blocks, which Claude Code 2.1.337 reads.
+    base64 ``image`` blocks and ``documents`` as base64 ``document`` blocks,
+    both of which Claude Code 2.1.337 reads.
     """
     content: str | list[dict[str, Any]] = text
-    if images:
+    if images or documents:
         content = [
             {"type": "text", "text": text},
             *(
@@ -289,6 +296,18 @@ def user_message(text: str, ident: str | None = None, images: Sequence[TurnImage
                     "source": {"type": "base64", "media_type": image.mime, "data": image.data},
                 }
                 for image in images
+            ),
+            *(
+                {
+                    "type": "document",
+                    "source": {
+                        "type": "base64",
+                        "media_type": document.mime,
+                        "data": document.data,
+                    },
+                    "title": document.name,
+                }
+                for document in documents
             ),
         ]
     message: dict[str, Any] = {"type": "user", "message": {"role": "user", "content": content}}
@@ -538,7 +557,13 @@ class ClaudeStream:
     def opening(self) -> list[bytes]:
         if self._request.compact:
             return [user_message(COMPACT_COMMAND)]
-        return [user_message(self._request.message, images=self._request.images)]
+        return [
+            user_message(
+                self._request.message,
+                images=self._request.images,
+                documents=self._request.documents,
+            )
+        ]
 
     def on_tick(self, now: float) -> Step:
         if self._ended or not self._holding:

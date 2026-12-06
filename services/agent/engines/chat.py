@@ -39,7 +39,7 @@ from services.agent.engines import bridge_host, confinement, discovery
 from services.agent.engines import run as engine_run
 from services.agent.engines.approvals import RequestKind
 from services.agent.engines.spec import EngineSpec, UnknownEngine, get_spec
-from services.agent.engines.turn import TurnImage, TurnRequest
+from services.agent.engines.turn import TurnDocument, TurnImage, TurnRequest
 from services.agent.frames import COMPACTED_BY_ENGINE, ErrorKind
 from services.agent.safety import audit
 from services.agent.tools import ToolContext
@@ -61,6 +61,9 @@ CLAIM_WAIT_S = 10.0
 
 #: The engines that may be switched on for chats in this release.
 CHAT_ENGINES = frozenset({"claude_code", "codex"})
+#: The engines that read a PDF sent with the message. Codex's input takes text
+#: and images only.
+PDF_ENGINES = frozenset({"claude_code"})
 
 #: The engines whose CLI takes the composer's reasoning effort.
 TAKES_EFFORT = frozenset({"claude_code", "codex"})
@@ -576,11 +579,22 @@ class EngineTurn:
     generation: int | None = None
 
 
+def file_refusal(spec: EngineSpec, files: Sequence[Attachment]) -> str | None:
+    """Why ``spec`` cannot take the message's files, or None."""
+    if spec.kind not in PDF_ENGINES and any(item.kind == "pdf" for item in files):
+        return (
+            f"{spec.title} cannot read PDF files. Ask in a Claude Code chat, or with an "
+            "API model that reads them."
+        )
+    return None
+
+
 def check_turn(
     row: AgProviderModel,
     *,
     surface: str,
     conversation_id: int | None,
+    files: Sequence[Attachment] = (),
 ) -> EngineTurn:
     """Every refusal of an engine chat turn that comes before its claim.
 
@@ -588,6 +602,7 @@ def check_turn(
         row: The engine row the request resolved to.
         surface: The request's surface.
         conversation_id: The existing conversation, or None for a new one.
+        files: The message's accepted attachments.
 
     Raises:
         EngineRefusal: 400 ``input`` for another surface or an attachment;
@@ -601,6 +616,9 @@ def check_turn(
     refusal = turn_refusal(spec)
     if refusal is not None:
         raise EngineRefusal(refusal)
+    unreadable = file_refusal(spec, files)
+    if unreadable is not None:
+        raise EngineRefusal(unreadable, kind=ErrorKind.INPUT)
 
     pinned = None
     if conversation_id is not None:
@@ -916,6 +934,7 @@ def _claim(
                 with_text_files(message, files), now=datetime.now(builder.IST)
             ),
             images=_images(files),
+            documents=_documents(files),
             system_prompt=system_prompt(tools=tools),
             model=model or turn.target.model,
             effort=effort,
@@ -1027,6 +1046,14 @@ def _images(files: Sequence[Attachment]) -> tuple[TurnImage, ...]:
         TurnImage(item.mime, base64.b64encode(item.data).decode("ascii"))
         for item in files
         if item.kind == "image"
+    )
+
+
+def _documents(files: Sequence[Attachment]) -> tuple[TurnDocument, ...]:
+    return tuple(
+        TurnDocument(item.name, item.mime, base64.b64encode(item.data).decode("ascii"))
+        for item in files
+        if item.kind == "pdf"
     )
 
 
