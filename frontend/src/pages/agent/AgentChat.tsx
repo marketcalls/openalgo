@@ -39,26 +39,47 @@
  * picker mid-conversation applies to the next turn and never disturbs the one
  * in flight.
  *
+ * Every chat belongs to a bot, and follows the bot's model until the picker
+ * gives it one of its own, which the server keeps on the chat. The open chat
+ * is in the address, `/agent/c/<id>`, so a reload or a link opens it again; a
+ * new chat is `/agent`, or `/agent?bot=<id>` with a bot, until its first answer
+ * gives it an id.
+ *
  * A conversation runs on one engine, or on API models, for its whole life. The
  * engine comes from the stored row when a conversation is opened, and from the
  * turn's own model once the server accepts the first engine turn of a new one.
  */
 
-import { useQuery } from '@tanstack/react-query'
-import { AlertCircle, Bot, SlidersHorizontal } from 'lucide-react'
-import { Fragment, useCallback, useInsertionEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { AlertCircle, Bot as BotIcon, SlidersHorizontal } from 'lucide-react'
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useInsertionEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import {
   agentErrorMessage,
   agentQueryKeys,
+  type Bot,
   type Conversation,
   compactConversation,
+  getConversation,
   getSettings,
   getVoiceConfig,
+  listBots,
   type ReasoningEffort,
   recordVoiceTranscript,
+  setConversationModel,
   truncateConversation,
 } from '@/api/agent'
+import { BotAvatar } from '@/components/agent/BotAvatar'
+import { BotPanel } from '@/components/agent/BotPanel'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { ContextReadingPill } from '@/components/agent/ContextReading'
 import { ConversationSidebar } from '@/components/agent/ConversationSidebar'
@@ -70,8 +91,8 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { contextReading, showsContext } from '@/lib/agent/context'
 import { conversationPin } from '@/lib/agent/engines'
+import { hydrateMessages } from '@/lib/agent/hydrate'
 import { type AgentMessage, compactionMessage, useAgentStream } from '@/lib/agent/useAgentStream'
-import { useModelChoice } from '@/lib/agent/useModelChoice'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
 import { usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import type { VoiceController, VoiceTranscriptLine } from '@/lib/agent/voice'
@@ -94,12 +115,41 @@ const COLUMN = 'mx-auto w-full max-w-3xl'
  */
 const AGENT_SURFACES = ['chat', 'voice'] as const
 
+/** A whole number from the address, or null for anything else. */
+function idFrom(value: string | null | undefined): number | null {
+  return value != null && /^\d+$/.test(value) ? Number(value) : null
+}
+
+function chatPath(botId: number | null): string {
+  return botId === null ? '/agent' : `/agent?bot=${botId}`
+}
+
 export default function AgentChat() {
-  // Remembered in this browser and shared with the /trading panel.
-  const [modelId, setModelId] = useModelChoice()
-  // Per turn, not persisted: effort belongs to the question being asked.
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const routeId = idFrom(useParams().conversationId)
+  const routeBot = idFrom(useSearchParams()[0].get('bot'))
+  /** The bot of the chat on screen, or of the new chat about to open; null is the built-in bot. */
+  const [botId, setBotId] = useState<number | null>(routeBot)
+  /** The chat's own model, or the one picked for a new chat; null follows its bot. */
+  const [chatModel, setChatModel] = useState<number | null>(null)
+  const [editing, setEditing] = useState<{ bot: Bot | null } | null>(null)
+  const [modelError, setModelError] = useState<string | null>(null)
+  const [routeError, setRouteError] = useState<string | null>(null)
+  // Per turn, not persisted: effort belongs to the question being asked. The
+  // bot's own effort applies while this stays on the default.
   const [effort, setEffort] = useState<ReasoningEffort>('off')
   const [editError, setEditError] = useState<string | null>(null)
+
+  const botListing = useQuery({
+    queryKey: agentQueryKeys.bots(),
+    queryFn: listBots,
+    staleTime: 30_000,
+  })
+  const bot = botListing.data?.bots.find((item) => item.id === botId) ?? null
+  const botName = bot?.name ?? botListing.data?.builtin.name ?? 'OpenAlgo'
+  /** The model the next turn runs on: null is the configured default. */
+  const modelId = chatModel ?? bot?.model_id ?? null
 
   // The trading switch lives on the config page; the chat only reads it.
   const settings = useQuery({
@@ -127,7 +177,9 @@ export default function AgentChat() {
     appendCompaction,
   } = useAgentStream({
     surface: 'chat',
-    modelId,
+    // Null follows the chat's bot, which the server resolves.
+    modelId: chatModel,
+    botId,
     reasoningEffort: effort === 'off' ? null : effort,
     // Asking is not the same as getting: the backend ANDs this with the
     // operator's own trading setting, so a session that asks while trading is
@@ -296,7 +348,7 @@ export default function AgentChat() {
     if (conversationId === null || running || compacting) return
     setCompacting(true)
     setCompactError(null)
-    void compactConversation(conversationId, modelId ?? null)
+    void compactConversation(conversationId, chatModel)
       .then((row) => {
         if (conversationIdRef.current !== conversationId) return
         appendCompaction(compactionMessage(row.id, 'manual', row.content))
@@ -305,7 +357,7 @@ export default function AgentChat() {
         setCompactError(agentErrorMessage(cause, 'Could not summarize this chat'))
       })
       .finally(() => setCompacting(false))
-  }, [appendCompaction, compacting, conversationId, modelId, running])
+  }, [appendCompaction, chatModel, compacting, conversationId, running])
 
   usePinNewestQuestion(threadRef, messages)
 
@@ -420,20 +472,118 @@ export default function AgentChat() {
     handleEdit(lastUserMessage.id, lastUserMessage.content)
   }, [handleEdit, lastUserMessage])
 
-  const handleSelectConversation = useCallback(
+  /** Put a stored chat on screen, as the sidebar or the address opened it. */
+  const showConversation = useCallback(
     (id: number, loaded: AgentMessage[], conversation: Conversation) => {
+      // Ahead of the commit, so the route effect sees this chat as already open.
+      conversationIdRef.current = id
       setThreadEngine(conversation.engine_kind ?? null)
       setCompactError(null)
+      setModelError(null)
+      setRouteError(null)
+      setBotId(conversation.bot_id ?? null)
+      setChatModel(conversation.model_id ?? null)
       setConversation(id, loaded)
     },
     [setConversation, setThreadEngine]
   )
 
-  const handleNewChat = useCallback(() => {
-    setThreadEngine(null)
-    setCompactError(null)
-    reset()
-  }, [reset, setThreadEngine])
+  const handleSelectConversation = useCallback(
+    (id: number, loaded: AgentMessage[], conversation: Conversation) => {
+      showConversation(id, loaded, conversation)
+      navigate(`/agent/c/${id}`)
+    },
+    [navigate, showConversation]
+  )
+
+  /** An empty thread with `nextBot`; nothing is stored until it is asked something. */
+  const startChat = useCallback(
+    (nextBot: number | null) => {
+      conversationIdRef.current = null
+      setThreadEngine(null)
+      setCompactError(null)
+      setModelError(null)
+      setBotId(nextBot)
+      setChatModel(null)
+      reset()
+    },
+    [reset, setThreadEngine]
+  )
+
+  const handleNewChat = useCallback(
+    (nextBot: number | null) => {
+      setRouteError(null)
+      startChat(nextBot)
+      navigate(chatPath(nextBot))
+    },
+    [navigate, startChat]
+  )
+
+  // A token per open, so an address the operator has already left cannot land.
+  const routeToken = useRef(0)
+
+  /**
+   * Follow the address: back, forward, a reload and a link all land here. Only
+   * a change of address runs it, so a new chat taking its id from its first
+   * answer, which changes the chat but not the address, never resets it.
+   */
+  const followRoute = useEffectEvent((id: number | null, nextBot: number | null) => {
+    routeToken.current += 1
+    if (id === null) {
+      if (conversationIdRef.current !== null || nextBot !== botId) startChat(nextBot)
+      return
+    }
+    if (id === conversationIdRef.current) return
+    if (running) void stop()
+    const token = routeToken.current
+    void getConversation(id)
+      .then((detail) => {
+        if (routeToken.current !== token) return
+        showConversation(id, hydrateMessages(detail.messages), detail.conversation)
+      })
+      .catch((cause) => {
+        if (routeToken.current !== token) return
+        setRouteError(agentErrorMessage(cause, 'Could not open that chat'))
+        // Back to the chat still on screen, so the address names what is shown.
+        const shown = conversationIdRef.current
+        navigate(shown === null ? chatPath(botId) : `/agent/c/${shown}`, { replace: true })
+      })
+  })
+
+  useEffect(() => {
+    followRoute(routeId, routeBot)
+  }, [routeId, routeBot])
+
+  // A new chat's first answer gives it an id; the address takes it without a
+  // second history entry.
+  useEffect(() => {
+    if (conversationId !== null && routeId === null) {
+      navigate(`/agent/c/${conversationId}`, { replace: true })
+    }
+  }, [conversationId, navigate, routeId])
+
+  const moveModel = useMutation({
+    mutationFn: ({ id, next }: { id: number; next: number | null }) =>
+      setConversationModel(id, next),
+    onSuccess: (row) => {
+      if (conversationIdRef.current !== row.id) return
+      setChatModel(row.model_id)
+      void queryClient.invalidateQueries({ queryKey: [...agentQueryKeys.all, 'conversations'] })
+    },
+    onError: (cause) => {
+      setModelError(agentErrorMessage(cause, "Could not change this chat's model"))
+    },
+  })
+
+  /** A new chat keeps the pick until its first message; an open one moves now. */
+  const handleModelChange = useCallback(
+    (next: number | null) => {
+      setModelError(null)
+      if (conversationId === null) setChatModel(next)
+      else moveModel.mutate({ id: conversationId, next })
+    },
+    [conversationId, moveModel]
+  )
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
@@ -442,16 +592,48 @@ export default function AgentChat() {
           than pushing the page sideways. */}
       <ConversationSidebar
         activeId={conversationId}
+        activeBotId={botId}
         surface={AGENT_SURFACES}
         busy={running || compacting}
         onNewChat={handleNewChat}
         onSelect={handleSelectConversation}
+        onEditBot={(edited) => setEditing({ bot: edited })}
+      />
+      <BotPanel
+        open={editing !== null}
+        bot={editing?.bot ?? null}
+        onOpenChange={(open) => {
+          if (!open) setEditing(null)
+        }}
+        onSaved={(saved, created) => {
+          if (created) handleNewChat(saved.id)
+        }}
+        onDeleted={(id) => {
+          if (id === botId) setBotId(null)
+        }}
       />
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* Chrome spans the surface. Only the reading column is capped. */}
         <header className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2.5">
-          <h1 className="text-base font-semibold tracking-tight">Agent</h1>
+          <h1 className="flex min-w-0 items-center gap-2 text-base font-semibold tracking-tight">
+            {bot ? (
+              <button
+                type="button"
+                onClick={() => setEditing({ bot })}
+                className="flex min-w-0 items-center gap-2 rounded-lg px-1 py-0.5 hover:bg-muted/60"
+                title={`${bot.name} settings`}
+              >
+                <BotAvatar name={bot.name} color={bot.color} size="sm" />
+                <span className="truncate">{bot.name}</span>
+              </button>
+            ) : (
+              <>
+                <BotAvatar name={botName} size="sm" />
+                <span className="truncate">{botName}</span>
+              </>
+            )}
+          </h1>
           <div className="ml-auto flex min-w-0 items-center gap-3">
             {showsContext(reading) && (
               <ContextReadingPill
@@ -503,10 +685,10 @@ export default function AgentChat() {
               empty state over it loses the whole exchange. */}
           {messages.length === 0 && spokenLines.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-              <Bot className="h-10 w-10 text-muted-foreground/50" aria-hidden />
+              <BotIcon className="h-10 w-10 text-muted-foreground/50" aria-hidden />
               {conversationId === null ? (
                 <>
-                  <p className="text-sm font-medium">Ask the agent</p>
+                  <p className="text-sm font-medium">Ask {botName}</p>
                   <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
                     It reads your platform through the same service layer the rest of OpenAlgo uses,
                     and it can write an OpenAlgo strategy or a Flow workflow for you to review.
@@ -565,11 +747,11 @@ export default function AgentChat() {
 
         <div className="shrink-0 border-t border-border">
           <div className={cn(COLUMN, 'space-y-2 px-4 py-3')}>
-            {(error || editError || compactError) && (
+            {(error || editError || compactError || modelError || routeError) && (
               <Alert variant="destructive" className="py-2">
                 <AlertCircle className="h-4 w-4" aria-hidden />
                 <AlertDescription className="text-xs">
-                  {error || editError || compactError}
+                  {error || editError || compactError || modelError || routeError}
                 </AlertDescription>
               </Alert>
             )}
@@ -598,12 +780,13 @@ export default function AgentChat() {
               controls={
                 <>
                   <ModelPicker
-                    value={modelId}
-                    onChange={setModelId}
+                    value={chatModel}
+                    onChange={handleModelChange}
                     effort={effort}
                     onEffortChange={setEffort}
-                    disabled={running}
+                    disabled={running || moveModel.isPending}
                     pin={pin}
+                    follow={{ botName, modelId: bot?.model_id ?? null }}
                   />
                   {/* Renders nothing unless voice is configured and switched
                       on. A spoken turn runs on the same model the picker beside

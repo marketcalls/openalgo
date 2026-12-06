@@ -168,6 +168,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   getVoiceConfig: async () => ({ data: {} }),
   listConversations: async () => [pinnedRow],
   getConversation: async () => ({ conversation: pinnedRow, messages: storedTurns }),
+  listBots: async () => ({ bots: [], builtin: { id: null, name: 'OpenAlgo' }, toolkits: [] }),
 }))
 
 vi.mock('@/api/agentEngines', async (importOriginal) => ({
@@ -187,7 +188,16 @@ function wrap(node: ReactElement) {
 
 async function apiRowInPicker(trigger: RegExp) {
   await userEvent.click(await screen.findByRole('button', { name: trigger }))
-  return screen.findByRole('menuitemradio', { name: /GPT-6\.1 Sol/ })
+  return screen.findByRole('menuitemradio', { name: /^GPT-6\.1 Sol/ })
+}
+
+/** Give the new chat Claude Code before its first message. */
+async function pickClaudeCode() {
+  await userEvent.click(await screen.findByRole('button', { name: /^Model GPT-6\.1 Sol/ }))
+  await userEvent.click(
+    await screen.findByRole('menuitemradio', { name: /Claude Code: its default model/ })
+  )
+  await screen.findByRole('button', { name: /^Model Claude Code/ })
 }
 
 beforeEach(() => {
@@ -223,13 +233,15 @@ describe('AgentChat engine conversations', () => {
     const apiRow = await apiRowInPicker(/^Model GPT-6\.1 Sol/)
     expect(apiRow).toHaveAttribute('aria-disabled', 'true')
     expect(apiRow).toHaveAttribute('title', API_REFUSED)
+    const followRow = screen.getByRole('menuitemradio', { name: /^Use OpenAlgo's model/ })
+    expect(followRow).toHaveAttribute('aria-disabled', 'true')
+    expect(followRow).toHaveAttribute('title', API_REFUSED)
     expect(
       screen.getByRole('menuitemradio', { name: /Claude Code: its default model/ })
     ).not.toHaveAttribute('aria-disabled')
   })
 
   it('pins a new conversation to the engine its first accepted turn ran on, until New chat', async () => {
-    localStorage.setItem('oa-agent-model', '2')
     replies = [
       { type: 'start', run_id: 'run-1', session_id: 'session-1', conversation_id: 50 },
       { type: 'token', delta: 'Hello from the engine.' },
@@ -250,9 +262,10 @@ describe('AgentChat engine conversations', () => {
     const user = userEvent.setup()
     wrap(<AgentChat />)
 
-    const before = await apiRowInPicker(/^Model Claude Code/)
+    const before = await apiRowInPicker(/^Model GPT-6\.1 Sol/)
     expect(before).not.toHaveAttribute('aria-disabled')
     await user.keyboard('{Escape}')
+    await pickClaudeCode()
 
     await user.type(screen.getByLabelText('Message the agent'), 'hello{Enter}')
     expect(await screen.findByText('Hello from the engine.')).toBeInTheDocument()
@@ -263,8 +276,9 @@ describe('AgentChat engine conversations', () => {
     expect(pinned).toHaveAttribute('title', API_REFUSED)
     await user.keyboard('{Escape}')
 
+    // A new chat follows its bot again, here the built-in one on the default model.
     await user.click(screen.getByRole('button', { name: 'New chat' }))
-    const fresh = await apiRowInPicker(/^Model Claude Code/)
+    const fresh = await apiRowInPicker(/^Model GPT-6\.1 Sol/)
     expect(fresh).not.toHaveAttribute('aria-disabled')
   })
 
@@ -289,7 +303,6 @@ describe('AgentChat engine conversations', () => {
   })
 
   it("shows an engine turn's tool calls and chart as it streams, as on an API-model turn", async () => {
-    localStorage.setItem('oa-agent-model', '2')
     replies = [
       { type: 'start', run_id: 'run-2', session_id: 'session-2', conversation_id: 51 },
       {
@@ -339,6 +352,7 @@ describe('AgentChat engine conversations', () => {
     ]
     const user = userEvent.setup()
     wrap(<AgentChat />)
+    await pickClaudeCode()
 
     await user.type(await screen.findByLabelText('Message the agent'), 'Plot NIFTY{Enter}')
     expect(await screen.findByText('NIFTY closed at 26150.')).toBeInTheDocument()
