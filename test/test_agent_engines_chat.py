@@ -12,9 +12,11 @@ PATH with a temporary HOME. No test runs the real CLI.
 from __future__ import annotations
 
 import base64
+import io
 import json
 import re
 import threading
+import zipfile
 from typing import Any
 
 import pytest
@@ -758,6 +760,34 @@ def test_a_question_takes_its_images_and_text_files_to_the_engine(client, engine
     assert [(item["name"], item["kind"]) for item in stored["items"]] == [
         ("chart.png", "image"),
         ("levels.txt", "text"),
+    ]
+
+
+def test_a_word_file_reaches_the_engine_as_its_text(client, engines, ready):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as docx:
+        docx.writestr(
+            "word/document.xml",
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            "<w:body><w:p><w:r><w:t>Net obligation 1,240.50</w:t></w:r></w:p></w:body>"
+            "</w:document>",
+        )
+    note = {"name": "contract-note.docx", "data": base64.b64encode(buffer.getvalue()).decode()}
+
+    status, _response, text = send(client, ready["id"], attachments=[note])
+
+    assert status == 200 and kinds(parse(text))[-1] == "done"
+    content = turn_dumps(engines.home)[-1]["prompt"]["message"]["content"]
+    assert isinstance(content, str)
+    assert "contract-note.docx" in content and "Net obligation 1,240.50" in content
+    (question,) = [
+        row
+        for row in agent_db.list_messages(parse(text)[0]["conversation_id"])
+        if row["role"] == "user"
+    ]
+    (stored,) = [notice for notice in question["notices"] if notice["type"] == "attachments"]
+    assert [(item["name"], item["kind"]) for item in stored["items"]] == [
+        ("contract-note.docx", "document")
     ]
 
 

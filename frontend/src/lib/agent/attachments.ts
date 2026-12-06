@@ -92,8 +92,9 @@ export interface AttachmentPayload {
  * Media types the server has a rule for.
  *
  * Anything else is dropped from the request rather than sent, for the reason
- * in the module docstring. Mirrors `_IMAGE_SIGNATURES` and
- * `_TEXT_DECLARATIONS` in `services/agent/attachments.py`.
+ * in the module docstring. Mirrors `_IMAGE_SIGNATURES`, `_TEXT_DECLARATIONS`,
+ * `_ZIP_DECLARATIONS` and `_DOCUMENT_ALIASES` in
+ * `services/agent/attachments.py`.
  */
 const DECLARABLE: ReadonlySet<string> = new Set([
   'image/png',
@@ -114,6 +115,14 @@ const DECLARABLE: ReadonlySet<string> = new Set([
   'application/x-ndjson',
   'application/xml',
   'application/csv',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-word.document.macroenabled.12',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-excel.sheet.macroenabled.12',
+  'application/zip',
+  'application/x-zip-compressed',
+  'application/x-zip',
 ])
 
 /**
@@ -123,7 +132,8 @@ const DECLARABLE: ReadonlySet<string> = new Set([
  * a file can always be dragged in past it, which is why the server sniffs.
  */
 export const ATTACHMENT_ACCEPT =
-  'image/png,image/jpeg,image/gif,image/webp,.txt,.csv,.tsv,.md,.json,.py,.xml,.html,.log'
+  'image/png,image/jpeg,image/gif,image/webp,.txt,.csv,.tsv,.md,.json,.py,.xml,.html,.log,' +
+  '.docx,.docm,.xlsx,.xlsm,.zip'
 
 /**
  * Base64 prefixes of the image signatures the server accepts.
