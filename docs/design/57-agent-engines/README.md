@@ -2574,6 +2574,10 @@ filled in, with its confinement verdict beside it; and these cases:
     while an MCP call runs, with the call as its `parent_tool_use_id` and
     `<call id>-heartbeat-<n>` as its own id; one for a bridge call passes,
     and any other line that names a parent call is a `subagent` breach.
+    2.1.337 writes the same heartbeat for a WebFetch still waiting on its
+    page (seen on nseindia.com at 30 s). One named for a web tool whose parent
+    is one of the turn's web calls passes too; before it did, a slow page
+    stopped the reply and switched the engine off.
     Any other tool block, and a `tool_result` for a call never started, is a
     breach.
   - **The engine system prompt** has the read tools: it names them, says
