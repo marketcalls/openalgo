@@ -1116,6 +1116,8 @@ def tool_factory(context: ToolContext) -> Callable[..., list[Any]]:
             run_id=run_context_id,
             session_id=session_id,
             extras=context.extras,
+            toolkits=context.toolkits,
+            connectors=context.connectors,
         )
         return run_toolkits(asked)
 

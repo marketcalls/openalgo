@@ -1,0 +1,213 @@
+"""Bots: a name, instructions of their own, a model and the tools they may use.
+
+Every chat conversation belongs to a bot. One with no ``bot_id`` belongs to
+:data:`BUILTIN`, which has no row: it runs on the default model with every
+tool, as a chat did before bots, and its trading follows the request and the
+operator's switch. A bot's own row narrows a run and never widens it: its
+toolkits and connectors are an allow-list over what the run would otherwise
+get, and ``may_trade`` can only take the order tools away.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
+from typing import Any
+
+from database import agent_db
+from services.agent import prompts
+from services.agent import tools as agent_tools
+from services.agent.tools import ToolContext
+
+NAME_CHARS = 80
+DESCRIPTION_CHARS = 300
+INSTRUCTIONS_CHARS = 6000
+COLOR_CHARS = 20
+BUILTIN_NAME = "OpenAlgo"
+SECTION_KEY = "bot"
+
+
+@dataclass(frozen=True)
+class Bot:
+    """One bot, as a run reads it.
+
+    Attributes:
+        id: The ``ag_bot`` row, None for the built-in bot.
+        name: What the chat calls it.
+        instructions: Its own instructions, added to the system prompt.
+        model_id: Its model row, None for the default model.
+        reasoning_effort: Its effort, None for the model row's own.
+        toolkits: The toolkit keys it may use, None for every one.
+        connectors: The connector keys it may reach, None for every enabled one.
+        may_trade: Whether its runs may be offered the order tools at all.
+    """
+
+    id: int | None
+    name: str
+    instructions: str = ""
+    model_id: int | None = None
+    reasoning_effort: str | None = None
+    toolkits: frozenset[str] | None = None
+    connectors: frozenset[str] | None = None
+    may_trade: bool = True
+
+
+BUILTIN = Bot(id=None, name=BUILTIN_NAME)
+
+
+def _keys(value: Any) -> frozenset[str] | None:
+    return frozenset(str(item) for item in value) if isinstance(value, list) else None
+
+
+def from_row(row: Mapping[str, Any]) -> Bot:
+    """A bot from its :func:`agent_db.bot_to_dict` payload."""
+    return Bot(
+        id=int(row["id"]),
+        name=str(row["name"]),
+        instructions=str(row.get("instructions") or ""),
+        model_id=row.get("model_id"),
+        reasoning_effort=row.get("reasoning_effort"),
+        toolkits=_keys(row.get("toolkits")),
+        connectors=_keys(row.get("connectors")),
+        may_trade=bool(row.get("may_trade")),
+    )
+
+
+def by_id(bot_id: int | None, user_id: str) -> Bot | None:
+    """The bot ``bot_id`` of ``user_id``; :data:`BUILTIN` for None, None for a missing row."""
+    if bot_id is None:
+        return BUILTIN
+    row = agent_db.get_bot(bot_id, user_id)
+    return from_row(agent_db.bot_to_dict(row)) if row is not None else None
+
+
+def of_conversation(conversation: Mapping[str, Any] | None, user_id: str) -> Bot:
+    """The bot a conversation belongs to; :data:`BUILTIN` when its bot is gone."""
+    if conversation is None:
+        return BUILTIN
+    return by_id(conversation.get("bot_id"), user_id) or BUILTIN
+
+
+def model_for(bot: Bot, conversation: Mapping[str, Any] | None) -> int | None:
+    """The model row a turn runs on: the conversation's own, else its bot's, else None.
+
+    None is the default model.
+    """
+    moved = conversation.get("model_id") if conversation is not None else None
+    return moved if moved is not None else bot.model_id
+
+
+def scoped(context: ToolContext, bot: Bot) -> ToolContext:
+    """``context`` narrowed to what ``bot`` may use."""
+    return replace(
+        context,
+        trading_enabled=context.trading_enabled and bot.may_trade,
+        toolkits=bot.toolkits,
+        connectors=bot.connectors,
+    )
+
+
+def section(bot: Bot) -> prompts.PromptSection | None:
+    """The system prompt section that carries the bot's own instructions."""
+    if bot.id is None or not bot.instructions.strip():
+        return None
+    return prompts.PromptSection(
+        key=SECTION_KEY,
+        title=f"YOU ARE {bot.name.upper()}",
+        body=bot.instructions.strip(),
+        order=12,
+    )
+
+
+def toolkit_choices() -> tuple[str, ...]:
+    """The toolkit keys a chat bot can be given."""
+    return tuple(
+        spec.key
+        for spec in agent_tools.registered_specs()
+        if agent_tools.SURFACE_CHAT in spec.surfaces
+    )
+
+
+def _text(values: Mapping[str, Any], field: str, limit: int, *, required: bool) -> str | None:
+    raw = values.get(field)
+    text = str(raw).strip() if raw is not None else ""
+    if not text:
+        if required:
+            raise ValueError(f"{field} is required")
+        return None
+    if len(text) > limit:
+        raise ValueError(f"{field} is longer than {limit} characters")
+    return text
+
+
+def _key_list(values: Mapping[str, Any], field: str, known: frozenset[str]) -> list[str] | None:
+    raw = values.get(field)
+    if raw is None:
+        return None
+    if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+        raise ValueError(f"{field} must be a list of names, or null for all of them")
+    unknown = sorted(set(raw) - known)
+    if unknown:
+        raise ValueError(f"{field} names what does not exist: {', '.join(unknown)}")
+    return sorted(set(raw))
+
+
+def _model(values: Mapping[str, Any]) -> int | None:
+    raw = values.get("model_id")
+    if raw is None:
+        return None
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise ValueError("model_id must be a model's id, or null for the default model")
+    row = agent_db.get_model(raw)
+    if row is None or not row.enabled:
+        raise ValueError("model_id names no enabled model")
+    return raw
+
+
+def _effort(values: Mapping[str, Any]) -> str | None:
+    effort = values.get("reasoning_effort")
+    if effort is not None and effort not in agent_db.REASONING_EFFORTS:
+        raise ValueError(
+            f"reasoning_effort must be one of {', '.join(agent_db.REASONING_EFFORTS)}, or null"
+        )
+    return effort
+
+
+def _connectors(values: Mapping[str, Any]) -> list[str] | None:
+    from services.agent.mcp import registry
+
+    known = frozenset(item.spec.key for item in registry.connectors())
+    return _key_list(values, "connectors", known)
+
+
+def _position(values: Mapping[str, Any]) -> int:
+    position = values.get("position", 0)
+    if isinstance(position, bool) or not isinstance(position, int):
+        raise ValueError("position must be a whole number")
+    return position
+
+
+_CHECKS: dict[str, Callable[[Mapping[str, Any]], Any]] = {
+    "name": lambda values: _text(values, "name", NAME_CHARS, required=True),
+    "description": lambda values: _text(values, "description", DESCRIPTION_CHARS, required=False),
+    "instructions": lambda values: _text(
+        values, "instructions", INSTRUCTIONS_CHARS, required=False
+    ),
+    "color": lambda values: _text(values, "color", COLOR_CHARS, required=False),
+    "model_id": _model,
+    "reasoning_effort": _effort,
+    "toolkits": lambda values: _key_list(values, "toolkits", frozenset(toolkit_choices())),
+    "connectors": _connectors,
+    "may_trade": lambda values: bool(values.get("may_trade", False)),
+    "position": _position,
+}
+
+
+def checked(values: Mapping[str, Any], *, creating: bool) -> dict[str, Any]:
+    """The bot fields in ``values``, checked; every field when ``creating``.
+
+    Raises:
+        ValueError: A field is missing, too long, of the wrong type, or names a
+            model, toolkit or connector that does not exist. The message says which.
+    """
+    return {field: check(values) for field, check in _CHECKS.items() if creating or field in values}

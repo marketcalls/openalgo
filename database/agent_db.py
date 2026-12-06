@@ -51,7 +51,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -261,6 +261,43 @@ class AgSetting(Base):
     value = Column(Text, nullable=True)
 
 
+class AgBot(Base):
+    """A bot: its name, its own instructions, model and tool scope.
+
+    A conversation with no bot belongs to the built-in one, defined in code
+    (``services.agent.bots.BUILTIN``), so an upgrade has no row to seed.
+    """
+
+    __tablename__ = "ag_bot"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(String(80), nullable=False, index=True)
+    name = Column(String(80), nullable=False)
+    description = Column(String(300), nullable=True)
+    instructions = Column(Text, nullable=True)
+    color = Column(String(20), nullable=True)
+    #: An ``ag_provider_model`` row; None runs on the default model.
+    model_id = Column(Integer, nullable=True)
+    #: One of REASONING_EFFORTS; None leaves the model row's own default.
+    reasoning_effort = Column(String(10), nullable=True)
+    #: Toolkit keys the bot may use; None means every toolkit.
+    toolkits = Column(JSON, nullable=True)
+    #: MCP connector keys the bot may reach; None means every enabled connector.
+    connectors = Column(JSON, nullable=True)
+    may_trade = Column(Boolean, nullable=False, default=False)
+    position = Column(Integer, nullable=False, default=0)
+
+    created_at = Column(
+        DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+    )
+    updated_at = Column(
+        DateTime,
+        nullable=False,
+        default=lambda: datetime.now(UTC).replace(tzinfo=None),
+        onupdate=lambda: datetime.now(UTC).replace(tzinfo=None),
+    )
+
+
 class AgConversation(Base):
     """One conversation, on one surface.
 
@@ -281,6 +318,10 @@ class AgConversation(Base):
     title = Column(String(300), nullable=True)
     surface = Column(String(20), nullable=False, default="chat")
     agno_session_id = Column(String(120), nullable=True, index=True)
+    #: An ``ag_bot`` row; None is the built-in bot.
+    bot_id = Column(Integer, nullable=True, index=True)
+    #: The model this conversation was moved to; None follows its bot's.
+    model_id = Column(Integer, nullable=True)
 
     created_at = Column(
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
@@ -715,6 +756,8 @@ def conversation_to_dict(row: AgConversation, engine_kind: str | None = None) ->
         "surface": row.surface,
         "agno_session_id": row.agno_session_id,
         "engine_kind": engine_kind,
+        "bot_id": row.bot_id,
+        "model_id": row.model_id,
         "created_at": _iso(row.created_at),
         "updated_at": _iso(row.updated_at),
     }
@@ -1865,6 +1908,7 @@ def create_conversation(
     title: str | None = None,
     surface: str = "chat",
     agno_session_id: str | None = None,
+    bot_id: int | None = None,
 ) -> tuple[dict | None, str | None]:
     """Open a conversation on one surface.
 
@@ -1875,6 +1919,7 @@ def create_conversation(
         surface: ``chat`` or ``chart``.
         agno_session_id: The agno session this conversation is joined to, when
             it is already known.
+        bot_id: The bot it belongs to, None for the built-in one.
 
     Returns:
         ``(payload, error)``. Exactly one of the two is not None.
@@ -1887,6 +1932,7 @@ def create_conversation(
             title=(title or None),
             surface=surface,
             agno_session_id=agno_session_id,
+            bot_id=bot_id,
         )
         db_session.add(row)
         db_session.commit()
@@ -1989,6 +2035,138 @@ def update_conversation(
         db_session.rollback()
         logger.exception("Could not update agent conversation %s", conversation_id)
         return None, "Could not update the conversation"
+
+
+def set_conversation_model(
+    conversation_id: int, user_id: str, model_id: int | None
+) -> tuple[dict | None, str | None]:
+    """Move a conversation to ``model_id``, or back to its bot's model with None.
+
+    Returns:
+        ``(payload, error)``. Exactly one of the two is not None.
+    """
+    try:
+        row = get_conversation(conversation_id, user_id)
+        if row is None:
+            return None, "Conversation not found"
+        row.model_id = model_id
+        db_session.commit()
+        return conversation_to_dict(row, conversation_engine_kinds([row.id]).get(row.id)), None
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not set the model of agent conversation %s", conversation_id)
+        return None, "Could not change the conversation's model"
+
+
+BOT_FIELDS = (
+    "name",
+    "description",
+    "instructions",
+    "color",
+    "model_id",
+    "reasoning_effort",
+    "toolkits",
+    "connectors",
+    "may_trade",
+    "position",
+)
+
+
+def bot_to_dict(row: AgBot) -> dict:
+    """One bot row as plain JSON-safe data."""
+    return {
+        "id": row.id,
+        **{field: getattr(row, field) for field in BOT_FIELDS},
+        "created_at": _iso(row.created_at),
+        "updated_at": _iso(row.updated_at),
+    }
+
+
+def list_bots(user_id: str) -> list[dict]:
+    """A user's bots, in their order."""
+    try:
+        rows = (
+            db_session.query(AgBot)
+            .filter(AgBot.user_id == user_id)
+            .order_by(AgBot.position, AgBot.id)
+            .all()
+        )
+        return [bot_to_dict(row) for row in rows]
+    except Exception:
+        logger.exception("Could not list the agent bots of %s", user_id)
+        return []
+
+
+def get_bot(bot_id: int, user_id: str) -> AgBot | None:
+    """One bot, scoped to its owner."""
+    try:
+        return db_session.query(AgBot).filter_by(id=bot_id, user_id=user_id).first()
+    except Exception:
+        logger.exception("Could not read agent bot %s", bot_id)
+        return None
+
+
+def create_bot(user_id: str, values: Mapping[str, Any]) -> tuple[dict | None, str | None]:
+    """Add a bot from ``values``, already checked by ``services.agent.bots.checked``.
+
+    Returns:
+        ``(payload, error)``. Exactly one of the two is not None.
+    """
+    try:
+        row = AgBot(user_id=user_id, **{k: v for k, v in values.items() if k in BOT_FIELDS})
+        db_session.add(row)
+        db_session.commit()
+        return bot_to_dict(row), None
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not create an agent bot for %s", user_id)
+        return None, "Could not create the bot"
+
+
+def update_bot(
+    bot_id: int, user_id: str, values: Mapping[str, Any]
+) -> tuple[dict | None, str | None]:
+    """Change the fields of a bot named in ``values``, already checked.
+
+    Returns:
+        ``(payload, error)``. Exactly one of the two is not None.
+    """
+    try:
+        row = get_bot(bot_id, user_id)
+        if row is None:
+            return None, "Bot not found"
+        for field, value in values.items():
+            if field in BOT_FIELDS:
+                setattr(row, field, value)
+        row.updated_at = utcnow()
+        db_session.commit()
+        return bot_to_dict(row), None
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not update agent bot %s", bot_id)
+        return None, "Could not update the bot"
+
+
+def delete_bot(bot_id: int, user_id: str) -> tuple[bool, str | None]:
+    """Remove a bot. Its conversations stay, under the built-in bot.
+
+    Returns:
+        ``(deleted, error)``.
+    """
+    try:
+        row = get_bot(bot_id, user_id)
+        if row is None:
+            return False, "Bot not found"
+        db_session.query(AgConversation).filter_by(bot_id=bot_id, user_id=user_id).update(
+            {AgConversation.bot_id: None}, synchronize_session=False
+        )
+        db_session.delete(row)
+        db_session.commit()
+        return True, None
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not delete agent bot %s", bot_id)
+        return False, "Could not delete the bot"
 
 
 def touch_conversation(conversation_id: int) -> bool:
