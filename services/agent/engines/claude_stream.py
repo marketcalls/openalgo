@@ -44,7 +44,7 @@ from typing import Any
 
 from services.agent import stream as agent_stream
 from services.agent.catalog import input_window
-from services.agent.engines import bridge_calls, egress, procs
+from services.agent.engines import bridge_calls, egress, limits, procs
 from services.agent.engines.lines import decode_object
 from services.agent.engines.procs import write_private
 from services.agent.engines.spec import EngineSpec
@@ -508,6 +508,7 @@ class ClaudeStream:
         self._compacted = False
         self._saw_init = False
         self._explained = False
+        self._limit_resets: float | None = None
         self._ended = False
         self._refused = False
         self._streamed = False
@@ -660,6 +661,10 @@ class ClaudeStream:
             return self._tool_results(message)
         if kind == "result":
             return self._result(message)
+        if kind == "rate_limit_event":
+            resets = limits.claude_refused(message.get("rate_limit_info"))
+            if resets is not None:
+                self._limit_resets = resets
         return Step()
 
     def _own_compaction(self, ran: object) -> bool:
@@ -903,6 +908,8 @@ class ClaudeStream:
             if self._explained or not text.strip():
                 return Step()
             self._explained = True
+            if self._limited(message, text):
+                return Step([self._limit_error()])
             if auth_failure(message, text):
                 return Step([self._sign_in_error()])
             return Step([self._cli_error(text)])
@@ -1039,6 +1046,8 @@ class ClaudeStream:
         if self._resuming and not self._saw_init:
             return [Error(message=SESSION_GONE, kind=ErrorKind.PROVIDER), done]
         text = result_error(message)
+        if self._limited(message, text):
+            return [self._limit_error(), done]
         if _SIGNED_OUT.search(text) or _OAUTH_EXPIRED.search(text):
             return [self._sign_in_error(), done]
         return [self._cli_error(text), done]
@@ -1076,7 +1085,20 @@ class ClaudeStream:
                 f"{title} is not signed in on the machine running OpenAlgo. Run {command} in a "
                 "terminal there, as Agent settings shows, then send your message again."
             ),
-            kind=ErrorKind.CONFIG,
+            kind=ErrorKind.SIGNED_OUT,
+        )
+
+    def _limited(self, message: Mapping[str, Any], text: str) -> bool:
+        return (
+            self._limit_resets is not None
+            or message.get("api_error") == limits.CLAUDE_LIMIT_ERROR
+            or bool(limits.USAGE_LIMIT.search(text))
+        )
+
+    def _limit_error(self) -> Error:
+        return Error(
+            message=limits.claude_sentence(self._spec.title, self._limit_resets),
+            kind=ErrorKind.LIMIT,
         )
 
     def _cli_error(self, text: str) -> Error:

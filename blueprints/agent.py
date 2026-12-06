@@ -42,6 +42,7 @@ import json
 import math
 import re
 import time
+import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -60,6 +61,7 @@ from database.settings_db import get_analyze_mode
 from limiter import limiter
 from services.agent import attachments as agent_attachments
 from services.agent import (
+    backup_model,
     bots,
     builder,
     catalog,
@@ -90,7 +92,9 @@ from services.agent.engines.chat import ENGINE_MODEL_REFUSED, ENGINE_PROVIDER_KI
 from services.agent.engines.spec import EngineSpec, UnknownEngine, current_platform, get_spec
 from services.agent.frames import (
     SSE_HEADERS,
+    BackupModel,
     Compaction,
+    ErrorKind,
     Notice,
     NoticeLevel,
     Question,
@@ -1136,6 +1140,18 @@ def get_usage():
     return _ok({"data": month.to_dict()})
 
 
+def _backup_choice_refusal(chosen: Any) -> str | None:
+    """Why ``chosen`` cannot be the backup model, or None. 0, or no value, is off."""
+    if chosen is None or chosen == 0 or isinstance(chosen, bool) or not isinstance(chosen, int):
+        return None
+    row = agent_db.get_model(chosen)
+    if row is None or not row.enabled:
+        return "That model is not in your models, or is switched off."
+    if engine_chat.is_engine_row(row):
+        return "An engine cannot be the backup: choose an API model or a ChatGPT plan model."
+    return None
+
+
 @agent_bp.route("/api/settings", methods=["PUT"])
 @check_session_validity
 @_api_limit
@@ -1152,6 +1168,9 @@ def put_settings():
         return error
     if not body:
         return _error("Nothing to update", 400)
+    refusal = _backup_choice_refusal(body.get(agent_settings.KEY_BACKUP_MODEL_ID))
+    if refusal:
+        return _error(refusal, 400)
 
     try:
         return _ok({"data": agent_settings.update(body)})
@@ -3659,7 +3678,7 @@ class _TurnRecorder:
             self.notices.append(payload)
         elif kind == "compaction" and not payload.get("message_id"):
             self.notices.append(payload)
-        elif kind == QuickModel.FRAME_TYPE:
+        elif kind in (QuickModel.FRAME_TYPE, BackupModel.FRAME_TYPE):
             self.notices.append(payload)
 
     def content(self) -> str:
@@ -4909,6 +4928,246 @@ def _engine_refusal(exc: engine_chat.EngineRefusal):
     return _error(exc.sentence, exc.status, {"kind": exc.kind})
 
 
+class _TurnCancel:
+    """Stops whichever run answers an engine chat's turn: the engine's, or the backup's once
+    it has begun."""
+
+    def __init__(self, run: engine_run.EngineRun | None = None) -> None:
+        self.run = run
+        self.backup_run_id: str | None = None
+
+    def __call__(self, run_id: str | None) -> None:
+        if self.backup_run_id is not None:
+            _cancel_api_run(self.backup_run_id)
+        elif self.run is not None:
+            self.run.cancel(page_left=True)
+        else:
+            _cancel_api_run(run_id)
+
+
+_WIRE_TYPE = re.compile(r'data: \{"type": ?"([a-z_]+)"')
+#: Frames that show the engine began answering: past them a failure is the engine's to report.
+_ANSWERING = frozenset({"token", "reasoning", "tool_start", "viz", "ui", "engine_request"})
+
+
+def _wire_type(chunk: str) -> str | None:
+    found = _WIRE_TYPE.match(chunk)
+    return found.group(1) if found else None
+
+
+def _backup_failure(chunk: str) -> str | None:
+    """The engine's sentence when ``chunk`` is an error the backup answers, else None."""
+    try:
+        frame = json.loads(chunk[len("data: ") :])
+    except ValueError:
+        return None
+    if not isinstance(frame, dict) or frame.get("kind") not in backup_model.CAUSES:
+        return None
+    return str(frame.get("message") or "")
+
+
+def _engine_or_backup(
+    chunks: Iterable[str], answer_instead: Callable[[str, list[str]], Iterator[str]]
+) -> Iterator[str]:
+    """The engine's frames, until it fails with a usage limit or a sign-out before it
+    answered anything; then the backup's answer instead of that failure."""
+    answered = False
+    held: list[str] = []
+    reason: str | None = None
+    for chunk in chunks:
+        if not answered:
+            kind = _wire_type(chunk)
+            if kind in _ANSWERING:
+                answered = True
+            elif kind == "error" and reason is None:
+                reason = _backup_failure(chunk)
+                if reason is not None:
+                    held.append(chunk)
+                    continue
+            elif kind == "done" and reason is not None:
+                held.append(chunk)
+                continue
+        yield chunk
+    if reason is not None:
+        yield from answer_instead(reason, held)
+
+
+def _backup_chunks(
+    backup: backup_model.Backup,
+    reason: str,
+    held: list[str],
+    start: Callable[[], Iterator[str]],
+    cancel: _TurnCancel,
+) -> Iterator[str]:
+    """The backup's answer, under a frame saying why; the engine's own failure when the
+    backup cannot start. The backup's ``start`` frame is kept back: the turn already has one."""
+    try:
+        chunks = start()
+    except builder.AgentBuildError as exc:
+        logger.info("The backup model could not answer: %s", exc)
+        yield from held
+        return
+    except Exception:
+        logger.exception("The backup model could not start")
+        yield from held
+        return
+    yield sse(backup.frame(reason))
+    for chunk in chunks:
+        if _wire_type(chunk) == "start":
+            started = json.loads(chunk[len("data: ") :])
+            cancel.backup_run_id = str(started.get("run_id") or "") or None
+            continue
+        yield chunk
+
+
+def _backup_run(
+    username: str,
+    api_key: str,
+    body: dict,
+    ask: _EngineAsk,
+    conversation_id: int,
+    backup: backup_model.Backup,
+    *,
+    before: int | str | None,
+) -> Callable[[int | str], Iterator[str]]:
+    """Build the backup's run for this message; the result streams it for the stored question.
+
+    Args:
+        before: The stored question, when it is already stored, left out of the
+            history the backup reads.
+
+    Raises:
+        builder.AgentBuildError: The backup cannot take this message: a PDF or an
+            image it does not read, a model that no longer resolves, or the monthly
+            spend limit.
+    """
+    if _spend_verdict(backup.row_id).refusal is not None:
+        raise builder.AgentBuildError("The monthly spend limit is reached")
+    viz_sink = viz_sink_module.new_sink()
+    context = bots.scoped(
+        _build_context(
+            username,
+            api_key,
+            {**body, "model_id": backup.row_id},
+            conversation_id,
+            ask.surface,
+            ask.message,
+            viz_sink=viz_sink,
+            web_search=ask.web_search,
+        ),
+        ask.turn_bot.bot,
+    )
+    history = backup_model.history_section(conversation_id, before=before)
+    session_id = f"backup-{uuid.uuid4().hex}"
+    agent = builder.build_agent(
+        replace(context, trading_enabled=False),
+        model_id=backup.row_id,
+        session_id=session_id,
+        extra_sections=(*((history,) if history else ()), *ask.turn_bot.sections()),
+        require_vision=agent_attachments.has_image(ask.files),
+        require_pdf=agent_attachments.has_pdf(ask.files),
+    )
+    model_input = prompts.with_turn_context(
+        agent_attachments.with_text_files(ask.message, ask.files),
+        now=datetime.now(builder.IST),
+    )
+
+    def stream(user_message_id: int | str) -> Iterator[str]:
+        return agent_stream.stream_run(
+            agent,
+            model_input,
+            images=agent_attachments.images_for_run(ask.files) or None,
+            files=agent_attachments.files_for_run(ask.files) or None,
+            conversation_id=conversation_id,
+            session_id=session_id,
+            user_id=username,
+            model=_model_id_of(agent),
+            tool_frames=viz_sink_module.frame_hook(viz_sink),
+            user_message_id=user_message_id,
+        )
+
+    return stream
+
+
+def _signed_out_backup(
+    ticket: stream_registry.StreamTicket,
+    username: str,
+    api_key: str,
+    body: dict,
+    row: agent_db.AgProviderModel,
+    ask: _EngineAsk,
+    conversation: Any,
+    reason: str,
+):
+    """Answer with the backup when the engine is known to be signed out before the turn.
+
+    None when no backup is chosen or it cannot take this message: the route then
+    refuses as the engine did.
+    """
+    backup = backup_model.chosen()
+    if backup is None:
+        return None
+    opened_here = conversation is None
+    if conversation is None:
+        conversation, _opened, error = _open_conversation(
+            username, None, ask.message, "chat", ask.turn_bot
+        )
+        if error:
+            return error
+    conversation_id = conversation.id
+    if live_turns.busy(conversation_id, username):
+        return _error(engine_run.BUSY, 409, {"kind": engine_chat.ERROR_KIND_BUSY})
+    try:
+        stream = _backup_run(username, api_key, body, ask, conversation_id, backup, before=None)
+    except builder.AgentBuildError as exc:
+        logger.info("The backup model could not answer: %s", exc)
+        _discard_empty_conversation(opened_here, conversation_id, username)
+        return None
+    try:
+        stored_user, _store_error = engine_chat.admit_backup_turn(
+            row,
+            conversation_id,
+            lambda: agent_db.add_message(
+                conversation_id,
+                "user",
+                ask.message,
+                notices=_run_options_notice(
+                    ask.effort, [], ask.web_search, agent_attachments.stored_metadata(ask.files)
+                ),
+            ),
+        )
+    except engine_chat.EngineRefusal as exc:
+        _discard_empty_conversation(opened_here, conversation_id, username)
+        return _engine_refusal(exc)
+    except Exception:
+        logger.exception("Could not pin conversation %s for the backup model", conversation_id)
+        stored_user = None
+    if stored_user is None:
+        _discard_empty_conversation(opened_here, conversation_id, username)
+        return _error("OpenAlgo could not save your message. Try again.", 500)
+    if not conversation.title:
+        agent_db.update_conversation(conversation_id, username, title=ask.message[:80])
+    chunks = stream(stored_user.get("id") or "")
+    cancel = _TurnCancel()
+
+    def announced() -> Iterator[str]:
+        for chunk in chunks:
+            yield chunk
+            if _wire_type(chunk) == "start":
+                cancel.backup_run_id = json.loads(chunk[len("data: ") :]).get("run_id") or None
+                yield sse(backup.frame(reason))
+
+    return _stream_response(
+        announced(),
+        _TurnRecorder(),
+        conversation_id,
+        username,
+        ticket,
+        surface=ask.surface,
+        cancel=cancel,
+    )
+
+
 def _engine_chat_turn(
     ticket: stream_registry.StreamTicket,
     username: str,
@@ -4944,6 +5203,12 @@ def _engine_chat_turn(
             files=ask.files,
         )
     except engine_chat.EngineRefusal as exc:
+        if exc.kind == ErrorKind.SIGNED_OUT:
+            backed = _signed_out_backup(
+                ticket, username, api_key, body, row, ask, conversation, exc.sentence
+            )
+            if backed is not None:
+                return backed
         return _engine_refusal(exc)
     except Exception:
         logger.exception("Could not check the engine turn for model %s", row.id)
@@ -4984,10 +5249,13 @@ def _engine_chat_turn(
         sign_in_command = _engine_sign_in_command(turn.spec.kind)
         tools = engine_chat.open_tools(context, turn.spec, orders=quick is None)
         tools = replace(tools, sections=(*tools.sections, *ask.turn_bot.sections()))
+        handed_over = (
+            "" if opened_here else backup_model.carryover(conversation_id, turn.spec.title)
+        )
         run = engine_chat.claim(
             turn,
             conversation_id=conversation_id,
-            message=ask.message,
+            message=handed_over + ask.message,
             effort=effort,
             sign_in_command=sign_in_command,
             tools=tools,
@@ -5015,16 +5283,39 @@ def _engine_chat_turn(
             run.abandon()
             _discard_empty_conversation(opened_here, conversation_id, username)
             return _error("OpenAlgo could not save your message. Try again.", 500)
-        run.set_question(stored_user.get("id") or "")
+        user_message_id = stored_user.get("id") or ""
+        run.set_question(user_message_id)
+        cancel = _TurnCancel(run)
+        chunks: Iterable[str] = agent_stream.stream_engine_turn(run)
+        backup = backup_model.chosen()
+        if backup is not None:
+            chunks = _engine_or_backup(
+                chunks,
+                lambda reason, held: _backup_chunks(
+                    backup,
+                    reason,
+                    held,
+                    lambda: _backup_run(
+                        username,
+                        api_key,
+                        body,
+                        ask,
+                        conversation_id,
+                        backup,
+                        before=user_message_id,
+                    )(user_message_id),
+                    cancel,
+                ),
+            )
         response = _stream_response(
-            _announced(None, agent_stream.stream_engine_turn(run), quick),
+            _announced(None, chunks, quick),
             _TurnRecorder(),
             conversation_id,
             username,
             ticket,
             on_recorded=run.recorded,
             surface=ask.surface,
-            cancel=lambda _run_id: run.cancel(page_left=True),
+            cancel=cancel,
         )
     except BaseException:
         run.abandon()

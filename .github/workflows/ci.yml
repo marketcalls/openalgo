@@ -136,6 +136,7 @@ jobs:
             test/test_agent_engines_codex.py \
             test/test_agent_engines_steer.py \
             test/test_agent_engines_egress.py \
+            test/test_agent_backup_model.py \
             test/test_gthread_agent_engine_pins.py \
             test/test_agent_engines_eventlet.py \
             test/test_migrate_agent_engines.py \
@@ -411,6 +412,7 @@ jobs:
           test/test_agent_engines_codex.py
           test/test_agent_engines_steer.py
           test/test_agent_engines_egress.py
+          test/test_agent_backup_model.py
           test/test_agent_engines_eventlet.py
           test/test_migrate_agent_engines.py
           test/test_agent_chatgpt_models.py
