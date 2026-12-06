@@ -8,6 +8,21 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: no more searching the NSE connectors for data they do not have
+
+Asked for FII and DII flows, the agent listed the NSE connectors' tools three
+times before searching the web, because NSE publishes those figures on its
+website. The connectors hold only cash market prices, movers, breadth and
+corporate actions.
+
+- **The agent now calls a connector only for what it holds.** Each NSE
+  connector says it has no futures and options, no FII or DII flows and no
+  news, and the agent is told a connector holds only what its description
+  names.
+- **The FII/DII question costs less.** Measured on Claude Code with web search
+  on, the reply that first listed the connectors' tools read 244,000 input
+  tokens; three replies that went straight to the web read 82,000 to 109,000.
+
 ### Agent: engine chats see the current time and settings on every message
 
 A Claude Code or Codex chat kept the instructions OpenAlgo gave it on the first
