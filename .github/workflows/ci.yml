@@ -164,6 +164,7 @@ jobs:
             test/test_agent_ask_tool.py \
             test/test_agent_search.py \
             test/test_agent_memory.py \
+            test/test_agent_memory_search.py \
             test/test_agent_documents.py \
             test/test_agent_pdf_attachments.py \
             test/test_agent_turn_watch.py \
@@ -435,6 +436,7 @@ jobs:
           test/test_agent_ask_tool.py
           test/test_agent_search.py
           test/test_agent_memory.py
+          test/test_agent_memory_search.py
           test/test_agent_documents.py
           test/test_agent_pdf_attachments.py
           test/test_agent_turn_watch.py
