@@ -573,8 +573,8 @@ _SDK_CODE_TO_RUN = """
 """
 
 _SDK_REFERENCE = """
-For that generated code the SDK is the only supported way. It is already
-installed. Never build a URL, never import `requests` or `httpx`, and never post
+For code the operator runs, the `openalgo` SDK is the only supported way. It is
+already installed. Never build a URL, never import `requests` or `httpx`, and never post
 to `/api/v1/...` by hand: the SDK owns the endpoints, the payload shapes and the
 error handling, and hand-rolled HTTP silently rots the moment an endpoint
 changes.
@@ -661,6 +661,19 @@ which return DataFrames. Check `response["status"] == "success"` before trusting
 a result, and report the `message` when it is not.
 """
 
+#: The SDK reference a turn with tools reads on demand, as the result of
+#: :data:`SDK_GUIDE_TOOL`; a turn without tools carries it in its prompt.
+SDK_GUIDE = "WRITING PYTHON AGAINST OPENALGO: THE SDK GUIDE\n\n" + _SDK_REFERENCE.strip()
+SDK_GUIDE_TOOL = "read_sdk_guide"
+
+_SDK_READ_THE_GUIDE = f"""
+- **Read the SDK guide before writing that code.** Call `{SDK_GUIDE_TOOL}`
+  before the first script, and again whenever its text is no longer in this
+  conversation, and write every script the way it shows. The client setup, the
+  method names, what each call returns and the rules every script follows are
+  there, so never write SDK code from memory.
+"""
+
 OPENALGO_SDK_SECTION = PromptSection(
     key="openalgo_sdk",
     title="WRITING PYTHON AGAINST OPENALGO",
@@ -674,7 +687,7 @@ you read the platform yourself.
   funds, positions, quotes, history or a chain. Never write a script to answer a
   question you have a tool for, and never tell the operator to run one instead."""
     + _SDK_CODE_TO_RUN
-    + _SDK_REFERENCE,
+    + _SDK_READ_THE_GUIDE,
 )
 
 
@@ -1025,6 +1038,9 @@ written for an answer that is only read.
 #: caller holding the operator's configured name replaces it by key.
 VOICE_SURFACE_SECTION = voice_surface_section()
 
+#: Voice speaks no code, so it is not taught the SDK and not offered its guide.
+_NO_SDK_SECTION = replace(OPENALGO_SDK_SECTION, title="", body="")
+
 #: Surface name to the sections it adds, in no particular order: each carries
 #: its own ``order`` weight. A surface not listed here gets the base prompt
 #: alone, which is correct behaviour rather than an error.
@@ -1046,8 +1062,13 @@ SURFACE_SECTIONS: Mapping[str, tuple[PromptSection, ...]] = {
     # reference: render_ui is registered for chat and voice, its description
     # points at that section, and a surface given a tool is taught its language
     # just as one without it is never taught it.
-    SURFACE_VOICE: tuple(
-        section for section in (VOICE_SURFACE_SECTION, OPENUI_LANG_SECTION) if section.body.strip()
+    SURFACE_VOICE: (
+        *(
+            section
+            for section in (VOICE_SURFACE_SECTION, OPENUI_LANG_SECTION)
+            if section.body.strip()
+        ),
+        _NO_SDK_SECTION,
     ),
 }
 
@@ -1367,7 +1388,7 @@ you read the platform yourself.
   history or a chain. Never write a script to answer a question you have a tool
   for, and never tell the operator to run one instead."""
     + _SDK_CODE_TO_RUN
-    + _SDK_REFERENCE,
+    + _SDK_READ_THE_GUIDE,
 )
 
 _ENGINE_BRIDGE_REPLACEMENTS: Mapping[str, PromptSection] = {
