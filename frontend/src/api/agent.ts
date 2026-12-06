@@ -180,6 +180,8 @@ export interface AgentModel {
   supports_reasoning: boolean
   default_reasoning_effort: ReasoningEffort
   supports_vision: boolean
+  /** Whether the model reads a PDF, as LiteLLM says; absent on an engine row. */
+  supports_pdf?: boolean
   tools_unreliable: boolean
   /** Naive UTC ISO string, or null when the model has never been tested. */
   last_tested_at: string | null
