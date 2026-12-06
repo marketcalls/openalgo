@@ -8,6 +8,12 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: save a chart or card as a PNG or PDF
+
+- **Every chart and card in an agent chat** can be saved from the download
+  button in its corner: as a PNG, or as a one-page PDF the size of the card.
+  Candle charts and 3D surfaces are saved exactly as they are drawn.
+
 ### Agent: attach images and text files in Claude Code and Codex chats
 
 - **Engine chats take files** as API chats do: up to four images or text
