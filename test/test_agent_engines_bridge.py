@@ -319,7 +319,9 @@ def test_the_connectors_are_listed_without_the_action_that_asks_the_trader(
         spec=SimpleNamespace(key="acme", title="Acme", use_for="data", description="data"),
         asks_approval=True,
     )
-    monkeypatch.setattr("services.agent.tools.mcp.connectors_for_surface", lambda s: (connector,))
+    monkeypatch.setattr(
+        "services.agent.tools.mcp.connectors_for_surface", lambda s, _allowed=None: (connector,)
+    )
     switches["mcp"] = True
     with bridge.open_session(_context()) as session:
         assert {"list_mcp_tools", "call_mcp_tool"} <= set(session.tool_names)
@@ -337,7 +339,9 @@ def _write_connector(monkeypatch, switches) -> None:
         asks_approval=True,
     )
     for where in ("services.agent.tools.mcp", "services.agent.mcp.prompt"):
-        monkeypatch.setattr(f"{where}.connectors_for_surface", lambda s: (connector,))
+        monkeypatch.setattr(
+            f"{where}.connectors_for_surface", lambda s, _allowed=None: (connector,)
+        )
     switches["mcp"] = True
 
 
