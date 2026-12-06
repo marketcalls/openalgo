@@ -257,9 +257,10 @@ class LiveTurn:
                 end is what stores the answer.
             wrap: Applied to the drive before it starts, to carry the request's
                 context into it.
-            then: Run once the answer is stored and before the tape ends, so a
-                turn it starts in the same conversation is there to follow by
-                the time this turn's followers are told it ended.
+            then: Run once the answer is stored, or failed to be, and before
+                the tape ends, so a turn it starts in the same conversation is
+                there to follow by the time this turn's followers are told it
+                ended.
 
         Returns:
             The asking page's follower, counted before the turn's first frame.
@@ -286,6 +287,7 @@ class LiveTurn:
                         logger.exception(
                             "Could not close the turn in conversation %s", self.conversation_id
                         )
+                self.mark_answered()
                 if then is not None:
                     try:
                         then(self)

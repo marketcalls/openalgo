@@ -286,6 +286,24 @@ def test_a_stored_answer_is_not_running_though_its_drive_has_not_ended():
     page.close()
 
 
+def test_what_follows_a_turn_starts_before_its_followers_are_told_it_ended():
+    script = Script(START, DONE)
+    seen: list[tuple[bool, bool]] = []
+
+    def then(turn: live_turns.LiveTurn) -> None:
+        seen.append((turn.finished, live_turns.busy(7, USER)))
+
+    turn = live_turns.begin(7, USER, keep_unwatched=True)
+    page = turn.drive(script.chunks(), then=then)
+    script.say(2)
+
+    assert read(page, 2) == [START, DONE]
+    assert wait_for(lambda: turn.finished)
+    # Nothing stored the answer, and the next turn may still start.
+    assert seen == [(False, False)]
+    page.close()
+
+
 def test_a_read_while_the_answer_runs_says_so():
     script = Script(START, DONE)
     page = start(script)
