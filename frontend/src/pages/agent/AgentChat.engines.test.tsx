@@ -154,6 +154,8 @@ const storedTurns: ChatMessage[] = [
         model: 'claude-opus-5-5',
         ttft_ms: 700,
         billing: 'engine',
+        context_tokens: 12_000,
+        context_window: 200_000,
       },
     ],
     created_at: '2026-12-04T09:00:05+00:00',
@@ -366,6 +368,21 @@ describe('AgentChat engine conversations', () => {
     await user.click(screen.getByRole('button', { name: 'Get quote · Failed · Tool details' }))
     expect(screen.getByText(/used its 25 tool calls/)).toBeVisible()
     expect(screen.getAllByText('billed to your Claude Code account').length).toBeGreaterThan(0)
+  })
+
+  it("shows an engine chat's context reading on /context, below the share it shows from", async () => {
+    const user = userEvent.setup()
+    wrap(<AgentChat />)
+
+    await user.click(await screen.findByRole('button', { name: /^Nifty outlook/ }))
+    expect(await screen.findByText('The RBI policy on Friday.')).toBeInTheDocument()
+    expect(screen.queryByTestId('context-reading')).toBeNull()
+
+    await user.type(screen.getByLabelText('Message the agent'), '/context{Enter}')
+
+    const readings = await screen.findAllByTestId('context-reading')
+    expect(readings[0]).toHaveTextContent('Context 12K (6% of 200K)')
+    expect(screen.getByLabelText('Message the agent')).toHaveValue('')
   })
 
   it("shows a stored engine turn's tool calls and chart after a reload", async () => {

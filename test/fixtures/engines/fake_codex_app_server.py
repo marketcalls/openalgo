@@ -101,6 +101,7 @@ OFF_ALLOWLIST = "https://evil.example/codex/device"
 CONFIG_SECRET = "sk-fake-config-secret-0123456789"
 CARRIED = {"inputTokens": 5000, "outputTokens": 300, "cachedInputTokens": 4000}
 TURN_USAGE = {"inputTokens": 1200, "outputTokens": 40, "cachedInputTokens": 1000}
+CONTEXT_WINDOW = 272_000
 ANSWER = ("Hello from ", "fake Codex.")
 INLINE_DISABLE = re.compile(r'"((?:[^"\\]|\\.)*)"\s*=\s*\{\s*enabled\s*=\s*false\s*\}')
 
@@ -467,9 +468,8 @@ class Session:
 
     def complete(self, status: str = "completed", error: dict | None = None) -> None:
         total = {key: TURN_USAGE[key] + (CARRIED[key] if self.resumed else 0) for key in TURN_USAGE}
-        self.turn_event(
-            "thread/tokenUsage/updated", tokenUsage={"total": total, "last": TURN_USAGE}
-        )
+        usage = {"total": total, "last": TURN_USAGE, "modelContextWindow": CONTEXT_WINDOW}
+        self.turn_event("thread/tokenUsage/updated", tokenUsage=usage)
         turn = {"id": self.turn, "items": [], "status": status, "error": error}
         self.event("turn/completed", threadId=self.thread, turn=turn)
 

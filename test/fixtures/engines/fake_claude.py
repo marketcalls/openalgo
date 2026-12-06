@@ -128,6 +128,14 @@ USAGE = {
     "cache_creation_input_tokens": 3,
     "output_tokens": 5,
 }
+#: The answering model call's own usage, as ``message_start`` carries it.
+CALL_USAGE = {
+    "input_tokens": 4,
+    "cache_read_input_tokens": 1200,
+    "cache_creation_input_tokens": 300,
+    "output_tokens": 5,
+}
+CONTEXT_WINDOW = 1_000_000
 
 
 def launcher_knobs(argv: list[str]) -> tuple[dict, list[str]]:
@@ -529,6 +537,12 @@ def safety_test(mode: str, session: str, prompt: str, mounts: Mounts, tools: lis
 
 
 def answer(session: str, parts: tuple[str, ...] = ANSWER) -> None:
+    send(
+        {
+            "type": "stream_event",
+            "event": {"type": "message_start", "message": {"usage": CALL_USAGE}},
+        }
+    )
     for part in parts:
         delta("text_delta", part)
     send(
@@ -547,6 +561,7 @@ def answer(session: str, parts: tuple[str, ...] = ANSWER) -> None:
             "session_id": session,
             "total_cost_usd": 0.01,
             "usage": USAGE,
+            "modelUsage": {DEFAULT_MODEL: {"contextWindow": CONTEXT_WINDOW}},
         }
     )
 

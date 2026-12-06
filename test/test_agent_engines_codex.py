@@ -466,6 +466,16 @@ class TestTurns:
         assert (usage["input_tokens"], usage["output_tokens"]) == (1200, 40)
         assert len(hooks.sessions) == 1
 
+    def test_the_usage_holds_the_last_calls_context_and_the_models_window(self, engines):
+        hooks = Recorder()
+        play(request(), hooks.hooks())
+        (first,) = hooks.sessions
+
+        frames, _ = play(request(session_id=first.session_id), hooks.hooks())
+
+        usage = next(frame for frame in frames if frame["type"] == "usage")
+        assert (usage["context_tokens"], usage["context_window"]) == (1240, 272_000)
+
     def test_a_resumed_thread_is_given_the_instructions_only_when_they_changed(
         self, engines, monkeypatch
     ):

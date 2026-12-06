@@ -556,6 +556,19 @@ def get_model_meta(model_name: str, provider: str | None = None) -> ModelInfo | 
     return _model_info(name, owner, key, entry)
 
 
+def input_window(model: str | None) -> int | None:
+    """The model's input window from the catalogue, or None when it does not know it."""
+    if not model:
+        return None
+    try:
+        meta = get_model_meta(model)
+    except Exception:
+        logger.exception(f"Could not read the context window of {model}")
+        return None
+    window = meta.max_input_tokens if meta is not None else None
+    return window if isinstance(window, int) and window > 0 else None
+
+
 def estimate_cost(
     model_name: str,
     input_tokens: int,

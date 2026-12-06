@@ -388,8 +388,7 @@ def model_call(input_tokens: int, output_tokens: int) -> Event:
 
 class TestContextMeasure:
     def usage(self, monkeypatch, window: int | None, *events: Event) -> Usage:
-        meta = None if window is None else types.SimpleNamespace(max_input_tokens=window)
-        monkeypatch.setattr(agent_stream, "get_model_meta", lambda _model: meta)
+        monkeypatch.setattr(agent_stream, "input_window", lambda _model: window)
         translator = agent_stream.EventTranslator(1, model="openai/gpt-test")
         frames = [frame for event in events for frame in translator.translate(event)]
         return [frame for frame in frames if isinstance(frame, Usage)][-1]
@@ -731,7 +730,7 @@ class TestQuickModel:
             "resolve_model",
             lambda model_id: quick_row if model_id == quick["id"] else current,
         )
-        monkeypatch.setattr(quick_model, "_window", lambda _model: window)
+        monkeypatch.setattr(quick_model, "input_window", lambda _model: window)
         built: list[Any] = []
 
         def build_model(resolved, **_kwargs):

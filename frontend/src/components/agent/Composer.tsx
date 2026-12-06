@@ -82,6 +82,7 @@ import {
   rejectReason,
 } from '@/lib/agent/attachments'
 import { subscribeComposerPrefill } from '@/lib/agent/composer'
+import { type CommandHandler, composerCommand } from '@/lib/agent/composerCommands'
 import { useVisionCapable } from '@/lib/agent/useVisionCapable'
 import { cn } from '@/lib/utils'
 import { AttachmentChip } from './AttachmentChip'
@@ -110,6 +111,11 @@ export interface ComposerProps {
   onQueue?: (text: string, turn: Omit<ComposerTurn, 'attachments'>) => void
   /** A message kept while a turn runs goes into that turn, as an engine takes it. */
   steers?: boolean
+  /**
+   * Runs a bare `/compact` or `/context` instead of sending it. Without it
+   * they are sent as typed.
+   */
+  onCommand?: CommandHandler
   /** True while a turn is streaming. The button becomes stop. */
   running: boolean
   /** Blocks sending entirely, for a surface that is not ready to run a turn. */
@@ -156,6 +162,7 @@ export function Composer({
   onStop,
   onQueue,
   steers = false,
+  onCommand,
   running,
   controls,
   canOrder = true,
@@ -177,6 +184,7 @@ export function Composer({
   // first still counts what the first added.
   const attachmentsRef = useRef<AgentAttachment[]>(attachments)
   const [attachError, setAttachError] = useState<string | null>(null)
+  const [commandRefusal, setCommandRefusal] = useState<string | null>(null)
   const [webSearch, setWebSearch] = useState(true)
 
   // A drag entering a child fires dragleave on the parent, so the highlight is
@@ -208,6 +216,7 @@ export function Composer({
 
   const handleInput = useCallback(() => {
     resize()
+    setCommandRefusal(null)
     const filled = (textareaRef.current?.value ?? '').trim().length > 0
     if (filled !== hasTextRef.current) {
       hasTextRef.current = filled
@@ -265,6 +274,17 @@ export function Composer({
     if (!element || disabled || (running && !onQueue)) return
     const text = element.value.trim()
     if (!text) return
+    const command = attachmentsRef.current.length === 0 ? composerCommand(text) : null
+    if (onCommand && command) {
+      const refusal = onCommand(command)
+      setCommandRefusal(refusal)
+      if (refusal !== null) return
+      element.value = ''
+      hasTextRef.current = false
+      setHasText(false)
+      resize()
+      return
+    }
     if (running && attachmentsRef.current.length > 0) {
       setAttachError(FILES_DO_NOT_WAIT)
       return
@@ -280,7 +300,7 @@ export function Composer({
     resize()
     if (running) onQueue?.(text, { webSearch })
     else onSend(text, { attachments: carried, webSearch })
-  }, [disabled, onQueue, onSend, resize, running, webSearch])
+  }, [disabled, onCommand, onQueue, onSend, resize, running, webSearch])
 
   useEffect(
     () =>
@@ -523,6 +543,9 @@ export function Composer({
         <p className="px-1 text-[11px] text-destructive" role="alert">
           {attachError}
         </p>
+      )}
+      {commandRefusal && (
+        <output className="block px-1 text-[11px] text-muted-foreground">{commandRefusal}</output>
       )}
 
       <p className="px-1 text-[11px] text-muted-foreground">

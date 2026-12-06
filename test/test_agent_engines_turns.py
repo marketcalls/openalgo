@@ -57,7 +57,7 @@ from services.agent.engines.run import (
     kept_off_sentence,
 )
 from services.agent.engines.turn import TurnRequest
-from services.agent.frames import Error, ToolEnd, ToolStart
+from services.agent.frames import Error, ToolEnd, ToolStart, Usage
 from utils import stream_registry
 
 MESSAGE = "What moved NIFTY today?"
@@ -203,6 +203,60 @@ class TestFrames:
         assert usage["output_tokens"] == 5 and usage["total_tokens"] == 20
         assert usage["model"] == "claude-sonnet-5-5"
         assert done["reason"] == "stop"
+
+    def test_the_usage_holds_the_answering_calls_context_and_the_reported_window(self, engines):
+        frames, _ = play(request())
+
+        usage = next(frame for frame in frames if frame["type"] == "usage")
+        assert (usage["context_tokens"], usage["context_window"]) == (1509, 1_000_000)
+
+    def test_the_context_is_the_newest_calls_and_the_window_the_turns_models(self):
+        stream = ClaudeStream(SPEC, request())
+
+        def started(usage: dict) -> dict:
+            return {
+                "type": "stream_event",
+                "event": {"type": "message_start", "message": {"usage": usage}},
+            }
+
+        lines = [
+            {
+                "type": "system",
+                "subtype": "init",
+                "model": "claude-opus-5-5",
+                "tools": [],
+                "mcp_servers": [],
+            },
+            started({"input_tokens": 9, "cache_read_input_tokens": 9000, "output_tokens": 1}),
+            started(
+                {
+                    "input_tokens": 3,
+                    "cache_read_input_tokens": 9100,
+                    "cache_creation_input_tokens": 400,
+                    "output_tokens": 1,
+                }
+            ),
+            {
+                "type": "stream_event",
+                "event": {"type": "message_delta", "usage": {"output_tokens": 70}},
+            },
+            {
+                "type": "result",
+                "is_error": False,
+                "usage": {"input_tokens": 12, "output_tokens": 71},
+                "modelUsage": {
+                    "claude-haiku-5-5": {"contextWindow": 200_000},
+                    "claude-opus-5-5": {"contextWindow": 1_000_000},
+                },
+            },
+        ]
+
+        frames = [
+            frame for line in lines for frame in stream.on_line(json.dumps(line).encode()).frames
+        ]
+
+        (usage,) = [frame for frame in frames if isinstance(frame, Usage)]
+        assert (usage.context_tokens, usage.context_window) == (3 + 9100 + 400 + 70, 1_000_000)
 
     def test_stream_mode_delivers_every_delta_in_order(self, engines):
         set_knobs(engines.home, "claude", turn="stream", deltas=500)

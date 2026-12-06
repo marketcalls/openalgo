@@ -8,6 +8,16 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: engine chats show how full their context is
+
+- **Claude Code and Codex chats** now show the context reading API chats have:
+  how much of the model's window the conversation fills, from half full, and a
+  warning from 80%. Claude Code reports the window per model (1,000,000 tokens
+  for the current models), so the share is the CLI's own.
+- **Type `/context`** to see the reading at any time, and **`/compact`** to
+  condense an API chat now. Only the bare word is a command; `/compact` with
+  words after it is sent to the model as you typed it.
+
 ### Agent: it asks with buttons when the decision is yours
 
 - **When the choice is yours**, such as which expiry, how much or which of two
