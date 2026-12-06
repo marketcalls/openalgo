@@ -30,9 +30,11 @@
  * and no second copy here to drift from it.
  *
  * Adding a renderer is a `kind` and a branch. That is the whole contract.
+ *
+ * Every card that draws can be saved as a PNG or a PDF (`SavableCard`).
  */
 
-import { lazy, Suspense } from 'react'
+import { lazy, type ReactNode, Suspense } from 'react'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { OPENUI_VIZ, openUiMarkup } from '@/lib/agent/viz'
 import { CandleViz } from './CandleViz'
@@ -41,6 +43,7 @@ import { LiveComboCard } from './LiveComboCard'
 import { LiveQuotesCard } from './LiveQuotesCard'
 import { PayoffCard } from './PayoffCard'
 import { PlotlyViz } from './PlotlyViz'
+import { SavableCard } from './SavableCard'
 
 /**
  * The OpenUI runtime, fetched only once a turn actually composes markup.
@@ -88,6 +91,16 @@ export interface VizBlockProps {
  * @param className - Extra classes on the block.
  */
 export function VizBlock({ item, streaming, className }: VizBlockProps) {
+  const card = drawCard(item, streaming, className)
+  if (card === null) return null
+  return (
+    <SavableCard name={item.title || item.kind} writing={streaming}>
+      {card}
+    </SavableCard>
+  )
+}
+
+function drawCard(item: AgentVizItem, streaming?: boolean, className?: string): ReactNode {
   switch (item.kind) {
     case 'candles':
       return (
