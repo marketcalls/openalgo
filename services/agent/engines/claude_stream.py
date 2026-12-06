@@ -701,10 +701,10 @@ class ClaudeStream:
     def _new_session(self) -> str | None:
         """The session ``init`` named, the first time it differs from the stored one.
 
-        A compaction's fork is named before it condenses, and a ``/compact`` that
-        fails still forks, so a compaction's is given only by its ``result``, once
-        a ``compact_boundary`` came and nothing broke confinement: the chat never
-        moves to a fork holding no summary.
+        A compaction's fork is named before its ``compact_boundary``, and a refused
+        ``/compact`` forks too, so a compaction's is given only by its ``result``,
+        once a ``compact_boundary`` came and nothing broke confinement: the chat
+        never moves to a fork holding no summary.
         """
         if self._request.compact:
             return None
