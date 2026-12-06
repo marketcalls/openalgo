@@ -36,23 +36,17 @@ class Quick:
         return {"type": NOTICE, "model": self.label}
 
 
-@dataclass(frozen=True)
-class _Signals:
-    prior_turn_used_tools: bool = False
-    context_tokens: int | None = None
-
-
-def _signals(conversation_id: int | None) -> _Signals:
+def _signals(conversation_id: int | None) -> turn_route.Signals:
     last = agent_db.last_answer(conversation_id) if conversation_id is not None else None
     if last is None:
-        return _Signals()
+        return turn_route.Signals()
     tools = [tool for tool in last["tools"] if isinstance(tool, Mapping)]
     usage: Mapping[str, Any] = next(
         (n for n in last["notices"] if isinstance(n, Mapping) and n.get("type") == "usage"), {}
     )
     used = usage.get("context_tokens")
     tokens = used if isinstance(used, int) and not isinstance(used, bool) and used > 0 else None
-    return _Signals(bool(tools), tokens)
+    return turn_route.Signals(bool(tools), tokens)
 
 
 def _window(model: str) -> int | None:
@@ -76,13 +70,11 @@ def for_engine(
     if not current or not settings.is_quick_model_enabled():
         return None
     known = engine_models.known_models(spec)
-    signals = _signals(conversation_id)
     route = turn_route.route(
         message,
         current=current,
         options=[model.id for model in known],
-        prior_turn_used_tools=signals.prior_turn_used_tools,
-        context_tokens=signals.context_tokens,
+        signals=_signals(conversation_id),
     )
     if route.quick is None:
         return None
@@ -116,14 +108,12 @@ def for_api(
     if not settings.is_quick_model_enabled():
         return None
     by_name = _rows_like(current)
-    signals = _signals(conversation_id)
     route = turn_route.route(
         message,
         current=str(current.model_name),
         options=list(by_name),
         attachments=attachments,
-        prior_turn_used_tools=signals.prior_turn_used_tools,
-        context_tokens=signals.context_tokens,
+        signals=_signals(conversation_id),
         window_of=_window,
     )
     if route.quick is None:

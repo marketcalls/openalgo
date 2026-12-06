@@ -112,14 +112,14 @@ def test_a_long_conversation_stays_on_the_chosen_model() -> None:
         "thanks",
         current="claude-opus-5-5",
         options=CLAUDE,
-        context_tokens=limit,
+        signals=turn_route.Signals(context_tokens=limit),
         window_of=window_of,
     )
     too_long = route(
         "thanks",
         current="claude-opus-5-5",
         options=CLAUDE,
-        context_tokens=limit + 1,
+        signals=turn_route.Signals(context_tokens=limit + 1),
         window_of=window_of,
     )
 
@@ -131,6 +131,11 @@ def test_an_unknown_window_is_taken_as_the_fallback() -> None:
     limit = int(turn_route.QUICK_CONTEXT_SHARE * turn_route.FALLBACK_WINDOW)
 
     assert (
-        route("thanks", current="claude-opus-5-5", options=CLAUDE, context_tokens=limit + 1).quick
+        route(
+            "thanks",
+            current="claude-opus-5-5",
+            options=CLAUDE,
+            signals=turn_route.Signals(context_tokens=limit + 1),
+        ).quick
         is None
     )

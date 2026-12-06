@@ -112,6 +112,22 @@ def fast_model(options: Iterable[str], current: str) -> str | None:
 
 
 @dataclass(frozen=True)
+class Signals:
+    """What the conversation's last answer says about the next message.
+
+    Attributes:
+        prior_turn_used_tools: The last answer called a tool.
+        context_tokens: What its last model request read, None when unknown.
+    """
+
+    prior_turn_used_tools: bool = False
+    context_tokens: int | None = None
+
+
+NO_SIGNALS = Signals()
+
+
+@dataclass(frozen=True)
 class Route:
     """The model a message goes to. ``quick`` is set only when it was moved."""
 
@@ -125,18 +141,20 @@ def route(
     current: str,
     options: Iterable[str],
     attachments: int = 0,
-    prior_turn_used_tools: bool = False,
-    context_tokens: int | None = None,
+    signals: Signals = NO_SIGNALS,
     window_of: Callable[[str], int | None] = lambda _model: None,
 ) -> Route:
     """Where one message goes, given the chosen model and the provider's other models."""
-    tier = classify(text, attachments=attachments, prior_turn_used_tools=prior_turn_used_tools)
+    tier = classify(
+        text, attachments=attachments, prior_turn_used_tools=signals.prior_turn_used_tools
+    )
     if tier == "complex":
         return Route(tier)
     quick = fast_model(options, current)
     if quick is None:
         return Route(tier)
     window = window_of(quick) or FALLBACK_WINDOW
-    if context_tokens is not None and context_tokens > QUICK_CONTEXT_SHARE * window:
+    used = signals.context_tokens
+    if used is not None and used > QUICK_CONTEXT_SHARE * window:
         return Route(tier)
     return Route(tier, quick)
