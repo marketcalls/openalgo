@@ -21,7 +21,7 @@ corporate actions.
   names.
 - **The FII/DII question costs less.** Measured on Claude Code with web search
   on, the reply that first listed the connectors' tools read 244,000 input
-  tokens; five replies that went straight to the web read 78,000 to 126,000.
+  tokens; three replies that went straight to the web read 82,000 to 109,000.
 
 ### Agent: Claude Code chats send about a third fewer tokens
 
