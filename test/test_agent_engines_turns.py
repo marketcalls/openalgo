@@ -1678,6 +1678,49 @@ class TestWebTools:
         line = {"type": "tool_progress", "tool_use_id": "toolu_w", "tool_name": "WebFetch"}
         assert stream.on_line(self._line(line)).violation is None
 
+    @staticmethod
+    def _heartbeat(call_id: str = "toolu_w", tool: str = "WebFetch") -> dict:
+        """Claude Code 2.1.337's line for a WebFetch still waiting on its page after 30 s."""
+        return {
+            "type": "tool_progress",
+            "tool_use_id": f"{call_id}-heartbeat-0",
+            "tool_name": tool,
+            "parent_tool_use_id": call_id,
+            "elapsed_time_seconds": 30,
+            "heartbeat": True,
+            "session_id": "e28d1997-be1b-405b-9e44-f1c8db2c913a",
+            "uuid": "e760b4c8-9a25-46b8-b065-fc050336e4ce",
+            "written_at": "2026-12-06T00:13:25.277Z",
+        }
+
+    def test_a_heartbeat_for_a_slow_web_fetch_is_not_a_subagent(self):
+        stream = self._stream()
+        stream.on_line(self._init(["WebSearch", "WebFetch"]))
+        self._web_call(stream)
+
+        step = stream.on_line(self._line(self._heartbeat()))
+
+        assert step.violation is None and not step.frames
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"tool_name": "Bash"},
+            {"parent_tool_use_id": "toolu_x", "tool_use_id": "toolu_x-heartbeat-0"},
+            {"tool_use_id": "toolu_w-other-0"},
+            {"heartbeat": False},
+        ],
+        ids=["own tool", "unknown call", "own id", "not a heartbeat"],
+    )
+    def test_anything_else_naming_a_web_call_as_its_parent_is_a_subagent(self, change):
+        stream = self._stream()
+        stream.on_line(self._init(["WebSearch", "WebFetch"]))
+        self._web_call(stream)
+
+        step = stream.on_line(self._line({**self._heartbeat(), **change}))
+
+        assert step.violation is not None and step.violation.reason == "subagent"
+
 
 ENGINE_MODULES = sorted(
     path.stem

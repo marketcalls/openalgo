@@ -8,6 +8,15 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: a slow web page no longer switches Claude Code off
+
+When Claude Code's web fetch waited more than 30 seconds for a page, OpenAlgo
+read Claude Code's "still working" signal as a forbidden tool. It stopped the
+reply with "Claude Code used one of its own tools, which OpenAlgo does not
+allow" and switched Claude Code off until you turned it back on. Pages that
+stall automated readers, such as nseindia.com, set it off. That signal is now
+recognised for web fetches and web searches the chat is allowed to make.
+
 ### Agent: Claude Code chats send about a third fewer tokens
 
 A chat on the Claude Code engine no longer sends every OpenAlgo tool's full

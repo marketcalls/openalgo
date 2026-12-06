@@ -459,7 +459,7 @@ class ClaudeStream:
 
     def _read(self, message: dict[str, Any]) -> Step:
         if message.get("parent_tool_use_id"):
-            if self._bridge_heartbeat(message):
+            if self._heartbeat(message):
                 return Step()
             return Step(violation=Violation("subagent"))
         kind = message.get("type")
@@ -477,25 +477,32 @@ class ClaudeStream:
             return self._result(message)
         return Step()
 
-    def _bridge_heartbeat(self, message: Mapping[str, Any]) -> bool:
-        """Whether a line is Claude Code's heartbeat for one of this turn's bridge calls.
+    def _heartbeat(self, message: Mapping[str, Any]) -> bool:
+        """Whether a line is Claude Code's heartbeat for one of this turn's bridge or web calls.
 
         Claude Code 2.1.336 writes a ``tool_progress`` line with ``heartbeat``
         true every 30 s while an MCP call runs, with the call as its
         ``parent_tool_use_id`` and ``<call id>-heartbeat-<n>`` as its own id.
+        2.1.337 writes the same line for a WebFetch still waiting on its page.
         """
         parent = message.get("parent_tool_use_id")
         own_id = message.get("tool_use_id")
-        return (
+        if not (
             message.get("type") == "tool_progress"
             and message.get("heartbeat") is True
             and isinstance(parent, str)
-            and parent in self._call_ids
             and isinstance(own_id, str)
             and own_id.startswith(f"{parent}-heartbeat-")
-            and bridge_calls.classify_call(message.get("tool_name"), self._bridge)
-            is not bridge_calls.CallClass.OWN
-        )
+        ):
+            return False
+        name = message.get("tool_name")
+        if parent in self._web_ids:
+            return bridge_calls.classify_call(name, self._bridge, web=self._web) is (
+                bridge_calls.CallClass.WEB
+            )
+        if parent in self._call_ids:
+            return bridge_calls.classify_call(name, self._bridge) is not bridge_calls.CallClass.OWN
+        return False
 
     def _tool_line(self, kind: str, message: Mapping[str, Any]) -> Step:
         """A tool's progress or summary line: allowed only about bridge, web and lookup calls."""
