@@ -28,6 +28,58 @@ times its system prompt. It now lists 37 and reaches the other 16 by name.
   directory saved nothing: codex-cli already keeps tool schemas out of each
   request, and the lookups added 14% input over the benchmark.
 
+### Agent: an answer outlives its page
+
+A chat answer now runs to the end on the server, whether or not its page is
+still open.
+
+- **Reload, or open another chat, mid-answer.** The answer goes on and is
+  stored. Opening the chat again shows it from the start and follows it live,
+  and Stop still stops it.
+- **The sidebar says which chats are answering**, and New chat and the other
+  chats are no longer locked while one answers.
+- **Approvals still need you.** An engine turn waiting for you to approve an
+  order or a connector call stops when you leave its page, as before, and the
+  call is denied.
+- **Chart and voice turns** still stop when their panel closes.
+- **Deleting a chat stops its answer.**
+
+### Agent: bots on the chat page
+
+The chat page lists your bots, each with its chats under it, and makes and
+edits them.
+
+- **The sidebar is your bots.** The built-in bot comes first. Open a bot to see
+  its chats, and use its "+" to start a chat with it. "New bot" opens an empty
+  bot; it is saved only when you create it.
+- **The header names the chat's bot.** Click it to change the bot's
+  instructions, model, reasoning, tools, connectors, colour and whether it may
+  place orders, or to delete it.
+- **The model picker is per chat.** Its first row follows the bot's model; any
+  other model is kept on that chat. The page no longer remembers a model per
+  browser: a new chat starts on its bot's model, and the built-in bot's is the
+  default model in Agent settings. The chart panel still remembers its own.
+- **A chat has its own address**, `/agent/c/<id>`, so a reload or a link opens
+  it again.
+
+### Agent: bots, on the server
+
+A bot is a name, instructions of its own, a model and the tools it may use. This
+release adds them to the server; the chat page that lists them and edits them
+follows.
+
+- **Every chat belongs to a bot.** Chats from before belong to the built-in
+  bot, which runs as the agent always has.
+- **A bot only narrows.** Its toolkits and connectors are a subset of what the
+  chat would get, and a bot may place orders only when it is allowed to and the
+  chat could anyway. A new bot may not trade until you say so.
+- **It is taught only the tools it has.** A prompt section about tools the bot
+  does not have is left out, so a narrow bot reads a shorter prompt.
+- **A chat can keep its own model**, apart from its bot's. A chat that runs on
+  an engine stays on that engine.
+- **Deleting a bot keeps its chats**, under the built-in bot. Deleting a model
+  sends the bots and chats that chose it back to the default model.
+
 ### Agent: a quick model for simple questions
 
 A new switch under AI in Agent settings, off by default. With it on, a short

@@ -1362,3 +1362,89 @@ class TestQuickModel:
         chosen, quick = turn_dumps(engines.home)[-2:]
         assert quick["argv"][quick["argv"].index("--model") + 1] == "claude-haiku-5-5"
         assert quick["system_prompt"] == chosen["system_prompt"]
+
+
+# ---------------------------------------------------------------------------
+# Following a reply again
+# ---------------------------------------------------------------------------
+
+
+def follow(app, conversation_id: int, after: int = 0):
+    """Ask to follow the reply running in a conversation, unread."""
+    return signed_in(app, USER).post(
+        f"{API}/conversations/{conversation_id}/live", json={"after": after}, buffered=False
+    )
+
+
+def test_a_page_that_left_a_running_reply_follows_it_again_from_its_start(
+    app, client, engines, ready
+):
+    set_knobs(engines.home, "claude", turn="hang")
+    response, _chunks, start = open_stream(app, ready["id"])
+    conversation_id = start["conversation_id"]
+    response.close()
+
+    assert wait_until(lambda: any(run.pid for run in engine_run.running()), 30)
+    status, listing = ask(client, "get", f"{API}/conversations")
+    assert status == 200 and listing["data"][0]["running"] is True
+    status, detail = ask(client, "get", f"{API}/conversations/{conversation_id}")
+    assert detail["data"]["running"] is True
+    assert [row["role"] for row in detail["messages"]] == ["user"]
+
+    again = follow(app, conversation_id)
+    assert again.status_code == 200
+    chunks = iter(again.response)
+    seen = ""
+    while "data: " not in seen:
+        chunk = next(chunks)
+        seen += chunk.decode() if isinstance(chunk, bytes) else chunk
+    assert parse(seen)[0] == start
+
+    ask(client, "post", f"{API}/chat/{start['run_id']}/cancel")
+    frames = [*parse(seen), *drain(again, chunks)]
+    assert frames[0] == start and frames[-1] == {"type": "done", "reason": "cancelled"}
+    assert wait_until(lambda: engine_run.running() == [], 15)
+    assert wait_until(lambda: open_streams() == 0, 15)
+
+    status, detail = ask(client, "get", f"{API}/conversations/{conversation_id}")
+    assert detail["data"]["running"] is False
+
+
+def test_following_skips_what_the_page_already_has(app, client, engines, ready):
+    set_knobs(engines.home, "claude", turn="hang")
+    response, chunks, start = open_stream(app, ready["id"])
+    conversation_id = start["conversation_id"]
+
+    again = follow(app, conversation_id, after=1)
+    ask(client, "post", f"{API}/chat/{start['run_id']}/cancel")
+    followed = drain(again, iter(again.response))
+    drain(response, chunks)
+
+    assert start not in followed
+    assert followed[-1] == {"type": "done", "reason": "cancelled"}
+
+
+def test_nothing_to_follow_is_a_204_and_a_bad_position_a_400(app, client, ready):
+    status, _response, text = send(client, ready["id"])
+    assert status == 200
+    conversation_id = parse(text)[0]["conversation_id"]
+
+    assert follow(app, conversation_id + 1000).status_code == 404
+    assert follow(app, conversation_id, after=-1).status_code == 400
+    # A reply that has just ended stays followable for a moment, for a page
+    # that asked as it ended; one that ended long ago is not there at all.
+    agent_routes.live_turns._reset_for_tests()
+    assert follow(app, conversation_id).status_code == 204
+
+
+def test_deleting_a_chat_stops_its_running_reply(app, client, engines, ready):
+    set_knobs(engines.home, "claude", turn="hang")
+    response, chunks, start = open_stream(app, ready["id"])
+    response.close()
+    assert wait_until(lambda: any(run.pid for run in engine_run.running()), 30)
+
+    status, _body = ask(client, "delete", f"{API}/conversations/{start['conversation_id']}")
+
+    assert status == 200
+    assert wait_until(lambda: engine_run.running() == [], 15)
+    assert wait_until(lambda: open_streams() == 0, 15)

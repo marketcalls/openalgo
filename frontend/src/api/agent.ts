@@ -672,8 +672,73 @@ export interface Conversation {
    * other model, and a conversation with API-model turns refuses every engine.
    */
   engine_kind: string | null
+  /** The bot it belongs to, or null for the built-in bot. */
+  bot_id: number | null
+  /** Its own model, or null when it follows its bot's. */
+  model_id: number | null
+  /**
+   * Whether an answer is still being written in it, on the server, whether or
+   * not a page is following it. Set by the list and the detail routes; a
+   * detail that says so has the question stored and not the answer yet.
+   */
+  running?: boolean
   created_at: string
   updated_at: string
+}
+
+/**
+ * A bot: its own instructions, model and tool scope.
+ *
+ * A bot only narrows what a chat would get. Null `toolkits` or `connectors`
+ * means every one; `may_trade` is ANDed with the chat's trading switch and the
+ * operator's, and is the only control of the order tools.
+ */
+export interface Bot {
+  id: number
+  name: string
+  description: string | null
+  instructions: string | null
+  color: string | null
+  /** Null runs on the default model. */
+  model_id: number | null
+  /** Null uses the model row's own. */
+  reasoning_effort: ReasoningEffort | null
+  toolkits: string[] | null
+  connectors: string[] | null
+  may_trade: boolean
+  position: number
+  created_at: string
+  updated_at: string
+}
+
+/** The fields a bot is created or changed with. */
+export type BotValues = Partial<
+  Pick<
+    Bot,
+    | 'name'
+    | 'description'
+    | 'instructions'
+    | 'color'
+    | 'model_id'
+    | 'reasoning_effort'
+    | 'toolkits'
+    | 'connectors'
+    | 'may_trade'
+    | 'position'
+  >
+>
+
+/** A toolkit a bot can be given. */
+export interface BotToolkit {
+  key: string
+  description: string
+}
+
+export interface BotListing {
+  bots: Bot[]
+  /** The built-in bot every chat without a bot belongs to. It has no row. */
+  builtin: { id: null; name: string }
+  toolkits: BotToolkit[]
 }
 
 /**
@@ -1366,6 +1431,8 @@ export interface ListConversationsParams {
   surface?: AgentSurface | readonly AgentSurface[]
   /** Clamped server side to between 1 and 200. Defaults to 100. */
   limit?: number
+  /** One bot's chats: its id, or `builtin`. Absent lists every bot's. */
+  bot_id?: number | 'builtin'
 }
 
 /**
@@ -1476,6 +1543,54 @@ export async function deleteConversation(id: number): Promise<AgentAck> {
 }
 
 /**
+ * Move a chat to another model, or back to its bot's with null.
+ *
+ * Refused with 409 when the move would leave the engine, or the API models,
+ * the chat already runs on.
+ */
+export async function setConversationModel(
+  id: number,
+  modelId: number | null
+): Promise<Conversation> {
+  const response = await webClient.put<{ data: Conversation }>(
+    `${AGENT_API_BASE}/conversations/${id}/model`,
+    { model_id: modelId }
+  )
+  return response.data.data
+}
+
+/** The user's bots, the built-in bot, and the toolkits a bot can be given. */
+export async function listBots(): Promise<BotListing> {
+  const response = await webClient.get<{
+    data: Bot[]
+    builtin: BotListing['builtin']
+    toolkits: BotToolkit[]
+  }>(`${AGENT_API_BASE}/bots`)
+  return {
+    bots: response.data.data ?? [],
+    builtin: response.data.builtin,
+    toolkits: response.data.toolkits ?? [],
+  }
+}
+
+export async function createBot(values: BotValues): Promise<Bot> {
+  const response = await webClient.post<{ data: Bot }>(`${AGENT_API_BASE}/bots`, values)
+  return response.data.data
+}
+
+/** Change the fields `values` names; the rest stay. */
+export async function updateBot(id: number, values: BotValues): Promise<Bot> {
+  const response = await webClient.patch<{ data: Bot }>(`${AGENT_API_BASE}/bots/${id}`, values)
+  return response.data.data
+}
+
+/** Delete a bot. Its chats stay, under the built-in bot. */
+export async function deleteBot(id: number): Promise<AgentAck> {
+  const response = await webClient.delete<AgentAck>(`${AGENT_API_BASE}/bots/${id}`)
+  return response.data
+}
+
+/**
  * Stop a running turn server side.
  *
  * Best effort, and success either way: a run that has already finished, or that
@@ -1565,6 +1680,7 @@ export const agentQueryKeys = {
   chatgpt: () => [...agentQueryKeys.all, 'chatgpt'] as const,
   conversations: (params: ListConversationsParams = {}) =>
     [...agentQueryKeys.all, 'conversations', params] as const,
+  bots: () => [...agentQueryKeys.all, 'bots'] as const,
   conversation: (id: number) => [...agentQueryKeys.all, 'conversations', id] as const,
 }
 

@@ -501,6 +501,26 @@ def api_turn_refusal(conversation_id: int, model_id: Any) -> EngineRefusal | Non
     return EngineRefusal(pin_sentence(pinned.engine_kind, None), status=409, kind=ErrorKind.INPUT)
 
 
+def move_refusal(conversation_id: int, model_id: Any) -> EngineRefusal | None:
+    """The 409 for moving a conversation to ``model_id`` (None: the default model), or None.
+
+    A conversation that has had an engine turn stays on that engine, and one
+    with API-model messages stays on the API models: neither can read the
+    other's session.
+
+    Raises:
+        EngineRefusal: ``model_id`` names an engine OpenAlgo does not know.
+        SQLAlchemyError: The pin could not be read.
+    """
+    row = _requested_row(model_id)
+    wanted = _spec_of(row)[0].kind if row is not None and is_engine_row(row) else None
+    pinned = agent_engines_db.conversation_engine(conversation_id)
+    current = pinned.engine_kind if pinned is not None else None
+    if current == wanted or (pinned is None and not agent_engines_db.has_messages(conversation_id)):
+        return None
+    return EngineRefusal(pin_sentence(current, wanted), status=409, kind=ErrorKind.INPUT)
+
+
 def admit_api_turn[Stored](
     conversation_id: int, model_id: Any, store_question: Callable[[], Stored]
 ) -> Stored:
@@ -647,6 +667,7 @@ def system_prompt(*, tools: TurnTools | None = None) -> str:
         analyzer_mode=tools is not None and tools.analyzer_mode,
         web=tools is not None and tools.web,
         extra_sections=tools.sections if tools is not None else (),
+        toolkits=tools.toolkits if tools is not None else None,
     )
 
 
@@ -661,6 +682,7 @@ class TurnTools:
         analyzer_mode: The platform routed orders to the sandbox when the turn
             opened.
         web: The engine's own web tools are on this turn.
+        toolkits: The toolkits the turn's bot may use, None for every one.
     """
 
     bridge: bridge_host.BridgeSession
@@ -668,6 +690,7 @@ class TurnTools:
     order_tools: bool = False
     analyzer_mode: bool = False
     web: bool = False
+    toolkits: frozenset[str] | None = None
 
 
 def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -> TurnTools:
@@ -718,6 +741,7 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
         order_tools=order_tools,
         analyzer_mode=bool(context.analyzer_mode),
         web=web,
+        toolkits=context.toolkits,
     )
 
 

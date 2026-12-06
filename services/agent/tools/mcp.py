@@ -636,7 +636,9 @@ class McpToolkit(OpenAlgoToolkit):
         Args:
             context: The run's tool context.
         """
-        self.connectors: tuple[Connector, ...] = connectors_for_surface(context.surface)
+        self.connectors: tuple[Connector, ...] = connectors_for_surface(
+            context.surface, context.connectors
+        )
         self.servers: tuple[McpServerSpec, ...] = tuple(item.spec for item in self.connectors)
         tools = [self.list_mcp_tools, self.call_mcp_tool]
         confirmed: list[str] = []

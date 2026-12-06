@@ -27,6 +27,10 @@
  * alone sends no `model_id` and the server resolves its own default, so the
  * label has to say which row that is.
  *
+ * In a bot's chat the picker is given `follow`, and null then means the bot's
+ * model rather than the default: the first row reads "Use {bot}'s model", and
+ * choosing it hands the chat back to its bot.
+ *
  * Engine rows are listed apart, under "Engines", each naming the engine it
  * runs on. A conversation takes one engine, or API models, for its whole
  * life, so a row the open conversation would refuse stays listed but disabled,
@@ -82,8 +86,18 @@ function effortLabel(effort: ReasoningEffort): string {
   return EFFORTS.find((item) => item.value === effort)?.label ?? 'Default'
 }
 
+/** The bot whose model a chat follows while the picker's value is null. */
+export interface FollowBot {
+  botName: string
+  /** The bot's own model, null for the configured default. */
+  modelId: number | null
+}
+
+/** The radio value of the follow row; no model id is ever this. */
+const FOLLOW = 'follow'
+
 export interface ModelPickerProps {
-  /** The chosen model, or null to run on the configured default. */
+  /** The chosen model, or null to run on the configured default (or on `follow`'s). */
   value: number | null
   onChange: (modelId: number | null) => void
   /**
@@ -97,6 +111,8 @@ export interface ModelPickerProps {
   hideEngines?: boolean
   /** What the open conversation can still take; null or absent takes any model. */
   pin?: ConversationPin
+  /** Offer the bot's own model as the first row, and read null as it. */
+  follow?: FollowBot
   className?: string
 }
 
@@ -153,24 +169,54 @@ function ModelOption({ model, pin, titles, readiness }: ModelOptionProps) {
   )
 }
 
-interface ModelRowsProps extends Omit<ModelOptionProps, 'model'> {
-  rows: AgentModel[]
-  selectedId: number | null
-  onChange: (id: number | null) => void
+interface FollowRow {
+  bot: FollowBot
+  model: AgentModel | null
 }
 
-function ModelRows({ rows, selectedId, onChange, pin, titles, readiness }: ModelRowsProps) {
+interface ModelRowsProps extends Omit<ModelOptionProps, 'model'> {
+  rows: AgentModel[]
+  /** The radio value checked: a model id, `FOLLOW`, or empty. */
+  checked: string
+  onChange: (id: number | null) => void
+  follow: FollowRow | null
+}
+
+function ModelRows({ rows, checked, onChange, pin, titles, readiness, follow }: ModelRowsProps) {
   const enginesLabelId = useId()
   const apiRows = rows.filter((model) => !isEngineModel(model))
   const engineRows = rows.filter(isEngineModel)
+  const followRefusal = follow ? pinRefusal(follow.model, pin, titles) : null
   return (
     <DropdownMenuRadioGroup
-      value={selectedId === null ? '' : String(selectedId)}
+      value={checked}
       onValueChange={(next) => {
+        if (next === FOLLOW) {
+          onChange(null)
+          return
+        }
         const parsed = Number(next)
         onChange(Number.isFinite(parsed) ? parsed : null)
       }}
     >
+      {follow && (
+        <>
+          <DropdownMenuRadioItem
+            value={FOLLOW}
+            disabled={followRefusal !== null}
+            title={followRefusal ?? undefined}
+            className="text-xs data-[disabled]:pointer-events-auto data-[disabled]:cursor-not-allowed"
+          >
+            <span className="flex min-w-0 flex-1 items-center gap-2">
+              <span className="truncate">Use {follow.bot.botName}&apos;s model</span>
+              <span className="ml-auto max-w-[8rem] shrink-0 truncate text-[10px] text-muted-foreground">
+                {follow.model?.display_name || follow.model?.model_name}
+              </span>
+            </span>
+          </DropdownMenuRadioItem>
+          <DropdownMenuSeparator />
+        </>
+      )}
       {apiRows.map((model) => (
         <ModelOption key={model.id} model={model} pin={pin} titles={titles} readiness={readiness} />
       ))}
@@ -224,6 +270,7 @@ export function ModelPicker({
   disabled = false,
   hideEngines = false,
   pin = null,
+  follow,
   className,
 }: ModelPickerProps) {
   const [query, setQuery] = useState('')
@@ -242,10 +289,16 @@ export function ModelPicker({
   const titles = useEngineTitles(hasEngineRows)
   const readiness = useEngineReadiness(hasEngineRows)
   const defaultModel = models.find((model) => model.is_default) ?? null
-  // Null means "whatever the server calls default", so the trigger shows that
-  // row rather than an empty box the operator has to interpret.
-  const selectedId = value ?? defaultModel?.id ?? null
+  // Null means "whatever the server calls default", or the bot's model when
+  // following one, so the trigger shows that row rather than an empty box the
+  // operator has to interpret.
+  const fallbackId = follow?.modelId ?? defaultModel?.id ?? null
+  const selectedId = value ?? fallbackId
   const selected = models.find((model) => model.id === selectedId) ?? defaultModel
+  const followRow: FollowRow | null = follow
+    ? { bot: follow, model: models.find((model) => model.id === fallbackId) ?? null }
+    : null
+  const checked = value === null && follow ? FOLLOW : selectedId === null ? '' : String(selectedId)
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase()
@@ -291,11 +344,12 @@ export function ModelPicker({
       )}
       <ModelRows
         rows={filtered}
-        selectedId={selectedId}
+        checked={checked}
         onChange={onChange}
         pin={pin}
         titles={titles}
         readiness={readiness}
+        follow={followRow}
       />
     </>
   )
@@ -317,7 +371,11 @@ export function ModelPicker({
             selectedRefusal ??
             (selectedOnPlan
               ? 'The next turn runs on your ChatGPT Plus or Pro plan rather than on API credits.'
-              : undefined)
+              : follow
+                ? value === null
+                  ? `Uses ${follow.botName}'s model`
+                  : "This chat's own model"
+                : undefined)
           }
         >
           <span className="max-w-[12rem] truncate">{selectedLabel}</span>

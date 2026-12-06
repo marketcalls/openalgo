@@ -458,6 +458,13 @@ def react_agent_config():
     return serve_react_app()
 
 
+# One agent chat, by its id: a link to it, or a reload, opens that chat.
+# Registered for the same Error404Tracker reason as /agent above.
+@react_bp.route("/agent/c/<int:conversation_id>", strict_slashes=False)
+def react_agent_chat(conversation_id: int):
+    return serve_react_app()
+
+
 # Strategy Builder - multi-leg option strategy builder with payoff diagram
 @react_bp.route("/strategybuilder", strict_slashes=False)
 def react_strategybuilder():

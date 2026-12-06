@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
@@ -508,13 +509,22 @@ def connector_by_key(key: str) -> Connector | None:
     return None
 
 
-def connectors_for_surface(surface: str) -> tuple[Connector, ...]:
-    """The enabled connectors offered on one surface, in listing order."""
+def connectors_for_surface(
+    surface: str, allowed: Collection[str] | None = None
+) -> tuple[Connector, ...]:
+    """The enabled connectors offered on one surface, in listing order.
+
+    Args:
+        surface: ``chat``, ``chart`` or ``voice``.
+        allowed: The connector keys a run's bot may reach, None for every one.
+    """
     name = str(surface or "").strip().lower()
     return tuple(
         connector
         for connector in connectors()
-        if connector.enabled and name in connector.spec.surfaces
+        if connector.enabled
+        and name in connector.spec.surfaces
+        and (allowed is None or connector.spec.key in allowed)
     )
 
 

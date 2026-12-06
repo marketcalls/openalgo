@@ -45,7 +45,7 @@ policy all come from the database.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -964,7 +964,11 @@ def _effective_mcp_enabled(context_flag: Any, surface: str) -> bool:
 
 
 def _mcp_section(
-    surface: str, state: Mapping[str, Any], *, approvals: bool = True
+    surface: str,
+    state: Mapping[str, Any],
+    *,
+    approvals: bool = True,
+    connectors: Collection[str] | None = None,
 ) -> prompts.PromptSection | None:
     """The MCP prompt section, when this run is offered the MCP toolkit.
 
@@ -972,6 +976,7 @@ def _mcp_section(
         surface: The run's surface.
         state: The session state just built, which carries ``mcp_enabled``.
         approvals: The run can ask the operator to approve a call.
+        connectors: The connector keys the run's bot may reach, None for every one.
 
     Returns:
         The section, or None when the toolkit is withheld from this run.
@@ -980,7 +985,7 @@ def _mcp_section(
         return None
     from services.agent.mcp.prompt import mcp_prompt_section
 
-    return mcp_prompt_section(surface, approvals=approvals)
+    return mcp_prompt_section(surface, approvals=approvals, connectors=connectors)
 
 
 def tool_prompt_sections(
@@ -996,11 +1001,20 @@ def tool_prompt_sections(
     Returns:
         The sections for the toolkits the run is offered, in prompt order.
     """
-    return _tool_sections(context.surface, build_session_state(context), approvals=approvals)
+    return _tool_sections(
+        context.surface,
+        build_session_state(context),
+        approvals=approvals,
+        connectors=context.connectors,
+    )
 
 
 def _tool_sections(
-    surface: str, state: Mapping[str, Any], *, approvals: bool = True
+    surface: str,
+    state: Mapping[str, Any],
+    *,
+    approvals: bool = True,
+    connectors: Collection[str] | None = None,
 ) -> list[prompts.PromptSection]:
     """The MCP section, then the web sources section, each only when its tools are offered.
 
@@ -1008,7 +1022,7 @@ def _tool_sections(
     """
     sections: list[prompts.PromptSection] = []
     try:
-        section = _mcp_section(surface, state, approvals=approvals)
+        section = _mcp_section(surface, state, approvals=approvals, connectors=connectors)
         if section is not None:
             sections.append(section)
     except Exception:
@@ -1116,6 +1130,8 @@ def tool_factory(context: ToolContext) -> Callable[..., list[Any]]:
             run_id=run_context_id,
             session_id=session_id,
             extras=context.extras,
+            toolkits=context.toolkits,
+            connectors=context.connectors,
         )
         from services.agent import tool_directory
 
@@ -1251,7 +1267,7 @@ def build_agent(
     except Exception:
         logger.exception("The agent skills section could not be built; continuing without it")
 
-    tool_sections = _tool_sections(context.surface, state)
+    tool_sections = _tool_sections(context.surface, state, connectors=context.connectors)
 
     system_prompt = prompts.build_system_prompt(
         surface=context.surface,
@@ -1260,6 +1276,7 @@ def build_agent(
         override=settings.get_system_prompt_override(),
         extra_sections=[*skill_sections, *tool_sections, *extra_sections],
         max_chars=max_prompt_chars,
+        toolkits=context.toolkits,
     )
 
     agent = agent_cls(

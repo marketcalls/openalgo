@@ -206,10 +206,22 @@ flag, the external data switch `mcp_enabled`, and anything added later without
 a migration. A key with no row reads its default, which is how `mcp_enabled`
 reached existing installs already on: see **External data (MCP)**.
 
+### `ag_bot`
+
+`id`, `user_id` (indexed), `name`, `description`, `instructions`, `color`,
+`model_id` (null: the default model), `reasoning_effort` (null: the model row's
+own), `toolkits` and `connectors` (JSON lists; null: every one), `may_trade`,
+`position`, `created_at`, `updated_at`. See **Bots**.
+
 ### `ag_conversation` and `ag_message`
 
 `ag_conversation`: `id`, `user_id` (indexed), `title`, `surface`
-(`chat`/`chart`), `agno_session_id`, `created_at`, `updated_at`.
+(`chat`/`chart`), `agno_session_id`, `bot_id` (indexed; null: the built-in
+bot), `model_id` (null: the bot's model), `created_at`, `updated_at`. Neither
+new column is a foreign key: deleting a bot moves its chats to the built-in bot,
+and deleting a model sends the bots and chats that chose it back to the default
+in the same transaction, because SQLite hands a deleted row's id to the next
+row.
 
 `ag_message`: `id`, `conversation_id` (indexed), `role`, `content` (Text),
 `tools` (JSON), `notices` (JSON), `created_at`.
@@ -356,7 +368,8 @@ radio.
 
 ### Resolution order
 
-Explicit request, then the `is_default` row, then a typed error. A named model
+Explicit request, then the chat's own model, then its bot's, then the
+`is_default` row, then a typed error. A named model
 that is missing or disabled is an error, never a silent fall-through to the
 default. Resolution happens **before any stream byte is written**, so a bad
 model id fails as a clean HTTP error rather than mid-stream.
@@ -667,10 +680,11 @@ yield "data: {...}\n\n"
   sleeps a short interval, so the hub keeps running.
 - A heartbeat comment frame goes out when the queue is empty for a while, so an
   idle stream is not closed by a proxy.
-- On client disconnect (`GeneratorExit`) the route calls
+- When the stream is closed early (`GeneratorExit`: the turn was stopped,
+  or nobody it needs is following it; see **Turns outlive the page**) it calls
   `stream.request_cancel(agent, run_id)` and the `finally` block joins the
-  thread with a timeout. Without that a dropped connection leaks a thread per
-  turn in a worker that never restarts.
+  thread with a timeout. Without that a stopped turn leaks a thread in a
+  worker that never restarts.
 - **Never `agent.cancel_run` directly from a route.** Agno guards its
   cancellation registry with a `threading.Lock` built after monkey-patching, so
   that lock is green, and the real thread driving the run takes it on every
@@ -797,6 +811,41 @@ The tool-use section of the prompt tells the model that independent reads may
 go out together in one turn, and the tool guard (see **Tools**) names the
 fallback, one call at a time, should calls in a batch keep arriving empty for
 some other reason.
+
+### Turns outlive the page
+
+The server, not the response, reads every turn to its end
+(`services/agent/live_turns.py`). A drive, a greenlet under eventlet and a
+daemon thread elsewhere, iterates the recorded stream and keeps each `data:`
+frame on a tape for its conversation. A response is a follower of that tape:
+it replays the frames after a position, then follows the live ones.
+
+- **A chat answer goes on when its page leaves**, reloads or opens another
+  chat, and is stored as usual. `POST /conversations/<id>/live` with
+  `{"after": n}` follows it again from the frame after the first `n`; the page
+  asks with `0` and draws the whole answer. 204 when nothing runs there and
+  nothing ended in the last two minutes.
+- **Any other surface's turn stops once its last follower leaves.** Nobody
+  comes back to a chart panel or a voice session that has closed.
+- **A chat answer waiting for the trader stops when its last page leaves.**
+  An engine call waiting on approval is denied as `disconnect` and the turn
+  ends: an approval nobody can see must not wait out its timer.
+- **The list and the detail carry `running`.** The recorder marks the turn
+  answered the moment it stores the answer, and the detail reads the messages
+  again if that happened while it read them, so a page told the answer is
+  running has the question and not the answer, and neither misses the answer
+  nor draws it twice.
+- **One answer at a time per chat.** A second question in a chat still
+  answering is refused with 409 `busy`, unless Stop was pressed: a run being
+  stopped still records its end, but does not hold up the next question.
+  Deleting a chat stops its answer.
+- **A turn holds its stream slot until its answer is stored**, so the cap on
+  open streams counts answers being written, not pages watching. Following
+  takes a slot of its own kind.
+- **The tape is bounded.** It keeps at most 32 MB; past that a follower is told
+  the answer appears in the chat when it finishes. A finished tape is kept for
+  two minutes, for a page that asked again just as the turn ended. A
+  follower's position is a count of `data:` frames, not an SSE event id.
 
 ## Tools
 
@@ -1388,8 +1437,10 @@ An agent that loops is a cost and a risk, not merely a bug.
 - `tool_call_limit` is set on the agent and enforced across the whole run.
 - A per-session cap on orders, and a duplicate-order window, both live in the
   risk guard.
-- Every run is cancellable, and a client disconnect cancels it server-side
-  rather than leaving it running and billing.
+- Every run is cancellable with Stop. A chat answer goes on when its page
+  leaves, to be stored and followed again; any other surface's run, and a
+  chat answer waiting on an approval, is cancelled server-side once nobody
+  follows it rather than left running and billing.
 
 ### Rendering
 
@@ -2274,6 +2325,89 @@ request, the card and the refusal of an empty call. The panel also gets the
 skills, OpenScript and external data toolkits; it does not get `render_ui`, so
 the prompt tells it to answer general data in a short table or prose.
 
+## Bots
+
+A bot is a name, instructions of its own, a model and the tools it may use
+(`services/agent/bots.py`). Every chat conversation belongs to one. A
+conversation with no `bot_id` belongs to the built-in bot, which has no row: it
+runs on the default model with every tool, as every chat did before bots. A
+seeded row would need an owner and a migration that guesses one.
+
+What a bot changes about a run:
+
+- **It narrows, never widens.** `toolkits` and `connectors` are allow-lists over
+  what the run would get anyway. `may_trade` is ANDed with the request and the
+  operator's trading switch, so a bot cannot trade where the chat could not. A
+  new bot may not trade until it is told so. `may_trade` is the only control
+  of the order tools: `orders` is not one of the toolkits a bot lists.
+- **A toolkit takes its switch with it.** A bot without `websearch` runs with web
+  search off, and one without `mcp` with the connectors off, so their prompt
+  sections and an engine's own web tools go too.
+- **The prompt follows the tools.** A `PromptSection` names the toolkits whose
+  tools it teaches. A run whose bot has none of them leaves the section out, or
+  sends its `fallback`: without `sdk_guide`, the SDK section carries the SDK
+  reference itself instead of sending the model to a guide it cannot read. A
+  test holds every section a chat can be taught to exactly the toolkits whose
+  tools it names. The MCP section lists only the bot's connectors.
+- **Instructions are added, not substituted.** They get their own section after
+  the identity, capped at 6,000 characters, so the security rules and the order
+  constants stay in every bot's prompt.
+- **Model and effort.** A turn runs on the request's `model_id` when it names
+  one, else the chat's own, else the bot's, else the default; its effort is the
+  request's, else the bot's, else the model row's. A chat moves with `PUT
+  /conversations/<id>/model`, and goes back to its bot's model with
+  `{"model_id": null}`. The move is refused with 409, in the words a turn would
+  get, when it would leave the engine, or the API models, the chat already runs
+  on: neither can read the other's session.
+- **Deleting a bot** keeps its chats, under the built-in bot.
+
+Only the chat surface has bots. The chart panel and voice run as the built-in
+bot, and a new chat names its bot with `bot_id`, in its first `/chat/stream` or
+in `POST /conversations`.
+
+| method | path | purpose |
+| --- | --- | --- |
+| GET | `/bots` | the user's bots, the built-in bot, and the toolkits a bot can be given, each with its description |
+| POST | `/bots` | create; 400 names the field that is wrong; at most 50 a user |
+| PATCH/DELETE | `/bots/<id>` | change the fields the body names, remove |
+| GET | `/conversations?bot_id=` | one bot's chats: its id, or `builtin` |
+| PUT | `/conversations/<id>/model` | the chat's own model, or null for its bot's |
+
+### The chat page
+
+The sidebar lists the bots, the built-in bot first, each with its chats under
+it, newest first. A bot's chats are fetched with `?bot_id=` when its row is
+opened, so a long history under a closed bot costs nothing; the bot of the chat
+on screen is always open. Six chats show, the rest behind "Show all", and the
+open chat stays in view past the first six. A row's "+" starts a new chat with
+that bot; nothing is stored until its first message, which carries `bot_id`.
+
+The header names the chat's bot and opens its settings, a side panel that also
+makes a new bot, which exists only once saved. "All tools" and "All
+connectors" store null, so whatever is added later is included; a chosen list
+starts from everything ticked. "May place orders" is its own switch.
+
+The model picker's first row is "Use {bot}'s model". A pick in a new chat goes
+with its first message, and the server keeps it on the chat when it differs
+from the bot's; a pick in an open chat is saved on the chat at once with `PUT
+/conversations/<id>/model`, and that row clears it. A summary by hand runs on
+the same model a turn would. The page keeps no model of its own: a new chat
+runs on its bot's model, and the built-in bot's is the default model.
+
+The open chat is in the address, `/agent/c/<id>`, so a reload, a link and the
+back button open it again; a new chat is `/agent`, or `/agent?bot=<id>`. A new
+chat's first answer gives it an id and the address takes it with a replace, so
+the chat on screen is never reloaded. A link to a chat that cannot be opened
+says so and leaves the address on the chat that is shown. Flask registers
+`/agent/c/<int:id>` like `/agent`, so a bookmark opened while logged out is not
+counted as a 404 toward an IP ban.
+
+An answer does not hold the page: another chat can be opened or started while
+one answers, and leaving does not stop it (see **Turns outlive the page**). A
+chat still answering says "Answering" in the sidebar, whose lists are read
+again every five seconds while one does, and opening it follows the answer
+from its first frame. Stop still cancels the run.
+
 ## HTTP surface
 
 All under `/agent/api`, all `@check_session_validity`, all behind a shared rate
@@ -2300,12 +2434,13 @@ limit, CSRF on by default.
 | DELETE | `/chatgpt/session` | sign the subscription out |
 | GET/POST | `/conversations` | list, create |
 | GET/DELETE | `/conversations/<id>` | fetch, delete |
+| POST | `/conversations/<id>/live` | follow the answer running there, from frame `after`; 204 when none |
 | DELETE | `/conversations/<id>/messages/<message_id>` | drop one message |
 | POST | `/chat/stream` | SSE |
 | POST | `/chat/confirm` | SSE, resume a paused run |
 | POST | `/chat/<run_id>/cancel` | cancel |
 
-Thirty routes in all, counting each method separately, plus the eight voice
+Thirty-one routes in all, counting each method separately, plus the eight voice
 routes documented in `docs/design/56-voice-agent/`. The shared limit is 240 per
 minute, with 30 on the streaming routes and 12 on the ones that reach upstream.
 The external data switch has no route of its own: it is the `mcp_enabled` field
