@@ -144,11 +144,11 @@ def ask(guard: egress.Guard, head: bytes, early: bytes = b"") -> tuple[bytes, so
     client = socket.create_connection(("127.0.0.1", guard.port), timeout=10)
     client.sendall(head + early)
     answer = b""
-    while b"\r\n\r\n" not in answer:
-        chunk = client.recv(4096)
-        if not chunk:
+    while not answer.endswith(b"\r\n\r\n"):
+        byte = client.recv(1)
+        if not byte:
             break
-        answer += chunk
+        answer += byte
     return answer.split(b"\r\n", 1)[0], client
 
 
