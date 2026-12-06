@@ -1,4 +1,5 @@
 import json
+import math
 from datetime import datetime, timedelta
 
 import pytz
@@ -30,6 +31,30 @@ logger = get_logger(__name__)
 
 # Global variable to track order sequence
 _order_sequence = 0
+
+
+def _to_finite_float(value):
+    """Convert an analyzer-controlled numeric input to a finite float.
+
+    ``float('nan')`` and ``float('inf')`` pass ordinary range comparisons
+    (``nan <= 0`` and ``inf < 0`` are both False), so a request carrying them
+    would be accepted and only fail later in the broker layer. Reject them at
+    the analyzer boundary instead.
+
+    Raises:
+        ValueError: the value is not a finite number, or is too large to
+            represent as a float. Callers already treat ValueError as invalid
+            numeric input.
+        TypeError: the value is not convertible to float at all.
+    """
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        # Integers beyond float range raise OverflowError rather than ValueError.
+        raise ValueError(f"expected a finite number, got {value!r}") from exc
+    if not math.isfinite(number):
+        raise ValueError(f"expected a finite number, got {value!r}")
+    return number
 
 
 def generate_order_id():
@@ -115,7 +140,7 @@ def analyze_api_request(order_data):
         # Validate quantity
         if "quantity" in order_data:
             try:
-                quantity = float(order_data["quantity"])
+                quantity = _to_finite_float(order_data["quantity"])
                 if quantity <= 0:
                     issues.append("Quantity must be greater than 0")
             except (ValueError, TypeError):
@@ -143,9 +168,11 @@ def analyze_api_request(order_data):
 
         # Validate price values
         try:
-            price = float(order_data.get("price", DEFAULT_PRICE))
-            trigger_price = float(order_data.get("trigger_price", DEFAULT_TRIGGER_PRICE))
-            disclosed_qty = float(order_data.get("disclosed_quantity", DEFAULT_DISCLOSED_QUANTITY))
+            price = _to_finite_float(order_data.get("price", DEFAULT_PRICE))
+            trigger_price = _to_finite_float(order_data.get("trigger_price", DEFAULT_TRIGGER_PRICE))
+            disclosed_qty = _to_finite_float(
+                order_data.get("disclosed_quantity", DEFAULT_DISCLOSED_QUANTITY)
+            )
 
             if price < 0:
                 issues.append("Price cannot be negative")
@@ -211,7 +238,7 @@ def analyze_smart_order_request(order_data):
         # Validate quantity - Allow zero for smart orders since it's used for position checking
         if "quantity" in order_data:
             try:
-                quantity = float(order_data["quantity"])
+                quantity = _to_finite_float(order_data["quantity"])
                 if quantity < 0:  # Only check for negative values
                     issues.append("Quantity cannot be negative")
             except (ValueError, TypeError):
@@ -220,7 +247,7 @@ def analyze_smart_order_request(order_data):
         # Validate position_size - Allow any number including zero for position management
         if "position_size" in order_data:
             try:
-                float(order_data["position_size"])  # Just validate it's a valid number
+                _to_finite_float(order_data["position_size"])  # Just validate it's a valid number
             except (ValueError, TypeError):
                 issues.append("Invalid position size value")
 
@@ -246,9 +273,11 @@ def analyze_smart_order_request(order_data):
 
         # Validate price values
         try:
-            price = float(order_data.get("price", DEFAULT_PRICE))
-            trigger_price = float(order_data.get("trigger_price", DEFAULT_TRIGGER_PRICE))
-            disclosed_qty = float(order_data.get("disclosed_quantity", DEFAULT_DISCLOSED_QUANTITY))
+            price = _to_finite_float(order_data.get("price", DEFAULT_PRICE))
+            trigger_price = _to_finite_float(order_data.get("trigger_price", DEFAULT_TRIGGER_PRICE))
+            disclosed_qty = _to_finite_float(
+                order_data.get("disclosed_quantity", DEFAULT_DISCLOSED_QUANTITY)
+            )
 
             if price < 0:
                 issues.append("Price cannot be negative")
@@ -459,14 +488,14 @@ def analyze_modify_order_request(order_data):
         try:
             # Validate quantity
             if "quantity" in order_data:
-                quantity = float(order_data["quantity"])
+                quantity = _to_finite_float(order_data["quantity"])
                 if quantity <= 0:
                     issues.append("Quantity must be greater than 0")
 
             # Validate price values
-            price = float(order_data.get("price", "0"))
-            trigger_price = float(order_data.get("trigger_price", "0"))
-            disclosed_qty = float(order_data.get("disclosed_quantity", "0"))
+            price = _to_finite_float(order_data.get("price", "0"))
+            trigger_price = _to_finite_float(order_data.get("trigger_price", "0"))
+            disclosed_qty = _to_finite_float(order_data.get("disclosed_quantity", "0"))
 
             if price < 0:
                 issues.append("Price cannot be negative")
