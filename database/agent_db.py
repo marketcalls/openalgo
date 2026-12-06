@@ -2171,6 +2171,23 @@ def turn_rows(conversation_id: int, *, from_id: int = 0, with_text: bool = False
     return found
 
 
+def last_answer(conversation_id: int) -> dict | None:
+    """The newest assistant row's ``tools`` and ``notices``, or None when there is none.
+
+    Raises when the read fails, so a caller never takes a failure for a
+    conversation with no answer yet.
+    """
+    row = (
+        db_session.query(AgMessage.tools, AgMessage.notices)
+        .filter(AgMessage.conversation_id == conversation_id, AgMessage.role == "assistant")
+        .order_by(AgMessage.id.desc())
+        .first()
+    )
+    if row is None:
+        return None
+    return {"tools": row.tools or [], "notices": row.notices or []}
+
+
 def latest_compaction(conversation_id: int) -> dict | None:
     """The newest ``compaction`` row of a conversation, or None."""
     try:

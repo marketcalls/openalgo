@@ -40,6 +40,7 @@ import {
   voiceStatus,
   webSearchStatus,
 } from '@/components/agent/config/settingsStatus'
+import { QuickModelRow } from '@/components/agent/config/QuickModelRow'
 import { TradingRow } from '@/components/agent/config/TradingRow'
 import { VoicePanel } from '@/components/agent/config/VoicePanel'
 import { WebSearchPanel } from '@/components/agent/config/WebSearchPanel'
@@ -109,6 +110,7 @@ function AiGroup() {
         <ChatGptSubscriptionPanel />
       </SettingsItem>
       <EngineRows />
+      <QuickModelRow />
     </SettingsGroup>
   )
 }

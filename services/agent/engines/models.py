@@ -182,6 +182,19 @@ def _keep(kind: str, argv: tuple[str, ...], models: EngineModels) -> None:
         _kept[kind] = _Kept(argv, models, time.monotonic())
 
 
+def known_models(spec: EngineSpec) -> tuple[EngineModel, ...]:
+    """The models already known for ``spec``, without starting its program.
+
+    The spec's own list, or the last list its program gave; empty when the
+    program has not been asked yet.
+    """
+    if not spec.models.live_args:
+        return spec.models.listed
+    with _kept_lock:
+        kept = _kept.get(spec.kind)
+    return kept.models.options if kept is not None else ()
+
+
 def forget() -> None:
     """Drop every kept answer."""
     with _kept_lock:

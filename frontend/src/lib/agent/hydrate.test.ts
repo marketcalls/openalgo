@@ -42,6 +42,16 @@ const USAGE = {
 }
 
 describe('hydrateMessages', () => {
+  it('names the quick model that answered a stored turn', () => {
+    const [quick] = hydrateMessages([
+      storedMessage({ notices: [{ type: 'quick_model', model: 'Claude Haiku 5.5' }] }),
+    ])
+    const [chosen] = hydrateMessages([storedMessage({ id: 2 })])
+
+    expect(quick.quickModel).toBe('Claude Haiku 5.5')
+    expect(chosen.quickModel).toBeNull()
+  })
+
   it('carries a stored turn usage onto the message and into the total', () => {
     const [message] = hydrateMessages([storedMessage({ notices: [USAGE] })])
 

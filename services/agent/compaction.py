@@ -296,7 +296,16 @@ def _plan(conversation_id: int, keep: int) -> _Work | None:
     return _Work(conversation_id, previous, first_kept, len(folded), transcript(folded))
 
 
-def _ask(model: Any, work: _Work) -> str:
+def _prompt(work: _Work) -> str:
+    parts = []
+    if work.previous:
+        parts.append(f"Previous summary:\n{work.previous.strip()}")
+    parts.append(f"Turns to add:\n{work.source}")
+    parts.append("Write the updated summary.")
+    return "\n\n".join(parts)
+
+
+def _ask(model: Any, prompt: str) -> str:
     """Have ``model`` write the summary. Runs on a real thread: it is a network call.
 
     Streamed, because a ChatGPT plan model answers on the streaming path only.
@@ -304,16 +313,11 @@ def _ask(model: Any, work: _Work) -> str:
     from agno.models.message import Message
     from agno.models.response import ModelResponse, ModelResponseEvent
 
-    parts = []
-    if work.previous:
-        parts.append(f"Previous summary:\n{work.previous.strip()}")
-    parts.append(f"Turns to add:\n{work.source}")
-    parts.append("Write the updated summary.")
     text: list[str] = []
     for response in model.response_stream(
         messages=[
             Message(role="system", content=SUMMARY_INSTRUCTIONS),
-            Message(role="user", content="\n\n".join(parts)),
+            Message(role="user", content=prompt),
         ]
     ):
         if (
@@ -325,10 +329,14 @@ def _ask(model: Any, work: _Work) -> str:
     return "".join(text).strip()
 
 
-def _summary_model(model_id: int | str | None) -> Any:
-    from services.agent import builder
+def _summary_model(model_id: int | str | None, prompt: str) -> Any:
+    from services.agent import builder, quick_model
 
-    model = builder.build_model(builder.resolve_model(model_id), reasoning_effort="off")
+    resolved = builder.resolve_model(model_id)
+    quick = quick_model.for_summary(resolved, len(SUMMARY_INSTRUCTIONS) + len(prompt))
+    if quick is not None:
+        resolved = builder.resolve_model(quick)
+    model = builder.build_model(resolved, reasoning_effort="off")
     if hasattr(model, "request_params"):
         model.request_params = {**(model.request_params or {}), "timeout": SUMMARY_TIMEOUT_S}
     return model
@@ -346,8 +354,9 @@ def fold(conversation_id: int, model_id: int | str | None, *, keep: int, by: str
     work = _plan(conversation_id, keep)
     if work is None:
         return None
+    prompt = _prompt(work)
     try:
-        summary = _ask(_summary_model(model_id), work)
+        summary = _ask(_summary_model(model_id, prompt), prompt)
     except Exception:
         logger.exception(f"Could not summarise the earlier turns of conversation {conversation_id}")
         return None
