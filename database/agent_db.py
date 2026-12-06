@@ -67,6 +67,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    func,
 )
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.declarative import declarative_base
@@ -2062,6 +2063,113 @@ def list_conversations(
         return []
 
 
+#: Fewer characters than this search nothing: one letter is in every message.
+SEARCH_MIN_CHARS = 2
+#: Longer than this is a paste, not something to find.
+SEARCH_MAX_CHARS = 200
+SEARCH_LIMIT = 40
+SEARCH_MAX_LIMIT = 100
+#: How much of a message a search result shows around its match, in characters.
+SNIPPET_BEFORE = 60
+SNIPPET_AFTER = 90
+ELLIPSIS = "..."
+
+
+def _escape_like(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _squash(text: str) -> str:
+    return re.sub(r"\s+", " ", text)
+
+
+def message_snippet(content: str, needle: str) -> tuple[str, int, int]:
+    """A line of ``content`` around ``needle``: the text, and where the match is in it.
+
+    Whitespace runs read as one space, and an ellipsis marks text cut at
+    either end. A match the database found that this cannot (its case rules
+    differ) shows the message's start with no match marked.
+
+    Returns:
+        ``(snippet, match_start, match_length)`` with the match as offsets into
+        the snippet.
+    """
+    found = re.search(re.escape(needle), content, re.IGNORECASE)
+    if found is None:
+        head = _squash(content[: SNIPPET_BEFORE + SNIPPET_AFTER]).strip()
+        cut = len(content) > SNIPPET_BEFORE + SNIPPET_AFTER
+        return head + (ELLIPSIS if cut else ""), 0, 0
+    begin = max(found.start() - SNIPPET_BEFORE, 0)
+    end = min(found.end() + SNIPPET_AFTER, len(content))
+    before = (ELLIPSIS if begin > 0 else "") + _squash(content[begin : found.start()]).lstrip()
+    match = _squash(found.group(0))
+    after = _squash(content[found.end() : end]).rstrip() + (ELLIPSIS if end < len(content) else "")
+    return before + match + after, len(before), len(match)
+
+
+def search_messages(
+    user_id: str,
+    query: str,
+    surface: str | Sequence[str] | None = None,
+    limit: int = SEARCH_LIMIT,
+) -> list[dict]:
+    """Questions and answers in a user's chats that contain ``query``, newest first.
+
+    A substring match that ignores case, over every chat the user has, as
+    :func:`list_conversations` scopes them. Tool calls and summaries are not
+    searched.
+
+    Args:
+        user_id: The session username.
+        query: The text to find; under :data:`SEARCH_MIN_CHARS` finds nothing.
+        surface: As for :func:`list_conversations`.
+        limit: Maximum hits.
+
+    Returns:
+        One dict per message: ``conversation_id``, ``message_id``, ``role``,
+        ``created_at``, ``snippet``, ``match_start``, ``match_length``, and the
+        chat's ``title``, ``bot_id`` and ``surface``.
+    """
+    needle = query.strip()[:SEARCH_MAX_CHARS]
+    if len(needle) < SEARCH_MIN_CHARS:
+        return []
+    try:
+        rows = db_session.query(AgMessage, AgConversation).join(
+            AgConversation, AgMessage.conversation_id == AgConversation.id
+        )
+        rows = rows.filter(
+            AgConversation.user_id == user_id,
+            AgMessage.role.in_(("user", "assistant")),
+            AgMessage.content.ilike(f"%{_escape_like(needle)}%", escape="\\"),
+        )
+        if isinstance(surface, str):
+            rows = rows.filter(AgConversation.surface == surface)
+        elif surface:
+            rows = rows.filter(AgConversation.surface.in_(list(surface)))
+        found = rows.order_by(AgMessage.created_at.desc(), AgMessage.id.desc()).limit(limit).all()
+    except Exception:
+        logger.exception("Could not search the agent conversations of %s", user_id)
+        return []
+    hits = []
+    for message, conversation in found:
+        snippet, start, length = message_snippet(message.content or "", needle)
+        hits.append(
+            {
+                "conversation_id": conversation.id,
+                "message_id": message.id,
+                "role": message.role,
+                "created_at": _iso(message.created_at),
+                "snippet": snippet,
+                "match_start": start,
+                "match_length": length,
+                "title": conversation.title,
+                "bot_id": conversation.bot_id,
+                "surface": conversation.surface,
+            }
+        )
+    return hits
+
+
 def update_conversation(
     conversation_id: int,
     user_id: str,
@@ -2353,18 +2461,32 @@ def add_message(
         return None, "Could not save the message"
 
 
-def list_messages(conversation_id: int, limit: int = 500) -> list[dict]:
+#: The most rows a read reaching back to an older message returns.
+MAX_MESSAGES_THROUGH = 5000
+
+
+def list_messages(conversation_id: int, limit: int = 500, through: int | None = None) -> list[dict]:
     """A conversation's messages, oldest first.
 
     Args:
         conversation_id: The conversation to read.
         limit: Maximum rows to return, counted from the newest so a long
             conversation renders its recent turns rather than its first ones.
+        through: A message to reach back to, as a search result opens it,
+            when it is older than ``limit`` rows; up to
+            :data:`MAX_MESSAGES_THROUGH` rows.
 
     Returns:
         A list of message dicts in chronological order.
     """
     try:
+        if through is not None:
+            since = (
+                db_session.query(func.count(AgMessage.id))
+                .filter(AgMessage.conversation_id == conversation_id, AgMessage.id >= through)
+                .scalar()
+            )
+            limit = min(max(limit, since or 0), MAX_MESSAGES_THROUGH)
         rows = (
             db_session.query(AgMessage)
             .filter(AgMessage.conversation_id == conversation_id)

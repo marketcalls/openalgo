@@ -33,6 +33,10 @@
  *   followed again by opening it. `busy` is only for work that leaving would
  *   lose.
  *
+ * The search box above the bots finds a question or answer in any chat;
+ * while it holds a search the list shows what it found, and choosing one
+ * opens that chat on that message.
+ *
  * The collapsed state is remembered per browser under an `oa-` key, and a
  * viewport too narrow to hold both the list and a readable answer starts
  * collapsed when there is no stored preference.
@@ -76,9 +80,11 @@ import {
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { hydrateMessages } from '@/lib/agent/hydrate'
+import { formatRelative } from '@/lib/agent/relativeTime'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import { cn } from '@/lib/utils'
 import { BotAvatar } from './BotAvatar'
+import { ChatSearch } from './ChatSearch'
 
 /** Where the collapsed preference is remembered, namespaced like every oa- key. */
 const COLLAPSED_KEY = 'oa-agent-sidebar-collapsed'
@@ -88,11 +94,6 @@ const NARROW_VIEWPORT = '(max-width: 767px)'
 
 /** How many placeholder rows the first load shows. */
 const SKELETON_ROWS = 5
-
-const MINUTE = 60
-const HOUR = 60 * MINUTE
-const DAY = 24 * HOUR
-const WEEK = 7 * DAY
 
 /**
  * Read the remembered collapsed state.
@@ -116,25 +117,6 @@ function readCollapsed(): boolean {
   } catch {
     return false
   }
-}
-
-/**
- * How long ago something happened, in the shortest honest form.
- *
- * @param iso - An explicit-offset UTC timestamp, as every agent route emits.
- * @returns A short relative label, or an empty string for an unreadable value.
- */
-export function formatRelative(iso: string | null | undefined): string {
-  if (!iso) return ''
-  const then = new Date(iso).getTime()
-  if (!Number.isFinite(then)) return ''
-  // Negative when the server clock is a little ahead, which reads as just now.
-  const seconds = Math.round((Date.now() - then) / 1000)
-  if (seconds < MINUTE) return 'just now'
-  if (seconds < HOUR) return `${Math.round(seconds / MINUTE)}m ago`
-  if (seconds < DAY) return `${Math.round(seconds / HOUR)}h ago`
-  if (seconds < WEEK) return `${Math.round(seconds / DAY)}d ago`
-  return new Date(then).toLocaleDateString()
 }
 
 /**
@@ -168,8 +150,18 @@ export interface ConversationSidebarProps {
   answering?: boolean
   /** Clear the thread and start fresh with a bot. Must not create a conversation row. */
   onNewChat: (botId: number | null) => void
-  /** Load a stored conversation, with its messages already hydrated, and its row. */
-  onSelect: (id: number, messages: AgentMessage[], conversation: Conversation) => void
+  /**
+   * Load a stored conversation, with its messages already hydrated, and its
+   * row; `focus` is the message a search result opened it on.
+   */
+  onSelect: (
+    id: number,
+    messages: AgentMessage[],
+    conversation: Conversation,
+    focus?: number
+  ) => void
+  /** Bring a message of the conversation on screen into view, for a search result in it. */
+  onFocusMessage?: (messageId: number) => void
   /** Open a bot's settings, or a new bot's with null. Absent, bots are not edited here. */
   onEditBot?: (bot: Bot | null) => void
   className?: string
@@ -229,6 +221,7 @@ export function ConversationSidebar({
   answering = false,
   onNewChat,
   onSelect,
+  onFocusMessage,
   onEditBot,
   className,
 }: ConversationSidebarProps) {
@@ -261,7 +254,8 @@ export function ConversationSidebar({
     queryFn: listBots,
     staleTime: 30_000,
   })
-  const { bots, builtin } = listing.data ?? NO_BOTS
+  const botListing = listing.data ?? NO_BOTS
+  const { bots, builtin } = botListing
   const sections = useMemo<Section[]>(
     () => [
       { id: null, name: builtin.name, color: null, bot: null },
@@ -277,16 +271,16 @@ export function ConversationSidebar({
   const openToken = useRef(0)
 
   const handleOpen = useCallback(
-    async (id: number) => {
+    async (id: number, focus?: number) => {
       if (busy || id === activeId) return
       const token = openToken.current + 1
       openToken.current = token
       setOpeningId(id)
       setOpenError(null)
       try {
-        const detail = await getConversation(id)
+        const detail = await getConversation(id, focus)
         if (openToken.current !== token) return
-        onSelect(id, hydrateMessages(detail.messages), detail.conversation)
+        onSelect(id, hydrateMessages(detail.messages), detail.conversation, focus)
       } catch (cause) {
         if (openToken.current !== token) return
         setOpenError(agentErrorMessage(cause, 'Could not open that conversation'))
@@ -407,7 +401,14 @@ export function ConversationSidebar({
         </Button>
       </div>
 
-      <div className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-2">
+      <ChatSearch
+        surface={surface}
+        bots={botListing}
+        activeId={activeId}
+        busy={busy}
+        onOpenChat={handleOpen}
+        onFocusMessage={onFocusMessage}
+      >
         {listing.isPending ? (
           <div className="space-y-1.5 px-0.5 pt-1">
             {Array.from({ length: SKELETON_ROWS }, (_, index) => (
@@ -456,7 +457,7 @@ export function ConversationSidebar({
             )}
           </>
         )}
-      </div>
+      </ChatSearch>
 
       {(openError || deleteError) && (
         <p className="shrink-0 border-t border-border px-3 py-2 text-[11px] leading-relaxed text-destructive">
