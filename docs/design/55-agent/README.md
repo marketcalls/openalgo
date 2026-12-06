@@ -2467,6 +2467,30 @@ chat still answering says "Answering" in the sidebar, whose lists are read
 again every five seconds while one does, and opening it follows the answer
 from its first frame. Stop still cancels the run.
 
+#### Finding a message in past chats
+
+The search box above the bots finds a question or an answer in any of the
+user's chats. From two characters, and once typing pauses for 250 ms, the list
+shows what `GET /conversations/search?q=` found in place of the bots: newest
+first, at most 40, each row naming its chat, who wrote the message (you, or
+the bot) and when, with the line around the match and the match marked.
+Choosing one opens the chat on that message, centred and outlined for a
+moment; Escape or the clear button brings the bots back.
+
+- **A substring match that ignores case**, `ILIKE` with `%`, `_` and `\`
+  escaped, so it reads the same on SQLite and PostgreSQL and needs no index
+  kept in step with the messages. SQLite folds case for ASCII letters only.
+  Under two characters it finds nothing; past 200 the rest is ignored.
+- **Questions and answers only.** Tool calls, summaries and other users'
+  chats are never searched; the surfaces are the page's, as the sidebar lists
+  them.
+- **The snippet is cut in Python**: 60 characters before the match and 90
+  after, whitespace runs read as one space, `...` where text was cut, and the
+  match as offsets into it.
+- **An older message is reached.** A chat opens on its newest 500 messages, so
+  a result opens it with `?through=<message_id>`, which reads back to that
+  message, up to 5,000 rows. A result in the chat on screen only scrolls to it.
+
 ## HTTP surface
 
 All under `/agent/api`, all `@check_session_validity`, all behind a shared rate
@@ -2492,7 +2516,8 @@ limit, CSRF on by default.
 | POST | `/chatgpt/cancel` | stop a login in flight |
 | DELETE | `/chatgpt/session` | sign the subscription out |
 | GET/POST | `/conversations` | list, create |
-| GET/DELETE | `/conversations/<id>` | fetch, delete |
+| GET | `/conversations/search` | questions and answers containing `q`, newest first |
+| GET/DELETE | `/conversations/<id>` | fetch (`through` reaches back to an older message), delete |
 | POST | `/conversations/<id>/live` | follow the answer running there, from frame `after`; 204 when none |
 | GET/POST | `/conversations/<id>/queue` | the questions waiting there, add one; `started` when it was sent at once |
 | DELETE | `/conversations/<id>/queue/<queued_id>` | remove a waiting question; 404 once it was sent |
@@ -2502,7 +2527,7 @@ limit, CSRF on by default.
 | POST | `/chat/confirm` | SSE, resume a paused run |
 | POST | `/chat/<run_id>/cancel` | cancel |
 
-Thirty-five routes in all, counting each method separately, plus the eight voice
+Thirty-six routes in all, counting each method separately, plus the eight voice
 routes documented in `docs/design/56-voice-agent/`. The shared limit is 240 per
 minute, with 30 on the streaming routes and 12 on the ones that reach upstream.
 The external data switch has no route of its own: it is the `mcp_enabled` field
