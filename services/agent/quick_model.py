@@ -68,14 +68,17 @@ def _window(model: str) -> int | None:
 def for_engine(
     spec: EngineSpec, current: str | None, message: str, conversation_id: int | None
 ) -> Quick | None:
-    """The engine's quick model for this message, or None to keep ``current``."""
-    if not current or not settings.is_quick_model_enabled():
+    """The engine's quick model for this message, or None to keep ``current``.
+
+    A row on the engine's own default model counts as not quick.
+    """
+    if not settings.is_quick_model_enabled():
         return None
     known = engine_models.known_models(spec)
     signals = _signals(conversation_id)
     route = turn_route.route(
         message,
-        current=current,
+        current=current or "",
         options=[model.id for model in known],
         prior_turn_used_tools=signals.prior_turn_used_tools,
         context_tokens=signals.context_tokens,

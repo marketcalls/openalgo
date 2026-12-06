@@ -37,6 +37,7 @@ import blueprints.agent as agent_routes
 from database import agent_db, agent_engines_db
 from limiter import limiter
 from services.agent import prompts
+from services.agent import settings as agent_settings
 from services.agent.engines import bridge_host, confinement, discovery, procs
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import run as engine_run
@@ -1257,3 +1258,61 @@ def test_an_engine_only_install_is_not_configured_while_its_engine_is_untested(c
 
     status, _response, text = send(client, None, surface="chart")
     assert status == 409 and json.loads(text)["configured"] is False
+
+
+class TestQuickModel:
+    @pytest.fixture
+    def opus(self, client) -> dict:
+        switch_on(client)
+        row = add_model(client, "claude-opus-5-5")
+        agent_settings.update(
+            {agent_settings.KEY_QUICK_MODEL: True, agent_settings.KEY_TRADING_ENABLED: True}
+        )
+        return row
+
+    def test_a_simple_message_runs_on_the_quick_model_without_order_tools(
+        self, client, engines, opus
+    ):
+        status, _response, text = send(
+            client, opus["id"], message="What is a covered call?", trading_enabled=True
+        )
+
+        assert status == 200
+        frames = parse(text)
+        assert {"type": "quick_model", "model": "Claude Haiku 5.5"} in frames
+        dump = turn_dumps(engines.home)[-1]
+        argv = dump["argv"]
+        assert argv[argv.index("--model") + 1] == "claude-haiku-5-5"
+        assert "place_order" not in bridge_tools(dump)
+        start = next(frame for frame in frames if frame["type"] == "start")
+        _status, detail = ask(client, "get", f"{API}/conversations/{start['conversation_id']}")
+        answer = detail["messages"][1]
+        assert {"type": "quick_model", "model": "Claude Haiku 5.5"} in answer["notices"]
+
+    def test_a_message_that_could_place_an_order_stays_on_the_chosen_model(
+        self, client, engines, opus
+    ):
+        status, _response, text = send(
+            client, opus["id"], message="Buy 1 SBIN at market", trading_enabled=True
+        )
+
+        assert status == 200
+        assert "quick_model" not in kinds(parse(text))
+        dump = turn_dumps(engines.home)[-1]
+        argv = dump["argv"]
+        assert argv[argv.index("--model") + 1] == "claude-opus-5-5"
+        assert "place_order" in bridge_tools(dump)
+
+    def test_with_the_setting_off_every_message_stays_on_the_chosen_model(
+        self, client, engines, opus
+    ):
+        agent_settings.update({agent_settings.KEY_QUICK_MODEL: False})
+
+        status, _response, text = send(
+            client, opus["id"], message="What is a covered call?", trading_enabled=True
+        )
+
+        assert status == 200
+        assert "quick_model" not in kinds(parse(text))
+        argv = turn_dumps(engines.home)[-1]["argv"]
+        assert argv[argv.index("--model") + 1] == "claude-opus-5-5"

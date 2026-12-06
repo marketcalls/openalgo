@@ -20,6 +20,7 @@ import blueprints.agent as agent_routes
 from database import agent_db
 from limiter import limiter
 from services.agent import builder, compaction
+from services.agent import settings as agent_settings
 from services.agent import stream as agent_stream
 from services.agent.frames import Compaction, Usage
 from services.agent.prompts import PromptSection, render_sections
@@ -607,3 +608,67 @@ class TestCompactRoute:
         status, body = self.post(routes, conversation_id)
 
         assert status == 502 and body["kind"] == "provider"
+
+
+class TestQuickModel:
+    @pytest.fixture
+    def quick(self, routes, monkeypatch) -> dict:
+        row, error = agent_db.create_model(
+            {
+                "provider_kind": "openai",
+                "model_name": "gpt-test-mini",
+                "display_name": "GPT test mini",
+                "default_reasoning_effort": "off",
+            }
+        )
+        assert row is not None, error
+        assert agent_db.record_model_test(row["id"], True) == (True, None)
+        agent_settings.update({agent_settings.KEY_QUICK_MODEL: True})
+        default = agent_db.get_default_model()
+        assert default is not None
+        current = types.SimpleNamespace(
+            id=default.id, provider_kind="openai", model_name="gpt-test", base_url=None
+        )
+        monkeypatch.setattr(agent_routes.builder, "resolve_model", lambda _model_id: current)
+        return row
+
+    def built(self, routes, monkeypatch) -> list[tuple[Any, dict]]:
+        calls: list[tuple[Any, dict]] = []
+
+        def build_agent(context, **kwargs):
+            calls.append((context, kwargs))
+            return object()
+
+        monkeypatch.setattr(agent_routes.builder, "build_agent", build_agent)
+        return calls
+
+    def post(self, routes, message: str) -> list[dict]:
+        response = routes.client.post(
+            f"{API}/chat/stream", json={"message": message, "trading_enabled": True}
+        )
+        assert response.status_code == 200, response.get_data(as_text=True)
+        return frames_of(response.get_data(as_text=True))
+
+    def test_a_simple_message_runs_on_the_quick_row_without_order_tools(
+        self, routes, quick, monkeypatch
+    ):
+        calls = self.built(routes, monkeypatch)
+
+        frames = self.post(routes, "What is a covered call?")
+
+        assert {"type": "quick_model", "model": "GPT test mini"} in frames
+        ((context, kwargs),) = calls
+        assert kwargs["model_id"] == quick["id"] and kwargs["reasoning_effort"] is None
+        assert context.trading_enabled is False
+
+    def test_a_message_that_could_place_an_order_runs_on_the_model_asked_for(
+        self, routes, quick, monkeypatch
+    ):
+        calls = self.built(routes, monkeypatch)
+
+        frames = self.post(routes, "Buy 1 SBIN at market")
+
+        assert "quick_model" not in [frame["type"] for frame in frames]
+        ((context, kwargs),) = calls
+        assert kwargs["model_id"] is None
+        assert context.trading_enabled is True
