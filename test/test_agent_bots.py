@@ -487,6 +487,26 @@ class TestRoutes:
         (row,) = agent_db.list_conversations(USER)
         assert row["model_id"] is None
 
+    def test_a_summary_by_hand_is_written_by_the_chats_model(
+        self, routes: Any, monkeypatch: Any
+    ) -> None:
+        bot = new_bot(model_id=model_row("bot-model"))
+        chat_id = conversation(bot_id=bot["id"])
+        folded_with: list[Any] = []
+        monkeypatch.setattr(agent_routes.compaction, "refusal_by_hand", lambda _cid: None)
+        monkeypatch.setattr(agent_routes.builder, "resolve_model", lambda _model_id: None)
+
+        def fold_now(_cid: int, model_id: Any) -> tuple[dict, str]:
+            folded_with.append(model_id)
+            return {"id": 1}, "folded"
+
+        monkeypatch.setattr(agent_routes.compaction, "fold_now", fold_now)
+
+        status, body = call(routes, "post", f"/conversations/{chat_id}/compact", {})
+
+        assert status == 200, body
+        assert folded_with == [bot["model_id"]]
+
     def test_a_missing_bot_is_refused_before_a_chat_opens(self, routes: Any) -> None:
         response = routes.client.post(f"{API}/chat/stream", json={"message": "Hi", "bot_id": 999})
 

@@ -3089,12 +3089,16 @@ def compact_conversation(conversation_id: int):
     latest exchange stays word for word. An engine conversation is refused: its
     engine condenses its own session.
     """
-    _username, _row, error = _resolve_conversation(conversation_id)
+    username, row, error = _resolve_conversation(conversation_id)
     if error:
         return error
     body, error = _json_body()
     if error:
         return error
+    model_id = body.get("model_id")
+    if model_id in (None, "") and row.surface == "chat":
+        conversation = agent_db.conversation_to_dict(row)
+        model_id = bots.model_for(bots.of_conversation(conversation, username), conversation)
     if agent_db.conversation_engine_kinds([conversation_id]).get(conversation_id):
         return _error(
             "This chat runs on an engine, which condenses its own conversation when it needs to.",
@@ -3102,7 +3106,7 @@ def compact_conversation(conversation_id: int):
             {"kind": "input"},
         )
     try:
-        builder.resolve_model(body.get("model_id"))
+        builder.resolve_model(model_id)
     except builder.AgentBuildError as exc:
         return _build_error(exc)
     refusal = compaction.refusal_by_hand(conversation_id)
@@ -3116,9 +3120,9 @@ def compact_conversation(conversation_id: int):
         return _error(
             "There is nothing to summarize yet: this chat is still short.", 409, {"kind": "input"}
         )
-    row, reason = compaction.fold_now(conversation_id, body.get("model_id"))
-    if row is not None:
-        return _ok({"data": row})
+    folded, reason = compaction.fold_now(conversation_id, model_id)
+    if folded is not None:
+        return _ok({"data": folded})
     if reason == "busy":
         return _error(
             "A summary of this chat is already being written. Try again in a moment.",
@@ -4636,7 +4640,7 @@ def _chat_confirm_body(ticket: stream_registry.StreamTicket):
         conversation_id,
         username,
         ticket,
-        on_recorded=_fold_when_due(conversation_id, body.get("model_id")),
+        on_recorded=_fold_when_due(conversation_id, turn_bot.model_id),
     )
 
 
