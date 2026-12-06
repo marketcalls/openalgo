@@ -75,6 +75,8 @@ import {
 import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
+import { DirectFetchSwitch } from './DirectFetchSwitch'
+import { fetchRoutingState } from './settingsStatus'
 import { showToast } from '@/utils/toast'
 
 /** The bounds the settings module enforces, mirrored only as input hints. */
@@ -203,36 +205,6 @@ function routingState(config: WebSearchConfig): { text: string; warn: boolean } 
           'Link searches run on DuckDuckGo either way.',
         warn: true,
       }
-}
-
-/**
- * What the saved configuration does when the agent opens a page.
- *
- * Fetch is the one web tool with no keyless provider, so an unconfigured install
- * is told plainly that pages cannot be read, and what to do about it. Without
- * this the agent just reports it, and the operator learns it from a chat answer.
- */
-function fetchRoutingState(config: WebSearchConfig): { text: string; warn: boolean } {
-  const label = (id: string) => config.providers.find((entry) => entry.id === id)?.label ?? id
-  if (!config.fetch_ready) {
-    return {
-      text:
-        'The agent cannot open pages yet: web_fetch needs a Firecrawl or TinyFish key. Add one ' +
-        'below. Until then it can search but only read the short extracts.',
-      warn: true,
-    }
-  }
-  const chosen = config.providers.find((entry) => entry.id === config.fetch_provider)
-  if (chosen && !chosen.ready) {
-    const other = config.providers.find((entry) => entry.fetch && entry.ready)
-    return {
-      text:
-        `${chosen.label} is chosen for opening pages but has no key, so ` +
-        `${label(other?.id ?? '')} is used instead.`,
-      warn: false,
-    }
-  }
-  return { text: `Pages are opened with ${label(config.fetch_provider)}.`, warn: false }
 }
 
 /** A test outcome, whether the route answered it or the request itself failed. */
@@ -542,6 +514,7 @@ export function WebSearchPanel() {
 
           <RoutingNotice state={routingState(config)} />
           <RoutingNotice state={fetchRoutingState(config)} />
+          <DirectFetchSwitch enabled={config.fetch_direct} onSaved={applyConfig} />
 
           <UsageMeter config={config} />
 
