@@ -20,12 +20,17 @@ then.
   started in analyzer mode still told the model orders went to the sandbox
   after you switched it off.
 - **The right date and time.** "Today" and "the last five sessions" are
-  counted from when you sent the message, in every chat.
+  counted from when you sent the message, in every chat. A reply that waited for
+  your approval of an order carries on with the time you gave it.
 - **Long chats cost less on API models.** The time used to change OpenAlgo's
   instructions every minute, so every message paid again for the whole
   conversation; now it is read from the cache.
 - Answers that searched the web no longer remark on the search tool's own
   reminder to list sources.
+- If your Codex cannot take updated instructions in the middle of a chat, the
+  reply says "Codex could not take OpenAlgo's updated instructions for this
+  conversation" instead of answering on the old ones. Update Codex, or start a
+  new conversation.
 
 ### Agent: Claude Code chats send about a third fewer tokens
 

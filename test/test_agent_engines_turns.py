@@ -1439,14 +1439,19 @@ class TestPrompt:
     ):
         budget = 40_000
         separator = "\n\n"
-        room = budget - len(prompts.DATA_NOT_INSTRUCTIONS.render()) - len(separator)
+        pinned = (
+            prompts.DATA_NOT_INSTRUCTIONS,
+            prompts.engine_runtime_section(read_tools=read_tools),
+        )
+        room = budget - sum(len(section.render()) + len(separator) for section in pinned)
 
-        for size in (room - 400, room - 1, room):
+        for size in (room - 400, room - 1, room, room + 1):
             text_ = prompts.build_engine_system_prompt(
                 override="x" * size, max_chars=budget, read_tools=read_tools
             )
             assert rule in text_, size
             assert len(text_) <= budget
+            assert (("x" * size) in text_) is (size <= room), size
 
     def test_an_engine_with_no_tools_is_taught_the_sdk_but_not_told_to_use_tools(self):
         tool_rule = "**To answer a question, use your tools.**"

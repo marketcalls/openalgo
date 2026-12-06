@@ -17,6 +17,7 @@ import json
 import logging
 import threading
 import time
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
@@ -468,7 +469,7 @@ class TestTurns:
     def test_a_resumed_thread_is_given_the_instructions_only_when_they_changed(
         self, engines, monkeypatch
     ):
-        monkeypatch.setattr(codex_stream, "_given", {})
+        monkeypatch.setattr(codex_stream, "_given", OrderedDict())
         hooks = Recorder()
         play(request(), hooks.hooks())
         (first,) = hooks.sessions
@@ -492,7 +493,7 @@ class TestTurns:
         assert order.index("thread/inject_items") < len(order) - 1 - order[::-1].index("turn/start")
 
     def test_a_codex_that_cannot_take_new_instructions_answers_nothing(self, engines, monkeypatch):
-        monkeypatch.setattr(codex_stream, "_given", {})
+        monkeypatch.setattr(codex_stream, "_given", OrderedDict())
         hooks = Recorder()
         play(request(), hooks.hooks())
         (first,) = hooks.sessions
@@ -502,6 +503,15 @@ class TestTurns:
 
         assert "could not take OpenAlgo's updated instructions" in error_of(frames)
         assert methods(engines.home).count("turn/start") == 1
+
+    def test_the_instructions_given_are_remembered_for_the_latest_threads_only(self, monkeypatch):
+        monkeypatch.setattr(codex_stream, "_given", OrderedDict())
+        monkeypatch.setattr(codex_stream, "MAX_GIVEN", 2)
+
+        for thread in ("a", "b", "a", "c"):
+            codex_stream._remember_given(thread, f"digest-{thread}")
+
+        assert list(codex_stream._given) == ["a", "c"]
 
     def test_a_thread_codex_no_longer_has_says_so(self, engines):
         frames, _ = play(request(session_id="thr-gone"))

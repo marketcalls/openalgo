@@ -1783,8 +1783,11 @@ symbol are not in the prompt at all: `prompts.with_turn_context` puts them in a
 RIGHT NOW block at the end of the model's copy of the operator's message, and the
 stored message stays the operator's own text. With the clock as the prompt's last
 section, a new minute still rewrote the system prompt and lost the cached
-conversation behind it on every message. `test/test_agent_prompt_cache.py` fails
-if the prompt is not the same text from one message to the next.
+conversation behind it on every message. A run resumed by an approval has no
+new message, so `prompts.approval_section` states the time of the approval in
+that run's prompt alone. `test/test_agent_prompt_cache.py` fails if a prompt
+builder takes the clock or the chart lines again, or if a surface's prompt
+carries a RIGHT NOW block.
 
 - **The cache lives about five minutes** (Claude) and is refreshed by each read, so
   an active conversation stays warm and an idle one pays the write again.

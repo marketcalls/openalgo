@@ -593,7 +593,7 @@ def prompt_cache_points(litellm_id: str) -> list[dict[str, Any]]:
 
     * on the tool definitions, about 80 percent of the block and the part that
       almost never changes, so it stays cached even when the system prompt text
-      moves on (a change of trading or analyzer mode changes it);
+      moves on (an analyzer mode change moves it);
     * on the system message, which adds the prompt itself when it is unchanged;
     * on the last message, so each later call in the turn reuses everything the
       call before it already sent, the tool results included.

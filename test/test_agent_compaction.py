@@ -540,6 +540,31 @@ class TestChatRoute:
         typed = [row["content"] for row in agent_db.list_messages(conversation_id)]
         assert typed[-1] == "Where is NIFTY?"
 
+    def test_an_approval_resumes_the_run_with_the_time_it_was_given(self, routes, monkeypatch):
+        conversation_id, _rows = chat_with(2)
+        exchange(conversation_id, 2, confirm=True, run_id="paused")
+        monkeypatch.setattr(
+            agent_routes.agent_stream,
+            "stream_continue",
+            lambda *_a, **_k: iter(['data: {"type": "done", "reason": "stop"}\n\n']),
+        )
+
+        response = routes.client.post(
+            f"{API}/chat/confirm",
+            json={
+                "conversation_id": conversation_id,
+                "run_id": "paused",
+                "session_id": "session-1",
+                "decisions": {"call-1": True},
+            },
+        )
+
+        assert response.status_code == 200, response.get_data(as_text=True)
+        response.get_data()
+        (kwargs,) = routes.built
+        (section,) = [s for s in kwargs["extra_sections"] if s.key == "approval"]
+        assert "when the operator answered the approval" in section.render()
+
     def test_a_chat_without_a_summary_builds_as_before(self, routes):
         conversation_id, _rows = chat_with(2)
 

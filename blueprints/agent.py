@@ -4282,7 +4282,8 @@ def _chat_confirm_body(ticket: stream_registry.StreamTicket):
     # A resumed run has to be built the way the run it resumes was built. The
     # client posts only the decisions, so the reasoning effort comes back off
     # the user row the way the operator's message does; a value the client did
-    # send still wins, because it is the fresher one.
+    # send still wins, because it is the fresher one. The chart context needs
+    # no such recovery: it rode the operator's message, which the run replays.
     last_user = _last_user_row(conversation_id)
     stored_effort, _stored_lines, stored_web_search = _run_options_of(last_user)
     effort = effort or stored_effort
@@ -4310,7 +4311,10 @@ def _chat_confirm_body(ticket: stream_registry.StreamTicket):
             model_id=body.get("model_id"),
             session_id=session_id,
             reasoning_effort=effort,
-            extra_sections=history.sections(),
+            extra_sections=[
+                *history.sections(),
+                prompts.approval_section(datetime.now(builder.IST)),
+            ],
             num_history_runs=history.runs,
         )
     except builder.AgentBuildError as exc:

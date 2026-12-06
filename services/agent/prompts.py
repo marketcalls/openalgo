@@ -85,6 +85,7 @@ __all__ = [
     "render_sections",
     "runtime_section",
     "sections_for",
+    "approval_section",
     "turn_context",
     "voice_surface_section",
     "with_body",
@@ -1128,13 +1129,30 @@ def turn_context(*, now: datetime | None = None, extra_lines: Sequence[str] = ()
     """
     lines: list[str] = []
     if now is not None:
-        # The weekday is stated because "last Friday" or "this week" is
-        # otherwise a calculation the model can get wrong.
-        stamp = now.strftime("%A, %Y-%m-%d %H:%M %Z").strip()
-        lines.append(f"- Current date and time when this message was sent: {stamp}.")
+        lines.append(f"- Current date and time when this message was sent: {_stamp(now)}.")
 
     lines.extend(f"- {line}" for line in extra_lines if str(line).strip())
     return "RIGHT NOW\n" + "\n".join(lines) if lines else ""
+
+
+def approval_section(now: datetime) -> PromptSection:
+    """The time the operator answered a paused run's approval, for the run it resumes.
+
+    A resumed run carries no new message for the RIGHT NOW block to ride, so
+    this one run states the time in its prompt instead.
+    """
+    return PromptSection(
+        key="approval",
+        title="RIGHT NOW",
+        body=f"- Current date and time when the operator answered the approval: {_stamp(now)}.",
+        order=16,
+    )
+
+
+def _stamp(now: datetime) -> str:
+    # The weekday is stated because "last Friday" or "this week" is otherwise
+    # a calculation the model can get wrong.
+    return now.strftime("%A, %Y-%m-%d %H:%M %Z").strip()
 
 
 def with_turn_context(

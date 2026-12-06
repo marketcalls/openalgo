@@ -9,6 +9,7 @@ does not know it can be refused.
 """
 
 import datetime as dt
+import inspect
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -110,13 +111,23 @@ def test_a_model_without_caching_is_built_without_the_field():
 IST = ZoneInfo("Asia/Kolkata")
 
 
-def test_the_prompt_is_the_same_text_from_one_message_to_the_next():
+def test_the_prompt_takes_nothing_that_changes_from_one_message_to_the_next():
     # A cache matches a prefix, so a prompt that changed every minute lost the
     # cached conversation behind it on every turn.
-    assert prompts.build_system_prompt(surface="chart") == prompts.build_system_prompt(
-        surface="chart"
+    for build in (prompts.build_system_prompt, prompts.build_engine_system_prompt):
+        assert not {"now", "extra_runtime_lines"} & set(inspect.signature(build).parameters)
+    for surface in ("chat", "chart", "voice"):
+        text_ = prompts.build_system_prompt(surface=surface)
+        assert "RIGHT NOW" not in text_ and "Current date and time" not in text_, surface
+
+
+def test_an_approved_run_states_when_the_approval_was_given():
+    section = prompts.approval_section(dt.datetime(2026, 11, 19, 15, 42, tzinfo=IST))
+
+    assert section.render().endswith(
+        "- Current date and time when the operator answered the approval: "
+        "Thursday, 2026-11-19 15:42 IST."
     )
-    assert "Current date and time" not in prompts.build_system_prompt(surface="chat")
 
 
 def test_the_clock_and_the_chart_lines_ride_the_message():

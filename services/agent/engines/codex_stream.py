@@ -44,7 +44,9 @@ The exchange, one JSON message per line:
    the read-only sandbox, ``on-request`` approvals and the trader as reviewer
    (and, on ``thread/start``, no execution environment). The turn is refused
    unless the answer resolves to exactly that.
-4. Once the bridge reports ``ready`` (Codex does not wait for MCP servers
+4. On a resumed thread whose instructions changed since OpenAlgo last gave
+   them, ``thread/inject_items`` with the new ones as a developer message.
+5. Once the bridge reports ``ready`` (Codex does not wait for MCP servers
    before it samples), ``turn/start``, again with no execution environment.
 
 Requests Codex makes are answered by policy: command, file and permission
@@ -69,6 +71,7 @@ import hashlib
 import json
 import re
 import time
+from collections import OrderedDict
 from collections.abc import Iterable, Mapping, MutableMapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -283,10 +286,12 @@ _SIGNED_OUT = re.compile(
 #: The developer instructions each thread was last given, as a digest by thread
 #: id. codex-cli 0.174.0 answers a resumed thread with the instructions of its
 #: first turn and ignores the ones ``thread/resume`` carries, so a change reaches
-#: it through ``thread/inject_items``. Kept in memory: after a restart, a resumed
-#: thread is given its instructions once more.
-_given: dict[str, str] = {}
+#: it through ``thread/inject_items``. Kept in memory for the most recent
+#: :data:`MAX_GIVEN` threads: a thread restarted or forgotten is given its
+#: instructions once more.
+_given: OrderedDict[str, str] = OrderedDict()
 _given_lock = real_threading.Lock()
+MAX_GIVEN = 1024
 INSTRUCTIONS_REPLACED = (
     "The instructions below replace the developer instructions OpenAlgo gave you earlier "
     "in this conversation. Where the two differ, follow these."
@@ -301,6 +306,9 @@ def _given_digest(thread_id: str) -> str | None:
 def _remember_given(thread_id: str, digest: str) -> None:
     with _given_lock:
         _given[thread_id] = digest
+        _given.move_to_end(thread_id)
+        while len(_given) > MAX_GIVEN:
+            _given.popitem(last=False)
 
 
 _THREAD_GONE = re.compile(
