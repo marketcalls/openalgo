@@ -141,28 +141,20 @@ function MemoryForm({ bot }: { bot: MemoryBot }) {
         ) : (
           <NotesField memory={memory.data} value={shown} onChange={setDraft} />
         )}
-        {forgottenList.length > 0 && (
-          <ForgottenList
-            phrases={forgottenList}
-            disabled={dirty || unforget.isPending}
-            onDrop={(phrase) => unforget.mutate(forgottenList.filter((kept) => kept !== phrase))}
-          />
-        )}
+        <ForgottenList
+          phrases={forgottenList}
+          disabled={dirty || unforget.isPending}
+          onDrop={(phrase) => unforget.mutate(forgottenList.filter((kept) => kept !== phrase))}
+        />
 
-        {conflict && (
-          <ConflictNotice
-            name={bot.name}
-            saving={save.isPending}
-            onReload={reload}
-            onOverwrite={() => save.mutate({ latest: true })}
-          />
-        )}
-        {failure && (
-          <p className="flex items-start gap-1.5 text-sm leading-relaxed text-destructive">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-            <span>{failure}</span>
-          </p>
-        )}
+        <ConflictNotice
+          open={conflict}
+          name={bot.name}
+          saving={save.isPending}
+          onReload={reload}
+          onOverwrite={() => save.mutate({ latest: true })}
+        />
+        <FailureLine message={failure} />
 
         <section aria-label="Changes" className="space-y-2">
           <h3 className="text-sm font-medium">Changes</h3>
@@ -246,6 +238,7 @@ interface ForgottenListProps {
 }
 
 function ForgottenList({ phrases, disabled, onDrop }: ForgottenListProps) {
+  if (phrases.length === 0) return null
   return (
     <section aria-label="Forgotten" className="space-y-1.5">
       <h3 className="text-sm font-medium">Forgotten</h3>
@@ -278,14 +271,26 @@ function ForgottenList({ phrases, disabled, onDrop }: ForgottenListProps) {
   )
 }
 
+function FailureLine({ message }: { message: string | null }) {
+  if (!message) return null
+  return (
+    <p className="flex items-start gap-1.5 text-sm leading-relaxed text-destructive">
+      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+      <span>{message}</span>
+    </p>
+  )
+}
+
 interface ConflictNoticeProps {
+  open: boolean
   name: string
   saving: boolean
   onReload: () => void
   onOverwrite: () => void
 }
 
-function ConflictNotice({ name, saving, onReload, onOverwrite }: ConflictNoticeProps) {
+function ConflictNotice({ open, name, saving, onReload, onOverwrite }: ConflictNoticeProps) {
+  if (!open) return null
   return (
     <div className="space-y-2 rounded-lg border border-amber-500/40 p-3" role="alert">
       <p className="text-sm">{name} changed its memory while you were editing.</p>
