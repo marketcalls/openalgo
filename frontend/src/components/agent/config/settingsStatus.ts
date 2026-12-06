@@ -189,3 +189,42 @@ export function connectorStatus(connector: McpConnector): RowStatus {
   const tools = connector.tools.length === 1 ? '1 tool' : `${connector.tools.length} tools`
   return { tone: 'ready', text: `${source} · On · ${tools}` }
 }
+
+/**
+ * What the saved configuration does when the agent opens a page.
+ *
+ * With no key and the direct read off, an install is told plainly that pages
+ * cannot be read, and what to do about it. Without this the agent just reports
+ * it, and the operator learns it from a chat answer.
+ */
+export function fetchRoutingState(config: WebSearchConfig): { text: string; warn: boolean } {
+  const label = (id: string) => config.providers.find((entry) => entry.id === id)?.label ?? id
+  const keyed = config.providers.filter((entry) => entry.fetch && entry.ready)
+  if (keyed.length === 0) {
+    return config.fetch_direct
+      ? {
+          text:
+            'Pages are read from this server. A page that needs a browser to show its text ' +
+            'reads better with a Firecrawl or TinyFish key, which is then tried first.',
+          warn: false,
+        }
+      : {
+          text:
+            'The agent cannot open pages: there is no Firecrawl or TinyFish key and reading from ' +
+            'this server is off. Until one is set it can search but only read the short extracts.',
+          warn: true,
+        }
+  }
+  const chosen = config.providers.find((entry) => entry.id === config.fetch_provider)
+  const first = chosen?.ready ? chosen.id : (keyed[0]?.id ?? '')
+  const fallback = config.fetch_direct ? ', then from this server if that fails' : ''
+  if (chosen && !chosen.ready) {
+    return {
+      text:
+        `${chosen.label} is chosen for opening pages but has no key, so ` +
+        `${label(first)} is used instead${fallback}.`,
+      warn: false,
+    }
+  }
+  return { text: `Pages are opened with ${label(first)}${fallback}.`, warn: false }
+}

@@ -48,6 +48,7 @@ services/agent/
   frames.py             the wire contract, standalone, no agno import
   viz_sink.py           per-run side channel a viz tool's payload travels on
   attachments.py        files the operator adds to a turn
+  page_reader.py        web_fetch's keyless read: public addresses only, text only
   documents.py          Word, Excel and zip files read to text, in memory and bounded
   prompts.py            system prompt assembly
   chart_contract.py     the /trading wire contract, both directions
@@ -1959,11 +1960,15 @@ providers. **No web search key ever goes in `.env`**, including Perplexity's.
 | Perplexity | required | a synthesised answer with citations | `web_research` |
 | Firecrawl | required | links, and the text of a page | `web_search`, `web_fetch` |
 | TinyFish | required | links, and the text of a page | `web_search`, `web_fetch` |
+| this server | none | the text of a page | `web_fetch` |
 
 One key serves every tool its provider offers. The search provider
 (`websearch_provider`) and the page provider (`webfetch_provider`) are chosen
-separately; fetch has no keyless provider, so an install with no Firecrawl or
-TinyFish key tells the model and the operator that pages cannot be read.
+separately. A keyed page provider is tried first; after it, or alone when no key
+is stored, the page is read from this server (`webfetch_direct`, on by default),
+so an install with nothing configured can open a page as it can search. With no
+key and the direct read off, the model and the operator are told pages cannot
+be read.
 `web_search`, `web_research` and `web_fetch` share the per-turn budget and the
 daily cap, because each is one paid call. The composer's Web search switch turns
 all three off together.
@@ -2035,6 +2040,22 @@ private, loopback, credentialed and non-standard-port addresses. Fetched pages
 are requested with `links: false`, so a poisoned page cannot add URLs to the
 accepted set. Results are wrapped as third-party content like every other web
 result.
+
+**Reading from this server** (`services/agent/page_reader.py`) leaves from the
+operator's own machine and network, so the check on the URL text above is not
+enough on its own. The reader resolves every host name itself, on every hop of a
+redirect, and connects only when every address the name resolves to is on the
+public internet (not private, loopback, link-local, shared, multicast, reserved
+or unspecified, with an IPv4-mapped IPv6 address checked as its IPv4 address).
+The address checked is the address connected to, through httpcore's network
+backend, so a name that answers differently the second time it is asked reaches
+nothing it was not checked for; TLS still verifies the certificate against the
+host name. A redirect may only go to http or https on port 80 or 443 with no
+login, at most five times. The read stops at 3 MB, at 20 seconds, and on any type
+but HTML or text; a PDF link is answered with how to attach the file instead. The
+HTML is read to plain text with its headings, lists and tables, and with no
+links, so the same rule holds as for a provider. Under eventlet the read runs on
+the hub, as every other outbound request of this module does.
 
 The URL that is sent is never the model's own spelling. The comparisons are loose
 (case, scheme, `www.`, trailing slash), and a loose comparison that then sends the

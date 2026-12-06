@@ -33,6 +33,7 @@ broker/kotak/api/data.py::BrokerData.__init__::self.base_url  # benign: set once
 services/agent/documents.py::_Text.add::self.left  # benign: each reader object is built inside one documents.read call and never shared
 services/agent/documents.py::_Word.end::self._tables  # benign: each reader object is built inside one documents.read call and never shared
 services/agent/documents.py::_SharedStrings.data::self._length  # benign: each reader object is built inside one documents.read call and never shared
+services/agent/page_reader.py::_TextOf.handle_starttag::self._cells  # benign: each parser is built inside one page_reader.read call and never shared
 services/agent/documents.py::_Sheet.data::self._value_length  # benign: each reader object is built inside one documents.read call and never shared
 utils/logging.py::SensitiveDataFilter.filter::record.exc_text  # benign: each log record belongs to the one call that emits it
 utils/logging.py::SensitiveDataFilter.filter::record.stack_info  # benign: each log record belongs to the one call that emits it

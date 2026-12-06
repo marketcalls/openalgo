@@ -19,6 +19,16 @@ fix, live in [docs/releases](releases/).
 - **A usage limit now reads as one**, with the reset time the engine gave,
   instead of a general error.
 
+### Agent: read a link with no key
+
+- **The agent can open a page with no Firecrawl or TinyFish key.** When no
+  keyed provider reads the page, it is read from this server. As before, only a
+  page you wrote or a search returned is opened.
+- This server connects only to public internet addresses, checked after every
+  name lookup and on every redirect, so a link cannot reach your own network.
+- A switch under Web search in the agent settings turns it off. A PDF link is
+  answered with how to attach the file, so the model can read it whole.
+
 ### Agent: a monthly spend limit for API models
 
 - **Agent settings has a monthly spend limit**, in US dollars, with this

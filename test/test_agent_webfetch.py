@@ -262,9 +262,16 @@ def _unwrap(text: str) -> dict:
     return json.loads(text[text.index("{") : text.rindex("}") + 1])
 
 
-def _toolkit(monkeypatch, keys=("firecrawl", "tinyfish"), per_turn=10, fetch_provider="firecrawl"):
+def _toolkit(
+    monkeypatch,
+    keys=("firecrawl", "tinyfish"),
+    per_turn=10,
+    fetch_provider="firecrawl",
+    direct=False,
+):
     monkeypatch.setattr(websearch, "_configured_provider", lambda: "firecrawl")
     monkeypatch.setattr(websearch, "_configured_fetch_provider", lambda: fetch_provider)
+    monkeypatch.setattr(websearch, "_direct_fetch_enabled", lambda: direct)
     monkeypatch.setattr(
         websearch, "_provider_key", lambda name: f"{name}-key" if name in keys else ""
     )
@@ -380,8 +387,83 @@ def test_fetch_without_any_key_says_how_to_fix_it_and_spends_nothing(monkeypatch
     body = json.loads(kit.web_fetch(SCREENER))
 
     assert body["error"] == "not_configured"
-    assert "Firecrawl or TinyFish" in body["message"]
+    assert "Firecrawl or TinyFish key, or reading pages from this server" in body["message"]
     assert recorded == []
+
+
+def _direct_page(url: str, _key: str) -> websearch.ProviderOutcome:
+    return websearch.ProviderOutcome(
+        ok=True, provider="direct", text=f"Read from {url}", title="Reliance"
+    )
+
+
+def test_with_no_key_the_page_is_read_from_this_server(monkeypatch):
+    kit, recorded = _toolkit(monkeypatch, keys=(), direct=True)
+    kit._remember_url(SCREENER)
+    monkeypatch.setattr(websearch, "_PAGE_FETCH", {"direct": _direct_page})
+
+    body = _unwrap(kit.web_fetch(SCREENER))
+
+    assert body["ok"] is True and body["provider"] == "direct"
+    assert body["text"] == f"Read from {SCREENER}"
+    assert recorded == [1]
+
+
+def test_a_keyed_provider_is_tried_before_this_server_and_a_failure_says_so(monkeypatch):
+    kit, _recorded = _toolkit(monkeypatch, keys=("firecrawl",), direct=True)
+    kit._remember_url(SCREENER)
+    order: list[str] = []
+
+    def firecrawl(url: str, key: str) -> websearch.ProviderOutcome:
+        order.append("firecrawl")
+        return websearch.ProviderOutcome(ok=False, provider="firecrawl", error="Firecrawl failed.")
+
+    def direct(url: str, key: str) -> websearch.ProviderOutcome:
+        order.append("direct")
+        return _direct_page(url, key)
+
+    monkeypatch.setattr(websearch, "_PAGE_FETCH", {"firecrawl": firecrawl, "direct": direct})
+
+    body = _unwrap(kit.web_fetch(SCREENER))
+
+    assert order == ["firecrawl", "direct"]
+    assert body["provider"] == "direct"
+    assert "Firecrawl failed. Reading it from this server was tried instead." in body["notices"]
+
+
+def test_the_direct_read_runs_on_the_hub_and_its_refusal_reaches_the_model(monkeypatch):
+    from services.agent import page_reader
+
+    calls: list[str] = []
+
+    def hub(fn, hub_wait):
+        calls.append(f"hub {hub_wait:.0f}")
+        return fn()
+
+    def refuse(url: str) -> page_reader.Page:
+        raise page_reader.PageUnreadable("intranet.example leads to a private or local address")
+
+    monkeypatch.setattr(websearch, "call_on_hub", hub)
+    monkeypatch.setattr(websearch.page_reader, "read", refuse)
+
+    outcome = websearch._direct_fetch("https://intranet.example/", "")
+
+    assert calls == [f"hub {page_reader.DEADLINE_SECONDS + websearch.HUB_WAIT_MARGIN_SECONDS:.0f}"]
+    assert (outcome.ok, outcome.provider) == (False, "direct")
+    assert outcome.error == "intranet.example leads to a private or local address"
+
+
+def test_a_long_page_read_directly_says_the_rest_was_not_read(monkeypatch):
+    from services.agent import page_reader
+
+    page = page_reader.Page(text="top", title="T", final_url="https://x.example/", truncated=True)
+    monkeypatch.setattr(websearch, "call_on_hub", lambda fn, hub_wait: fn())
+    monkeypatch.setattr(websearch.page_reader, "read", lambda url: page)
+
+    outcome = websearch._direct_fetch("https://x.example/", "")
+
+    assert outcome.ok is True
+    assert outcome.text == "top\n\n[The page is longer than this; the rest was not read.]"
 
 
 def test_the_configured_fetch_provider_is_tried_first(monkeypatch):

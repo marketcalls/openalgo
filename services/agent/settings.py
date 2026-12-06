@@ -913,6 +913,7 @@ WEBSEARCH_TINYFISH = "tinyfish"
 
 KEY_WEBSEARCH_PROVIDER = "websearch_provider"
 KEY_WEBFETCH_PROVIDER = "webfetch_provider"
+KEY_WEBFETCH_DIRECT = "webfetch_direct"
 KEY_WEBSEARCH_PREFERRED_SOURCES = "websearch_preferred_sources"
 KEY_WEBSEARCH_PERPLEXITY_MODEL = "websearch_perplexity_model"
 KEY_WEBSEARCH_MAX_CALLS_PER_TURN = "websearch_max_calls_per_turn"
@@ -1096,6 +1097,7 @@ _WEBSEARCH_BY_ID: Mapping[str, WebSearchProviderSpec] = MappingProxyType(
 WEBSEARCH_UPDATABLE_KEYS: tuple[str, ...] = (
     "provider",
     "fetch_provider",
+    "fetch_direct",
     "preferred_sources",
     "perplexity_model",
     "max_calls_per_turn",
@@ -1387,6 +1389,12 @@ def _validated_preferred_sources(raw: Any) -> str:
     return json.dumps(found)
 
 
+def _webfetch_direct(values: Mapping[str, Any]) -> bool:
+    """Whether web_fetch may read a page from this server; on unless switched off."""
+    raw = values.get(KEY_WEBFETCH_DIRECT)
+    return raw is None or str(raw).strip().lower() not in _FALSE_TOKENS
+
+
 def _webfetch_selected(values: Mapping[str, Any]) -> str:
     """The provider ``web_fetch`` is configured to try first.
 
@@ -1474,6 +1482,7 @@ def get_websearch_defaults() -> dict[str, Any]:
     return {
         "provider": DEFAULT_WEBSEARCH_PROVIDER,
         "fetch_provider": DEFAULT_WEBFETCH_PROVIDER,
+        "fetch_direct": True,
         "preferred_sources": list(DEFAULT_WEBSEARCH_PREFERRED_SOURCES),
         "perplexity_model": DEFAULT_WEBSEARCH_PERPLEXITY_MODEL,
         "max_calls_per_turn": DEFAULT_WEBSEARCH_MAX_CALLS_PER_TURN,
@@ -1514,10 +1523,10 @@ def get_websearch_config() -> dict[str, Any]:
     return {
         "provider": _websearch_selected(values),
         "fetch_provider": _webfetch_selected(values),
-        # Whether web_fetch can run at all: it has no keyless provider.
-        "fetch_ready": any(
-            entry["ready"] for entry in providers if entry["id"] in WEBFETCH_PROVIDER_IDS
-        ),
+        "fetch_direct": _webfetch_direct(values),
+        # Whether web_fetch can run at all: a keyed provider, or the direct read.
+        "fetch_ready": _webfetch_direct(values)
+        or any(entry["ready"] for entry in providers if entry["id"] in WEBFETCH_PROVIDER_IDS),
         "preferred_sources": list(
             preferred_sources_from(values.get(KEY_WEBSEARCH_PREFERRED_SOURCES))
         ),
@@ -1623,6 +1632,10 @@ def update_websearch(values: Mapping[str, Any]) -> dict[str, Any]:
         prepared[KEY_WEBSEARCH_PROVIDER] = websearch_provider_spec(values["provider"]).id
     if "fetch_provider" in values:
         prepared[KEY_WEBFETCH_PROVIDER] = webfetch_provider_spec(values["fetch_provider"]).id
+    if "fetch_direct" in values:
+        if not isinstance(values["fetch_direct"], bool):
+            raise ValueError("fetch_direct must be true or false")
+        prepared[KEY_WEBFETCH_DIRECT] = "true" if values["fetch_direct"] else "false"
     if "preferred_sources" in values:
         prepared[KEY_WEBSEARCH_PREFERRED_SOURCES] = _validated_preferred_sources(
             values["preferred_sources"]
