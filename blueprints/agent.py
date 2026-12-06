@@ -62,6 +62,7 @@ from limiter import limiter
 from services.agent import attachments as agent_attachments
 from services.agent import (
     backup_model,
+    bot_history,
     bots,
     builder,
     catalog,
@@ -3012,12 +3013,28 @@ def update_bot(bot_id: int):
         values = bots.checked(body, creating=False)
     except ValueError as exc:
         return _error(str(exc), 400)
-    updated, message = agent_db.update_bot(bot_id, username, values)
+    updated, message = agent_db.update_bot(bot_id, username, values, journal=bot_history.changes)
     if updated is None:
         return _error(
             message or "Could not update the bot", 404 if message == agent_db.BOT_NOT_FOUND else 500
         )
     return _ok({"data": updated})
+
+
+@agent_bp.route("/api/bots/<int:bot_id>/changes", methods=["GET"])
+@check_session_validity
+@_api_limit
+def bot_changes(bot_id: int):
+    """The bot's latest changes, newest first, with earlier instructions to put back."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    if agent_db.get_bot(bot_id, username) is None:
+        return _error(agent_db.BOT_NOT_FOUND, 404)
+    changes = agent_db.bot_changes(username, bot_id)
+    if changes is None:
+        return _error("Could not read the bot's history", 500)
+    return _ok({"data": changes})
 
 
 @agent_bp.route("/api/bots/<int:bot_id>", methods=["DELETE"])

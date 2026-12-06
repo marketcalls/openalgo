@@ -275,6 +275,29 @@ def test_a_chat_from_before_noticing_gains_an_unread_mark_and_keeps_its_place(tm
         engine.dispose()
 
 
+def test_a_store_from_before_bot_history_gains_it_and_keeps_its_bots(tmp_path):
+    engine = _engine(tmp_path, "history.db")
+    try:
+        assert migration.apply(engine)
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO ag_bot (user_id, name, may_trade, position, created_at, updated_at) "
+                "VALUES ('trader', 'Options desk', 0, 0, '2026-12-01 00:00:00', "
+                "'2026-12-01 00:00:00')"
+            )
+            connection.exec_driver_sql("DROP TABLE ag_bot_change")
+
+        assert migration.apply(engine)
+
+        with engine.connect() as connection:
+            kept = connection.exec_driver_sql("SELECT name FROM ag_bot").all()
+        assert kept == [("Options desk",)]
+        assert "restorable" in _columns(engine, "ag_bot_change")
+        assert migration.schema_drift(engine) == ([], [], [])
+    finally:
+        engine.dispose()
+
+
 def test_a_column_sqlite_cannot_add_is_refused_rather_than_half_applied(tmp_path, capsys):
     """A NOT NULL column with no constant default needs a rebuild, not a guess."""
     engine = _engine(tmp_path, "refused.db")

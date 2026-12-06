@@ -12,6 +12,7 @@ want.
 - ``ag_secret``          Fernet ciphertext for a provider or per-model API key
 - ``ag_setting``         key/value agent settings, no migration to add one
 - ``ag_bot``             one row per bot: its instructions, model and tool scope
+- ``ag_bot_change``      one row per changed field of a bot, before and after
 - ``ag_conversation``    what the UI lists
 - ``ag_message``         what the UI renders
 - ``ag_queued_message``  a question typed while its chat answered, sent next
@@ -54,7 +55,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
@@ -341,6 +342,30 @@ class AgMemory(Base):
         default=lambda: datetime.now(UTC).replace(tzinfo=None),
         onupdate=lambda: datetime.now(UTC).replace(tzinfo=None),
     )
+
+
+class AgBotChange(Base):
+    """One field of a bot as the trader changed it, its value before and after.
+
+    Instructions and description are kept whole, secrets masked; another field
+    is one line. ``restorable`` is set when ``before`` is the exact earlier
+    instructions, so the editor can offer them back.
+    """
+
+    __tablename__ = "ag_bot_change"
+    __table_args__ = (Index("ix_ag_bot_change_owner", "user_id", "bot_id", "id"),)
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(String(80), nullable=False)
+    bot_id = Column(Integer, nullable=False)
+    at = Column(DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None))
+    #: One of BOT_CHANGE_ACTORS.
+    actor = Column(String(10), nullable=False)
+    field = Column(String(40), nullable=False)
+    summary = Column(String(300), nullable=False)
+    before = Column(Text, nullable=False)
+    after = Column(Text, nullable=False)
+    restorable = Column(Boolean, nullable=False, default=False)
 
 
 class AgMemoryChange(Base):
@@ -2506,10 +2531,37 @@ def create_bot(user_id: str, values: Mapping[str, Any]) -> tuple[dict | None, st
         return None, "Could not create the bot"
 
 
+BOT_CHANGE_ACTORS = ("person",)
+BOT_CHANGES_KEPT = 200
+
+
+@dataclass(frozen=True)
+class BotChange:
+    """One changed field, as :class:`AgBotChange` stores it."""
+
+    field: str
+    summary: str
+    before: str
+    after: str
+    restorable: bool = False
+
+
+BotJournal = Callable[[Mapping[str, Any], Mapping[str, Any]], Sequence[BotChange]]
+
+
 def update_bot(
-    bot_id: int, user_id: str, values: Mapping[str, Any]
+    bot_id: int,
+    user_id: str,
+    values: Mapping[str, Any],
+    *,
+    journal: BotJournal | None = None,
+    actor: str = "person",
 ) -> tuple[dict | None, str | None]:
     """Change the fields of a bot named in ``values``, already checked.
+
+    Args:
+        journal: Turns the bot before and after into the changes to keep, in
+            the same transaction as the write.
 
     Returns:
         ``(payload, error)``. Exactly one of the two is not None.
@@ -2518,16 +2570,84 @@ def update_bot(
         row = get_bot(bot_id, user_id)
         if row is None:
             return None, BOT_NOT_FOUND
+        before = bot_to_dict(row)
         for field, value in values.items():
             if field in BOT_FIELDS:
                 setattr(row, field, value)
         row.updated_at = utcnow()
+        after = bot_to_dict(row)
+        if journal is not None:
+            changes = journal(before, after)
+            for change in changes:
+                db_session.add(
+                    AgBotChange(
+                        user_id=user_id,
+                        bot_id=bot_id,
+                        at=row.updated_at,
+                        actor=actor,
+                        field=change.field,
+                        summary=change.summary[:300],
+                        before=change.before,
+                        after=change.after,
+                        restorable=change.restorable,
+                    )
+                )
+            if changes:
+                db_session.flush()
+                _prune_bot_changes(user_id, bot_id)
         db_session.commit()
-        return bot_to_dict(row), None
+        return after, None
     except Exception:
         db_session.rollback()
         logger.exception("Could not update agent bot %s", bot_id)
         return None, "Could not update the bot"
+
+
+def _prune_bot_changes(user_id: str, bot_id: int) -> None:
+    stale = [
+        change_id
+        for (change_id,) in db_session.query(AgBotChange.id)
+        .filter_by(user_id=user_id, bot_id=bot_id)
+        .order_by(AgBotChange.id.desc())
+        .offset(BOT_CHANGES_KEPT)
+    ]
+    if stale:
+        db_session.query(AgBotChange).filter(AgBotChange.id.in_(stale)).delete(
+            synchronize_session=False
+        )
+
+
+def bot_changes(user_id: str, bot_id: int, limit: int = 50) -> list[dict] | None:
+    """The bot's changes, newest edit first, one edit's fields in the editor's order.
+
+    Returns:
+        The rows, or None when unreadable.
+    """
+    try:
+        rows = (
+            db_session.query(AgBotChange)
+            .filter_by(user_id=user_id, bot_id=bot_id)
+            .order_by(AgBotChange.at.desc(), AgBotChange.id)
+            .limit(limit)
+            .all()
+        )
+        return [
+            {
+                "id": row.id,
+                "at": row.at.replace(tzinfo=UTC).isoformat(),
+                "actor": row.actor,
+                "field": row.field,
+                "summary": row.summary,
+                "before": row.before,
+                "after": row.after,
+                "restorable": bool(row.restorable),
+            }
+            for row in rows
+        ]
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the history of agent bot %s", bot_id)
+        return None
 
 
 def delete_bot(bot_id: int, user_id: str) -> tuple[bool, str | None]:
@@ -2547,6 +2667,9 @@ def delete_bot(bot_id: int, user_id: str) -> tuple[bool, str | None]:
             synchronize_session=False
         )
         db_session.query(AgMemoryChange).filter_by(bot_id=bot_id, user_id=user_id).delete(
+            synchronize_session=False
+        )
+        db_session.query(AgBotChange).filter_by(bot_id=bot_id, user_id=user_id).delete(
             synchronize_session=False
         )
         db_session.delete(row)
