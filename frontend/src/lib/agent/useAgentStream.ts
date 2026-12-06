@@ -89,6 +89,12 @@ function cancelFrame(handle: number): void {
 /** `compaction` is the divider OpenAlgo's summary of earlier turns renders as. */
 export type AgentRole = 'user' | 'assistant' | 'compaction'
 
+/** The backup model that answered because the chat's engine could not, and why. */
+export interface AgentBackup {
+  model: string
+  reason: string
+}
+
 /** Earlier turns condensed into a summary. */
 export interface AgentCompaction {
   by: CompactionBy
@@ -157,6 +163,8 @@ export interface AgentMessage {
   compaction: AgentCompaction | null
   /** The quick model's name when it answered instead of the model chosen. */
   quickModel: string | null
+  /** Set when the backup model answered because the chat's engine could not. */
+  backup: AgentBackup | null
   /** What the model asked the trader with `ask_trader`, in the order it asked. */
   questions: AgentQuestionSet[]
   /** True while the turn is still streaming into this message. */
@@ -199,6 +207,7 @@ export function createAgentMessage(
     engineRequests: [],
     compaction: null,
     quickModel: null,
+    backup: null,
     questions: [],
     streaming: false,
     runId: null,
@@ -630,6 +639,10 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           break
         case 'quick_model':
           draft.quickModel = frame.model
+          scheduleFlush()
+          break
+        case 'backup_model':
+          draft.backup = { model: frame.model, reason: frame.reason }
           scheduleFlush()
           break
         case 'question': {

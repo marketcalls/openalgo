@@ -117,6 +117,8 @@ KEY_VOICE_IDLE_TIMEOUT_SECONDS = "voice_idle_timeout_seconds"
 KEY_MCP_ENABLED = "mcp_enabled"
 # A short message with nothing to act on goes to the provider's quick model.
 KEY_QUICK_MODEL = "quick_model"
+# The model row that answers an engine chat while its engine cannot; 0 is off.
+KEY_BACKUP_MODEL_ID = "backup_model_id"
 # US dollars that API models billed per token may spend in one IST calendar month.
 KEY_MONTHLY_SPEND_LIMIT_USD = "monthly_spend_limit_usd"
 
@@ -219,6 +221,7 @@ _SPEC: Mapping[str, _Field] = MappingProxyType(
         # reads the default until the operator turns it off.
         KEY_MCP_ENABLED: _Field("bool", True),
         KEY_QUICK_MODEL: _Field("bool", False),
+        KEY_BACKUP_MODEL_ID: _Field("int", 0, minimum=0),
         # Zero is no limit, the default: a fresh install has spent nothing and
         # the operator has said nothing about a budget.
         KEY_MONTHLY_SPEND_LIMIT_USD: _Field("money", Decimal("0"), minimum=Decimal("0")),
@@ -2215,6 +2218,20 @@ def voice_enabled(*, fresh: bool = False) -> bool:
     except Exception:
         logger.exception("Could not read the voice switch; treating it as off")
         return False
+
+
+def get_backup_model_id(*, fresh: bool = False) -> int | None:
+    """The model row chosen to answer an engine chat while its engine cannot.
+
+    Returns:
+        None when none is chosen, or when the store cannot be read: an engine
+        that cannot answer then says so, as it always did.
+    """
+    values = _load_all(fresh=fresh)
+    if values is _EMPTY:
+        return None
+    chosen = int(_typed(values, KEY_BACKUP_MODEL_ID))
+    return chosen or None
 
 
 def is_quick_model_enabled(*, fresh: bool = False) -> bool:

@@ -319,14 +319,27 @@ class TestFrames:
         assert len(long_line) == 1
         assert any("not a JSON object" in r.getMessage() for r in caplog.records)
 
-    def test_not_signed_in_is_a_config_error_naming_the_sign_in_command(self, engines):
+    def test_not_signed_in_is_a_signed_out_error_naming_the_sign_in_command(self, engines):
         set_knobs(engines.home, "claude", turn="not-logged-in")
         command = "/opt/tools/claude auth login"
         frames, _ = play(request(sign_in_command=command))
 
         assert kinds(frames) == ["start", "error", "done"]
-        assert frames[1]["kind"] == "config"
+        assert frames[1]["kind"] == "signed_out"
         assert command in frames[1]["message"] and "Agent settings" in frames[1]["message"]
+        assert frames[2]["reason"] == "incomplete"
+
+    def test_a_usage_limit_is_its_own_error_with_the_reset_time(self, engines):
+        set_knobs(engines.home, "claude", turn="usage-limit")
+
+        frames, _ = play(request())
+
+        assert kinds(frames) == ["start", "error", "done"]
+        assert frames[1]["kind"] == "limit"
+        assert frames[1]["message"] == (
+            "Claude Code has reached its plan's usage limit, so it cannot answer now. "
+            "It resets at 19:00 IST on 07 Dec."
+        )
         assert frames[2]["reason"] == "incomplete"
 
     def test_without_a_shown_command_the_error_names_claude_auth_login(self, engines):

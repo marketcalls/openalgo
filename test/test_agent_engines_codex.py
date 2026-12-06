@@ -576,6 +576,19 @@ class TestTurns:
         )
         assert "Agent settings" in error_of(frames)
 
+    def test_a_usage_limit_is_its_own_error_with_codex_s_reset_words(self, engines):
+        set_knobs(engines.home, "codex", turn="usage-limit")
+
+        frames, _ = play(request())
+
+        error = next(frame for frame in frames if frame["type"] == "error")
+        assert error["kind"] == "limit"
+        assert error["message"] == (
+            "Codex has reached its plan's usage limit, so it cannot answer now. "
+            "It says to try again at 5:23 PM."
+        )
+        assert "Upgrade to Pro" not in json.dumps(frames)
+
     def test_a_retried_error_is_not_shown_and_the_last_error_is_shown_once(self, engines):
         set_knobs(engines.home, "codex", turn="error")
 
