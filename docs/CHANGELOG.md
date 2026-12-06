@@ -8,6 +8,16 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: a usage ledger that keeps what the agent spent
+
+- **Every answer and every summary of earlier turns is recorded** with its
+  tokens and cost, in a ledger that stays when a chat is deleted or edited.
+  `GET /agent/api/usage` reports this month (IST): the money metered models
+  cost, and the tokens of plan and engine turns, which cost nothing per token.
+- **An answer resumed after an order approval no longer counts the tokens
+  used before the pause again.** Its usage line now shows only what the
+  resumed part used.
+
 ### Agent: attach Word, Excel and zip files
 
 - **Word, Excel and zip files** can be attached in any chat, API or engine.

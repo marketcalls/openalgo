@@ -460,20 +460,22 @@ class AgUsage(Base):
 
     __tablename__ = "ag_usage"
 
-    id = Column(Integer, primary_key=True)
-    ts = Column(DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None))
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ts: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+    )
 
-    kind = Column(String(16), nullable=False)
-    billing = Column(String(16), nullable=False)
-    model = Column(String(200), nullable=True)
-    conversation_id = Column(Integer, nullable=True)
-    run_id = Column(String(120), nullable=True)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    billing: Mapped[str] = mapped_column(String(16), nullable=False)
+    model: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    conversation_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    run_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
 
-    input_tokens = Column(Integer, nullable=False, default=0)
-    output_tokens = Column(Integer, nullable=False, default=0)
-    cached_tokens = Column(Integer, nullable=False, default=0)
-    reasoning_tokens = Column(Integer, nullable=False, default=0)
-    cost_usd = Column(Float, nullable=True)
+    input_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    cached_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    reasoning_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     __table_args__ = (Index("ix_ag_usage_ts", "ts"),)
 

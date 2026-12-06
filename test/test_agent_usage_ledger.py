@@ -189,7 +189,9 @@ class TestStreams:
     def drive(self, chat: int, frames: list[dict[str, Any]]) -> list[str]:
         recorder = agent_routes._TurnRecorder()
         return list(
-            agent_routes._record_stream(iter([sse(frame) for frame in frames]), recorder, chat, USER)
+            agent_routes._record_stream(
+                iter([sse(frame) for frame in frames]), recorder, chat, USER
+            )
         )
 
     def test_a_stream_books_its_last_usage_frame_once(self, store):
@@ -247,7 +249,7 @@ class TestStreams:
         assert rows()[0].input_tokens == 640
 
 
-def completed(input_tokens: int, *, metrics_input: int) -> list[Usage]:
+def completed(input_tokens: int, *, metrics_input: int) -> list[Event]:
     return [
         Event(
             event="ModelRequestCompleted",
@@ -335,7 +337,12 @@ class TestSummaries:
         assert (row.input_tokens, row.output_tokens, row.cached_tokens) == (4000, 120, 1000)
         assert row.cost_usd == pytest.approx(0.0031)
         assert priced == [
-            {"model": "gpt-4o-mini", "input_tokens": 4000, "output_tokens": 120, "cached_tokens": 1000}
+            {
+                "model": "gpt-4o-mini",
+                "input_tokens": 4000,
+                "output_tokens": 120,
+                "cached_tokens": 1000,
+            }
         ]
 
     def test_a_summary_on_a_plan_model_is_booked_without_a_price(self, store, monkeypatch):
