@@ -79,7 +79,12 @@ function AnswerControls({ request }: { request: EngineRequest }) {
 
   return (
     <>
-      {request.kind === 'order' && appMode !== 'analyzer' && (
+      {request.kind === 'order' && request.paper && (
+        <p className="text-xs font-medium text-muted-foreground">
+          This bot trades on paper. An approved order goes to the sandbox.
+        </p>
+      )}
+      {request.kind === 'order' && !request.paper && appMode !== 'analyzer' && (
         <p className="text-xs font-medium text-red-700 dark:text-red-300">
           Analyzer mode is off. An approved order goes to your broker account.
         </p>

@@ -742,6 +742,11 @@ export interface Bot {
   toolkits: string[] | null
   connectors: string[] | null
   may_trade: boolean
+  /**
+   * Its orders and account reads go to the sandbox whatever the platform's
+   * mode. Off by default.
+   */
+  paper: boolean
   position: number
   created_at: string
   updated_at: string
@@ -760,6 +765,7 @@ export type BotValues = Partial<
     | 'toolkits'
     | 'connectors'
     | 'may_trade'
+    | 'paper'
     | 'position'
   >
 >
@@ -923,6 +929,8 @@ export interface EngineRequest {
   missing: string[]
   /** When the server stops waiting and declines, in epoch seconds. */
   expires_at: number
+  /** The order goes to the sandbox because the chat's bot trades on paper. */
+  paper: boolean
 }
 
 /** How a parked engine call was decided, as `engine_request_resolved` and its stored notice carry it. */
