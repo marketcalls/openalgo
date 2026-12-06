@@ -55,7 +55,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -72,6 +72,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    or_,
 )
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.declarative import declarative_base
@@ -330,6 +331,9 @@ class AgMemory(Base):
     bot_id = Column(Integer, nullable=False)
     notes = Column(Text, nullable=False, default="")
     archive = Column(Text, nullable=False, default="")
+    #: What the trader asked the bot to forget, one phrase a line. A search of
+    #: past chats leaves out every passage that names one.
+    forgotten = Column(Text, nullable=False, default="", server_default="")
     revision = Column(Integer, nullable=False, default=0)
     updated_at = Column(
         DateTime,
@@ -342,7 +346,7 @@ class AgMemory(Base):
 class AgMemoryChange(Base):
     """One write to a bot's memory, with the text before and after it, for Undo.
 
-    The archive columns are null when the write left the archive alone.
+    The archive and forgotten columns are null when the write left them alone.
     """
 
     __tablename__ = "ag_memory_change"
@@ -362,6 +366,8 @@ class AgMemoryChange(Base):
     notes_after = Column(Text, nullable=False)
     archive_before = Column(Text, nullable=True)
     archive_after = Column(Text, nullable=True)
+    forgotten_before = Column(Text, nullable=True)
+    forgotten_after = Column(Text, nullable=True)
 
 
 class AgConversation(Base):
@@ -2263,6 +2269,64 @@ def search_messages(
     return hits
 
 
+RECALL_ROWS = 300
+RECALL_WORDS = 8
+
+
+def recall_messages(
+    user_id: str,
+    bot_id: int | None,
+    words: Sequence[str],
+    *,
+    leave_out: int | None = None,
+    limit: int = RECALL_ROWS,
+) -> list[dict] | None:
+    """Questions and answers in the user's chats with one bot that contain any of ``words``.
+
+    Newest first, ignoring case, from the chat surface's conversations with
+    ``bot_id`` (None: the built-in bot). Tool calls and summaries are not read.
+
+    Args:
+        leave_out: A conversation to skip, the one asking.
+
+    Returns:
+        One dict per message: ``conversation_id``, ``message_id``, ``role``,
+        ``created_at``, ``content`` and the chat's ``title``; None when unreadable.
+    """
+    words = [word for word in words if word][:RECALL_WORDS]
+    if not words:
+        return []
+    try:
+        rows = db_session.query(AgMessage, AgConversation).join(
+            AgConversation, AgMessage.conversation_id == AgConversation.id
+        )
+        rows = rows.filter(
+            AgConversation.user_id == user_id,
+            AgConversation.surface == "chat",
+            AgConversation.bot_id.is_(None) if bot_id is None else AgConversation.bot_id == bot_id,
+            AgMessage.role.in_(("user", "assistant")),
+            or_(*(AgMessage.content.ilike(f"%{_escape_like(w)}%", escape="\\") for w in words)),
+        )
+        if leave_out is not None:
+            rows = rows.filter(AgConversation.id != leave_out)
+        found = rows.order_by(AgMessage.created_at.desc(), AgMessage.id.desc()).limit(limit).all()
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not search the past chats of agent bot %s", bot_id)
+        return None
+    return [
+        {
+            "conversation_id": conversation.id,
+            "message_id": message.id,
+            "role": message.role,
+            "created_at": _iso(message.created_at),
+            "content": message.content or "",
+            "title": conversation.title,
+        }
+        for message, conversation in found
+    ]
+
+
 def update_conversation(
     conversation_id: int,
     user_id: str,
@@ -2454,15 +2518,26 @@ class MemoryState:
     notes: str = ""
     archive: str = ""
     revision: int = 0
+    forgotten: str = ""
+
+
+def _memory_state(row: AgMemory | None) -> MemoryState:
+    if row is None:
+        return MemoryState()
+    return MemoryState(
+        notes=row.notes or "",
+        archive=row.archive or "",
+        revision=row.revision,
+        forgotten=row.forgotten or "",
+    )
 
 
 def read_memory(user_id: str, bot_id: int) -> MemoryState | None:
     """The bot's memory: empty at revision 0 before its first write, None when unreadable."""
     try:
-        row = db_session.query(AgMemory).filter_by(user_id=user_id, bot_id=bot_id).first()
-        if row is None:
-            return MemoryState()
-        return MemoryState(notes=row.notes or "", archive=row.archive or "", revision=row.revision)
+        return _memory_state(
+            db_session.query(AgMemory).filter_by(user_id=user_id, bot_id=bot_id).first()
+        )
     except Exception:
         db_session.rollback()
         logger.exception("Could not read the memory of agent bot %s", bot_id)
@@ -2489,14 +2564,9 @@ def write_memory(
         raise ValueError(f"Unknown memory actor {actor!r}")
     try:
         row = db_session.query(AgMemory).filter_by(user_id=user_id, bot_id=bot_id).first()
-        before = (
-            MemoryState()
-            if row is None
-            else MemoryState(row.notes or "", row.archive or "", row.revision)
-        )
+        before = _memory_state(row)
         if before.revision != expected_revision:
             return None, MEMORY_CHANGED
-        notes_before, archive_before = before.notes, before.archive
         revision = expected_revision + 1
         if row is None:
             db_session.add(
@@ -2505,6 +2575,7 @@ def write_memory(
                     bot_id=bot_id,
                     notes=written.notes,
                     archive=written.archive,
+                    forgotten=written.forgotten,
                     revision=revision,
                 )
             )
@@ -2516,6 +2587,7 @@ def write_memory(
                     {
                         AgMemory.notes: written.notes,
                         AgMemory.archive: written.archive,
+                        AgMemory.forgotten: written.forgotten,
                         AgMemory.revision: revision,
                         AgMemory.updated_at: datetime.now(UTC).replace(tzinfo=None),
                     },
@@ -2525,7 +2597,8 @@ def write_memory(
             if stored != 1:
                 db_session.rollback()
                 return None, MEMORY_CHANGED
-        archive_changed = written.archive != archive_before
+        archive_changed = written.archive != before.archive
+        forgotten_changed = written.forgotten != before.forgotten
         db_session.add(
             AgMemoryChange(
                 user_id=user_id,
@@ -2534,16 +2607,18 @@ def write_memory(
                 conversation_id=conversation_id,
                 summary=summary[:300],
                 revision=revision,
-                notes_before=notes_before,
+                notes_before=before.notes,
                 notes_after=written.notes,
-                archive_before=archive_before if archive_changed else None,
+                archive_before=before.archive if archive_changed else None,
                 archive_after=written.archive if archive_changed else None,
+                forgotten_before=before.forgotten if forgotten_changed else None,
+                forgotten_after=written.forgotten if forgotten_changed else None,
             )
         )
         db_session.flush()
         _prune_memory_changes(user_id, bot_id)
         db_session.commit()
-        return MemoryState(written.notes, written.archive, revision), None
+        return replace(written, revision=revision), None
     except IntegrityError:
         db_session.rollback()
         return None, MEMORY_CHANGED
@@ -2622,6 +2697,11 @@ def undo_memory_change(
         restored = MemoryState(
             notes=change.notes_before,
             archive=change.archive_before if change.archive_before is not None else current.archive,
+            forgotten=(
+                change.forgotten_before
+                if change.forgotten_before is not None
+                else current.forgotten
+            ),
         )
         summary = f"Undid: {change.summary}"
     except Exception:

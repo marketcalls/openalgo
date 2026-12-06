@@ -3051,6 +3051,7 @@ def _memory_payload(state: agent_db.MemoryState) -> dict:
         "lines": len([line for line in state.notes.splitlines() if line.strip()]),
         "bytes": memory.byte_size(state.notes),
         "archived": len([line for line in state.archive.splitlines() if line.strip()]),
+        "forgotten": memory.forgotten(state),
         "max_lines": memory.MAX_LINES,
         "max_bytes": memory.MAX_BYTES,
     }
@@ -3092,7 +3093,11 @@ def get_bot_memory(bot_ref: str):
 @check_session_validity
 @_api_limit
 def put_bot_memory(bot_ref: str):
-    """Replace a bot's notes with the trader's own text, if nothing changed them since it was read."""
+    """Replace a bot's notes with the trader's own text, if nothing changed them since it was read.
+
+    An optional ``forgotten`` list drops phrases the bot was told to forget, so
+    searches of past chats find them again.
+    """
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
@@ -3114,13 +3119,24 @@ def put_bot_memory(bot_ref: str):
     current = agent_db.read_memory(username, bot_key)
     if current is None:
         return _error("Could not read the memory", 500)
+    forgotten, dropped = current.forgotten, []
+    if "forgotten" in body:
+        try:
+            forgotten, dropped = memory.person_forgotten(current, body["forgotten"])
+        except memory.MemoryRefusal as refusal:
+            return _error(str(refusal), 400)
+    only_unforgot = dropped and notes == current.notes
     stored, message = agent_db.write_memory(
         username,
         bot_key,
-        agent_db.MemoryState(notes=notes, archive=current.archive),
+        replace(current, notes=notes, forgotten=forgotten),
         expected_revision=revision,
         actor="person",
-        summary="Edited by you",
+        summary=(
+            "Stopped forgetting " + ", ".join(repr(phrase) for phrase in dropped)
+            if only_unforgot
+            else "Edited by you"
+        ),
     )
     if stored is None:
         return _memory_write_error(message)
