@@ -54,7 +54,7 @@ ENV_NAMES = frozenset(sample_env_names()) | set(PROVIDER_KEYS)
 SECRET_NAMES = frozenset(
     {name for name in ENV_NAMES if re.search(r"KEY|SECRET|PEPPER|TOKEN|PASSWORD", name)}
 )
-CHAT_ONLY = "Engines answer in the Agent chat, without attachments, for now."
+CHAT_ONLY = "Engines answer in the Agent chat, for now."
 
 
 @pytest.fixture
@@ -715,27 +715,56 @@ def test_deleting_a_conversation_removes_its_engine_session(client, engines, rea
 
 @pytest.mark.parametrize(
     "fields",
-    [
-        {"surface": "chart"},
-        {"surface": "voice"},
-        {
-            "attachments": [
-                {
-                    "name": "notes.txt",
-                    "mime": "text/plain",
-                    "data": base64.b64encode(b"levels").decode(),
-                }
-            ]
-        },
-    ],
+    [{"surface": "chart"}, {"surface": "voice"}],
 )
-def test_other_surfaces_and_attachments_are_refused(client, engines, ready, fields):
+def test_other_surfaces_are_refused(client, engines, ready, fields):
     status, _response, text = send(client, ready["id"], **fields)
 
     assert status == 400
     assert json.loads(text) == {"status": "error", "message": CHAT_ONLY, "kind": "input"}
     assert agent_db.list_conversations(USER) == []
     assert turn_dumps(engines.home) == []
+
+
+PNG = bytes.fromhex("89504e470d0a1a0a") + b"\x00\x00\x00\rIHDR" + b"0" * 40
+
+
+def test_a_question_takes_its_images_and_text_files_to_the_engine(client, engines, ready):
+    image = base64.b64encode(PNG).decode()
+    files = [
+        {"name": "chart.png", "mime": "image/png", "data": image},
+        {
+            "name": "levels.txt",
+            "mime": "text/plain",
+            "data": base64.b64encode(b"R1 24450").decode(),
+        },
+    ]
+
+    status, _response, text = send(client, ready["id"], attachments=files)
+
+    assert status == 200 and kinds(parse(text))[-1] == "done"
+    content = turn_dumps(engines.home)[-1]["prompt"]["message"]["content"]
+    assert [block["type"] for block in content] == ["text", "image"]
+    assert content[1]["source"] == {"type": "base64", "media_type": "image/png", "data": image}
+    assert "What moved NIFTY today?" in content[0]["text"]
+    assert "levels.txt" in content[0]["text"] and "R1 24450" in content[0]["text"]
+    (question,) = [
+        row
+        for row in agent_db.list_messages(parse(text)[0]["conversation_id"])
+        if row["role"] == "user"
+    ]
+    assert question["content"] == "What moved NIFTY today?"
+    (stored,) = [notice for notice in question["notices"] if notice["type"] == "attachments"]
+    assert [(item["name"], item["kind"]) for item in stored["items"]] == [
+        ("chart.png", "image"),
+        ("levels.txt", "text"),
+    ]
+
+
+def test_a_question_with_no_files_sends_plain_text(client, engines, ready):
+    send(client, ready["id"])
+
+    assert isinstance(turn_dumps(engines.home)[-1]["prompt"]["message"]["content"], str)
 
 
 def _off(client, engines):
@@ -1433,6 +1462,22 @@ class TestQuickModel:
         assert argv[argv.index("--model") + 1] == "claude-opus-5-5"
         assert "place_order" in bridge_tools(dump)
         assert "Trading is enabled for this conversation" in dump["system_prompt"]
+
+    def test_a_simple_message_with_a_file_stays_on_the_chosen_model(self, client, engines, opus):
+        notes = {
+            "name": "notes.txt",
+            "mime": "text/plain",
+            "data": base64.b64encode(b"R1").decode(),
+        }
+
+        status, _response, text = send(
+            client, opus["id"], message="What is a covered call?", attachments=[notes]
+        )
+
+        assert status == 200
+        assert "quick_model" not in kinds(parse(text))
+        argv = turn_dumps(engines.home)[-1]["argv"]
+        assert argv[argv.index("--model") + 1] == "claude-opus-5-5"
 
     def test_with_the_setting_off_every_message_stays_on_the_chosen_model(
         self, client, engines, opus

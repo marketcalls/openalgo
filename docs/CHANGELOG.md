@@ -8,6 +8,14 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: attach images and text files in Claude Code and Codex chats
+
+- **Engine chats take files** as API chats do: up to four images or text
+  files, 4 MB each. Claude Code and Codex see the images and read the text
+  files with your message.
+- **A message with a file stays on the model you chose**, even when the quick
+  model is on.
+
 ### Agent: Compact now in engine chats
 
 - **Claude Code and Codex chats** can be compacted on demand, from the context

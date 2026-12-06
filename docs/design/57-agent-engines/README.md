@@ -103,8 +103,7 @@ what breaks the compliance rules.
   `docs/mcp-connector-guide.md`. NSE is the first module.
 - **Deliberately absent:** more than one account per engine, warm process
   pools, stdio connectors, OAuth for connectors, engines on the chart and voice
-  surfaces, images and attachments on engine turns, and engine questions
-  (`ask_user`). Each is listed under **Later** with what it would take.
+  surfaces, and engine questions (`ask_user`). Each is listed under **Later** with what it would take.
 - **Outside the three families:** `pi` and Muse Code (engines.md, "Not in these
   families") are listed under **Later**. The HTTP chat-completions drivers are
   already covered by LiteLLM.
@@ -371,7 +370,7 @@ One engine turn under A:
 ```
 POST /agent/api/chat/stream {model_id: <engine row>}
   -> _chat_preconditions, stream slot, conversation, user row     (unchanged)
-  -> engine checks: enabled, fingerprint unchanged, surface chat, no attachments
+  -> engine checks: enabled, fingerprint unchanged, surface chat
   -> run registry claims the conversation (409 if a turn is running)
   -> engines.run.start(): run folder, child env, bridge mount, bridge token
   -> real thread "engine-<kind>-out" spawns the CLI (own process group)
@@ -719,6 +718,18 @@ claude -p --output-format stream-json --input-format stream-json --verbose
   headed as replacing the earlier ones; a Codex that refuses the request answers
   nothing. The clock is not in either prompt: it ends the message
   (`prompts.with_turn_context`), so the prompt changes only with the settings.
+
+- **Files ride with the message** (`TurnRequest.images`). A chat message takes
+  what an API chat takes (`services/agent/attachments.py`: images and UTF-8
+  text, 4 files, 4 MB each). A text file's `<attachment>` block joins the
+  message (`attachments.with_text_files`); an image goes beside it, to Claude
+  Code as a base64 `image` block in the stream-json user message and to Codex
+  as an `image` input item with a `data:` URL (both read correctly on 2.1.337
+  and 0.174.0). Nothing is written to disk and the engine needs no file tool:
+  confinement is unchanged. The session keeps the image, so a later turn does
+  not send it again (checked on both: a resumed session, Codex in a new
+  app-server, named the colour of an image sent the turn before). A message
+  with a file never moves to the quick model.
 
 - **Built-ins off.** `--tools ""` from 2.1.257 (M3 needs 2.1.299 for the
   file-mention switch). That floor is not
@@ -1888,7 +1899,7 @@ are module constants, as today (`blueprints/agent.py:80-102`).
 | `GET /engines/<kind>/sign-in` | flow status; polled every 2 s while pending |
 | `DELETE /engines/<kind>/sign-in` | cancel; kills the login process tree |
 | `POST /engines/<kind>/sign-out` | the spec's sign-out, then status |
-| `POST /chat/stream` | refuses an engine model on the chart or voice surface (`services/agent/tools/__init__.py:66-72`) or with attachments: "Engines answer in the Agent chat, without attachments, for now" |
+| `POST /chat/stream` | refuses an engine model on the chart or voice surface (`services/agent/tools/__init__.py:66-72`): "Engines answer in the Agent chat, for now" |
 | `POST /chat/<run_id>/requests/<request_id>` | `{decision, note?}`; 200, 404 unknown, 409 already answered or expired |
 | `POST /chat/<run_id>/cancel` | unchanged path; looks up the engine registry first, then agno |
 | `POST /chat/confirm` | refuses an engine run with 409 |
@@ -2295,8 +2306,8 @@ filled in, with its confinement verdict beside it; and these cases:
     deleted.
   - An `init` listing `Bash` kills the turn; `not-logged-in` gives a `config`
     error with the sign-in command.
-  - A turn after Stop waits for the reap; a chart-surface or attachment turn
-    is refused with the sentence.
+  - A turn after Stop waits for the reap; a chart-surface turn is refused
+    with the sentence.
   - Eventlet subprocess case: 2,000 deltas stream while the hub ticks; the
     unchanged `test_agent_stream_eventlet.py` passes.
   - `test_gthread_agent_engines.py` under real gunicorn runs a turn and a
@@ -2433,8 +2444,8 @@ filled in, with its confinement verdict beside it; and these cases:
     available, not installed, outdated or signed out), with the route's own
     sentence. The panel offers "Use for chats (preview)" only for an engine
     whose chats this release serves, and always for one that is on, so it
-    can be turned off from any state. An engine row takes no attachments,
-    and its Edit offers only the name, the switch and the reasoning effort.
+    can be turned off from any state. An engine row's Edit offers only the
+    name, the switch and the reasoning effort.
     `frontend/src/lib/agent/engines.ts` keeps its own `CHAT_ENGINES` and
     those sentences, so a change to either in `services/agent/engines/chat.py`
     changes the frontend in the same commit, until the engines listing
@@ -2832,8 +2843,7 @@ The engines with the most unusual runtime, and the generic one last.
   does not rest on CLI flags. This would also let the ACP engines that cannot
   be confined today be enabled.
 - A Windows Job object for each engine tree.
-- Engines on the chart and voice surfaces; images and attachments; engine
-  questions (`ask_user`).
+- Engines on the chart and voice surfaces; engine questions (`ask_user`).
 - Option B: a `delegate_to_engine` tool for coding tasks such as strategy
   generation.
 - `pi` (its own JSON-RPC, `pi --mode rpc`, engines.md "Not in these families")

@@ -175,7 +175,7 @@ DEFAULT_MAX_PROMPT_CHARS = 40000
 IST = ZoneInfo("Asia/Kolkata")
 
 #: The refusal for an engine model anywhere but a plain Agent chat turn.
-ENGINE_CHAT_ONLY = "Engines answer in the Agent chat, without attachments, for now."
+ENGINE_CHAT_ONLY = "Engines answer in the Agent chat, for now."
 
 
 # ---------------------------------------------------------------------------

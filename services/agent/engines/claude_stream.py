@@ -48,7 +48,13 @@ from services.agent.engines import bridge_calls, egress, procs
 from services.agent.engines.lines import decode_object
 from services.agent.engines.procs import write_private
 from services.agent.engines.spec import EngineSpec
-from services.agent.engines.turn import BridgeMount, Step, TurnRequest, Violation
+from services.agent.engines.turn import (
+    BridgeMount,
+    Step,
+    TurnImage,
+    TurnRequest,
+    Violation,
+)
 from services.agent.error_messages import trader_message
 from services.agent.frames import (
     BILLING_ENGINE,
@@ -266,13 +272,26 @@ def turn_args(
     return args
 
 
-def user_message(text: str, ident: str | None = None) -> bytes:
+def user_message(text: str, ident: str | None = None, images: Sequence[TurnImage] = ()) -> bytes:
     """One NDJSON user message for ``--input-format stream-json``.
 
     ``ident`` is the message's uuid, which ``--replay-user-messages`` repeats
-    when a model call takes the message in.
+    when a model call takes the message in. ``images`` follow the text as
+    base64 ``image`` blocks, which Claude Code 2.1.337 reads.
     """
-    message: dict[str, Any] = {"type": "user", "message": {"role": "user", "content": text}}
+    content: str | list[dict[str, Any]] = text
+    if images:
+        content = [
+            {"type": "text", "text": text},
+            *(
+                {
+                    "type": "image",
+                    "source": {"type": "base64", "media_type": image.mime, "data": image.data},
+                }
+                for image in images
+            ),
+        ]
+    message: dict[str, Any] = {"type": "user", "message": {"role": "user", "content": content}}
     if ident is not None:
         message["uuid"] = ident
     return (json.dumps(message, separators=(",", ":")) + "\n").encode("ascii")
@@ -517,7 +536,9 @@ class ClaudeStream:
         )
 
     def opening(self) -> list[bytes]:
-        return [user_message(COMPACT_COMMAND if self._request.compact else self._request.message)]
+        if self._request.compact:
+            return [user_message(COMPACT_COMMAND)]
+        return [user_message(self._request.message, images=self._request.images)]
 
     def on_tick(self, now: float) -> Step:
         if self._ended or not self._holding:

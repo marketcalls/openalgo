@@ -48,7 +48,7 @@ from services.agent.engines.codex_stream import (
     tools_missing,
 )
 from services.agent.engines.run import TurnHooks, breach_sentence
-from services.agent.engines.turn import Step, TurnRequest
+from services.agent.engines.turn import Step, TurnImage, TurnRequest
 from utils import stream_registry
 
 MESSAGE = "What moved NIFTY today?"
@@ -465,6 +465,16 @@ class TestTurns:
         usage = next(frame for frame in frames if frame["type"] == "usage")
         assert (usage["input_tokens"], usage["output_tokens"]) == (1200, 40)
         assert len(hooks.sessions) == 1
+
+    def test_an_image_rides_with_the_message_as_a_data_url(self, engines):
+        image = TurnImage("image/png", "iVBORw0KGgo=")
+
+        frames, _ = play(request(images=(image,)))
+
+        assert kinds(frames)[-1] == "done"
+        assert sent(engines.home, "turn/start")["input"][1:] == [
+            {"type": "image", "url": "data:image/png;base64,iVBORw0KGgo="}
+        ]
 
     def test_a_compaction_condenses_the_thread_in_place_and_asks_nothing_else(self, engines):
         hooks = Recorder()

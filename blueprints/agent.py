@@ -4399,7 +4399,7 @@ def _start_chat_turn(ticket: stream_registry.StreamTicket, username: str, api_ke
                 message=message,
                 surface=surface,
                 effort=effort,
-                has_files=bool(files),
+                files=files,
                 web_search=web_search,
                 turn_bot=turn_bot,
             ),
@@ -4506,9 +4506,8 @@ def _start_chat_turn(ticket: stream_registry.StreamTicket, username: str, api_ke
     # A text attachment is prompt text and travels inside the message; an image
     # is a media part and travels beside it. Both are what the model sees this
     # turn and what agno replays into every later turn of the conversation.
-    text_block = agent_attachments.prompt_block(files)
     model_input = prompts.with_turn_context(
-        f"{message}\n\n{text_block}" if text_block else message,
+        agent_attachments.with_text_files(message, files),
         now=datetime.now(builder.IST),
         extra_lines=runtime_lines,
     )
@@ -4700,7 +4699,7 @@ class _EngineAsk:
     message: str
     surface: str
     effort: str | None
-    has_files: bool
+    files: list[agent_attachments.Attachment]
     web_search: bool
     turn_bot: _TurnBot
 
@@ -4719,8 +4718,8 @@ def _engine_chat_turn(
 ):
     """A chat turn on an engine row: every refusal, the bridge, the claim, then the stream.
 
-    Refused before the response opens: another surface or an attachment (400
-    ``input``), an engine that is off, untested, changed since its safety
+    Refused before the response opens: another surface (400 ``input``), an
+    engine that is off, untested, changed since its safety
     Test, missing, outdated or signed out (400 ``config``), a conversation
     that runs on something else (409), a turn already running in it (409) and
     full engine slots (429). The turn's bridge is opened here with the chat's
@@ -4740,7 +4739,6 @@ def _engine_chat_turn(
         turn = engine_chat.check_turn(
             row,
             surface=ask.surface,
-            has_attachments=ask.has_files,
             conversation_id=conversation.id if conversation is not None else None,
         )
     except engine_chat.EngineRefusal as exc:
@@ -4773,7 +4771,11 @@ def _engine_chat_turn(
         ask.turn_bot.bot,
     )
     quick = quick_model.for_engine(
-        turn.spec, turn.target.model, ask.message, None if opened_here else conversation_id
+        turn.spec,
+        turn.target.model,
+        ask.message,
+        None if opened_here else conversation_id,
+        attachments=len(ask.files),
     )
     try:
         effort = None if quick is not None else engine_chat.effort_for(turn, ask.effort, row)
@@ -4788,6 +4790,7 @@ def _engine_chat_turn(
             sign_in_command=sign_in_command,
             tools=tools,
             model=quick.model if quick is not None else None,
+            files=ask.files,
         )
     except engine_chat.EngineRefusal as exc:
         _discard_empty_conversation(opened_here, conversation_id, username)
@@ -4799,7 +4802,12 @@ def _engine_chat_turn(
 
     try:
         stored_user, _store_error = agent_db.add_message(
-            conversation_id, "user", ask.message, notices=_run_options_notice(ask.effort, [], True)
+            conversation_id,
+            "user",
+            ask.message,
+            notices=_run_options_notice(
+                ask.effort, [], True, agent_attachments.stored_metadata(ask.files)
+            ),
         )
         if stored_user is None:
             run.abandon()

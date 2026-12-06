@@ -56,7 +56,7 @@ from services.agent.engines.run import (
     breach_sentence,
     kept_off_sentence,
 )
-from services.agent.engines.turn import TurnRequest
+from services.agent.engines.turn import TurnImage, TurnRequest
 from services.agent.frames import Error, ToolEnd, ToolStart, Usage
 from utils import stream_registry
 
@@ -120,6 +120,8 @@ def test_a_compaction_resumes_a_session_and_has_no_tools():
         request(compact=True)
     with pytest.raises(ValueError):
         request(session_id="s-1", compact=True, web=True)
+    with pytest.raises(ValueError):
+        request(session_id="s-1", compact=True, images=(TurnImage("image/png", "AA=="),))
 
 
 def parse(chunks: list[str]) -> list[dict]:

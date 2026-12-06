@@ -91,6 +91,7 @@ __all__ = [
     "parse_attachments",
     "prompt_block",
     "stored_metadata",
+    "with_text_files",
 ]
 
 # ---------------------------------------------------------------------------
@@ -548,6 +549,17 @@ def prompt_block(attachments: Sequence[Attachment]) -> str:
         if item.kind == "text"
     ]
     return "\n\n".join(blocks)
+
+
+def with_text_files(message: str, attachments: Sequence[Attachment]) -> str:
+    """``message`` followed by its text attachments' blocks, as every model reads it.
+
+    Args:
+        message: What the trader typed.
+        attachments: The accepted attachments. Image ones are skipped.
+    """
+    block = prompt_block(attachments)
+    return f"{message}\n\n{block}" if block else message
 
 
 def stored_metadata(attachments: Sequence[Attachment]) -> list[dict[str, Any]]:
