@@ -103,6 +103,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from services.agent import chatgpt_oauth, tool_directory
+from services.agent.turn_watch import TurnWatch
 from services.agent.catalog import estimate_cost, input_window
 from services.agent.error_messages import plan_error_sentence, trader_message
 from services.agent.frames import (
@@ -190,8 +191,9 @@ YIELD_EVERY_FRAMES = 64
 #: The longest one streamed turn may run under the gthread worker, where it
 #: holds a pool thread from first byte to last. A turn still running then is
 #: cancelled and ends with :data:`TURN_TOO_LONG_MESSAGE`; the partial answer is
-#: kept. Under eventlet and on the development server a turn has no limit, as
-#: before.
+#: kept. Under eventlet and on the development server a turn has no overall
+#: limit; in every runtime one that goes silent is ended by
+#: :class:`services.agent.turn_watch.TurnWatch`.
 MAX_TURN_SECONDS = 900.0
 
 #: What a turn cut off by :data:`MAX_TURN_SECONDS` ends with.
@@ -1527,12 +1529,14 @@ def _pump(
             short, or None for no limit here.
 
     Yields:
-        SSE text: `data:` frames, and `:` heartbeat comments while quiet.
+        SSE text: `data:` frames, a repeat notice after a call made once too
+        often, and `:` heartbeat comments while quiet.
     """
     queue = real_threading.Queue(maxsize=QUEUE_MAXSIZE)
     stop = real_threading.Event()
     handle = _RunHandle()
     deadline = time.monotonic() + max_seconds if max_seconds is not None else None
+    watch = TurnWatch(time.monotonic())
 
     thread = start(queue, stop, handle)
 
@@ -1547,7 +1551,7 @@ def _pump(
         last_write = time.monotonic()
 
         while True:
-            ending = _ending_message(deadline)
+            ending = _ending_message(deadline) or watch.silenced(time.monotonic())
             if ending is not None and not handle.finished:
                 # Ended here rather than by the producer, so the client still
                 # gets a reason and a terminal frame; the finally below cancels
@@ -1580,6 +1584,9 @@ def _pump(
             last_write = time.monotonic()
             written += 1
             yield sse(item)
+            repeated = watch.saw(item, last_write)
+            if repeated is not None:
+                yield sse(repeated)
 
             # A fast burst can otherwise hold the hub for as long as the socket
             # accepts writes without blocking. sleep(0) is eventlet's yield.
