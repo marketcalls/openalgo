@@ -41,7 +41,7 @@ _ORDER = re.compile(
     re.I,
 )
 _CODE = re.compile(
-    r"```|`[^`\n]+`|\b(function|const|let|class|import|def)\b|(?i:\bselect\b.*\bfrom\b)"
+    r"```|`[^`\n]+`|\b(function|const|let|class|import|def)\b|(?i:\bselect\b[\s\S]*\bfrom\b)"
     r"|[{};]\s*$"
     r"|\w+\.(ts|tsx|js|py|go|rs|json|md|sh|yml|yaml|sql|css|html|csv|xlsx|pdf)\b"
     r"|https?://|(^|\s)[~.]?/[\w.-]+/",

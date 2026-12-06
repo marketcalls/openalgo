@@ -54,6 +54,7 @@ def test_anything_that_could_lead_to_an_order_is_never_simple(text: str) -> None
         "read https://www.nseindia.com/reports/fii-dii",
         "select * from positions",
         "SELECT symbol FROM holdings",
+        "SELECT *\nFROM positions",
         "yes",
         "go ahead",
         "x" * (turn_route.SIMPLE_CHARS + 1),

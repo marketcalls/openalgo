@@ -7,6 +7,7 @@ order tools, by the caller.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -162,6 +163,7 @@ def for_summary(current: Any, prompt_chars: int) -> int | None:
         return None
     by_name = _rows_like(current)
     quick = turn_route.fast_model(by_name, str(current.model_name))
-    if quick is None or not turn_route.fits(prompt_chars // CHARS_PER_TOKEN, _window(quick)):
+    tokens = math.ceil(prompt_chars / CHARS_PER_TOKEN)
+    if quick is None or not turn_route.fits(tokens, _window(quick)):
         return None
     return int(by_name[quick]["id"])

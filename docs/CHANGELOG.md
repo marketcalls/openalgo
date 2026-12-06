@@ -20,8 +20,8 @@ gave it.
   stays on the model you chose. A message the quick model answers is offered
   no order tool at all.
 - **Long chats stay.** A conversation that fills more than 60% of the quick
-  model's window stays on the model you chose, and so does one whose size or
-  whose quick model's window is not known.
+  model's window stays on the model you chose, and so does a conversation with
+  answers whose size, or whose quick model's window, is not known.
 - **Engines** use their own fast model when the chat's model is named: Claude
   Code moves to Haiku. A chat on the engine's default model never moves.
   **API chats** need a second model row of the same provider that passed its
