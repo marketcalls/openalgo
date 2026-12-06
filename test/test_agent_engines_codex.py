@@ -466,6 +466,32 @@ class TestTurns:
         assert (usage["input_tokens"], usage["output_tokens"]) == (1200, 40)
         assert len(hooks.sessions) == 1
 
+    def test_a_compaction_condenses_the_thread_in_place_and_asks_nothing_else(self, engines):
+        hooks = Recorder()
+        play(request(), hooks.hooks())
+        (first,) = hooks.sessions
+
+        frames, _ = play(request(session_id=first.session_id, compact=True), hooks.hooks())
+
+        assert kinds(frames)[0] == "start" and "compaction" in kinds(frames)
+        assert kinds(frames)[-1] == "done" and "error" not in kinds(frames)
+        assert sent(engines.home, "thread/compact/start") == {"threadId": first.session_id}
+        methods = [message.get("method") for message in rpc(engines.home)]
+        assert methods.count("turn/start") == 1, "the compaction started a turn of its own"
+        assert "thread/inject_items" not in methods
+        assert len(hooks.sessions) == 1, "the thread id is the same after a compaction"
+
+    def test_a_compaction_that_fails_says_so(self, engines):
+        hooks = Recorder()
+        play(request(), hooks.hooks())
+        (first,) = hooks.sessions
+        set_knobs(engines.home, "codex", compact="error")
+
+        frames, _ = play(request(session_id=first.session_id, compact=True), hooks.hooks())
+
+        assert "compaction" not in kinds(frames)
+        assert error_of(frames) and frames[-1] == {"type": "done", "reason": "incomplete"}
+
     def test_the_usage_holds_the_last_calls_context_and_the_models_window(self, engines):
         hooks = Recorder()
         play(request(), hooks.hooks())

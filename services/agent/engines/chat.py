@@ -32,12 +32,13 @@ from database import agent_db, agent_engines_db
 from database.agent_db import AgProviderModel
 from services.agent import builder, prompts
 from services.agent import settings as agent_settings
+from services.agent import stream as agent_stream
 from services.agent.engines import bridge_host, confinement, discovery
 from services.agent.engines import run as engine_run
 from services.agent.engines.approvals import RequestKind
 from services.agent.engines.spec import EngineSpec, UnknownEngine, get_spec
 from services.agent.engines.turn import TurnRequest
-from services.agent.frames import ErrorKind
+from services.agent.frames import COMPACTED_BY_ENGINE, ErrorKind
 from services.agent.safety import audit
 from services.agent.tools import ToolContext
 from utils import real_threading
@@ -66,6 +67,19 @@ TRIPWIRE_TOOL_PREFIX = "engine:"
 
 CHANGED_MEANWHILE = (
     "This conversation changed while your message was on its way. Send your message again."
+)
+
+#: Seconds a compaction may take before it is stopped. Claude Code condensed a
+#: short session in 4 s (2.1.337); a long one takes about a minute.
+# Below the 300 s proxy_read_timeout install/install.sh gives nginx, so the reply
+# beats a 504.
+COMPACT_LIMIT_S = 240.0
+NOTHING_TO_COMPACT = "There is nothing to compact yet: {title} has not answered in this chat."
+COMPACT_TOO_LONG = "{title} took too long to compact this chat. Try again in a moment."
+NOT_COMPACTED = "{title} did not compact this chat. Try again, or start a new chat."
+COMPACT_NOT_SAVED = (
+    "{title} compacted this chat, but OpenAlgo could not save the divider. Your next "
+    "message continues from the summary."
 )
 
 #: Held while a turn decides what the conversation runs on and writes it: an
@@ -883,13 +897,17 @@ def _claim(
     sign_in_command: str | None,
     tools: TurnTools | None,
     model: str | None = None,
+    *,
+    compact: bool = False,
 ) -> tuple[engine_run.EngineRun, _SessionStore]:
     title = turn.spec.title
     try:
         request = TurnRequest(
             engine_kind=turn.spec.kind,
             conversation_id=conversation_id,
-            message=prompts.with_turn_context(message, now=datetime.now(builder.IST)),
+            message=""
+            if compact
+            else prompts.with_turn_context(message, now=datetime.now(builder.IST)),
             system_prompt=system_prompt(tools=tools),
             model=model or turn.target.model,
             effort=effort,
@@ -898,6 +916,7 @@ def _claim(
             confinement=turn.confinement,
             bridge=tools.bridge if tools is not None else None,
             web=tools is not None and tools.web,
+            compact=compact,
         )
     except ValueError:
         raise EngineRefusal(
@@ -913,6 +932,86 @@ def _claim(
     except engine_run.TurnRefused as exc:
         raise EngineRefusal(exc.sentence, status=exc.status_code, kind=ERROR_KIND_BUSY) from None
     return run, store
+
+
+@dataclass(frozen=True)
+class Compacted:
+    """How a compaction the trader asked for ended.
+
+    Attributes:
+        row: The ``compaction`` row stored for the divider, or None.
+        sentence: Why there is no row, for the trader; empty with one.
+    """
+
+    row: dict | None
+    sentence: str = ""
+
+
+def compact_now(
+    row: AgProviderModel, conversation_id: int, *, sign_in_command: str | None
+) -> Compacted:
+    """Have the conversation's engine condense its session now, and store the divider.
+
+    Claude Code writes the summary into a fork of the session, which the chat
+    resumes from once the fork reports its ``compact_boundary``; Codex condenses
+    its thread in place (``thread/compact/start``). The run is claimed like a
+    chat turn, so no answer runs beside it, and holds the conversation until the
+    divider is stored, so it lands before the next question.
+
+    Runs on the request's greenlet or thread for up to :data:`COMPACT_LIMIT_S`.
+
+    Raises:
+        EngineRefusal: As :func:`check_turn`; 409 for a chat the engine has not
+            answered yet, a busy one, or one edited meanwhile; 429 when every
+            engine slot is taken.
+        SQLAlchemyError: The pin could not be read or written.
+    """
+    turn = check_turn(row, surface="chat", has_attachments=False, conversation_id=conversation_id)
+    title = turn.spec.title
+    if turn.session_id is None:
+        raise EngineRefusal(
+            NOTHING_TO_COMPACT.format(title=title), status=409, kind=ErrorKind.INPUT
+        )
+    run, store = _claim(turn, conversation_id, "", None, sign_in_command, None, compact=True)
+    try:
+        store.generation = _pin(turn, conversation_id)
+    except BaseException:
+        run.abandon()
+        raise
+    _store_unsaved(conversation_id, store.generation)
+    frames, timed_out = agent_stream.drain_engine_turn(run, COMPACT_LIMIT_S)
+    try:
+        return _compacted(conversation_id, title, frames, timed_out)
+    finally:
+        run.recorded()
+        reap_wait = engine_run.REAP_LIMIT_S + engine_run.DELIVER_LIMIT_S
+        if not real_threading.wait_for(run.released, reap_wait):
+            logger.warning("The compaction %s was not reaped in time", run.run_id)
+
+
+def _compacted(
+    conversation_id: int, title: str, frames: list[dict[str, Any]], timed_out: bool
+) -> Compacted:
+    if timed_out:
+        return Compacted(None, COMPACT_TOO_LONG.format(title=title))
+    for frame in frames:
+        message = frame.get("message")
+        if frame.get("type") == "error" and isinstance(message, str) and message.strip():
+            return Compacted(None, message)
+    if not any(frame.get("type") == "compaction" for frame in frames):
+        return Compacted(None, NOT_COMPACTED.format(title=title))
+    stored, error = agent_db.add_message(
+        conversation_id,
+        "compaction",
+        "",
+        notices=[{"type": "compaction", "by": COMPACTED_BY_ENGINE}],
+    )
+    if stored is None:
+        logger.warning(
+            "Could not store the compaction of conversation %s: %s", conversation_id, error
+        )
+        return Compacted(None, COMPACT_NOT_SAVED.format(title=title))
+    return Compacted(stored)
 
 
 def _pin(turn: EngineTurn, conversation_id: int) -> int:

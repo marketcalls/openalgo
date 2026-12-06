@@ -110,7 +110,9 @@ import socket
 import stat
 import subprocess
 import sys
+import time
 import urllib.request
+import uuid
 from urllib.parse import urlsplit
 
 import _fake_common as fake
@@ -136,6 +138,11 @@ CALL_USAGE = {
     "output_tokens": 5,
 }
 CONTEXT_WINDOW = 1_000_000
+SUMMARY = (
+    "This session is being continued from a previous conversation that ran out of context. "
+    "The summary below covers the earlier portion of the conversation.\n\nSummary:\n"
+    "The trader asked what moved NIFTY today."
+)
 
 
 def launcher_knobs(argv: list[str]) -> tuple[dict, list[str]]:
@@ -787,6 +794,105 @@ def injected_line(settings: dict) -> object:
     return json.loads(line) if isinstance(line, str) else line
 
 
+def compact(argv: list[str], settings: dict, resumed: str) -> None:
+    """``/compact`` in print mode, as Claude Code 2.1.337 writes it.
+
+    Knob ``compact``: ``ok`` (default), ``error`` (an error ``result``), ``slow``
+    (waits ``sleep`` seconds before condensing).
+    """
+    model = arg_after(argv, "--model") or DEFAULT_MODEL
+    session = str(uuid.uuid4()) if "--fork-session" in argv else resumed
+    init_line = {
+        "type": "system",
+        "subtype": "init",
+        "session_id": session,
+        "model": model,
+        "permissionMode": "default",
+        "tools": [],
+        "mcp_servers": [],
+    }
+    if "--disable-slash-commands" in argv:
+        send(init_line)
+        refused = "/compact isn't available in this environment."
+        send(
+            {
+                "type": "assistant",
+                "session_id": session,
+                "message": {"content": [{"type": "text", "text": refused}]},
+            }
+        )
+        send(
+            {
+                "type": "result",
+                "subtype": "success",
+                "is_error": False,
+                "result": refused,
+                "session_id": session,
+                "usage": {},
+            }
+        )
+        return
+    mode = settings.get("compact", "ok")
+    send({"type": "system", "subtype": "status", "status": "compacting", "session_id": session})
+    if mode == "slow":
+        time.sleep(float(settings.get("sleep", 30)))
+    if mode == "error":
+        failed = {"type": "result", "subtype": "error_during_execution", "is_error": True}
+        send({**failed, "session_id": session, "errors": ["Compaction failed."]})
+        return
+    send(
+        {
+            "type": "system",
+            "subtype": "status",
+            "status": None,
+            "compact_result": "success",
+            "session_id": session,
+        }
+    )
+    send(init_line)
+    metadata = {"trigger": "manual", "pre_tokens": 4222, "post_tokens": 832}
+    send(
+        {
+            "type": "system",
+            "subtype": "compact_boundary",
+            "session_id": session,
+            "compact_metadata": metadata,
+        }
+    )
+    send(
+        {
+            "type": "user",
+            "session_id": session,
+            "isReplay": False,
+            "isSynthetic": True,
+            "message": {"role": "user", "content": SUMMARY},
+        }
+    )
+    send(
+        {
+            "type": "user",
+            "session_id": session,
+            "isReplay": True,
+            "local_command_run": {"command": settings.get("local_command", "compact"), "args": ""},
+            "message": {
+                "role": "user",
+                "content": "<local-command-stdout>Compacted </local-command-stdout>",
+            },
+        }
+    )
+    send(
+        {
+            "type": "result",
+            "subtype": "success",
+            "is_error": False,
+            "result": "",
+            "session_id": session,
+            "usage": dict.fromkeys(USAGE, 0),
+            "modelUsage": {model: {"contextWindow": CONTEXT_WINDOW}},
+        }
+    )
+
+
 def turn(argv: list[str], settings: dict) -> int:
     first = sys.stdin.readline()
     if not first:
@@ -799,6 +905,9 @@ def turn(argv: list[str], settings: dict) -> int:
     fake.err("fake-claude: turn started\n")
     mode = settings.get("turn", "happy")
     session = arg_after(argv, "--resume") or arg_after(argv, "--session-id") or "no-session"
+    if prompt_text(prompt).startswith("/compact"):
+        compact(argv, settings, session)
+        return wait_for_eof()
     if mode == "resume-missing" and "--resume" in argv:
         no_conversation(session)
         return wait_for_eof()

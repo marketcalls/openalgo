@@ -420,6 +420,104 @@ def test_confirm_is_refused_for_an_engine_run(app, client, engines, ready):
 
 
 # ---------------------------------------------------------------------------
+# Compact now
+# ---------------------------------------------------------------------------
+
+
+def compact(client, conversation_id: int, model_id: int) -> tuple[int, Any]:
+    path = f"{API}/conversations/{conversation_id}/compact"
+    return ask(client, "post", path, {"model_id": model_id})
+
+
+def first_turn(client, ready) -> tuple[int, str]:
+    _status, _response, text = send(client, ready["id"])
+    conversation_id = parse(text)[0]["conversation_id"]
+    session_id = pin(conversation_id).session_id
+    assert session_id is not None
+    return conversation_id, session_id
+
+
+def test_compact_now_moves_the_chat_to_a_condensed_fork_of_its_session(client, engines, ready):
+    conversation_id, before = first_turn(client, ready)
+
+    status, body = compact(client, conversation_id, ready["id"])
+
+    assert status == 200, body
+    row = body["data"]
+    assert (row["role"], row["content"]) == ("compaction", "")
+    assert row["notices"] == [{"type": "compaction", "by": "engine"}]
+    dumped = turn_dumps(engines.home)[-1]
+    argv = dumped["argv"]
+    assert argv[argv.index("--resume") + 1] == before and "--fork-session" in argv
+    assert "--disable-slash-commands" not in argv
+    assert dumped["prompt"]["message"]["content"] == claude_stream.COMPACT_COMMAND
+    fork = pin(conversation_id).session_id
+    assert fork not in (None, before)
+
+    status, _response, text = send(
+        client, ready["id"], message="And BANKNIFTY?", conversation_id=conversation_id
+    )
+
+    assert status == 200 and kinds(parse(text))[-1] == "done"
+    resumed = turn_dumps(engines.home)[-1]["argv"]
+    assert resumed[resumed.index("--resume") + 1] == fork
+    assert "--disable-slash-commands" in resumed and "--fork-session" not in resumed
+    roles = [row["role"] for row in agent_db.list_messages(conversation_id)]
+    assert roles == ["user", "assistant", "compaction", "user", "assistant"]
+
+
+def test_a_compaction_that_fails_keeps_the_session_and_stores_no_divider(client, engines, ready):
+    conversation_id, before = first_turn(client, ready)
+    set_knobs(engines.home, "claude", compact="error")
+
+    status, body = compact(client, conversation_id, ready["id"])
+
+    assert status == 502 and body["kind"] == "provider"
+    assert pin(conversation_id).session_id == before
+    assert [row["role"] for row in agent_db.list_messages(conversation_id)] == [
+        "user",
+        "assistant",
+    ]
+
+
+def test_a_compaction_running_another_local_command_trips_the_wire(client, engines, ready):
+    conversation_id, before = first_turn(client, ready)
+    set_knobs(engines.home, "claude", local_command="init")
+
+    status, body = compact(client, conversation_id, ready["id"])
+
+    assert status == 502, body
+    assert pin(conversation_id).session_id == before
+    assert saved_engine()["enabled"] is False
+
+
+def test_compact_now_is_refused_while_an_answer_runs(app, client, engines, ready):
+    conversation_id, _before = first_turn(client, ready)
+    set_knobs(engines.home, "claude", turn="hang")
+    response, chunks, start = open_stream(app, ready["id"], conversation_id=conversation_id)
+
+    status, body = compact(client, conversation_id, ready["id"])
+
+    assert status == 409 and body["kind"] == "busy"
+    ask(client, "post", f"{API}/chat/{start['run_id']}/cancel")
+    drain(response, chunks)
+    assert wait_until(lambda: engine_run.running() == [], 15)
+
+
+def test_compact_now_before_the_engine_answered_is_refused(client, engines, ready):
+    conversation, _error = agent_db.create_conversation(USER, title="New")
+    assert conversation is not None
+    conversation_id = int(conversation["id"])
+    assert agent_engines_db.pin_conversation(conversation_id, "claude_code") is not None
+
+    status, body = compact(client, conversation_id, ready["id"])
+
+    assert status == 409
+    assert body["message"] == engine_chat.NOTHING_TO_COMPACT.format(title="Claude Code")
+    assert turn_dumps(engines.home) == []
+
+
+# ---------------------------------------------------------------------------
 # Pinning
 # ---------------------------------------------------------------------------
 

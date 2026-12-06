@@ -8,6 +8,14 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: Compact now in engine chats
+
+- **Claude Code and Codex chats** can be compacted on demand, from the context
+  reading's Compact now or a bare `/compact`, as API chats can. The engine
+  writes the summary and keeps it in its own session; the chat shows where it
+  was condensed. It can take up to a minute, and a compaction that fails leaves
+  the chat as it was.
+
 ### Agent: engine chats show how full their context is
 
 - **Claude Code and Codex chats** now show the context reading API chats have:

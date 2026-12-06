@@ -114,6 +114,14 @@ def request(conversation_id: int | str = 1, **fields) -> TurnRequest:
     )
 
 
+def test_a_compaction_resumes_a_session_and_has_no_tools():
+    assert request(session_id="s-1", compact=True).compact
+    with pytest.raises(ValueError):
+        request(compact=True)
+    with pytest.raises(ValueError):
+        request(session_id="s-1", compact=True, web=True)
+
+
 def parse(chunks: list[str]) -> list[dict]:
     frames = []
     for chunk in chunks:
@@ -703,6 +711,56 @@ class TestConfinement:
 
         assert step.violation is not None and step.violation.reason == reason
         assert not step.frames
+
+    def test_a_message_that_ran_a_local_command_trips_it(self):
+        stream = self._stream()
+        assert stream.on_line(self._init()).violation is None
+        ran = {
+            "type": "user",
+            "isReplay": True,
+            "local_command_run": {"command": "compact", "args": ""},
+            "message": {"content": "<local-command-stdout>Compacted </local-command-stdout>"},
+        }
+
+        step = stream.on_line(self._line(ran))
+
+        assert step.violation is not None and step.violation.reason == "local_command"
+        assert step.violation.names == ("compact",)
+
+    def test_a_compaction_runs_its_own_compact_and_moves_to_the_fork_when_it_ends(self):
+        stream = ClaudeStream(SPEC, request(session_id="s-1", compact=True))
+        compacted = {"type": "system", "subtype": "compact_boundary", "session_id": "fork-1"}
+        ran = {
+            "type": "user",
+            "isReplay": True,
+            "local_command_run": {"command": "compact", "args": ""},
+            "message": {"content": "<local-command-stdout>Compacted </local-command-stdout>"},
+        }
+        result = {"type": "result", "is_error": False, "result": "", "usage": {}}
+
+        steps = [
+            stream.on_line(line)
+            for line in (self._init(session_id="fork-1"), self._line(compacted), self._line(ran))
+        ]
+        end = stream.on_line(self._line(result))
+
+        assert all(step.violation is None and step.session_id is None for step in steps)
+        assert [frame.FRAME_TYPE for frame in steps[1].frames] == ["compaction"]
+        assert end.finished and end.session_id == "fork-1"
+
+    def test_a_compaction_that_never_condensed_keeps_the_session(self):
+        stream = ClaudeStream(SPEC, request(session_id="s-1", compact=True))
+        refused = {
+            "type": "result",
+            "is_error": False,
+            "result": "/compact isn't available in this environment.",
+            "usage": {},
+        }
+
+        assert stream.on_line(self._init(session_id="fork-1")).session_id is None
+        end = stream.on_line(self._line(refused))
+
+        assert end.finished and end.session_id is None
 
     def test_a_hook_event_before_init_trips_it_too(self):
         step = self._stream().on_line(

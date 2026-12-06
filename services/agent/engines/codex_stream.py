@@ -938,6 +938,8 @@ class CodexStream:
         if thread_id != self._reported:
             self._reported = thread_id
             step.session_id = thread_id
+        if self._request.compact:
+            return merge([step, self._start_when_ready()])
         if self._resuming and _given_digest(thread_id) != self._instructions:
             self._instructing = True
             return merge([step, self._instruct(thread_id)])
@@ -976,6 +978,12 @@ class CodexStream:
             return Step()
         self._bridge_until = None
         self._turn_sent = True
+        if self._request.compact:
+            return Step(
+                send=[
+                    self._ask("thread/compact/start", {"threadId": self._thread_id}, RPC_TIMEOUT_S)
+                ]
+            )
         params: dict[str, Any] = {
             "threadId": self._thread_id,
             "input": [{"type": "text", "text": self._request.message, "text_elements": []}],
@@ -1044,6 +1052,13 @@ class CodexStream:
         if self._turn_id is None:
             if not self._turn_sent:
                 return Step()
+            if self._request.compact and method == "turn/started":
+                # thread/compact/start answers {} (codex-cli 0.174.0): the turn it
+                # runs is named only here.
+                started = self._turn_started(params)
+                if self._turn_id is None:
+                    return started
+                return merge([started, self._turn_event(method, params)])
             if len(self._early) >= MAX_EARLY_EVENTS:
                 logger.warning(f"{self._spec.title} sent too many events before its turn started")
                 return self._refuse(

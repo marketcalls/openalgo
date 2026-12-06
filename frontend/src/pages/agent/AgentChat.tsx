@@ -96,8 +96,8 @@ import { prefillComposer } from '@/lib/agent/composer'
 import { contextReading, showsContext } from '@/lib/agent/context'
 import { useComposerCommands } from '@/lib/agent/composerCommands'
 import { conversationPin } from '@/lib/agent/engines'
-import { hydrateMessages } from '@/lib/agent/hydrate'
-import { type AgentMessage, compactionMessage, useAgentStream } from '@/lib/agent/useAgentStream'
+import { hydrateCompaction, hydrateMessages } from '@/lib/agent/hydrate'
+import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
 import { useChatQueue } from '@/lib/agent/useChatQueue'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
 import { usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
@@ -358,7 +358,7 @@ export default function AgentChat() {
     void compactConversation(conversationId, chatModel)
       .then((row) => {
         if (conversationIdRef.current !== conversationId) return
-        appendCompaction(compactionMessage(row.id, 'manual', row.content))
+        appendCompaction(hydrateCompaction(row))
       })
       .catch((cause) => {
         setCompactError(agentErrorMessage(cause, 'Could not summarize this chat'))
@@ -706,7 +706,7 @@ export default function AgentChat() {
                 reading={shownReading}
                 busy={running}
                 pending={compacting}
-                onCompact={threadEngine ? undefined : handleCompact}
+                onCompact={handleCompact}
                 className="hidden sm:flex"
               />
             )}
@@ -826,7 +826,7 @@ export default function AgentChat() {
                 reading={shownReading}
                 busy={running}
                 pending={compacting}
-                onCompact={threadEngine ? undefined : handleCompact}
+                onCompact={handleCompact}
                 className="w-fit sm:hidden"
               />
             )}

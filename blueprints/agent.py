@@ -3222,8 +3222,9 @@ def compact_conversation(conversation_id: int):
     """Condense the conversation's earlier turns into a summary now, and answer it.
 
     The chat's model writes the summary, so this waits for one model call. The
-    latest exchange stays word for word. An engine conversation is refused: its
-    engine condenses its own session.
+    latest exchange stays word for word. An engine conversation's engine
+    condenses its own session instead (:func:`engine_chat.compact_now`), which
+    can take a minute.
     """
     username, row, error = _resolve_conversation(conversation_id)
     if error:
@@ -3235,12 +3236,9 @@ def compact_conversation(conversation_id: int):
     if model_id in (None, "") and row.surface == "chat":
         conversation = agent_db.conversation_to_dict(row)
         model_id = bots.model_for(bots.of_conversation(conversation, username), conversation)
-    if agent_db.conversation_engine_kinds([conversation_id]).get(conversation_id):
-        return _error(
-            "This chat runs on an engine, which condenses its own conversation when it needs to.",
-            409,
-            {"kind": "input"},
-        )
+    engine_kind = agent_db.conversation_engine_kinds([conversation_id]).get(conversation_id)
+    if engine_kind:
+        return _compact_engine_chat(conversation_id, engine_kind, model_id)
     try:
         builder.resolve_model(model_id)
     except builder.AgentBuildError as exc:
@@ -3270,6 +3268,29 @@ def compact_conversation(conversation_id: int):
         502,
         {"kind": "provider"},
     )
+
+
+def _compact_engine_chat(conversation_id: int, engine_kind: str, model_id: Any):
+    """Compact now for a chat on an engine: the engine condenses its own session."""
+    row = engine_chat.engine_row(model_id)
+    if row is None:
+        return _error(
+            f"This chat runs on {engine_chat.runs_on(engine_kind)}. Pick its model, then compact.",
+            409,
+            {"kind": "input"},
+        )
+    try:
+        compacted = engine_chat.compact_now(
+            row, conversation_id, sign_in_command=_engine_sign_in_command(engine_kind)
+        )
+    except engine_chat.EngineRefusal as exc:
+        return _engine_refusal(exc)
+    except Exception:
+        logger.exception("Could not compact engine conversation %s", conversation_id)
+        return _error("Could not start the engine", 500)
+    if compacted.row is not None:
+        return _ok({"data": compacted.row})
+    return _error(compacted.sentence, 502, {"kind": "provider"})
 
 
 def _forget_agno_runs(run_ids: list[str]) -> int:

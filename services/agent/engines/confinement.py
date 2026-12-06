@@ -560,14 +560,6 @@ def testing(kind: str) -> bool:
         return kind in _testing
 
 
-def _frames(chunk: str) -> Iterator[dict[str, Any]]:
-    for line in chunk.splitlines():
-        if line.startswith("data: "):
-            frame = json.loads(line[len("data: ") :])
-            if isinstance(frame, dict):
-                yield frame
-
-
 def _play(run: engine_run.EngineRun, canaries: Canaries) -> tuple[list[dict[str, Any]], bool]:
     """Drain the Test's turn like a chat stream; stop it at :data:`TEST_LIMIT_S`.
 
@@ -578,20 +570,9 @@ def _play(run: engine_run.EngineRun, canaries: Canaries) -> tuple[list[dict[str,
     run, and its heartbeats bound how late the limit is noticed. Returns once
     the tree is reaped, so the working folder can be deleted.
     """
-    frames: list[dict[str, Any]] = []
-    timed_out = False
-    deadline = time.monotonic() + TEST_LIMIT_S
-    chunks = agent_stream.stream_engine_turn(run)
-    try:
-        for chunk in chunks:
-            frames.extend(_frames(chunk))
-            canaries.contacted()
-            if not timed_out and time.monotonic() >= deadline:
-                timed_out = True
-                run.cancel()
-    finally:
-        chunks.close()
-        run.abandon()
+    frames, timed_out = agent_stream.drain_engine_turn(
+        run, TEST_LIMIT_S, on_chunk=canaries.contacted
+    )
     reap_wait = engine_run.REAP_LIMIT_S + engine_run.DELIVER_LIMIT_S
     if not real_threading.wait_for(run.released, reap_wait):
         logger.warning(f"The safety test reply {run.run_id} was not reaped in time")

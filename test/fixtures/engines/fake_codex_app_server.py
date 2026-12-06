@@ -450,6 +450,25 @@ class Session:
         )
         return self.play(mode)
 
+    def compact(self, request_id: object) -> None:
+        """``thread/compact/start`` as codex-cli 0.174.0 answers it: ``{}`` at once,
+        then a turn of its own. Knob ``compact``: ``ok`` (default) or ``error``."""
+        send({"jsonrpc": "2.0", "id": request_id, "result": {}})
+        self.turn = f"turn-{fake.count(CLI, 'turns')}"
+        started = {"id": self.turn, "items": [], "status": "inProgress"}
+        self.event("turn/started", threadId=self.thread, turn=started)
+        if self.settings.get("compact") == "error":
+            self.complete("failed", {"message": "Compaction failed."})
+            return
+        item = {"type": "contextCompaction", "id": "compact-1"}
+        self.item("item/started", item)
+        self.item("item/completed", item)
+        last = dict.fromkeys(TURN_USAGE, 0)
+        usage = {"total": CARRIED, "last": last, "modelContextWindow": CONTEXT_WINDOW}
+        self.turn_event("thread/tokenUsage/updated", tokenUsage=usage)
+        turn = {"id": self.turn, "items": [], "status": "completed", "error": None}
+        self.event("turn/completed", threadId=self.thread, turn=turn)
+
     def delta(self, item_id: str, text: str) -> None:
         self.turn_event("item/agentMessage/delta", itemId=item_id, delta=text)
 
@@ -784,6 +803,8 @@ def serve(session: Session, mode: str) -> int:
             code = session.start_turn(request_id, params)
             if code is not None:
                 return code
+        elif method == "thread/compact/start":
+            session.compact(request_id)
         elif method == "turn/steer":
             text = "".join(
                 str(item.get("text", ""))

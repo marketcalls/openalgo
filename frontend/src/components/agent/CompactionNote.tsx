@@ -9,6 +9,7 @@
 
 import { ChevronRight } from 'lucide-react'
 import { useState } from 'react'
+import type { CompactionBy } from '@/api/agent'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { cn } from '@/lib/utils'
 
@@ -19,16 +20,23 @@ export const ENGINE_COMPACTION_TITLE = 'Chat condensed into a summary'
 export const ENGINE_COMPACTION_HINT =
   'The AI summarized earlier messages to make room. Your full conversation is still here, but the agent may not recall older details exactly.'
 
+/**
+ * An engine's summary is its own and never reaches OpenAlgo, so its divider
+ * says what happened instead of showing one.
+ */
 export function CompactionDivider({
   id,
   summary,
+  by,
   className,
 }: {
   id: string
   summary: string
+  by?: CompactionBy
   className?: string
 }) {
   const [open, setOpen] = useState(false)
+  const engine = by === 'engine'
   return (
     <Collapsible
       open={open}
@@ -44,14 +52,16 @@ export function CompactionDivider({
             className={cn('h-3.5 w-3.5 shrink-0 transition-transform', open && 'rotate-90')}
             aria-hidden
           />
-          {COMPACTION_TITLE}
+          {engine ? ENGINE_COMPACTION_TITLE : COMPACTION_TITLE}
         </CollapsibleTrigger>
         <span aria-hidden className="h-px flex-1 bg-border" />
       </div>
       <CollapsibleContent>
         <div className="mx-auto mt-2 max-w-[600px] space-y-2 rounded-lg border border-border bg-muted/30 px-3 py-2 leading-relaxed">
-          <p>{COMPACTION_HINT}</p>
-          <p className="whitespace-pre-wrap break-words text-foreground/80">{summary}</p>
+          <p>{engine ? ENGINE_COMPACTION_HINT : COMPACTION_HINT}</p>
+          {summary && (
+            <p className="whitespace-pre-wrap break-words text-foreground/80">{summary}</p>
+          )}
         </div>
       </CollapsibleContent>
     </Collapsible>
