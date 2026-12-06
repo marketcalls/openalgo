@@ -74,6 +74,11 @@ class TestListing:
         assert all(f"- {name}: " in index for name in behind)
         assert size(directed) < size(every) * 0.75
 
+    def test_a_question_to_the_trader_is_listed_whole_so_the_turn_ends_with_it(self):
+        from services.agent.tools.ask import ASK_TOOL
+
+        assert offered()[ASK_TOOL].stop_after_tool_call is True
+
     def test_every_tool_the_chat_prompt_names_is_listed_whole(self, monkeypatch):
         directed = offered(trading=True)
         every = whole(monkeypatch, trading=True)

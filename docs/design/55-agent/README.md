@@ -1239,7 +1239,9 @@ answers the card as well.
   newest message's card takes an answer: one question with one pick sends on
   the tap, several are tabs that Send sends together, and while a turn still
   runs the answer waits in the queue.
-- An engine is sent it whole (`bridge_tools.ALWAYS_LOADED`).
+- **It is in `bridge_tools.ALWAYS_LOADED`**, so an engine is sent it whole and
+  an API chat lists it whole rather than behind `call_tool`, which would run
+  it without ending the turn.
 
 ## Security
 
