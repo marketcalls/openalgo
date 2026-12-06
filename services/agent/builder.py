@@ -1117,7 +1117,12 @@ def tool_factory(context: ToolContext) -> Callable[..., list[Any]]:
             session_id=session_id,
             extras=context.extras,
         )
-        return run_toolkits(asked)
+        toolkits = run_toolkits(asked)
+        if asked.surface != agent_tools.SURFACE_CHAT:
+            return toolkits
+        from services.agent import tool_directory
+
+        return tool_directory.behind_directory(toolkits)
 
     return build_tools
 

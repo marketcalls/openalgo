@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from agent_engines_harness import scratch_agent_db
@@ -126,3 +127,68 @@ class TestShown:
             tool_directory.CALL_TOOL,
             {"arguments": {}},
         )
+
+
+class TestApiChat:
+    @staticmethod
+    def offered(surface: str) -> dict[str, Any]:
+        from services.agent import builder
+
+        context = ToolContext(api_key="k", conversation_id=7, surface=surface)
+        state = builder.build_session_state(context)
+
+        class RunContext:
+            session_state = state
+            run_id = "r"
+            session_id = "s"
+
+        toolkits = builder.tool_factory(context)(RunContext())
+        return {name: f for toolkit in toolkits for name, f in toolkit.functions.items()}
+
+    @pytest.mark.usefixtures("store")
+    def test_a_chat_lists_the_core_and_reaches_the_rest_through_the_directory(self):
+        offered = self.offered("chat")
+
+        assert {"get_quote", "render_ui", tool_directory.CALL_TOOL} <= set(offered)
+        assert "get_option_chain" not in offered
+        index = offered[tool_directory.DESCRIBE_TOOL].description or ""
+        assert "- get_option_chain: " in index
+        ran = offered[tool_directory.CALL_TOOL].entrypoint(name="list_indicators", arguments={})
+        assert '"rsi"' in ran
+
+    @pytest.mark.usefixtures("store")
+    def test_the_chart_surface_keeps_every_tool_listed(self):
+        offered = self.offered("chart")
+
+        assert tool_directory.CALL_TOOL not in offered
+        assert "get_option_chain" in offered
+
+    def test_the_stream_names_the_tool_call_tool_ran(self):
+        from types import SimpleNamespace
+
+        from services.agent.stream import (
+            EVENT_TOOL_CALL_COMPLETED,
+            EVENT_TOOL_CALL_STARTED,
+            EventTranslator,
+        )
+
+        seen: list[str] = []
+        translator = EventTranslator(1, tool_frames=lambda name, _result: seen.append(name) or [])
+        execution = SimpleNamespace(
+            tool_name=tool_directory.CALL_TOOL,
+            tool_call_id="c1",
+            tool_args={"name": "get_depth", "arguments": {"symbol": "SBIN"}},
+            result="depth",
+        )
+
+        started = translator.translate(
+            SimpleNamespace(event=EVENT_TOOL_CALL_STARTED, tool=execution)
+        )
+        ended = translator.translate(
+            SimpleNamespace(event=EVENT_TOOL_CALL_COMPLETED, tool=execution)
+        )
+
+        start = next(frame for frame in started if frame.FRAME_TYPE == "tool_start")
+        end = next(frame for frame in ended if frame.FRAME_TYPE == "tool_end")
+        assert (start.name, start.args) == ("get_depth", {"symbol": "SBIN"})
+        assert end.name == "get_depth" and seen == ["get_depth"]

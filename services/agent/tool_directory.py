@@ -15,7 +15,13 @@ import json
 from collections.abc import Collection, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
-from services.agent.engines.bridge_tools import ALWAYS_LOADED, ToolOutcome, run_function
+from services.agent.engines.bridge_tools import (
+    ALWAYS_LOADED,
+    ToolOutcome,
+    asks_a_person,
+    prepare,
+    run_function,
+)
 
 if TYPE_CHECKING:
     from agno.tools.function import Function
@@ -128,6 +134,43 @@ def split(
     listed = {name: function for name, function in functions.items() if name in keep}
     behind = {name: function for name, function in functions.items() if name not in keep}
     return listed, Directory(behind)
+
+
+def behind_directory(toolkits: Sequence[Any]) -> list[Any]:
+    """An agno run's ``toolkits``, the tools outside the core moved behind ``describe_tools``
+    and ``call_tool``.
+
+    The toolkits are this run's own, built for it, so their tools are taken out
+    in place. A tool that pauses the run for the trader stays where it is.
+    """
+    keep = ALWAYS_LOADED | NAMED_BY_PROMPT
+    behind: dict[str, Function] = {}
+    for toolkit in toolkits:
+        for name, function in list(toolkit.functions.items()):
+            if name in keep or name in behind or asks_a_person(function):
+                continue
+            behind[name] = prepare(function)
+            del toolkit.functions[name]
+            toolkit.async_functions.pop(name, None)
+    if not behind:
+        return list(toolkits)
+    return [*toolkits, _directory_toolkit(Directory(behind))]
+
+
+def _directory_toolkit(directory: Directory) -> Any:
+    from agno.tools.toolkit import Toolkit
+
+    def describe_tools(names: list[str]) -> str:
+        return directory.describe(names).text
+
+    def call_tool(name: str, arguments: dict[str, Any] | None = None) -> str:
+        return directory.call(name, arguments).text
+
+    describe_tools.__name__, call_tool.__name__ = DESCRIBE_TOOL, CALL_TOOL
+    toolkit = Toolkit(name="tool_directory", tools=[describe_tools, call_tool])
+    toolkit.functions[DESCRIBE_TOOL].description = directory.describe_description()
+    toolkit.functions[CALL_TOOL].description = CALL_DESCRIPTION
+    return toolkit
 
 
 def shown(name: str, arguments: Any) -> tuple[str, Any]:

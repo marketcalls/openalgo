@@ -270,7 +270,8 @@ def ask_for(name: str, kind: RequestKind, arguments: Mapping[str, Any]) -> Ask:
     )
 
 
-def _asks_a_person(function: Function) -> bool:
+def asks_a_person(function: Function) -> bool:
+    """Whether agno would pause a run on ``function`` for a person before it runs."""
     return bool(
         function.requires_confirmation
         or function.requires_user_input
@@ -305,8 +306,6 @@ def prepared_functions(
         ``(functions, gated)``: every offered function by name, and the gated
         ones among them with their request kind.
     """
-    from services.agent import tool_guard
-
     kinds = gated_kinds()
     functions: dict[str, Function] = {}
     gated: dict[str, RequestKind] = {}
@@ -314,16 +313,24 @@ def prepared_functions(
         for name, function in toolkit.get_functions().items():
             if name in functions or (name in kinds and not approvals):
                 continue
-            prepared = function._per_run_copy()
-            prepared.process_entrypoint(strict=bool(prepared.strict))
+            prepared = prepare(function)
             if name in kinds:
                 gated[name] = kinds[name]
-            elif _asks_a_person(prepared):
+            elif asks_a_person(prepared):
                 logger.warning("Bridge left out %s, which asks the trader before it runs", name)
                 continue
-            prepared.tool_hooks = [tool_guard.argument_guard]
             functions[name] = prepared
     return functions, gated
+
+
+def prepare(function: Function) -> Function:
+    """A per-run copy of ``function``, prepared as agno prepares it for a model, with the argument guard."""
+    from services.agent import tool_guard
+
+    prepared = function._per_run_copy()
+    prepared.process_entrypoint(strict=bool(prepared.strict))
+    prepared.tool_hooks = [tool_guard.argument_guard]
+    return prepared
 
 
 def engine_tools(
