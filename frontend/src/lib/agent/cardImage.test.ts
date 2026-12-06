@@ -156,7 +156,9 @@ describe('captureCard', () => {
     expect(options.scale).toBe(2)
     expect(options.ignoreElements(live)).toBe(true)
     expect(options.ignoreElements(control)).toBe(true)
-    expect(options.ignoreElements(document.createElement('canvas'))).toBe(false)
+    expect(options.ignoreElements(card.appendChild(document.createElement('canvas')))).toBe(false)
+    const elsewhere = document.body.appendChild(document.createElement('canvas'))
+    expect(options.ignoreElements(elsewhere)).toBe(true)
 
     const copy = document.implementation.createHTMLDocument('copy')
     copy.body.innerHTML = '<div data-card-snapshot="0"><canvas></canvas><svg></svg></div>'

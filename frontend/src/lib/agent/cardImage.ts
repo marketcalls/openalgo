@@ -8,7 +8,8 @@
  *
  * - Chrome moves a canvas whose pixels are read back more than once to
  *   software rendering for the rest of the page's life, so copying a live chart
- *   on every save would slow that chart down.
+ *   on every save would slow that chart down. `html2canvas` copies the whole
+ *   document, so the canvases of every other card are left out of the copy too.
  * - A WebGL canvas (a Plotly 3D surface) reads back blank unless it was created
  *   with `preserveDrawingBuffer`, which Plotly does not set.
  *
@@ -95,7 +96,8 @@ export async function captureCard(
       useCORS: true,
       ignoreElements: (element) =>
         element.hasAttribute(CAPTURE_IGNORE) ||
-        (element instanceof HTMLCanvasElement && swaps.some(({ host }) => host.contains(element))),
+        (element instanceof HTMLCanvasElement &&
+          (!card.contains(element) || swaps.some(({ host }) => host.contains(element)))),
       onclone: (cloned) => {
         swaps.forEach(({ image, width, height }, index) => {
           const target = cloned.querySelector(`[${SNAPSHOT_MARK}="${index}"]`)
