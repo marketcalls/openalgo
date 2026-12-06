@@ -3,9 +3,10 @@
 The chat route calls :func:`claim_turn` before it stores the question and
 opens the stream: that is where a busy conversation (409), full engine slots
 (429) or a missing engine (409) is refused. ``stream.stream_engine_turn(run)``
-then starts the run and drains it as SSE. The route wires ``run.abandon`` to
-the response's close, so a claim whose stream never started is still released,
-and ``run.recorded`` to the end of the stream, after the turn is stored.
+then starts the run and drains it as SSE, read to its end on the server (see
+``services/agent/live_turns.py``). The route wires ``run.cancel(page_left=True)``
+to the turn being given up, when nobody is left following a turn that needs
+them, and ``run.recorded`` to the end of the stream, after the turn is stored.
 
 Each started run has two real threads:
 
