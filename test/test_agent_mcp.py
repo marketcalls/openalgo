@@ -1258,7 +1258,7 @@ class TestThePrompt:
         monkeypatch.setattr(
             prompt,
             "connectors_for_surface",
-            lambda _surface: (SimpleNamespace(spec=spec, asks_approval=True),),
+            lambda _surface, _allowed=None: (SimpleNamespace(spec=spec, asks_approval=True),),
         )
 
         body = mcp_prompt_section(SURFACE_CHAT, approvals=approvals).body

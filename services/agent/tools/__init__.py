@@ -180,6 +180,9 @@ class ToolContext:
             from. Kept so a tool can read a value the context does not model.
         extras: Free-form extras for a surface that needs more, such as the
             chart panel's current symbol and interval.
+        toolkits: The toolkit keys this run's bot may use, None for every one.
+        connectors: The MCP connector keys this run's bot may reach, None for
+            every enabled one.
     """
 
     api_key: str
@@ -194,6 +197,8 @@ class ToolContext:
     analyzer_mode: bool = False
     session_state: dict[str, Any] = field(default_factory=dict)
     extras: dict[str, Any] = field(default_factory=dict)
+    toolkits: frozenset[str] | None = None
+    connectors: frozenset[str] | None = None
 
     def __post_init__(self) -> None:
         """Normalise the surface and reject a context with no API key."""
@@ -720,8 +725,13 @@ def select_specs(context: Any, *, only: Collection[str] | None = None) -> list[T
             "Agent tool registry asked for unknown surface %r; no toolkit selected", surface
         )
         return []
+    allowed = getattr(context, "toolkits", None)
     selected = [
-        spec for spec in TOOLKITS if spec.matches(context) and (only is None or spec.key in only)
+        spec
+        for spec in TOOLKITS
+        if spec.matches(context)
+        and (only is None or spec.key in only)
+        and (allowed is None or spec.key in allowed)
     ]
     selected.sort(key=lambda spec: (spec.order, spec.key))
     return selected

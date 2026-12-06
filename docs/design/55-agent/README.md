@@ -206,10 +206,22 @@ flag, the external data switch `mcp_enabled`, and anything added later without
 a migration. A key with no row reads its default, which is how `mcp_enabled`
 reached existing installs already on: see **External data (MCP)**.
 
+### `ag_bot`
+
+`id`, `user_id` (indexed), `name`, `description`, `instructions`, `color`,
+`model_id` (null: the default model), `reasoning_effort` (null: the model row's
+own), `toolkits` and `connectors` (JSON lists; null: every one), `may_trade`,
+`position`, `created_at`, `updated_at`. See **Bots**.
+
 ### `ag_conversation` and `ag_message`
 
 `ag_conversation`: `id`, `user_id` (indexed), `title`, `surface`
-(`chat`/`chart`), `agno_session_id`, `created_at`, `updated_at`.
+(`chat`/`chart`), `agno_session_id`, `bot_id` (indexed; null: the built-in
+bot), `model_id` (null: the bot's model), `created_at`, `updated_at`. Neither
+new column is a foreign key: deleting a bot moves its chats to the built-in bot,
+and deleting a model sends the bots and chats that chose it back to the default
+in the same transaction, because SQLite hands a deleted row's id to the next
+row.
 
 `ag_message`: `id`, `conversation_id` (indexed), `role`, `content` (Text),
 `tools` (JSON), `notices` (JSON), `created_at`.
@@ -356,7 +368,8 @@ radio.
 
 ### Resolution order
 
-Explicit request, then the `is_default` row, then a typed error. A named model
+Explicit request, then the chat's own model, then its bot's, then the
+`is_default` row, then a typed error. A named model
 that is missing or disabled is an error, never a silent fall-through to the
 default. Resolution happens **before any stream byte is written**, so a bad
 model id fails as a clean HTTP error rather than mid-stream.
@@ -2236,6 +2249,54 @@ tool is in `requires_confirmation_tools` there. `AgentPanel.test.tsx` pins the
 request, the card and the refusal of an empty call. The panel also gets the
 skills, OpenScript and external data toolkits; it does not get `render_ui`, so
 the prompt tells it to answer general data in a short table or prose.
+
+## Bots
+
+A bot is a name, instructions of its own, a model and the tools it may use
+(`services/agent/bots.py`). Every chat conversation belongs to one. A
+conversation with no `bot_id` belongs to the built-in bot, which has no row: it
+runs on the default model with every tool, as every chat did before bots. A
+seeded row would need an owner and a migration that guesses one.
+
+What a bot changes about a run:
+
+- **It narrows, never widens.** `toolkits` and `connectors` are allow-lists over
+  what the run would get anyway. `may_trade` is ANDed with the request and the
+  operator's trading switch, so a bot cannot trade where the chat could not. A
+  new bot may not trade until it is told so. `may_trade` is the only control
+  of the order tools: `orders` is not one of the toolkits a bot lists.
+- **A toolkit takes its switch with it.** A bot without `websearch` runs with web
+  search off, and one without `mcp` with the connectors off, so their prompt
+  sections and an engine's own web tools go too.
+- **The prompt follows the tools.** A `PromptSection` names the toolkits whose
+  tools it teaches. A run whose bot has none of them leaves the section out, or
+  sends its `fallback`: without `sdk_guide`, the SDK section carries the SDK
+  reference itself instead of sending the model to a guide it cannot read. A
+  test holds every section a chat can be taught to exactly the toolkits whose
+  tools it names. The MCP section lists only the bot's connectors.
+- **Instructions are added, not substituted.** They get their own section after
+  the identity, capped at 6,000 characters, so the security rules and the order
+  constants stay in every bot's prompt.
+- **Model and effort.** A turn runs on the request's `model_id` when it names
+  one, else the chat's own, else the bot's, else the default; its effort is the
+  request's, else the bot's, else the model row's. A chat moves with `PUT
+  /conversations/<id>/model`, and goes back to its bot's model with
+  `{"model_id": null}`. The move is refused with 409, in the words a turn would
+  get, when it would leave the engine, or the API models, the chat already runs
+  on: neither can read the other's session.
+- **Deleting a bot** keeps its chats, under the built-in bot.
+
+Only the chat surface has bots. The chart panel and voice run as the built-in
+bot, and a new chat names its bot with `bot_id`, in its first `/chat/stream` or
+in `POST /conversations`.
+
+| method | path | purpose |
+| --- | --- | --- |
+| GET | `/bots` | the user's bots, the built-in bot, and the toolkits a bot can be given, each with its description |
+| POST | `/bots` | create; 400 names the field that is wrong; at most 50 a user |
+| PATCH/DELETE | `/bots/<id>` | change the fields the body names, remove |
+| GET | `/conversations?bot_id=` | one bot's chats: its id, or `builtin` |
+| PUT | `/conversations/<id>/model` | the chat's own model, or null for its bot's |
 
 ## HTTP surface
 

@@ -7,6 +7,7 @@ Adds the tables backing the LLM agent, all prefixed ``ag_``:
 - ag_provider_model   one row per model the operator has enabled
 - ag_secret           Fernet ciphertext for a provider or per-model API key
 - ag_setting          key/value agent settings, so a new setting needs no migration
+- ag_bot              one row per bot: its instructions, model and tool scope
 - ag_conversation     what the chat and chart surfaces list
 - ag_message          what those surfaces render
 - ag_audit            append-only record of every mutating tool call
@@ -113,6 +114,7 @@ TABLES = (
     "ag_provider_model",
     "ag_secret",
     "ag_setting",
+    "ag_bot",
     "ag_conversation",
     "ag_message",
     "ag_audit",

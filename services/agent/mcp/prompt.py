@@ -7,6 +7,8 @@ surface is never taught a tool it does not have.
 
 from __future__ import annotations
 
+from collections.abc import Collection
+
 from services.agent.mcp.registry import McpServerSpec, connectors_for_surface
 from services.agent.prompts import PromptSection
 
@@ -79,7 +81,9 @@ def _server_line(spec: McpServerSpec) -> str:
     return line
 
 
-def mcp_prompt_section(surface: str, *, approvals: bool = True) -> PromptSection | None:
+def mcp_prompt_section(
+    surface: str, *, approvals: bool = True, connectors: Collection[str] | None = None
+) -> PromptSection | None:
     """The section for one surface, or None when no server is offered there.
 
     Args:
@@ -87,11 +91,12 @@ def mcp_prompt_section(surface: str, *, approvals: bool = True) -> PromptSection
         approvals: The run can ask the operator to approve a call with
             ``request_mcp_action``. Without it a tool that needs approval is
             described as unavailable.
+        connectors: The connector keys the run's bot may reach, None for every one.
 
     Returns:
         A :class:`PromptSection` keyed :data:`MCP_SECTION_KEY`, or None.
     """
-    offered = connectors_for_surface(surface)
+    offered = connectors_for_surface(surface, connectors)
     if not offered:
         return None
     servers = [connector.spec for connector in offered]
