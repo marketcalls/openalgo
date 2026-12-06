@@ -56,6 +56,7 @@ import type {
 import type { AgentAttachmentMeta } from './attachments'
 import { type AgentEngineRequest, readEngineRequest, withResolution } from './engineRequests'
 import {
+  type AgentBackup,
   type AgentCompaction,
   type AgentMessage,
   type AgentNotice,
@@ -219,6 +220,7 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
   let engineRequests: AgentEngineRequest[] = []
   let compaction: AgentCompaction | null = null
   let quickModel: string | null = null
+  let backup: AgentBackup | null = null
   const questions: AgentQuestionSet[] = []
 
   for (const entry of row.notices ?? []) {
@@ -294,6 +296,11 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
       case 'quick_model':
         quickModel = toText(entry.model) || null
         break
+      case 'backup_model': {
+        const model = toText(entry.model)
+        backup = model ? { model, reason: toText(entry.reason) } : null
+        break
+      }
       case 'question': {
         const asked = readQuestionSet(entry)
         if (asked) questions.push(asked)
@@ -327,6 +334,7 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
     engineRequests,
     compaction,
     quickModel,
+    backup,
     questions,
     streaming: false,
     runId: pending?.runId ?? null,

@@ -66,7 +66,14 @@ export type MessageRole = 'user' | 'assistant' | 'system' | 'tool' | 'compaction
 export type NoticeLevel = 'info' | 'warning' | 'error'
 
 /** Which layer failed, so the client can suggest the right fix. */
-export type ErrorKind = 'config' | 'input' | 'provider' | 'tool' | 'internal'
+export type ErrorKind =
+  | 'config'
+  | 'input'
+  | 'provider'
+  | 'tool'
+  | 'internal'
+  | 'limit'
+  | 'signed_out'
 
 /** What a paused tool call is waiting for. */
 export type RequirementKind = 'confirmation' | 'user_input' | 'external_execution'
@@ -283,6 +290,11 @@ export interface AgentSettings {
   mcp_enabled: boolean
   /** A short message with nothing to act on goes to the provider's quick model. Off by default. */
   quick_model: boolean
+  /**
+   * The model row that answers an engine chat while its engine has reached its
+   * usage limit or is signed out. 0 is off, the default; never an engine row.
+   */
+  backup_model_id: number
   /** Decimal string in US dollars. '0.00' is no limit, the default. */
   monthly_spend_limit_usd: string
 }
@@ -983,6 +995,7 @@ export type MessageNotice =
       folded_messages?: number
     }
   | { type: 'quick_model'; model: string }
+  | { type: 'backup_model'; model: string; reason: string }
   | { type: 'question'; id: string; questions: unknown[] }
 
 export interface ChatMessage {

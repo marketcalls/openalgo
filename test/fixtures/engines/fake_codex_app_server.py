@@ -71,6 +71,7 @@ when none were named, and always on ``thread/resume``, as Codex does).
   answer quoting it), ``steer-refused`` (answers ``turn/steer`` with an error,
   then completes),
   ``hang-deaf`` (ignores it), ``error``, ``model-refused``, ``not-logged-in``,
+  ``usage-limit`` (the plan's limit, with Codex's reset words),
   ``exit-early``, ``malformed``, and the safety Test's ``test-report``,
   ``test-foreign``, ``test-codex-tools`` (Codex's own inert tools too),
   ``test-web-tools`` (``web_search`` and ``web__run`` too),
@@ -606,6 +607,13 @@ class Session:
             }
             self.turn_event("error", willRetry=False, error=refusal)
             self.complete("failed", refusal)
+        elif mode == "usage-limit":
+            limit = {
+                "message": "You've hit your usage limit. Upgrade to Pro, or try again at 5:23 PM.",
+                "codexErrorInfo": "usageLimitExceeded",
+            }
+            self.turn_event("error", willRetry=False, error=limit)
+            self.complete("failed", limit)
         elif mode == "not-logged-in":
             self.complete(
                 "failed",

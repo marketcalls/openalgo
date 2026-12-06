@@ -111,6 +111,9 @@ class ErrorKind(StrEnum):
         PROVIDER: The upstream model provider refused or failed the call.
         TOOL: A tool raised in a way the run could not recover from.
         INTERNAL: Anything else, including a bug in this module.
+        LIMIT: An engine's plan reached its usage limit, so it cannot answer
+            until the limit resets.
+        SIGNED_OUT: An engine is not signed in on the machine running OpenAlgo.
     """
 
     CONFIG = "config"
@@ -118,6 +121,8 @@ class ErrorKind(StrEnum):
     PROVIDER = "provider"
     TOOL = "tool"
     INTERNAL = "internal"
+    LIMIT = "limit"
+    SIGNED_OUT = "signed_out"
 
 
 @dataclass(frozen=True, slots=True)
@@ -540,6 +545,22 @@ class QuickModel(Frame):
 
 
 @dataclass(frozen=True, slots=True)
+class BackupModel(Frame):
+    """The backup model answers this message because the chat's engine cannot.
+
+    Attributes:
+        model: The backup model's name, as the picker shows it.
+        reason: The engine's own sentence for why it cannot answer: its usage
+            limit, or that it is signed out.
+    """
+
+    FRAME_TYPE: ClassVar[str] = "backup_model"
+
+    model: str
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
 class Error(Frame):
     """The run failed. No further frames follow except a :class:`Done`.
 
@@ -594,6 +615,7 @@ FRAME_CLASSES: Mapping[str, type[Frame]] = MappingProxyType(
         Compaction.FRAME_TYPE: Compaction,
         Steered.FRAME_TYPE: Steered,
         QuickModel.FRAME_TYPE: QuickModel,
+        BackupModel.FRAME_TYPE: BackupModel,
         Error.FRAME_TYPE: Error,
         Done.FRAME_TYPE: Done,
     }

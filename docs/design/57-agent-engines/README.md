@@ -1942,6 +1942,14 @@ simple runs on the row's model whatever ran before it. A row on the engine's
 default is never moved. See
 the quick model in [55-agent](../55-agent/README.md).
 
+An engine at its plan's usage limit ends its turn with an `error` of kind
+`limit`, whose sentence gives the reset time the CLI reported (Claude Code's
+`resetsAt`, shown in IST, or Codex's own "try again at"). A lost sign-in is kind
+`signed_out`, before the turn or during it. With a backup model chosen, either
+one before the engine answered anything is answered by the backup in the same
+chat, and the engine's next message is handed what the backup answered. See
+the backup model in [55-agent](../55-agent/README.md).
+
 ### Frontend
 
 Every component below names vendors and connectors in plain text and imports

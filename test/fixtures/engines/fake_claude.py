@@ -32,6 +32,8 @@ arrives (every mode exits on stdin EOF, as the real CLI does):
 - ``malformed``: two lines that are not JSON and one line over 1 MiB, then the
   happy answer
 - ``not-logged-in``: 2.1.296's signed-out frames after ``init``
+- ``usage-limit``: a refusing ``rate_limit_event``, then the refused call's
+  api-error line with ``api_error: usage_limit_reached``
 - ``error-result``: an ``is_error`` result naming an API error
 - ``tool-calls``: an assistant message with a ``Bash`` ``tool_use`` block
 - ``init-tools``: ``init`` lists ``Bash`` and ``Read`` too, then the happy answer
@@ -598,6 +600,42 @@ def not_logged_in() -> None:
     )
 
 
+def usage_limit() -> None:
+    send(
+        {
+            "type": "rate_limit_event",
+            "rate_limit_info": {
+                "status": "rejected",
+                "rateLimitType": "five_hour",
+                "resetsAt": 1796650200,
+                "isUsingOverage": False,
+            },
+        }
+    )
+    send(
+        {
+            "type": "assistant",
+            "message": {
+                "model": "<synthetic>",
+                "content": [{"type": "text", "text": "You've hit your session limit"}],
+            },
+            "error": "rate_limit",
+            "api_error": "usage_limit_reached",
+            "is_api_error_message": True,
+        }
+    )
+    send(
+        {
+            "type": "result",
+            "is_error": True,
+            "stop_reason": "stop_sequence",
+            "terminal_reason": "api_error",
+            "result": "You've hit your session limit",
+            "total_cost_usd": 0,
+        }
+    )
+
+
 def no_conversation(session: str) -> None:
     send(
         {
@@ -718,6 +756,8 @@ def play(
         answer(session)
     elif mode == "not-logged-in":
         not_logged_in()
+    elif mode == "usage-limit":
+        usage_limit()
     elif mode == "error-result":
         send(
             {
