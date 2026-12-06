@@ -1448,3 +1448,90 @@ def test_deleting_a_chat_stops_its_running_reply(app, client, engines, ready):
     assert status == 200
     assert wait_until(lambda: engine_run.running() == [], 15)
     assert wait_until(lambda: open_streams() == 0, 15)
+
+
+# ---------------------------------------------------------------------------
+# Questions waiting for a reply to end
+# ---------------------------------------------------------------------------
+
+
+def queue(client, conversation_id: int, message: str):
+    return ask(client, "post", f"{API}/conversations/{conversation_id}/queue", {"message": message})
+
+
+def waiting(client, conversation_id: int) -> list[str]:
+    status, listing = ask(client, "get", f"{API}/conversations/{conversation_id}/queue")
+    assert status == 200
+    return [item["content"] for item in listing["data"]]
+
+
+def last_exchange(conversation_id: int) -> list[tuple[str, str]]:
+    return [(row["role"], row["content"]) for row in agent_db.list_messages(conversation_id)][-2:]
+
+
+def test_a_question_typed_while_a_reply_runs_is_sent_when_it_ends(app, client, engines, ready):
+    set_knobs(engines.home, "claude", turn="hang")
+    response, chunks, start = open_stream(app, ready["id"])
+    conversation_id = start["conversation_id"]
+
+    status, body = queue(client, conversation_id, "And BANKNIFTY?")
+    assert status == 201 and body["started"] is False
+    assert waiting(client, conversation_id) == ["And BANKNIFTY?"]
+
+    set_knobs(engines.home, "claude")
+    ask(client, "post", f"{API}/chat/{start['run_id']}/cancel")
+    assert drain(response, chunks)[-1] == {"type": "done", "reason": "cancelled"}
+
+    # The next reply is already there to follow when the first one says it ended.
+    again = follow(app, conversation_id)
+    assert again.status_code == 200
+    followed = drain(again, iter(again.response))
+    assert followed[0]["type"] == "start" and followed[0]["run_id"] != start["run_id"]
+    assert "".join(f["delta"] for f in followed if f["type"] == "token") == ANSWER
+    assert last_exchange(conversation_id) == [("user", "And BANKNIFTY?"), ("assistant", ANSWER)]
+    assert waiting(client, conversation_id) == []
+    assert wait_until(lambda: engine_run.running() == [], 15)
+    assert wait_until(lambda: open_streams() == 0, 15)
+
+
+def test_a_question_queued_once_the_reply_has_ended_is_sent_at_once(app, client, ready):
+    status, _response, text = send(client, ready["id"])
+    assert status == 200
+    conversation_id = parse(text)[0]["conversation_id"]
+
+    status, body = queue(client, conversation_id, "And BANKNIFTY?")
+
+    assert status == 201 and body["started"] is True
+    assert wait_until(
+        lambda: (
+            last_exchange(conversation_id) == [("user", "And BANKNIFTY?"), ("assistant", ANSWER)]
+        ),
+        30,
+    )
+    assert waiting(client, conversation_id) == []
+
+
+def test_a_removed_question_is_not_sent(app, client, engines, ready):
+    set_knobs(engines.home, "claude", turn="hang")
+    response, chunks, start = open_stream(app, ready["id"])
+    conversation_id = start["conversation_id"]
+    _status, body = queue(client, conversation_id, "Never mind")
+    queued_id = body["data"]["id"]
+
+    path = f"{API}/conversations/{conversation_id}/queue/{queued_id}"
+    status, listing = ask(client, "delete", path)
+    assert status == 200 and listing["data"] == []
+    assert ask(client, "delete", path)[0] == 404
+
+    ask(client, "post", f"{API}/chat/{start['run_id']}/cancel")
+    drain(response, chunks)
+    assert wait_until(lambda: engine_run.running() == [], 15)
+    assert "Never mind" not in [row["content"] for row in agent_db.list_messages(conversation_id)]
+
+
+def test_an_empty_question_is_refused(client, ready):
+    _status, _response, text = send(client, ready["id"])
+    conversation_id = parse(text)[0]["conversation_id"]
+
+    assert queue(client, conversation_id, "   ")[0] == 400
+    assert queue(client, conversation_id + 1000, "Hello")[0] == 404

@@ -1543,6 +1543,63 @@ export async function deleteConversation(id: number): Promise<AgentAck> {
 }
 
 /**
+ * A question typed while its chat was answering. The server sends the oldest
+ * one as the chat's next turn when the answer ends, whether or not a page is
+ * open, on the model the chat has then.
+ */
+export interface QueuedMessage {
+  id: number
+  conversation_id: number
+  content: string
+  created_at: string
+}
+
+/** What a waiting question carries: its text and the turn's switches, never files. */
+export interface QueueMessagePayload {
+  message: string
+  /** Only false is sent; absent means on. */
+  web_search?: false
+  trading_enabled?: boolean
+  reasoning_effort?: ReasoningEffort | null
+}
+
+/** The questions waiting in a chat, oldest first. */
+export async function listQueued(conversationId: number): Promise<QueuedMessage[]> {
+  const response = await webClient.get<{ data: QueuedMessage[] }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/queue`
+  )
+  return response.data.data ?? []
+}
+
+/**
+ * Leave a question to be sent when the chat's answer ends.
+ *
+ * `started` is true when nothing was running any more, so the server sent it
+ * at once. Refused with 409 when ten are already waiting.
+ */
+export async function queueMessage(
+  conversationId: number,
+  payload: QueueMessagePayload
+): Promise<{ data: QueuedMessage; started: boolean }> {
+  const response = await webClient.post<{ data: QueuedMessage; started?: boolean }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/queue`,
+    payload
+  )
+  return { data: response.data.data, started: Boolean(response.data.started) }
+}
+
+/** Remove a waiting question. 404 when it was sent in the meantime. */
+export async function deleteQueued(
+  conversationId: number,
+  queuedId: number
+): Promise<QueuedMessage[]> {
+  const response = await webClient.delete<{ data: QueuedMessage[] }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/queue/${queuedId}`
+  )
+  return response.data.data ?? []
+}
+
+/**
  * Move a chat to another model, or back to its bot's with null.
  *
  * Refused with 409 when the move would leave the engine, or the API models,
@@ -1682,6 +1739,7 @@ export const agentQueryKeys = {
     [...agentQueryKeys.all, 'conversations', params] as const,
   bots: () => [...agentQueryKeys.all, 'bots'] as const,
   conversation: (id: number) => [...agentQueryKeys.all, 'conversations', id] as const,
+  queue: (conversationId: number) => [...agentQueryKeys.all, 'queue', conversationId] as const,
 }
 
 /**
