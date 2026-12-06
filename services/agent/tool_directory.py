@@ -127,6 +127,17 @@ class Directory:
         return UNKNOWN.format(name=name, names=", ".join(self._functions))
 
 
+def as_sent(surface: str, toolkits: Sequence[Any]) -> list[Any]:
+    """The toolkits a run on ``surface`` sends: a chat's behind the directory, the rest whole.
+
+    The chart and voice surfaces keep every tool listed: their turns are short
+    and a lookup would cost them a round trip.
+    """
+    from services.agent.tools import SURFACE_CHAT
+
+    return behind_directory(toolkits) if surface == SURFACE_CHAT else list(toolkits)
+
+
 def behind_directory(toolkits: Sequence[Any]) -> list[Any]:
     """An agno run's ``toolkits``, the tools outside the core moved behind ``describe_tools``
     and ``call_tool``.

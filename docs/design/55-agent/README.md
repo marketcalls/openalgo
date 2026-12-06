@@ -839,6 +839,37 @@ each ANDed with the operator's own setting by `builder.build_session_state` so a
 request cannot ask its way past a switch that is off. Adding a capability is a
 file plus a registry entry.
 
+### The tool directory
+
+agno sends every tool definition with every model request, so on the chat
+surface the tools outside a core are reached by name
+(`services/agent/tool_directory.py`). `tool_directory.as_sent` is applied by
+`builder.tool_factory` to every chat run.
+
+- *Listed whole.* `bridge_tools.ALWAYS_LOADED` (quotes, `show_instrument`,
+  `search_symbols`, history, one indicator, positions, holdings, funds, the
+  order book, `place_order`, `read_sdk_guide`), `NAMED_BY_PROMPT` (the tools a
+  prompt section tells the model to call: `render_ui`, the MCP and skill tools,
+  web search and fetch) and every tool that asks the trader before it runs. A
+  gated tool is never behind the directory, so `call_tool` never needs an
+  approval.
+- *Behind it.* Every other tool is one line in the description of
+  `describe_tools`, which answers the full description and JSON Schema of up
+  to 8 of them. `call_tool` runs one by name, through the same preparation
+  and argument guard as a listed tool; a refused argument says the tool is
+  reached only through `call_tool`, and an unknown name lists the names there
+  are.
+- *What the chat shows.* A `call_tool` step is shown as the tool it ran, with
+  that tool's arguments (`tool_directory.shown`, in the stream's tool frames).
+- *Where not.* The chart and voice surfaces keep every tool listed: their
+  turns are short and a lookup costs a round trip. Engines are never given the
+  directory: Codex already keeps MCP tool schemas out of each request (a
+  listing cut from 48,748 to 21,796 characters left its input tokens per
+  request unchanged, and the lookups added 14% over the benchmark), and
+  Claude Code has its own `ToolSearch`.
+- *Measured.* A chat with trading and web search on lists 29 tools instead of
+  53, and sends 40,049 characters of tool definitions instead of 84,507.
+
 ### Refused arguments come back as a correction
 
 Agno wraps every tool in pydantic's `validate_call`. When a call arrives with an
@@ -897,8 +928,9 @@ tool executes, so an approved call reaches it on resume like any other.
   tools whole plus the deferred names, and Codex's whole list. A change that
   crosses one raises it in the same pull request, with the measured cost.
   Measured when set: chat 25,233, chart 18,132, voice 26,054; the engine prompt
-  16,212 with tools and 13,596 without; tool definitions chat 84,507 (50
-  tools), chart 89,971, voice 79,905; Claude Code 19,129 and Codex 56,379.
+  16,212 with tools and 13,596 without; tool definitions chat 40,049 as sent
+  behind the tool directory (84,507 whole), chart 89,971, voice 79,905; Claude
+  Code 19,129 and Codex 56,379.
 
 **A long thread is condensed, not cut off** (`services/agent/compaction.py`).
 Agno replays at most `DEFAULT_NUM_HISTORY_RUNS` runs, so without a summary the

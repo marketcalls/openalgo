@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 from agent_engines_harness import scratch_agent_db
 
-from services.agent import builder, prompts
+from services.agent import builder, prompts, tool_directory
 from services.agent import tools as agent_tools
 from services.agent.engines import bridge_tools
 from services.agent.tools import ToolContext
@@ -25,7 +25,7 @@ from services.agent.tools import ToolContext
 PROMPT_CEILINGS = {"chat": 26_000, "chart": 19_000, "voice": 27_000}
 ENGINE_PROMPT_CEILING = 17_000
 ENGINE_PROMPT_WITHOUT_TOOLS_CEILING = 14_500
-TOOL_CEILINGS = {"chat": 87_500, "chart": 93_000, "voice": 82_500}
+TOOL_CEILINGS = {"chat": 41_500, "chart": 93_000, "voice": 82_500}
 CLAUDE_CODE_TOOLS_CEILING = 20_000
 CODEX_TOOLS_CEILING = 58_500
 
@@ -83,9 +83,8 @@ def test_the_tool_definitions_of_each_surface_stay_under_their_ceiling(surface: 
         web_search_enabled=True,
         mcp_enabled=False,
     )
-    functions, _gated = bridge_tools.prepared_functions(
-        agent_tools.build_toolkits(context), approvals=True
-    )
+    sent = tool_directory.as_sent(surface, agent_tools.build_toolkits(context))
+    functions, _gated = bridge_tools.prepared_functions(sent, approvals=True)
     size = chars([function.to_dict() for function in functions.values()])
 
     assert size <= TOOL_CEILINGS[surface], over(size, TOOL_CEILINGS[surface])

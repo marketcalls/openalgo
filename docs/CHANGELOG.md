@@ -8,6 +8,25 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: API chats send half the tool definitions
+
+An API model chat sent the definition of every tool with every model request:
+84,507 characters for 53 tools with trading and web search on, more than three
+times its system prompt. It now lists 29 and reaches the rest by name.
+
+- **Listed whole:** the tools most trading questions call first (quotes,
+  history, positions, holdings, funds, the order book, `place_order` and the
+  rest), the tools the prompt tells the model to call, and every tool that
+  asks you before it runs.
+- **Reached by name:** the others are one line each in `describe_tools`, which
+  answers their full schemas, and `call_tool` runs one. The chat shows the
+  tool it ran, not `call_tool`.
+- **Measured:** 40,049 characters of tool definitions per request instead of
+  84,507, about 11,000 tokens less on every model call of a turn.
+- **Unchanged:** chart and voice chats, and engine chats. On Codex the same
+  directory saved nothing: codex-cli already keeps tool schemas out of each
+  request, and the lookups added 14% input over the benchmark.
+
 ### Agent: a quick model for simple questions
 
 A new switch under AI in Agent settings, off by default. With it on, a short
