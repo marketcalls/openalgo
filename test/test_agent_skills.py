@@ -13,7 +13,6 @@ from __future__ import annotations
 import json
 import os
 import re
-from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -23,7 +22,7 @@ pytest.importorskip("agno.tools", reason="the agent module needs agno")
 from agno.exceptions import RetryAgentRun  # noqa: E402
 
 from services.agent import prompts  # noqa: E402
-from services.agent.builder import DEFAULT_MAX_PROMPT_CHARS, IST  # noqa: E402
+from services.agent.builder import DEFAULT_MAX_PROMPT_CHARS  # noqa: E402
 from services.agent.skills import loader, registry  # noqa: E402
 from services.agent.skills.prompt import skills_section  # noqa: E402
 from services.agent.skills.registry import SkillSpec  # noqa: E402
@@ -403,7 +402,6 @@ class TestPromptSection:
             "surface": surface,
             "trading_enabled": trading,
             "analyzer_mode": analyzer,
-            "now": datetime(2026, 10, 9, 10, 15, tzinfo=IST),
             "extra_sections": [section] if section else [],
         }
         whole = prompts.build_system_prompt(**kwargs)
