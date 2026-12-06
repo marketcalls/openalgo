@@ -541,10 +541,13 @@ class EventTranslator:
     attribute and the fields that event carries will do, with no provider, no
     agent and no database in sight.
 
-    Three measured agno behaviours are handled here rather than by the client:
+    Four measured agno behaviours are handled here rather than by the client:
 
     * a paused run **terminates the stream** with a `confirm` frame and no
       `done`, so nothing is synthesised to fill the gap;
+    * a resumed run's closing `metrics` (agno 3.0.5) still count the calls made
+      before its pause, which the paused answer has already reported, so a
+      resumed run reports only the calls it made itself;
     * a failed tool call is reported twice, as a `ToolCallCompleted` carrying an
       error and then a separate `ToolCallError`, so the second is suppressed;
     * an event this class does not name is ignored, so a later agno release
@@ -563,6 +566,7 @@ class EventTranslator:
         model: str | None = None,
         tool_frames: Callable[[str, Any], Iterable[Frame]] | None = None,
         user_message_id: int | str = "",
+        resumed: bool = False,
     ) -> None:
         """Build a translator for one run.
 
@@ -577,6 +581,7 @@ class EventTranslator:
                 frames onto the wire without this module knowing those tools
                 exist. A hook that raises is logged and ignored; a broken
                 visualization must not kill the answer it belongs to.
+            resumed: True for a run continued after it paused for approval.
         """
         self.conversation_id = conversation_id
         self.user_message_id = user_message_id
@@ -594,6 +599,7 @@ class EventTranslator:
         # working signal, and this is where it survives.
         self._resolved_model = model
         self._tool_frames = tool_frames
+        self._resumed = resumed
 
         self._started = False
         self._paused = False
@@ -1064,10 +1070,11 @@ class EventTranslator:
         The event's `content` holds the whole answer, which has already been
         streamed delta by delta and is deliberately not re-sent. Its `metrics`
         hold the run total, which supersedes the per-call accumulation rather
-        than adding to it.
+        than adding to it, except on a resumed run, whose total also counts
+        the calls made before its pause.
         """
         frames: list[Frame] = []
-        metrics = getattr(event, "metrics", None)
+        metrics = None if self._resumed else getattr(event, "metrics", None)
         if metrics is not None:
             total = _Totals(
                 input_tokens=_int_or_zero(getattr(metrics, "input_tokens", 0)),
@@ -1748,7 +1755,9 @@ def stream_continue(
     Yields:
         SSE text, exactly as :func:`stream_run` does.
     """
-    translator = EventTranslator(conversation_id, model=model, tool_frames=tool_frames)
+    translator = EventTranslator(
+        conversation_id, model=model, tool_frames=tool_frames, resumed=True
+    )
 
     # The run has been decided, whichever way and by whichever surface, so it
     # stops being approvable by voice here. Closing it on the card's resume is

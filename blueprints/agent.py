@@ -72,6 +72,7 @@ from services.agent import (
     prompts,
     providers,
     quick_model,
+    usage_ledger,
 )
 from services.agent import settings as agent_settings
 from services.agent import stream as agent_stream
@@ -1111,6 +1112,17 @@ def get_settings():
     except Exception:
         logger.exception("Could not read the agent settings")
         return _error("Could not read the agent settings", 500)
+
+
+@agent_bp.route("/api/usage", methods=["GET"])
+@check_session_validity
+@_api_limit
+def get_usage():
+    """This IST month's agent usage: the money metered models cost, and every billing kind's tokens."""
+    month = usage_ledger.this_month()
+    if month is None:
+        return _error("Could not read the agent usage", 500)
+    return _ok({"data": month.to_dict()})
 
 
 @agent_bp.route("/api/settings", methods=["PUT"])
@@ -3419,6 +3431,9 @@ class _TurnRecorder:
             onto the conversation so a paused confirmation can be resumed.
         paused: True when the run ended on a ``confirm`` frame, which
             deliberately carries no ``done`` after it.
+        spent: The stream's last usage frame. Unlike the stored answer's, it
+            survives a message sent mid-answer: an engine's frame counts the
+            whole stream.
     """
 
     __slots__ = (
@@ -3430,6 +3445,7 @@ class _TurnRecorder:
         "paused",
         "run_id",
         "session_id",
+        "spent",
         "text",
         "tools",
     )
@@ -3445,6 +3461,7 @@ class _TurnRecorder:
         self._open: dict[str, dict[str, Any]] = {}
         self._ui: list[str] = []
         self._usage: dict[str, Any] | None = None
+        self.spent: dict[str, Any] | None = None
 
     def observe(self, payload: dict[str, Any]) -> None:
         """Fold one decoded frame into the turn.
@@ -3487,6 +3504,7 @@ class _TurnRecorder:
             # Every usage frame carries the running total for the turn, so the
             # last one is the only one worth keeping.
             self._usage = payload
+            self.spent = payload
         elif kind in ("notice", "error"):
             self.notices.append(payload)
         elif kind == "confirm":
@@ -3586,6 +3604,12 @@ def _record_stream(
     finally:
         try:
             _persist_turn(recorder, conversation_id, username)
+            usage_ledger.book(
+                recorder.spent,
+                kind=usage_ledger.TURN,
+                conversation_id=conversation_id,
+                run_id=recorder.run_id,
+            )
         finally:
             if on_recorded is not None:
                 on_recorded()

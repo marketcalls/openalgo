@@ -3,7 +3,7 @@
 Persistence for the /agent module: the LLM agent with a chat surface and a
 docked chart surface.
 
-Nine tables, all ``ag_`` prefixed. The prefix is not decoration: this codebase
+Twelve tables, all ``ag_`` prefixed. The prefix is not decoration: this codebase
 already carries ``strategy_``, ``sm_`` and ``flow_`` prefixes for unrelated
 things, and "model" and "message" are words several of them would otherwise
 want.
@@ -11,9 +11,12 @@ want.
 - ``ag_provider_model``  one row per model the operator has enabled
 - ``ag_secret``          Fernet ciphertext for a provider or per-model API key
 - ``ag_setting``         key/value agent settings, no migration to add one
+- ``ag_bot``             one row per bot: its instructions, model and tool scope
 - ``ag_conversation``    what the UI lists
 - ``ag_message``         what the UI renders
+- ``ag_queued_message``  a question typed while its chat answered, sent next
 - ``ag_audit``           append-only record of every mutating tool call
+- ``ag_usage``           append-only record of what each answer and summary cost
 - ``ag_engine``          per engine CLI: the program path override and its switches
 - ``ag_engine_session``  the engine a conversation runs on, and the engine's session id
 - ``ag_mcp_server``      per MCP connector: its switch, test state and tool trust
@@ -61,6 +64,7 @@ from sqlalchemy import (
     Boolean,
     Column,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -132,6 +136,9 @@ SURFACES = ("chat", "chart", "voice")
 MESSAGE_ROLES = ("user", "assistant", "system", "tool", "compaction")
 
 AUDIT_PHASES = ("attempt", "result", "decision")
+
+#: ``AgUsage.kind``: an answer, or a summary of a chat's earlier turns.
+USAGE_KINDS = ("turn", "compaction")
 
 ENGINE_CONFINEMENTS = ("untested", "confined", "cannot_confine")
 
@@ -435,6 +442,42 @@ class AgAudit(Base):
         Index("ix_ag_audit_conversation_ts", "conversation_id", "ts"),
         Index("ix_ag_audit_run_ts", "run_id", "ts"),
     )
+
+
+class AgUsage(Base):
+    """Append-only record of the tokens and money each answer and summary used.
+
+    One row per streamed answer and per summary of earlier turns; a run that
+    paused for an approval and was resumed has a row for each part.
+    ``conversation_id`` has no foreign key for the reason ``ag_audit`` has
+    none: deleting or editing a chat must not take what it spent out of the
+    month. No text of the conversation is stored here.
+
+    ``billing`` is the usage frame's: ``metered``, ``subscription`` or
+    ``engine``. ``cost_usd`` is None when the turn has no per-token price (a
+    plan or an engine sign-in) or its model is missing from the price table.
+    """
+
+    __tablename__ = "ag_usage"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ts: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+    )
+
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    billing: Mapped[str] = mapped_column(String(16), nullable=False)
+    model: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    conversation_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    run_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
+    input_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    cached_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    reasoning_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    __table_args__ = (Index("ix_ag_usage_ts", "ts"),)
 
 
 class AgEngine(Base):
@@ -2849,6 +2892,105 @@ def record_audit(
         db_session.rollback()
         logger.exception("Could not write the agent audit row for %s/%s", tool, phase)
         return None
+
+
+@dataclass(frozen=True, slots=True)
+class UsageTotals:
+    """The ``ag_usage`` rows of one billing kind since a moment, added up.
+
+    Attributes:
+        rows: How many answers and summaries.
+        unpriced: How many of them have no cost.
+        input_tokens: Prompt tokens, cached ones included.
+        output_tokens: Completion tokens.
+        cost_usd: The sum of the costs that are known.
+    """
+
+    rows: int
+    unpriced: int
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float
+
+
+@dataclass(frozen=True, slots=True)
+class UsageRow:
+    """One answer's or one summary's usage, as :func:`record_usage` books it."""
+
+    kind: str
+    billing: str
+    model: str | None
+    conversation_id: int | None
+    run_id: str | None
+    input_tokens: int
+    output_tokens: int
+    cached_tokens: int
+    reasoning_tokens: int
+    cost_usd: float | None
+
+
+def record_usage(usage: UsageRow) -> bool:
+    """Append one row to the usage ledger; whether it was written.
+
+    A failure is logged and swallowed: the answer it describes has already
+    reached the operator, and losing it over a ledger row would be worse.
+    """
+    if usage.kind not in USAGE_KINDS:
+        logger.warning("Not booking agent usage of unknown kind %r", usage.kind)
+        return False
+    try:
+        db_session.add(
+            AgUsage(
+                kind=usage.kind,
+                billing=usage.billing[:16],
+                model=usage.model[:200] if usage.model else None,
+                conversation_id=usage.conversation_id,
+                run_id=usage.run_id[:120] if usage.run_id else None,
+                input_tokens=usage.input_tokens,
+                output_tokens=usage.output_tokens,
+                cached_tokens=usage.cached_tokens,
+                reasoning_tokens=usage.reasoning_tokens,
+                cost_usd=usage.cost_usd,
+            )
+        )
+        db_session.commit()
+        return True
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not book the agent usage of conversation %s", usage.conversation_id)
+        return False
+
+
+def usage_since(since: datetime) -> dict[str, UsageTotals] | None:
+    """The ledger since ``since`` (naive UTC), by billing kind; None when it cannot be read."""
+    try:
+        rows = (
+            db_session.query(
+                AgUsage.billing,
+                func.count(AgUsage.id),
+                func.count(AgUsage.cost_usd),
+                func.coalesce(func.sum(AgUsage.input_tokens), 0),
+                func.coalesce(func.sum(AgUsage.output_tokens), 0),
+                func.coalesce(func.sum(AgUsage.cost_usd), 0.0),
+            )
+            .filter(AgUsage.ts >= since)
+            .group_by(AgUsage.billing)
+            .all()
+        )
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the agent usage ledger")
+        return None
+    return {
+        billing: UsageTotals(
+            rows=int(count),
+            unpriced=int(count) - int(priced),
+            input_tokens=int(input_tokens),
+            output_tokens=int(output_tokens),
+            cost_usd=float(cost),
+        )
+        for billing, count, priced, input_tokens, output_tokens, cost in rows
+    }
 
 
 def list_audit(

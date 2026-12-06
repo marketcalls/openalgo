@@ -43,6 +43,7 @@ services/agent/
   tool_guard.py         agent-wide hook: a refused argument set -> a correction
   builder.py            Agent construction + the tool factory
   stream.py             real-thread bridge; agno events -> frames
+  usage_ledger.py       what each answer and summary used, kept by IST month
   frames.py             the wire contract, standalone, no agno import
   viz_sink.py           per-run side channel a viz tool's payload travels on
   attachments.py        files the operator adds to a turn
@@ -771,11 +772,26 @@ The UI shows per-turn usage under each answer and a running total for the
 conversation. Usage is persisted on the message row so a reloaded conversation
 still shows what it cost.
 
-Three measured agno behaviours the translator must handle:
+**Every answer and summary is also booked in `ag_usage`**
+(`services/agent/usage_ledger.py`), which outlives the chat: deleting or
+editing a conversation leaves the month's spend where it was. A streamed
+answer books its last `usage` frame once, when the stream ends, including a
+stream the client left. A summary of earlier turns books its own model calls,
+priced and billed as an answer on the same model would be. A month is the IST
+calendar month, and only `metered` usage is money spent: a plan turn and an
+engine turn are booked with their tokens and no cost. `GET /agent/api/usage`
+returns the month. Not booked yet: the browser's realtime voice session, which
+talks to the provider directly, and the model Test.
+
+Four measured agno behaviours the translator must handle:
 
 - A **paused run terminates the stream** with a `confirm` frame and **no
   `done`**. The client must not treat that as a failure.
 - `continue_run` defaults `stream_events` to `False`. Pass it explicitly.
+- A resumed run's closing `metrics` (agno 3.0.5) still count the calls made
+  before its pause: 1,000 tokens before and 2,000 after report 3,000. The
+  paused answer has already shown its 1,000, so a resumed run reports only the
+  calls it made itself.
 - `ToolCallCompleted` with an error is followed by a separate `ToolCallError`.
   Suppress the second so a failure is not reported twice.
 
