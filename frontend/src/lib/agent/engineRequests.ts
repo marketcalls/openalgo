@@ -52,6 +52,7 @@ export function readEngineRequest(entry: Loose<EngineRequest>): EngineRequest {
       typeof entry.expires_at === 'number' && Number.isFinite(entry.expires_at)
         ? entry.expires_at
         : 0,
+    paper: entry.paper === true,
   }
 }
 

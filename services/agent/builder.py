@@ -906,6 +906,9 @@ def build_session_state(context: ToolContext, **extra: Any) -> dict[str, Any]:
         "web_search_enabled": bool(context.web_search_enabled),
         "mcp_enabled": switches.mcp,
         "analyzer_mode": bool(context.analyzer_mode),
+        # Read back by a resumed run, so an approved order goes where its
+        # approval said even if the bot's switch changed meanwhile.
+        "paper": bool(context.paper),
         "conversation_id": context.conversation_id,
         "user_id": context.user_id,
     }
@@ -1133,6 +1136,7 @@ def tool_factory(context: ToolContext) -> Callable[..., list[Any]]:
             surface=state.get("surface", context.surface),
             user_id=state.get("user_id", context.user_id),
             analyzer_mode=state.get("analyzer_mode", context.analyzer_mode),
+            paper=bool(state.get("paper", context.paper)),
             trading_enabled=bool(state.get("trading_enabled", context.trading_enabled)),
             web_search_enabled=bool(state.get("web_search_enabled", context.web_search_enabled)),
             # agno's run state does not carry these keys, so the fallback is
@@ -1295,6 +1299,7 @@ def build_agent(
         surface=context.surface,
         trading_enabled=bool(state["trading_enabled"]),
         analyzer_mode=bool(state["analyzer_mode"]),
+        paper=bool(state["paper"]),
         override=settings.get_system_prompt_override(),
         extra_sections=[*skill_sections, *tool_sections, *extra_sections],
         max_chars=max_prompt_chars,

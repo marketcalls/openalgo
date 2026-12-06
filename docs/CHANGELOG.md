@@ -56,6 +56,25 @@ fix, live in [docs/releases](releases/).
   file or a tool result, and it masks keys. A bot whose tool list leaves out
   memory has none.
 
+### Agent: a bot can trade on paper
+
+- **A bot can be set to trade on paper.** Its orders go to the sandbox with
+  virtual funds, and it reads the sandbox's funds, positions and orders, even
+  while the platform trades live. Every other bot keeps following the
+  platform's mode. Off by default.
+- The bot's approval cards and answers say the order is on paper.
+- The sandbox keeps filling a paper bot's orders and squaring off its positions
+  when analyzer mode is off.
+
+### Agent: the duplicate-order check spans chats
+
+- **An order identical to one another chat sent a moment ago is refused.** The
+  duplicate-order window (10 seconds by default) used to hold within one chat
+  only; now two chats, or a chat and an engine, asking for the same order
+  inside it send it once. The refusal says it came from another chat.
+- A paper order and the same order on the broker are not duplicates of each
+  other.
+
 ### Agent: a backup model for engine chats
 
 - **Agent settings can name a backup model.** When Claude Code or Codex has

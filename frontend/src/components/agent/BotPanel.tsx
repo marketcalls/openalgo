@@ -117,6 +117,7 @@ interface Draft {
   toolkits: string[] | null
   connectors: string[] | null
   mayTrade: boolean
+  paper: boolean
 }
 
 function draftOf(bot: Bot | null): Draft {
@@ -130,6 +131,7 @@ function draftOf(bot: Bot | null): Draft {
     toolkits: bot?.toolkits ?? null,
     connectors: bot?.connectors ?? null,
     mayTrade: bot?.may_trade ?? false,
+    paper: bot?.paper ?? false,
   }
 }
 
@@ -144,6 +146,7 @@ function valuesOf(draft: Draft): BotValues {
     toolkits: draft.toolkits,
     connectors: draft.connectors,
     may_trade: draft.mayTrade,
+    paper: draft.paper,
   }
 }
 
@@ -413,6 +416,7 @@ function ScopeFields({ draft, set, toolkits }: FieldsProps & { toolkits: BotTool
   const toolsId = useId()
   const connectorsId = useId()
   const tradeId = useId()
+  const paperId = useId()
   const connectors = useQuery({ queryKey: mcpQueryKeys.list(), queryFn: getMcpConnectors })
   const connectorRows = (connectors.data?.servers ?? []).map((item) => ({
     key: item.key,
@@ -455,6 +459,21 @@ function ScopeFields({ draft, set, toolkits }: FieldsProps & { toolkits: BotTool
           id={tradeId}
           checked={draft.mayTrade}
           onCheckedChange={(checked) => set('mayTrade', checked)}
+        />
+      </div>
+
+      <div className="flex items-start justify-between gap-4">
+        <div className="space-y-0.5">
+          <Label htmlFor={paperId}>Trade on paper</Label>
+          <p className="text-[11px] leading-relaxed text-muted-foreground">
+            Its orders go to the sandbox with virtual funds, and it reads the sandbox's funds,
+            positions and orders, even while the platform trades live.
+          </p>
+        </div>
+        <Switch
+          id={paperId}
+          checked={draft.paper}
+          onCheckedChange={(checked) => set('paper', checked)}
         />
       </div>
     </>

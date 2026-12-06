@@ -329,6 +329,11 @@ class BridgeSession:
         """The request ``tool`` needs before it runs, or None."""
         return self._tools.gate(tool)
 
+    @property
+    def paper(self) -> bool:
+        """Whether this turn's orders go to the sandbox because its bot trades on paper."""
+        return self._context.paper
+
     def close(self, source: str = Source.TURN_END) -> None:
         """Revoke the token and close every connection; a later call is refused.
 
@@ -1026,7 +1031,7 @@ def _park(host: _Host, job: _Job, kind: RequestKind) -> ToolOutcome | None:
     Returns None once parked, or the refusal the engine reads instead.
     """
     session, call = job.session, job.call
-    ask = ask_for(call.tool, kind, call.arguments)
+    ask = ask_for(call.tool, kind, call.arguments, paper=session.paper)
     if ask.missing:
         return ToolOutcome(
             MISSING_TEXT.format(name=call.tool[:80], missing=", ".join(ask.missing)),
