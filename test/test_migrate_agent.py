@@ -281,8 +281,8 @@ def test_a_store_from_before_bot_history_gains_it_and_keeps_its_bots(tmp_path):
         assert migration.apply(engine)
         with engine.begin() as connection:
             connection.exec_driver_sql(
-                "INSERT INTO ag_bot (user_id, name, may_trade, position, created_at, updated_at) "
-                "VALUES ('trader', 'Options desk', 0, 0, '2026-12-01 00:00:00', "
+                "INSERT INTO ag_bot (user_id, name, may_trade, paper, position, created_at, "
+                "updated_at) VALUES ('trader', 'Options desk', 0, 0, 0, '2026-12-01 00:00:00', "
                 "'2026-12-01 00:00:00')"
             )
             connection.exec_driver_sql("DROP TABLE ag_bot_change")

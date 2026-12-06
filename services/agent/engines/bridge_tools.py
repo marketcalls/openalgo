@@ -196,12 +196,15 @@ def run_function(function: Function, arguments: dict[str, Any]) -> ToolOutcome:
     return ToolOutcome(value if isinstance(value, str) else str(value))
 
 
-def ask_for(name: str, kind: RequestKind, arguments: Mapping[str, Any]) -> Ask:
+def ask_for(
+    name: str, kind: RequestKind, arguments: Mapping[str, Any], *, paper: bool = False
+) -> Ask:
     """The card for a gated call: what is shown, what approving does, what is missing.
 
     An order's arguments are redacted and bounded as the agno confirm card's
     are. A connector action's are shown exactly as they would be sent, so the
-    trader approves what leaves the machine.
+    trader approves what leaves the machine. ``paper`` marks an order of a bot
+    that trades on paper.
     """
     from services.agent.engines.approvals import connector_summary, order_summary
     from services.agent.safety.audit import redact
@@ -228,6 +231,7 @@ def ask_for(name: str, kind: RequestKind, arguments: Mapping[str, Any]) -> Ask:
         args=safe if isinstance(safe, dict) else {},
         summary=order_summary(name, arguments),
         missing=tuple(missing_arguments(name, arguments)),
+        paper=paper,
     )
 
 

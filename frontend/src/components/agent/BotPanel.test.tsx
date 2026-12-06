@@ -23,6 +23,7 @@ const DESK: Bot = {
   toolkits: null,
   connectors: null,
   may_trade: false,
+  paper: false,
   position: 0,
   created_at: '2026-12-04T09:00:00Z',
   updated_at: '2026-12-04T09:00:00Z',
@@ -111,11 +112,25 @@ describe('BotPanel', () => {
       toolkits: null,
       connectors: null,
       may_trade: false,
+      paper: false,
     })
     await waitFor(() =>
       expect(handlers.onSaved).toHaveBeenCalledWith(expect.objectContaining({ id: 8 }), true)
     )
     expect(handlers.onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('saves a bot set to trade on paper, which is off until switched on', async () => {
+    const user = userEvent.setup()
+    renderPanel({ bot: DESK })
+
+    const paper = screen.getByRole('switch', { name: 'Trade on paper' })
+    expect(paper).not.toBeChecked()
+    await user.click(paper)
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(calls.updated).toHaveLength(1))
+    expect(calls.updated[0][1].paper).toBe(true)
   })
 
   it('starts a chosen tool list from every tool, and saves what is left ticked', async () => {

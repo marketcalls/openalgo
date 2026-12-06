@@ -176,6 +176,9 @@ class ToolContext:
             operator's ``mcp_enabled`` setting.
         analyzer_mode: True when the platform analyzer toggle is on. Carried for
             the risk guard and for prompt wording; it never selects toolkits.
+        paper: True when this run's bot trades on paper. Every tool then runs
+            inside ``settings_db.paper_trading``, so its orders and account
+            reads go to the sandbox whatever the platform's mode.
         session_state: The agno session state mapping this context was derived
             from. Kept so a tool can read a value the context does not model.
         extras: Free-form extras for a surface that needs more, such as the
@@ -197,6 +200,7 @@ class ToolContext:
     web_search_enabled: bool = True
     mcp_enabled: bool = True
     analyzer_mode: bool = False
+    paper: bool = False
     session_state: dict[str, Any] = field(default_factory=dict)
     extras: dict[str, Any] = field(default_factory=dict)
     toolkits: frozenset[str] | None = None
@@ -212,6 +216,7 @@ class ToolContext:
         self.web_search_enabled = bool(self.web_search_enabled)
         self.mcp_enabled = bool(self.mcp_enabled)
         self.analyzer_mode = bool(self.analyzer_mode)
+        self.paper = bool(self.paper)
 
     @classmethod
     def from_session_state(cls, session_state: Mapping[str, Any], **overrides: Any) -> ToolContext:

@@ -2,6 +2,9 @@
 
 import base64
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives import hashes
@@ -13,6 +16,7 @@ from sqlalchemy.pool import NullPool
 
 from database.auth_db import PEPPER
 from utils.logging import get_logger
+from utils.real_threading import carry_across_hub
 from utils.thread_safe_cache import MISSING, LockedTTLCache
 
 logger = get_logger(__name__)
@@ -85,8 +89,34 @@ def init_db():
         logger.debug(f"Settings DB: Default config may already exist (race condition): {e}")
 
 
+_paper: ContextVar[bool] = ContextVar("paper_trading", default=False)
+carry_across_hub(_paper)
+
+
+@contextmanager
+def paper_trading() -> Iterator[None]:
+    """Route every order and account call made inside this block to the sandbox.
+
+    A bot set to trade on paper runs each of its tools in here, so its orders
+    reach the sandbox whatever the platform's own mode. The override is a
+    context variable, so it holds for this thread or greenlet only and ends
+    with the block: no other caller sees it. ``run_on_hub`` carries it into
+    the call it hands to the hub.
+    """
+    token = _paper.set(True)
+    try:
+        yield
+    finally:
+        _paper.reset(token)
+
+
 def get_analyze_mode():
-    """Get current analyze mode setting (cached for 1 hour)"""
+    """Get current analyze mode setting (cached for 1 hour).
+
+    True inside :func:`paper_trading`, whatever the stored setting.
+    """
+    if _paper.get():
+        return True
     cache_key = "analyze_mode"
 
     # Check cache first. One get, never a membership test then a subscript:

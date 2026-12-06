@@ -32,6 +32,7 @@ def bot(**values: Any) -> dict[str, Any]:
         "toolkits": None,
         "connectors": None,
         "may_trade": False,
+        "paper": False,
         "position": 0,
         **values,
     }
@@ -53,13 +54,20 @@ class TestTheChanges:
     def test_each_changed_field_is_one_change_in_the_editor_s_order(self) -> None:
         found = bot_history.changes(
             bot(),
-            bot(may_trade=True, name="Swing desk", toolkits=["market", "memory"], position=3),
+            bot(
+                may_trade=True,
+                paper=True,
+                name="Swing desk",
+                toolkits=["market", "memory"],
+                position=3,
+            ),
         )
 
         assert [change.summary for change in found] == [
             'Name: "Options desk" to "Swing desk"',
             "Tools: all to market, memory",
             "Trading: off to on",
+            "Paper trading: off to on",
         ]
         assert not any(change.restorable for change in found)
 
