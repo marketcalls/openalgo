@@ -279,6 +279,8 @@ export interface AgentSettings {
   kill_switch_file: string
   /** External data (MCP) switch. On by default: the servers are read-only. */
   mcp_enabled: boolean
+  /** A short message with nothing to act on goes to the provider's quick model. Off by default. */
+  quick_model: boolean
 }
 
 /**
@@ -883,6 +885,7 @@ export type MessageNotice =
       /** On a `compaction` row: how many messages the summary stands for. */
       folded_messages?: number
     }
+  | { type: 'quick_model'; model: string }
 
 export interface ChatMessage {
   id: number
