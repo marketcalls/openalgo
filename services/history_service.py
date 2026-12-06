@@ -30,6 +30,37 @@ _next_history_slot: float = 0.0
 _history_slot_lock = real_threading.Lock()
 
 
+def _sanitize_ohlcv_dataframe(df: pd.DataFrame) -> pd.DataFrame:
+    """Normalize candle OHLCV invariants so malformed broker bars do not break charts."""
+    if df.empty:
+        return df
+    required = ["timestamp", "open", "high", "low", "close"]
+    missing = [col for col in required if col not in df.columns]
+    if missing:
+        raise ValueError(f"Missing required OHLC columns: {missing}")
+    df = df.copy()
+    for col in ("open", "high", "low", "close"):
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+    df[required] = df[required].replace([float("inf"), float("-inf")], float("nan"))
+    df = df.dropna(subset=required)
+    if df.empty:
+        return df
+    ohlc = df[["open", "high", "low", "close"]]
+    df["high"] = ohlc.max(axis=1)
+    df["low"] = ohlc.min(axis=1)
+    for col in ("volume", "oi"):
+        if col in df.columns:
+            df[col] = (
+                pd.to_numeric(df[col], errors="coerce")
+                .replace([float("inf"), float("-inf")], float("nan"))
+                .fillna(0)
+                .clip(lower=0)
+            )
+    if "oi" not in df.columns:
+        df["oi"] = 0
+    return df
+
+
 def _enforce_rate_limit(*, background: bool = False):
     """Wait for this request's turn (~3 per second).
 
@@ -156,9 +187,7 @@ def get_history_with_auth(
         if not isinstance(df, pd.DataFrame):
             raise ValueError("Invalid data format returned from broker")
 
-        # Ensure all responses include 'oi' field, set to 0 if not present
-        if "oi" not in df.columns:
-            df["oi"] = 0
+        df = _sanitize_ohlcv_dataframe(df)
 
         return True, {"status": "success", "data": df.to_dict(orient="records")}, 200
     except BrokerBusyError as e:
@@ -218,6 +247,9 @@ def get_history_from_db(
             end_timestamp=end_timestamp,
         )
 
+        if not df.empty:
+            df = _sanitize_ohlcv_dataframe(df)
+
         if df.empty:
             return (
                 False,
@@ -227,10 +259,6 @@ def get_history_from_db(
                 },
                 404,
             )
-
-        # Ensure 'oi' column exists
-        if "oi" not in df.columns:
-            df["oi"] = 0
 
         # Reorder columns to match API response format
         columns = ["timestamp", "open", "high", "low", "close", "volume", "oi"]
