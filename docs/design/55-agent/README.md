@@ -45,6 +45,7 @@ services/agent/
   frames.py             the wire contract, standalone, no agno import
   viz_sink.py           per-run side channel a viz tool's payload travels on
   attachments.py        files the operator adds to a turn
+  documents.py          Word, Excel and zip files read to text, in memory and bounded
   prompts.py            system prompt assembly
   chart_contract.py     the /trading wire contract, both directions
   chart_geometry.py     levels and zones computed from real bars

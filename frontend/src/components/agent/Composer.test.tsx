@@ -262,37 +262,53 @@ describe('attaching follows what the model can actually read', () => {
     expect(screen.queryByText(/cannot read images/)).not.toBeInTheDocument()
   })
 
-  it('is withheld with the reason when the model cannot see', async () => {
+  it('refuses an image but takes a workbook when the model cannot see', async () => {
     const user = userEvent.setup()
     models = [model({ display_name: 'GPT-3.5 Turbo', model_name: 'gpt-3.5-turbo' })]
     catalog = [entry({ id: 'gpt-3.5-turbo', catalog_key: 'gpt-3.5-turbo', supports_vision: false })]
     renderComposer(<Composer onSend={vi.fn()} onStop={vi.fn()} running={false} />)
 
     await user.click(screen.getByRole('button', { name: 'Add to this message' }))
-
     expect(
       await screen.findByText(
-        'GPT-3.5 Turbo cannot read images. Pick a model that supports vision to attach a file.'
+        'GPT-3.5 Turbo cannot read images. Pick a model that supports vision to attach one. ' +
+          'Text, Word, Excel and zip files still attach.'
       )
     ).toBeInTheDocument()
-    expect(screen.getByRole('menuitem', { name: 'Attach files' })).toHaveAttribute(
+    expect(screen.getByRole('menuitem', { name: 'Attach files' })).not.toHaveAttribute(
       'aria-disabled',
       'true'
     )
+    await user.keyboard('{Escape}')
+
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0])
+    fireEvent.paste(box(), {
+      clipboardData: { files: [new File([png], 'shot.png', { type: 'image/png' })], types: ['Files'] },
+    })
+    expect(
+      await screen.findByText(
+        'GPT-3.5 Turbo cannot read images. Pick a model that supports vision to attach one.'
+      )
+    ).toBeInTheDocument()
+    expect(screen.queryByText('shot.png')).not.toBeInTheDocument()
+
+    const xlsx = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0, 0, 0])
+    fireEvent.paste(box(), {
+      clipboardData: { files: [new File([xlsx], 'trades.xlsx')], types: ['Files'] },
+    })
+    expect(await screen.findByText('trades.xlsx')).toBeInTheDocument()
   })
 
-  it('is withheld while the model list has not answered, since the pick may be an engine', async () => {
+  it('is offered while the model list has not answered, since unknown is not unable', async () => {
     const user = userEvent.setup()
     modelsPending = new Promise(() => {})
     renderComposer(<Composer onSend={vi.fn()} onStop={vi.fn()} running={false} modelId={2} />)
 
     await user.click(screen.getByRole('button', { name: 'Add to this message' }))
 
-    expect(await screen.findByText('Your models are still loading.')).toBeInTheDocument()
-    expect(screen.getByRole('menuitem', { name: 'Attach files' })).toHaveAttribute(
-      'aria-disabled',
-      'true'
-    )
+    const item = await screen.findByRole('menuitem', { name: 'Attach files' })
+    expect(item).not.toHaveAttribute('aria-disabled', 'true')
+    expect(screen.queryByText(/cannot read images/)).not.toBeInTheDocument()
   })
 
   it('is offered on an engine row, pasted files included', async () => {

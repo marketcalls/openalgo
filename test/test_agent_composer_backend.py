@@ -119,7 +119,7 @@ class TestTheBytesDecideWhatAFileIs:
     @pytest.mark.parametrize(
         ("data", "described"),
         [
-            (b"PK\x03\x04" + b"0" * 40, "a zip or Office document"),
+            (b"Rar!\x1a\x07" + b"0" * 40, "a RAR archive"),
             (b"\x1f\x8b" + b"0" * 40, "a gzip archive"),
             (b"MZ" + b"0" * 40, "an executable"),
         ],

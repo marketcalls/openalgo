@@ -162,6 +162,7 @@ jobs:
             test/test_agent_queue.py \
             test/test_agent_ask_tool.py \
             test/test_agent_search.py \
+            test/test_agent_documents.py \
             test/test_agent_prompt_size.py \
             test/test_agent_tool_directory.py \
             -v --timeout=60
@@ -425,6 +426,7 @@ jobs:
           test/test_agent_bots.py
           test/test_agent_ask_tool.py
           test/test_agent_search.py
+          test/test_agent_documents.py
           -o addopts="" --timeout=120 -rs
 
   # Frontend linting

@@ -720,14 +720,15 @@ claude -p --output-format stream-json --input-format stream-json --verbose
   (`prompts.with_turn_context`), so the prompt changes only with the settings.
 
 - **Files ride with the message** (`TurnRequest.images`). A chat message takes
-  what an API chat takes (`services/agent/attachments.py`: images and UTF-8
-  text, 4 files, 4 MB each). A text file's `<attachment>` block joins the
-  message (`attachments.with_text_files`); an image goes beside it, to Claude
-  Code as a base64 `image` block in the stream-json user message and to Codex
-  as an `image` input item with a `data:` URL (both read correctly on 2.1.337
-  and 0.174.0). Nothing is written to disk and the engine needs no file tool:
-  confinement is unchanged. The session keeps the image, so a later turn does
-  not send it again (checked on both: a resumed session, Codex in a new
+  what an API chat takes (`services/agent/attachments.py`: images, UTF-8 text,
+  and Word, Excel and zip files that `services/agent/documents.py` reads to
+  text; 4 files, 4 MB each). A text file's or document's `<attachment>` block
+  joins the message (`attachments.with_text_files`); an image goes beside it,
+  to Claude Code as a base64 `image` block in the stream-json user message and
+  to Codex as an `image` input item with a `data:` URL (both read correctly on
+  2.1.337 and 0.174.0). Nothing is written to disk and the engine needs no file
+  tool: confinement is unchanged. The session keeps the image, so a later turn
+  does not send it again (checked on both: a resumed session, Codex in a new
   app-server, named the colour of an image sent the turn before). A message
   with a file never moves to the quick model.
 
