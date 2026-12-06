@@ -812,9 +812,7 @@ def test_a_pdf_reaches_the_engine_as_a_document_it_reads_itself(client, engines,
         if row["role"] == "user"
     ]
     (stored,) = [notice for notice in question["notices"] if notice["type"] == "attachments"]
-    assert [(item["name"], item["kind"]) for item in stored["items"]] == [
-        ("q3-results.pdf", "pdf")
-    ]
+    assert [(item["name"], item["kind"]) for item in stored["items"]] == [("q3-results.pdf", "pdf")]
 
 
 def test_a_question_with_no_files_sends_plain_text(client, engines, ready):

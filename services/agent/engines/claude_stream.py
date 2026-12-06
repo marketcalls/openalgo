@@ -300,7 +300,11 @@ def user_message(
             *(
                 {
                     "type": "document",
-                    "source": {"type": "base64", "media_type": document.mime, "data": document.data},
+                    "source": {
+                        "type": "base64",
+                        "media_type": document.mime,
+                        "data": document.data,
+                    },
                     "title": document.name,
                 }
                 for document in documents

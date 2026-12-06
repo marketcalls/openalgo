@@ -288,7 +288,9 @@ class TestEngines:
         data = base64.b64encode(PDF).decode()
 
         line = json.loads(
-            user_message("Summarise it", documents=[TurnDocument("q3.pdf", "application/pdf", data)])
+            user_message(
+                "Summarise it", documents=[TurnDocument("q3.pdf", "application/pdf", data)]
+            )
         )
 
         assert line["message"]["content"] == [

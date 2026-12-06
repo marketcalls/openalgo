@@ -719,10 +719,13 @@ claude -p --output-format stream-json --input-format stream-json --verbose
   nothing. The clock is not in either prompt: it ends the message
   (`prompts.with_turn_context`), so the prompt changes only with the settings.
 
-- **Files ride with the message** (`TurnRequest.images`). A chat message takes
-  what an API chat takes (`services/agent/attachments.py`: images, UTF-8 text,
-  and Word, Excel and zip files that `services/agent/documents.py` reads to
-  text; 4 files, 4 MB each). A text file's or document's `<attachment>` block
+- **Files ride with the message** (`TurnRequest.images`, `TurnRequest.documents`).
+  A chat message takes what an API chat takes (`services/agent/attachments.py`:
+  images, PDFs, UTF-8 text, and Word, Excel and zip files that
+  `services/agent/documents.py` reads to text; 4 files, 4 MB each). A PDF goes
+  to Claude Code as a base64 `document` block beside the text (read correctly on
+  2.1.337 with every file tool off); Codex has no document input, so a PDF in a
+  Codex chat is refused by name before the turn starts (`chat.file_refusal`). A text file's or document's `<attachment>` block
   joins the message (`attachments.with_text_files`); an image goes beside it,
   to Claude Code as a base64 `image` block in the stream-json user message and
   to Codex as an `image` input item with a `data:` URL (both read correctly on

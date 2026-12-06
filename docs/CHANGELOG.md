@@ -8,6 +8,18 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: attach PDF files
+
+- **PDFs** can be attached in an API chat on a model that reads them (GPT-4o,
+  GPT-4.1, GPT-5, o3, Claude and Gemini models among them) and in a Claude Code
+  chat. The model reads the PDF itself, tables and charts included; OpenAlgo
+  does not turn it into text first.
+- **A PDF is sent only with the message it was attached to.** Later messages
+  in the chat say it was attached earlier, so the model asks for it again
+  rather than paying for the same pages on every turn.
+- A model that cannot read PDFs, and Codex, refuse one by name before the
+  message is sent. A password-protected PDF is refused with how to fix it.
+
 ### Agent: save a chart or card as a PNG or PDF
 
 - **Every chart and card in an agent chat** can be saved from the download

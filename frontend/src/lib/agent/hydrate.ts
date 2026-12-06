@@ -234,7 +234,7 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
           if (!item) continue
           attachments.push({
             name: toText(item.name),
-            kind: item.kind === 'image' ? 'image' : 'text',
+            kind: item.kind === 'image' || item.kind === 'pdf' ? item.kind : 'text',
             mime: toText(item.mime),
             size: toCount(item.size),
           })

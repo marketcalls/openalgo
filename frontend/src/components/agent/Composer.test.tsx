@@ -102,6 +102,13 @@ function renderComposer(node: ReactElement) {
   return render(<QueryClientProvider client={client}>{node}</QueryClientProvider>)
 }
 
+/** Lets the model list and catalogue queries answer before a file is pasted. */
+async function settled(): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+}
+
 function box(): HTMLTextAreaElement {
   return screen.getByLabelText('Message the agent') as HTMLTextAreaElement
 }
@@ -264,7 +271,9 @@ describe('attaching follows what the model can actually read', () => {
 
   it('refuses an image but takes a workbook when the model cannot see', async () => {
     const user = userEvent.setup()
-    models = [model({ display_name: 'GPT-3.5 Turbo', model_name: 'gpt-3.5-turbo' })]
+    models = [
+      model({ display_name: 'GPT-3.5 Turbo', model_name: 'gpt-3.5-turbo', supports_pdf: false }),
+    ]
     catalog = [entry({ id: 'gpt-3.5-turbo', catalog_key: 'gpt-3.5-turbo', supports_vision: false })]
     renderComposer(<Composer onSend={vi.fn()} onStop={vi.fn()} running={false} />)
 
@@ -300,6 +309,70 @@ describe('attaching follows what the model can actually read', () => {
       clipboardData: { files: [new File([xlsx], 'trades.xlsx')], types: ['Files'] },
     })
     expect(await screen.findByText('trades.xlsx')).toBeInTheDocument()
+  })
+
+  it('takes a PDF on a model that reads one and refuses it by name on one that does not', async () => {
+    const pdf = () =>
+      new File([new TextEncoder().encode('%PDF-1.7\n%%EOF\n')], 'q3.pdf', {
+        type: 'application/pdf',
+      })
+    models = [model({ supports_pdf: true })]
+    catalog = [entry({ supports_vision: true })]
+    const { unmount } = renderComposer(
+      <Composer onSend={vi.fn()} onStop={vi.fn()} running={false} />
+    )
+    fireEvent.paste(box(), { clipboardData: { files: [pdf()], types: ['Files'] } })
+    expect(await screen.findByText('q3.pdf')).toBeInTheDocument()
+    unmount()
+
+    models = [model({ display_name: 'DeepSeek Chat', supports_pdf: false })]
+    renderComposer(<Composer onSend={vi.fn()} onStop={vi.fn()} running={false} />)
+    await settled()
+    fireEvent.paste(box(), { clipboardData: { files: [pdf()], types: ['Files'] } })
+    expect(
+      await screen.findByText(
+        'DeepSeek Chat cannot read PDF files. Pick a model that reads them to attach one.'
+      )
+    ).toBeInTheDocument()
+    expect(screen.queryByText('q3.pdf')).not.toBeInTheDocument()
+  })
+
+  it('takes a PDF in a Claude Code chat and refuses it in a Codex one', async () => {
+    const engineRow = (id: number, name: string, title: string) =>
+      model({
+        id,
+        provider_kind: 'engine',
+        model_name: name,
+        display_name: title,
+        is_default: false,
+        has_api_key: false,
+        api_key_source: null,
+      })
+    const pdf = new File([new TextEncoder().encode('%PDF-1.7\n')], 'q3.pdf', {
+      type: 'application/pdf',
+    })
+    models = [
+      model(),
+      engineRow(2, 'claude_code/default', 'Claude Code'),
+      engineRow(3, 'codex/default', 'Codex'),
+    ]
+    catalog = [entry({ supports_vision: true })]
+
+    const { unmount } = renderComposer(
+      <Composer modelId={2} onSend={vi.fn()} onStop={vi.fn()} running={false} />
+    )
+    fireEvent.paste(box(), { clipboardData: { files: [pdf], types: ['Files'] } })
+    expect(await screen.findByText('q3.pdf')).toBeInTheDocument()
+    unmount()
+
+    renderComposer(<Composer modelId={3} onSend={vi.fn()} onStop={vi.fn()} running={false} />)
+    await settled()
+    fireEvent.paste(box(), { clipboardData: { files: [pdf], types: ['Files'] } })
+    expect(
+      await screen.findByText(
+        'Codex cannot read PDF files. Pick a model that reads them to attach one.'
+      )
+    ).toBeInTheDocument()
   })
 
   it('is offered while the model list has not answered, since unknown is not unable', async () => {

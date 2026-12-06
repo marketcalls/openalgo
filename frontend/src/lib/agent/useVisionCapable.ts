@@ -48,7 +48,10 @@ import {
   listModels,
   type ProviderKind,
 } from '@/api/agent'
-import { isEngineModel } from './engines'
+import { engineKindOf, isEngineModel } from './engines'
+
+/** The engines that read a PDF sent with the message: `PDF_ENGINES` on the server. */
+const PDF_ENGINES: ReadonlySet<string> = new Set(['claude_code'])
 
 /**
  * The LiteLLM provider prefix each kind resolves to.
@@ -99,16 +102,22 @@ function catalogTarget(model: AgentModel): CatalogTarget | null {
 export interface VisionCapability {
   /** True when an image may be attached. True while the answer is unknown. */
   canSee: boolean
+  /**
+   * True when a PDF may be attached. The models route resolves it on the server,
+   * so only a model list that has not answered yet leaves it unknown, and true.
+   */
+  canReadPdf: boolean
   /** The model the answer is about, for a message that names it. */
   label: string
 }
 
 /**
- * Whether the selected model can read an image.
+ * Whether the selected model can read an image, and a PDF.
  *
  * @param modelId - The picked model, or null to ask about the configured
  *   default, which is what a surface with no picker runs on.
- * @returns Whether an image may be attached, and the model's own name.
+ * @returns Whether an image and a PDF may be attached, and the model's own
+ *   name.
  */
 export function useVisionCapable(modelId: number | null | undefined): VisionCapability {
   const models = useQuery({
@@ -129,10 +138,13 @@ export function useVisionCapable(modelId: number | null | undefined): VisionCapa
     staleTime: 10 * 60_000,
   })
 
-  if (!row) return { canSee: true, label: '' }
+  if (!row) return { canSee: true, canReadPdf: true, label: '' }
 
   const label = row.display_name || row.model_name
-  if (isEngineModel(row)) return { canSee: true, label }
+  if (isEngineModel(row)) {
+    return { canSee: true, canReadPdf: PDF_ENGINES.has(engineKindOf(row) ?? ''), label }
+  }
+  const canReadPdf = row.supports_pdf !== false
 
   // Nothing to check against yet, so nothing is refused. The row's own column
   // is **not** the fallback here: it is the fallback for a model the catalogue
@@ -141,7 +153,7 @@ export function useVisionCapable(modelId: number | null | undefined): VisionCapa
   // still in flight disables attaching for a second on every model whose
   // checkbox is unticked, which is all of them.
   if (!target || !catalog.isSuccess || catalog.data.available !== true) {
-    return { canSee: true, label }
+    return { canSee: true, canReadPdf, label }
   }
 
   const entry = catalog.data.data.find(
@@ -152,5 +164,5 @@ export function useVisionCapable(modelId: number | null | undefined): VisionCapa
   // it carries metadata for, and the operator's checkbox is the fallback for
   // one it has never heard of.
   const canSee = entry?.in_catalog ? entry.supports_vision === true : Boolean(row.supports_vision)
-  return { canSee, label }
+  return { canSee, canReadPdf, label }
 }
