@@ -98,7 +98,10 @@ def site() -> Iterator[tuple[str, Reach]]:
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    yield f"http://127.0.0.1:{port}", Reach(address=lambda a: a == "127.0.0.1", ports=frozenset({port}))
+    yield (
+        f"http://127.0.0.1:{port}",
+        Reach(address=lambda a: a == "127.0.0.1", ports=frozenset({port})),
+    )
     server.shutdown()
     server.server_close()
 
@@ -262,6 +265,12 @@ class TestTheGuard:
 
 def _answers(addresses: list[str]) -> list[tuple[Any, ...]]:
     return [
-        (socket.AF_INET6 if ":" in address else socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 0))
+        (
+            socket.AF_INET6 if ":" in address else socket.AF_INET,
+            socket.SOCK_STREAM,
+            6,
+            "",
+            (address, 0),
+        )
         for address in addresses
     ]
