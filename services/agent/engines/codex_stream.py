@@ -78,6 +78,7 @@ from pathlib import Path
 from typing import Any
 
 from services.agent import stream as agent_stream
+from services.agent.catalog import input_window
 from services.agent.engines import bridge_calls, procs
 from services.agent.engines.lines import decode_object
 from services.agent.engines.spec import EngineSpec
@@ -509,6 +510,21 @@ def _names(names: Iterable[object]) -> tuple[str, ...]:
     return tuple(bounded_text(str(name), MAX_NAME_CHARS) for name in list(names)[:MAX_NAMES])
 
 
+def _context_of(params: Mapping[str, Any]) -> tuple[int | None, int | None]:
+    """What the newest model call held, and the model's window, from ``thread/tokenUsage/updated``.
+
+    ``last`` is that call alone; its ``inputTokens`` count the cached input too.
+    """
+    usage = params.get("tokenUsage")
+    if not isinstance(usage, dict):
+        return None, None
+    last = usage.get("last")
+    held = None
+    if isinstance(last, dict):
+        held = _count(last.get("inputTokens")) + _count(last.get("outputTokens")) or None
+    return held, _count(usage.get("modelContextWindow")) or None
+
+
 def _count(value: object) -> int:
     return value if type(value) is int and value > 0 else 0
 
@@ -636,6 +652,8 @@ class CodexStream:
         self._model: str | None = None
         self._baseline = (0, 0, 0)
         self._usage: tuple[int, int, int] | None = None
+        self._context: int | None = None
+        self._window: int | None = None
         self._launched_at = time.monotonic()
         self._first_token_at: float | None = None
         self._streamed_items: set[str] = set()
@@ -1076,6 +1094,9 @@ class CodexStream:
             return self._item_completed(params.get("item"))
         if method == "thread/tokenUsage/updated":
             self._usage = self._totals(params) or self._usage
+            context, window = _context_of(params)
+            self._context = context or self._context
+            self._window = window or self._window
             return Step()
         if method == "error":
             return self._error_event(params)
@@ -1260,6 +1281,7 @@ class CodexStream:
         ttft = None
         if self._first_token_at is not None:
             ttft = round((self._first_token_at - self._launched_at) * 1000, 1)
+        model = self._model or self._request.model
         return Usage(
             input_tokens=prompt,
             output_tokens=output,
@@ -1267,8 +1289,10 @@ class CodexStream:
             cached_tokens=cached,
             cost_usd=None,
             billing=BILLING_ENGINE,
-            model=self._model or self._request.model,
+            model=model,
             ttft_ms=ttft,
+            context_tokens=self._context,
+            context_window=self._window or input_window(model),
         )
 
     def _error_frame(self, text: str, info: object) -> Error:

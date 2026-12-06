@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import Any
 
 from services.agent import stream as agent_stream
+from services.agent.catalog import input_window
 from services.agent.engines import bridge_calls, egress, procs
 from services.agent.engines.lines import decode_object
 from services.agent.engines.procs import write_private
@@ -331,6 +332,39 @@ def _begins_continuation(message: Mapping[str, Any]) -> bool:
     return message.get("type") == "user" and message.get("isReplay") is True
 
 
+def _counts(usage: object) -> dict[str, int]:
+    """The token counts a usage object names."""
+    if not isinstance(usage, dict):
+        return {}
+    return {key: _count(usage[key]) for key in _USAGE_COUNTS if key in usage}
+
+
+def _prompt_tokens(usage: Mapping[str, Any]) -> int:
+    """What a model call read: its new input and both cache counts."""
+    return (
+        _count(usage.get("input_tokens"))
+        + _count(usage.get("cache_read_input_tokens"))
+        + _count(usage.get("cache_creation_input_tokens"))
+    )
+
+
+def reported_window(message: Mapping[str, Any], model: str | None) -> int | None:
+    """The context window a ``result`` line's ``modelUsage`` gives ``model``, or its only model.
+
+    ``modelUsage`` can name a second model, such as the small one WebFetch reads a page
+    with, so the turn's own model is looked up first.
+    """
+    usage = message.get("modelUsage")
+    if not isinstance(usage, dict):
+        return None
+    entry = usage.get(model) if model else None
+    if entry is None and len(usage) == 1:
+        entry = next(iter(usage.values()))
+    if not isinstance(entry, dict):
+        return None
+    return _count(entry.get("contextWindow")) or None
+
+
 def _added(held: dict[str, int] | None, usage: object) -> dict[str, int] | None:
     """The token counts of two ``result`` lines of one reply, added."""
     if not isinstance(usage, dict):
@@ -425,6 +459,8 @@ class ClaudeStream:
         self._streamed = False
         self._warned_malformed = False
         self._model: str | None = None
+        self._last_call: dict[str, int] = {}
+        self._window: int | None = None
         self._launched_at = time.monotonic()
         # Messages sent mid-answer that no model call has taken in yet, by uuid.
         self._steers: dict[str, str] = {}
@@ -717,6 +753,11 @@ class ClaudeStream:
         kind = event.get("type")
         if kind == "message_start":
             self._tool_blocks.clear()
+            started = event.get("message")
+            self._last_call = _counts(started.get("usage") if isinstance(started, dict) else None)
+            return Step()
+        if kind == "message_delta":
+            self._last_call.update(_counts(event.get("usage")))
             return Step()
         if kind == "content_block_start":
             return self._block_start(event)
@@ -860,6 +901,7 @@ class ClaudeStream:
         origin = message.get("origin")
         if isinstance(origin, dict) and origin.get("kind") == "task-notification":
             return Step(violation=Violation("task", ("task-notification",)))
+        self._window = reported_window(message, self._model) or self._window
         if message.get("is_error") is True:
             self._ended = True
             return Step(self._error_end(message), finished=True)
@@ -914,15 +956,13 @@ class ClaudeStream:
     def _usage(self, raw: object) -> Usage | None:
         if not isinstance(raw, dict):
             return None
-        prompt = (
-            _count(raw.get("input_tokens"))
-            + _count(raw.get("cache_read_input_tokens"))
-            + _count(raw.get("cache_creation_input_tokens"))
-        )
+        prompt = _prompt_tokens(raw)
         output = _count(raw.get("output_tokens"))
         ttft = None
         if self._first_token_at is not None:
             ttft = round((self._first_token_at - self._launched_at) * 1000, 1)
+        model = self._model or self._request.model
+        last = self._last_call
         return Usage(
             input_tokens=prompt,
             output_tokens=output,
@@ -930,8 +970,10 @@ class ClaudeStream:
             cached_tokens=_count(raw.get("cache_read_input_tokens")),
             cost_usd=None,
             billing=BILLING_ENGINE,
-            model=self._model or self._request.model,
+            model=model,
             ttft_ms=ttft,
+            context_tokens=_prompt_tokens(last) + _count(last.get("output_tokens")) or None,
+            context_window=self._window or input_window(model),
         )
 
     def _sign_in_error(self) -> Error:

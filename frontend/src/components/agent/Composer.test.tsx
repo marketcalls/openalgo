@@ -438,3 +438,62 @@ describe('while a turn runs', () => {
     expect(box().value).toBe('and BANKNIFTY?')
   })
 })
+
+describe('commands', () => {
+  it('runs a bare /compact instead of sending it, and clears the box', async () => {
+    const user = userEvent.setup()
+    const onSend = vi.fn()
+    const onCommand = vi.fn(() => null)
+    renderComposer(
+      <Composer onSend={onSend} onStop={vi.fn()} onCommand={onCommand} running={false} />
+    )
+
+    await user.type(box(), '/compact{Enter}')
+
+    expect(onCommand).toHaveBeenCalledWith('compact')
+    expect(onSend).not.toHaveBeenCalled()
+    expect(box().value).toBe('')
+  })
+
+  it('keeps the text and says why when the command cannot run, until the box changes', async () => {
+    const user = userEvent.setup()
+    const onQueue = vi.fn()
+    const onCommand = vi.fn(() => 'Stop the answer first, then compact the chat.')
+    renderComposer(
+      <Composer onSend={vi.fn()} onStop={vi.fn()} onQueue={onQueue} onCommand={onCommand} running />
+    )
+
+    await user.type(box(), '/compact{Enter}')
+
+    expect(onQueue).not.toHaveBeenCalled()
+    expect(box().value).toBe('/compact')
+    expect(screen.getByText('Stop the answer first, then compact the chat.')).toBeInTheDocument()
+
+    await user.type(box(), ' now')
+    expect(screen.queryByText('Stop the answer first, then compact the chat.')).toBeNull()
+  })
+
+  it('sends a command with words after it as typed', async () => {
+    const user = userEvent.setup()
+    const onSend = vi.fn()
+    const onCommand = vi.fn(() => null)
+    renderComposer(
+      <Composer onSend={onSend} onStop={vi.fn()} onCommand={onCommand} running={false} />
+    )
+
+    await user.type(box(), '/compact keep the order ids{Enter}')
+
+    expect(onCommand).not.toHaveBeenCalled()
+    expect(onSend.mock.calls[0][0]).toBe('/compact keep the order ids')
+  })
+
+  it('sends /context as typed where nothing runs commands', async () => {
+    const user = userEvent.setup()
+    const onSend = vi.fn()
+    renderComposer(<Composer onSend={onSend} onStop={vi.fn()} running={false} />)
+
+    await user.type(box(), '/context{Enter}')
+
+    expect(onSend.mock.calls[0][0]).toBe('/context')
+  })
+})

@@ -1084,6 +1084,27 @@ start of a long chat silently falls out of the model's context.
   Codex's `contextCompaction` item) and are never folded here; each becomes a
   `compaction` frame with `by: "engine"`, kept in the answer's notices.
 
+**The chat shows how full the model's context is** (`lib/agent/context.ts`,
+`ContextReadingPill`). Every answer's `usage` carries `context_tokens`, what
+its last model call read and wrote, and `context_window`, the model's input
+window. The pill shows from 50% of the window and warns from 80%, where an API
+chat is condensed after the turn; a summary newer than the answer hides it
+until the next answer measures again.
+
+- *API models.* The last model call agno reports; the window is the catalog's
+  `max_input_tokens` (`catalog.input_window`).
+- *Claude Code.* The newest `message_start` (new input plus both cache counts)
+  with its `message_delta` output; the window is the `contextWindow` the
+  `result` line's `modelUsage` gives the turn's model, else the catalog's.
+  `result.usage` is the sum over the turn's calls, never the context.
+- *Codex.* `thread/tokenUsage/updated`: `last` (its `inputTokens` count the
+  cached input too) and `modelContextWindow`.
+- *Commands.* A bare `/context` typed in the composer shows the reading below
+  50%, in that chat; a bare `/compact` is Compact now. Neither is sent: anything
+  after the word, such as `/compact keep the order ids`, goes to the model as
+  typed (`lib/agent/composerCommands.ts`). The engines' own slash commands stay
+  off.
+
 **A simple question can go to a quick model** (`services/agent/turn_route.py`,
 `services/agent/quick_model.py`). Off by default; the `quick_model` setting is
 the switch under AI in Agent settings.

@@ -94,6 +94,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { prefillComposer } from '@/lib/agent/composer'
 import { contextReading, showsContext } from '@/lib/agent/context'
+import { useComposerCommands } from '@/lib/agent/composerCommands'
 import { conversationPin } from '@/lib/agent/engines'
 import { hydrateMessages } from '@/lib/agent/hydrate'
 import { type AgentMessage, compactionMessage, useAgentStream } from '@/lib/agent/useAgentStream'
@@ -375,6 +376,15 @@ export default function AgentChat() {
    * conversation the operator had turned it off for.
    */
   const lastWebSearch = useRef(true)
+
+  const commands = useComposerCommands({
+    conversationId,
+    running,
+    reading,
+    onCompact: handleCompact,
+  })
+  const shownReading =
+    reading !== null && (showsContext(reading) || commands.contextAsked) ? reading : null
 
   const handleSend = useCallback(
     (text: string, turn: ComposerTurn) => {
@@ -691,9 +701,9 @@ export default function AgentChat() {
             )}
           </h1>
           <div className="ml-auto flex min-w-0 items-center gap-3">
-            {showsContext(reading) && (
+            {shownReading && (
               <ContextReadingPill
-                reading={reading}
+                reading={shownReading}
                 busy={running}
                 pending={compacting}
                 onCompact={threadEngine ? undefined : handleCompact}
@@ -811,9 +821,9 @@ export default function AgentChat() {
                 </AlertDescription>
               </Alert>
             )}
-            {showsContext(reading) && (
+            {shownReading && (
               <ContextReadingPill
-                reading={reading}
+                reading={shownReading}
                 busy={running}
                 pending={compacting}
                 onCompact={threadEngine ? undefined : handleCompact}
@@ -839,6 +849,7 @@ export default function AgentChat() {
               onStop={handleStop}
               onQueue={conversationId === null ? undefined : handleQueue}
               steers={threadEngine !== null}
+              onCommand={commands.handleCommand}
               running={running}
               disabled={compacting}
               // The same row the picker is showing, so the attach control and
