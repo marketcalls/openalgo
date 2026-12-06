@@ -39,6 +39,7 @@ import {
 import { formatRelative } from '@/lib/agent/relativeTime'
 import { cn } from '@/lib/utils'
 import { BotAvatar } from './BotAvatar'
+import { LearnedSkills } from './LearnedSkills'
 
 export interface MemoryPanelProps {
   open: boolean
@@ -166,6 +167,8 @@ function MemoryForm({ bot }: { bot: MemoryBot }) {
             onUndo={(change) => undo.mutate(change)}
           />
         </section>
+
+        <LearnedSkills owner={owner} />
       </div>
 
       <SheetFooter className="flex-row items-center justify-end gap-2 border-t border-border px-5 py-3">
