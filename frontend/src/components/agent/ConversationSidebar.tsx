@@ -174,6 +174,8 @@ export interface ConversationSidebarProps {
 /** How many of a bot's chats show before "Show all". */
 const CHATS_SHOWN = 6
 
+const NO_CHATS: Conversation[] = []
+
 /** What the list shows when the bots cannot be read: the built-in bot alone. */
 const NO_BOTS: BotListing = { bots: [], builtin: { id: null, name: 'OpenAlgo' }, toolkits: [] }
 
@@ -210,9 +212,15 @@ export function ConversationSidebar({
   const [openError, setOpenError] = useState<string | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<Conversation | null>(null)
-  const [opened, setOpened] = useState<ReadonlySet<string>>(
-    () => new Set([sectionKey(activeBotId)])
-  )
+  const activeKey = sectionKey(activeBotId)
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set([activeKey]))
+  // The bot of the chat on screen is always open, so its row is never hidden.
+  // Adjusted while rendering, as React advises for state that follows a prop.
+  const [shownKey, setShownKey] = useState(activeKey)
+  if (shownKey !== activeKey) {
+    setShownKey(activeKey)
+    if (!opened.has(activeKey)) setOpened(new Set([...opened, activeKey]))
+  }
 
   useEffect(() => {
     try {
@@ -221,12 +229,6 @@ export function ConversationSidebar({
       // Remembering the preference is a convenience, not a requirement.
     }
   }, [collapsed])
-
-  // The bot of the chat on screen is always open, so its row is never hidden.
-  useEffect(() => {
-    const key = sectionKey(activeBotId)
-    setOpened((current) => (current.has(key) ? current : new Set([...current, key])))
-  }, [activeBotId])
 
   const listing = useQuery({
     queryKey: agentQueryKeys.bots(),
@@ -540,13 +542,14 @@ function BotSection({
     staleTime: 15_000,
     enabled: open,
   })
-  const conversations = chats.data ?? []
+  const conversations = chats.data ?? NO_CHATS
   const visible = useMemo(() => {
-    if (showAll || conversations.length <= CHATS_SHOWN) return conversations
-    const first = conversations.slice(0, CHATS_SHOWN)
-    const active = conversations.find((item) => item.id === activeId)
+    const all = chats.data ?? NO_CHATS
+    if (showAll || all.length <= CHATS_SHOWN) return all
+    const first = all.slice(0, CHATS_SHOWN)
+    const active = all.find((item) => item.id === activeId)
     return active && !first.includes(active) ? [...first, active] : first
-  }, [activeId, conversations, showAll])
+  }, [activeId, chats.data, showAll])
 
   return (
     <section aria-label={section.name}>
