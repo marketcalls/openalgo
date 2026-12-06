@@ -15,11 +15,15 @@ about 1,100 tokens, in every request. The guide now comes from a tool the
 assistant calls when you ask for a script, a strategy or a snippet.
 
 - **About 1,100 fewer tokens in every request** of a question that is not about
-  code, on API models and on both engines.
+  code, on API models and on engine chats that have OpenAlgo's tools. An engine
+  chat with no tools at all still carries the guide, since it has nothing to
+  read it with.
 - **The same scripts.** Both code questions in the trading benchmark passed
-  every check before and after: the SDK client, the API key from the
-  environment, the SDK's own indicators, and no hand-written HTTP calls.
-- A request for code takes one extra step to read the guide first.
+  the same text checks before and after: the SDK client, the API key read from
+  the environment, the SDK's own indicators, and no hand-written HTTP calls.
+- The first request for code in a conversation takes one extra step to read the
+  guide. A chat still comes out ahead while fewer than about one question in
+  seven asks for code.
 - Voice chats are not taught the SDK at all, since they never speak code.
 
 ### Agent: Claude Code chats send about a third fewer tokens

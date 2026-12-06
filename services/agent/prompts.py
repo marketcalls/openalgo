@@ -665,10 +665,11 @@ SDK_GUIDE = "WRITING PYTHON AGAINST OPENALGO: THE SDK GUIDE\n\n" + _SDK_REFERENC
 SDK_GUIDE_TOOL = "read_sdk_guide"
 
 _SDK_READ_THE_GUIDE = f"""
-- **Read the SDK guide before writing that code.** Call `{SDK_GUIDE_TOOL}` once
-  in the conversation, before the first script, and write every script the way
-  it shows. The client setup, the method names, what each call returns and the
-  rules every script follows are there, so never write SDK code from memory.
+- **Read the SDK guide before writing that code.** Call `{SDK_GUIDE_TOOL}`
+  before the first script, and again whenever its text is no longer in this
+  conversation, and write every script the way it shows. The client setup, the
+  method names, what each call returns and the rules every script follows are
+  there, so never write SDK code from memory.
 """
 
 OPENALGO_SDK_SECTION = PromptSection(
@@ -1035,6 +1036,9 @@ written for an answer that is only read.
 #: caller holding the operator's configured name replaces it by key.
 VOICE_SURFACE_SECTION = voice_surface_section()
 
+#: Voice speaks no code, so it is not taught the SDK and not offered its guide.
+_NO_SDK_SECTION = replace(OPENALGO_SDK_SECTION, title="", body="")
+
 #: Surface name to the sections it adds, in no particular order: each carries
 #: its own ``order`` weight. A surface not listed here gets the base prompt
 #: alone, which is correct behaviour rather than an error.
@@ -1046,9 +1050,6 @@ VOICE_SURFACE_SECTION = voice_surface_section()
 #: a tool it does not have.
 #: It is omitted when the generated document is missing, because a heading over
 #: an empty body teaches the model a language it was not given.
-#: Voice speaks no code, so it is not taught the SDK and not offered its guide.
-_NO_SDK_SECTION = replace(OPENALGO_SDK_SECTION, title="", body="")
-
 SURFACE_SECTIONS: Mapping[str, tuple[PromptSection, ...]] = {
     "chat": tuple(
         section for section in (CHAT_SURFACE_SECTION, OPENUI_LANG_SECTION) if section.body.strip()

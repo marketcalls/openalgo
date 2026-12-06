@@ -27,9 +27,10 @@ class SdkGuideToolkit(OpenAlgoToolkit):
     def read_sdk_guide(self) -> str:
         """Read the guide to writing Python against OpenAlgo with the openalgo SDK.
 
-        Call it once in a conversation, before writing the first script,
-        strategy or snippet for the operator to run, and write the code the way
-        it shows. Not for answering a question: use the other tools for that.
+        Call it before writing the first script, strategy or snippet for the
+        operator to run, and again whenever its text is no longer in the
+        conversation, and write the code the way it shows. Not for answering a
+        question: use the other tools for that.
 
         Returns:
             The guide: the client setup, the SDK methods by area, what they
