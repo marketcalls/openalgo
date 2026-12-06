@@ -676,6 +676,12 @@ export interface Conversation {
   bot_id: number | null
   /** Its own model, or null when it follows its bot's. */
   model_id: number | null
+  /**
+   * Whether an answer is still being written in it, on the server, whether or
+   * not a page is following it. Set by the list and the detail routes; a
+   * detail that says so has the question stored and not the answer yet.
+   */
+  running?: boolean
   created_at: string
   updated_at: string
 }

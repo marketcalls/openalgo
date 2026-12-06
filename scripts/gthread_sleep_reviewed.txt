@@ -20,6 +20,7 @@ services/agent/engines/run.py::EngineRun._watch  # benign: only on an engine-<ki
 
 # --- Streams that hold a request thread while they are open ---------------
 services/agent/stream.py::_pump  # benign: under gthread at most 6 agent streams are admitted and a turn ends after 15 minutes; every runtime ends the stream when shutdown begins
+services/agent/live_turns.py::LiveTurn.frames_from  # benign: a page following a turn's tape; under gthread at most 6 are admitted for the pages that asked and 6 for pages that came back, it sleeps holding no lock (20 ms while the turn is quiet), and it ends with the turn (at most 15 minutes) or when a heartbeat finds its page gone
 
 # --- Short bounded waits on a request thread -------------------------------
 services/openscript_commands.py::_across_processes  # benign: polls a non-blocking lock on the OpenScript command file every 10 ms for at most 2 s, holding no other lock; a change holds it for milliseconds, so a Stop waits only behind another process's change

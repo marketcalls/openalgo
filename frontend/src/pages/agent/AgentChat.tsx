@@ -171,6 +171,7 @@ export default function AgentChat() {
     conversationId,
     send,
     stop,
+    rejoin,
     confirm,
     reset,
     setConversation,
@@ -472,6 +473,18 @@ export default function AgentChat() {
     handleEdit(lastUserMessage.id, lastUserMessage.content)
   }, [handleEdit, lastUserMessage])
 
+  /** Follow the answer an opened chat is still writing, or reload it once that has ended. */
+  const followAnswer = useCallback(
+    async (id: number) => {
+      if (await rejoin()) return
+      const detail = await getConversation(id).catch(() => null)
+      if (detail && conversationIdRef.current === id) {
+        setConversation(id, hydrateMessages(detail.messages))
+      }
+    },
+    [rejoin, setConversation]
+  )
+
   /** Put a stored chat on screen, as the sidebar or the address opened it. */
   const showConversation = useCallback(
     (id: number, loaded: AgentMessage[], conversation: Conversation) => {
@@ -484,8 +497,9 @@ export default function AgentChat() {
       setBotId(conversation.bot_id ?? null)
       setChatModel(conversation.model_id ?? null)
       setConversation(id, loaded)
+      if (conversation.running) void followAnswer(id)
     },
-    [setConversation, setThreadEngine]
+    [followAnswer, setConversation, setThreadEngine]
   )
 
   const handleSelectConversation = useCallback(
@@ -534,7 +548,6 @@ export default function AgentChat() {
       return
     }
     if (id === conversationIdRef.current) return
-    if (running) void stop()
     const token = routeToken.current
     void getConversation(id)
       .then((detail) => {
@@ -594,7 +607,8 @@ export default function AgentChat() {
         activeId={conversationId}
         activeBotId={botId}
         surface={AGENT_SURFACES}
-        busy={running || compacting}
+        busy={compacting}
+        answering={running}
         onNewChat={handleNewChat}
         onSelect={handleSelectConversation}
         onEditBot={(edited) => setEditing({ bot: edited })}

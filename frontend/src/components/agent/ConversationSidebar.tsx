@@ -27,9 +27,11 @@
  * - **The list is not the page.** A failed load renders an error inside this
  *   column with a retry, never as a page-level failure: the chat is what the
  *   operator came for and it works perfectly well with no history beside it.
- * - **Nothing that would disturb a running turn is enabled while one runs.**
- *   Switching thread mid-answer discards the answer, so opening, deleting and
- *   New chat are all disabled until the turn ends.
+ * - **An answer does not hold the list.** The server writes a chat's answer to
+ *   the end whether or not it is on screen, so another chat can be opened or
+ *   started mid-answer, and a chat still answering says so and can be
+ *   followed again by opening it. `busy` is only for work that leaving would
+ *   lose.
  *
  * The collapsed state is remembered per browser under an `oa-` key, and a
  * viewport too narrow to hold both the list and a readable answer starts
@@ -160,8 +162,10 @@ export interface ConversationSidebarProps {
   activeBotId?: number | null
   /** Which surfaces to list. Chat by default; a page may pass several. */
   surface?: AgentSurface | readonly AgentSurface[]
-  /** True while a turn is streaming. Every disturbing action is disabled. */
+  /** True while work runs that leaving the chat would lose. Every disturbing action is disabled. */
   busy?: boolean
+  /** True while the chat on screen is answering; the lists refresh as that starts and ends. */
+  answering?: boolean
   /** Clear the thread and start fresh with a bot. Must not create a conversation row. */
   onNewChat: (botId: number | null) => void
   /** Load a stored conversation, with its messages already hydrated, and its row. */
@@ -173,6 +177,9 @@ export interface ConversationSidebarProps {
 
 /** How many of a bot's chats show before "Show all". */
 const CHATS_SHOWN = 6
+
+/** How often a list with a chat still answering is read again, in ms. */
+const ANSWERING_POLL_MS = 5_000
 
 const NO_CHATS: Conversation[] = []
 
@@ -191,6 +198,24 @@ function sectionKey(id: number | null): string {
   return id === null ? 'builtin' : String(id)
 }
 
+const CONVERSATIONS_KEY = [...agentQueryKeys.all, 'conversations'] as const
+
+/**
+ * Read the chat lists again whenever `edge` changes. A turn starting marks its
+ * chat answering, a new chat's first answer gives it a row, and a finished
+ * turn renames a new chat and bumps updated_at, so the lists follow those
+ * edges rather than a timer.
+ */
+function useRefreshOn(edge: string): void {
+  const queryClient = useQueryClient()
+  const lastEdge = useRef(edge)
+  useEffect(() => {
+    if (lastEdge.current === edge) return
+    lastEdge.current = edge
+    void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_KEY })
+  }, [edge, queryClient])
+}
+
 /**
  * The bots and their conversations, newest first under each bot.
  *
@@ -201,6 +226,7 @@ export function ConversationSidebar({
   activeBotId = null,
   surface = 'chat',
   busy = false,
+  answering = false,
   onNewChat,
   onSelect,
   onEditBot,
@@ -244,17 +270,7 @@ export function ConversationSidebar({
     [bots, builtin.name]
   )
 
-  const conversationsKey = useMemo(() => [...agentQueryKeys.all, 'conversations'] as const, [])
-
-  // A finished turn is what renames a new conversation and bumps every row's
-  // updated_at, so the lists are refreshed on the edge rather than on a timer.
-  const wasBusy = useRef(busy)
-  useEffect(() => {
-    if (wasBusy.current && !busy) {
-      void queryClient.invalidateQueries({ queryKey: conversationsKey })
-    }
-    wasBusy.current = busy
-  }, [busy, conversationsKey, queryClient])
+  useRefreshOn(`${answering}:${activeId}:${busy}`)
 
   // A click while an earlier fetch is still in flight wins, so the thread never
   // ends up showing the conversation the operator moved on from.
@@ -305,7 +321,7 @@ export function ConversationSidebar({
     onSuccess: (_ack, id) => {
       setPendingDelete(null)
       setDeleteError(null)
-      void queryClient.invalidateQueries({ queryKey: conversationsKey })
+      void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_KEY })
       // A row deleted while it was opening must not still land: that fetch is
       // carrying the messages of a conversation that no longer exists.
       if (openingId === id) abandonOpen()
@@ -541,6 +557,8 @@ function BotSection({
     // column.
     staleTime: 15_000,
     enabled: open,
+    refetchInterval: (query) =>
+      query.state.data?.some((conversation) => conversation.running) ? ANSWERING_POLL_MS : false,
   })
   const conversations = chats.data ?? NO_CHATS
   const visible = useMemo(() => {
@@ -699,9 +717,16 @@ function ChatRow({ conversation, active, opening, busy, onOpen, onDelete }: Chat
         >
           {label}
         </span>
-        <span className="text-[11px] leading-none text-muted-foreground">
-          {formatRelative(conversation.updated_at)}
-        </span>
+        {conversation.running ? (
+          <span className="flex items-center gap-1.5 text-[11px] leading-none text-primary">
+            <span className="size-1.5 animate-pulse rounded-full bg-primary" aria-hidden />
+            Answering
+          </span>
+        ) : (
+          <span className="text-[11px] leading-none text-muted-foreground">
+            {formatRelative(conversation.updated_at)}
+          </span>
+        )}
       </button>
       <div className="absolute right-1 flex items-center">
         {opening ? (

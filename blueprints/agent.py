@@ -50,7 +50,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from flask import Blueprint, Response, jsonify, request, session, stream_with_context
+from flask import Blueprint, Response, copy_current_request_context, jsonify, request, session
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from database import agent_db, agent_engines_db
@@ -68,6 +68,7 @@ from services.agent import (
     chatgpt_plan,
     chatgpt_transfer,
     compaction,
+    live_turns,
     prompts,
     providers,
     quick_model,
@@ -118,6 +119,8 @@ AGENT_TEST_RATE_LIMIT = "12 per minute"
 #: the budgets above.
 MAX_CONCURRENT_STREAMS = 6
 AGENT_STREAM_KIND = "agent_stream"
+#: A page following a turn it did not start, after a reload or a return to the chat.
+AGENT_FOLLOW_KIND = "agent_follow"
 STREAMS_BUSY_MESSAGE = (
     "Several answers are already being written. Wait for one to finish, then send this again."
 )
@@ -2836,9 +2839,9 @@ def list_conversations():
             return _error(f"bot_id must be a bot's id or {BUILTIN_BOT_PARAM}", 400)
         of_bot = agent_db.OfBot(int(raw_bot))
 
-    return _ok(
-        {"data": agent_db.list_conversations(username, surface=surface, limit=limit, of_bot=of_bot)}
-    )
+    rows = agent_db.list_conversations(username, surface=surface, limit=limit, of_bot=of_bot)
+    running = live_turns.running_ids(username)
+    return _ok({"data": [{**row, "running": row["id"] in running} for row in rows]})
 
 
 @agent_bp.route("/api/conversations/<int:conversation_id>/model", methods=["PUT"])
@@ -3002,17 +3005,53 @@ def create_conversation():
 @_api_limit
 def get_conversation(conversation_id: int):
     """One conversation and its messages, oldest first."""
-    _username, row, error = _resolve_conversation(conversation_id)
+    username, row, error = _resolve_conversation(conversation_id)
     if error:
         return error
 
     engine_kind = agent_db.conversation_engine_kinds([conversation_id]).get(conversation_id)
+    messages, running = live_turns.read_settled(
+        conversation_id, username, lambda: agent_db.list_messages(conversation_id)
+    )
     return _ok(
         {
-            "data": agent_db.conversation_to_dict(row, engine_kind),
-            "messages": agent_db.list_messages(conversation_id),
+            "data": {**agent_db.conversation_to_dict(row, engine_kind), "running": running},
+            "messages": messages,
         }
     )
+
+
+@agent_bp.route("/api/conversations/<int:conversation_id>/live", methods=["POST"])
+@check_session_validity
+@_api_limit
+def follow_conversation(conversation_id: int):
+    """Follow the answer running in a conversation, from frame ``after`` on.
+
+    For a page that reloaded, or came back to a chat, while its answer ran:
+    the frames it missed are replayed and the live ones follow. 204 when no
+    answer is running there or has just ended, so the stored messages are the
+    whole conversation.
+    """
+    username, _row, error = _resolve_conversation(conversation_id)
+    if error:
+        return error
+    after = (request.get_json(silent=True) or {}).get("after", 0)
+    if isinstance(after, bool) or not isinstance(after, int) or after < 0:
+        return _error("after must be a whole number", 400)
+
+    turn = live_turns.following(conversation_id, username)
+    if turn is None:
+        return Response(status=204)
+    ticket = stream_registry.admit(
+        AGENT_FOLLOW_KIND, stream_registry.enforced_limit(MAX_CONCURRENT_STREAMS)
+    )
+    if ticket is None:
+        return _error(STREAMS_BUSY_MESSAGE, 429, {"kind": "busy"})
+    response = Response(turn.follow(after), mimetype="text/event-stream")
+    response.call_on_close(ticket.release)
+    for header, value in SSE_HEADERS.items():
+        response.headers[header] = value
+    return response
 
 
 @agent_bp.route(
@@ -3186,6 +3225,8 @@ def delete_conversation(conversation_id: int):
     username, _row, error = _resolve_conversation(conversation_id)
     if error:
         return error
+    # An answer still running there would go on, and bill, for a chat that is gone.
+    live_turns.stop(conversation_id, username)
 
     removed, message = agent_db.delete_conversation(conversation_id, username)
     if not removed:
@@ -3355,9 +3396,7 @@ def _record_stream(
         recorder: The recorder to fold each frame into.
         conversation_id: The conversation being appended to.
         username: The owner, for the owner-scoped session binding.
-        ticket: The stream's slot, released once the turn is persisted. The
-            route also releases it when the response closes, which covers a
-            client that left before this generator ever started.
+        ticket: The stream's slot, released once the turn is persisted.
         on_recorded: Called once the turn is persisted (an engine turn frees
             its conversation then).
 
@@ -3390,8 +3429,8 @@ def _with_stream_slot(body: Callable[[stream_registry.StreamTicket], Any]):
     The slot is taken before anything else, so a refused turn builds no agent
     and writes no conversation. Every answer that is not the stream itself
     (a validation error, a missing conversation, a build failure) gives the
-    slot back here; the stream gives it back when it ends, through
-    :func:`_record_stream` and the response's close.
+    slot back here; the turn gives it back once its answer is stored, through
+    :func:`_record_stream`, whether or not a page is still following it.
 
     Args:
         body: The route's work, given the slot it holds.
@@ -3415,17 +3454,49 @@ def _with_stream_slot(body: Callable[[stream_registry.StreamTicket], Any]):
     return result
 
 
+def _cancel_api_run(run_id: str | None) -> None:
+    """Stop an API-model run by its id, once the ``start`` frame has named it."""
+    if not run_id:
+        return
+    try:
+        from agno.agent import Agent
+    except ImportError:
+        return
+    agent_stream.request_cancel(Agent, run_id)
+
+
 def _stream_response(
-    chunks, recorder, conversation_id, username, ticket, on_recorded=None
+    chunks,
+    recorder,
+    conversation_id,
+    username,
+    ticket,
+    on_recorded=None,
+    *,
+    surface: str,
+    cancel: Callable[[str | None], None] = _cancel_api_run,
 ) -> Response:
-    """The SSE response for one turn, holding ``ticket`` until it closes."""
-    response = Response(
-        stream_with_context(
-            _record_stream(chunks, recorder, conversation_id, username, ticket, on_recorded)
-        ),
-        mimetype="text/event-stream",
+    """The SSE response for one turn, which the server drives to its end.
+
+    The turn holds ``ticket`` until its answer is stored, and the response only
+    follows it. A chat turn goes on when the page leaves, unless it is waiting
+    on the trader to approve a call; any other surface's turn is stopped once
+    nobody follows it.
+    """
+    turn = live_turns.begin(
+        conversation_id, username, keep_unwatched=surface == "chat", cancel=cancel
     )
-    response.call_on_close(ticket.release)
+
+    def recorded() -> None:
+        turn.mark_answered()
+        if on_recorded is not None:
+            on_recorded()
+
+    follower = turn.drive(
+        _record_stream(chunks, recorder, conversation_id, username, ticket, recorded),
+        wrap=copy_current_request_context,
+    )
+    response = Response(follower, mimetype="text/event-stream")
     for header, value in SSE_HEADERS.items():
         response.headers[header] = value
     return response
@@ -4099,6 +4170,8 @@ def _chat_stream_body(ticket: stream_registry.StreamTicket):
             return _error("Could not start the agent", 500)
         if pinned is not None:
             return _engine_refusal(pinned)
+        if live_turns.busy(conversation_id, username):
+            return _error(engine_run.BUSY, 409, {"kind": engine_chat.ERROR_KIND_BUSY})
     session_id = conversation.agno_session_id
     if not conversation.title:
         agent_db.update_conversation(conversation_id, username, title=message[:80])
@@ -4207,6 +4280,7 @@ def _chat_stream_body(ticket: stream_registry.StreamTicket):
         username,
         ticket,
         on_recorded=_fold_when_due(conversation_id, body.get("model_id")),
+        surface=surface,
     )
 
 
@@ -4486,11 +4560,12 @@ def _engine_chat_turn(
             username,
             ticket,
             on_recorded=run.recorded,
+            surface=ask.surface,
+            cancel=lambda _run_id: run.cancel(page_left=True),
         )
     except BaseException:
         run.abandon()
         raise
-    response.call_on_close(run.abandon)
     return response
 
 
@@ -4641,6 +4716,7 @@ def _chat_confirm_body(ticket: stream_registry.StreamTicket):
         username,
         ticket,
         on_recorded=_fold_when_due(conversation_id, turn_bot.model_id),
+        surface=surface,
     )
 
 
@@ -4755,6 +4831,7 @@ def cancel_run(run_id: str):
     run_id = (run_id or "").strip()
     if not run_id:
         return _error("A run_id is required", 400)
+    live_turns.mark_stopping(run_id)
 
     if engine_run.cancel_run(run_id):
         logger.info("Engine run %s cancelled by %s", run_id, username)

@@ -1,23 +1,37 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { UsageBilling } from '@/api/agent'
-import type { AgentFrame, EngineRequestFrame, UsageFrame } from './stream'
-import { type AgentMessage, useAgentStream } from './useAgentStream'
+import type { AgentFrame, AgentStreamRequest, EngineRequestFrame, UsageFrame } from './stream'
+import { type AgentMessage, createAgentMessage, useAgentStream } from './useAgentStream'
 
 /** A frame to deliver, or a wait the stream holds open on before the next one. */
-type Step = AgentFrame | (() => Promise<void>)
+type Step = AgentFrame | ((signal?: AbortSignal) => Promise<void>)
 
 let replies: Step[] = []
 
+/** What each stream was asked for, in order. */
+const requests: Array<{ path: string; body: unknown }> = []
+
 vi.mock('./stream', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./stream')>()),
-  streamAgentFrames: async ({ onFrame }: { onFrame: (frame: AgentFrame) => void }) => {
+  streamAgentFrames: async ({ path, body, signal, onFrame }: AgentStreamRequest) => {
+    requests.push({ path, body })
     for (const step of replies) {
-      if (typeof step === 'function') await step()
+      if (typeof step === 'function') await step(signal)
       else onFrame(step)
     }
   },
 }))
+
+function untilAborted(signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) =>
+    signal?.addEventListener('abort', () => resolve(), { once: true })
+  )
+}
+
+function nextTask(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0))
+}
 
 function usageFrame(billing?: UsageBilling): UsageFrame {
   return {
@@ -50,6 +64,7 @@ async function answerWith(frames: AgentFrame[]) {
 
 beforeEach(() => {
   replies = []
+  requests.length = 0
 })
 
 describe('useAgentStream usage', () => {
@@ -197,5 +212,91 @@ describe('useAgentStream engine requests', () => {
       decision: 'deny',
       source: 'timeout',
     })
+  })
+})
+
+describe('useAgentStream rejoin', () => {
+  const question = () => createAgentMessage('user', 'How is NIFTY?', { id: 'stored-31' })
+  const liveStart: AgentFrame = {
+    type: 'start',
+    run_id: 'run-9',
+    session_id: 'session-9',
+    conversation_id: 7,
+    user_message_id: 31,
+  }
+
+  it('replays the running answer after the stored question', async () => {
+    replies = [liveStart, { type: 'token', delta: 'Still ' }, { type: 'token', delta: 'working' }]
+    const { result } = renderHook(() => useAgentStream())
+
+    let followed = false
+    await act(async () => {
+      result.current.setConversation(7, [question()])
+      followed = await result.current.rejoin()
+    })
+
+    expect(followed).toBe(true)
+    expect(requests).toEqual([{ path: '/conversations/7/live', body: { after: 0 } }])
+    expect(result.current.messages.map((item) => [item.id, item.content])).toEqual([
+      ['stored-31', 'How is NIFTY?'],
+      [expect.stringMatching(/^assistant-/), 'Still working'],
+    ])
+    expect(result.current.messages[1].runId).toBe('run-9')
+    expect(result.current.running).toBe(false)
+  })
+
+  it('adds nothing when no answer is left to follow', async () => {
+    replies = []
+    const { result } = renderHook(() => useAgentStream())
+
+    let followed = true
+    await act(async () => {
+      result.current.setConversation(7, [question()])
+      followed = await result.current.rejoin()
+    })
+
+    expect(followed).toBe(false)
+    expect(result.current.messages.map((item) => item.id)).toEqual(['stored-31'])
+  })
+
+  it('follows nothing in a chat that has no id yet', async () => {
+    const { result } = renderHook(() => useAgentStream())
+
+    let followed = true
+    await act(async () => {
+      followed = await result.current.rejoin()
+    })
+
+    expect(followed).toBe(false)
+    expect(requests).toEqual([])
+  })
+
+  it('keeps following a chat opened while another was answering', async () => {
+    replies = [
+      { type: 'start', run_id: 'run-5', session_id: 'session-5', conversation_id: 5 },
+      { type: 'token', delta: 'Old answer' },
+      untilAborted,
+    ]
+    const { result } = renderHook(() => useAgentStream())
+    let first: Promise<void> = Promise.resolve()
+    act(() => {
+      first = result.current.send('first question')
+    })
+    await waitFor(() => expect(result.current.running).toBe(true))
+
+    replies = [liveStart, nextTask, { type: 'token', delta: 'Live answer' }]
+    let followed = false
+    await act(async () => {
+      result.current.setConversation(7, [question()])
+      followed = await result.current.rejoin()
+      await first
+    })
+
+    expect(followed).toBe(true)
+    expect(result.current.messages.map((item) => item.content)).toEqual([
+      'How is NIFTY?',
+      'Live answer',
+    ])
+    expect(result.current.running).toBe(false)
   })
 })

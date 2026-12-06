@@ -57,10 +57,11 @@ function chat(id: number, title: string, botId: number | null, modelId: number |
 
 const builtinChat = chat(41, 'Nifty outlook', null, null)
 const deskChat = chat(42, 'Weekly straddle', DESK.id, sol.id)
-const stored: Record<number, Conversation> = { 41: builtinChat, 42: deskChat }
+const answeringChat: Conversation = { ...chat(43, 'Live straddle', null, null), running: true }
+const stored: Record<number, Conversation> = { 41: builtinChat, 42: deskChat, 43: answeringChat }
 
 function turns(id: number): ChatMessage[] {
-  return [
+  const all: ChatMessage[] = [
     {
       id: id * 10,
       conversation_id: id,
@@ -80,12 +81,14 @@ function turns(id: number): ChatMessage[] {
       created_at: '2026-12-04T09:00:05+00:00',
     },
   ]
+  return stored[id]?.running ? all.slice(0, 1) : all
 }
 
 const api = vi.hoisted(() => ({
   opened: [] as number[],
   moved: [] as Array<[number, number | null]>,
   sent: [] as Record<string, unknown>[],
+  paths: [] as string[],
   replies: [] as AgentFrame[],
 }))
 
@@ -93,6 +96,7 @@ vi.mock('@/lib/agent/stream', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/agent/stream')>()),
   streamAgentFrames: async (request: AgentStreamRequest) => {
     api.sent.push(request.body as Record<string, unknown>)
+    api.paths.push(request.path)
     for (const frame of api.replies) request.onFrame(frame)
   },
 }))
@@ -134,6 +138,7 @@ beforeEach(() => {
   api.opened.length = 0
   api.moved.length = 0
   api.sent.length = 0
+  api.paths.length = 0
   api.replies = []
 })
 
@@ -159,6 +164,34 @@ function renderAt(path: string) {
 
 const address = () => screen.getByRole('status', { name: 'Address' })
 const heading = () => screen.getByRole('heading', { level: 1 })
+
+describe('AgentChat with an answer still running', () => {
+  it('follows the answer a chat opened by its address is still writing', async () => {
+    api.replies = [
+      {
+        type: 'start',
+        run_id: 'run-43',
+        session_id: 'session-43',
+        conversation_id: 43,
+        user_message_id: 430,
+      },
+      { type: 'token', delta: 'Still pricing the legs.' },
+    ]
+    renderAt('/agent/c/43')
+
+    expect(await screen.findByText('Still pricing the legs.')).toBeInTheDocument()
+    expect(screen.getByText('Question in chat 43')).toBeInTheDocument()
+    expect(api.paths).toEqual(['/conversations/43/live'])
+    expect(api.sent).toEqual([{ after: 0 }])
+  })
+
+  it('reads the chat again when its answer ended before the page could follow it', async () => {
+    renderAt('/agent/c/43')
+
+    await waitFor(() => expect(api.opened).toEqual([43, 43]))
+    expect(api.paths).toEqual(['/conversations/43/live'])
+  })
+})
 
 describe('AgentChat with bots', () => {
   it("starts a bot's chat on the bot's model, sends the bot, and takes the new id into the address", async () => {

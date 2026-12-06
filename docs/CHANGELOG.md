@@ -8,6 +8,22 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: an answer outlives its page
+
+A chat answer now runs to the end on the server, whether or not its page is
+still open.
+
+- **Reload, or open another chat, mid-answer.** The answer goes on and is
+  stored. Opening the chat again shows it from the start and follows it live,
+  and Stop still stops it.
+- **The sidebar says which chats are answering**, and New chat and the other
+  chats are no longer locked while one answers.
+- **Approvals still need you.** An engine turn waiting for you to approve an
+  order or a connector call stops when you leave its page, as before, and the
+  call is denied.
+- **Chart and voice turns** still stop when their panel closes.
+- **Deleting a chat stops its answer.**
+
 ### Agent: bots on the chat page
 
 The chat page lists your bots, each with its chats under it, and makes and
