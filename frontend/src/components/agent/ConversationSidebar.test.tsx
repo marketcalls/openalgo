@@ -6,7 +6,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Bot, Conversation, ListConversationsParams } from '@/api/agent'
-import { render, screen, userEvent, within } from '@/test/test-utils'
+import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import { ConversationSidebar, type ConversationSidebarProps } from './ConversationSidebar'
 
 function conversation(
@@ -50,6 +50,7 @@ const deskChats = Array.from({ length: 8 }, (_, index) =>
 )
 
 const asked = vi.hoisted(() => [] as Array<ListConversationsParams | undefined>)
+const answering = vi.hoisted(() => new Set<number>())
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
@@ -60,14 +61,17 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   }),
   listConversations: async (params?: ListConversationsParams) => {
     asked.push(params)
-    return params?.bot_id === OPTIONS_DESK.id
-      ? deskChats
-      : [conversation(1, 'On Claude Code', 'claude_code'), conversation(2, 'On GPT')]
+    const rows =
+      params?.bot_id === OPTIONS_DESK.id
+        ? deskChats
+        : [conversation(1, 'On Claude Code', 'claude_code'), conversation(2, 'On GPT')]
+    return rows.map((row) => ({ ...row, running: answering.has(row.id) }))
   },
 }))
 
 beforeEach(() => {
   asked.length = 0
+  answering.clear()
 })
 
 const ENGINE_COPY = 'The engine keeps its own copy of this chat'
@@ -75,12 +79,16 @@ const ENGINE_COPY = 'The engine keeps its own copy of this chat'
 function renderSidebar(props: Partial<ConversationSidebarProps> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const handlers = { onNewChat: vi.fn(), onSelect: vi.fn(), onEditBot: vi.fn() }
-  render(
+  const view = (next: Partial<ConversationSidebarProps>) => (
     <QueryClientProvider client={client}>
-      <ConversationSidebar activeId={null} {...handlers} {...props} />
+      <ConversationSidebar activeId={null} {...handlers} {...next} />
     </QueryClientProvider>
   )
-  return handlers
+  const { rerender } = render(view(props))
+  return {
+    ...handlers,
+    rerender: (next: Partial<ConversationSidebarProps>) => rerender(view(next)),
+  }
 }
 
 describe('ConversationSidebar bots', () => {
@@ -146,12 +154,41 @@ describe('ConversationSidebar bots', () => {
     expect(screen.queryByRole('button', { name: 'OpenAlgo settings' })).toBeNull()
   })
 
-  it('disables every bot action while a turn runs', async () => {
+  it('disables every bot action while work runs that leaving would lose', async () => {
     renderSidebar({ busy: true })
 
     expect(await screen.findByRole('button', { name: 'New chat with Options desk' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Options desk settings' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'New bot' })).toBeDisabled()
+  })
+})
+
+describe('ConversationSidebar answering', () => {
+  it('leaves every chat to use while the one on screen answers, and marks those answering', async () => {
+    answering.add(2)
+    renderSidebar({ activeId: 1, answering: true })
+
+    const answeringRow = await screen.findByRole('button', { name: /^On GPT/ })
+    expect(answeringRow).toBeEnabled()
+    expect(within(answeringRow).getByText('Answering')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^On Claude Code/ })).not.toHaveTextContent(
+      'Answering'
+    )
+    expect(screen.getByRole('button', { name: 'New chat' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Delete On GPT' })).toBeEnabled()
+  })
+
+  it('reads the chats again as the chat on screen starts and stops answering', async () => {
+    const { rerender } = renderSidebar({ activeId: 1 })
+    await screen.findByRole('button', { name: /^On GPT/ })
+
+    const before = asked.length
+    rerender({ activeId: 1, answering: true })
+    await waitFor(() => expect(asked.length).toBeGreaterThan(before))
+
+    const during = asked.length
+    rerender({ activeId: 1, answering: false })
+    await waitFor(() => expect(asked.length).toBeGreaterThan(during))
   })
 })
 

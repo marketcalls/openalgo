@@ -680,10 +680,11 @@ yield "data: {...}\n\n"
   sleeps a short interval, so the hub keeps running.
 - A heartbeat comment frame goes out when the queue is empty for a while, so an
   idle stream is not closed by a proxy.
-- On client disconnect (`GeneratorExit`) the route calls
+- When the stream is closed early (`GeneratorExit`: the turn was stopped,
+  or nobody it needs is following it; see **Turns outlive the page**) it calls
   `stream.request_cancel(agent, run_id)` and the `finally` block joins the
-  thread with a timeout. Without that a dropped connection leaks a thread per
-  turn in a worker that never restarts.
+  thread with a timeout. Without that a stopped turn leaks a thread in a
+  worker that never restarts.
 - **Never `agent.cancel_run` directly from a route.** Agno guards its
   cancellation registry with a `threading.Lock` built after monkey-patching, so
   that lock is green, and the real thread driving the run takes it on every
@@ -810,6 +811,41 @@ The tool-use section of the prompt tells the model that independent reads may
 go out together in one turn, and the tool guard (see **Tools**) names the
 fallback, one call at a time, should calls in a batch keep arriving empty for
 some other reason.
+
+### Turns outlive the page
+
+The server, not the response, reads every turn to its end
+(`services/agent/live_turns.py`). A drive, a greenlet under eventlet and a
+daemon thread elsewhere, iterates the recorded stream and keeps each `data:`
+frame on a tape for its conversation. A response is a follower of that tape:
+it replays the frames after a position, then follows the live ones.
+
+- **A chat answer goes on when its page leaves**, reloads or opens another
+  chat, and is stored as usual. `POST /conversations/<id>/live` with
+  `{"after": n}` follows it again from the frame after the first `n`; the page
+  asks with `0` and draws the whole answer. 204 when nothing runs there and
+  nothing ended in the last two minutes.
+- **Any other surface's turn stops once its last follower leaves.** Nobody
+  comes back to a chart panel or a voice session that has closed.
+- **A chat answer waiting for the trader stops when its last page leaves.**
+  An engine call waiting on approval is denied as `disconnect` and the turn
+  ends: an approval nobody can see must not wait out its timer.
+- **The list and the detail carry `running`.** The recorder marks the turn
+  answered the moment it stores the answer, and the detail reads the messages
+  again if that happened while it read them, so a page told the answer is
+  running has the question and not the answer, and neither misses the answer
+  nor draws it twice.
+- **One answer at a time per chat.** A second question in a chat still
+  answering is refused with 409 `busy`, unless Stop was pressed: a run being
+  stopped still records its end, but does not hold up the next question.
+  Deleting a chat stops its answer.
+- **A turn holds its stream slot until its answer is stored**, so the cap on
+  open streams counts answers being written, not pages watching. Following
+  takes a slot of its own kind.
+- **The tape is bounded.** It keeps at most 32 MB; past that a follower is told
+  the answer appears in the chat when it finishes. A finished tape is kept for
+  two minutes, for a page that asked again just as the turn ended. A
+  follower's position is a count of `data:` frames, not an SSE event id.
 
 ## Tools
 
@@ -1364,8 +1400,10 @@ An agent that loops is a cost and a risk, not merely a bug.
 - `tool_call_limit` is set on the agent and enforced across the whole run.
 - A per-session cap on orders, and a duplicate-order window, both live in the
   risk guard.
-- Every run is cancellable, and a client disconnect cancels it server-side
-  rather than leaving it running and billing.
+- Every run is cancellable with Stop. A chat answer goes on when its page
+  leaves, to be stored and followed again; any other surface's run, and a
+  chat answer waiting on an approval, is cancelled server-side once nobody
+  follows it rather than left running and billing.
 
 ### Rendering
 
@@ -2327,6 +2365,12 @@ says so and leaves the address on the chat that is shown. Flask registers
 `/agent/c/<int:id>` like `/agent`, so a bookmark opened while logged out is not
 counted as a 404 toward an IP ban.
 
+An answer does not hold the page: another chat can be opened or started while
+one answers, and leaving does not stop it (see **Turns outlive the page**). A
+chat still answering says "Answering" in the sidebar, whose lists are read
+again every five seconds while one does, and opening it follows the answer
+from its first frame. Stop still cancels the run.
+
 ## HTTP surface
 
 All under `/agent/api`, all `@check_session_validity`, all behind a shared rate
@@ -2353,12 +2397,13 @@ limit, CSRF on by default.
 | DELETE | `/chatgpt/session` | sign the subscription out |
 | GET/POST | `/conversations` | list, create |
 | GET/DELETE | `/conversations/<id>` | fetch, delete |
+| POST | `/conversations/<id>/live` | follow the answer running there, from frame `after`; 204 when none |
 | DELETE | `/conversations/<id>/messages/<message_id>` | drop one message |
 | POST | `/chat/stream` | SSE |
 | POST | `/chat/confirm` | SSE, resume a paused run |
 | POST | `/chat/<run_id>/cancel` | cancel |
 
-Thirty routes in all, counting each method separately, plus the eight voice
+Thirty-one routes in all, counting each method separately, plus the eight voice
 routes documented in `docs/design/56-voice-agent/`. The shared limit is 240 per
 minute, with 30 on the streaming routes and 12 on the ones that reach upstream.
 The external data switch has no route of its own: it is the `mcp_enabled` field

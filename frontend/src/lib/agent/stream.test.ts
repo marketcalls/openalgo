@@ -172,6 +172,20 @@ describe('streamAgentFrames', () => {
     const frames = await collect()
     expect(frames).toEqual([{ type: 'error', message: 'Set up a model first', kind: 'internal' }])
   })
+
+  it('delivers nothing when there is no answer left to follow', async () => {
+    mockFetch().mockResolvedValue(new Response(null, { status: 204 }))
+    const frames: AgentFrame[] = []
+
+    await streamAgentFrames({
+      path: '/conversations/7/live',
+      body: { after: 0 },
+      onFrame: (frame) => frames.push(frame),
+    })
+
+    expect(frames).toEqual([])
+    expect(mockFetch().mock.calls[0][0]).toMatch(/\/agent\/api\/conversations\/7\/live$/)
+  })
 })
 
 describe('useAgentStream', () => {
