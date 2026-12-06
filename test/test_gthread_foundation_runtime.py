@@ -27,6 +27,7 @@ import os
 import subprocess
 import sys
 import textwrap
+import time
 import types
 from pathlib import Path
 
@@ -191,6 +192,22 @@ def test_original_asks_eventlet_only_when_that_module_is_patched(clean_runtime, 
     import time
 
     assert runtime.original("time") is time
+
+
+def test_background_work_is_a_green_thread_only_under_eventlet(clean_runtime, monkeypatch):
+    ran = []
+    runtime.spawn_background(lambda: ran.append("thread"), "probe-unpatched")
+    deadline = time.monotonic() + 5
+    while not ran and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert ran == ["thread"]
+
+    green = types.ModuleType("eventlet")
+    green.spawn_n = lambda work: ran.append("green")
+    monkeypatch.setitem(sys.modules, "eventlet", green)
+    monkeypatch.setitem(sys.modules, "eventlet.patcher", _fake_patcher({"thread"}))
+    runtime.spawn_background(lambda: None, "probe-patched")
+    assert ran == ["thread", "green"]
 
 
 # --- worker registration ----------------------------------------------------
