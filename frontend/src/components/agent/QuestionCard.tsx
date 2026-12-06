@@ -106,9 +106,14 @@ export function QuestionCard({ set, onAnswer }: QuestionCardProps) {
               type="button"
               role="tab"
               size="sm"
-              variant={at === index ? 'secondary' : 'ghost'}
+              variant="ghost"
               aria-selected={at === index}
-              className="h-7 gap-1 px-2.5 text-xs"
+              className={cn(
+                'h-7 gap-1 border px-2.5 text-xs',
+                at === index
+                  ? 'border-border bg-muted font-semibold text-foreground'
+                  : 'border-transparent text-muted-foreground'
+              )}
               onClick={() => setActive(at)}
             >
               {answered[at] && <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden />}
@@ -187,8 +192,8 @@ function OptionButton({
       aria-pressed={picked}
       onClick={onPick}
       className={cn(
-        'h-auto justify-start px-3 py-2 text-left whitespace-normal',
-        picked && 'border-primary bg-primary/5'
+        'h-auto justify-between gap-3 px-3 py-2 text-left whitespace-normal',
+        picked && 'border-primary bg-muted ring-1 ring-primary'
       )}
     >
       <span className="flex min-w-0 flex-col items-start gap-0.5">
@@ -197,6 +202,7 @@ function OptionButton({
           <span className="text-xs font-normal text-muted-foreground">{option.description}</span>
         )}
       </span>
+      {picked && <Check className="h-4 w-4 shrink-0 text-primary" aria-hidden />}
     </Button>
   )
 }
