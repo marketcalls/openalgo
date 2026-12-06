@@ -23,7 +23,6 @@ MAX_QUESTIONS = 2
 #: A conversation that already fills this share of the quick model's window
 #: stays on the chosen model, so a long chat never moves to a smaller window.
 QUICK_CONTEXT_SHARE = 0.6
-FALLBACK_WINDOW = 128_000
 
 _ACTION = re.compile(
     r"\b(build|fix|debug|implement|refactor|write|create|generate|deploy|install|run|test"
@@ -42,7 +41,8 @@ _ORDER = re.compile(
     re.I,
 )
 _CODE = re.compile(
-    r"```|`[^`\n]+`|\b(function|const|let|class|import|def|SELECT|FROM)\b|[{};]\s*$"
+    r"```|`[^`\n]+`|\b(function|const|let|class|import|def)\b|(?i:\bselect\b.*\bfrom\b)"
+    r"|[{};]\s*$"
     r"|\w+\.(ts|tsx|js|py|go|rs|json|md|sh|yml|yaml|sql|css|html|csv|xlsx|pdf)\b"
     r"|https?://|(^|\s)[~.]?/[\w.-]+/",
     re.M,
@@ -96,17 +96,16 @@ def _vendor(model: str) -> str | None:
 def fast_model(options: Iterable[str], current: str) -> str | None:
     """The first quick model among ``options`` from the same vendor as ``current``.
 
-    None when ``current`` is already quick or no option qualifies. A caller
-    passes only one provider's models; the vendor check keeps a router such as
-    OpenRouter from moving a Claude chat to another vendor's model.
+    None when ``current`` is already quick, its vendor is not known, or no option
+    qualifies. A caller passes only one provider's models; the vendor check
+    keeps a router such as OpenRouter from moving a Claude chat to another
+    vendor's model.
     """
-    if is_fast(current):
-        return None
     vendor = _vendor(current)
+    if vendor is None or is_fast(current):
+        return None
     for option in options:
-        if option == current or not is_fast(option):
-            continue
-        if vendor is None or _vendor(option) in (vendor, None):
+        if option != current and is_fast(option) and _vendor(option) == vendor:
             return option
     return None
 
@@ -117,7 +116,8 @@ class Signals:
 
     Attributes:
         prior_turn_used_tools: The last answer called a tool.
-        context_tokens: What its last model request read, None when unknown.
+        context_tokens: How much of a model's context the conversation fills,
+            None for a conversation with no answer yet.
     """
 
     prior_turn_used_tools: bool = False
@@ -144,7 +144,11 @@ def route(
     signals: Signals = NO_SIGNALS,
     window_of: Callable[[str], int | None] = lambda _model: None,
 ) -> Route:
-    """Where one message goes, given the chosen model and the provider's other models."""
+    """Where one message goes, given the chosen model and the provider's other models.
+
+    A conversation with answers moves only when ``window_of`` knows the quick
+    model's window and the conversation fits :data:`QUICK_CONTEXT_SHARE` of it.
+    """
     tier = classify(
         text, attachments=attachments, prior_turn_used_tools=signals.prior_turn_used_tools
     )
@@ -153,8 +157,12 @@ def route(
     quick = fast_model(options, current)
     if quick is None:
         return Route(tier)
-    window = window_of(quick) or FALLBACK_WINDOW
     used = signals.context_tokens
-    if used is not None and used > QUICK_CONTEXT_SHARE * window:
+    if used is not None and not fits(used, window_of(quick)):
         return Route(tier)
     return Route(tier, quick)
+
+
+def fits(tokens: int, window: int | None) -> bool:
+    """Whether ``tokens`` fit the quick model's ``window``; never when it is unknown."""
+    return window is not None and tokens <= QUICK_CONTEXT_SHARE * window

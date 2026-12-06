@@ -951,17 +951,22 @@ the switch under AI in Agent settings.
   the rest). The order words fail toward the chosen model: "how much cash do I
   have to trade" stays there.
 - *Which model.* An engine takes the first fast model (a name with Haiku, mini, flash,
-  lite, nano and the like) of its own list from the same vendor; a row on the
+  lite, nano and the like) of its own list from the same vendor, and a model
+  whose vendor is not known never moves; a row on the
   engine's default is never moved, since its next message names no model and a
   resumed session could stay on the fast one. An API chat takes an enabled row
   whose last test passed, of the same provider and base URL. A conversation
-  whose last request used more than 60% of the quick model's window stays put.
+  with answers stays put unless the quick model's window is known and the last
+  answer used no more than 60% of it; an engine reports no last request, so
+  its whole turn is counted. An answer that cannot be read or has no usage
+  keeps the chosen model too.
 - *What changes.* The routed run is built with `trading_enabled` off, so it is
-  offered no order tool at all, and with no reasoning effort. Its stream opens
-  with a `quick_model` frame after `start`, kept in the answer's notices, and
+  offered no order tool at all, and with reasoning effort off. Its stream opens
+  with a `quick_model` frame before `start`, kept in the answer's notices, and
   the answer names the model under it.
 - *Summaries.* With the switch on, a chat's summary is written by the same
-  quick row.
+  quick row when the prompt, counted at three characters a token, fits 60% of
+  its known window.
 
 ### Argument normalisation
 

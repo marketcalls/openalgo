@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from services.agent import turn_route
+from database import agent_db
+from services.agent import quick_model, turn_route
 from services.agent.turn_route import classify, fast_model, route
 
 CLAUDE = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-haiku-4-5"]
@@ -16,6 +17,7 @@ CLAUDE = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-ha
         "What is a covered call?",
         "Where is NIFTY now?",
         "What does RSI mean",
+        "What was the return from SBIN last year?",
         "thanks",
     ],
 )
@@ -50,6 +52,8 @@ def test_anything_that_could_lead_to_an_order_is_never_simple(text: str) -> None
         "compare HDFCBANK and ICICIBANK",
         "`ta.ema(close, 9)`",
         "read https://www.nseindia.com/reports/fii-dii",
+        "select * from positions",
+        "SELECT symbol FROM holdings",
         "yes",
         "go ahead",
         "x" * (turn_route.SIMPLE_CHARS + 1),
@@ -85,6 +89,8 @@ def test_the_quick_model_is_the_first_fast_one_of_the_same_vendor() -> None:
 
 def test_there_is_no_quick_model_when_the_chosen_one_is_quick_or_none_is_offered() -> None:
     assert fast_model(CLAUDE, "claude-haiku-5-5") is None
+    assert fast_model(["acme-large", "acme-mini"], "acme-large") is None
+    assert fast_model(["openrouter/acme/mini", "phi-4-mini"], "claude-opus-5-5") is None
     assert fast_model(["claude-opus-5-5", "claude-sonnet-5-5"], "claude-opus-5-5") is None
     assert fast_model(["gemini-3-flash"], "claude-opus-5-5") is None
 
@@ -127,15 +133,40 @@ def test_a_long_conversation_stays_on_the_chosen_model() -> None:
     assert too_long == turn_route.Route("simple")
 
 
-def test_an_unknown_window_is_taken_as_the_fallback() -> None:
-    limit = int(turn_route.QUICK_CONTEXT_SHARE * turn_route.FALLBACK_WINDOW)
-
-    assert (
-        route(
-            "thanks",
-            current="claude-opus-5-5",
-            options=CLAUDE,
-            signals=turn_route.Signals(context_tokens=limit + 1),
-        ).quick
-        is None
+def test_a_conversation_stays_on_the_chosen_model_when_the_quick_window_is_unknown() -> None:
+    with_answers = route(
+        "thanks",
+        current="claude-opus-5-5",
+        options=CLAUDE,
+        signals=turn_route.Signals(context_tokens=1_000),
     )
+    new = route("thanks", current="claude-opus-5-5", options=CLAUDE)
+
+    assert with_answers.quick is None
+    assert new.quick == "claude-haiku-5-5"
+
+
+def test_an_engine_answer_is_sized_by_its_whole_turn(monkeypatch: pytest.MonkeyPatch) -> None:
+    usage = {"type": "usage", "input_tokens": 44_000, "output_tokens": 300}
+    monkeypatch.setattr(agent_db, "last_answer", lambda _id: {"tools": [], "notices": [usage]})
+
+    assert quick_model._signals(7) == turn_route.Signals(False, 44_300)
+
+
+def test_a_last_answer_that_cannot_be_read_or_sized_keeps_the_chosen_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def locked(_id: int) -> None:
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(agent_db, "last_answer", locked)
+    assert quick_model._signals(7) is None
+    monkeypatch.setattr(agent_db, "last_answer", lambda _id: {"tools": [], "notices": []})
+    assert quick_model._signals(7) is None
+
+
+def test_a_new_conversation_carries_no_signals(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(agent_db, "last_answer", lambda _id: None)
+
+    assert quick_model._signals(7) is turn_route.NO_SIGNALS
+    assert quick_model._signals(None) is turn_route.NO_SIGNALS

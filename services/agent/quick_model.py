@@ -36,17 +36,40 @@ class Quick:
         return {"type": NOTICE, "model": self.label}
 
 
-def _signals(conversation_id: int | None) -> turn_route.Signals:
-    last = agent_db.last_answer(conversation_id) if conversation_id is not None else None
+#: Characters a summary prompt is counted at per token, fewer than English text averages.
+CHARS_PER_TOKEN = 3
+
+
+def _positive(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+def _signals(conversation_id: int | None) -> turn_route.Signals | None:
+    """What the last answer says about the next message; None when it cannot be told.
+
+    An engine's usage gives no last call, only the turn's sum over its model
+    calls, which is never less than the last call: the size is then that sum.
+    """
+    if conversation_id is None:
+        return turn_route.NO_SIGNALS
+    try:
+        last = agent_db.last_answer(conversation_id)
+    except Exception:
+        logger.exception("Could not read the last answer of conversation %s", conversation_id)
+        return None
     if last is None:
-        return turn_route.Signals()
+        return turn_route.NO_SIGNALS
     tools = [tool for tool in last["tools"] if isinstance(tool, Mapping)]
     usage: Mapping[str, Any] = next(
         (n for n in last["notices"] if isinstance(n, Mapping) and n.get("type") == "usage"), {}
     )
-    used = usage.get("context_tokens")
-    tokens = used if isinstance(used, int) and not isinstance(used, bool) and used > 0 else None
-    return turn_route.Signals(bool(tools), tokens)
+    used = _positive(usage.get("context_tokens"))
+    if used is None:
+        turn = (_positive(usage.get("input_tokens")) or 0) + (
+            _positive(usage.get("output_tokens")) or 0
+        )
+        used = turn or None
+    return turn_route.Signals(bool(tools), used) if used is not None else None
 
 
 def _window(model: str) -> int | None:
@@ -69,12 +92,16 @@ def for_engine(
     """
     if not current or not settings.is_quick_model_enabled():
         return None
+    signals = _signals(conversation_id)
+    if signals is None:
+        return None
     known = engine_models.known_models(spec)
     route = turn_route.route(
         message,
         current=current,
         options=[model.id for model in known],
-        signals=_signals(conversation_id),
+        signals=signals,
+        window_of=_window,
     )
     if route.quick is None:
         return None
@@ -107,13 +134,16 @@ def for_api(
     """
     if not settings.is_quick_model_enabled():
         return None
+    signals = _signals(conversation_id)
+    if signals is None:
+        return None
     by_name = _rows_like(current)
     route = turn_route.route(
         message,
         current=str(current.model_name),
         options=list(by_name),
         attachments=attachments,
-        signals=_signals(conversation_id),
+        signals=signals,
         window_of=_window,
     )
     if route.quick is None:
@@ -122,10 +152,16 @@ def for_api(
     return Quick(route.quick, str(row["display_name"] or route.quick), int(row["id"]))
 
 
-def for_summary(current: Any) -> int | None:
-    """The quick model row that writes a conversation's summary, or None for ``current``."""
+def for_summary(current: Any, prompt_chars: int) -> int | None:
+    """The quick model row that writes a summary from a prompt of ``prompt_chars``.
+
+    None for ``current``: the setting is off, there is no quick row, or the
+    prompt does not fit the quick model's known window.
+    """
     if not settings.is_quick_model_enabled():
         return None
     by_name = _rows_like(current)
     quick = turn_route.fast_model(by_name, str(current.model_name))
-    return int(by_name[quick]["id"]) if quick is not None else None
+    if quick is None or not turn_route.fits(prompt_chars // CHARS_PER_TOKEN, _window(quick)):
+        return None
+    return int(by_name[quick]["id"])

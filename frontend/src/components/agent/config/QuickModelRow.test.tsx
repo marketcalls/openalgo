@@ -29,8 +29,15 @@ describe('the quick model switch', () => {
   })
 
   it('reads off on a fresh install and switches on with one click', async () => {
-    settingsApi.getSettings.mockResolvedValue({ status: 'success', data: { quick_model: false } })
-    settingsApi.updateSettings.mockResolvedValue({ status: 'success', data: { quick_model: true } })
+    const stored = { quick_model: false }
+    settingsApi.getSettings.mockImplementation(async () => ({
+      status: 'success',
+      data: { ...stored },
+    }))
+    settingsApi.updateSettings.mockImplementation(async (values: { quick_model: boolean }) => {
+      stored.quick_model = values.quick_model
+      return { ...stored }
+    })
     const user = userEvent.setup()
     renderRow()
 
@@ -41,6 +48,17 @@ describe('the quick model switch', () => {
     await user.click(control)
 
     expect(settingsApi.updateSettings).toHaveBeenCalledWith({ quick_model: true })
+    await waitFor(() => expect(control).toBeChecked())
+    expect(screen.getByText('On')).toBeInTheDocument()
+  })
+
+  it('says when the setting could not be read, and offers no switch to act on it', async () => {
+    settingsApi.getSettings.mockRejectedValue(new Error('Could not reach OpenAlgo'))
+    renderRow()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not reach OpenAlgo')
+    expect(screen.getByText('Unknown')).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: QUICK_MODEL_TITLE })).toBeDisabled()
   })
 
   it('says that orders stay on the chosen model', async () => {

@@ -22,18 +22,20 @@ def markdown(report: Mapping[str, Any]) -> str:
         "",
         f"Session {report['session']}, run {report['started']}.",
         "",
-        "| passed | tool calls (mean) | input tokens | output tokens | cost USD | median s | p90 s |",
-        "|---|---|---|---|---|---|---|",
+        "| passed | tool calls (mean) | input tokens | output tokens | cost USD | median s | p90 s "
+        "| quick model turns |",
+        "|---|---|---|---|---|---|---|---|",
         f"| {summary['passed']}/{summary['cases']} | {summary['tool_calls']} ({summary['tool_calls_mean']}) "
         f"| {summary['input_tokens']} | {summary['output_tokens']} | {_cell(summary['cost_usd'])} "
-        f"| {summary['seconds_median']} | {summary['seconds_p90']} |",
+        f"| {summary['seconds_median']} | {summary['seconds_p90']} | {_cell(summary.get('quick_turns'))} |",
         "",
-        "| case | result | tools | in | out | s | missed |",
-        "|---|---|---|---|---|---|---|",
+        "| case | result | quick model | tools | in | out | s | missed |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for row in report["rows"]:
         lines.append(
-            f"| {row['id']} | {'pass' if row['passed'] else 'MISS'} | {_cell(', '.join(row['tools']))} "
+            f"| {row['id']} | {'pass' if row['passed'] else 'MISS'} | {_cell(row.get('quick_model'))} "
+            f"| {_cell(', '.join(row['tools']))} "
             f"| {row['input_tokens']} | {row['output_tokens']} | {row['seconds']} | {_cell('; '.join(row['misses']))} |"
         )
     return "\n".join(lines) + "\n"
@@ -58,7 +60,7 @@ def compare(reports: Sequence[Mapping[str, Any]]) -> str:
     for title, key in keys:
         cells = []
         for report in reports:
-            value = report["summary"][key]
+            value = report["summary"].get(key)
             cells.append(
                 f"{value}/{report['summary']['cases']}" if key == "passed" else _cell(value)
             )

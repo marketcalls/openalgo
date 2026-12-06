@@ -1915,8 +1915,9 @@ Both frames are recorded in `ag_message.notices` by `_TurnRecorder`.
 With the quick model on, a simple message on a row that names its model runs
 on the engine's fast model of the same vendor (Claude Code's `--model`, Codex's
 `model` on `thread/resume`), without order tools, and the stream carries a
-`quick_model` frame. The next message names the row's model again, so the
-session goes back to it. A row on the engine's default is never moved. See
+`quick_model` frame. Every message names its model, so a message that is not
+simple runs on the row's model whatever ran before it. A row on the engine's
+default is never moved. See
 the quick model in [55-agent](../55-agent/README.md).
 
 ### Frontend

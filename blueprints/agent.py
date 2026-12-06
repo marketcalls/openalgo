@@ -3973,7 +3973,7 @@ def _chat_stream_body(ticket: stream_registry.StreamTicket):
             context,
             model_id=quick.row_id if quick is not None else body.get("model_id"),
             session_id=session_id,
-            reasoning_effort=None if quick is not None else effort,
+            reasoning_effort="off" if quick is not None else effort,
             extra_sections=history.sections(),
             require_vision=agent_attachments.has_image(files),
             num_history_runs=history.runs,

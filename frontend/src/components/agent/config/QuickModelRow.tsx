@@ -24,22 +24,31 @@ export function QuickModelRow() {
 
   const save = useMutation({
     mutationFn: (enabled: boolean) => updateSettings({ quick_model: enabled }),
-    onSuccess: () => {
-      setError(null)
+    onMutate: () => setError(null),
+    onSuccess: (data) => {
+      queryClient.setQueryData(agentQueryKeys.settings(), (previous: unknown) =>
+        previous && typeof previous === 'object'
+          ? { ...(previous as Record<string, unknown>), data }
+          : previous
+      )
       void queryClient.invalidateQueries({ queryKey: agentQueryKeys.settings() })
     },
     onError: (cause) =>
       setError(agentErrorMessage(cause, 'Could not change the quick model setting')),
   })
 
+  const unread = settings.isError
+    ? agentErrorMessage(settings.error, 'Could not read the quick model setting')
+    : null
   const enabled = settings.data?.data.quick_model ?? false
-  const busy = settings.isLoading || save.isPending
+  const busy = settings.isLoading || settings.isError || save.isPending
+  const shown = error ?? unread
 
   return (
     <div>
       <SettingsItem
         title={QUICK_MODEL_TITLE}
-        status={{ tone: null, text: enabled ? 'On' : 'Off' }}
+        status={{ tone: null, text: unread ? 'Unknown' : enabled ? 'On' : 'Off' }}
         control={
           <Switch
             checked={enabled}
@@ -50,13 +59,13 @@ export function QuickModelRow() {
         }
       />
       <p className="px-4 pb-4 text-xs text-muted-foreground">
-        A short question with nothing to act on goes to a faster, cheaper model from the same
+        A short question with nothing to act on goes to a smaller, faster model from the same
         provider, such as Haiku or a mini model, when you have one. Anything that could place an
         order stays on the model you chose.
       </p>
-      {error ? (
+      {shown ? (
         <p role="alert" className="px-4 pb-4 text-sm text-destructive">
-          {error}
+          {shown}
         </p>
       ) : null}
     </div>

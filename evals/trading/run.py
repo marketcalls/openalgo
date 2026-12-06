@@ -74,7 +74,12 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--only", help="comma-separated case ids")
     parser.add_argument("--repeat", type=int, default=1, help="runs of each case")
     parser.add_argument("--out", type=Path, help="report path without extension")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.quick and args.api and not args.quick_model:
+        parser.error(
+            "--quick with --api needs --quick-model: an API chat moves only to a second row"
+        )
+    return args
 
 
 def run(args: argparse.Namespace) -> dict[str, Any]:

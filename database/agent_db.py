@@ -2172,21 +2172,17 @@ def turn_rows(conversation_id: int, *, from_id: int = 0, with_text: bool = False
 
 
 def last_answer(conversation_id: int) -> dict | None:
-    """The newest assistant row's ``tools`` and ``notices``, or None.
+    """The newest assistant row's ``tools`` and ``notices``, or None when there is none.
 
-    None too when the read fails, which a caller treats as a conversation with
-    no answer yet.
+    Raises when the read fails, so a caller never takes a failure for a
+    conversation with no answer yet.
     """
-    try:
-        row = (
-            db_session.query(AgMessage.tools, AgMessage.notices)
-            .filter(AgMessage.conversation_id == conversation_id, AgMessage.role == "assistant")
-            .order_by(AgMessage.id.desc())
-            .first()
-        )
-    except Exception:
-        logger.exception("Could not read the last answer of agent conversation %s", conversation_id)
-        return None
+    row = (
+        db_session.query(AgMessage.tools, AgMessage.notices)
+        .filter(AgMessage.conversation_id == conversation_id, AgMessage.role == "assistant")
+        .order_by(AgMessage.id.desc())
+        .first()
+    )
     if row is None:
         return None
     return {"tools": row.tools or [], "notices": row.notices or []}
