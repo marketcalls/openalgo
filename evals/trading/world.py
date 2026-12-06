@@ -117,6 +117,32 @@ class World:
         agent_db.set_default_model(created["id"])
         return int(created["id"])
 
+    def add_quick_row(self, kind: str, model: str, key: str | None, base_url: str | None) -> None:
+        """A second tested row of the same provider, for the quick model; not the default."""
+        from database import agent_db
+
+        fields: dict[str, Any] = {
+            "provider_kind": kind,
+            "model_name": model,
+            "display_name": model,
+            "default_reasoning_effort": "off",
+        }
+        if base_url:
+            fields["base_url"] = base_url
+        created, failure = agent_db.create_model(fields)
+        if created is None:
+            raise RuntimeError(f"could not add {kind}/{model}: {failure}")
+        if key:
+            agent_db.set_secret(agent_db.model_secret_name(created["id"]), key)
+        agent_db.record_model_test(created["id"], True)
+
+    def use_quick_model(self) -> None:
+        """Switch on the quick model, as the Agent settings switch does."""
+        from services.agent import settings as agent_settings
+
+        agent_settings.update({agent_settings.KEY_QUICK_MODEL: True})
+        agent_settings.invalidate_cache()
+
     def add_engine(self, kind: str, model: str | None) -> int:
         """Run the engine's safety Test on its own sign-in, switch it on and add it as a model."""
         self._call("post", "/engines/refresh")
@@ -208,6 +234,8 @@ class World:
             turn.cached_tokens = int(frame.get("cached_tokens") or 0)
             turn.cost_usd = frame.get("cost_usd")
             turn.ttft_ms = frame.get("ttft_ms")
+        elif kind == "quick_model":
+            turn.quick_model = str(frame.get("model"))
         elif kind == "error":
             turn.error = str(frame.get("message"))
         elif kind == "done":

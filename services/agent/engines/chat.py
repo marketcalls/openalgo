@@ -670,7 +670,7 @@ class TurnTools:
     web: bool = False
 
 
-def open_tools(context: ToolContext, spec: EngineSpec) -> TurnTools:
+def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -> TurnTools:
     """Open the turn's bridge and build the prompt sections for its tools.
 
     Call it on the request, before the claim: the toolkits and the sections
@@ -680,6 +680,11 @@ def open_tools(context: ToolContext, spec: EngineSpec) -> TurnTools:
     engine's CLI waits on one MCP call long enough for the trader to answer.
     An engine with web tools of its own uses them while the chat allows the
     web, and is never offered OpenAlgo's.
+
+    With ``orders`` false the bridge offers no order tool, while the prompt
+    reads as it would with them: Codex keeps a thread's first instructions and
+    is given changed ones as a new message, so one quick message must not
+    change them.
 
     Raises:
         EngineRefusal: 500 when the bridge could not be opened.
@@ -691,7 +696,9 @@ def open_tools(context: ToolContext, spec: EngineSpec) -> TurnTools:
         context = replace(context, web_search_enabled=False)
     try:
         bridge = bridge_host.open_session(
-            context, ask_trader=ask_trader, defer_tools=bool(spec.confinement.lookup_tools)
+            context if orders else replace(context, trading_enabled=False),
+            ask_trader=ask_trader,
+            defer_tools=bool(spec.confinement.lookup_tools),
         )
     except bridge_host.BridgeUnavailable as exc:
         raise EngineRefusal(exc.sentence, status=500, kind=ErrorKind.INTERNAL) from None
@@ -700,7 +707,11 @@ def open_tools(context: ToolContext, spec: EngineSpec) -> TurnTools:
     except BaseException:
         bridge.close()
         raise
-    order_tools = any(bridge.gate(name) is RequestKind.ORDER for name in bridge.tool_names)
+    order_tools = (
+        any(bridge.gate(name) is RequestKind.ORDER for name in bridge.tool_names)
+        if orders
+        else ask_trader and builder.effective_tool_switches(context).trading
+    )
     return TurnTools(
         bridge=bridge,
         sections=sections,
@@ -801,8 +812,12 @@ def claim(
     effort: str | None,
     sign_in_command: str | None,
     tools: TurnTools | None = None,
+    model: str | None = None,
 ) -> engine_run.EngineRun:
     """Claim the turn, then pin the conversation to its engine under the claim.
+
+    ``model`` runs the turn on another model of the engine than the row's,
+    the quick one.
 
     The run owns ``tools.bridge`` once claimed; on any refusal here the bridge
     is closed.
@@ -821,7 +836,7 @@ def claim(
     """
     bridge = tools.bridge if tools is not None else None
     try:
-        run, store = _claim(turn, conversation_id, message, effort, sign_in_command, tools)
+        run, store = _claim(turn, conversation_id, message, effort, sign_in_command, tools, model)
     except BaseException:
         if bridge is not None:
             bridge.close()
@@ -843,6 +858,7 @@ def _claim(
     effort: str | None,
     sign_in_command: str | None,
     tools: TurnTools | None,
+    model: str | None = None,
 ) -> tuple[engine_run.EngineRun, _SessionStore]:
     title = turn.spec.title
     try:
@@ -851,7 +867,7 @@ def _claim(
             conversation_id=conversation_id,
             message=prompts.with_turn_context(message, now=datetime.now(builder.IST)),
             system_prompt=system_prompt(tools=tools),
-            model=turn.target.model,
+            model=model or turn.target.model,
             effort=effort,
             session_id=turn.session_id,
             sign_in_command=sign_in_command,

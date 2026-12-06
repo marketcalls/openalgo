@@ -483,6 +483,19 @@ class Compaction(Frame):
 
 
 @dataclass(frozen=True, slots=True)
+class QuickModel(Frame):
+    """The provider's quick model answers this message, not the model chosen.
+
+    Attributes:
+        model: The quick model's name, as the picker shows it.
+    """
+
+    FRAME_TYPE: ClassVar[str] = "quick_model"
+
+    model: str
+
+
+@dataclass(frozen=True, slots=True)
 class Error(Frame):
     """The run failed. No further frames follow except a :class:`Done`.
 
@@ -535,6 +548,7 @@ FRAME_CLASSES: Mapping[str, type[Frame]] = MappingProxyType(
         Notice.FRAME_TYPE: Notice,
         Usage.FRAME_TYPE: Usage,
         Compaction.FRAME_TYPE: Compaction,
+        QuickModel.FRAME_TYPE: QuickModel,
         Error.FRAME_TYPE: Error,
         Done.FRAME_TYPE: Done,
     }

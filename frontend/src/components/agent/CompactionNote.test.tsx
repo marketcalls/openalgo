@@ -77,3 +77,23 @@ describe('the context reading', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })
 })
+
+describe('the quick model note', () => {
+  it('names the quick model under an answer it gave', () => {
+    render(
+      <Message
+        message={createAgentMessage('assistant', 'Answered.', { quickModel: 'Claude Haiku 5.5' })}
+      />
+    )
+
+    expect(screen.getByTestId('quick-model-note')).toHaveTextContent(
+      'Answered by the quick model, Claude Haiku 5.5'
+    )
+  })
+
+  it('stays out of an answer from the chosen model', () => {
+    render(<Message message={createAgentMessage('assistant', 'Answered.')} />)
+
+    expect(screen.queryByTestId('quick-model-note')).not.toBeInTheDocument()
+  })
+})

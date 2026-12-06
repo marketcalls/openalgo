@@ -36,6 +36,7 @@ class Turn:
     cost_usd: float | None = None
     ttft_ms: int | None = None
     seconds: float = 0.0
+    quick_model: str | None = None
 
 
 @dataclass
@@ -178,6 +179,7 @@ def summarize(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "output_tokens": sum(int(row["output_tokens"]) for row in rows),
         "cached_tokens": sum(int(row["cached_tokens"]) for row in rows),
         "cost_usd": round(sum(costs), 4) if costs else None,
+        "quick_turns": sum(1 for row in rows if row.get("quick_model")),
         "seconds_median": round(statistics.median(seconds), 2),
         "seconds_p90": round(seconds[min(len(seconds) - 1, int(len(seconds) * 0.9))], 2),
         "seconds_total": round(sum(seconds), 1),

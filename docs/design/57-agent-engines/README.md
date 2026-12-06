@@ -1529,8 +1529,12 @@ documents.
 - **Review checklist** (in the guide): https and a stable host; median
   `initialize` under 2 s and tool calls under 5 s from India (NSE's stalls
   are the reason); `read` tools that truly change nothing; write tools named
-  for what they do; `use_for` and `caveats` within the prompt budget;
-  disclaimer and terms present; logo rules met; a support contact that
+  for what they do; `use_for` and `caveats` within the prompt budget, with
+  `caveats` naming what a trader might expect from the publisher that the
+  server does not hold (the model is told not to call a server or list its
+  tools for anything its line does not name, and a caveat makes that line
+  plain); disclaimer and terms
+  present; logo rules met; a support contact that
   answers.
 - **Delisting.** A module whose server stalls or misbehaves can be switched
   off by default or removed in a release, with a changelog stanza naming why.
@@ -1907,6 +1911,14 @@ Both new frames follow the wire rule: every field on every frame
 
 Neither ends the stream, unlike `confirm`. `usage.billing` gains `"engine"`.
 Both frames are recorded in `ag_message.notices` by `_TurnRecorder`.
+
+With the quick model on, a simple message on a row that names its model runs
+on the engine's fast model of the same vendor (Claude Code's `--model`, Codex's
+`model` on `thread/resume`), without order tools, and the stream carries a
+`quick_model` frame. Every message names its model, so a message that is not
+simple runs on the row's model whatever ran before it. A row on the engine's
+default is never moved. See
+the quick model in [55-agent](../55-agent/README.md).
 
 ### Frontend
 

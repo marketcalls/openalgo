@@ -20,6 +20,7 @@ import blueprints.agent as agent_routes
 from database import agent_db
 from limiter import limiter
 from services.agent import builder, compaction
+from services.agent import settings as agent_settings
 from services.agent import stream as agent_stream
 from services.agent.frames import Compaction, Usage
 from services.agent.prompts import PromptSection, render_sections
@@ -61,7 +62,7 @@ class StubModel:
 @pytest.fixture
 def model(monkeypatch):
     stub = StubModel()
-    monkeypatch.setattr(compaction, "_summary_model", lambda _model_id: stub)
+    monkeypatch.setattr(compaction, "_summary_model", lambda _model_id, _prompt: stub)
     return stub
 
 
@@ -218,21 +219,21 @@ class TestFold:
         assert agent_db.latest_compaction(conversation_id) is None
 
     def test_a_failed_summary_stores_nothing(self, store, monkeypatch):
-        monkeypatch.setattr(compaction, "_summary_model", lambda _m: StubModel(fail=True))
+        monkeypatch.setattr(compaction, "_summary_model", lambda _m, _p: StubModel(fail=True))
         conversation_id, _rows = chat_with(3)
 
         assert compaction.fold(conversation_id, None, keep=1, by=compaction.BY_HAND) is None
         assert agent_db.latest_compaction(conversation_id) is None
 
     def test_an_empty_summary_stores_nothing(self, store, monkeypatch):
-        monkeypatch.setattr(compaction, "_summary_model", lambda _m: StubModel("  "))
+        monkeypatch.setattr(compaction, "_summary_model", lambda _m, _p: StubModel("  "))
         conversation_id, _rows = chat_with(3)
 
         assert compaction.fold(conversation_id, None, keep=1, by=compaction.BY_HAND) is None
 
     def test_a_long_summary_is_cut_to_the_cap(self, store, monkeypatch):
         long = "x" * (compaction.MAX_SUMMARY_CHARS + 500)
-        monkeypatch.setattr(compaction, "_summary_model", lambda _m: StubModel(long))
+        monkeypatch.setattr(compaction, "_summary_model", lambda _m, _p: StubModel(long))
         conversation_id, _rows = chat_with(3)
 
         row = compaction.fold(conversation_id, None, keep=1, by=compaction.BY_HAND)
@@ -330,7 +331,7 @@ class TestInFlight:
     def test_a_turn_waits_for_the_fold_in_flight(self, store, monkeypatch):
         gate = threading.Event()
         stub = StubModel(gate=gate)
-        monkeypatch.setattr(compaction, "_summary_model", lambda _m: stub)
+        monkeypatch.setattr(compaction, "_summary_model", lambda _m, _p: stub)
         conversation_id, _rows = chat_with(compaction.HISTORY_RUNS)
 
         compaction.after_turn(conversation_id, None)
@@ -361,7 +362,7 @@ class TestInFlight:
         assert row["notices"][0]["first_kept_message_id"] == rows[-1][0]
 
     def test_a_fold_by_hand_that_fails_says_so(self, store, monkeypatch):
-        monkeypatch.setattr(compaction, "_summary_model", lambda _m: StubModel(fail=True))
+        monkeypatch.setattr(compaction, "_summary_model", lambda _m, _p: StubModel(fail=True))
         conversation_id, _rows = chat_with(3)
 
         assert compaction.fold_now(conversation_id, None) == (None, "failed")
@@ -646,9 +647,124 @@ class TestCompactRoute:
 
     def test_a_failed_summary_is_a_provider_error(self, routes, monkeypatch):
         monkeypatch.setattr(agent_routes.builder, "resolve_model", lambda _model_id: object())
-        monkeypatch.setattr(compaction, "_summary_model", lambda _m: StubModel(fail=True))
+        monkeypatch.setattr(compaction, "_summary_model", lambda _m, _p: StubModel(fail=True))
         conversation_id, _rows = chat_with(3)
 
         status, body = self.post(routes, conversation_id)
 
         assert status == 502 and body["kind"] == "provider"
+
+
+SUMMARY_MODEL = compaction._summary_model
+
+
+class TestQuickModel:
+    @pytest.fixture
+    def quick(self, routes, monkeypatch) -> dict:
+        row, error = agent_db.create_model(
+            {
+                "provider_kind": "openai",
+                "model_name": "gpt-test-mini",
+                "display_name": "GPT test mini",
+                "default_reasoning_effort": "off",
+            }
+        )
+        assert row is not None, error
+        assert agent_db.record_model_test(row["id"], True) == (True, None)
+        agent_settings.update({agent_settings.KEY_QUICK_MODEL: True})
+        default = agent_db.get_default_model()
+        assert default is not None
+        current = types.SimpleNamespace(
+            id=default.id, provider_kind="openai", model_name="gpt-test", base_url=None
+        )
+        monkeypatch.setattr(agent_routes.builder, "resolve_model", lambda _model_id: current)
+        return row
+
+    def built(self, routes, monkeypatch) -> list[tuple[Any, dict]]:
+        calls: list[tuple[Any, dict]] = []
+
+        def build_agent(context, **kwargs):
+            calls.append((context, kwargs))
+            return object()
+
+        monkeypatch.setattr(agent_routes.builder, "build_agent", build_agent)
+        return calls
+
+    def post(self, routes, message: str) -> list[dict]:
+        response = routes.client.post(
+            f"{API}/chat/stream", json={"message": message, "trading_enabled": True}
+        )
+        assert response.status_code == 200, response.get_data(as_text=True)
+        return frames_of(response.get_data(as_text=True))
+
+    def test_a_simple_message_runs_on_the_quick_row_without_order_tools(
+        self, routes, quick, monkeypatch
+    ):
+        calls = self.built(routes, monkeypatch)
+
+        frames = self.post(routes, "What is a covered call?")
+
+        assert {"type": "quick_model", "model": "GPT test mini"} in frames
+        ((context, kwargs),) = calls
+        assert kwargs["model_id"] == quick["id"] and kwargs["reasoning_effort"] == "off"
+        assert context.trading_enabled is False
+
+    def test_a_message_that_could_place_an_order_runs_on_the_model_asked_for(
+        self, routes, quick, monkeypatch
+    ):
+        calls = self.built(routes, monkeypatch)
+
+        frames = self.post(routes, "Buy 1 SBIN at market")
+
+        assert "quick_model" not in [frame["type"] for frame in frames]
+        ((context, kwargs),) = calls
+        assert kwargs["model_id"] is None
+        assert context.trading_enabled is True
+
+    def summary_models(self, quick, monkeypatch, window: int | None) -> tuple[list[Any], Any, Any]:
+        from services.agent import quick_model
+
+        current = builder.resolve_model(None)
+        quick_row = types.SimpleNamespace(id=quick["id"], model_name="gpt-test-mini")
+        monkeypatch.setattr(
+            builder,
+            "resolve_model",
+            lambda model_id: quick_row if model_id == quick["id"] else current,
+        )
+        monkeypatch.setattr(quick_model, "_window", lambda _model: window)
+        built: list[Any] = []
+
+        def build_model(resolved, **_kwargs):
+            built.append(resolved)
+            return types.SimpleNamespace(request_params={})
+
+        monkeypatch.setattr(builder, "build_model", build_model)
+        return built, current, quick_row
+
+    def test_the_summary_is_written_by_the_quick_row(self, routes, quick, monkeypatch):
+        built, _current, quick_row = self.summary_models(quick, monkeypatch, 128_000)
+
+        SUMMARY_MODEL(None, "Turns to add: ...")
+
+        assert built == [quick_row]
+
+    @pytest.mark.parametrize("window", [None, 4_000])
+    def test_a_summary_the_quick_row_may_not_fit_is_written_by_the_chosen_model(
+        self, routes, quick, monkeypatch, window
+    ):
+        built, current, _quick_row = self.summary_models(quick, monkeypatch, window)
+
+        SUMMARY_MODEL(None, "x" * 20_000)
+
+        assert built == [current]
+
+    def test_with_the_setting_off_no_model_row_is_read_for_it(self, routes, quick, monkeypatch):
+        agent_settings.update({agent_settings.KEY_QUICK_MODEL: False})
+        resolved: list[Any] = []
+        monkeypatch.setattr(agent_routes.builder, "resolve_model", resolved.append)
+        calls = self.built(routes, monkeypatch)
+
+        frames = self.post(routes, "What is a covered call?")
+
+        assert "quick_model" not in [frame["type"] for frame in frames]
+        assert resolved == [] and calls[0][1]["model_id"] is None

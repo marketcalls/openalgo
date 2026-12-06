@@ -150,6 +150,8 @@ export interface AgentMessage {
    * set when the engine condensed its own session during the turn.
    */
   compaction: AgentCompaction | null
+  /** The quick model's name when it answered instead of the model chosen. */
+  quickModel: string | null
   /** True while the turn is still streaming into this message. */
   streaming: boolean
   runId: string | null
@@ -189,6 +191,7 @@ export function createAgentMessage(
     pending: null,
     engineRequests: [],
     compaction: null,
+    quickModel: null,
     streaming: false,
     runId: null,
     sessionId: null,
@@ -539,6 +542,10 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           break
         case 'compaction':
           onCompactionFrame(frame, draft, setMessages)
+          scheduleFlush()
+          break
+        case 'quick_model':
+          draft.quickModel = frame.model
           scheduleFlush()
           break
         case 'usage':

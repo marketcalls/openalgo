@@ -217,6 +217,7 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
   let pending: AgentPendingConfirm | null = null
   let engineRequests: AgentEngineRequest[] = []
   let compaction: AgentCompaction | null = null
+  let quickModel: string | null = null
 
   for (const entry of row.notices ?? []) {
     if (!entry) continue
@@ -288,6 +289,9 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
       case 'compaction':
         compaction = { by: toCompactedBy(entry.by), summary: '' }
         break
+      case 'quick_model':
+        quickModel = toText(entry.model) || null
+        break
     }
   }
 
@@ -315,6 +319,7 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
     pending,
     engineRequests,
     compaction,
+    quickModel,
     streaming: false,
     runId: pending?.runId ?? null,
     sessionId: pending?.sessionId ?? null,

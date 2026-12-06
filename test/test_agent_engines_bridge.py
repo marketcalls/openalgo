@@ -44,10 +44,15 @@ def _bridge_threads():
 
 @pytest.fixture
 def switches(monkeypatch):
-    """The database's trading and connector switches, set by the test."""
+    """The database's trading and connector switches, set by the test, over one
+    read of the connectors: the registry's cache can expire between two builds."""
     from services.agent import builder
 
+    from services.agent.mcp import registry
+
     state = {"trading": False, "mcp": False}
+    pinned = registry.connectors()
+    monkeypatch.setattr(registry, "connectors", lambda: pinned)
     monkeypatch.setattr(builder.settings, "is_trading_enabled", lambda **_k: state["trading"])
     monkeypatch.setattr(builder.settings, "is_mcp_enabled", lambda **_k: state["mcp"])
     monkeypatch.setattr("services.agent.mcp.registry.servers_for_surface", lambda surface: ("nse",))
