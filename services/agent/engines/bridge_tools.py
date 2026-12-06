@@ -96,7 +96,9 @@ class BridgeTools:
 
     ``gated`` names the functions that run only once the trader allows them.
     ``toolkits`` are the toolkits the functions belong to, told the turn's run id
-    once it is known so their audit rows carry it.
+    once it is known so their audit rows carry it. With ``directory``, the
+    functions outside the core are offered through ``describe_tools`` and
+    ``call_tool`` (:mod:`services.agent.tool_directory`).
     """
 
     def __init__(
@@ -105,13 +107,22 @@ class BridgeTools:
         extras: Iterable[ExtraTool],
         gated: Mapping[str, RequestKind] | None = None,
         toolkits: Iterable[Any] = (),
+        *,
+        directory: bool = False,
     ) -> None:
         self._toolkits = tuple(toolkits)
         self._functions = dict(functions)
-        self._extras = {tool.name: tool for tool in extras if tool.name not in self._functions}
         self._gated = {
             name: kind for name, kind in (gated or {}).items() if name in self._functions
         }
+        extras = list(extras)
+        if directory:
+            from services.agent import tool_directory
+
+            self._functions, behind = tool_directory.split(self._functions, self._gated)
+            if behind:
+                extras.extend(_directory_tools(behind))
+        self._extras = {tool.name: tool for tool in extras if tool.name not in self._functions}
 
     def gate(self, name: str) -> RequestKind | None:
         """The kind of request ``name`` needs before it runs, or None for a tool that just runs."""
@@ -169,10 +180,40 @@ class BridgeTools:
         function = self._functions.get(name)
         if function is None:
             return ToolOutcome(UNKNOWN_TOOL.format(name=name[:80]), is_error=True)
-        return _run_function(function, arguments)
+        return run_function(function, arguments)
 
 
-def _run_function(function: Function, arguments: dict[str, Any]) -> ToolOutcome:
+def _directory_tools(directory: Any) -> tuple[ExtraTool, ExtraTool]:
+    from services.agent import tool_directory
+
+    def describe(arguments: dict[str, Any]) -> ToolOutcome:
+        names = arguments.get("names")
+        return directory.describe(names if isinstance(names, list) else [])
+
+    def call(arguments: dict[str, Any]) -> ToolOutcome:
+        inner = arguments.get("arguments")
+        return directory.call(
+            str(arguments.get("name") or ""), inner if isinstance(inner, dict) else {}
+        )
+
+    return (
+        ExtraTool(
+            tool_directory.DESCRIBE_TOOL,
+            directory.describe_description(),
+            tool_directory.DESCRIBE_SCHEMA,
+            describe,
+        ),
+        ExtraTool(
+            tool_directory.CALL_TOOL,
+            tool_directory.CALL_DESCRIPTION,
+            tool_directory.CALL_SCHEMA,
+            call,
+        ),
+    )
+
+
+def run_function(function: Function, arguments: dict[str, Any]) -> ToolOutcome:
+    """Run one prepared agno function outside an agno run. Never raises for the tool's own failure."""
     from agno.exceptions import AgentRunException
     from agno.utils.functions import get_function_call
 
@@ -286,7 +327,11 @@ def prepared_functions(
 
 
 def engine_tools(
-    context: ToolContext, extra_tools: Iterable[ExtraTool] = (), *, approvals: bool = False
+    context: ToolContext,
+    extra_tools: Iterable[ExtraTool] = (),
+    *,
+    approvals: bool = False,
+    directory: bool = False,
 ) -> BridgeTools:
     """The tools of one engine turn, for ``context``.
 
@@ -295,6 +340,8 @@ def engine_tools(
         extra_tools: Offered beside the toolkits.
         approvals: The turn can ask the trader, so the order tools (while
             trading is on) and ``request_mcp_action`` are offered, gated.
+        directory: Offer the tools outside the core through ``describe_tools``
+            and ``call_tool``, for an engine with no tool lookup of its own.
 
     Raises:
         RuntimeError: agno is not installed.
@@ -303,4 +350,4 @@ def engine_tools(
 
     toolkits = builder.run_toolkits(context, engine=True, orders=approvals)
     functions, gated = prepared_functions(toolkits, approvals=approvals)
-    return BridgeTools(functions, extra_tools, gated, toolkits)
+    return BridgeTools(functions, extra_tools, gated, toolkits, directory=directory)
