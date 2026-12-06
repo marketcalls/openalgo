@@ -85,7 +85,7 @@ from services.agent.engines import discovery as engine_discovery
 from services.agent.engines import run as engine_run
 from services.agent.engines.chat import ENGINE_MODEL_REFUSED, ENGINE_PROVIDER_KIND
 from services.agent.engines.spec import EngineSpec, UnknownEngine, current_platform, get_spec
-from services.agent.frames import SSE_HEADERS, Compaction, QuickModel, sse
+from services.agent.frames import SSE_HEADERS, Compaction, QuickModel, Steered, sse
 from services.agent.providers import litellm_model_id, reasoning_capable
 from services.agent.safety import audit
 from services.agent.tools import ToolContext
@@ -3081,6 +3081,34 @@ def delete_queued_message(conversation_id: int, queued_id: int):
     return _ok({"data": agent_db.list_queued(conversation_id)})
 
 
+@agent_bp.route(
+    "/api/conversations/<int:conversation_id>/queue/<int:queued_id>/steer", methods=["POST"]
+)
+@check_session_validity
+@_api_limit
+def steer_queued_message(conversation_id: int, queued_id: int):
+    """Send a waiting question into the answer running now, if its engine can take one.
+
+    ``steered`` false leaves it waiting: no answer runs, it runs on an API
+    model, or its engine cannot take a message now. Once sent it no longer
+    waits; the answer's stream says when the engine took it in.
+    """
+    username, _row, error = _resolve_conversation(conversation_id)
+    if error:
+        return error
+    turn = live_turns.running(conversation_id, username)
+    run_id = turn.run_id if turn is not None and not turn.stopping else None
+    if not run_id or not engine_run.is_engine_run(run_id):
+        return _ok({"steered": False, "data": agent_db.list_queued(conversation_id)})
+    item = agent_db.take_queued(conversation_id, queued_id)
+    if item is None:
+        return _error("That message is no longer waiting", 404)
+    steered = engine_run.steer_run(run_id, item["content"])
+    if not steered:
+        agent_db.restore_queued(item)
+    return _ok({"steered": steered, "data": agent_db.list_queued(conversation_id)})
+
+
 @agent_bp.route("/api/conversations/<int:conversation_id>/live", methods=["POST"])
 @check_session_validity
 @_api_limit
@@ -3407,6 +3435,16 @@ class _TurnRecorder:
         """The assistant's prose for this turn."""
         return "".join(self.text)
 
+    def restart(self) -> None:
+        """Begin the answer again, for what follows a message sent mid-answer."""
+        self.text = []
+        self.tools = []
+        self.notices = []
+        self._viz = []
+        self._ui = []
+        self._usage = None
+        self._open = {}
+
     def sidecar(self) -> list[dict[str, Any]]:
         """Everything that belongs beside the prose, in the order it happened."""
         entries = list(self.notices)
@@ -3467,7 +3505,11 @@ def _record_stream(
         for chunk in chunks:
             if chunk.startswith("data: "):
                 try:
-                    recorder.observe(json.loads(chunk[6:]))
+                    payload = json.loads(chunk[6:])
+                    if payload.get("type") == Steered.FRAME_TYPE:
+                        chunk = _store_steer(recorder, conversation_id, payload)
+                    else:
+                        recorder.observe(payload)
                 except (ValueError, TypeError):
                     # A frame the recorder cannot read still reaches the client.
                     # The transcript is worth less than the answer.
@@ -3615,6 +3657,39 @@ def _drain_queue(conversation_id: int, username: str) -> bool:
     return False
 
 
+def _store_answer(recorder: _TurnRecorder, conversation_id: int) -> dict | None:
+    """Write the answer the recorder holds, when it has anything; its row, or None."""
+    if not recorder.has_content():
+        return None
+    row, _error = agent_db.add_message(
+        conversation_id,
+        "assistant",
+        recorder.content(),
+        tools=recorder.tools or None,
+        notices=recorder.sidecar() or None,
+    )
+    return row
+
+
+def _store_steer(recorder: _TurnRecorder, conversation_id: int, payload: dict[str, Any]) -> str:
+    """Store the answer so far, then the message sent mid-answer; the frame, with both rows.
+
+    What the engine writes next is a new answer, so the chat reads the same
+    whether it was followed live or opened later.
+    """
+    content = str(payload.get("content") or "")
+    answer = _store_answer(recorder, conversation_id)
+    recorder.restart()
+    question, _error = agent_db.add_message(conversation_id, "user", content)
+    return sse(
+        Steered(
+            content=content,
+            message_id=question["id"] if question else "",
+            answer_id=answer["id"] if answer else "",
+        )
+    )
+
+
 def _persist_turn(recorder: _TurnRecorder, conversation_id: int, username: str) -> None:
     """Write the finished turn, and bind the conversation to its agno session.
 
@@ -3628,14 +3703,7 @@ def _persist_turn(recorder: _TurnRecorder, conversation_id: int, username: str) 
                 agent_db.update_conversation(
                     conversation_id, username, agno_session_id=recorder.session_id
                 )
-        if recorder.has_content():
-            agent_db.add_message(
-                conversation_id,
-                "assistant",
-                recorder.content(),
-                tools=recorder.tools or None,
-                notices=recorder.sidecar() or None,
-            )
+        _store_answer(recorder, conversation_id)
     except Exception:
         logger.exception("Could not persist the agent turn for conversation %s", conversation_id)
 

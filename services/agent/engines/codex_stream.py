@@ -92,7 +92,10 @@ from services.agent.frames import (
     Error,
     ErrorKind,
     Frame,
+    Notice,
+    NoticeLevel,
     Reasoning,
+    Steered,
     Token,
     ToolEnd,
     ToolStart,
@@ -328,6 +331,10 @@ def tools_missing(title: str) -> str:
         f"{title} could not reach OpenAlgo's tools, so OpenAlgo stopped the reply before "
         "it answered without them. Try again."
     )
+
+
+def steer_refused(title: str) -> str:
+    return f"{title} did not take the message you sent mid-answer. Send it again once it is done."
 
 
 def not_confined(title: str) -> str:
@@ -615,6 +622,10 @@ class CodexStream:
         self._instructing = False
         self._turn_sent = False
         self._turn_id: str | None = None
+        # Messages sent mid-answer, by the id of the ``turn/steer`` that carries
+        # each. Kept out of the request deadlines: a slow answer leaves the
+        # message's fate open rather than stopping the reply.
+        self._steers: dict[int, str] = {}
         self._bridge_state: str | None = None
         self._bridge_until: float | None = None
         self._early: list[tuple[str, dict[str, Any]]] = []
@@ -718,6 +729,22 @@ class CodexStream:
             )
         ]
 
+    def steer(self, text: str, now: float) -> list[bytes] | None:
+        if self._ended or self._stopping or self._thread_id is None or self._turn_id is None:
+            return None
+        request_id = self._take_id()
+        self._steers[request_id] = text
+        params = {
+            "threadId": self._thread_id,
+            "input": [{"type": "text", "text": text}],
+            "expectedTurnId": self._turn_id,
+        }
+        return [
+            self._line(
+                {"jsonrpc": "2.0", "id": request_id, "method": "turn/steer", "params": params}
+            )
+        ]
+
     def on_exit(self, returncode: int | None) -> list[Frame]:
         if self._ended:
             return []
@@ -782,6 +809,8 @@ class CodexStream:
 
     def _reply(self, message: Mapping[str, Any]) -> Step:
         request_id = message.get("id")
+        if type(request_id) is int and request_id in self._steers:
+            return self._steer_answered(self._steers.pop(request_id), message)
         entry = self._waiting.pop(request_id, None) if type(request_id) is int else None
         if entry is None:
             return Step()
@@ -809,6 +838,14 @@ class CodexStream:
         if method == "turn/start":
             return self._turn_started(result)
         return Step()
+
+    def _steer_answered(self, text: str, message: Mapping[str, Any]) -> Step:
+        if "error" in message:
+            logger.info(f"{self._spec.title} did not take a message sent mid-answer")
+            return Step(
+                [Notice(level=NoticeLevel.WARNING, message=steer_refused(self._spec.title))]
+            )
+        return Step([Steered(content=text)])
 
     @property
     def _bridge_name(self) -> str | None:
