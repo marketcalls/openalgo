@@ -70,15 +70,16 @@ def for_engine(
 ) -> Quick | None:
     """The engine's quick model for this message, or None to keep ``current``.
 
-    A row on the engine's own default model counts as not quick.
+    None for a row on the engine's own default (``current`` empty): its next
+    message names no model, so a resumed session could stay on the quick one.
     """
-    if not settings.is_quick_model_enabled():
+    if not current or not settings.is_quick_model_enabled():
         return None
     known = engine_models.known_models(spec)
     signals = _signals(conversation_id)
     route = turn_route.route(
         message,
-        current=current or "",
+        current=current,
         options=[model.id for model in known],
         prior_turn_used_tools=signals.prior_turn_used_tools,
         context_tokens=signals.context_tokens,

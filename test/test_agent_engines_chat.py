@@ -1316,3 +1316,12 @@ class TestQuickModel:
         assert "quick_model" not in kinds(parse(text))
         argv = turn_dumps(engines.home)[-1]["argv"]
         assert argv[argv.index("--model") + 1] == "claude-opus-5-5"
+
+    def test_a_row_on_the_engine_default_is_never_moved(self, client, engines, ready):
+        agent_settings.update({agent_settings.KEY_QUICK_MODEL: True})
+
+        status, _response, text = send(client, ready["id"], message="What is a covered call?")
+
+        assert status == 200
+        assert "quick_model" not in kinds(parse(text))
+        assert "--model" not in turn_dumps(engines.home)[-1]["argv"]
