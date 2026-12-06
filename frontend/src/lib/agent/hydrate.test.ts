@@ -52,6 +52,20 @@ describe('hydrateMessages', () => {
     expect(chosen.quickModel).toBeNull()
   })
 
+  it('names the backup model that answered for the engine, and why', () => {
+    const [backup] = hydrateMessages([
+      storedMessage({
+        notices: [
+          { type: 'backup_model', model: 'GPT Test', reason: 'Claude Code is signed out.' },
+        ],
+      }),
+    ])
+    const [engine] = hydrateMessages([storedMessage({ id: 2 })])
+
+    expect(backup.backup).toEqual({ model: 'GPT Test', reason: 'Claude Code is signed out.' })
+    expect(engine.backup).toBeNull()
+  })
+
   it('keeps the questions a stored turn asked', () => {
     const [message] = hydrateMessages([
       storedMessage({

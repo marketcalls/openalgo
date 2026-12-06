@@ -745,6 +745,7 @@ We do not use `arun`. There is no asyncio anywhere in this module.
 | `notice` | `level`, `message` |
 | `usage` | `input_tokens`, `output_tokens`, `total_tokens`, `cached_tokens`, `reasoning_tokens`, `cost_usd`, `billing`, `model`, `ttft_ms` |
 | `quick_model` | `model` (the quick model's name, when it answers instead of the chosen one) |
+| `backup_model` | `model`, `reason` (the backup's name and the engine's sentence, when the backup answers for an engine) |
 | `question` | `id`, `questions: [{question, header?, multiSelect?, options: [{label, description?}]}]` (see **Asking the trader**) |
 | `error` | `message`, `kind` |
 | `done` | `reason` (`stop`/`cancelled`/`incomplete`) |
@@ -1206,6 +1207,40 @@ the switch under AI in Agent settings.
 - *Summaries.* With the switch on, a chat's summary is written by the same
   quick row when the prompt, counted at three characters a token, fits 60% of
   its known window.
+
+**An engine chat can fall back to a backup model** (`services/agent/backup_model.py`,
+`_engine_or_backup` and `_signed_out_backup` in `blueprints/agent.py`). Off by
+default; the `backup_model_id` setting is the model row chosen under AI in
+Agent settings. The settings route refuses an engine row, an unknown row and a
+switched-off one; a chosen row deleted later reads as off.
+
+- *When.* An engine reports its plan's usage limit as an `error` of kind
+  `limit` (Claude Code's `rate_limit_event` with `status: rejected` or its
+  `usage_limit_reached` api error, Codex's `usageLimitExceeded`), and a lost
+  sign-in as kind `signed_out`, before the turn or during it. Either one, before
+  the engine sent a `token`, `reasoning`, `tool_start`, `viz`, `ui` or
+  `engine_request` frame, hands the message to the backup in the same chat.
+  Past those frames the failure stays the engine's, so an answer is never half
+  one model's and half another's.
+- *What it runs.* The backup is an API run built like any other, but with
+  `trading_enabled` off, so no order tool is offered, and with a session of its
+  own. Its prompt carries the chat so far (`history_section`: the newest
+  messages, up to 40 and 24,000 characters, 4,000 each) as a pinned
+  transcript framed as a record, not instructions. The spend limit applies. A
+  backup that cannot take the message (an image or PDF it does not read, a
+  model that no longer resolves, the spend limit) leaves the engine's own
+  error.
+- *What the trader sees.* The stream carries a `backup_model` frame (`model`,
+  `reason`: the engine's own sentence) after `start`, stored in the answer's
+  notices, and the answer names the backup under it and says it cannot place
+  orders.
+- *Afterwards.* The chat stays the engine's. Its next message tries the
+  engine again, and `carryover` puts what the backup answered since the
+  engine's own last answer in front of that message, since the engine's
+  session never saw those turns. The stored message stays as the trader wrote
+  it.
+- *Stop.* One cancel (`_TurnCancel`) follows the turn: the engine's run, then
+  the backup's once its run id is known.
 
 ### Argument normalisation
 
