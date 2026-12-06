@@ -20,8 +20,9 @@ title only.
 
 from __future__ import annotations
 
+import base64
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
@@ -33,11 +34,12 @@ from database.agent_db import AgProviderModel
 from services.agent import builder, prompts
 from services.agent import settings as agent_settings
 from services.agent import stream as agent_stream
+from services.agent.attachments import Attachment, with_text_files
 from services.agent.engines import bridge_host, confinement, discovery
 from services.agent.engines import run as engine_run
 from services.agent.engines.approvals import RequestKind
 from services.agent.engines.spec import EngineSpec, UnknownEngine, get_spec
-from services.agent.engines.turn import TurnRequest
+from services.agent.engines.turn import TurnImage, TurnRequest
 from services.agent.frames import COMPACTED_BY_ENGINE, ErrorKind
 from services.agent.safety import audit
 from services.agent.tools import ToolContext
@@ -578,7 +580,6 @@ def check_turn(
     row: AgProviderModel,
     *,
     surface: str,
-    has_attachments: bool,
     conversation_id: int | None,
 ) -> EngineTurn:
     """Every refusal of an engine chat turn that comes before its claim.
@@ -586,7 +587,6 @@ def check_turn(
     Args:
         row: The engine row the request resolved to.
         surface: The request's surface.
-        has_attachments: Whether the request carries any attachment.
         conversation_id: The existing conversation, or None for a new one.
 
     Raises:
@@ -595,7 +595,7 @@ def check_turn(
             signed out; 409 for a conversation that runs on something else.
         SQLAlchemyError: A saved switch or pin could not be read.
     """
-    if surface != "chat" or has_attachments:
+    if surface != "chat":
         raise EngineRefusal(CHAT_ONLY, kind=ErrorKind.INPUT)
     spec, target = _spec_of(row)
     refusal = turn_refusal(spec)
@@ -851,11 +851,13 @@ def claim(
     sign_in_command: str | None,
     tools: TurnTools | None = None,
     model: str | None = None,
+    files: Sequence[Attachment] = (),
 ) -> engine_run.EngineRun:
     """Claim the turn, then pin the conversation to its engine under the claim.
 
     ``model`` runs the turn on another model of the engine than the row's,
-    the quick one.
+    the quick one. ``files`` are the message's accepted attachments: a text
+    file's block joins the message and an image goes beside it.
 
     The run owns ``tools.bridge`` once claimed; on any refusal here the bridge
     is closed.
@@ -874,7 +876,9 @@ def claim(
     """
     bridge = tools.bridge if tools is not None else None
     try:
-        run, store = _claim(turn, conversation_id, message, effort, sign_in_command, tools, model)
+        run, store = _claim(
+            turn, conversation_id, message, effort, sign_in_command, tools, model, files=files
+        )
     except BaseException:
         if bridge is not None:
             bridge.close()
@@ -899,6 +903,7 @@ def _claim(
     model: str | None = None,
     *,
     compact: bool = False,
+    files: Sequence[Attachment] = (),
 ) -> tuple[engine_run.EngineRun, _SessionStore]:
     title = turn.spec.title
     try:
@@ -907,7 +912,10 @@ def _claim(
             conversation_id=conversation_id,
             message=""
             if compact
-            else prompts.with_turn_context(message, now=datetime.now(builder.IST)),
+            else prompts.with_turn_context(
+                with_text_files(message, files), now=datetime.now(builder.IST)
+            ),
+            images=_images(files),
             system_prompt=system_prompt(tools=tools),
             model=model or turn.target.model,
             effort=effort,
@@ -966,7 +974,7 @@ def compact_now(
             engine slot is taken.
         SQLAlchemyError: The pin could not be read or written.
     """
-    turn = check_turn(row, surface="chat", has_attachments=False, conversation_id=conversation_id)
+    turn = check_turn(row, surface="chat", conversation_id=conversation_id)
     title = turn.spec.title
     if turn.session_id is None:
         raise EngineRefusal(
@@ -1012,6 +1020,14 @@ def _compacted(
         )
         return Compacted(None, COMPACT_NOT_SAVED.format(title=title))
     return Compacted(stored)
+
+
+def _images(files: Sequence[Attachment]) -> tuple[TurnImage, ...]:
+    return tuple(
+        TurnImage(item.mime, base64.b64encode(item.data).decode("ascii"))
+        for item in files
+        if item.kind == "image"
+    )
 
 
 def _pin(turn: EngineTurn, conversation_id: int) -> int:

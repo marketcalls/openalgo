@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentModel, ChatMessage, Conversation } from '@/api/agent'
 import type { AgentFrame, AgentStreamRequest } from '@/lib/agent/stream'
 import { claudeSnapshot, engineModelRow, listing, modelRow } from '@/test/engineFixtures'
-import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
+import { fireEvent, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import { ENGINE_COMPACTION_HINT, ENGINE_COMPACTION_TITLE } from '@/components/agent/CompactionNote'
 import { COMPACT_NOW } from '@/components/agent/ContextReading'
 import AgentChat from './AgentChat'
@@ -406,6 +406,25 @@ describe('AgentChat engine conversations', () => {
     const readings = await screen.findAllByTestId('context-reading')
     expect(readings[0]).toHaveTextContent('Context 12K (6% of 200K)')
     expect(screen.getByLabelText('Message the agent')).toHaveValue('')
+  })
+
+  it('sends a pasted image with the first message of an engine chat', async () => {
+    replies = [{ type: 'done', reason: 'stop' }]
+    const user = userEvent.setup()
+    wrap(<AgentChat />)
+    await pickClaudeCode()
+
+    fireEvent.paste(screen.getByLabelText('Message the agent'), {
+      clipboardData: {
+        files: [new File(['png bytes'], 'levels.png', { type: 'image/png' })],
+        types: ['Files'],
+      },
+    })
+    expect(await screen.findByText('levels.png')).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Message the agent'), 'Read these levels{Enter}')
+
+    await waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]).toMatchObject({ model_id: 2, attachments: [{ name: 'levels.png' }] })
   })
 
   it('compacts an engine chat from its context reading', async () => {

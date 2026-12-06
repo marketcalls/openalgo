@@ -986,7 +986,13 @@ class CodexStream:
             )
         params: dict[str, Any] = {
             "threadId": self._thread_id,
-            "input": [{"type": "text", "text": self._request.message, "text_elements": []}],
+            "input": [
+                {"type": "text", "text": self._request.message, "text_elements": []},
+                *(
+                    {"type": "image", "url": f"data:{image.mime};base64,{image.data}"}
+                    for image in self._request.images
+                ),
+            ],
             "approvalPolicy": APPROVAL_POLICY,
             "approvalsReviewer": REVIEWER,
             "sandboxPolicy": {"type": READ_ONLY},

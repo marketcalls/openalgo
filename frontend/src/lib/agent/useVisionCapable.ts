@@ -51,7 +51,7 @@ import {
   listModels,
   type ProviderKind,
 } from '@/api/agent'
-import { ENGINE_CHAT_ONLY, isEngineModel } from './engines'
+import { isEngineModel } from './engines'
 
 /**
  * The LiteLLM provider prefix each kind resolves to.
@@ -142,7 +142,7 @@ export function useVisionCapable(modelId: number | null | undefined): VisionCapa
   if (!row) return { canSee: true, label: '' }
 
   const label = row.display_name || row.model_name
-  if (isEngineModel(row)) return { canSee: false, label, refusal: ENGINE_CHAT_ONLY }
+  if (isEngineModel(row)) return { canSee: true, label }
 
   // Nothing to check against yet, so nothing is refused. The row's own column
   // is **not** the fallback here: it is the fallback for a model the catalogue

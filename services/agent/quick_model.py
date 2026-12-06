@@ -74,12 +74,18 @@ def _signals(conversation_id: int | None) -> turn_route.Signals | None:
 
 
 def for_engine(
-    spec: EngineSpec, current: str | None, message: str, conversation_id: int | None
+    spec: EngineSpec,
+    current: str | None,
+    message: str,
+    conversation_id: int | None,
+    *,
+    attachments: int = 0,
 ) -> Quick | None:
     """The engine's quick model for this message, or None to keep ``current``.
 
     None for a row on the engine's own default (``current`` empty): its next
     message names no model, so a resumed session could stay on the quick one.
+    ``attachments`` counts the files riding with the message.
     """
     if not current or not settings.is_quick_model_enabled():
         return None
@@ -91,6 +97,7 @@ def for_engine(
         message,
         current=current,
         options=[model.id for model in known],
+        attachments=attachments,
         signals=signals,
         window_of=input_window,
     )

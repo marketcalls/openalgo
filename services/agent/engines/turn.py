@@ -63,6 +63,19 @@ class BridgeMount(Protocol):
 
 
 @dataclass(frozen=True)
+class TurnImage:
+    """An image the trader attached, sent to the engine beside the message.
+
+    Attributes:
+        mime: The media type its bytes sniff as, such as ``image/png``.
+        data: Its bytes, base64-encoded.
+    """
+
+    mime: str
+    data: str
+
+
+@dataclass(frozen=True)
 class TurnRequest:
     """One engine turn, as the chat route asks for it.
 
@@ -70,7 +83,9 @@ class TurnRequest:
         engine_kind: The spec kind, ``claude_code``.
         conversation_id: The ``ag_conversation`` row, or the safety Test's own
             id, which names no row.
-        message: The trader's text for this turn.
+        message: The trader's text for this turn, with the blocks of any
+            text files attached to it.
+        images: The images attached to the message, in order.
         system_prompt: ``prompts.build_engine_system_prompt(...)``.
         user_message_id: The stored ``ag_message`` row of ``message``, carried
             on the ``start`` frame.
@@ -95,13 +110,14 @@ class TurnRequest:
 
     Raises:
         ValueError: A model or session id that could be read as a flag, or a
-            compaction with no session to resume or with tools.
+            compaction with no session to resume, with tools or with images.
     """
 
     engine_kind: str
     conversation_id: int | str
     message: str
     system_prompt: str
+    images: tuple[TurnImage, ...] = ()
     user_message_id: int | str = ""
     model: str | None = None
     effort: str | None = None
@@ -117,8 +133,10 @@ class TurnRequest:
             raise ValueError("bad engine model id")
         if self.session_id is not None and not _SESSION_ID.fullmatch(self.session_id):
             raise ValueError("bad engine session id")
-        if self.compact and (self.session_id is None or self.bridge is not None or self.web):
-            raise ValueError("a compaction resumes a session and has no tools")
+        if self.compact and (
+            self.session_id is None or self.bridge is not None or self.web or self.images
+        ):
+            raise ValueError("a compaction resumes a session and has no tools or images")
 
 
 @dataclass(frozen=True)
