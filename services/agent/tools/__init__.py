@@ -512,6 +512,17 @@ TOOLKITS: list[ToolkitSpec] = [
         ),
     ),
     ToolkitSpec(
+        key="ask",
+        module="services.agent.tools.ask",
+        attr="AskToolkit",
+        surfaces=CHAT_ONLY,
+        order=48,
+        description=(
+            "Ask the trader questions with their likely answers as buttons. The turn ends "
+            "with the questions and their answer is their next message."
+        ),
+    ),
+    ToolkitSpec(
         key="orders",
         module="services.agent.tools.orders",
         attr="OrdersToolkit",

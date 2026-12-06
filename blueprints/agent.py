@@ -85,7 +85,7 @@ from services.agent.engines import discovery as engine_discovery
 from services.agent.engines import run as engine_run
 from services.agent.engines.chat import ENGINE_MODEL_REFUSED, ENGINE_PROVIDER_KIND
 from services.agent.engines.spec import EngineSpec, UnknownEngine, current_platform, get_spec
-from services.agent.frames import SSE_HEADERS, Compaction, QuickModel, Steered, sse
+from services.agent.frames import SSE_HEADERS, Compaction, Question, QuickModel, Steered, sse
 from services.agent.providers import litellm_model_id, reasoning_capable
 from services.agent.safety import audit
 from services.agent.tools import ToolContext
@@ -2806,6 +2806,41 @@ def post_voice_session():
 # ---------------------------------------------------------------------------
 
 
+def _surfaces_arg():
+    """The ``surface`` query argument: ``(surfaces or None, None)``, or ``(None, error)``.
+
+    A page that serves more than one surface asks for them together. `/agent`
+    answers both typed and spoken questions into the same thread list, and
+    listing only one of them hid every spoken session an operator had had.
+    """
+    requested = [part.strip() for part in (request.args.get("surface") or "").split(",")]
+    surfaces = [part for part in requested if part]
+    unknown = [part for part in surfaces if part not in agent_db.SURFACES]
+    if unknown:
+        return None, _error(f"surface must be one of: {', '.join(agent_db.SURFACES)}", 400)
+    return surfaces or None, None
+
+
+@agent_bp.route("/api/conversations/search", methods=["GET"])
+@check_session_validity
+@_api_limit
+def search_conversations():
+    """Questions and answers in the signed-in user's chats that contain ``q``, newest first."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    surface, error = _surfaces_arg()
+    if error:
+        return error
+    try:
+        limit = int(request.args.get("limit", agent_db.SEARCH_LIMIT))
+    except (TypeError, ValueError):
+        return _error("limit must be a whole number", 400)
+    limit = min(max(limit, 1), agent_db.SEARCH_MAX_LIMIT)
+    query = request.args.get("q") or ""
+    return _ok({"data": agent_db.search_messages(username, query, surface=surface, limit=limit)})
+
+
 @agent_bp.route("/api/conversations", methods=["GET"])
 @check_session_validity
 @_api_limit
@@ -2814,16 +2849,9 @@ def list_conversations():
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
-
-    # A page that serves more than one surface asks for them together. `/agent`
-    # answers both typed and spoken questions into the same thread list, and
-    # listing only one of them hid every spoken session an operator had had.
-    requested = [part.strip() for part in (request.args.get("surface") or "").split(",")]
-    surfaces = [part for part in requested if part]
-    unknown = [part for part in surfaces if part not in agent_db.SURFACES]
-    if unknown:
-        return _error(f"surface must be one of: {', '.join(agent_db.SURFACES)}", 400)
-    surface = surfaces or None
+    surface, error = _surfaces_arg()
+    if error:
+        return error
 
     try:
         limit = min(max(int(request.args.get("limit", 100)), 1), 200)
@@ -3004,14 +3032,24 @@ def create_conversation():
 @check_session_validity
 @_api_limit
 def get_conversation(conversation_id: int):
-    """One conversation and its messages, oldest first."""
+    """One conversation and its messages, oldest first.
+
+    ``through`` names an older message to reach back to, as a search result
+    opens the chat on it.
+    """
     username, row, error = _resolve_conversation(conversation_id)
     if error:
         return error
+    raw_through = (request.args.get("through") or "").strip()
+    if raw_through and not raw_through.isdigit():
+        return _error("through must be a message id", 400)
+    through = int(raw_through) if raw_through else None
 
     engine_kind = agent_db.conversation_engine_kinds([conversation_id]).get(conversation_id)
     messages, running = live_turns.read_settled(
-        conversation_id, username, lambda: agent_db.list_messages(conversation_id)
+        conversation_id,
+        username,
+        lambda: agent_db.list_messages(conversation_id, through=through),
     )
     return _ok(
         {
@@ -3433,7 +3471,7 @@ class _TurnRecorder:
         elif kind == "confirm":
             self.paused = True
             self.notices.append(payload)
-        elif kind in ("engine_request", "engine_request_resolved"):
+        elif kind in ("engine_request", "engine_request_resolved", Question.FRAME_TYPE):
             self.notices.append(payload)
         elif kind == "compaction" and not payload.get("message_id"):
             self.notices.append(payload)

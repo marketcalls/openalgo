@@ -65,6 +65,7 @@ import {
   streamAgentFrames,
   type UsageFrame,
 } from './stream'
+import { type AgentQuestionSet, readQuestionSet } from './questions'
 import { type AgentVizItem, OPENUI_VIZ, openUiMarkup, openUiSpec, vizItemFromFrame } from './viz'
 
 /** Fallback cadence where `requestAnimationFrame` is missing, in ms. */
@@ -156,6 +157,8 @@ export interface AgentMessage {
   compaction: AgentCompaction | null
   /** The quick model's name when it answered instead of the model chosen. */
   quickModel: string | null
+  /** What the model asked the trader with `ask_trader`, in the order it asked. */
+  questions: AgentQuestionSet[]
   /** True while the turn is still streaming into this message. */
   streaming: boolean
   runId: string | null
@@ -196,6 +199,7 @@ export function createAgentMessage(
     engineRequests: [],
     compaction: null,
     quickModel: null,
+    questions: [],
     streaming: false,
     runId: null,
     sessionId: null,
@@ -274,7 +278,11 @@ export function withSteer(
 /** The answer so far, closed, or null when it showed nothing. */
 function answerSoFar(draft: AgentMessage, frame: SteeredFrame): AgentMessage | null {
   const stored = storedId(frame.answer_id)
-  const shown = draft.content.trim() !== '' || draft.tools.length > 0 || draft.viz.length > 0
+  const shown =
+    draft.content.trim() !== '' ||
+    draft.tools.length > 0 ||
+    draft.viz.length > 0 ||
+    draft.questions.length > 0
   if (!stored && !shown) return null
   return {
     ...draft,
@@ -283,6 +291,7 @@ function answerSoFar(draft: AgentMessage, frame: SteeredFrame): AgentMessage | n
     notices: [...draft.notices],
     viz: draft.viz.map((item) => ({ ...item })),
     engineRequests: [...draft.engineRequests],
+    questions: [...draft.questions],
     usage: null,
     pending: null,
     streaming: false,
@@ -304,6 +313,7 @@ function onSteeredFrame(
   draft.tools = []
   draft.notices = []
   draft.engineRequests = []
+  draft.questions = []
   draft.compaction = null
   setMessages((prev) => withSteer(prev, draft.id, split))
 }
@@ -622,6 +632,14 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           draft.quickModel = frame.model
           scheduleFlush()
           break
+        case 'question': {
+          const asked = readQuestionSet(frame)
+          if (asked) {
+            draft.questions = [...draft.questions, asked]
+            scheduleFlush()
+          }
+          break
+        }
         case 'steered':
           onSteeredFrame(frame, draft, setMessages)
           scheduleFlush()

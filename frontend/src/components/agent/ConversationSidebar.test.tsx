@@ -1,11 +1,19 @@
 /**
- * The sidebar lists bots with their chats under them, and deleting a
- * conversation that ran on an engine says the engine keeps its own copy.
+ * The sidebar lists bots with their chats under them, finds messages in
+ * them, and deleting a conversation that ran on an engine says the engine
+ * keeps its own copy.
  */
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Bot, Conversation, ListConversationsParams } from '@/api/agent'
+import type {
+  Bot,
+  Conversation,
+  ConversationDetail,
+  ListConversationsParams,
+  MessageHit,
+  SearchMessagesParams,
+} from '@/api/agent'
 import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import { ConversationSidebar, type ConversationSidebarProps } from './ConversationSidebar'
 
@@ -51,6 +59,23 @@ const deskChats = Array.from({ length: 8 }, (_, index) =>
 
 const asked = vi.hoisted(() => [] as Array<ListConversationsParams | undefined>)
 const answering = vi.hoisted(() => new Set<number>())
+const searched = vi.hoisted(() => [] as SearchMessagesParams[])
+const opened = vi.hoisted(() => [] as Array<[number, number | undefined]>)
+
+function hit(conversationId: number, messageId: number, role: MessageHit['role']): MessageHit {
+  return {
+    conversation_id: conversationId,
+    message_id: messageId,
+    role,
+    created_at: '2026-12-04T09:00:00Z',
+    snippet: 'NIFTY closed at 24,500.',
+    match_start: 0,
+    match_length: 5,
+    title: `Chat ${conversationId}`,
+    bot_id: role === 'assistant' ? OPTIONS_DESK.id : null,
+    surface: 'chat',
+  }
+}
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
@@ -67,18 +92,33 @@ vi.mock('@/api/agent', async (importOriginal) => ({
         : [conversation(1, 'On Claude Code', 'claude_code'), conversation(2, 'On GPT')]
     return rows.map((row) => ({ ...row, running: answering.has(row.id) }))
   },
+  searchMessages: async (params: SearchMessagesParams) => {
+    searched.push(params)
+    return [hit(2, 21, 'assistant'), hit(1, 11, 'user')]
+  },
+  getConversation: async (id: number, through?: number): Promise<ConversationDetail> => {
+    opened.push([id, through])
+    return { conversation: conversation(id, `Chat ${id}`), messages: [] }
+  },
 }))
 
 beforeEach(() => {
   asked.length = 0
   answering.clear()
+  searched.length = 0
+  opened.length = 0
 })
 
 const ENGINE_COPY = 'The engine keeps its own copy of this chat'
 
 function renderSidebar(props: Partial<ConversationSidebarProps> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const handlers = { onNewChat: vi.fn(), onSelect: vi.fn(), onEditBot: vi.fn() }
+  const handlers = {
+    onNewChat: vi.fn(),
+    onSelect: vi.fn(),
+    onFocusMessage: vi.fn(),
+    onEditBot: vi.fn(),
+  }
   const view = (next: Partial<ConversationSidebarProps>) => (
     <QueryClientProvider client={client}>
       <ConversationSidebar activeId={null} {...handlers} {...next} />
@@ -189,6 +229,65 @@ describe('ConversationSidebar answering', () => {
     const during = asked.length
     rerender({ activeId: 1, answering: false })
     await waitFor(() => expect(asked.length).toBeGreaterThan(during))
+  })
+})
+
+describe('ConversationSidebar search', () => {
+  it('shows the messages found in place of the bots, each with who wrote it', async () => {
+    const user = userEvent.setup()
+    renderSidebar()
+    await screen.findByText('On GPT')
+
+    await user.type(screen.getByRole('searchbox', { name: 'Search chats' }), 'nifty')
+
+    const found = await screen.findByRole('region', { name: 'Messages found' })
+    expect(within(found).getByText('Messages, 2')).toBeInTheDocument()
+    expect(within(found).getAllByText('NIFTY')[0].tagName).toBe('MARK')
+    expect(within(found).getByText('Options desk:', { exact: false })).toBeInTheDocument()
+    expect(within(found).getByText('You:', { exact: false })).toBeInTheDocument()
+    expect(screen.queryByText('On GPT')).toBeNull()
+    await waitFor(() => expect(searched.at(-1)).toMatchObject({ q: 'nifty' }))
+    expect(searched.map((params) => params.q)).toEqual(['nifty'])
+  })
+
+  it('searches nothing for one letter, and Escape brings the bots back', async () => {
+    const user = userEvent.setup()
+    renderSidebar()
+    const box = await screen.findByRole('searchbox', { name: 'Search chats' })
+
+    await user.type(box, 'n')
+    expect(screen.getByText('On GPT')).toBeInTheDocument()
+
+    await user.type(box, 'i')
+    await screen.findByRole('region', { name: 'Messages found' })
+    await user.keyboard('{Escape}')
+
+    expect(box).toHaveValue('')
+    expect(await screen.findByText('On GPT')).toBeInTheDocument()
+  })
+
+  it('opens another chat far enough back to show the message found', async () => {
+    const user = userEvent.setup()
+    const handlers = renderSidebar({ activeId: 5 })
+    await user.type(await screen.findByRole('searchbox', { name: 'Search chats' }), 'nifty')
+
+    await user.click(await screen.findByRole('button', { name: /^Chat 2/ }))
+
+    await waitFor(() => expect(handlers.onSelect).toHaveBeenCalled())
+    expect(opened).toEqual([[2, 21]])
+    expect(handlers.onSelect.mock.calls[0][0]).toBe(2)
+    expect(handlers.onSelect.mock.calls[0][3]).toBe(21)
+  })
+
+  it('brings a message of the chat on screen into view without opening it again', async () => {
+    const user = userEvent.setup()
+    const handlers = renderSidebar({ activeId: 1 })
+    await user.type(await screen.findByRole('searchbox', { name: 'Search chats' }), 'nifty')
+
+    await user.click(await screen.findByRole('button', { name: /^Chat 1/ }))
+
+    expect(handlers.onFocusMessage).toHaveBeenCalledWith(11)
+    expect(opened).toEqual([])
   })
 })
 

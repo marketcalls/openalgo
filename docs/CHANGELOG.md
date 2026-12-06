@@ -18,6 +18,24 @@ fix, live in [docs/releases](releases/).
   condense an API chat now. Only the bare word is a command; `/compact` with
   words after it is sent to the model as you typed it.
 
+### Agent: it asks with buttons when the decision is yours
+
+- **When the choice is yours**, such as which expiry, how much or which of two
+  plans, the agent asks with a card of questions, its likely answers as buttons
+  and room for your own words.
+- **One tap answers a single question**; several questions are answered
+  together with Send. A reply typed in the box answers the card too.
+- **Your answer is your next message**, so a reloaded chat shows the card and
+  what you chose.
+
+### Agent: find anything you asked or were told in past chats
+
+- **A search box above the bots** finds a question or an answer in any of your
+  chats, newest first, with the words around it and the match marked.
+- **Choosing a result opens that chat on that message**, even one far back in
+  a long chat, and outlines it for a moment.
+- **Escape clears the search** and brings the bots back.
+
 ### Agent: API chats send a third less in tool definitions
 
 An API model chat sent the definition of every tool with every model request:
