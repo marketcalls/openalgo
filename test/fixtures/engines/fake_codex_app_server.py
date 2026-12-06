@@ -165,17 +165,13 @@ def send(message: dict) -> None:
 
 def keep(message: dict) -> None:
     os.makedirs(fake.knob_dir(), exist_ok=True)
-    with open(os.path.join(fake.knob_dir(), "codex-rpc.jsonl"), "a", encoding="utf-8") as handle:
-        handle.write(json.dumps(message) + "\n")
+    fake.append_line(os.path.join(fake.knob_dir(), "codex-rpc.jsonl"), message)
 
 
 def keep_answer(method: str, message: dict) -> None:
     os.makedirs(fake.knob_dir(), exist_ok=True)
     line = {"method": method, "result": message.get("result"), "error": message.get("error")}
-    with open(
-        os.path.join(fake.knob_dir(), "codex-answers.jsonl"), "a", encoding="utf-8"
-    ) as handle:
-        handle.write(json.dumps(line) + "\n")
+    fake.append_line(os.path.join(fake.knob_dir(), "codex-answers.jsonl"), line)
 
 
 def play_noise() -> None:

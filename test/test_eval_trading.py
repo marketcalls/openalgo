@@ -85,6 +85,13 @@ class TestChecks:
             "hist.X.ret_30d_pct 10.23 or hist.X.ret_30d_pct_next 9.39 not in the answer"
         ]
 
+    def test_text_the_answer_must_not_contain_is_a_miss(self):
+        case = {"absent": ["import requests"]}
+        assert score(case, turn("from openalgo import api"), FACTS).passed
+        assert score(case, turn("Import Requests, then post"), FACTS).misses == [
+            "'import requests' in the answer"
+        ]
+
     def test_any_of_the_listed_tools_counts(self):
         case = {"tools": ["get_quote", "get_quotes"]}
         assert score(case, turn(tools=["search_symbols", "get_quotes"]), FACTS).passed

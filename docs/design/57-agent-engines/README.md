@@ -1012,7 +1012,8 @@ window, which on these models is always.
 
 **How.** `bridge_tools.ALWAYS_LOADED` names the tools most trading questions
 call first: quotes, `show_instrument`, `search_symbols`, history, one
-indicator, positions, holdings, funds, the order book and `place_order`. With
+indicator, positions, holdings, funds, the order book and `place_order`, and
+`read_sdk_guide`, which a request for a script reads first. With
 `defer_tools`, the bridge's `tools/list` marks every other toolkit tool with
 `_meta: {"anthropic/alwaysLoad": false}`; extra tools, such as the Test's
 report tool, are always whole. Claude Code 2.1.337 honours the mark only on a
@@ -2477,10 +2478,11 @@ filled in, with its confinement verdict beside it; and these cases:
     engine switched on under the preview), and the setup gate needs a row's
     engine to be on and `confined` with its program unchanged since its Test,
     compared as the listing does and without writing. The engine prompt pins its session
-    section, now the read tools and the rule that there are no order tools;
-    the SDK section is the agno turn's when the turn has the read tools,
-    worded for tools that run in OpenAlgo's server rather than in the
-    engine's process, and the no-tools variant otherwise. A content entry that is not an object is
+    section, now the read tools and the rule that there are no order tools.
+    With the read tools, the SDK section is the agno turn's, worded for tools
+    that run in OpenAlgo's server rather than in the engine's process and
+    pointing at `read_sdk_guide`. Without them it is the no-tools variant,
+    which carries the SDK reference itself. A content entry that is not an object is
     a breach in an assistant message, in a stream event and in a tool result
     line, whatever the bridge offers. The picker and the panel follow the M4 refusals: kept off,
     switched off, not tested ("Run the safety test for <title> in Settings,
@@ -2578,6 +2580,10 @@ filled in, with its confinement verdict beside it; and these cases:
     while an MCP call runs, with the call as its `parent_tool_use_id` and
     `<call id>-heartbeat-<n>` as its own id; one for a bridge call passes,
     and any other line that names a parent call is a `subagent` breach.
+    2.1.337 writes the same heartbeat for a WebFetch still waiting on its
+    page (seen on nseindia.com at 30 s). One named for a web tool whose parent
+    is one of the turn's web calls passes too; before it did, a slow page
+    stopped the reply and switched the engine off.
     Any other tool block, and a `tool_result` for a call never started, is a
     breach.
   - **The engine system prompt** has the read tools: it names them, says

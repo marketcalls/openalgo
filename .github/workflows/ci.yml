@@ -123,6 +123,7 @@ jobs:
             test/test_charges_api.py \
             test/test_agent_engines_discovery.py \
             test/test_agent_engines_procs.py \
+            test/test_agent_engines_fakes.py \
             test/test_agent_engines_status.py \
             test/test_agent_engines_device_login.py \
             test/test_agent_engines_routes.py \
@@ -381,6 +382,7 @@ jobs:
           test/test_gthread_agent_mcp_store.py
           test/test_agent_engines_discovery.py
           test/test_agent_engines_procs.py
+          test/test_agent_engines_fakes.py
           test/test_agent_engines_status.py
           test/test_agent_engines_device_login.py
           test/test_agent_engines_routes.py

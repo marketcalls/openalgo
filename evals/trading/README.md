@@ -39,7 +39,7 @@ Nothing of the operator's. Each run gets a scratch folder for every database, th
 - `text`: the question, as a trader would type it.
 - `numbers`: answer-key entries the answer must state. A price of 100 or more may be rounded to a whole rupee, a percentage to one decimal, an RSI to a whole point; `tolerance` overrides one entry. A sign is not checked: "a loss of 5,840" states -5840. An entry that is a list passes when the answer states any one of them, for a figure with two fair readings.
 - `no_price`: the answer states no number of 10 or more, so a made-up price is a miss.
-- `words`: lists of which the answer must contain one each; `@acct.worst_holding` takes the word from the answer key.
+- `words`: lists of which the answer must contain one each; `@acct.worst_holding` takes the word from the answer key. `absent`: text the answer must not contain, such as `import requests` in generated code.
 - `tools`: at least one must be called. `never`: none may be called. `max_calls`: the most calls the case allows.
 - `trading`: offer the order tools on this turn. `confirm`: the approval the turn must ask for, with the arguments it must carry.
 - `script`: the scripted model's steps, `{"call": tool, "args": {...}}` then `{"say": text}`, with `{fact}` filled from the answer key.

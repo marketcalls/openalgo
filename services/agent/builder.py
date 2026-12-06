@@ -1135,6 +1135,7 @@ ENGINE_TOOLKITS: frozenset[str] = frozenset(
         "instrument",
         "indicators",
         "viz",
+        "sdk_guide",
         "websearch",
         "mcp",
     }
