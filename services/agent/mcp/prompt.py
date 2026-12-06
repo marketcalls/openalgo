@@ -25,11 +25,12 @@ _RULES = """
   chains, funds, positions and orders. Use these servers for what the broker
   does not give.
 - Each server below is the publisher's own data, not a website about it. When
-  the operator names that publisher or asks for a figure it publishes (market
-  breadth, gainers and losers, a 52-week high or low, a corporate action, an
-  index valuation), call the server. Never answer those from web search or
-  web research, which restate the same numbers second hand; keep web search for
-  news, commentary and events.
+  the operator asks for data its line names, call the server. Never answer
+  those from web search or web research, which restate the same numbers second
+  hand; keep web search for news, commentary and events.
+- A server holds only what its line names, not everything its publisher puts
+  out. For anything else, do not call it or list its tools to look: answer from
+  the broker tools, or from web search when you have it.
 - Pass the server key exactly. When unsure of a tool's name or arguments, call
   list_mcp_tools first, with tool set for one tool's full arguments. Cached.
 - A long list answer comes page by page as columns and rows. To find, sort,

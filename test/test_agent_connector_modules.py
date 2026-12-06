@@ -1132,6 +1132,12 @@ class TestLoading:
     def test_a_missing_folder_loads_nothing(self, tmp_path):
         assert modules.load_modules(tmp_path / "absent") == ()
 
+    def test_each_nse_server_says_it_holds_no_fii_or_dii_flows(self):
+        (nse,) = [module for module in modules.load_modules() if module.slug == "nse"]
+
+        for server in nse.servers:
+            assert "no FII or DII flows" in server.caveats, server.key
+
     def test_maintainer_modules_come_first(self, tmp_path):
         root = tmp_path / "mcp_connectors"
         write_module(root, manifest(slug="aaadata", servers=[server_entry(key="aaadata_eod")]))

@@ -1266,6 +1266,12 @@ class TestThePrompt:
         assert ("request_mcp_action" in body) is approvals
         assert ("cannot be asked for in this conversation" in body) is (not approvals)
 
+    def test_a_server_is_called_only_for_what_its_line_names(self):
+        body = mcp_prompt_section(SURFACE_CHAT).body
+
+        assert "A server holds only what its line names" in body
+        assert "do not call it or list its tools to look" in body
+
     def test_the_prompt_text_has_no_dashes_a_trader_would_not_type(self):
         body = mcp_prompt_section(SURFACE_CHAT).render()
         assert "—" not in body and "–" not in body
