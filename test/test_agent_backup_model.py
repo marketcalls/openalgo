@@ -11,21 +11,17 @@ import json
 from typing import Any
 
 import pytest
+import test_agent_engines_chat as engine_chat_tests
 from agent_engines_harness import set_knobs
-from test_agent_engines_chat import (  # noqa: F401  (fixtures)
+from test_agent_engines_chat import (
     API,
-    app,
-    ask,
-    client,
-    engines,
     USER,
+    ask,
     kinds,
     parse,
     pin,
-    ready,
     refresh,
     send,
-    store,
     turn_dumps,
 )
 
@@ -34,6 +30,12 @@ from database import agent_db
 from services.agent import backup_model, builder
 from services.agent import settings as agent_settings
 from services.agent.frames import Done, DoneReason, Error, ErrorKind, Start, Token, sse
+
+store = engine_chat_tests.store
+engines = engine_chat_tests.engines
+app = engine_chat_tests.app
+client = engine_chat_tests.client
+ready = engine_chat_tests.ready
 
 BACKUP_ANSWER = "The backup says NIFTY closed higher."
 
@@ -183,7 +185,7 @@ def backup(client, monkeypatch) -> dict[str, Any]:
             "base_url": "http://127.0.0.1:11434",
         }
     )
-    assert failure is None, failure
+    assert failure is None and created is not None, failure
     agent_settings.update({"backup_model_id": created["id"]})
     seen: dict[str, Any] = {}
 
