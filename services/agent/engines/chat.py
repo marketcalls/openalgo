@@ -559,6 +559,27 @@ def admit_api_turn[Stored](
         return store_question()
 
 
+def admit_backup_turn[Stored](
+    row: AgProviderModel, conversation_id: int, store_question: Callable[[], Stored]
+) -> Stored:
+    """Pin the conversation to ``row``'s engine and store a question its backup answers.
+
+    The engine cannot take the turn, so no claim of its own pins the chat; the
+    pin keeps the chat the engine's, and its next message tries the engine again.
+
+    Raises:
+        EngineRefusal: 409 for a conversation that runs on something else.
+        SQLAlchemyError: The pin could not be read or written.
+    """
+    spec, _target = _spec_of(row)
+    with _admission.hold(conversation_id):
+        pinned = agent_engines_db.pin_conversation(conversation_id, spec.kind)
+        if pinned is None or pinned.engine_kind != spec.kind:
+            current = None if pinned is None else pinned.engine_kind
+            raise EngineRefusal(pin_sentence(current, spec.kind), status=409, kind=ErrorKind.INPUT)
+        return store_question()
+
+
 @dataclass(frozen=True)
 class EngineTurn:
     """An engine turn that passed every check that needs no claim.

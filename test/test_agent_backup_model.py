@@ -18,8 +18,10 @@ from test_agent_engines_chat import (  # noqa: F401  (fixtures)
     ask,
     client,
     engines,
+    USER,
     kinds,
     parse,
+    pin,
     ready,
     refresh,
     send,
@@ -265,6 +267,40 @@ class TestTheRoute:
             m["content"] for m in agent_db.list_messages(conversation_id) if m["role"] == "user"
         ]
         assert stored[-1] == "And TCS?"
+
+    def test_a_chat_the_backup_opened_stays_the_engine_s(self, client, engines, ready, backup):
+        set_knobs(engines.home, "claude", status="out")
+        refresh()
+        _status, _response, text = send(client, ready["id"], message="Quote SBIN")
+        conversation_id = parse(text)[0]["conversation_id"]
+        assert pin(conversation_id).engine_kind == "claude_code"
+        set_knobs(engines.home, "claude", status="in")
+        refresh()
+
+        status, _response, text = send(
+            client, ready["id"], message="And TCS?", conversation_id=conversation_id
+        )
+
+        assert status == 200 and "backup_model" not in kinds(parse(text))
+        sent = turn_dumps(engines.home)[-1]["prompt"]["message"]["content"]
+        assert sent.startswith("While Claude Code could not answer")
+
+    def test_the_backup_does_not_answer_in_a_chat_that_runs_on_api_models(
+        self, client, engines, ready, backup
+    ):
+        created, _ = agent_db.create_conversation(USER, title="Earlier")
+        assert created is not None
+        agent_db.add_message(created["id"], "user", "Asked GPT")
+        agent_db.add_message(created["id"], "assistant", "GPT answered")
+        set_knobs(engines.home, "claude", status="out")
+        refresh()
+
+        status, _response, text = send(client, ready["id"], conversation_id=created["id"])
+
+        assert status == 409
+        assert json.loads(text)["message"].startswith("This conversation runs on API models")
+        assert "run" not in backup["seen"]
+        assert len(agent_db.list_messages(created["id"])) == 2
 
 
 class TestTheChoice:

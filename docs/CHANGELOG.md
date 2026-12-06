@@ -8,6 +8,17 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: a backup model for engine chats
+
+- **Agent settings can name a backup model.** When Claude Code or Codex has
+  reached its plan's usage limit, or is signed out, the backup answers the
+  message in the same chat, reading the chat so far. Its answer names it and
+  says why, and it is offered no order tools. Off by default.
+- The next message tries the engine again, and the engine is told what the
+  backup answered meanwhile.
+- **A usage limit now reads as one**, with the reset time the engine gave,
+  instead of a general error.
+
 ### Agent: a monthly spend limit for API models
 
 - **Agent settings has a monthly spend limit**, in US dollars, with this

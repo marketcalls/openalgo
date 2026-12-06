@@ -4952,6 +4952,7 @@ def _signed_out_backup(
     username: str,
     api_key: str,
     body: dict,
+    row: agent_db.AgProviderModel,
     ask: _EngineAsk,
     conversation: Any,
     reason: str,
@@ -4980,14 +4981,25 @@ def _signed_out_backup(
         logger.info("The backup model could not answer: %s", exc)
         _discard_empty_conversation(opened_here, conversation_id, username)
         return None
-    stored_user, _store_error = agent_db.add_message(
-        conversation_id,
-        "user",
-        ask.message,
-        notices=_run_options_notice(
-            ask.effort, [], ask.web_search, agent_attachments.stored_metadata(ask.files)
-        ),
-    )
+    try:
+        stored_user, _store_error = engine_chat.admit_backup_turn(
+            row,
+            conversation_id,
+            lambda: agent_db.add_message(
+                conversation_id,
+                "user",
+                ask.message,
+                notices=_run_options_notice(
+                    ask.effort, [], ask.web_search, agent_attachments.stored_metadata(ask.files)
+                ),
+            ),
+        )
+    except engine_chat.EngineRefusal as exc:
+        _discard_empty_conversation(opened_here, conversation_id, username)
+        return _engine_refusal(exc)
+    except Exception:
+        logger.exception("Could not pin conversation %s for the backup model", conversation_id)
+        stored_user = None
     if stored_user is None:
         _discard_empty_conversation(opened_here, conversation_id, username)
         return _error("OpenAlgo could not save your message. Try again.", 500)
@@ -5051,7 +5063,7 @@ def _engine_chat_turn(
     except engine_chat.EngineRefusal as exc:
         if exc.kind == ErrorKind.SIGNED_OUT:
             backed = _signed_out_backup(
-                ticket, username, api_key, body, ask, conversation, exc.sentence
+                ticket, username, api_key, body, row, ask, conversation, exc.sentence
             )
             if backed is not None:
                 return backed
