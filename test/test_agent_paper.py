@@ -130,6 +130,12 @@ def _answer(text: str) -> dict[str, Any]:
     return json.loads(body)
 
 
+def _funds(*, paper: bool) -> dict[str, Any]:
+    entrypoint = _account(paper=paper).get_functions()["get_funds"].entrypoint
+    assert entrypoint is not None
+    return _answer(entrypoint())
+
+
 @pytest.fixture
 def funds(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
     """The funds service, recording whether it was called in analyzer mode."""
@@ -145,14 +151,14 @@ def funds(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
 
 class TestTheTools:
     def test_a_paper_bot_s_account_reads_come_from_the_sandbox(self, funds: list[bool]) -> None:
-        answer = _answer(_account(paper=True).get_functions()["get_funds"].entrypoint())
+        answer = _funds(paper=True)
 
         assert funds == [True]
         assert answer["mode"] == "analyze"
         assert answer["mode_note"].startswith("This bot trades on paper")
 
     def test_other_bots_read_the_platform_s_own_account(self, funds: list[bool]) -> None:
-        answer = _answer(_account(paper=False).get_functions()["get_funds"].entrypoint())
+        answer = _funds(paper=False)
 
         assert funds == [False]
         assert answer["mode"] == "live" and "mode_note" not in answer
