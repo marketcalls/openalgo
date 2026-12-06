@@ -359,6 +359,9 @@ class PromptSection:
             section is kept for every bot.
         fallback: What stands in for the section when it is left out; None
             leaves nothing.
+        own_budget: The section's length is added to the prompt's budget, so it
+            never displaces another section. For text the trader writes, capped
+            where it is written.
     """
 
     key: str
@@ -368,6 +371,7 @@ class PromptSection:
     order: int = 100
     toolkits: frozenset[str] = frozenset()
     fallback: PromptSection | None = None
+    own_budget: bool = False
 
     def render(self) -> str:
         """Render the section as prompt text.
@@ -1314,6 +1318,10 @@ def render_sections(
     rendered = [(section, text) for section, text in rendered if text]
 
     joined = separator.join(text for _section, text in rendered)
+    if max_chars is not None:
+        max_chars += sum(
+            len(text) + len(separator) for section, text in rendered if section.own_budget
+        )
     if max_chars is None or len(joined) <= max_chars:
         return joined
 

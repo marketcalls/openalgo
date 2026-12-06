@@ -38,6 +38,7 @@ NAMED_BY_PROMPT: frozenset[str] = frozenset(
         "call_mcp_tool",
         "get_skill_instructions",
         "get_skill_reference",
+        "memory_update",
         "web_search",
         "web_fetch",
         "web_research",

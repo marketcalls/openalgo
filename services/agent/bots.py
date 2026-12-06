@@ -120,6 +120,7 @@ def scoped(context: ToolContext, bot: Bot) -> ToolContext:
         mcp_enabled=context.mcp_enabled and may_use(bot, MCP_TOOLKIT),
         toolkits=bot.toolkits | {ORDERS_TOOLKIT} if bot.toolkits is not None else None,
         connectors=bot.connectors,
+        bot_id=bot.id,
     )
 
 
