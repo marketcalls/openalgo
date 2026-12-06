@@ -165,17 +165,13 @@ def send(message: dict) -> None:
 
 def keep(message: dict) -> None:
     os.makedirs(fake.knob_dir(), exist_ok=True)
-    with open(os.path.join(fake.knob_dir(), "codex-rpc.jsonl"), "a", encoding="utf-8") as handle:
-        handle.write(json.dumps(message) + "\n")
+    fake.append_line(os.path.join(fake.knob_dir(), "codex-rpc.jsonl"), message)
 
 
 def keep_answer(method: str, message: dict) -> None:
     os.makedirs(fake.knob_dir(), exist_ok=True)
     line = {"method": method, "result": message.get("result"), "error": message.get("error")}
-    with open(
-        os.path.join(fake.knob_dir(), "codex-answers.jsonl"), "a", encoding="utf-8"
-    ) as handle:
-        handle.write(json.dumps(line) + "\n")
+    fake.append_line(os.path.join(fake.knob_dir(), "codex-answers.jsonl"), line)
 
 
 def play_noise() -> None:
@@ -775,6 +771,12 @@ def serve(session: Session, mode: str) -> int:
                 session.config = effective_config(session.argv, settings)
             session.resumed = method == "thread/resume"
             session.start_thread(request_id, method, params)
+        elif method == "thread/inject_items":
+            if settings.get("inject") == "refused":
+                refusal = {"code": -32601, "message": "unknown variant `thread/inject_items`"}
+                send({"jsonrpc": "2.0", "id": request_id, "error": refusal})
+            else:
+                send({"jsonrpc": "2.0", "id": request_id, "result": {}})
         elif method == "turn/start":
             code = session.start_turn(request_id, params)
             if code is not None:

@@ -44,7 +44,9 @@ The exchange, one JSON message per line:
    the read-only sandbox, ``on-request`` approvals and the trader as reviewer
    (and, on ``thread/start``, no execution environment). The turn is refused
    unless the answer resolves to exactly that.
-4. Once the bridge reports ``ready`` (Codex does not wait for MCP servers
+4. On a resumed thread whose instructions changed since OpenAlgo last gave
+   them, ``thread/inject_items`` with the new ones as a developer message.
+5. Once the bridge reports ``ready`` (Codex does not wait for MCP servers
    before it samples), ``turn/start``, again with no execution environment.
 
 Requests Codex makes are answered by policy: command, file and permission
@@ -65,9 +67,11 @@ a :class:`~services.agent.engines.turn.Violation`.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import time
+from collections import OrderedDict
 from collections.abc import Iterable, Mapping, MutableMapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -95,6 +99,7 @@ from services.agent.frames import (
     Usage,
 )
 from services.agent.safety.audit import redact
+from utils import real_threading
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -278,6 +283,34 @@ _SIGNED_OUT = re.compile(
     r"login required|authentication required|missing bearer",
     re.I,
 )
+#: The developer instructions each thread was last given, as a digest by thread
+#: id. codex-cli 0.174.0 answers a resumed thread with the instructions of its
+#: first turn and ignores the ones ``thread/resume`` carries, so a change reaches
+#: it through ``thread/inject_items``. Kept in memory for the most recent
+#: :data:`MAX_GIVEN` threads: a thread restarted or forgotten is given its
+#: instructions once more.
+_given: OrderedDict[str, str] = OrderedDict()
+_given_lock = real_threading.Lock()
+MAX_GIVEN = 1024
+INSTRUCTIONS_REPLACED = (
+    "The instructions below replace the developer instructions OpenAlgo gave you earlier "
+    "in this conversation. Where the two differ, follow these."
+)
+
+
+def _given_digest(thread_id: str) -> str | None:
+    with _given_lock:
+        return _given.get(thread_id)
+
+
+def _remember_given(thread_id: str, digest: str) -> None:
+    with _given_lock:
+        _given[thread_id] = digest
+        _given.move_to_end(thread_id)
+        while len(_given) > MAX_GIVEN:
+            _given.popitem(last=False)
+
+
 _THREAD_GONE = re.compile(
     r"not found|no (?:such )?(?:thread|rollout|conversation)|does not exist", re.I
 )
@@ -578,6 +611,8 @@ class CodexStream:
         self._waiting: dict[int, tuple[str, float]] = {}
         self._started = False
         self._thread_id: str | None = None
+        self._instructions = hashlib.sha256(request.system_prompt.encode("utf-8")).hexdigest()
+        self._instructing = False
         self._turn_sent = False
         self._turn_id: str | None = None
         self._bridge_state: str | None = None
@@ -769,6 +804,8 @@ class CodexStream:
             return self._configured(ConfigFacts.read(result.get("config"), self._bridge_name))
         if method in ("thread/start", "thread/resume"):
             return self._thread_ready(result)
+        if method == "thread/inject_items":
+            return self._instructed()
         if method == "turn/start":
             return self._turn_started(result)
         return Step()
@@ -842,10 +879,35 @@ class CodexStream:
         if thread_id != self._reported:
             self._reported = thread_id
             step.session_id = thread_id
+        if self._resuming and _given_digest(thread_id) != self._instructions:
+            self._instructing = True
+            return merge([step, self._instruct(thread_id)])
+        _remember_given(thread_id, self._instructions)
         return merge([step, self._start_when_ready()])
 
+    def _instruct(self, thread_id: str) -> Step:
+        """Give a resumed thread this turn's instructions, before its turn starts."""
+        text = f"{INSTRUCTIONS_REPLACED}\n\n{self._request.system_prompt}"
+        params = {
+            "threadId": thread_id,
+            "items": [
+                {
+                    "type": "message",
+                    "role": "developer",
+                    "content": [{"type": "input_text", "text": text}],
+                }
+            ],
+        }
+        return Step(send=[self._ask("thread/inject_items", params, RPC_TIMEOUT_S)])
+
+    def _instructed(self) -> Step:
+        self._instructing = False
+        if self._thread_id is not None:
+            _remember_given(self._thread_id, self._instructions)
+        return self._start_when_ready()
+
     def _start_when_ready(self) -> Step:
-        if self._thread_id is None or self._turn_sent:
+        if self._thread_id is None or self._turn_sent or self._instructing:
             return Step()
         if self._bridge is not None and self._bridge_state != "ready":
             if self._bridge_state in ("failed", "cancelled"):
@@ -897,6 +959,12 @@ class CodexStream:
             )
         if method == "thread/resume" and _THREAD_GONE.search(text):
             return self._refuse(SESSION_GONE, ErrorKind.PROVIDER)
+        if method == "thread/inject_items":
+            logger.warning(f"{title} refused the updated instructions: {text[:200]}")
+            return self._refuse(
+                f"{title} could not take OpenAlgo's updated instructions for this conversation. "
+                f"Update {title}, or start a new conversation."
+            )
         self._ended = self._explained = True
         return Step([self._error_frame(text, None), _incomplete()], finished=True, kill=True)
 

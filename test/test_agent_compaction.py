@@ -521,6 +521,51 @@ class TestChatRoute:
         assert routes.built[0]["num_history_runs"] == 4
         assert routes.checked == [conversation_id, conversation_id]
 
+    def test_the_model_reads_the_clock_after_the_message_and_the_row_keeps_what_was_typed(
+        self, routes, monkeypatch
+    ):
+        conversation_id, _rows = chat_with(2)
+        inputs: list[str] = []
+
+        def stream_run(_agent, model_input, **_kwargs):
+            inputs.append(model_input)
+            return iter(['data: {"type": "done", "reason": "stop"}\n\n'])
+
+        monkeypatch.setattr(agent_routes.agent_stream, "stream_run", stream_run)
+
+        ask(routes, conversation_id, "Where is NIFTY?")
+
+        (sent,) = inputs
+        assert sent.startswith("Where is NIFTY?" + 2 * chr(10) + "RIGHT NOW" + chr(10))
+        assert "Current date and time when this message was sent:" in sent
+        typed = [row["content"] for row in agent_db.list_messages(conversation_id)]
+        assert typed[-1] == "Where is NIFTY?"
+
+    def test_an_approval_resumes_the_run_with_the_time_it_was_given(self, routes, monkeypatch):
+        conversation_id, _rows = chat_with(2)
+        exchange(conversation_id, 2, confirm=True, run_id="paused")
+        monkeypatch.setattr(
+            agent_routes.agent_stream,
+            "stream_continue",
+            lambda *_a, **_k: iter(['data: {"type": "done", "reason": "stop"}\n\n']),
+        )
+
+        response = routes.client.post(
+            f"{API}/chat/confirm",
+            json={
+                "conversation_id": conversation_id,
+                "run_id": "paused",
+                "session_id": "session-1",
+                "decisions": {"call-1": True},
+            },
+        )
+
+        assert response.status_code == 200, response.get_data(as_text=True)
+        response.get_data()
+        (kwargs,) = routes.built
+        (section,) = [s for s in kwargs["extra_sections"] if s.key == "approval"]
+        assert "when the operator answered the approval" in section.render()
+
     def test_a_chat_without_a_summary_builds_as_before(self, routes):
         conversation_id, _rows = chat_with(2)
 

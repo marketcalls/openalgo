@@ -67,6 +67,7 @@ from services.agent import (
     chatgpt_plan,
     chatgpt_transfer,
     compaction,
+    prompts,
     providers,
     quick_model,
 )
@@ -3974,7 +3975,6 @@ def _chat_stream_body(ticket: stream_registry.StreamTicket):
             session_id=session_id,
             reasoning_effort=None if quick is not None else effort,
             extra_sections=history.sections(),
-            extra_runtime_lines=runtime_lines,
             require_vision=agent_attachments.has_image(files),
             num_history_runs=history.runs,
         )
@@ -4025,7 +4025,11 @@ def _chat_stream_body(ticket: stream_registry.StreamTicket):
     # is a media part and travels beside it. Both are what the model sees this
     # turn and what agno replays into every later turn of the conversation.
     text_block = agent_attachments.prompt_block(files)
-    model_input = f"{message}\n\n{text_block}" if text_block else message
+    model_input = prompts.with_turn_context(
+        f"{message}\n\n{text_block}" if text_block else message,
+        now=datetime.now(builder.IST),
+        extra_lines=runtime_lines,
+    )
 
     recorder = _TurnRecorder()
     chunks = agent_stream.stream_run(
@@ -4312,13 +4316,13 @@ def _chat_confirm_body(ticket: stream_registry.StreamTicket):
         return _error(effort_error, 400)
 
     # A resumed run has to be built the way the run it resumes was built. The
-    # client posts only the decisions, so the reasoning effort and the chart
-    # context come back off the user row the way the operator's message does;
-    # a value the client did send still wins, because it is the fresher one.
+    # client posts only the decisions, so the reasoning effort comes back off
+    # the user row the way the operator's message does; a value the client did
+    # send still wins, because it is the fresher one. The chart context needs
+    # no such recovery: it rode the operator's message, which the run replays.
     last_user = _last_user_row(conversation_id)
-    stored_effort, stored_lines, stored_web_search = _run_options_of(last_user)
+    stored_effort, _stored_lines, stored_web_search = _run_options_of(last_user)
     effort = effort or stored_effort
-    runtime_lines = _runtime_lines(body.get("chart_context")) or stored_lines
     # Both have to agree. The stored value is the switch the operator set on the
     # question; the body's is whatever this client sent. Approving a pending
     # order is not an occasion to hand the run a tool the original turn withheld,
@@ -4343,8 +4347,10 @@ def _chat_confirm_body(ticket: stream_registry.StreamTicket):
             model_id=body.get("model_id"),
             session_id=session_id,
             reasoning_effort=effort,
-            extra_sections=history.sections(),
-            extra_runtime_lines=runtime_lines,
+            extra_sections=[
+                *history.sections(),
+                prompts.approval_section(datetime.now(builder.IST)),
+            ],
             num_history_runs=history.runs,
         )
     except builder.AgentBuildError as exc:

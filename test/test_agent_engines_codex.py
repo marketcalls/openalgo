@@ -17,6 +17,7 @@ import json
 import logging
 import threading
 import time
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
@@ -290,11 +291,11 @@ class Recorder:
 
 
 def request(conversation_id: int | str = 1, **fields) -> TurnRequest:
+    fields.setdefault("system_prompt", SYSTEM)
     return TurnRequest(
         engine_kind="codex",
         conversation_id=conversation_id,
         message=MESSAGE,
-        system_prompt=SYSTEM,
         user_message_id=7,
         **fields,
     )
@@ -464,6 +465,53 @@ class TestTurns:
         usage = next(frame for frame in frames if frame["type"] == "usage")
         assert (usage["input_tokens"], usage["output_tokens"]) == (1200, 40)
         assert len(hooks.sessions) == 1
+
+    def test_a_resumed_thread_is_given_the_instructions_only_when_they_changed(
+        self, engines, monkeypatch
+    ):
+        monkeypatch.setattr(codex_stream, "_given", OrderedDict())
+        hooks = Recorder()
+        play(request(), hooks.hooks())
+        (first,) = hooks.sessions
+
+        play(request(session_id=first.session_id))
+        assert "thread/inject_items" not in methods(engines.home)
+
+        frames, _ = play(request(session_id=first.session_id, system_prompt="Trading is enabled."))
+
+        assert text(frames) == ANSWER
+        (given,) = [
+            m["params"] for m in rpc(engines.home) if m.get("method") == "thread/inject_items"
+        ]
+        assert given["threadId"] == first.session_id
+        (item,) = given["items"]
+        assert item["role"] == "developer"
+        assert item["content"][0]["text"] == (
+            codex_stream.INSTRUCTIONS_REPLACED + 2 * chr(10) + "Trading is enabled."
+        )
+        order = methods(engines.home)
+        assert order.index("thread/inject_items") < len(order) - 1 - order[::-1].index("turn/start")
+
+    def test_a_codex_that_cannot_take_new_instructions_answers_nothing(self, engines, monkeypatch):
+        monkeypatch.setattr(codex_stream, "_given", OrderedDict())
+        hooks = Recorder()
+        play(request(), hooks.hooks())
+        (first,) = hooks.sessions
+        set_knobs(engines.home, "codex", inject="refused")
+
+        frames, _ = play(request(session_id=first.session_id, system_prompt="Trading is enabled."))
+
+        assert "could not take OpenAlgo's updated instructions" in error_of(frames)
+        assert methods(engines.home).count("turn/start") == 1
+
+    def test_the_instructions_given_are_remembered_for_the_latest_threads_only(self, monkeypatch):
+        monkeypatch.setattr(codex_stream, "_given", OrderedDict())
+        monkeypatch.setattr(codex_stream, "MAX_GIVEN", 2)
+
+        for thread in ("a", "b", "a", "c"):
+            codex_stream._remember_given(thread, f"digest-{thread}")
+
+        assert list(codex_stream._given) == ["a", "c"]
 
     def test_a_thread_codex_no_longer_has_says_so(self, engines):
         frames, _ = play(request(session_id="thr-gone"))

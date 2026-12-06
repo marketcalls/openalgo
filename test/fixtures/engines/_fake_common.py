@@ -34,10 +34,12 @@ status command says, whatever the ``status`` knob holds.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
 import time
+from collections.abc import Iterator
 
 KNOBS = (
     "version",
@@ -102,8 +104,47 @@ def record(cli: str, argv: list[str]) -> None:
         "pid": os.getpid(),
         "session_leader": leader,
     }
-    with open(os.path.join(folder, f"{cli}-calls.jsonl"), "a", encoding="utf-8") as handle:
-        handle.write(json.dumps(line) + "\n")
+    append_line(os.path.join(folder, f"{cli}-calls.jsonl"), line)
+
+
+def append_line(path: str, value: object) -> None:
+    """Append one JSON line, whole, even while another fake appends to the same file."""
+    with _locked(path + ".lock"), open(path, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(value) + "\n")
+
+
+@contextlib.contextmanager
+def _locked(path: str) -> Iterator[None]:
+    # Windows emulates O_APPEND with a seek to the end and then a write, so two
+    # processes appending at once can write at the same offset and leave the
+    # tail of one line behind the other.
+    with open(path, "a+b") as handle:
+        if os.name == "nt":
+            import msvcrt
+
+            deadline = time.monotonic() + 10
+            while True:
+                handle.seek(0)
+                try:
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    if time.monotonic() > deadline:
+                        raise
+                    time.sleep(0.005)
+            try:
+                yield
+            finally:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 def count(cli: str, name: str) -> int:

@@ -632,20 +632,14 @@ def _prune_deleted(now: float) -> None:
         del _deleted[conversation_id]
 
 
-def system_prompt(
-    now: datetime | None = None,
-    *,
-    tools: TurnTools | None = None,
-) -> str:
+def system_prompt(*, tools: TurnTools | None = None) -> str:
     """The engine turn's system prompt, under the same budget as an agno chat turn.
 
     Args:
-        now: The current time, or None for now.
         tools: The turn's bridge and the sections that teach its tools; None
             for a turn with no tools at all.
     """
     return prompts.build_engine_system_prompt(
-        now=now or datetime.now(builder.IST),
         override=agent_settings.get_system_prompt_override(),
         max_chars=builder.DEFAULT_MAX_PROMPT_CHARS,
         read_tools=tools is not None,
@@ -871,7 +865,7 @@ def _claim(
         request = TurnRequest(
             engine_kind=turn.spec.kind,
             conversation_id=conversation_id,
-            message=message,
+            message=prompts.with_turn_context(message, now=datetime.now(builder.IST)),
             system_prompt=system_prompt(tools=tools),
             model=model or turn.target.model,
             effort=effort,

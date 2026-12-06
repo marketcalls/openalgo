@@ -308,8 +308,8 @@ class ChartToolkit(OpenAlgoToolkit):
         session summary does not carry.
 
         Reach for it only when you need those lists. The instrument, the
-        interval, the viewport and the last price are already stated in your
-        RIGHT NOW instructions.
+        interval, the viewport and the last price are already stated in the
+        RIGHT NOW block at the end of the operator's message.
 
         Returns:
             JSON with the instrument and timeframe, the viewport, the indicators

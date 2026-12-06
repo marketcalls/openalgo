@@ -1824,12 +1824,17 @@ the change below, a new minute missed all of it.
 above matches a prefix, so one changing character early in the prompt used to
 throw away everything after it: the clock sat at character 2,638 of 29,349, which
 left 9 percent of the prompt stable and, for OpenAI's 1,024-token minimum, too
-little to ever hit across messages. `prompts.runtime_section` now holds only what
-changes rarely (trading on or off, analyzer mode) and `prompts.volatile_section`,
-the clock and a chart's current symbol, is the last section of the prompt. It is
-pinned only so a prompt trimmed to its budget cannot drop it first.
-`test/test_agent_prompt_cache.py` fails if anything that changes per message moves
-ahead of anything that does not.
+little to ever hit across messages. `prompts.runtime_section` holds only what
+changes rarely (trading on or off, analyzer mode). The clock and a chart's current
+symbol are not in the prompt at all: `prompts.with_turn_context` puts them in a
+RIGHT NOW block at the end of the model's copy of the operator's message, and the
+stored message stays the operator's own text. With the clock as the prompt's last
+section, a new minute still rewrote the system prompt and lost the cached
+conversation behind it on every message. A run resumed by an approval has no
+new message, so `prompts.approval_section` states the time of the approval in
+that run's prompt alone. `test/test_agent_prompt_cache.py` fails if a prompt
+builder takes the clock or the chart lines again, or if a surface's prompt
+carries a RIGHT NOW block.
 
 - **The cache lives about five minutes** (Claude) and is refreshed by each read, so
   an active conversation stays warm and an idle one pays the write again.
