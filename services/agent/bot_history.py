@@ -30,6 +30,7 @@ LABELS = {
     "toolkits": "Tools",
     "connectors": "External data",
     "may_trade": "Trading",
+    "paper": "Paper trading",
 }
 UNSET = {
     "description": "none",
