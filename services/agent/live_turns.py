@@ -44,7 +44,7 @@ from services.agent.frames import Done, DoneReason, Error, ErrorKind, heartbeat,
 from utils import real_threading
 from utils.db_sessions import remove_all_scoped_sessions
 from utils.logging import get_logger
-from utils.runtime import is_monkey_patched
+from utils.runtime import spawn_background
 
 logger = get_logger(__name__)
 
@@ -296,7 +296,9 @@ class LiveTurn:
                 self.finish()
                 remove_all_scoped_sessions()
 
-        _spawn(wrap(drive) if wrap is not None else drive, f"agent-turn-{self.conversation_id}")
+        spawn_background(
+            wrap(drive) if wrap is not None else drive, f"agent-turn-{self.conversation_id}"
+        )
         return follower
 
     def frames_from(self, position: int) -> Generator[str, None, None]:
@@ -427,15 +429,6 @@ def running_ids(user_id: str) -> set[int]:
         return {
             key for key, turn in _turns.items() if turn.user_id == user_id and not turn.answered
         }
-
-
-def _spawn(work: Callable[[], None], name: str) -> None:
-    if is_monkey_patched():
-        import eventlet
-
-        eventlet.spawn_n(work)
-        return
-    real_threading.Thread(target=work, name=name, daemon=True).start()
 
 
 def begin(
