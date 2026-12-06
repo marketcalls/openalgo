@@ -120,7 +120,8 @@ SESSION_GONE = "Claude Code no longer has this conversation. Start a new convers
 #: ``queued_turn_count`` 0 before it does.
 STEERED_START_GRACE_S = 2.0
 
-#: How long that turn may stay silent once started before the reply is closed.
+#: How long that turn may write nothing but its ``init`` and the replayed
+#: message before the reply is closed; its first other line ends the wait.
 STEERED_SILENCE_S = 30.0
 
 NOT_TAKEN_IN = "Claude Code finished before it read the message you sent mid-answer. Send it again."
@@ -323,6 +324,13 @@ _USAGE_COUNTS = (
 )
 
 
+def _begins_continuation(message: Mapping[str, Any]) -> bool:
+    """The ``init`` and replayed message that open the turn for a message sent mid-answer."""
+    if message.get("type") == "system":
+        return message.get("subtype") == "init"
+    return message.get("type") == "user" and message.get("isReplay") is True
+
+
 def _added(held: dict[str, int] | None, usage: object) -> dict[str, int] | None:
     """The token counts of two ``result`` lines of one reply, added."""
     if not isinstance(usage, dict):
@@ -503,8 +511,8 @@ class ClaudeStream:
             return step
         if was_ended:
             return Step()
-        if self._silent_by is not None:
-            self._silent_by = time.monotonic() + STEERED_SILENCE_S
+        if self._silent_by is not None and not _begins_continuation(message):
+            self._silent_by = None
         if was_explained:
             step.frames = [frame for frame in step.frames if isinstance(frame, Done)]
         return step

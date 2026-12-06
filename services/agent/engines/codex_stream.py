@@ -639,6 +639,7 @@ class CodexStream:
         self._launched_at = time.monotonic()
         self._first_token_at: float | None = None
         self._streamed_items: set[str] = set()
+        self._answer_items = 0
         #: Bridge calls started and not answered yet: item id to bare name and start.
         self._calls: dict[str, tuple[str, float]] = {}
         self._not_offered: set[str] = set()
@@ -845,6 +846,7 @@ class CodexStream:
             return Step(
                 [Notice(level=NoticeLevel.WARNING, message=steer_refused(self._spec.title))]
             )
+        self._answer_items = 0
         return Step([Steered(content=text)])
 
     @property
@@ -1081,13 +1083,14 @@ class CodexStream:
         return Step()
 
     def _token(self, delta: object, item_id: object) -> Step:
-        """Codex's messages are separate items; each after the first starts a paragraph."""
+        """Codex's messages are separate items; each after an answer's first starts a paragraph."""
         if not isinstance(delta, str) or not delta:
             return Step()
         if isinstance(item_id, str) and item_id not in self._streamed_items:
-            if self._streamed_items:
+            if self._answer_items:
                 delta = "\n\n" + delta
             self._streamed_items.add(item_id)
+            self._answer_items += 1
         if self._first_token_at is None:
             self._first_token_at = time.monotonic()
         return Step([Token(delta=delta)])
