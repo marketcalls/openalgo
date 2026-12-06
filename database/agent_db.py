@@ -1061,11 +1061,13 @@ def update_model(model_id: int, changes: dict) -> tuple[dict | None, str | None]
 
 
 def delete_model(model_id: int) -> tuple[bool, str | None]:
-    """Remove a model, its per-model key override, and its default status.
+    """Remove a model, its per-model key override, its default status, and every
+    bot's and chat's choice of it.
 
-    The ``model:{id}`` secret goes with it. SQLite reuses a deleted row's id when
-    it was the highest one, so a secret left behind would silently become the
-    key of whichever model is registered next.
+    The ``model:{id}`` secret goes with it, and the bots and chats that chose it
+    go back to the default. SQLite reuses a deleted row's id when it was the
+    highest one, so a secret or a choice left behind would silently become the
+    key, or the model, of whichever model is registered next.
 
     Args:
         model_id: The row to remove.
@@ -1081,6 +1083,12 @@ def delete_model(model_id: int) -> tuple[bool, str | None]:
         was_default = bool(row.is_default)
         db_session.query(AgSecret).filter(AgSecret.name == model_secret_name(model_id)).delete(
             synchronize_session=False
+        )
+        db_session.query(AgBot).filter(AgBot.model_id == model_id).update(
+            {AgBot.model_id: None}, synchronize_session=False
+        )
+        db_session.query(AgConversation).filter(AgConversation.model_id == model_id).update(
+            {AgConversation.model_id: None}, synchronize_session=False
         )
         db_session.delete(row)
         db_session.flush()

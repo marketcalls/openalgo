@@ -156,6 +156,7 @@ jobs:
             test/test_agent_vault.py \
             test/test_agent_compaction.py \
             test/test_agent_turn_route.py \
+            test/test_agent_bots.py \
             test/test_agent_prompt_size.py \
             -v --timeout=60
 
@@ -413,6 +414,7 @@ jobs:
           test/test_agent_vault.py
           test/test_agent_compaction.py
           test/test_agent_turn_route.py
+          test/test_agent_bots.py
           -o addopts="" --timeout=120 -rs
 
   # Frontend linting

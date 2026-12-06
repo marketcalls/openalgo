@@ -8,6 +8,24 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: bots, on the server
+
+A bot is a name, instructions of its own, a model and the tools it may use. This
+release adds them to the server; the chat page that lists them and edits them
+follows.
+
+- **Every chat belongs to a bot.** Chats from before belong to the built-in
+  bot, which runs as the agent always has.
+- **A bot only narrows.** Its toolkits and connectors are a subset of what the
+  chat would get, and a bot may place orders only when it is allowed to and the
+  chat could anyway. A new bot may not trade until you say so.
+- **It is taught only the tools it has.** A prompt section about tools the bot
+  does not have is left out, so a narrow bot reads a shorter prompt.
+- **A chat can keep its own model**, apart from its bot's. A chat that runs on
+  an engine stays on that engine.
+- **Deleting a bot keeps its chats**, under the built-in bot. Deleting a model
+  sends the bots and chats that chose it back to the default model.
+
 ### Agent: a quick model for simple questions
 
 A new switch under AI in Agent settings, off by default. With it on, a short

@@ -2963,7 +2963,7 @@ def delete_bot(bot_id: int):
 @check_session_validity
 @_api_limit
 def create_conversation():
-    """Open a conversation on one surface.
+    """Open a conversation on one surface, under the bot ``bot_id`` names on chat.
 
     Optional: ``/chat/stream`` creates one when the request names none, so the
     first message of a new conversation is a single round trip.
@@ -2980,8 +2980,15 @@ def create_conversation():
     if surface not in agent_db.SURFACES:
         return _error(f"surface must be one of: {', '.join(agent_db.SURFACES)}", 400)
     title = str(body.get("title") or "").strip()[:300] or None
+    bot, error = _named_bot(username, body.get("bot_id"))
+    if error:
+        return error
+    if bot.id is not None and surface != "chat":
+        return _error("Only a chat conversation belongs to a bot", 400)
 
-    created, message = agent_db.create_conversation(username, title=title, surface=surface)
+    created, message = agent_db.create_conversation(
+        username, title=title, surface=surface, bot_id=bot.id
+    )
     if created is None:
         return _error(message or "Could not create the conversation", 500)
     return _ok({"data": created}, 201)
@@ -4265,6 +4272,16 @@ class _TurnBot:
         return (section,) if section is not None else ()
 
 
+def _named_bot(username: str, raw: Any):
+    """``(bot, error_response)`` for the ``bot_id`` a request names; null is the built-in bot."""
+    if raw is not None and (isinstance(raw, bool) or not isinstance(raw, int)):
+        return bots.BUILTIN, _error("bot_id must be a bot's id, or null for the built-in bot", 400)
+    found = bots.by_id(raw, username)
+    if found is None:
+        return bots.BUILTIN, _error(agent_db.BOT_NOT_FOUND, 404)
+    return found, None
+
+
 def _turn_bot(username: str, body: dict, surface: str):
     """``(turn_bot, error_response)``: whose turn this is and which model it runs on.
 
@@ -4285,13 +4302,10 @@ def _turn_bot(username: str, body: dict, surface: str):
     if conversation is not None:
         bot = bots.of_conversation(conversation, username)
     else:
-        raw_bot = body.get("bot_id")
-        if raw_bot is not None and (isinstance(raw_bot, bool) or not isinstance(raw_bot, int)):
-            return None, _error("bot_id must be a bot's id, or null for the built-in bot", 400)
-        found = bots.by_id(raw_bot, username)
-        if found is None:
-            return None, _error("Bot not found", 404)
-        bot = found
+        named, error = _named_bot(username, body.get("bot_id"))
+        if error:
+            return None, error
+        bot = named
     asked = body.get("model_id")
     model_id = asked if asked not in (None, "") else bots.model_for(bot, conversation)
     return _TurnBot(bot, model_id), None

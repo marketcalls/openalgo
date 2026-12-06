@@ -152,6 +152,19 @@ class TestStore:
         assert ids(agent_db.OfBot(None)) == {builtin}
         assert ids(None) == {mine, builtin}
 
+    def test_deleting_a_model_sends_its_bots_and_chats_back_to_the_default(self) -> None:
+        model_id = model_row()
+        bot = new_bot(model_id=model_id)
+        chat = conversation(bot_id=bot["id"])
+        assert agent_db.set_conversation_model(chat, USER, model_id)[0] is not None
+
+        assert agent_db.delete_model(model_id) == (True, None)
+
+        stored_bot = agent_db.get_bot(bot["id"], USER)
+        stored_chat = agent_db.get_conversation(chat, USER)
+        assert stored_bot is not None and stored_bot.model_id is None
+        assert stored_chat is not None and stored_chat.model_id is None
+
     def test_a_chat_keeps_its_own_model_until_set_back(self) -> None:
         chat = conversation()
         model_id = model_row()
@@ -452,6 +465,19 @@ class TestRoutes:
 
         assert response.status_code == 404
         assert agent_db.list_conversations(USER) == []
+
+    def test_an_empty_chat_opens_under_its_bot(self, routes: Any) -> None:
+        bot = new_bot()
+
+        status, created = call(routes, "post", "/conversations", {"bot_id": bot["id"]})
+        missing, _body = call(routes, "post", "/conversations", {"bot_id": 999})
+        chart, _body = call(
+            routes, "post", "/conversations", {"bot_id": bot["id"], "surface": "chart"}
+        )
+
+        assert status == 201 and created["data"]["bot_id"] == bot["id"]
+        assert missing == 404
+        assert chart == 400
 
     def test_the_chat_list_filters_by_bot(self, routes: Any) -> None:
         bot = new_bot()
