@@ -807,8 +807,12 @@ def claim(
     effort: str | None,
     sign_in_command: str | None,
     tools: TurnTools | None = None,
+    model: str | None = None,
 ) -> engine_run.EngineRun:
     """Claim the turn, then pin the conversation to its engine under the claim.
+
+    ``model`` runs the turn on another model of the engine than the row's,
+    the quick one.
 
     The run owns ``tools.bridge`` once claimed; on any refusal here the bridge
     is closed.
@@ -827,7 +831,7 @@ def claim(
     """
     bridge = tools.bridge if tools is not None else None
     try:
-        run, store = _claim(turn, conversation_id, message, effort, sign_in_command, tools)
+        run, store = _claim(turn, conversation_id, message, effort, sign_in_command, tools, model)
     except BaseException:
         if bridge is not None:
             bridge.close()
@@ -849,6 +853,7 @@ def _claim(
     effort: str | None,
     sign_in_command: str | None,
     tools: TurnTools | None,
+    model: str | None = None,
 ) -> tuple[engine_run.EngineRun, _SessionStore]:
     title = turn.spec.title
     try:
@@ -857,7 +862,7 @@ def _claim(
             conversation_id=conversation_id,
             message=message,
             system_prompt=system_prompt(tools=tools),
-            model=turn.target.model,
+            model=model or turn.target.model,
             effort=effort,
             session_id=turn.session_id,
             sign_in_command=sign_in_command,

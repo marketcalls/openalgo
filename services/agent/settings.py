@@ -115,6 +115,8 @@ KEY_VOICE_IDLE_TIMEOUT_SECONDS = "voice_idle_timeout_seconds"
 
 # The external data servers in services/agent/mcp/registry.py, reached over MCP.
 KEY_MCP_ENABLED = "mcp_enabled"
+# A short message with nothing to act on goes to the provider's quick model.
+KEY_QUICK_MODEL = "quick_model"
 
 
 @dataclass(frozen=True)
@@ -214,6 +216,7 @@ _SPEC: Mapping[str, _Field] = MappingProxyType(
         # A key-value row, so an existing install needs no migration and simply
         # reads the default until the operator turns it off.
         KEY_MCP_ENABLED: _Field("bool", True),
+        KEY_QUICK_MODEL: _Field("bool", False),
     }
 )
 
@@ -2194,6 +2197,19 @@ def voice_enabled(*, fresh: bool = False) -> bool:
     except Exception:
         logger.exception("Could not read the voice switch; treating it as off")
         return False
+
+
+def is_quick_model_enabled(*, fresh: bool = False) -> bool:
+    """Whether a simple message may go to the provider's quick model.
+
+    Returns:
+        False when the store cannot be read: the operator's chosen model is
+        what answers unless they asked otherwise.
+    """
+    values = _load_all(fresh=fresh)
+    if values is _EMPTY:
+        return False
+    return bool(_typed(values, KEY_QUICK_MODEL))
 
 
 def is_mcp_enabled(*, fresh: bool = True) -> bool:
