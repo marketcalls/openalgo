@@ -84,6 +84,12 @@ def wait_for(predicate, seconds: float = 5.0) -> bool:
     return predicate()
 
 
+def followed() -> live_turns.LiveTurn:
+    turn = live_turns.following(7, USER)
+    assert turn is not None
+    return turn
+
+
 def start(script: Script, *, keep_unwatched: bool = True, cancels: list | None = None):
     return live_turns.start(
         7,
@@ -101,7 +107,7 @@ def test_a_page_that_comes_back_sees_the_whole_answer_then_the_live_one():
     assert read(first, 2) == [START, TOKEN]
     first.close()
 
-    again = live_turns.following(7, USER).follow()
+    again = followed().follow()
     assert read(again, 2) == [START, TOKEN]
     script.say()
     assert read(again, 1) == [DONE]
@@ -115,7 +121,7 @@ def test_a_follower_starts_after_what_it_already_has():
     script.say(3)
     assert wait_for(lambda: live_turns.running(7, USER) is None)
 
-    assert read(live_turns.following(7, USER).follow(after=2), 1) == [DONE]
+    assert read(followed().follow(after=2), 1) == [DONE]
     first.close()
 
 
@@ -129,7 +135,7 @@ def test_a_chat_turn_goes_on_with_nobody_following():
     assert wait_for(script.ended.is_set)
     assert not script.closed.is_set()
     assert cancels == []
-    assert live_turns.following(7, USER).finished
+    assert followed().finished
 
 
 def test_another_surfaces_turn_stops_once_its_page_leaves():
@@ -245,7 +251,7 @@ def test_a_tape_past_its_cap_tells_the_page_to_wait_for_the_stored_answer(monkey
     assert wait_for(lambda: live_turns.running(7, USER) is None)
     first.close()
 
-    frames = read(live_turns.following(7, USER).follow(), 2)
+    frames = read(followed().follow(), 2)
 
     assert frames == [
         {"type": "error", "message": live_turns.TAPE_FULL_MESSAGE, "kind": "internal"},
@@ -269,7 +275,7 @@ def test_a_stored_answer_is_not_running_though_its_drive_has_not_ended():
     page = start(script)
     script.say()
     assert read(page, 1) == [START]
-    turn = live_turns.running(7, USER)
+    turn = followed()
 
     turn.mark_answered()
 
@@ -296,7 +302,7 @@ def test_an_answer_stored_during_the_read_is_read_again():
     page = start(script)
     script.say()
     assert read(page, 1) == [START]
-    turn = live_turns.running(7, USER)
+    turn = followed()
     stored: list[str] = ["question"]
 
     def read_messages() -> list[str]:
