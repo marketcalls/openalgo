@@ -467,6 +467,26 @@ class TestRoutes:
 
         assert routes.built[0][1]["model_id"] == asked_for
 
+    def test_a_new_chat_keeps_the_model_its_first_message_named(self, routes: Any) -> None:
+        bot = new_bot(model_id=model_row("bot-model"))
+        asked_for = model_row("asked-for")
+
+        chat(routes, bot_id=bot["id"], model_id=asked_for)
+        (row,) = agent_db.list_conversations(USER)
+        chat(routes, conversation_id=row["id"])
+
+        assert row["model_id"] == asked_for
+        assert [kwargs["model_id"] for _asked, kwargs in routes.built] == [asked_for, asked_for]
+
+    def test_a_new_chat_that_names_its_bots_model_follows_the_bot(self, routes: Any) -> None:
+        bot_model = model_row("bot-model")
+        bot = new_bot(model_id=bot_model)
+
+        chat(routes, bot_id=bot["id"], model_id=bot_model)
+
+        (row,) = agent_db.list_conversations(USER)
+        assert row["model_id"] is None
+
     def test_a_missing_bot_is_refused_before_a_chat_opens(self, routes: Any) -> None:
         response = routes.client.post(f"{API}/chat/stream", json={"message": "Hi", "bot_id": 999})
 
