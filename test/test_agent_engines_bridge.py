@@ -252,14 +252,15 @@ def test_a_call_after_the_turn_closed_is_refused(bridge, quotes):
 
 
 def _agno_functions(context):
-    """What an agno run's model is offered for ``context``: agno's own parse_tools."""
+    """agno's own parse_tools of the toolkits a run builds for ``context``, before the
+    chat surface moves some behind the tool directory."""
     from agno.agent import Agent
     from agno.agent._tools import parse_tools
     from agno.models.litellm import LiteLLM
 
     from services.agent import builder, tool_guard
 
-    toolkits = builder.tool_factory(context)(None)
+    toolkits = builder.run_toolkits(context)
     agent = Agent(
         model=LiteLLM(id="openai/gpt-4o-mini", api_key="x"),
         tool_hooks=[tool_guard.argument_guard],

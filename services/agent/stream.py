@@ -101,7 +101,7 @@ from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from services.agent import chatgpt_oauth
+from services.agent import chatgpt_oauth, tool_directory
 from services.agent.catalog import estimate_cost, get_model_meta
 from services.agent.error_messages import plan_error_sentence, trader_message
 from services.agent.frames import (
@@ -825,7 +825,10 @@ class EventTranslator:
             A tuple of `(call_id, tool_name, tool_execution_or_None)`.
         """
         execution = getattr(event, "tool", None)
-        name = str(getattr(execution, "tool_name", "") or "tool")
+        name, _arguments = tool_directory.shown(
+            str(getattr(execution, "tool_name", "") or "tool"),
+            getattr(execution, "tool_args", None),
+        )
 
         raw_id = getattr(execution, "tool_call_id", None)
         if raw_id:
@@ -872,13 +875,11 @@ class EventTranslator:
         """Announce a dispatched tool call."""
         call_id, name, execution = self._tool_identity(event)
         self._tool_started_at[call_id] = time.monotonic()
-        return [
-            ToolStart(
-                id=call_id,
-                name=name,
-                args=_safe_args(getattr(execution, "tool_args", None)),
-            )
-        ]
+        _name, arguments = tool_directory.shown(
+            str(getattr(execution, "tool_name", "") or "tool"),
+            getattr(execution, "tool_args", None),
+        )
+        return [ToolStart(id=call_id, name=name, args=_safe_args(arguments))]
 
     def _on_tool_call_completed(self, event: Any) -> list[Frame]:
         """Report a finished tool call, successful or not.

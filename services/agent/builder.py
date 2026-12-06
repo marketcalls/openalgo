@@ -1133,7 +1133,9 @@ def tool_factory(context: ToolContext) -> Callable[..., list[Any]]:
             toolkits=context.toolkits,
             connectors=context.connectors,
         )
-        return run_toolkits(asked)
+        from services.agent import tool_directory
+
+        return tool_directory.as_sent(asked.surface, run_toolkits(asked))
 
     return build_tools
 
