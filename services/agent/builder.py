@@ -593,8 +593,7 @@ def prompt_cache_points(litellm_id: str) -> list[dict[str, Any]]:
 
     * on the tool definitions, about 80 percent of the block and the part that
       almost never changes, so it stays cached even when the system prompt text
-      moves on (the clock changes it every minute, see
-      ``prompts.volatile_section``);
+      moves on (an analyzer mode change moves it);
     * on the system message, which adds the prompt itself when it is unchanged;
     * on the last message, so each later call in the turn reuses everything the
       call before it already sent, the tool results included.
@@ -1183,12 +1182,10 @@ def build_agent(
     session_id: str | None = None,
     reasoning_effort: str | None = None,
     extra_sections: Iterable[prompts.PromptSection] = (),
-    extra_runtime_lines: Sequence[str] = (),
     require_vision: bool = False,
     tool_call_limit: int = DEFAULT_TOOL_CALL_LIMIT,
     num_history_runs: int = DEFAULT_NUM_HISTORY_RUNS,
     max_prompt_chars: int | None = DEFAULT_MAX_PROMPT_CHARS,
-    now: datetime | None = None,
 ) -> Agent:
     """Build the agent for one run.
 
@@ -1205,15 +1202,12 @@ def build_agent(
         reasoning_effort: ``off``, ``low``, ``medium`` or ``high`` for this run,
             overriding the row and the platform setting.
         extra_sections: Prompt sections the surface adds or replaces.
-        extra_runtime_lines: Extra bullets for the session section of the
-            prompt, such as the chart's current symbol and interval.
         require_vision: True when the turn carries an image. The build is
             refused, by name, on a model that cannot read one.
         tool_call_limit: Maximum tool calls for the whole run.
         num_history_runs: How many previous runs are replayed into context.
         max_prompt_chars: Budget for the system prompt. The pinned security
             rules are never trimmed.
-        now: Current time for the prompt. Defaults to now in IST.
 
     Returns:
         A configured agno ``Agent``, ready for ``run(stream=True)``.
@@ -1261,10 +1255,8 @@ def build_agent(
         surface=context.surface,
         trading_enabled=bool(state["trading_enabled"]),
         analyzer_mode=bool(state["analyzer_mode"]),
-        now=now or datetime.now(IST),
         override=settings.get_system_prompt_override(),
         extra_sections=[*skill_sections, *tool_sections, *extra_sections],
-        extra_runtime_lines=extra_runtime_lines,
         max_chars=max_prompt_chars,
     )
 

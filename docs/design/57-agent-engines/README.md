@@ -704,8 +704,21 @@ claude -p --output-format stream-json --input-format stream-json --verbose
        --settings '{"disableAllHooks":true,"claudeMdExcludes":[...]}'
        --append-system-prompt-file <run>/system.md
        [--max-turns N] [--model M] [--effort E]
-       (--session-id <uuid> | --resume <session_id>)
+       (--session-id <uuid> | --resume <session_id> --system-prompt-snapshot off)
 ```
+
+- **The prompt of this turn, not the first.** Claude Code 2.1.267 and later
+  answer a resumed session with the system prompt of its first turn unless
+  `--system-prompt-snapshot off` (checked on 2.1.337: a changed prompt was
+  ignored without it and read with it, and the cache was rewritten only on the
+  turn it changed). Without it, trading, analyzer mode and the web stayed as
+  the first turn had them. Codex 0.174.0 likewise ignores the
+  `developerInstructions` of `thread/resume`, so a resumed thread whose
+  instructions changed since it last had them, or that this process has not
+  given them yet, gets them through `thread/inject_items` before `turn/start`,
+  headed as replacing the earlier ones; a Codex that refuses the request answers
+  nothing. The clock is not in either prompt: it ends the message
+  (`prompts.with_turn_context`), so the prompt changes only with the settings.
 
 - **Built-ins off.** `--tools ""` from 2.1.257 (M3 needs 2.1.299 for the
   file-mention switch). That floor is not

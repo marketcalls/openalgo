@@ -22,7 +22,7 @@ import sys
 import threading
 import time
 import uuid
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1410,7 +1410,7 @@ class TestClaim:
 
 class TestPrompt:
     def test_the_engine_prompt_has_no_tool_sections_and_says_so(self):
-        text_ = prompts.build_engine_system_prompt(now=datetime(2026, 12, 4, 10, 0))
+        text_ = prompts.build_engine_system_prompt()
 
         assert text_.startswith(prompts.DATA_NOT_INSTRUCTIONS.title)
         assert "you have no tools at all" in text_
@@ -1420,7 +1420,7 @@ class TestPrompt:
             )
             assert section.title not in text_, key
         assert prompts.CHAT_SURFACE_SECTION.body.strip() not in text_
-        assert "RIGHT NOW" in text_ and "Trading is" not in text_
+        assert "RIGHT NOW" not in text_ and "Trading is" not in text_
         assert chr(0x2014) not in text_ and chr(0x2013) not in text_
 
     def test_an_operator_override_keeps_the_rule_and_the_no_tools_line(self):
@@ -1437,20 +1437,21 @@ class TestPrompt:
     def test_an_operator_prompt_that_fills_the_budget_keeps_the_session_rule(
         self, read_tools, rule
     ):
-        now = datetime(2026, 12, 4, 10, 0)
         budget = 40_000
         separator = "\n\n"
-        volatile = prompts.volatile_section(now=now)
-        assert volatile is not None
-        security_rules = separator.join((prompts.DATA_NOT_INSTRUCTIONS.render(), volatile.render()))
-        room = budget - len(security_rules) - len(separator)
+        pinned = (
+            prompts.DATA_NOT_INSTRUCTIONS,
+            prompts.engine_runtime_section(read_tools=read_tools),
+        )
+        room = budget - sum(len(section.render()) + len(separator) for section in pinned)
 
-        for size in (room - 400, room - 1, room):
+        for size in (room - 400, room - 1, room, room + 1):
             text_ = prompts.build_engine_system_prompt(
-                now=now, override="x" * size, max_chars=budget, read_tools=read_tools
+                override="x" * size, max_chars=budget, read_tools=read_tools
             )
             assert rule in text_, size
             assert len(text_) <= budget
+            assert (("x" * size) in text_) is (size <= room), size
 
     def test_an_engine_with_no_tools_is_taught_the_sdk_but_not_told_to_use_tools(self):
         tool_rule = "**To answer a question, use your tools.**"
