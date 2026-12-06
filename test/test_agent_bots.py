@@ -393,6 +393,18 @@ def chat(routes: types.SimpleNamespace, **body: Any) -> int:
 
 
 class TestRoutes:
+    def test_a_chat_has_a_page_address_of_its_own(self) -> None:
+        from flask import Flask
+
+        from blueprints.react_app import react_bp
+
+        app = Flask(__name__)
+        app.register_blueprint(react_bp)
+        pages = app.url_map.bind("localhost")
+
+        assert pages.match("/agent/c/42") == ("react.react_agent_chat", {"conversation_id": 42})
+        assert pages.match("/agent") == ("react.react_agent", {})
+
     def test_bots_are_created_listed_changed_and_deleted(self, routes: Any) -> None:
         status, created = call(routes, "post", "/bots", {"name": "Scalper", "may_trade": True})
         assert status == 201
