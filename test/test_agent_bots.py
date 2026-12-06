@@ -18,7 +18,7 @@ from agent_engines_harness import agent_app, scratch_agent_db, signed_in
 import blueprints.agent as agent_routes
 from database import agent_db, agent_engines_db
 from limiter import limiter
-from services.agent import bots, prompts
+from services.agent import bots, memory, prompts
 from services.agent import tools as agent_tools
 from services.agent.engines import chat as engine_chat
 from services.agent.engines.chat import TurnTools
@@ -469,7 +469,7 @@ class TestRoutes:
         assert asked.toolkits is None
         assert asked.connectors is None
         assert kwargs["model_id"] is None
-        assert kwargs["extra_sections"] == ()
+        assert [section.key for section in kwargs["extra_sections"]] == [memory.RULES_KEY]
 
     def test_a_model_named_in_the_request_still_wins(self, routes: Any) -> None:
         bot = new_bot(model_id=model_row("bot-model"))

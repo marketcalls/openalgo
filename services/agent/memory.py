@@ -26,7 +26,7 @@ from datetime import date
 from database import agent_db
 from database.agent_db import MemoryState
 from services.agent import prompts
-from services.agent.safety.audit import redact
+from services.agent.safety.audit import redact_secrets
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -94,7 +94,7 @@ def owner_bot(bot_id: int | None) -> int:
 
 def mask(text: str) -> str:
     """``text`` with credentials and long hex keys replaced by a redaction mark."""
-    masked = str(redact(text))
+    masked = redact_secrets(text)
     return _HEX_SECRET.sub(lambda match: f"«redacted {len(match.group(0))} chars»", masked)
 
 
