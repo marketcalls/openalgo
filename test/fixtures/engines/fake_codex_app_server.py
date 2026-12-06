@@ -771,6 +771,12 @@ def serve(session: Session, mode: str) -> int:
                 session.config = effective_config(session.argv, settings)
             session.resumed = method == "thread/resume"
             session.start_thread(request_id, method, params)
+        elif method == "thread/inject_items":
+            if settings.get("inject") == "refused":
+                refusal = {"code": -32601, "message": "unknown variant `thread/inject_items`"}
+                send({"jsonrpc": "2.0", "id": request_id, "error": refusal})
+            else:
+                send({"jsonrpc": "2.0", "id": request_id, "result": {}})
         elif method == "turn/start":
             code = session.start_turn(request_id, params)
             if code is not None:

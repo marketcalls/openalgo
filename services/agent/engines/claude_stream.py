@@ -223,7 +223,10 @@ def turn_args(
     if effort:
         args += ["--effort", effort]
     if request.session_id:
-        args += ["--resume", request.session_id]
+        # Claude Code 2.1.267 and later answer a resumed session with the system
+        # prompt of its first turn unless this is off (checked on 2.1.337), so
+        # trading, analyzer mode and the web would stay as they were then.
+        args += ["--resume", request.session_id, "--system-prompt-snapshot", "off"]
     else:
         args += ["--session-id", session_id]
     return args

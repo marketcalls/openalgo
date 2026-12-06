@@ -238,7 +238,7 @@ def test_a_reply_streams_and_a_reload_shows_the_conversation(client, engines, re
     assert stored_usage and stored_usage[0]["billing"] == "engine"
 
     dump = turn_dumps(engines.home)[-1]
-    assert dump["prompt"]["message"]["content"] == "What moved NIFTY today?"
+    assert dump["prompt"]["message"]["content"].startswith("What moved NIFTY today?" + 2 * chr(10))
     assert "--session-id" in dump["argv"] and "--resume" not in dump["argv"]
     assert "Asia/Kolkata" in dump["system_prompt"] or "IST" in dump["system_prompt"]
     assert not ENV_NAMES & set(dump["env_names"])
@@ -295,6 +295,23 @@ def test_a_second_turn_resumes_the_session_the_first_reported(client, engines, r
     second = turn_dumps(engines.home)[-1]["argv"]
     assert second[second.index("--resume") + 1] == session_id
     assert "--session-id" not in second
+    assert second[second.index("--system-prompt-snapshot") + 1] == "off"
+    assert "--system-prompt-snapshot" not in first
+
+
+def test_the_clock_rides_the_message_and_the_prompt_stays_the_same(client, engines, ready):
+    _status, _response, text = send(client, ready["id"])
+    conversation_id = parse(text)[0]["conversation_id"]
+    send(client, ready["id"], message="And BANKNIFTY?", conversation_id=conversation_id)
+
+    first, second = turn_dumps(engines.home)[-2:]
+    assert first["system_prompt"] == second["system_prompt"]
+    assert "Current date and time" not in second["system_prompt"]
+    sent = json.dumps(second["prompt"])
+    assert "And BANKNIFTY?" in sent
+    assert "RIGHT NOW" in sent and "Current date and time when this message was sent" in sent
+    stored = [m["content"] for m in agent_db.list_messages(conversation_id) if m["role"] == "user"]
+    assert stored[-1] == "And BANKNIFTY?"
 
 
 def test_editing_a_question_starts_a_new_engine_session(client, engines, ready):
