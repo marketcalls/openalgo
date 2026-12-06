@@ -250,8 +250,7 @@ def dump(argv: list[str], prompt: object) -> None:
         "prompt": prompt,
         "proxy_env": {name: os.environ[name] for name in PROXY_VARIABLES if name in os.environ},
     }
-    with open(os.path.join(fake.knob_dir(), "claude-turns.jsonl"), "a", encoding="utf-8") as handle:
-        handle.write(json.dumps(line) + "\n")
+    fake.append_line(os.path.join(fake.knob_dir(), "claude-turns.jsonl"), line)
 
 
 def wait_for_eof() -> int:
