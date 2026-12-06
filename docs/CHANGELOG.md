@@ -8,6 +8,16 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: a bot can trade on paper
+
+- **A bot can be set to trade on paper.** Its orders go to the sandbox with
+  virtual funds, and it reads the sandbox's funds, positions and orders, even
+  while the platform trades live. Every other bot keeps following the
+  platform's mode. Off by default.
+- The bot's approval cards and answers say the order is on paper.
+- The sandbox keeps filling a paper bot's orders and squaring off its positions
+  when analyzer mode is off.
+
 ### Agent: read a link with no key
 
 - **The agent can open a page with no Firecrawl or TinyFish key.** When no
