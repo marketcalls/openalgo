@@ -1,10 +1,11 @@
 """The bot's own memory: written when the trader asks it to remember or forget, and
-searched, with its past chats, when the trader refers back to something."""
+searched, with its past chats, when the trader refers back to something; and its
+skills, the trader's rules for how to do one kind of task."""
 
 from __future__ import annotations
 
 from database import agent_db
-from services.agent import memory, memory_search
+from services.agent import learned_skills, memory, memory_search
 from services.agent.prompts import wrap_tool_result
 from services.agent.tools import ToolContext
 from services.agent.tools.base import OpenAlgoToolkit, invalid_argument
@@ -14,16 +15,22 @@ logger = get_logger(__name__)
 
 
 class MemoryToolkit(OpenAlgoToolkit):
-    """Save to, change, forget from and search the memory of the bot this chat runs as."""
+    """Save to, change, forget from and search the memory of the bot this chat runs as,
+    and keep its skills."""
 
     def __init__(self, context: ToolContext) -> None:
         self.bot_id = context.bot_id
-        super().__init__(context, name="memory", tools=[self.memory_update, self.memory_search])
+        super().__init__(
+            context,
+            name="memory",
+            tools=[self.memory_update, self.memory_search, self.skill_manage],
+        )
 
     def memory_update(
         self, action: str, text: str = "", old_text: str = "", until: str = ""
     ) -> str:
-        """Change your memory, the notes under YOUR MEMORY. One fact per call.
+        """Change your memory, the notes under YOUR MEMORY. One fact per call. A rule
+        for how to do a kind of task goes in its skill instead.
 
         Args:
             action: append, supersede, remove or forget.
@@ -83,6 +90,59 @@ class MemoryToolkit(OpenAlgoToolkit):
         except memory.MemoryRefusal as refusal:
             return wrap_tool_result(memory_search.TOOL, f"Not searched. {refusal}")
         return wrap_tool_result(memory_search.TOOL, found)
+
+    def skill_manage(
+        self,
+        action: str,
+        name: str = "",
+        description: str = "",
+        body: str = "",
+        old_text: str = "",
+        new_text: str = "",
+    ) -> str:
+        """Read, create, patch or delete one of your skills under YOUR SKILLS.
+
+        Args:
+            action: read, create, patch or delete.
+            name: The skill, lowercase words joined by hyphens, such as option-trade-plan.
+            description: For create, one line starting Use when.
+            body: For create, the rules as a short checklist in the trader's words.
+            old_text: For patch, exact text from the skill, found once.
+            new_text: For patch, what replaces old_text.
+
+        Returns:
+            The skill, or what changed.
+        """
+        if not self.user_id:
+            return wrap_tool_result(
+                learned_skills.TOOL, "This chat has no trader to keep skills for."
+            )
+        action = str(action or "").strip().lower()
+        if action not in learned_skills.ACTIONS:
+            invalid_argument(
+                "action",
+                f"{action!r} is not an action.",
+                f"Use one of {', '.join(learned_skills.ACTIONS)}.",
+            )
+        request = learned_skills.Request(
+            action=action,
+            name=str(name or ""),
+            description=str(description or ""),
+            body=str(body or ""),
+            old_text=str(old_text or ""),
+            new_text=str(new_text or ""),
+        )
+        where = memory.Where(
+            user_id=self.user_id,
+            bot_id=self.bot_id,
+            conversation_id=_whole(self.conversation_id),
+            chat=None,
+        )
+        try:
+            reply = learned_skills.manage(where, request)
+        except learned_skills.SkillRefusal as refusal:
+            return wrap_tool_result(learned_skills.TOOL, f"Not done. {refusal}")
+        return wrap_tool_result(learned_skills.TOOL, reply)
 
     def _chat_title(self) -> str | None:
         conversation_id = _whole(self.conversation_id)

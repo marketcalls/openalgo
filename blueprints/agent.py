@@ -71,6 +71,7 @@ from services.agent import (
     chatgpt_plan,
     chatgpt_transfer,
     compaction,
+    learned_skills,
     live_turns,
     memory,
     memory_notice,
@@ -4893,7 +4894,11 @@ class _TurnBot:
     def _memory(self) -> tuple[prompts.PromptSection | None, ...]:
         if self.username is None or not bots.may_use(self.bot, memory.TOOLKIT):
             return ()
-        return (memory.RULES, memory.notes_section(self.username, self.bot.id))
+        return (
+            memory.RULES,
+            learned_skills.index_section(self.username, self.bot.id),
+            memory.notes_section(self.username, self.bot.id),
+        )
 
 
 def _named_bot(username: str, raw: Any):
