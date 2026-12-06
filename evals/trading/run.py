@@ -61,6 +61,16 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("--base-url", help="the API base URL, for an OpenAI-compatible provider")
     parser.add_argument("--engine-model", help="the engine's model; its default when left out")
+    parser.add_argument(
+        "--quick",
+        action="store_true",
+        help="switch on the quick model: a simple question goes to a fast model of the same provider",
+    )
+    parser.add_argument(
+        "--quick-model",
+        metavar="MODEL",
+        help="with --api, the provider's fast model to add as a second row, e.g. gpt-6.2-mini",
+    )
     parser.add_argument("--only", help="comma-separated case ids")
     parser.add_argument("--repeat", type=int, default=1, help="runs of each case")
     parser.add_argument("--out", type=Path, help="report path without extension")
@@ -106,6 +116,11 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                 raise SystemExit(f"{args.key_env} is not set")
             label = args.api
             model_id = world.add_api_model(kind, model, key, args.base_url)
+            if args.quick_model:
+                world.add_quick_row(kind, args.quick_model, key, args.base_url)
+        if args.quick:
+            label = f"{label}+quick"
+            world.use_quick_model()
         for case in cases:
             for _attempt in range(max(1, args.repeat)):
                 turn = world.ask(case, model_id)
@@ -128,11 +143,13 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                     "confirm": turn.confirm,
                     "answer": turn.answer[-400:],
                     "tool_results": turn.tool_results,
+                    "quick_model": turn.quick_model,
                 }
                 rows.append(row)
                 verdict = "pass" if result.passed else "MISS"
+                quick = f" on {turn.quick_model}" if turn.quick_model else ""
                 _say(
-                    f"{verdict} {case['id']}: {len(turn.tools)} calls, {turn.input_tokens}+{turn.output_tokens} "
+                    f"{verdict} {case['id']}{quick}: {len(turn.tools)} calls, {turn.input_tokens}+{turn.output_tokens} "
                     f"tokens, {turn.seconds}s {'; '.join(result.misses)}"
                 )
     return {

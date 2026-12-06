@@ -52,6 +52,7 @@ def compare(reports: Sequence[Mapping[str, Any]]) -> str:
         ("cost USD", "cost_usd"),
         ("median s", "seconds_median"),
         ("p90 s", "seconds_p90"),
+        ("quick model turns", "quick_turns"),
     )
     lines = ["# Trading benchmark comparison", "", header, rule]
     for title, key in keys:
