@@ -2994,6 +2994,8 @@ def create_bot():
     created, message = agent_db.create_bot(username, values)
     if created is None:
         return _error(message or "Could not create the bot", 500)
+    if created.get("paper"):
+        bots.run_the_sandbox()
     return _ok({"data": created}, 201)
 
 
@@ -3017,6 +3019,8 @@ def update_bot(bot_id: int):
         return _error(
             message or "Could not update the bot", 404 if message == agent_db.BOT_NOT_FOUND else 500
         )
+    if updated.get("paper"):
+        bots.run_the_sandbox()
     return _ok({"data": updated})
 
 

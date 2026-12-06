@@ -159,7 +159,9 @@ jobs:
             test/test_agent_compaction.py \
             test/test_agent_turn_route.py \
             test/test_agent_bots.py \
+            test/test_agent_paper.py \
             test/test_agent_live_turns.py \
+            test/test_agent_duplicate_orders.py \
             test/test_agent_queue.py \
             test/test_agent_ask_tool.py \
             test/test_agent_search.py \
@@ -434,7 +436,9 @@ jobs:
           test/test_agent_turn_route.py
           test/test_agent_tool_directory.py
           test/test_agent_bots.py
+          test/test_agent_paper.py
           test/test_agent_ask_tool.py
+          test/test_agent_duplicate_orders.py
           test/test_agent_search.py
           test/test_agent_memory.py
           test/test_agent_memory_search.py

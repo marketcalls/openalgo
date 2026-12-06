@@ -217,7 +217,7 @@ reached existing installs already on: see **External data (MCP)**.
 `id`, `user_id` (indexed), `name`, `description`, `instructions`, `color`,
 `model_id` (null: the default model), `reasoning_effort` (null: the model row's
 own), `toolkits` and `connectors` (JSON lists; null: every one), `may_trade`,
-`position`, `created_at`, `updated_at`. See **Bots**.
+`paper`, `position`, `created_at`, `updated_at`. See **Bots**.
 
 ### `ag_memory` and `ag_memory_change`
 
@@ -1354,6 +1354,19 @@ deviation check alone is. Refusing a human-approved order because the feed is
 down is the worse failure, and such an order has already passed every gate that
 does not need a number from outside.
 
+**The duplicate window spans chats.** An order identical to one allowed inside
+`duplicate_order_window_seconds` (10 by default) is refused, whether the first
+came from this chat or another: two chats, or a chat and an engine, asking for
+the same order a moment apart are far likelier one request sent twice than two
+decisions. Each session's guard keeps its own record, and every guard
+`get_guard` makes also checks and records into one `AccountOrders` under the
+same hold, so two chats racing the same order send it once. A refusal for
+another chat's order says so and carries `other_chat`. Entries are kept per
+account the order reaches, the analyzer mode the tool passed, so a paper
+order never blocks the same order on the broker. A released claim takes its
+entry back unless a later claim replaced it. The registry lives in the process:
+a second worker would not see the first's orders.
+
 ### Asking the trader
 
 `ask_trader` (`tools/ask.py`, the chat only) shows the trader up to six
@@ -1666,8 +1679,8 @@ the refresh token.
 An agent that loops is a cost and a risk, not merely a bug.
 
 - `tool_call_limit` is set on the agent and enforced across the whole run.
-- A per-session cap on orders, and a duplicate-order window, both live in the
-  risk guard.
+- A per-session cap on orders, and a duplicate-order window across every
+  chat, both live in the risk guard.
 - Every run is cancellable with Stop. A chat answer goes on when its page
   leaves, to be stored and followed again; any other surface's run, and a
   chat answer waiting on an approval, is cancelled server-side once nobody
@@ -2622,6 +2635,31 @@ What a bot changes about a run:
   get, when it would leave the engine, or the API models, the chat already runs
   on: neither can read the other's session.
 - **Deleting a bot** keeps its chats, under the built-in bot.
+
+**A bot can trade on paper** (`paper`, off by default). Its orders go to the
+sandbox with its virtual funds, and its funds, positions, holdings and order and
+trade books are the sandbox's, whatever the platform's own analyzer mode. The
+built-in bot follows the platform.
+
+- *How.* `bots.scoped` sets `ToolContext.paper`, and the toolkit base class
+  runs every tool of a paper run inside `settings_db.paper_trading()`. Inside it
+  `get_analyze_mode()` reads true, so the order and account services take their
+  own sandbox path, the risk guard and audit see analyzer mode, and the results
+  say `mode: analyze` with a note naming the bot. The override is a context
+  variable: it holds for that call only, on that thread or greenlet.
+  `real_threading.run_on_hub` carries it into the call it hands to the hub, as
+  it carries any variable registered with `carry_across_hub`, since the hub's
+  green thread sees none of the caller's.
+- *Approvals.* `paper` is kept in the run's session state, so an order the
+  trader approves later goes where the approval said, even if the bot was
+  switched meanwhile. An engine's approval request carries `paper`, and its
+  card says the order goes to the sandbox instead of warning about the broker.
+- *The prompt.* A paper run is told its orders and account figures are the
+  sandbox's, in place of the analyzer line.
+- *The sandbox keeps running.* Its execution engine fills pending orders and its
+  scheduler squares off positions, and the platform runs them only in analyzer
+  mode. Saving a paper bot starts them; the app starts them at boot when any bot
+  trades on paper; switching analyzer mode off leaves them running while one does.
 
 Only the chat surface has bots. The chart panel and voice run as the built-in
 bot, and a new chat names its bot with `bot_id`, in its first `/chat/stream` or
