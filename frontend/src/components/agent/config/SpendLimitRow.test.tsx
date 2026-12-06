@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, userEvent, waitFor } from '@/test/test-utils'
-import { SPEND_LIMIT_TITLE, SpendLimitRow, spendStatus } from './SpendLimitRow'
+import { SPEND_LIMIT_TITLE, SpendLimitRow } from './SpendLimitRow'
+import { spendStatus } from './settingsStatus'
 
 const api = vi.hoisted(() => ({
   getSettings: vi.fn(),
