@@ -791,6 +791,32 @@ def test_a_word_file_reaches_the_engine_as_its_text(client, engines, ready):
     ]
 
 
+def test_a_pdf_reaches_the_engine_as_a_document_it_reads_itself(client, engines, ready):
+    report = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n"
+    data = base64.b64encode(report).decode()
+    attached = {"name": "q3-results.pdf", "mime": "application/pdf", "data": data}
+
+    status, _response, text = send(client, ready["id"], attachments=[attached])
+
+    assert status == 200 and kinds(parse(text))[-1] == "done"
+    content = turn_dumps(engines.home)[-1]["prompt"]["message"]["content"]
+    assert [block["type"] for block in content] == ["text", "document"]
+    assert content[1] == {
+        "type": "document",
+        "source": {"type": "base64", "media_type": "application/pdf", "data": data},
+        "title": "q3-results.pdf",
+    }
+    (question,) = [
+        row
+        for row in agent_db.list_messages(parse(text)[0]["conversation_id"])
+        if row["role"] == "user"
+    ]
+    (stored,) = [notice for notice in question["notices"] if notice["type"] == "attachments"]
+    assert [(item["name"], item["kind"]) for item in stored["items"]] == [
+        ("q3-results.pdf", "pdf")
+    ]
+
+
 def test_a_question_with_no_files_sends_plain_text(client, engines, ready):
     send(client, ready["id"])
 

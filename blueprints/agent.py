@@ -86,7 +86,7 @@ from services.agent.engines import run as engine_run
 from services.agent.engines.chat import ENGINE_MODEL_REFUSED, ENGINE_PROVIDER_KIND
 from services.agent.engines.spec import EngineSpec, UnknownEngine, current_platform, get_spec
 from services.agent.frames import SSE_HEADERS, Compaction, Question, QuickModel, Steered, sse
-from services.agent.providers import litellm_model_id, reasoning_capable
+from services.agent.providers import litellm_model_id, pdf_capable, reasoning_capable
 from services.agent.safety import audit
 from services.agent.tools import ToolContext
 from utils import stream_registry
@@ -4260,7 +4260,8 @@ def _with_resolved_capabilities(payload: Any) -> Any:
         payload: One serialised model dict, or a list of them.
 
     Returns:
-        The same shape, with ``supports_reasoning`` resolved.
+        The same shape, with ``supports_reasoning`` resolved and
+        ``supports_pdf``, which has no column, added.
     """
     if isinstance(payload, list):
         return [_with_resolved_capabilities(item) for item in payload]
@@ -4273,14 +4274,14 @@ def _with_resolved_capabilities(payload: Any) -> Any:
         return payload
 
     try:
-        resolved = reasoning_capable(
-            litellm_model_id(kind, name), bool(payload.get("supports_reasoning"))
-        )
+        litellm_id = litellm_model_id(kind, name)
+        resolved = reasoning_capable(litellm_id, bool(payload.get("supports_reasoning")))
+        reads_pdf = pdf_capable(litellm_id)
     except Exception:
         logger.exception("Could not resolve reasoning support for %s/%s", kind, name)
         return payload
 
-    return {**payload, "supports_reasoning": resolved}
+    return {**payload, "supports_reasoning": resolved, "supports_pdf": reads_pdf}
 
 
 def _analyzer_mode() -> bool:
@@ -4458,6 +4459,7 @@ def _start_chat_turn(ticket: stream_registry.StreamTicket, username: str, api_ke
             reasoning_effort="off" if quick is not None else effort,
             extra_sections=(*history.sections(), *turn_bot.sections()),
             require_vision=agent_attachments.has_image(files),
+            require_pdf=agent_attachments.has_pdf(files),
             num_history_runs=history.runs,
         )
     except builder.AgentBuildError as exc:
@@ -4517,6 +4519,7 @@ def _start_chat_turn(ticket: stream_registry.StreamTicket, username: str, api_ke
         agent,
         model_input,
         images=agent_attachments.images_for_run(files) or None,
+        files=agent_attachments.files_for_run(files) or None,
         conversation_id=conversation_id,
         session_id=session_id,
         user_id=username,
@@ -4740,6 +4743,7 @@ def _engine_chat_turn(
             row,
             surface=ask.surface,
             conversation_id=conversation.id if conversation is not None else None,
+            files=ask.files,
         )
     except engine_chat.EngineRefusal as exc:
         return _engine_refusal(exc)
