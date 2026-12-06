@@ -136,6 +136,13 @@ ENGINE_CONFINEMENTS = ("untested", "confined", "cannot_confine")
 
 MAX_ENGINE_CLI_PATH_CHARS = 4096
 
+#: How many questions may wait in one chat while its answer runs.
+MAX_QUEUED_PER_CONVERSATION = 10
+
+QUEUE_FULL = (
+    f"At most {MAX_QUEUED_PER_CONVERSATION} messages can wait in a chat. Send or remove one first."
+)
+
 # Setting keys. Named constants rather than string literals at the call sites so
 # a typo is an ImportError instead of a silently missing setting.
 SETTING_SYSTEM_PROMPT = "system_prompt"
@@ -364,6 +371,33 @@ class AgMessage(Base):
     )
 
     __table_args__ = (Index("ix_ag_message_conversation_created", "conversation_id", "created_at"),)
+
+
+class AgQueuedMessage(Base):
+    """A question typed while its chat was answering, sent as the next turn.
+
+    The server sends the oldest one when the answer ends, whether or not a page
+    is open. ``options`` holds the turn's switches as the composer sent them
+    (``web_search``, ``trading_enabled``, ``reasoning_effort``); the model is
+    the chat's when the question is sent, not when it was typed.
+    """
+
+    __tablename__ = "ag_queued_message"
+
+    id = Column(Integer, primary_key=True)
+    conversation_id = Column(
+        Integer,
+        ForeignKey("ag_conversation.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    user_id = Column(String(80), nullable=False)
+    content = Column(Text, nullable=False)
+    options = Column(JSON, nullable=True)
+
+    created_at = Column(
+        DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+    )
 
 
 class AgAudit(Base):
@@ -2258,6 +2292,9 @@ def delete_conversation(conversation_id: int, user_id: str) -> tuple[bool, str |
         db_session.query(AgEngineSession).filter(
             AgEngineSession.conversation_id == conversation_id
         ).delete(synchronize_session=False)
+        db_session.query(AgQueuedMessage).filter(
+            AgQueuedMessage.conversation_id == conversation_id
+        ).delete(synchronize_session=False)
         db_session.delete(row)
         db_session.commit()
         return True, None
@@ -2489,6 +2526,144 @@ def delete_messages(conversation_id: int) -> int:
         db_session.rollback()
         logger.exception("Could not clear agent conversation %s", conversation_id)
         return 0
+
+
+# ---------------------------------------------------------------------------
+# Questions waiting for their chat's answer to end
+# ---------------------------------------------------------------------------
+
+
+def queued_to_dict(row: AgQueuedMessage) -> dict:
+    """One waiting question as the page shows it; its options stay on the server."""
+    return {
+        "id": row.id,
+        "conversation_id": row.conversation_id,
+        "content": row.content or "",
+        "created_at": _iso(row.created_at),
+    }
+
+
+def list_queued(conversation_id: int) -> list[dict]:
+    """The questions waiting in a conversation, oldest first."""
+    try:
+        rows = (
+            db_session.query(AgQueuedMessage)
+            .filter(AgQueuedMessage.conversation_id == conversation_id)
+            .order_by(AgQueuedMessage.created_at, AgQueuedMessage.id)
+            .all()
+        )
+        return [queued_to_dict(row) for row in rows]
+    except Exception:
+        logger.exception("Could not list the waiting questions of conversation %s", conversation_id)
+        return []
+
+
+def queue_message(
+    conversation_id: int, user_id: str, content: str, options: Mapping[str, Any] | None = None
+) -> tuple[dict | None, str | None]:
+    """Add a question to wait for the conversation's answer to end.
+
+    Returns:
+        ``(payload, error)``. Exactly one of the two is not None; the error is
+        :data:`QUEUE_FULL` when the chat already has
+        :data:`MAX_QUEUED_PER_CONVERSATION` waiting.
+    """
+    try:
+        waiting = (
+            db_session.query(AgQueuedMessage)
+            .filter(AgQueuedMessage.conversation_id == conversation_id)
+            .count()
+        )
+        if waiting >= MAX_QUEUED_PER_CONVERSATION:
+            return None, QUEUE_FULL
+        row = AgQueuedMessage(
+            conversation_id=conversation_id,
+            user_id=user_id,
+            content=content,
+            options=dict(options or {}),
+        )
+        db_session.add(row)
+        db_session.commit()
+        return queued_to_dict(row), None
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not queue a message in conversation %s", conversation_id)
+        return None, "Could not save the message"
+
+
+def delete_queued(conversation_id: int, queued_id: int) -> bool:
+    """Remove one waiting question; False when it is not there, or was just sent."""
+    try:
+        deleted = (
+            db_session.query(AgQueuedMessage)
+            .filter(
+                AgQueuedMessage.id == queued_id,
+                AgQueuedMessage.conversation_id == conversation_id,
+            )
+            .delete(synchronize_session=False)
+        )
+        db_session.commit()
+        return bool(deleted)
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not remove waiting question %s", queued_id)
+        return False
+
+
+def take_queued(conversation_id: int) -> dict | None:
+    """Remove and return the oldest waiting question, options included, or None.
+
+    A question two callers reach at once goes to one of them: the delete that
+    finds the row is the one that takes it.
+    """
+    try:
+        while True:
+            row = (
+                db_session.query(AgQueuedMessage)
+                .filter(AgQueuedMessage.conversation_id == conversation_id)
+                .order_by(AgQueuedMessage.created_at, AgQueuedMessage.id)
+                .first()
+            )
+            if row is None:
+                return None
+            taken = {
+                **queued_to_dict(row),
+                "user_id": row.user_id,
+                "options": dict(row.options or {}),
+                "queued_at": row.created_at,
+            }
+            deleted = (
+                db_session.query(AgQueuedMessage)
+                .filter(AgQueuedMessage.id == row.id)
+                .delete(synchronize_session=False)
+            )
+            db_session.commit()
+            if deleted:
+                return taken
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not take a waiting question of conversation %s", conversation_id)
+        return None
+
+
+def restore_queued(taken: Mapping[str, Any]) -> None:
+    """Put back a question :func:`take_queued` gave out that could not be sent, in its place."""
+    try:
+        db_session.add(
+            AgQueuedMessage(
+                conversation_id=taken["conversation_id"],
+                user_id=taken["user_id"],
+                content=taken["content"],
+                options=dict(taken.get("options") or {}),
+                created_at=taken["queued_at"],
+            )
+        )
+        db_session.commit()
+    except Exception:
+        db_session.rollback()
+        logger.exception(
+            "Could not put back a waiting question of conversation %s", taken.get("conversation_id")
+        )
 
 
 # ---------------------------------------------------------------------------

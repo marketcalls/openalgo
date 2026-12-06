@@ -158,6 +158,7 @@ jobs:
             test/test_agent_turn_route.py \
             test/test_agent_bots.py \
             test/test_agent_live_turns.py \
+            test/test_agent_queue.py \
             test/test_agent_prompt_size.py \
             -v --timeout=60
 

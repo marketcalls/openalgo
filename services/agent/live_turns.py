@@ -77,6 +77,7 @@ TAPE_FULL_MESSAGE = (
 _START = "start"
 _REQUEST = "engine_request"
 _REQUEST_RESOLVED = "engine_request_resolved"
+_CONFIRM = "confirm"
 
 
 def _frame_of(chunk: str, kinds: tuple[str, ...]) -> dict[str, Any] | None:
@@ -115,6 +116,7 @@ class LiveTurn:
     _followers: int = field(default=0, init=False)
     _waiting: set[str] = field(default_factory=set, init=False)
     _answered: bool = field(default=False, init=False)
+    _paused: bool = field(default=False, init=False)
     _stopping: bool = field(default=False, init=False)
     _abandoned: bool = field(default=False, init=False)
     _lock: Any = field(default_factory=real_threading.Lock, init=False)
@@ -134,6 +136,11 @@ class LiveTurn:
         self._answered = True
 
     @property
+    def paused(self) -> bool:
+        """Whether the turn ended waiting for the trader to approve its tools."""
+        return self._paused
+
+    @property
     def stopping(self) -> bool:
         """Whether the turn was asked to stop and is winding down."""
         return self._stopping or self._abandoned
@@ -145,7 +152,7 @@ class LiveTurn:
 
     def append(self, chunk: str) -> None:
         """Keep one ``data:`` chunk, unless the tape is full."""
-        frame = _frame_of(chunk, (_START, _REQUEST, _REQUEST_RESOLVED))
+        frame = _frame_of(chunk, (_START, _REQUEST, _REQUEST_RESOLVED, _CONFIRM))
         with self._lock:
             self._note(frame)
             if not self._overflowed:
@@ -169,6 +176,8 @@ class LiveTurn:
             self._waiting.add(str(frame.get("request_id")))
         elif kind == _REQUEST_RESOLVED:
             self._waiting.discard(str(frame.get("request_id")))
+        elif kind == _CONFIRM:
+            self._paused = True
 
     def _needs_follower_now(self) -> bool:
         """Whether nobody follows a turn that cannot go on without someone."""
@@ -239,6 +248,7 @@ class LiveTurn:
         chunks: Iterator[str],
         *,
         wrap: Callable[[Callable[[], None]], Callable[[], None]] | None = None,
+        then: Callable[[LiveTurn], None] | None = None,
     ) -> Follower:
         """Read ``chunks`` to its end on the server, followed by the page that asked.
 
@@ -247,6 +257,10 @@ class LiveTurn:
                 end is what stores the answer.
             wrap: Applied to the drive before it starts, to carry the request's
                 context into it.
+            then: Run once the answer is stored, or failed to be, and before
+                the tape ends, so a turn it starts in the same conversation is
+                there to follow by the time this turn's followers are told it
+                ended.
 
         Returns:
             The asking page's follower, counted before the turn's first frame.
@@ -272,6 +286,14 @@ class LiveTurn:
                     except Exception:
                         logger.exception(
                             "Could not close the turn in conversation %s", self.conversation_id
+                        )
+                self.mark_answered()
+                if then is not None:
+                    try:
+                        then(self)
+                    except Exception:
+                        logger.exception(
+                            "Could not finish the turn in conversation %s", self.conversation_id
                         )
                 self.finish()
                 remove_all_scoped_sessions()

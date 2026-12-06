@@ -8,6 +8,18 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: type the next question while an answer runs
+
+- **Enter while an answer runs keeps your message** above the box, and it is
+  sent when the answer ends, even if you have left the page. Several wait in
+  order, each sent when the one before it is answered.
+- **Edit, remove or send the first one now.** Sending now stops the answer
+  running.
+- **A message waits with its switches** (web search, trading, reasoning),
+  not files. Up to ten can wait in one chat.
+- **An order waiting for your approval keeps them waiting** until it is
+  answered.
+
 ### Agent: an answer outlives its page
 
 A chat answer now runs to the end on the server, whether or not its page is
