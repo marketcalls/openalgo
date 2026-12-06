@@ -384,7 +384,7 @@ function BotForm({ bot, onClose, onSaved, onDeleted }: BotFormProps) {
         )}
       </div>
 
-      <SheetFooter className="flex-row items-center gap-2 border-t border-border px-5 py-3">
+      <SheetFooter className="flex-row items-center justify-end gap-2 border-t border-border px-5 py-3">
         {bot !== null && (
           <Button
             type="button"

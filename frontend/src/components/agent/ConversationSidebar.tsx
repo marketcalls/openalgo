@@ -647,7 +647,7 @@ function BotSection({
               type="button"
               variant="ghost"
               size="sm"
-              className="h-7 w-full justify-start px-2 text-[11px] text-muted-foreground"
+              className="h-7 w-full justify-start px-2.5 text-[11px] text-muted-foreground"
               onClick={() => setShowAll((value) => !value)}
             >
               {showAll ? 'Show fewer' : `Show all (${conversations.length})`}
