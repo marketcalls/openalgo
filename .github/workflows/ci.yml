@@ -160,6 +160,7 @@ jobs:
             test/test_agent_bots.py \
             test/test_agent_live_turns.py \
             test/test_agent_queue.py \
+            test/test_agent_ask_tool.py \
             test/test_agent_search.py \
             test/test_agent_prompt_size.py \
             test/test_agent_tool_directory.py \
@@ -422,6 +423,7 @@ jobs:
           test/test_agent_turn_route.py
           test/test_agent_tool_directory.py
           test/test_agent_bots.py
+          test/test_agent_ask_tool.py
           test/test_agent_search.py
           -o addopts="" --timeout=120 -rs
 

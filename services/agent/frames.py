@@ -504,6 +504,26 @@ class Steered(Frame):
 
 
 @dataclass(frozen=True, slots=True)
+class Question(Frame):
+    """Questions the model put to the trader with ``ask_trader``; its turn ends with them.
+
+    The trader answers with their next message, so nothing on the server waits
+    for this frame to be answered.
+
+    Attributes:
+        id: Names this set of questions, for the client's keys.
+        questions: Each with ``question`` and ``options`` (a ``label`` and an
+            optional ``description``), and ``header`` and ``multiSelect`` when
+            the model gave them.
+    """
+
+    FRAME_TYPE: ClassVar[str] = "question"
+
+    id: str
+    questions: tuple[dict[str, Any], ...]
+
+
+@dataclass(frozen=True, slots=True)
 class QuickModel(Frame):
     """The provider's quick model answers this message, not the model chosen.
 

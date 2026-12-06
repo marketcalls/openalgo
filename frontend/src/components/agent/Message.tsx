@@ -69,6 +69,7 @@ import { AttachmentChip } from './AttachmentChip'
 import { CodeArtifact } from './CodeArtifact'
 import { CompactionDivider, EngineCompactionNote } from './CompactionNote'
 import { EngineRequestCard } from './EngineRequestCard'
+import { QuestionCard } from './QuestionCard'
 import { McpActionRequest } from './McpActionRequest'
 import { MessageActions } from './MessageActions'
 import { MessageEditor } from './MessageEditor'
@@ -452,6 +453,11 @@ export interface MessageProps {
   onEdit?: (messageId: string, text: string) => void
   /** Ask the last question again. Offered on a turn that failed. */
   onRetry?: () => void
+  /**
+   * Answer this turn's questions with the trader's next message. Offered only
+   * on the newest message, so a card nothing has been said after.
+   */
+  onAnswer?: (text: string) => void
   /** True while any turn is streaming. Editing mid-run would race the answer. */
   busy?: boolean
   /** The plain-text name of the engine the conversation runs on, for the usage line. */
@@ -469,6 +475,7 @@ export const Message = memo(function Message({
   onConfirm,
   onEdit,
   onRetry,
+  onAnswer,
   busy = false,
   engineTitle,
   className,
@@ -549,7 +556,8 @@ export const Message = memo(function Message({
     !message.reasoning &&
     message.tools.length === 0 &&
     message.viz.length === 0 &&
-    message.engineRequests.length === 0
+    message.engineRequests.length === 0 &&
+    message.questions.length === 0
 
   return (
     <div className={cn('group space-y-3', className)} data-message-id={message.id}>
@@ -570,6 +578,9 @@ export const Message = memo(function Message({
       )}
       {message.streaming && empty && <ThinkingIndicator />}
       <Notices notices={message.notices} />
+      {message.questions.map((set) => (
+        <QuestionCard key={set.id} set={set} onAnswer={onAnswer} />
+      ))}
       {message.pending && onConfirm && (
         <PendingConfirm pending={message.pending} onConfirm={onConfirm} />
       )}

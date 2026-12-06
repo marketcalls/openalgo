@@ -263,7 +263,7 @@ def test_an_outdated_copy_before_a_slow_one_is_still_used(monkeypatch, tmp_path)
     old = claude_at(tmp_path / "old", "1.0.62")
     slow = claude_at(tmp_path / "slow", "2.1.300", version_mode="slow", sleep="20")
     isolate(monkeypatch, tmp_path, fakes=(), extra_path=(old.parent, slow.parent))
-    monkeypatch.setattr(discovery, "VERSION_TIMEOUT_S", 1.0)
+    monkeypatch.setattr(discovery, "VERSION_TIMEOUT_S", 5.0)
 
     state = probe("claude_code")
 

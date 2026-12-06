@@ -715,6 +715,7 @@ We do not use `arun`. There is no asyncio anywhere in this module.
 | `notice` | `level`, `message` |
 | `usage` | `input_tokens`, `output_tokens`, `total_tokens`, `cached_tokens`, `reasoning_tokens`, `cost_usd`, `billing`, `model`, `ttft_ms` |
 | `quick_model` | `model` (the quick model's name, when it answers instead of the chosen one) |
+| `question` | `id`, `questions: [{question, header?, multiSelect?, options: [{label, description?}]}]` (see **Asking the trader**) |
 | `error` | `message`, `kind` |
 | `done` | `reason` (`stop`/`cancelled`/`incomplete`) |
 
@@ -1211,6 +1212,36 @@ deviation check are both skipped, and with a limit price but no LTP the
 deviation check alone is. Refusing a human-approved order because the feed is
 down is the worse failure, and such an order has already passed every gate that
 does not need a number from outside.
+
+### Asking the trader
+
+`ask_trader` (`tools/ask.py`, the chat only) shows the trader up to six
+questions as a card, each with its likely answers as buttons and room for their
+own words, and the turn ends with the call: agno stops the run after it
+(`stop_after_tool_call`), and an engine is told to end its turn. The answer is
+the trader's next message, a `Q:` and `A:` pair per question, so it is stored,
+queued and steered like any other message, and a reply typed in the composer
+answers the card as well.
+
+- **The call does not wait for the answer**, as Claude Code's `AskUserQuestion`
+  and Codex's `request_user_input` do. A turn that waited would hold its stream
+  slot and a thread for as long as the trader took, and a gthread worker ends a
+  turn after `MAX_TURN_SECONDS` (900 s) whatever it is doing. Both CLIs' own
+  ask tools stay off.
+- **Not `ask_user`.** agno 3.0.5 pauses any call by that name for its own
+  `UserFeedbackTools`, so a tool of ours by that name would never run.
+- **Read leniently and capped**, because the questions are the model's: up to 6
+  questions and 12 options each, a bare string is a label, a repeated label is
+  dropped (the answer could not say which row was picked), and text past its
+  limit is cut. Only a call with no question in it is refused.
+- **The card is a `question` frame** on the run's sink, as `render_ui`'s markup
+  is, kept in the answer's notices, so a reloaded chat shows it. Only the
+  newest message's card takes an answer: one question with one pick sends on
+  the tap, several are tabs that Send sends together, and while a turn still
+  runs the answer waits in the queue.
+- **It is in `bridge_tools.ALWAYS_LOADED`**, so an engine is sent it whole and
+  an API chat lists it whole rather than behind `call_tool`, which would run
+  it without ending the turn.
 
 ## Security
 

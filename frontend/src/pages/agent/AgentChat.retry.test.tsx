@@ -15,7 +15,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AgentMessage } from '@/lib/agent/useAgentStream'
+import { type AgentMessage, createAgentMessage } from '@/lib/agent/useAgentStream'
 import { render, screen, userEvent } from '@/test/test-utils'
 import AgentChat from './AgentChat'
 
@@ -24,16 +24,7 @@ const send = vi.fn()
 
 /** A stored two-turn thread, ids shaped the way the server hands them back. */
 function row(id: string, role: 'user' | 'assistant', content: string): AgentMessage {
-  return {
-    id,
-    role,
-    content,
-    reasoning: '',
-    viz: [],
-    tools: [],
-    attachments: [],
-    notices: [],
-  } as unknown as AgentMessage
+  return createAgentMessage(role, content, { id })
 }
 
 const messages: AgentMessage[] = [
