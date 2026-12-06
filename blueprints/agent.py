@@ -4204,12 +4204,10 @@ def _engine_chat_turn(
     quick = quick_model.for_engine(
         turn.spec, turn.target.model, ask.message, None if opened_here else conversation_id
     )
-    if quick is not None:
-        context = replace(context, trading_enabled=False)
     try:
         effort = None if quick is not None else engine_chat.effort_for(turn, ask.effort, row)
         sign_in_command = _engine_sign_in_command(turn.spec.kind)
-        tools = engine_chat.open_tools(context, turn.spec)
+        tools = engine_chat.open_tools(context, turn.spec, orders=quick is None)
         run = engine_chat.claim(
             turn,
             conversation_id=conversation_id,

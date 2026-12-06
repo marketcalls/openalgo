@@ -1284,6 +1284,7 @@ class TestQuickModel:
         argv = dump["argv"]
         assert argv[argv.index("--model") + 1] == "claude-haiku-5-5"
         assert "place_order" not in bridge_tools(dump)
+        assert "Trading is enabled for this conversation" in dump["system_prompt"]
         start = next(frame for frame in frames if frame["type"] == "start")
         _status, detail = ask(client, "get", f"{API}/conversations/{start['conversation_id']}")
         answer = detail["messages"][1]
@@ -1302,6 +1303,7 @@ class TestQuickModel:
         argv = dump["argv"]
         assert argv[argv.index("--model") + 1] == "claude-opus-5-5"
         assert "place_order" in bridge_tools(dump)
+        assert "Trading is enabled for this conversation" in dump["system_prompt"]
 
     def test_with_the_setting_off_every_message_stays_on_the_chosen_model(
         self, client, engines, opus
