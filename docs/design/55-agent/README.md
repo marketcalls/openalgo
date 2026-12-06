@@ -219,6 +219,13 @@ reached existing installs already on: see **External data (MCP)**.
 own), `toolkits` and `connectors` (JSON lists; null: every one), `may_trade`,
 `position`, `created_at`, `updated_at`. See **Bots**.
 
+### `ag_bot_change`
+
+One row a changed field of a bot, indexed on `user_id`, `bot_id` and `id`:
+`at` (the same for every field of one save), `actor` (`person`), `field`,
+`summary`, `before`, `after` and `restorable`. The newest 200 are kept a bot.
+Deleting a bot deletes them. See **Bots**.
+
 ### `ag_memory` and `ag_memory_change`
 
 `ag_memory`: one row a bot, unique on `user_id` and `bot_id` (0: the built-in
@@ -2622,6 +2629,16 @@ What a bot changes about a run:
   get, when it would leave the engine, or the API models, the chat already runs
   on: neither can read the other's session.
 - **Deleting a bot** keeps its chats, under the built-in bot.
+- **Each save is kept** (`services/agent/bot_history.py`). `PATCH /bots/<id>`
+  journals every field it changed, its place in the sidebar aside, in the same
+  transaction as the write, so a change the history cannot keep is not made.
+  Instructions are kept whole, any other field as one readable line ("Tools:
+  all to market, memory", a model by its name), every value with secrets
+  masked. An earlier version of the instructions is `restorable` only when
+  masking left it whole; the editor's History puts it back in the instructions
+  field, and the trader saves it like any edit, so a restore is itself a change
+  in the history and nothing is written behind their back. The built-in bot has
+  no row and no history.
 
 Only the chat surface has bots. The chart panel and voice run as the built-in
 bot, and a new chat names its bot with `bot_id`, in its first `/chat/stream` or
@@ -2632,6 +2649,7 @@ in `POST /conversations`.
 | GET | `/bots` | the user's bots, the built-in bot, and the toolkits a bot can be given, each with its description |
 | POST | `/bots` | create; 400 names the field that is wrong; at most 50 a user |
 | PATCH/DELETE | `/bots/<id>` | change the fields the body names, remove |
+| GET | `/bots/<id>/changes` | the latest 50 changes, newest save first, one save's fields in the editor's order |
 | GET | `/conversations?bot_id=` | one bot's chats: its id, or `builtin` |
 | PUT | `/conversations/<id>/model` | the chat's own model, or null for its bot's |
 

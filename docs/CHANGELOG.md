@@ -8,6 +8,16 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: a bot keeps the history of its edits
+
+- **The bot editor shows a History** of every save: what each one changed, such
+  as its name, model, tools or trading switch, newest first.
+- **Earlier instructions come back.** Each instructions change keeps the
+  earlier version whole. Open it and put it back in the editor, then save it
+  like any edit, which the history keeps too.
+- A version that held a key or password is kept masked, and is shown but
+  never put back.
+
 ### Agent: a bot can notice what you tell it about yourself
 
 - **Switch on "Notice lasting facts in chats"** under AI in Agent settings and,
