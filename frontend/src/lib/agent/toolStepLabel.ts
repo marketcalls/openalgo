@@ -67,6 +67,7 @@ export function toolStepLabel(tool: StepTool): string {
     return inner ? humanizeToolName(inner) : 'Use a tool'
   }
   if (tool.name === 'list_mcp_tools') return "Check a connector's tools"
+  if (tool.name === 'describe_tools') return 'Look up tools'
   return humanizeToolName(tool.name)
 }
 

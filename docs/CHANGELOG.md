@@ -18,6 +18,26 @@ fix, live in [docs/releases](releases/).
 - **Your answer is your next message**, so a reloaded chat shows the card and
   what you chose.
 
+### Agent: API chats send a third less in tool definitions
+
+An API model chat sent the definition of every tool with every model request:
+84,507 characters for 53 tools with trading and web search on, more than three
+times its system prompt. It now lists 37 and reaches the other 16 by name.
+
+- **Listed whole:** the tools most trading questions call first (quotes,
+  history, positions, holdings, funds, the order book, `place_order` and the
+  rest), every tool the prompt tells the model to call (indicators, scans,
+  streams and the charts among them), and every tool that asks you before it
+  runs.
+- **Reached by name:** the others are one line each in `describe_tools`, which
+  answers their full schemas, and `call_tool` runs one. The chat shows the
+  tool it ran, not `call_tool`.
+- **Measured:** 58,561 characters of tool definitions per request instead of
+  84,507, 31% less on every model call of a turn.
+- **Unchanged:** chart and voice chats, and engine chats. On Codex the same
+  directory saved nothing: codex-cli already keeps tool schemas out of each
+  request, and the lookups added 14% input over the benchmark.
+
 ### Agent: Claude Code and Codex take your message mid-answer
 
 - **On a Claude Code or Codex chat, Enter while it answers sends your message

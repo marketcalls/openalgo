@@ -1017,6 +1017,13 @@ spec declares the lookup in `Confinement.lookup_tools`: Claude Code
 `("ToolSearch",)`. Codex declares none: codex-cli 0.174.0 lists its
 `tool_search` feature as removed.
 
+Codex is still sent the whole list, and gets no tool directory of OpenAlgo's
+own. Measured over the trading benchmark: a listing cut from 48,748 to 21,796
+characters left Codex's input tokens per request unchanged (44,462 against
+44,460 on a quote), so codex-cli does not carry MCP tool schemas into every
+request; the extra lookups made the run read 14% more input in all. The
+directory the chat surface uses is in [55-agent](../55-agent/README.md).
+
 **Why.** Every model request of a turn carries the bridge's tool list. The 36
 tools of a chat with trading on came to about 14,000 tokens (o200k), against
 about 350 as names, beside a system prompt of about 4,900. Claude Code's

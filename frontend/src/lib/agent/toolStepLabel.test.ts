@@ -53,6 +53,12 @@ describe('toolStepLabel', () => {
     )
   })
 
+  it('says what looking up tools is for', () => {
+    expect(toolStepLabel({ name: 'describe_tools', args: { names: ['get_depth'] } })).toBe(
+      'Look up tools'
+    )
+  })
+
   it('falls back to a plain instruction when there is no name to read', () => {
     expect(toolStepLabel({ name: 'call_mcp_tool', args: {} })).toBe('Use a tool')
     expect(humanizeToolName('__')).toBe('Use a tool')
