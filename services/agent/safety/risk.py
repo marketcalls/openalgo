@@ -180,6 +180,7 @@ class RiskCode(StrEnum):
     EMPTY_BASKET = "empty_basket"
     UNKNOWN_OPERATION = "unknown_operation"
     BULK_NOT_ALLOWED = "bulk_operation_not_allowed"
+    POSITION_UNKNOWN = "position_unknown"
 
 
 def _jsonable(value: Any) -> Any:
@@ -918,6 +919,84 @@ class RiskGuard:
             )
 
         return _allowed(f"{name} passed every risk check.", operation=name, **details)
+
+    def check_modify(
+        self,
+        *,
+        orderid: Any,
+        symbol: Any,
+        exchange: Any,
+        action: Any,
+        quantity: Any,
+        product: Any,
+        price_type: Any,
+        price: Any = None,
+        trigger_price: Any = None,
+        ltp: Any = None,
+        analyzer_mode: bool | None = None,
+    ) -> Verdict:
+        """Decide whether a pending order may be replaced by the one described.
+
+        The replacement meets every per-order limit a new order meets: symbol,
+        exchange, product and quantity, the notional cap and the price
+        deviation. It is not a new order, so it takes no slot in the session
+        cap and is never a duplicate of the order it replaces. Funds are left
+        to the broker, which counts the margin the order already holds.
+
+        Args:
+            orderid: The broker's id of the order being replaced.
+            symbol, exchange, action, quantity, product, price_type, price,
+                trigger_price, ltp, analyzer_mode: As for :meth:`check_order`,
+                describing the order after the change.
+
+        Returns:
+            A :class:`Verdict` that never carries a claim.
+        """
+        destructive = self.check_destructive(
+            "modify_order", analyzer_mode=analyzer_mode, orderid=orderid
+        )
+        if not destructive.allowed:
+            return destructive
+
+        limits = self.limits()
+        try:
+            intent = _normalise(
+                symbol=symbol,
+                exchange=exchange,
+                action=action,
+                quantity=quantity,
+                product=product,
+                price_type=price_type,
+                price=price,
+                trigger_price=trigger_price,
+                ltp=ltp,
+                available_funds=None,
+            )
+        except _InvalidOrder as exc:
+            return _blocked(exc.code, exc.reason, **exc.details)
+
+        instrument = self._check_instrument(intent, limits)
+        if not instrument.allowed:
+            return instrument
+
+        warnings: list[str] = []
+        pricing = self._check_pricing(intent, limits, warnings)
+        if not pricing.allowed:
+            return pricing
+
+        details: dict[str, Any] = {
+            "operation": "modify_order",
+            "orderid": orderid,
+            "symbol": intent.symbol,
+            "exchange": intent.exchange,
+            "action": intent.action,
+            "quantity": intent.quantity,
+            "product": intent.product,
+            "price_type": intent.price_type,
+        }
+        if warnings:
+            details["warnings"] = warnings
+        return _allowed(f"The change to {intent.describe()} passed every risk check.", **details)
 
     def release(self, verdict: Verdict) -> bool:
         """Give back a claim whose order was never sent.
