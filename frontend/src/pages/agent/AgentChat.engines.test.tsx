@@ -213,15 +213,22 @@ function wrap(node: ReactElement) {
 
 async function apiRowInPicker(trigger: RegExp) {
   await userEvent.click(await screen.findByRole('button', { name: trigger }))
+  const rail = await screen.findByRole('group', { name: 'Providers' })
+  await userEvent.click(within(rail).getByRole('menuitemradio', { name: 'OpenAI' }))
   return screen.findByRole('menuitemradio', { name: /^GPT-6\.1 Sol/ })
+}
+
+/** The engine's model row, after opening the engine in the picker's rail. */
+async function claudeCodeRow() {
+  const rail = await screen.findByRole('group', { name: 'Providers' })
+  await userEvent.click(await within(rail).findByRole('menuitemradio', { name: 'Claude Code' }))
+  return screen.findByRole('menuitemradio', { name: /Claude Code: its default model/ })
 }
 
 /** Give the new chat Claude Code before its first message. */
 async function pickClaudeCode() {
   await userEvent.click(await screen.findByRole('button', { name: /^Model GPT-6\.1 Sol/ }))
-  await userEvent.click(
-    await screen.findByRole('menuitemradio', { name: /Claude Code: its default model/ })
-  )
+  await userEvent.click(await claudeCodeRow())
   await screen.findByRole('button', { name: /^Model Claude Code/ })
 }
 
@@ -274,9 +281,7 @@ describe('AgentChat engine conversations', () => {
     const followRow = screen.getByRole('menuitemradio', { name: /^Use OpenAlgo's model/ })
     expect(followRow).toHaveAttribute('aria-disabled', 'true')
     expect(followRow).toHaveAttribute('title', API_REFUSED)
-    expect(
-      screen.getByRole('menuitemradio', { name: /Claude Code: its default model/ })
-    ).not.toHaveAttribute('aria-disabled')
+    expect(await claudeCodeRow()).not.toHaveAttribute('aria-disabled')
   })
 
   it('pins a new conversation to the engine its first accepted turn ran on, until New chat', async () => {

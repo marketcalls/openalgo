@@ -6,6 +6,21 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
+## [Unreleased]
+
+### Agent: a new model picker
+
+- **The model picker sits in the chat header**, beside the bot's name. On a
+  phone it stays in the composer.
+- **One menu for the model and how hard it thinks.** A rail on its left lists
+  the providers under Cloud, API keys and Local, each with whether it is ready.
+  The chosen provider shows four suggested models and the rest behind "Show
+  all", with a search once it has more than six.
+- **Reasoning** is Auto, Low, Medium or High for the next message, each with a
+  hint of what it costs in time.
+- **"Use {bot}'s model"** stays the first row, and **Manage models** opens the
+  model settings.
+
 ## [2.0.4.1] - 2026-12-07
 
 ### Agent Engines and Bots Release
