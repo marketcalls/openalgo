@@ -27,6 +27,7 @@ TOOLKIT = "routines"
 ORIGIN = "routine"
 NAME_CHARS = 80
 TASK_CHARS = 2000
+SEARCH_WORDS_CHARS = 4000
 LATE_LIMIT = timedelta(hours=12)
 FAILURES_BEFORE_SPACING = 3
 FIRST_SPACING = timedelta(hours=1)
@@ -145,6 +146,20 @@ class Run:
     task: str
     options: Mapping[str, Any]
     scheduled_for: datetime
+    once: bool = False
+    search_words: str = ""
+
+
+def with_search_words(values: Mapping[str, Any], *typed: str) -> dict[str, Any]:
+    """``values`` with the words its runs search with, when they set the task.
+
+    SECURITY: ``typed`` holds only what the trader typed; see
+    :class:`agent_db.AgRoutine`.
+    """
+    if "task" not in values:
+        return dict(values)
+    words = "\n".join(text.strip() for text in typed if text and text.strip())
+    return {**values, "search_words": words[:SEARCH_WORDS_CHARS]}
 
 
 def start_run(run: Run, start_turn: TurnStarter, now: datetime) -> TurnStart:
@@ -161,7 +176,8 @@ def start_run(run: Run, start_turn: TurnStarter, now: datetime) -> TurnStart:
     else:
         message = opening(run.name, run.task, run.scheduled_for, now)
         try:
-            outcome = start_turn(run.user_id, chat["id"], message, dict(run.options), ORIGIN)
+            options = {**run.options, "search_words": run.search_words}
+            outcome = start_turn(run.user_id, chat["id"], message, options, ORIGIN)
         except Exception:
             logger.exception("Could not start a run of routine %s", run.routine_id)
             outcome = TurnStart(reason="The run could not start.")
@@ -174,8 +190,21 @@ def start_run(run: Run, start_turn: TurnStarter, now: datetime) -> TurnStart:
         agent_db.settle_routine_run(run.id, run.routine_id, "started", conversation_id=chat["id"])
     else:
         agent_db.settle_routine_run(run.id, run.routine_id, "failed", outcome=outcome.reason)
+    if run.once:
+        agent_db.finish_once_routine(run.routine_id)
     events.routines_changed()
     return outcome
+
+
+def _held_back(
+    routine: agent_db.ScheduledRoutine, due: datetime, now: datetime
+) -> tuple[str, str] | None:
+    """The status and reason a due time is recorded with instead of a run, if any."""
+    if now - due > LATE_LIMIT:
+        return "missed", f"Missed: OpenAlgo was not running at {_ist_label(due)}."
+    if routine.last_chat is not None and live_turns.busy(routine.last_chat, routine.user_id):
+        return "skipped", "Skipped: the run before it was still answering."
+    return None
 
 
 def _run_one(routine: agent_db.ScheduledRoutine, start_turn: TurnStarter, now: datetime) -> bool:
@@ -191,26 +220,13 @@ def _run_one(routine: agent_db.ScheduledRoutine, start_turn: TurnStarter, now: d
     spaced = _spaced_until(routine)
     if spaced is not None and now < spaced:
         return False
-    if schedule.kind == "once":
-        agent_db.finish_once_routine(routine.id)
-    if now - due > LATE_LIMIT:
-        agent_db.claim_routine_run(
-            routine.id,
-            routine.user_id,
-            due,
-            "missed",
-            outcome=f"Missed: OpenAlgo was not running at {_ist_label(due)}.",
-        )
-        events.routines_changed()
-        return False
-    if routine.last_chat is not None and live_turns.busy(routine.last_chat, routine.user_id):
-        agent_db.claim_routine_run(
-            routine.id,
-            routine.user_id,
-            due,
-            "skipped",
-            outcome="Skipped: the run before it was still answering.",
-        )
+    once = schedule.kind == "once"
+    held = _held_back(routine, due, now)
+    if held is not None:
+        status, reason = held
+        agent_db.claim_routine_run(routine.id, routine.user_id, due, status, outcome=reason)
+        if once:
+            agent_db.finish_once_routine(routine.id)
         events.routines_changed()
         return False
     run_id = agent_db.claim_routine_run(routine.id, routine.user_id, due, "starting")
@@ -225,6 +241,8 @@ def _run_one(routine: agent_db.ScheduledRoutine, start_turn: TurnStarter, now: d
         routine.task,
         routine.options,
         due,
+        once=once,
+        search_words=routine.search_words,
     )
     return start_run(run, start_turn, now).started
 
@@ -265,5 +283,6 @@ def run_now(
         routine["task"],
         routine["options"],
         now,
+        search_words=agent_db.routine_search_words(routine_id, user_id),
     )
     return start_run(run, start_turn, now), None

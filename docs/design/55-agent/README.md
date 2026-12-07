@@ -288,7 +288,8 @@ One price a bot watches for in a chat: `user_id`, `bot_id`,
 ### `ag_routine`
 
 One task a bot does on a schedule: `user_id` (indexed), `bot_id` (null: the
-built-in bot), `name`, `task`, `schedule` (JSON: `kind` `once`, `daily` or
+built-in bot), `name`, `task`, `search_words` (what the trader typed that its
+runs search with), `schedule` (JSON: `kind` `once`, `daily` or
 `interval`, `at`, `days`, `every_minutes`, `until`, `trading_days`), `enabled`,
 `options` (`web_search`, `trading_enabled`), `failures` (runs in a row that
 could not start) and `failed_at`, `created_at`, `updated_at`. Deleting the bot
@@ -3194,7 +3195,8 @@ A bot does a task on a schedule, each run in a new chat of its own
 
 - **The schedule**, all in IST: `once` at `YYYY-MM-DD HH:MM` (a time ahead);
   `daily` at `HH:MM` on chosen weekdays; `interval` every 5 to 720 minutes from
-  `at` to `until` on chosen weekdays. `trading_days` skips the days NSE is
+  `at` to `until` on chosen weekdays. Weekdays left out mean Monday to Friday;
+  an empty choice is refused. `trading_days` skips the days NSE is
   closed, read from the market calendar (a failed read counts as open).
 - **The clock** (the check-backs' loop, every 15 seconds) finds each enabled
   routine's newest due time after its last run and after it was made. The
@@ -3214,7 +3216,13 @@ A bot does a task on a schedule, each run in a new chat of its own
 - **What a run may do**: its `options` set the turn's web search and trading
   switches, and an order it proposes waits for the trader's approval like any
   other. A run cannot set check-backs or change routines: the tools refuse when
-  `ToolContext.turn_origin` says the server started the turn.
+  `ToolContext.turn_origin` says the server started the turn, and an approval
+  resumes the turn with the origin of the message that opened it.
+- **What a run searches with**: web search builds every query from words the
+  trader typed, and a run's chat has none, so a routine keeps its own
+  `search_words`: the task typed on the Routines page, or the trader's messages
+  in the chat where a bot set the task, never a task the model wrote. The run's
+  first message stores them, so an approval resumes with the same words.
 - **The tool**: `routine_manage(action, routine, name, task, schedule)` makes,
   changes, pauses, resumes, lists and deletes the routines of the bot the chat
   runs as, at the trader's request in a chat.

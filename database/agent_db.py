@@ -651,6 +651,11 @@ class AgRoutine(Base):
     ``failed_at`` is when the last did, which spaces out the next. ``bot_id``
     None is the built-in bot. ``options`` holds the switches its turns ask
     for (``web_search``, ``trading_enabled``).
+
+    SECURITY: ``search_words`` are the only words a run's web searches are
+    built from, so they hold only what the trader typed: the task typed on the
+    Routines page, or the trader's messages in the chat where a bot set the
+    task. Never a task a model wrote.
     """
 
     __tablename__ = "ag_routine"
@@ -660,6 +665,7 @@ class AgRoutine(Base):
     bot_id = Column(Integer, nullable=True)
     name = Column(String(80), nullable=False)
     task = Column(Text, nullable=False)
+    search_words = Column(Text, nullable=True)
     schedule = Column(JSON, nullable=False)
     enabled = Column(Boolean, nullable=False, default=True, server_default=true())
     options = Column(JSON, nullable=True)
@@ -4128,6 +4134,7 @@ def create_routine(
             bot_id=bot_id,
             name=values["name"],
             task=values["task"],
+            search_words=values.get("search_words") or None,
             schedule=dict(values["schedule"]),
             enabled=bool(values.get("enabled", True)),
             options=dict(values.get("options") or {}) or None,
@@ -4153,7 +4160,7 @@ def update_routine(
         row = _owned_routine(routine_id, user_id)
         if row is None:
             return None, ROUTINE_NOT_FOUND
-        for field in ("name", "task", "schedule", "enabled", "options"):
+        for field in ("name", "task", "search_words", "schedule", "enabled", "options"):
             if field in values:
                 setattr(row, field, values[field])
         row.failures = 0
@@ -4165,6 +4172,17 @@ def update_routine(
         db_session.rollback()
         logger.exception("Could not change routine %s", routine_id)
         return None, "Could not change the routine"
+
+
+def routine_search_words(routine_id: int, user_id: str) -> str:
+    """The trader's own words a routine's runs search with; empty when it has none."""
+    try:
+        row = _owned_routine(routine_id, user_id)
+        return (row.search_words or "") if row is not None else ""
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read routine %s", routine_id)
+        return ""
 
 
 def delete_routine(routine_id: int, user_id: str) -> tuple[bool, str | None]:
@@ -4202,6 +4220,7 @@ class ScheduledRoutine:
     last_scheduled: datetime | None
     #: The chat of its newest run that started, to keep two from overlapping.
     last_chat: int | None
+    search_words: str = ""
 
 
 def scheduled_routines() -> list[ScheduledRoutine]:
@@ -4240,6 +4259,7 @@ def scheduled_routines() -> list[ScheduledRoutine]:
                     created_at=row.created_at,
                     last_scheduled=last,
                     last_chat=chat,
+                    search_words=row.search_words or "",
                 )
             )
         return found
@@ -4383,8 +4403,18 @@ def routine_runs(routine_id: int, user_id: str, limit: int = 50) -> list[dict] |
 
 
 def fail_interrupted_routine_runs(outcome: str) -> int:
-    """Fail every run a stop caught while starting; how many there were."""
+    """Fail every run a stop caught while starting; how many there were.
+
+    A one-time routine whose time such a run took is turned off, as the run
+    would have turned it off.
+    """
     try:
+        caught = {
+            routine_id
+            for (routine_id,) in db_session.query(AgRoutineRun.routine_id).filter(
+                AgRoutineRun.status == "starting", AgRoutineRun.manual.is_(False)
+            )
+        }
         failed = (
             db_session.query(AgRoutineRun)
             .filter(AgRoutineRun.status == "starting")
@@ -4393,6 +4423,9 @@ def fail_interrupted_routine_runs(outcome: str) -> int:
                 synchronize_session=False,
             )
         )
+        for routine in db_session.query(AgRoutine).filter(AgRoutine.id.in_(caught)):
+            if (routine.schedule or {}).get("kind") == "once":
+                routine.enabled = False
         db_session.commit()
         return int(failed)
     except Exception:
