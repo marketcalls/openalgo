@@ -60,7 +60,9 @@ const ScalpChart = lazy(() =>
   import('@/components/scalping/ScalpChart').then((m) => ({ default: m.ScalpChart }))
 )
 
-const DEFAULT_STRIKE_COUNT = 10
+// Strikes either side of ATM in the Call and Put strike lists. 50 is the most
+// the server returns; the list carries no quotes, so its length costs nothing.
+const DEFAULT_STRIKE_COUNT = 50
 const MAX_LOTS = 20
 const ORDER_COOLDOWN_MS = 120 // min gap between two order fires (anti double-fire)
 const ARMED_STORAGE_KEY = 'scalping.armed'
