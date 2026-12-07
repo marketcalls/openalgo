@@ -113,6 +113,18 @@ key space plus no eviction equals a leak, however small each entry is.
 objects. Don't stash them on module-level state or in a closure that outlives
 the request.
 
+**A replaced client is closed, not dropped.** A reconnect that builds a new
+client disconnects the old one and joins its thread before dropping the
+reference, and the old client's timers and callbacks check they still belong to
+the current client before acting.
+
+**Every module-level dict keyed by token, scrip, batch, conversation or
+session has an eviction path**: cleared on disconnect and on the last
+unsubscribe, or a `TTLCache`. A blocking `accept()` or `recv()` on a thread
+waits in a timeout loop that rechecks a closed flag, because closing the socket
+from another thread does not wake it on Linux. Every executor submission is
+bounded or coalesced per key.
+
 ## Step 4 — check every exit path
 
 For each resource, confirm release on all three, not just the happy one:

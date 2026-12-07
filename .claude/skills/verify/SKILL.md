@@ -69,6 +69,22 @@ one line. In the broker-keys work, four "survivors" were each backed up by a
 second check, and only mutations restoring the old code showed the tests
 were real; one more was a genuinely missing test (the resume case).
 
+**Before trusting a new test**, check that:
+
+- its fake applies the call it receives; it never returns the end state the
+  test then asserts;
+- each positive assertion has its negative twin, so the refused case is pinned
+  too;
+- an `all()` or `every()` runs over a list already asserted non-empty;
+- the expected value is written out, never computed by the code under test;
+- it waits on a condition or an event, never a fixed sleep or an elapsed-time
+  bound;
+- a page test finds an element by its accessible name, not its position;
+- a patch goes through `monkeypatch` or is restored in `afterEach`;
+- a checker or probe reports "nothing checked" when its sample set is empty,
+  and has been run once against a seeded failure before its "no defects" line
+  is believed.
+
 ## Rule 3 - grep for the sink, not the variable name
 
 A grep that returns nothing is not evidence of absence. It is evidence about
