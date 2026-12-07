@@ -94,6 +94,7 @@ const api = vi.hoisted(() => ({
   bots: [] as Bot[],
   created: [] as BotValues[],
   refuseCreate: null as string | null,
+  deleted: [] as number[],
 }))
 
 vi.mock('@/lib/agent/stream', async (importOriginal) => ({
@@ -123,6 +124,11 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     const created = { ...DESK, ...values, id: 8, instructions: null, model_id: null }
     api.bots = [...api.bots, created]
     return created
+  },
+  deleteBot: async (id: number) => {
+    api.deleted.push(id)
+    api.bots = api.bots.filter((bot) => bot.id !== id)
+    return { status: 'success' }
   },
   listConversations: async (params?: ListConversationsParams) =>
     params?.bot_id === DESK.id ? [deskChat] : [builtinChat],
@@ -154,6 +160,7 @@ beforeEach(() => {
   api.bots = [DESK]
   api.created = []
   api.refuseCreate = null
+  api.deleted = []
 })
 
 function Address() {
@@ -178,6 +185,8 @@ function renderAt(path: string) {
 
 const address = () => screen.getByRole('status', { name: 'Address' })
 const heading = () => screen.getByRole('heading', { level: 1 })
+const headerBot = async (name: string) =>
+  within(await screen.findByRole('heading', { level: 1, name })).getByRole('button')
 
 describe('AgentChat with an answer still running', () => {
   it('follows the answer a chat opened by its address is still writing', async () => {
@@ -376,11 +385,34 @@ describe('AgentChat with bots', () => {
     expect(api.created).toEqual([])
   })
 
+  it('deletes a bot from its sidebar menu after asking, and its open chat goes to the built-in bot', async () => {
+    const user = userEvent.setup()
+    renderAt('/agent?bot=7')
+
+    await user.click(await headerBot('Options desk'))
+    expect(screen.getByRole('complementary', { name: 'Options desk' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Actions for Options desk' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Delete' }))
+    const confirm = await screen.findByRole('dialog', { name: 'Delete Options desk?' })
+    expect(confirm).toHaveTextContent('Its chats stay, under OpenAlgo.')
+    expect(api.deleted).toEqual([])
+
+    await user.click(within(confirm).getByRole('button', { name: 'Delete' }))
+
+    await waitFor(() => expect(api.deleted).toEqual([7]))
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Delete Options desk?' })).toBeNull()
+    )
+    expect(screen.queryByRole('complementary', { name: 'Options desk' })).toBeNull()
+    expect(heading()).toHaveTextContent('OpenAlgo')
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Options desk' })).toBeNull())
+  })
+
   it("opens the chat's bot from the header, and closes it from there too", async () => {
     const user = userEvent.setup()
     renderAt('/agent?bot=7')
 
-    const about = await screen.findByRole('button', { name: /Options desk/, expanded: false })
+    const about = await headerBot('Options desk')
     await user.click(about)
     expect(screen.getByRole('complementary', { name: 'Options desk' })).toBeInTheDocument()
     expect(about).toHaveAttribute('aria-expanded', 'true')

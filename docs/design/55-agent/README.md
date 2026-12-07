@@ -2719,6 +2719,11 @@ opened, so a long history under a closed bot costs nothing; the bot of the chat
 on screen is always open. Six chats show, the rest behind "Show all", and the
 open chat stays in view past the first six. A row's "+" starts a new chat with
 that bot; nothing is stored until its first message, which carries `bot_id`.
+A row's "..." button, or a right-click on the row, opens the bot's actions
+(`BotRowMenu.tsx`): Edit profile (its panel), Memory, Journal and Delete. Delete
+asks first in the same dialog as the panel's (`DeleteBotDialog.tsx`), and the
+server moves the bot's chats to the built-in bot. The built-in bot's menu has
+Memory and Journal only.
 
 The header names the chat's bot and opens its panel, 320 pixels beside the
 chat; under 768 pixels it covers the chat instead. It slides in from the edge
@@ -2904,7 +2909,7 @@ switches it off like any other tool.
   stale one is refused (`MEMORY_CHANGED`), and the tool reads again and retries
   up to three times. Each stored write journals the notes before and after.
   Only the latest change can be undone, which is itself a change.
-- **The memory sheet.** A Memory button on each bot in the sidebar opens the
+- **The memory sheet.** Memory in each bot's sidebar menu opens the
   notes with how full they are, an editor (409 when the bot wrote meanwhile,
   with Reload or Overwrite with mine), the forgotten phrases, each with a button
   to stop forgetting it, and the changes with Undo on the latest.
@@ -2934,7 +2939,7 @@ switches it off like any other tool.
 
 ### The journal
 
-What a bot did on one IST day, from its Journal button in the sidebar
+What a bot did on one IST day, from Journal in its sidebar menu
 (`services/agent/journal.py`, `JournalPanel.tsx`). It is read from what is
 already kept and never written, and it is never in a prompt:
 
