@@ -130,11 +130,11 @@ def outcome(state: OrderState) -> str:
     return state.status
 
 
-def fire_note(orderid: str, state: OrderState, note: str) -> str:
-    """What the fired watch's turn opens with, after its marker."""
+def fire_words(orderid: str, state: OrderState) -> str:
+    """What the watch saw, which its turn's opening puts before the trader's note."""
     text = describe(orderid, state)
     head = _one_line(f"{text[0].upper()}{text[1:]} is {outcome(state)}", HEAD_CHARS)
-    return f"{head}. You watched it for: {note}"
+    return f"{head}. You watched it for"
 
 
 _remembered: OrderedDict[tuple[str, str], OrderState] = OrderedDict()
@@ -163,9 +163,8 @@ def settle(user_id: str, orderid: str, state: OrderState, now: datetime | None =
     moment = now or check_backs.utcnow()
     fired = 0
     for watch in agent_db.order_watches(user_id, orderid, moment):
-        note = fire_note(orderid, state, watch.note)
         price = state.average_price if state.average_price > 0 else None
-        if agent_db.fire_watch(watch.id, price, moment, note) is None:
+        if agent_db.fire_watch(watch.id, price, moment, fire_words(orderid, state)) is None:
             continue
         fired += 1
         events.watches_changed(watch.conversation_id)

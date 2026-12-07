@@ -813,6 +813,41 @@ class TestRoutes:
         ((asked, kwargs),) = routes.built
         assert kwargs["model_id"] == model_id
         assert asked.toolkits == {"market", bots.ORDERS_TOOLKIT}
+        assert asked.turn_origin is None
+
+    def test_an_approval_resumes_a_routine_s_turn_as_the_routine_s(
+        self, routes: Any, monkeypatch: Any
+    ) -> None:
+        chat_id = conversation()
+        opening, _failure = agent_db.add_message(
+            chat_id,
+            "user",
+            "[Routine] Open check. Task: Buy one lot",
+            origin="routine",
+            notices=[{"type": agent_routes.RUN_OPTIONS_NOTICE, "search_words": "Read SBIN news"}],
+        )
+        assert opening is not None
+        notices = [{"type": "confirm", "tool": "place_order"}, {"type": "run", "run_id": "paused"}]
+        agent_db.add_message(chat_id, "assistant", "", notices=notices)
+        monkeypatch.setattr(
+            agent_routes.agent_stream, "stream_continue", lambda *_a, **_k: iter([DONE])
+        )
+
+        response = routes.client.post(
+            f"{API}/chat/confirm",
+            json={
+                "conversation_id": chat_id,
+                "run_id": "paused",
+                "session_id": "session-1",
+                "decisions": {"call-1": True},
+            },
+        )
+
+        assert response.status_code == 200, response.get_data(as_text=True)
+        response.get_data()
+        ((asked, _kwargs),) = routes.built
+        assert asked.turn_origin == "routine"
+        assert asked.extras["user_message"] == "Read SBIN news"
 
     def test_a_spoken_question_in_a_bots_chat_runs_as_that_bot(self, routes: Any) -> None:
         bot = new_bot(

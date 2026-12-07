@@ -101,17 +101,18 @@ def watched(chat: int, *, user: str = USER, orderid: str = ORDER_ID, **values: A
     return int(row["id"])
 
 
-def opening_notes() -> list[str]:
-    return [row.note for row in agent_db.due_check_backs(check_backs.utcnow() + timedelta(days=2))]
+def openings() -> list[str]:
+    due = agent_db.due_check_backs(check_backs.utcnow() + timedelta(days=2))
+    return [check_backs.opening(row, row.due_at) for row in due]
 
 
 class TestWords:
     def test_a_fill_says_how_many_at_what_price(self) -> None:
         state = OrderState("complete", "NIFTY24DECFUT", "NFO", "BUY", 50, 50, 24398.5)
 
-        assert order_watches.fire_note(ORDER_ID, state, "Place the stop") == (
+        assert order_watches.fire_words(ORDER_ID, state) == (
             f"Order {ORDER_ID} (BUY 50 NIFTY24DECFUT, NFO) is complete: 50 filled at "
-            "24,398.50. You watched it for: Place the stop"
+            "24,398.50. You watched it for"
         )
 
     @pytest.mark.parametrize(
@@ -136,15 +137,13 @@ class TestWords:
     def test_a_broker_s_spelling_of_a_status_is_read_as_ours(self, raw: str, status: str) -> None:
         assert order_watches.status_of(raw) == status
 
-    def test_the_longest_openings_fit_a_check_back(self) -> None:
-        note = "n" * watches.NOTE_CHARS
+    def test_the_longest_fired_words_fit_the_watch(self) -> None:
         order = OrderState("rejected", "S" * 60, "E" * 20, "BUY", 99999, reason="r" * 120)
-        price = agent_db.ActiveWatch(1, USER, 1, "S" * 60, "E" * 20, "above", 1e12, note, None)
+        price = agent_db.ActiveWatch(1, USER, 1, "S" * 60, "E" * 20, "above", 1e12, "n", None)
+        room = agent_db.AgWatch.__table__.c.fired_words.type.length
 
-        assert len(order_watches.fire_note("9" * order_watches.ID_CHARS, order, note)) <= (
-            check_backs.NOTE_CHARS
-        )
-        assert len(watches.fire_note(price, 1e12)) <= check_backs.NOTE_CHARS
+        assert len(order_watches.fire_words("9" * order_watches.ID_CHARS, order)) <= room
+        assert len(watches.fire_words(price, 1e12)) <= room
 
 
 @pytest.mark.usefixtures("store")
@@ -190,9 +189,9 @@ class TestTool:
         toolkit(chat).watch_order(ORDER_ID, "Place the stop")
 
         assert [row["status"] for row in agent_db.watches_of(chat, USER) or []] == []
-        assert opening_notes() == [
-            f"Order {ORDER_ID} (BUY 50 NIFTY24DECFUT, NFO) is complete: 50 filled at 24,398.50. "
-            "You watched it for: Place the stop"
+        assert openings() == [
+            f"[Watch] Order {ORDER_ID} (BUY 50 NIFTY24DECFUT, NFO) is complete: 50 filled at "
+            "24,398.50. You watched it for: Place the stop"
         ]
 
     def test_a_live_order_is_not_watched_when_its_broker_sends_no_updates(
@@ -235,9 +234,9 @@ class TestUpdates:
         order_watches.on_update(update("REJECTED", rejection_reason="Insufficient margin"))
 
         assert watch_tests.status_of(watch) == "fired"
-        assert opening_notes() == [
-            f"Order {ORDER_ID} (BUY 50 NIFTY24DECFUT, NFO) is rejected: Insufficient margin. "
-            "You watched it for: Place the stop at 24,300"
+        assert openings() == [
+            f"[Watch] Order {ORDER_ID} (BUY 50 NIFTY24DECFUT, NFO) is rejected: Insufficient "
+            "margin. You watched it for: Place the stop at 24,300"
         ]
         assert ("agent_watches", {"conversation_id": chat}) in store
 

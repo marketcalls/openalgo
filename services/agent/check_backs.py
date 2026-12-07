@@ -115,6 +115,8 @@ def opening(row: agent_db.DueCheckBack, now_utc: datetime) -> str:
     """The message a check-back's turn starts with; a fired watch's says what the price did."""
     if row.watch_id is None:
         text = f"[Check back] Check-back set for {label(row.due_at)}: {row.note}"
+    elif row.seen:
+        text = f"[Watch] {row.seen}: {row.note}"
     else:
         text = f"[Watch] {row.note}"
     late = now_utc - row.due_at
