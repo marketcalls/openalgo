@@ -115,13 +115,14 @@ describe('Navbar More menu', () => {
     expect(await moreMenuLabels()).toEqual(['Platforms', 'Strategies', 'Logs', 'Tools'])
   })
 
-  it('takes Tradebook and Trading as well below lg', async () => {
+  it('takes Tradebook, Trading and Agent as well below lg', async () => {
     screenWidth(800)
     renderNavbar('/dashboard')
 
     expect(await moreMenuLabels()).toEqual([
       'Tradebook',
       'Trading',
+      'Agent',
       'Platforms',
       'Strategies',
       'Logs',
