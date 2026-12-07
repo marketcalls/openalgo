@@ -4100,8 +4100,18 @@ def routine_runs(routine_id: int, user_id: str, limit: int = 50) -> list[dict] |
 
 
 def fail_interrupted_routine_runs(outcome: str) -> int:
-    """Fail every run a stop caught while starting; how many there were."""
+    """Fail every run a stop caught while starting; how many there were.
+
+    A one-time routine whose time such a run took is turned off, as the run
+    would have turned it off.
+    """
     try:
+        caught = {
+            routine_id
+            for (routine_id,) in db_session.query(AgRoutineRun.routine_id).filter(
+                AgRoutineRun.status == "starting", AgRoutineRun.manual.is_(False)
+            )
+        }
         failed = (
             db_session.query(AgRoutineRun)
             .filter(AgRoutineRun.status == "starting")
@@ -4110,6 +4120,9 @@ def fail_interrupted_routine_runs(outcome: str) -> int:
                 synchronize_session=False,
             )
         )
+        for routine in db_session.query(AgRoutine).filter(AgRoutine.id.in_(caught)):
+            if (routine.schedule or {}).get("kind") == "once":
+                routine.enabled = False
         db_session.commit()
         return int(failed)
     except Exception:

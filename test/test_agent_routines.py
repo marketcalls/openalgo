@@ -296,6 +296,25 @@ class TestClock:
         stored = agent_db.get_routine(routine, USER)
         assert stored is not None and stored["enabled"] is False
 
+    def test_a_one_time_run_a_stop_caught_while_starting_fails_and_turns_it_off(self) -> None:
+        once = made(schedule={"kind": "once", "at": "2026-12-07 09:50"})
+        daily = made()
+        by_hand = made(schedule={"kind": "once", "at": "2026-12-09 09:50"})
+        due = datetime(2026, 12, 7, 4, 20)
+        agent_db.claim_routine_run(once, USER, due, "starting")
+        agent_db.claim_routine_run(daily, USER, due, "starting")
+        agent_db.claim_routine_run(by_hand, USER, due, "starting", manual=True)
+
+        assert agent_db.fail_interrupted_routine_runs(routines.INTERRUPTED) == 3
+
+        assert runs(once) == [("failed", routines.INTERRUPTED)]
+        enabled = {
+            routine: (agent_db.get_routine(routine, USER) or {}).get("enabled")
+            for routine in (once, daily, by_hand)
+        }
+        assert enabled == {once: False, daily: True, by_hand: True}
+        assert routines.run_due(Starter(), NOW + timedelta(hours=1)) == 0
+
     def test_a_one_time_routine_found_long_after_its_time_is_missed_and_turned_off(
         self,
     ) -> None:
