@@ -29,7 +29,9 @@ import {
   columnTotal,
   expiryHeading,
   expiryPeaks,
+  exposureScale,
   formatExposure,
+  formatExposureWithUnit,
   type Metric,
   maxMagnitude,
   nearestStrikeIndex,
@@ -213,7 +215,7 @@ function ProfilePane({
   const chart = useMemo(() => {
     const ys: number[] = []
     const xs: number[] = []
-    const breakdown: string[] = []
+    const hover: [string, string][] = []
     for (const i of rows) {
       let total = 0
       const parts: string[] = []
@@ -221,12 +223,13 @@ function ProfilePane({
         const v = c.values[i]
         if (v === null || v === undefined) continue
         total += v
-        if (Math.abs(v) >= 0.05) parts.push(`${c.heading.dte}: ${formatExposure(v, true)}`)
+        if (v !== 0) parts.push(`${c.heading.dte}: ${formatExposureWithUnit(v)}`)
       }
       ys.push(strikes[i])
       xs.push(total)
-      breakdown.push(parts.slice(0, 10).join('<br>') || 'No exposure')
+      hover.push([formatExposureWithUnit(total), parts.slice(0, 10).join('<br>') || 'No exposure'])
     }
+    const scale = exposureScale(maxMagnitude(xs))
     const text = isDark ? '#e0e0e0' : '#333333'
     const grid = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)'
     const line = isDark ? 'rgba(255,255,255,0.6)' : 'rgba(0,0,0,0.5)'
@@ -234,11 +237,11 @@ function ProfilePane({
       {
         type: 'bar',
         orientation: 'h',
-        x: xs,
+        x: xs.map((value) => value * scale.multiplier),
         y: ys,
         marker: { color: xs.map((v) => (v >= 0 ? colors.pos : colors.neg)) },
-        customdata: breakdown,
-        hovertemplate: `Strike %{y}<br>Net ${label} %{x:,.1f} Cr<br><br>%{customdata}<extra></extra>`,
+        customdata: hover,
+        hovertemplate: `Strike %{y}<br>Net ${label} %{customdata[0]}<br><br>%{customdata[1]}<extra></extra>`,
       },
     ]
     const shapes: Partial<PlotlyTypes.Shape>[] = [
@@ -294,7 +297,8 @@ function ProfilePane({
       showlegend: false,
       hoverlabel: { bgcolor: isDark ? '#1e293b' : '#ffffff', font: { color: text } },
       xaxis: {
-        title: { text: `Net ${label}, Rs crore, sum of ${columns.length} expiries` },
+        title: { text: `Net ${label} (₹ ${scale.unit}), sum of ${columns.length} expiries` },
+        ticksuffix: ` ${scale.unit}`,
         gridcolor: grid,
         zerolinecolor: line,
       },
@@ -363,7 +367,7 @@ function ProfilePane({
                 }}
               >
                 {nearest?.total !== null && nearest?.total !== undefined
-                  ? `${formatExposure(nearest.total, true)} Cr`
+                  ? formatExposureWithUnit(nearest.total)
                   : 'n/a'}
               </span>
               {nearest && (
@@ -475,9 +479,9 @@ function ProfilePane({
                         const strength = shadeStrength(v, scale === 'expiry' ? c.max : globalMax)
                         const tip = [
                           `${formatPrice(strikes[i])} ${c.heading.dte} (${c.heading.date})`,
-                          `Net ${label}: ${formatExposure(v, true)} Cr`,
-                          `Call ${label}: ${formatExposure(metric === 'gex' ? (cell?.ce_gex ?? 0) : (cell?.ce_dex ?? 0), true)} Cr, OI ${(cell?.ce_oi ?? 0).toLocaleString('en-IN')}`,
-                          `Put ${label}: ${formatExposure(metric === 'gex' ? (cell?.pe_gex ?? 0) : (cell?.pe_dex ?? 0), true)} Cr, OI ${(cell?.pe_oi ?? 0).toLocaleString('en-IN')}`,
+                          `Net ${label}: ${formatExposureWithUnit(v)}`,
+                          `Call ${label}: ${formatExposureWithUnit(metric === 'gex' ? (cell?.ce_gex ?? 0) : (cell?.ce_dex ?? 0))}, OI ${(cell?.ce_oi ?? 0).toLocaleString('en-IN')}`,
+                          `Put ${label}: ${formatExposureWithUnit(metric === 'gex' ? (cell?.pe_gex ?? 0) : (cell?.pe_dex ?? 0))}, OI ${(cell?.pe_oi ?? 0).toLocaleString('en-IN')}`,
                           cell?.unpriced ? 'Some open interest could not be priced' : '',
                         ]
                           .filter(Boolean)
