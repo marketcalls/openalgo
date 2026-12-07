@@ -16,6 +16,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { formatIndian } from '@/lib/trading/format'
 import { cn } from '@/lib/utils'
 
 export interface SymbolHeaderProps {
@@ -255,16 +256,16 @@ export function SymbolHeader({
       >
         <MetricCell
           label="Spot"
-          value={spotPrice !== null ? spotPrice.toFixed(2) : '—'}
+          value={spotPrice !== null ? formatIndian(spotPrice, 2) : '—'}
           tone="primary"
           accent
         />
         <MetricCell
           label="Futures"
-          value={futuresPrice !== null ? futuresPrice.toFixed(2) : '—'}
+          value={futuresPrice !== null ? formatIndian(futuresPrice, 2) : '—'}
           sub={
             spotPrice !== null && futuresPrice !== null
-              ? `${futuresPrice > spotPrice ? '+' : ''}${(futuresPrice - spotPrice).toFixed(2)}`
+              ? `${futuresPrice > spotPrice ? '+' : ''}${formatIndian(futuresPrice - spotPrice, 2)}`
               : undefined
           }
           tone="profit"
@@ -280,7 +281,7 @@ export function SymbolHeader({
           value={daysToExpiry !== null ? `${daysToExpiry.toFixed(0)}` : '—'}
           sub={daysToExpiry !== null ? 'days to expiry' : undefined}
         />
-        <MetricCell label="Lot Size" value={lotSize !== null ? String(lotSize) : '—'} />
+        <MetricCell label="Lot Size" value={lotSize !== null ? formatIndian(lotSize, 0) : '—'} />
       </div>
     </div>
   )

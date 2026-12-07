@@ -127,6 +127,20 @@ export function formatDateTimeIst(moment: Date | number): string {
 }
 
 /**
+ * A calendar date as 7 Dec 2021, or 7 Dec without the year, from the
+ * YYYY-MM-DD a backtest reports. A date has no zone, so it is read as written
+ * rather than through the device's clock; anything else comes back as sent.
+ */
+export function formatDate(iso: string | null | undefined, withYear = true): string {
+  if (!iso) return ''
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso)
+  const month = match ? MONTHS[Number(match[2]) - 1] : undefined
+  if (!match || !month) return iso
+  const dayMonth = `${Number(match[3])} ${month}`
+  return withYear ? `${dayMonth} ${match[1]}` : dayMonth
+}
+
+/**
  * Plotly config that groups a d3 number format (`%{y:,}` in a hover, or
  * `tickformat: ','` on an axis) the Indian way: 1,23,45,678. Plotly takes the
  * grouping from its locale, and d3 cycles the list instead of repeating its

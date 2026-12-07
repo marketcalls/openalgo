@@ -3,6 +3,7 @@ import Plotly from '@/lib/plotly-2d'
 import {
   compactIndian,
   fmtPrice,
+  formatDate,
   formatDateTimeIst,
   formatIndian,
   formatPercent,
@@ -91,6 +92,20 @@ describe('formatDateTimeIst', () => {
 
   it('takes the Indian date when UTC is still on the day before', () => {
     expect(formatDateTimeIst(Date.UTC(2026, 11, 6, 19, 0))).toBe('07 Dec 2026, 00:30')
+  })
+})
+
+describe('formatDate', () => {
+  it('writes a reported date day first, with or without its year', () => {
+    expect(formatDate('2021-12-07')).toBe('7 Dec 2021')
+    expect(formatDate('2026-03-31')).toBe('31 Mar 2026')
+    expect(formatDate('2021-12-10', false)).toBe('10 Dec')
+  })
+
+  it('returns anything that is not a plain date as it came', () => {
+    expect(formatDate('ongoing')).toBe('ongoing')
+    expect(formatDate('2021-13-01')).toBe('2021-13-01')
+    expect(formatDate(null)).toBe('')
   })
 })
 
