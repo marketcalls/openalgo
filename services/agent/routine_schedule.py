@@ -132,10 +132,14 @@ def _ist_day(when_utc: datetime) -> date:
     return when_utc.replace(tzinfo=UTC).astimezone(IST).date()
 
 
+def _once_at(schedule: Schedule) -> datetime:
+    return datetime.strptime(schedule.at, "%Y-%m-%d %H:%M")
+
+
 def _times_on(schedule: Schedule, day: date, trading_day: TradingDay) -> list[datetime]:
     """The schedule's times on one IST day, as naive UTC, earliest first."""
     if schedule.kind == "once":
-        moment = datetime.strptime(schedule.at, "%Y-%m-%d %H:%M")
+        moment = _once_at(schedule)
         return [_utc(moment)] if moment.date() == day else []
     if str(day.isoweekday()) not in schedule.days:
         return []
@@ -153,7 +157,14 @@ def _times_on(schedule: Schedule, day: date, trading_day: TradingDay) -> list[da
 def latest_due(
     schedule: Schedule, now_utc: datetime, since_utc: datetime, trading_day: TradingDay
 ) -> datetime | None:
-    """The newest time after ``since_utc`` and no later than ``now_utc``, or None."""
+    """The newest time after ``since_utc`` and no later than ``now_utc``, or None.
+
+    A repeating schedule looks back :data:`LOOKBACK_DAYS` at most; a one-time
+    schedule's single time is found however long ago it was.
+    """
+    if schedule.kind == "once":
+        moment = _utc(_once_at(schedule))
+        return moment if since_utc < moment <= now_utc else None
     floor = max(since_utc, now_utc - timedelta(days=LOOKBACK_DAYS))
     day = _ist_day(now_utc)
     while day >= _ist_day(floor):

@@ -296,6 +296,20 @@ class TestClock:
         stored = agent_db.get_routine(routine, USER)
         assert stored is not None and stored["enabled"] is False
 
+    def test_a_one_time_routine_found_long_after_its_time_is_missed_and_turned_off(
+        self,
+    ) -> None:
+        routine = made(schedule={"kind": "once", "at": "2026-12-07 09:50"})
+        starter = Starter()
+
+        routines.run_due(starter, NOW + timedelta(days=9))
+
+        assert starter.asked == []
+        ((status, _outcome),) = runs(routine)
+        assert status == "missed"
+        stored = agent_db.get_routine(routine, USER)
+        assert stored is not None and stored["enabled"] is False
+
     def test_a_one_time_routine_refused_for_busy_streams_stays_on_and_runs_later(self) -> None:
         routine = made(schedule={"kind": "once", "at": "2026-12-07 09:50"})
 
