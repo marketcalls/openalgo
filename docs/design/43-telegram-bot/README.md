@@ -58,7 +58,9 @@ A trader pairs their Telegram account with the agent by a one-time code
 (`/pair CODE`, from Agent settings, Chat apps) and then talks to their bots in
 the private chat: a message that is not a command goes to the bot, which shows
 it is typing and answers there. `/bots`, `/new`, `/stop` and `/unpair` steer
-it. The pairing is the agent's own (`ag_channel`), apart from `/link`'s API
+it, and a call that waits on the trader comes with Approve and Deny buttons.
+Every agent button's data starts with `agent:` and is handled by
+`agent_button`, ahead of the older button callback. The pairing is the agent's own (`ag_channel`), apart from `/link`'s API
 key link. See **Chat apps** in `docs/design/55-agent/README.md`.
 
 ## Key Files

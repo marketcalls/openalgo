@@ -16,8 +16,13 @@ fix, live in [docs/releases](releases/).
 - **Then write to it**: your message goes to your bot, which shows it is
   typing and answers in the chat. /bots picks the bot, /new starts a new chat,
   /stop stops the answer and /unpair ends the pairing.
-- **Trading stays off from Telegram**, and a call that needs your approval
-  waits for you in the chat in OpenAlgo.
+- **Approve or deny from Telegram.** When your bot needs your approval, for an
+  order or a connector action, Telegram shows what it would do with Approve
+  and Deny buttons. You can answer on the page instead; whichever comes first
+  counts.
+- **Trading from Telegram is off until you switch it on** in Chat apps, and
+  needs trading on in the agent's settings too. Every order still waits for
+  your Approve.
 
 ### Agent: bot reports on Telegram, WhatsApp, Slack and Discord
 

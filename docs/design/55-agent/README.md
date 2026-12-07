@@ -303,8 +303,8 @@ A chat app account paired with a trader: `user_id`, `kind` (`telegram`),
 `external_id` (the app's id for the account), `chat_id` (the private chat it
 paired in; only messages from there reach the bots), `label` (how the settings
 page names the account), `bot_id` and `conversation_id` (where its next message
-goes: None for the built-in bot, and for a new chat), `trading` (off),
-`created_at`. One pairing per trader and kind, and one trader per account:
+goes: None for the built-in bot, and for a new chat), `trading` (whether its
+turns may trade; off until the trader switches it on), `created_at`. One pairing per trader and kind, and one trader per account:
 pairing again replaces either. Deleting the bot or the chat clears them. See
 **Chat apps**.
 
@@ -3151,14 +3151,27 @@ hands each message and command to).
 - **A message**: any other text from the paired account, in the chat it paired
   in, goes to the chat the pairing points at, or to a new chat under the
   pairing's bot, titled from the words. The words are the trader's own,
-  stored with no origin as if typed on the page, and the turn runs with
-  trading off. While it runs Telegram shows the bot typing. At its end the
-  answer is sent as plain text, cut into messages of 4,000 characters at line
-  breaks, with any questions the bot asked and their options numbered. A call
-  that waits on the trader's approval is told at once, to be answered in the
-  chat in OpenAlgo; the bridge keeps following the turn meanwhile, so it is
-  not abandoned. A chat still answering gets "still answering" instead of a
-  second turn.
+  stored with no origin as if typed on the page. While the turn runs Telegram
+  shows the bot typing. At its end the answer is sent as plain text, cut into
+  messages of 4,000 characters at line breaks, with any questions the bot
+  asked and their options numbered. A chat still answering gets "still
+  answering" instead of a second turn.
+- **Trading**: a turn from the app trades only when the pairing's switch
+  (Agent settings, Chat apps, "Trade from Telegram", off by default) and the
+  agent's own trading setting are both on. Each order still waits on the
+  trader.
+- **Approvals**: a call that waits on the trader is sent at once, saying what
+  approving does (`engines.approvals.order_summary` for an order, the exact
+  arguments for a connector), with Approve and Deny buttons; a call that lacks
+  an argument gets Deny only. Each button carries a random token held in
+  memory for a day (`services/agent/channel_approvals.py`), taken once, and
+  only for the trader whose pairing pressed it. An engine request is answered
+  with `engines.approvals.answer`, and the turn the bridge still follows goes
+  on. A paused API run is resumed by `start_channel_resume`, the core of
+  `/chat/confirm` without a request, and followed to its answer. The trader
+  can answer on the page instead: either way, a run has one resume at a time
+  (`stream.claim_resume`, given back when the resumed stream ends), so the
+  second answer gets 409, and once resumed a run has nothing left to approve.
 - **Commands**: `/bots` offers one button per bot (the built-in one first,
   archived ones left out), and the pressed bot gets the next message, in a new
   chat. `/new` starts a new chat with the same bot, and `/stop` stops the
@@ -3169,6 +3182,7 @@ hands each message and command to).
 | --- | --- | --- |
 | GET | `/channels` | the trader's pairings, and whether the Telegram bot runs and its username |
 | POST | `/channels/<kind>/code` | a new code, when it expires, and the bot's username; 409 when the bot is not running, 404 for an unknown app |
+| PATCH | `/channels/<kind>` | `{trading: bool}`: let the pairing trade, or not; 404 when there is none |
 | DELETE | `/channels/<kind>` | end the pairing; 404 when there is none |
 
 ## Check-backs
@@ -3438,7 +3452,7 @@ route stays the one source of truth and nothing sensitive crosses the socket.
 | `agent_check_backs` | `{conversation_id}` | a check-back there is set, cancelled, started or failed | that chat's check-backs |
 | `agent_watches` | `{conversation_id}` | a watch there is set, stopped, fired or ends unmet | that chat's watches |
 | `agent_inbox` | `{}` | a line reaches the inbox, or lines are read or cleared | the inbox |
-| `agent_channels` | `{}` | a chat app account is paired or unpaired | the Chat apps settings |
+| `agent_channels` | `{}` | a chat app account is paired or unpaired, or its trading switch changes | the Chat apps settings |
 | `agent_routines` | `{}` | a routine is made, changed or deleted, or a run starts, fails, is missed or skipped | every bot's routines |
 
 `services/agent/events.py` publishes them with `emit_from_any_thread`, so the

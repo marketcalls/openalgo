@@ -1841,6 +1841,13 @@ export async function makePairingCode(kind: ChatChannel['kind']): Promise<Pairin
   return response.data.data
 }
 
+export async function setChannelTrading(
+  kind: ChatChannel['kind'],
+  trading: boolean
+): Promise<void> {
+  await webClient.patch(`${AGENT_API_BASE}/channels/${kind}`, { trading })
+}
+
 export async function unpairChannel(kind: ChatChannel['kind']): Promise<void> {
   await webClient.delete(`${AGENT_API_BASE}/channels/${kind}`)
 }

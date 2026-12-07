@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import json
+import threading
 import time
 import types
 from collections.abc import Iterable, Iterator
@@ -20,8 +21,17 @@ from test_agent_check_backs import wait_until
 from blueprints import agent as agent_routes
 from database import agent_db
 from database.agent_db import ChannelAccount
-from services.agent import bots, channels, chat_bridge, events, live_turns, telegram_chat
-from services.agent.unattended import FollowedTurn, TurnStart
+from services.agent import (
+    bots,
+    channel_approvals,
+    channels,
+    chat_bridge,
+    events,
+    live_turns,
+    telegram_chat,
+)
+from services.agent import stream as agent_stream
+from services.agent.unattended import ChannelResume, FollowedTurn, TurnStart
 
 USER = bot_tests.USER
 OTHER = bot_tests.OTHER
@@ -300,13 +310,13 @@ class TestTheBotCommands:
         query = types.SimpleNamespace(
             data=f"agent:bot:{desk['id']}",
             from_user=types.SimpleNamespace(id=9),
-            message=types.SimpleNamespace(chat=types.SimpleNamespace(id=9)),
+            message=types.SimpleNamespace(chat=types.SimpleNamespace(id=9), text="Which bot?"),
             answer=answer,
             edit_message_text=edit_message_text,
         )
         service = self.service(monkeypatch)
 
-        asyncio.run(service.agent_bot_button(types.SimpleNamespace(callback_query=query), None))
+        asyncio.run(service.agent_button(types.SimpleNamespace(callback_query=query), None))
 
         assert edited == [telegram_chat.SWITCHED.format(bot="Options desk")]
         assert link_of("9")["bot_id"] == desk["id"]
@@ -330,6 +340,29 @@ def telegram_bot(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     state: dict[str, Any] = {"running": True, "bot_username": "openalgo_test_bot"}
     monkeypatch.setattr(agent_routes, "_telegram_bot", lambda: dict(state))
     return state
+
+
+class TestTheTradingSwitch:
+    def test_the_page_lets_a_pairing_trade(self, routes: Any, published: list[str]) -> None:
+        channels.pair(account(), channels.new_code(USER, "telegram").text)
+
+        status, _body = call(routes, "patch", "/channels/telegram", {"trading": True})
+
+        assert status == 200
+        assert link()["trading"] is True
+        assert published[-1] == events.CHANNELS
+
+    def test_it_takes_only_true_or_false(self, routes: Any, published: list[str]) -> None:
+        channels.pair(account(), channels.new_code(USER, "telegram").text)
+
+        status, _body = call(routes, "patch", "/channels/telegram", {"trading": "yes"})
+
+        assert status == 400
+        assert link()["trading"] is False
+
+    def test_no_pairing_no_switch(self, routes: Any, published: list[str]) -> None:
+        assert call(routes, "patch", "/channels/telegram", {"trading": True})[0] == 404
+        assert call(routes, "patch", "/channels/slack", {"trading": True})[0] == 404
 
 
 class TestRoutes:
@@ -404,6 +437,7 @@ DONE = data({"type": "done", "reason": "stop"})
 class Messages:
     def __init__(self) -> None:
         self.said: list[str] = []
+        self.asked: list[tuple[str, str, bool]] = []
         self.typing = 0
 
     def say(self, text: str) -> None:
@@ -411,6 +445,9 @@ class Messages:
 
     def working(self) -> None:
         self.typing += 1
+
+    def ask(self, text: str, token: str, can_approve: bool) -> None:
+        self.asked.append((text, token, can_approve))
 
 
 class Frames:
@@ -435,20 +472,37 @@ def bridge(
     monkeypatch: pytest.MonkeyPatch, published: list[str]
 ) -> Iterator[types.SimpleNamespace]:
     started: list[tuple[str, int, str, bool]] = []
+    resumed: list[tuple[str, int, ChannelResume, bool]] = []
     state = types.SimpleNamespace(
-        chunks=[*TOKENS, DONE], refusal=None, started=started, frames=None
+        chunks=[*TOKENS, DONE], refusal=None, started=started, resumed=resumed, frames=None
     )
 
-    def start(user_id: str, conversation_id: int, message: str, trading: bool) -> FollowedTurn:
-        started.append((user_id, conversation_id, message, trading))
+    def followed() -> FollowedTurn:
         if state.refusal is not None:
             return FollowedTurn(state.refusal, None)
         state.frames = Frames(state.chunks)
         return FollowedTurn(TurnStart(started=True), state.frames)
 
-    monkeypatch.setattr(chat_bridge, "_connection", chat_bridge._Connection(None, start))
+    def start(user_id: str, conversation_id: int, message: str, trading: bool) -> FollowedTurn:
+        started.append((user_id, conversation_id, message, trading))
+        return followed()
+
+    def resume(
+        user_id: str, conversation_id: int, answer: ChannelResume, trading: bool
+    ) -> FollowedTurn:
+        resumed.append((user_id, conversation_id, answer, trading))
+        return followed()
+
+    channel_approvals._reset_for_tests()
+    monkeypatch.setattr(
+        chat_bridge, "_connection", chat_bridge._Connection(agent_app(), start, resume)
+    )
     monkeypatch.setattr(chat_bridge, "WORKING_EVERY_SECONDS", 0.01)
+    monkeypatch.setattr(
+        chat_bridge, "spawn_background", lambda work, _name: threading.Thread(target=work).start()
+    )
     yield state
+    channel_approvals._reset_for_tests()
 
 
 def paired(bot_id: int | None = None) -> None:
@@ -579,42 +633,57 @@ class TestTheBridge:
 
         assert app.said == ["Before I size it:\n\nWhich expiry?\n1. Weekly\n2. Monthly"]
 
-    def test_a_call_waiting_on_approval_is_told_at_once(self, bridge: Any) -> None:
+    def test_an_engine_request_is_offered_with_buttons_at_once(self, bridge: Any) -> None:
         paired()
-        bridge.chunks = [
-            data(
-                {
-                    "type": "engine_request",
-                    "request_id": "r1",
-                    "summary": "Post a note to the trading desk channel.",
-                    "tool": "request_mcp_action",
-                }
-            ),
-            *TOKENS,
-            DONE,
-        ]
+        bridge.chunks = [data(ENGINE_ORDER), *TOKENS, DONE]
+        app = Messages()
+
+        chat_bridge.answer(account(), "Buy the dip", app)
+
+        ((text, token, can_approve),) = app.asked
+        assert text == chat_bridge.ASKS.format(what="Buy 10 SBIN on NSE at market (MIS). (paper)")
+        assert can_approve
+        assert token
+        assert app.said == ["NIFTY is up."]
+
+    def test_a_paused_api_turn_offers_its_calls_and_says_nothing_more(self, bridge: Any) -> None:
+        paired()
+        bridge.chunks = [data(PAUSED_ORDER), data({"type": "done", "reason": "paused"})]
+        app = Messages()
+
+        chat_bridge.answer(account(), "Sell the gap", app)
+
+        ((text, _token, can_approve),) = app.asked
+        assert text == chat_bridge.ASKS.format(what="Sell 5 RELIANCE on NSE at limit 2900.")
+        assert can_approve
+        assert app.said == []
+
+    def test_a_call_missing_an_argument_can_only_be_denied(self, bridge: Any) -> None:
+        paired()
+        bridge.chunks = [data({**ENGINE_ORDER, "missing": ["quantity"]}), DONE]
+        app = Messages()
+
+        chat_bridge.answer(account(), "Buy the dip", app)
+
+        ((text, _token, can_approve),) = app.asked
+        assert "It lacks quantity" in text
+        assert not can_approve
+
+    def test_a_connector_call_shows_what_would_be_sent(self, bridge: Any) -> None:
+        paired()
+        connector = {
+            "tool_call_id": "c1",
+            "tool_name": "request_mcp_action",
+            "args": {"server": "desk", "tool": "post", "arguments": {"text": "hi"}},
+            "missing": [],
+        }
+        bridge.chunks = [data({**PAUSED_ORDER, "requirements": [connector]})]
         app = Messages()
 
         chat_bridge.answer(account(), "Tell the desk", app)
 
-        assert app.said == [
-            chat_bridge.WAITS_ON_PAGE.format(what="Post a note to the trading desk channel"),
-            "NIFTY is up.",
-        ]
-
-    def test_a_paused_api_turn_names_its_calls(self, bridge: Any) -> None:
-        paired()
-        bridge.chunks = [
-            data({"type": "confirm", "run_id": "r", "requirements": [{"tool_name": "notify"}]})
-        ]
-        app = Messages()
-
-        chat_bridge.answer(account(), "Ping me", app)
-
-        assert app.said == [
-            chat_bridge.WAITS_ON_PAGE.format(what="notify"),
-            chat_bridge.NO_ANSWER,
-        ]
+        ((text, _token, _can),) = app.asked
+        assert '"arguments": {"text": "hi"}' in text
 
     def test_an_error_is_told(self, bridge: Any) -> None:
         paired()
@@ -640,6 +709,14 @@ class TestTheBridge:
 
         assert app.typing >= 1
 
+    def test_the_pairings_trading_switch_reaches_the_turn(self, bridge: Any) -> None:
+        paired()
+        assert channels.set_trading(USER, "telegram", True) is True
+
+        chat_bridge.answer(account(), "hello", Messages())
+
+        assert bridge.started[0][3] is True
+
     def test_not_connected_yet_says_so(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(chat_bridge, "_connection", chat_bridge._Connection())
         app = Messages()
@@ -647,6 +724,216 @@ class TestTheBridge:
         chat_bridge.answer(account(), "hello", app)
 
         assert app.said == [chat_bridge.NOT_CONNECTED]
+
+
+ENGINE_ORDER: dict[str, Any] = {
+    "type": "engine_request",
+    "run_id": "engine-run",
+    "request_id": "req-1",
+    "kind": "order",
+    "tool": "place_order",
+    "server": None,
+    "args": {},
+    "summary": "Buy 10 SBIN on NSE at market (MIS).",
+    "missing": [],
+    "expires_at": 0,
+    "paper": True,
+}
+
+PAUSED_ORDER: dict[str, Any] = {
+    "type": "confirm",
+    "run_id": "api-run",
+    "session_id": "session-1",
+    "requirements": [
+        {
+            "id": "req-a",
+            "tool_call_id": "call-a",
+            "tool_name": "place_order",
+            "args": {
+                "symbol": "RELIANCE",
+                "exchange": "NSE",
+                "action": "SELL",
+                "quantity": 5,
+                "price_type": "LIMIT",
+                "price": 2900,
+            },
+            "missing": [],
+            "kind": "confirmation",
+        }
+    ],
+}
+
+
+def offered(frame: dict[str, Any]) -> str:
+    """Offer ``frame`` from the paired trader's chat 7: the token its buttons carry."""
+    app = Messages()
+    chat_bridge.offer(frame, chat_bridge.Turn(USER, 7, True), app)
+    ((_text, token, _can),) = app.asked
+    return token
+
+
+class TestDeciding:
+    def test_approve_on_an_engine_request_answers_it(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paired()
+        answered: list[tuple[Any, ...]] = []
+        monkeypatch.setattr(
+            chat_bridge.engine_approvals,
+            "answer",
+            lambda run_id, request_id, *, user_id, allow: answered.append(
+                (run_id, request_id, user_id, allow)
+            ),
+        )
+        token = offered(ENGINE_ORDER)
+
+        said = chat_bridge.decide(link(), token, True, Messages())
+
+        assert said == chat_bridge.APPROVED
+        assert answered == [("engine-run", "req-1", USER, True)]
+        assert chat_bridge.decide(link(), token, True, Messages()) == chat_bridge.ENDED
+
+    def test_a_request_answered_elsewhere_has_ended(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paired()
+
+        def already(*_args: Any, **_kwargs: Any) -> None:
+            raise chat_bridge.engine_approvals.AlreadyAnswered("done")
+
+        monkeypatch.setattr(chat_bridge.engine_approvals, "answer", already)
+
+        assert chat_bridge.decide(link(), offered(ENGINE_ORDER), False, Messages()) == (
+            chat_bridge.ENDED
+        )
+
+    def test_another_traders_press_takes_nothing(self, bridge: Any) -> None:
+        paired()
+        token = offered(ENGINE_ORDER)
+        theirs = {**link(), "user_id": OTHER}
+
+        assert chat_bridge.decide(theirs, token, True, Messages()) == chat_bridge.ENDED
+        assert channel_approvals.take(token, USER) is not None
+
+    def test_approve_without_an_approve_button_is_refused(self, bridge: Any) -> None:
+        paired()
+        token = offered({**ENGINE_ORDER, "missing": ["quantity"]})
+
+        assert chat_bridge.decide(link(), token, True, Messages()) == chat_bridge.ENDED
+
+    def test_a_paused_api_run_is_resumed_and_followed_to_its_answer(self, bridge: Any) -> None:
+        paired()
+        token = offered(PAUSED_ORDER)
+        app = Messages()
+
+        said = chat_bridge.decide(link(), token, False, app)
+
+        assert said == chat_bridge.DENIED
+        ((user, chat, answer, trading),) = bridge.resumed
+        assert (user, chat, trading) == (USER, 7, True)
+        assert answer == ChannelResume("api-run", "session-1", (("call-a", "place_order"),), False)
+        assert wait_until(lambda: app.said == ["NIFTY is up."])
+
+    def test_a_resume_that_cannot_start_says_why(self, bridge: Any) -> None:
+        paired()
+        bridge.refusal = TurnStart(reason=agent_routes.RUN_BEING_RESUMED)
+
+        said = chat_bridge.decide(link(), offered(PAUSED_ORDER), True, Messages())
+
+        assert said == agent_routes.RUN_BEING_RESUMED
+
+
+class TestHeldCalls:
+    def waiting(self, user: str = USER) -> channel_approvals.Waiting:
+        return channel_approvals.Waiting(user, 7, "run", "Buy", True, False, request_id="r")
+
+    def test_a_press_takes_its_call_once(self) -> None:
+        channel_approvals._reset_for_tests()
+        token = channel_approvals.hold(self.waiting())
+
+        assert channel_approvals.take(token, USER) == self.waiting()
+        assert channel_approvals.take(token, USER) is None
+        assert len(token) == 12
+
+    def test_a_held_call_ends_after_a_day(self) -> None:
+        channel_approvals._reset_for_tests()
+        token = channel_approvals.hold(self.waiting(), now=0.0)
+
+        assert channel_approvals.take(token, USER, now=channel_approvals.LIFE_SECONDS) is None
+
+    def test_the_oldest_held_calls_make_room(self) -> None:
+        channel_approvals._reset_for_tests()
+        first = channel_approvals.hold(self.waiting(), now=0.0)
+        for _ in range(channel_approvals.LIMIT):
+            channel_approvals.hold(self.waiting(), now=1.0)
+
+        assert channel_approvals.take(first, USER, now=2.0) is None
+        assert len(channel_approvals._held) == channel_approvals.LIMIT
+        channel_approvals._reset_for_tests()
+
+
+class TestTheResumeClaim:
+    def test_a_run_has_one_resume_at_a_time(self) -> None:
+        assert agent_stream.claim_resume("run-claim", now=10.0)
+        assert not agent_stream.claim_resume("run-claim", now=11.0)
+        agent_stream.release_resume("run-claim")
+        assert agent_stream.claim_resume("run-claim", now=12.0)
+        agent_stream.release_resume("run-claim")
+
+    def test_a_claim_whose_stream_never_ran_is_taken_over(self) -> None:
+        assert agent_stream.claim_resume("run-stale", now=0.0)
+        assert agent_stream.claim_resume(
+            "run-stale", now=agent_stream.RESUME_CLAIM_STALE_SECONDS + 1
+        )
+        agent_stream.release_resume("run-stale")
+
+    def test_the_claim_is_given_back_when_the_resumed_stream_ends(self) -> None:
+        assert agent_stream.claim_resume("run-ends")
+
+        chunks = agent_stream.resuming("run-ends", iter([DONE]))
+        assert not agent_stream.claim_resume("run-ends")
+        assert list(chunks) == [DONE]
+
+        assert agent_stream.claim_resume("run-ends")
+        agent_stream.release_resume("run-ends")
+
+    def test_the_page_cannot_resume_a_run_a_chat_app_is_resuming(
+        self, routes: Any, published: list[str]
+    ) -> None:
+        chat = bot_tests.conversation()
+        assert agent_stream.claim_resume("run-busy")
+        try:
+            status, body = call(
+                routes,
+                "post",
+                "/chat/confirm",
+                {
+                    "run_id": "run-busy",
+                    "session_id": "s",
+                    "conversation_id": chat,
+                    "decisions": {"call-a": True},
+                },
+            )
+        finally:
+            agent_stream.release_resume("run-busy")
+
+        assert status == 409
+        assert body["message"] == agent_routes.RUN_BEING_RESUMED
+
+    def test_a_chat_app_cannot_resume_a_run_the_page_is_resuming(
+        self, routes: Any, published: list[str]
+    ) -> None:
+        chat = bot_tests.conversation()
+        resume = ChannelResume("run-page", "s", (("call-a", "place_order"),), True)
+        assert agent_stream.claim_resume("run-page")
+        try:
+            with agent_app().app_context():
+                followed = agent_routes.start_channel_resume(USER, chat, resume, False)
+        finally:
+            agent_stream.release_resume("run-page")
+
+        assert followed.frames is None
+        assert followed.start.reason == agent_routes.RUN_BEING_RESUMED
 
 
 class TestSwitchingAndStopping:
@@ -783,6 +1070,42 @@ class TestTelegramMessages:
         )
         assert telegram_chat.switch_reply("9", "9", "agent:bot:builtin") == telegram_chat.NOT_PAIRED
 
+    def test_the_messenger_offers_approve_and_deny(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        posted: list[tuple[str, dict[str, Any]]] = []
+        monkeypatch.setattr(telegram_chat, "_bot_token", lambda: "123:abc")
+        sender = telegram_chat.TelegramMessenger("42", telegram_api(posted))
+
+        sender.ask("Buy 10 SBIN?", "tok", True)
+        sender.ask("Lacks quantity", "tik", False)
+
+        rows = [payload["reply_markup"]["inline_keyboard"] for _url, payload in posted]
+        assert rows == [
+            [
+                [
+                    {"text": "Approve", "callback_data": "agent:ok:tok"},
+                    {"text": "Deny", "callback_data": "agent:no:tok"},
+                ]
+            ],
+            [[{"text": "Deny", "callback_data": "agent:no:tik"}]],
+        ]
+
+    def test_a_decision_button_keeps_what_was_asked(
+        self, published: list[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paired()
+        decided: list[tuple[str, bool]] = []
+
+        def decide(_link: dict[str, Any], token: str, approve: bool, _sender: Any) -> str:
+            decided.append((token, approve))
+            return "Denied."
+
+        monkeypatch.setattr(chat_bridge, "decide", decide)
+
+        shown = telegram_chat.button_reply("5550001", "5550001", "agent:no:tok", "Buy 10 SBIN?")
+
+        assert shown == "Buy 10 SBIN?\n\nDenied."
+        assert decided == [("tok", False)]
+
     def test_bot_buttons_and_switching(self, published: list[str]) -> None:
         desk = bot_tests.new_bot()
         paired()
@@ -812,7 +1135,11 @@ class TestTheRealTurn:
             followed = agent_routes.start_channel_turn(USER, chat, "Is NIFTY up?", False)
             assert followed.start == TurnStart(started=True)
             assert followed.frames is not None
-            reading = chat_bridge.read(chat_bridge.frames_of(followed.frames), Messages())
+            reading = chat_bridge.read(
+                chat_bridge.frames_of(followed.frames),
+                Messages(),
+                chat_bridge.Turn(USER, chat, False),
+            )
             followed.frames.close()  # type: ignore[attr-defined]
 
         assert reading.answer() == "NIFTY is up."
