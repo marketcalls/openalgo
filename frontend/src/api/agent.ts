@@ -1778,8 +1778,10 @@ export interface BotMemory {
   revision: number
   lines: number
   bytes: number
-  /** Entries moved out of the notes to make room. No turn reads them. */
+  /** Entries moved out of the notes to make room. Only a search of its memory reads them. */
   archived: number
+  /** What the trader asked the bot to forget. A search of past chats leaves these out. */
+  forgotten: string[]
   max_lines: number
   max_bytes: number
 }
@@ -1803,14 +1805,19 @@ export async function getBotMemory(owner: MemoryOwner): Promise<BotMemory> {
 }
 
 /** Replace the notes with the trader's text; 409 when they changed since `revision`. */
+/**
+ * Store a bot's notes as the trader wrote them. `forgotten`, when given, is the
+ * forgotten list with some phrases dropped; the server refuses any it does not hold.
+ */
 export async function saveBotMemory(
   owner: MemoryOwner,
   notes: string,
-  revision: number
+  revision: number,
+  forgotten?: string[]
 ): Promise<BotMemory> {
   const response = await webClient.put<{ data: BotMemory }>(
     `${AGENT_API_BASE}/bots/${owner}/memory`,
-    { notes, revision }
+    forgotten === undefined ? { notes, revision } : { notes, revision, forgotten }
   )
   return response.data.data
 }

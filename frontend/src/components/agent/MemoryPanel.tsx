@@ -4,7 +4,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertCircle, Loader2, Undo2 } from 'lucide-react'
+import { AlertCircle, Loader2, Undo2, X } from 'lucide-react'
 import { useId, useState } from 'react'
 import {
   type BotMemory,
@@ -93,8 +93,15 @@ function MemoryForm({ bot }: { bot: MemoryBot }) {
     onSuccess: stored,
     onError: () => void memory.refetch(),
   })
+  const unforget = useMutation({
+    mutationFn: (kept: string[]) =>
+      saveBotMemory(owner, memory.data?.notes ?? '', memory.data?.revision ?? 0, kept),
+    onSuccess: stored,
+    onError: () => void memory.refetch(),
+  })
 
   const notes = memory.data?.notes ?? ''
+  const forgottenList = memory.data?.forgotten ?? []
   const shown = draft ?? notes
   const dirty = draft !== null && draft !== notes
   const reload = () => {
@@ -106,7 +113,7 @@ function MemoryForm({ bot }: { bot: MemoryBot }) {
   }
   const failure = failureOf({
     save: conflict ? null : save.error,
-    undo: undo.error,
+    undo: undo.error ?? unforget.error,
     load: memory.error,
   })
 
@@ -134,21 +141,20 @@ function MemoryForm({ bot }: { bot: MemoryBot }) {
         ) : (
           <NotesField memory={memory.data} value={shown} onChange={setDraft} />
         )}
+        <ForgottenList
+          phrases={forgottenList}
+          disabled={dirty || unforget.isPending}
+          onDrop={(phrase) => unforget.mutate(forgottenList.filter((kept) => kept !== phrase))}
+        />
 
-        {conflict && (
-          <ConflictNotice
-            name={bot.name}
-            saving={save.isPending}
-            onReload={reload}
-            onOverwrite={() => save.mutate({ latest: true })}
-          />
-        )}
-        {failure && (
-          <p className="flex items-start gap-1.5 text-sm leading-relaxed text-destructive">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-            <span>{failure}</span>
-          </p>
-        )}
+        <ConflictNotice
+          open={conflict}
+          name={bot.name}
+          saving={save.isPending}
+          onReload={reload}
+          onOverwrite={() => save.mutate({ latest: true })}
+        />
+        <FailureLine message={failure} />
 
         <section aria-label="Changes" className="space-y-2">
           <h3 className="text-sm font-medium">Changes</h3>
@@ -218,21 +224,73 @@ function NotesField({ memory, value, onChange }: NotesFieldProps) {
       {memory !== undefined && memory.archived > 0 && (
         <p className="text-[11px] text-muted-foreground">
           {memory.archived} older {memory.archived === 1 ? 'entry' : 'entries'} moved out to make
-          room. No chat reads them.
+          room. Only a search of its memory reads them.
         </p>
       )}
     </div>
   )
 }
 
+interface ForgottenListProps {
+  phrases: string[]
+  disabled: boolean
+  onDrop: (phrase: string) => void
+}
+
+function ForgottenList({ phrases, disabled, onDrop }: ForgottenListProps) {
+  if (phrases.length === 0) return null
+  return (
+    <section aria-label="Forgotten" className="space-y-1.5">
+      <h3 className="text-sm font-medium">Forgotten</h3>
+      <p className="text-[11px] text-muted-foreground">
+        A search of past chats leaves out every passage that names one of these.
+      </p>
+      <ul className="flex flex-wrap gap-1.5">
+        {phrases.map((phrase) => (
+          <li
+            key={phrase}
+            className="flex items-center gap-1 rounded-md border border-border py-0.5 pr-0.5 pl-2 text-xs"
+          >
+            <span className="break-all">{phrase}</span>
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              className="size-5"
+              onClick={() => onDrop(phrase)}
+              disabled={disabled}
+              aria-label={`Stop forgetting ${phrase}`}
+              title={disabled ? 'Save or discard your edit first' : 'Stop forgetting'}
+            >
+              <X className="h-3 w-3" aria-hidden />
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+function FailureLine({ message }: { message: string | null }) {
+  if (!message) return null
+  return (
+    <p className="flex items-start gap-1.5 text-sm leading-relaxed text-destructive">
+      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+      <span>{message}</span>
+    </p>
+  )
+}
+
 interface ConflictNoticeProps {
+  open: boolean
   name: string
   saving: boolean
   onReload: () => void
   onOverwrite: () => void
 }
 
-function ConflictNotice({ name, saving, onReload, onOverwrite }: ConflictNoticeProps) {
+function ConflictNotice({ open, name, saving, onReload, onOverwrite }: ConflictNoticeProps) {
+  if (!open) return null
   return (
     <div className="space-y-2 rounded-lg border border-amber-500/40 p-3" role="alert">
       <p className="text-sm">{name} changed its memory while you were editing.</p>

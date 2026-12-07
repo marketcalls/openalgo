@@ -226,6 +226,32 @@ def test_table_that_predates_a_column_is_repaired_and_keeps_its_rows(tmp_path):
         engine.dispose()
 
 
+def test_a_memory_kept_before_forgetting_was_recorded_gains_it_and_keeps_its_notes(tmp_path):
+    engine = _engine(tmp_path, "memory.db")
+    try:
+        assert migration.apply(engine)
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO ag_memory (user_id, bot_id, notes, archive, forgotten, revision, "
+                "updated_at) VALUES ('trader', 0, 'kept', '', '', 4, '2026-12-07 00:00:00')"
+            )
+            connection.exec_driver_sql("ALTER TABLE ag_memory DROP COLUMN forgotten")
+            connection.exec_driver_sql("ALTER TABLE ag_memory_change DROP COLUMN forgotten_before")
+            connection.exec_driver_sql("ALTER TABLE ag_memory_change DROP COLUMN forgotten_after")
+
+        assert migration.apply(engine)
+
+        with engine.connect() as connection:
+            kept = connection.exec_driver_sql(
+                "SELECT notes, forgotten, revision FROM ag_memory"
+            ).all()
+        assert kept == [("kept", "", 4)]
+        assert {"forgotten_before", "forgotten_after"} <= _columns(engine, "ag_memory_change")
+        assert migration.schema_drift(engine) == ([], [], [])
+    finally:
+        engine.dispose()
+
+
 def test_a_column_sqlite_cannot_add_is_refused_rather_than_half_applied(tmp_path, capsys):
     """A NOT NULL column with no constant default needs a rebuild, not a guess."""
     engine = _engine(tmp_path, "refused.db")

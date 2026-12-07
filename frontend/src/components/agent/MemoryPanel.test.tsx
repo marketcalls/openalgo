@@ -17,18 +17,19 @@ const NOTES = '- 2026-12-07 · from chat "Plan" · Trades only NIFTY weeklies'
 const state = vi.hoisted(() => ({
   memory: null as BotMemory | null,
   changes: [] as BotMemoryChange[],
-  saved: [] as Array<[MemoryOwner, string, number]>,
+  saved: [] as Array<[MemoryOwner, string, number, string[] | undefined]>,
   undone: [] as Array<[MemoryOwner, number, number]>,
   conflicts: 0,
 }))
 
-function memoryAt(revision: number, notes = NOTES): BotMemory {
+function memoryAt(revision: number, notes = NOTES, forgotten: string[] = []): BotMemory {
   return {
     notes,
     revision,
     lines: notes.split('\n').length,
     bytes: notes.length,
     archived: 0,
+    forgotten,
     max_lines: 200,
     max_bytes: 24000,
   }
@@ -45,13 +46,18 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   getBotMemory: async () => state.memory,
   getBotMemoryChanges: async () => state.changes,
-  saveBotMemory: async (owner: MemoryOwner, notes: string, revision: number) => {
-    state.saved.push([owner, notes, revision])
+  saveBotMemory: async (
+    owner: MemoryOwner,
+    notes: string,
+    revision: number,
+    forgotten?: string[]
+  ) => {
+    state.saved.push([owner, notes, revision, forgotten])
     if (state.conflicts > 0) {
       state.conflicts -= 1
       throw conflict()
     }
-    return memoryAt(revision + 1, notes)
+    return memoryAt(revision + 1, notes, forgotten)
   },
   undoBotMemoryChange: async (owner: MemoryOwner, changeId: number, revision: number) => {
     state.undone.push([owner, changeId, revision])
@@ -116,7 +122,7 @@ describe('MemoryPanel', () => {
     await user.type(box, 'Swing trader')
     await user.click(screen.getByRole('button', { name: 'Save' }))
 
-    await waitFor(() => expect(state.saved).toEqual([[7, 'Swing trader', 2]]))
+    await waitFor(() => expect(state.saved).toEqual([[7, 'Swing trader', 2, undefined]]))
   })
 
   it('says the bot changed its memory meanwhile, and can overwrite with the latest revision', async () => {
@@ -135,7 +141,7 @@ describe('MemoryPanel', () => {
     await user.click(screen.getByRole('button', { name: 'Overwrite with mine' }))
 
     await waitFor(() => expect(state.saved).toHaveLength(2))
-    expect(state.saved[1]).toEqual([7, `${NOTES} and BANKNIFTY`, 3])
+    expect(state.saved[1]).toEqual([7, `${NOTES} and BANKNIFTY`, 3, undefined])
   })
 
   it('undoes the latest change at the current revision, for the built-in bot too', async () => {
@@ -146,5 +152,28 @@ describe('MemoryPanel', () => {
 
     await waitFor(() => expect(state.undone).toEqual([['builtin', 11, 2]]))
     expect(await notesBox()).toHaveValue('before')
+  })
+
+  it('lists what it forgot, and stops forgetting one with the notes as stored', async () => {
+    const user = userEvent.setup()
+    state.memory = memoryAt(4, NOTES, ['old broker', 'Ravi'])
+    renderPanel()
+
+    expect(await screen.findByText('old broker')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Stop forgetting old broker' }))
+
+    await waitFor(() => expect(state.saved).toEqual([[7, NOTES, 4, ['Ravi']]]))
+    await waitFor(() => expect(screen.queryByText('old broker')).not.toBeInTheDocument())
+    expect(screen.getByText('Ravi')).toBeInTheDocument()
+  })
+
+  it('does not stop forgetting while the notes have an unsaved edit', async () => {
+    const user = userEvent.setup()
+    state.memory = memoryAt(4, NOTES, ['Ravi'])
+    renderPanel()
+
+    await user.type(await notesBox(), ' edited')
+
+    expect(screen.getByRole('button', { name: 'Stop forgetting Ravi' })).toBeDisabled()
   })
 })

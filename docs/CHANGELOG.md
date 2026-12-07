@@ -8,6 +8,18 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: a bot recalls your earlier chats with it
+
+- **Ask about something from an earlier chat** ("what did we decide about the
+  BANKNIFTY strangle?") and the bot searches its other chats with you and the
+  older entries of its memory, then answers with where it found it. The search
+  step shows exactly what it recalled.
+- **Forgetting reaches old chats too.** When you ask a bot to forget
+  something, its searches leave out every passage that names it. The memory
+  sheet lists what it forgot, with a button to stop forgetting each.
+- Nothing is searched on a message that does not need it, so recall adds no
+  cost to the rest of the chat.
+
 ### Agent: each bot remembers what you ask it to
 
 - **Ask a bot to remember something and it keeps it** across all your chats

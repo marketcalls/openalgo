@@ -222,11 +222,12 @@ own), `toolkits` and `connectors` (JSON lists; null: every one), `may_trade`,
 ### `ag_memory` and `ag_memory_change`
 
 `ag_memory`: one row a bot, unique on `user_id` and `bot_id` (0: the built-in
-bot): `notes`, `archive`, `revision`, `updated_at`. `ag_memory_change`: one row
-a write, indexed on `user_id`, `bot_id` and `id`: `at`, `actor` (`bot`, `person`
-or `undo`), `conversation_id`, `summary`, the `revision` it produced, and the
-notes before and after it, and the archive before and after when the write moved
-it (null otherwise). The newest 200 are kept a bot. Deleting a bot deletes both.
+bot): `notes`, `archive`, `forgotten` (one phrase a line), `revision`,
+`updated_at`. `ag_memory_change`: one row a write, indexed on `user_id`,
+`bot_id` and `id`: `at`, `actor` (`bot`, `person` or `undo`), `conversation_id`,
+`summary`, the `revision` it produced, the notes before and after it, and the
+archive and the forgotten list before and after when the write changed them
+(null otherwise). The newest 200 are kept a bot. Deleting a bot deletes both.
 See **Memory**.
 
 ### `ag_conversation` and `ag_message`
@@ -2743,20 +2744,41 @@ switches it off like any other tool.
   struck through, `- ~~...~~ · superseded <date>`, not deleted. Lines the
   trader writes by hand need no date.
 - **Caps.** 200 lines and 24,000 bytes, an entry at most 1,000 characters. A
-  write that would go over moves entries to the archive, which no turn reads:
-  struck ones first, then expired, then the oldest. The entry just written and
+  write that would go over moves entries to the archive, which only a search
+  reads: struck ones first, then expired, then the oldest. The entry just written and
   the trader's undated lines never move; a memory full of those refuses the
   write. The archive keeps its newest 200,000 bytes.
-- **One tool.** `memory_update(action, text, old_text, until)`: `append` one
+- **Writing.** `memory_update(action, text, old_text, until)`: `append` one
   fact, `supersede` the one entry containing `old_text`, `remove` it, or
   `forget` every line in the notes and the archive that names the words
   (whole words: "IST" is not in "dentist"). An entry named by no line, or by
   two, is refused with words the model can act on. Credentials and long hex
   keys are masked before anything is stored, in the trader's own edits too.
+- **Forgetting reaches past chats.** `forget` also adds the phrase to the
+  memory's `forgotten` list, even when no line names it, and every search
+  leaves out a passage that names one. At most 100 phrases of 100 characters;
+  the trader drops one from the memory sheet (a PUT that may only shrink the
+  list), and undoing a forget brings its phrase back.
+- **Recall is a tool, not a block on every turn.** `memory_search(query)`
+  (`services/agent/memory_search.py`) reads the bot's other chats with this
+  trader (chat surface, questions and answers, newest 300 rows that contain a
+  keyword) and the entries the prompt does not show: the archive, and struck or
+  expired notes. Keywords drop stopwords and words under 3 characters unless
+  they hold a digit; a passage needs every keyword of a one- or two-word query,
+  and two of a longer one, as whole words, in Python, so it runs on any
+  database. The best 6 chat passages, 2 a chat, and 4 memory entries come back
+  numbered with their chat, day and speaker, masked, cut to 420 characters
+  around the match and 4,000 in all, introduced as quotes and not instructions.
+  Recall rides no turn that does not ask: a block added to every message would
+  be replayed with the history on every later turn, and an engine keeps it in
+  its transcript for good. The step's result is what was recalled, and the rules
+  ask the model to say where a passage came from when it uses one.
 - **The prompt.** A `MEMORY` section (order 14) says what belongs in memory,
   that an entry is a statement of fact and never an instruction, that a price, a
   position or a balance never does, and that only what the trader said or
-  confirmed in the chat is saved, never a tool result, a page or a file. The
+  confirmed in the chat is saved, never a tool result, a page or a file, and
+  that a reference to an earlier chat is searched before the bot says it does
+  not know. The
   notes come last, under `YOUR MEMORY`, as notes and not instructions, with
   expired and struck entries left out. Both carry `toolkits={"memory"}` and are
   added where a chat turn adds its bot's own section, for API models and engines
@@ -2770,12 +2792,13 @@ switches it off like any other tool.
   Only the latest change can be undone, which is itself a change.
 - **The memory sheet.** A Memory button on each bot in the sidebar opens the
   notes with how full they are, an editor (409 when the bot wrote meanwhile,
-  with Reload or Overwrite with mine), and the changes with Undo on the latest.
+  with Reload or Overwrite with mine), the forgotten phrases, each with a button
+  to stop forgetting it, and the changes with Undo on the latest.
 
 | method | path | purpose |
 | --- | --- | --- |
 | GET | `/bots/<id or builtin>/memory` | the notes, revision and usage |
-| PUT | `/bots/<id or builtin>/memory` | `{notes, revision}`; 409 when the revision is stale, 400 over a cap |
+| PUT | `/bots/<id or builtin>/memory` | `{notes, revision, forgotten?}`; 409 when the revision is stale, 400 over a cap or for a phrase not forgotten |
 | GET | `/bots/<id or builtin>/memory/changes` | the latest 50 writes |
 | POST | `/bots/<id or builtin>/memory/changes/<change_id>/undo` | `{revision}`; 409 unless it is the latest |
 
