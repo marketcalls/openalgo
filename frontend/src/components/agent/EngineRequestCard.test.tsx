@@ -250,6 +250,11 @@ describe('the engine request card', () => {
 
   it.each([
     ['allow', 'user', 'Approved. The result follows below.'],
+    [
+      'allow',
+      'routine',
+      'Approved by its routine, which trades on its own. The result follows below.',
+    ],
     ['deny', 'user', 'Rejected.'],
     ['deny', 'timeout', 'Expired after five minutes without an answer.'],
     ['deny', 'disconnect', 'Declined because the page closed.'],
