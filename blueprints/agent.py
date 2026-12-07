@@ -5064,7 +5064,7 @@ class _TurnBot:
         """The bot's sections of this turn's prompt, held steady while the chat is active."""
         username = self.username
         if username is None:
-            return ()
+            return () if self.bot.id is None else (bots.section(self.bot),)
         context = (
             self._context(username)
             if conversation_id is None
