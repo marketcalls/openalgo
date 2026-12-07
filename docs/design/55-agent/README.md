@@ -281,9 +281,10 @@ One price a bot watches for in a chat: `user_id`, `bot_id`,
 `conversation_id` (indexed), `symbol`, `exchange`, `condition` (`above` or
 `below`, met at the level itself), `level`, `note`, `status` (`watching`,
 `fired`, `expired` or `cancelled`; indexed), `set_price` (when it was set),
-`last_price` and `checked_at`, `fired_price`, `expires_at` (UTC), `options`,
-`created_at`, `ended_at`. Deleting the chat or the bot deletes its rows. See
-**Watches**.
+`last_price` and `checked_at`, `fired_price` and `fired_words` (what it saw,
+which its turn's opening puts before the whole `note`), `expires_at` (UTC),
+`options`, `created_at`, `ended_at`. Deleting the chat or the bot deletes its
+rows. See **Watches**.
 
 ### `ag_routine`
 

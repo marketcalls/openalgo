@@ -111,27 +111,14 @@ def checked_note(raw: str) -> str:
     return note
 
 
-def price_text(value: float) -> str:
-    return f"{value:,.2f}"
-
-
-def describe(condition: str, level: float) -> str:
-    """``at or above 24,450.00``."""
-    return f"at or {condition} {price_text(level)}"
-
-
 def opening(row: agent_db.DueCheckBack, now_utc: datetime) -> str:
     """The message a check-back's turn starts with; a fired watch's says what the price did."""
     if row.watch_id is None:
         text = f"[Check back] Check-back set for {label(row.due_at)}: {row.note}"
-    elif row.fired is None:
-        text = f"[Watch] {row.note}"
+    elif row.seen:
+        text = f"[Watch] {row.seen}: {row.note}"
     else:
-        seen = row.fired
-        text = (
-            f"[Watch] {seen.symbol} ({seen.exchange}) is at {price_text(seen.price)}, "
-            f"{describe(seen.condition, seen.level)} as you watched for: {row.note}"
-        )
+        text = f"[Watch] {row.note}"
     late = now_utc - row.due_at
     if late > ON_TIME:
         minutes = int(late.total_seconds() // 60)

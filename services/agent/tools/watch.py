@@ -72,8 +72,8 @@ class WatchToolkit(OpenAlgoToolkit):
         price = self._price(symbol, exchange)
         if price is not None and watches.met(condition, level, price):
             return self._reply(
-                f"Not set. {symbol} is at {check_backs.price_text(price)}, already "
-                f"{check_backs.describe(condition, level)}."
+                f"Not set. {symbol} is at {watches.price_text(price)}, already "
+                f"{watches.describe(condition, level)}."
             )
         stored, error = agent_db.add_watch(
             self.user_id,
@@ -93,9 +93,9 @@ class WatchToolkit(OpenAlgoToolkit):
         if stored is None:
             return self._reply(f"Not set. {error}")
         events.watches_changed(self.conversation_id)
-        seen = "" if price is None else f" (now {check_backs.price_text(price)})"
+        seen = "" if price is None else f" (now {watches.price_text(price)})"
         return self._reply(
-            f"Watch #{stored['id']}: {symbol} {check_backs.describe(condition, level)}{seen}, "
+            f"Watch #{stored['id']}: {symbol} {watches.describe(condition, level)}{seen}, "
             f"until {check_backs.label(until)}. You come back to this chat when it is met; "
             "the trader can cancel it."
         )

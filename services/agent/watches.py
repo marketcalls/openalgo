@@ -16,7 +16,6 @@ from datetime import datetime, timedelta
 
 from database import agent_db
 from services.agent import check_backs, events, prompts
-from services.agent.check_backs import describe, price_text
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -58,6 +57,23 @@ def condition_of(when: str) -> tuple[str, float]:
 
 def met(condition: str, level: float, price: float) -> bool:
     return price >= level if condition == "above" else price <= level
+
+
+def price_text(value: float) -> str:
+    return f"{value:,.2f}"
+
+
+def describe(condition: str, level: float) -> str:
+    """``at or above 24,450.00``."""
+    return f"at or {condition} {price_text(level)}"
+
+
+def fire_words(watch: agent_db.ActiveWatch, price: float) -> str:
+    """What the watch saw, which its turn's opening puts before the trader's note."""
+    return (
+        f"{watch.symbol} ({watch.exchange}) is at {price_text(price)}, "
+        f"{describe(watch.condition, watch.level)} as you watched for"
+    )
 
 
 def expiry(days: int, now_utc: datetime) -> datetime:
@@ -117,7 +133,7 @@ def _line(row: Mapping[str, object]) -> str:
 
 
 def _fire(watch: agent_db.ActiveWatch, price: float, now: datetime) -> bool:
-    if agent_db.fire_watch(watch.id, price, now) is None:
+    if agent_db.fire_watch(watch.id, price, now, fire_words(watch, price)) is None:
         return False
     events.watches_changed(watch.conversation_id)
     events.check_backs_changed(watch.conversation_id)
