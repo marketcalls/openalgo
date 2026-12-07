@@ -13,7 +13,13 @@ export interface PanelView {
 }
 
 /** A page of a bot's panel, opened over its details. */
-export type PanelPage = 'settings' | 'instructions' | 'tools' | 'connectors' | 'history'
+export type PanelPage =
+  | 'settings'
+  | 'instructions'
+  | 'tools'
+  | 'connectors'
+  | 'history'
+  | 'routines'
 
 export const PAGE_TITLES: Record<PanelPage, string> = {
   settings: 'Settings',
@@ -21,4 +27,5 @@ export const PAGE_TITLES: Record<PanelPage, string> = {
   tools: 'Tools',
   connectors: 'Connectors',
   history: 'History',
+  routines: 'Routines',
 }

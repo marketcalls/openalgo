@@ -12,6 +12,8 @@ Adds the tables backing the LLM agent, all prefixed ``ag_``:
 - ag_message          what those surfaces render
 - ag_queued_message   a question typed while its chat answered, sent next
 - ag_check_back       a time a bot set to come back to a chat, and what to check
+- ag_routine          a task a bot does on a schedule
+- ag_routine_run      one row a scheduled time of a routine, and how it went
 - ag_audit            append-only record of every mutating tool call
 - ag_usage            append-only record of what each answer and summary cost
 - ag_engine           per engine CLI: the program path override and its switches
@@ -127,6 +129,8 @@ TABLES = (
     "ag_message",
     "ag_queued_message",
     "ag_check_back",
+    "ag_routine",
+    "ag_routine_run",
     "ag_audit",
     "ag_usage",
     "ag_engine",

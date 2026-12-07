@@ -972,7 +972,7 @@ export default function AgentChat() {
                     onRetry={
                       message.role === 'assistant' &&
                       message.id === lastAssistantId &&
-                      lastUserMessage?.origin !== 'check_back'
+                      !lastUserMessage?.origin
                         ? handleRetry
                         : undefined
                     }

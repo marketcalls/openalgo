@@ -18,6 +18,8 @@ The events, and what each payload holds:
   built-in bot was renamed, by the trader or by the bot itself.
 - ``agent_check_backs`` ``{"conversation_id": int}``: a check-back in that
   conversation was set, cancelled, started or failed.
+- ``agent_routines`` ``{}``: a routine was made, changed or deleted, or one of
+  its runs started, failed, was missed or was skipped.
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ CONVERSATIONS = "agent_conversations"
 SIGN_IN = "agent_sign_in"
 BOTS = "agent_bots"
 CHECK_BACKS = "agent_check_backs"
+ROUTINES = "agent_routines"
 
 CHATGPT = "chatgpt"
 
@@ -70,6 +73,10 @@ def sign_in_moved(provider: str) -> None:
 
 def check_backs_changed(conversation_id: int) -> None:
     publish(CHECK_BACKS, {"conversation_id": conversation_id})
+
+
+def routines_changed() -> None:
+    publish(ROUTINES)
 
 
 def bots_changed() -> None:

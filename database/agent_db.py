@@ -19,6 +19,8 @@ want.
 - ``ag_message``         what the UI renders
 - ``ag_queued_message``  a question typed while its chat answered, sent next
 - ``ag_check_back``      a time a bot set to come back to a chat, and what to check
+- ``ag_routine``         a task a bot does on a schedule, each run in a chat of its own
+- ``ag_routine_run``     one row a scheduled time of a routine, and how it went
 - ``ag_audit``           append-only record of every mutating tool call
 - ``ag_usage``           append-only record of what each answer and summary cost
 - ``ag_engine``          per engine CLI: the program path override and its switches
@@ -79,6 +81,7 @@ from sqlalchemy import (
     false,
     func,
     or_,
+    true,
 )
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.declarative import declarative_base
@@ -141,7 +144,7 @@ REASONING_EFFORTS = ("off", "low", "medium", "high")
 SURFACES = ("chat", "chart", "voice")
 
 MESSAGE_ROLES = ("user", "assistant", "system", "tool", "compaction")
-MESSAGE_ORIGINS = ("check_back",)
+MESSAGE_ORIGINS = ("check_back", "routine")
 
 AUDIT_PHASES = ("attempt", "result", "decision")
 
@@ -596,6 +599,74 @@ class AgCheckBack(Base):
     ended_at = Column(DateTime, nullable=True)
 
     __table_args__ = (Index("ix_ag_check_back_status_due", "status", "due_at"),)
+
+
+class AgRoutine(Base):
+    """A task a bot does on a schedule, each run in a new chat of its own.
+
+    ``schedule`` is :class:`services.agent.routine_schedule.Schedule` as JSON.
+    ``failures`` counts the runs in a row that failed to start, and
+    ``failed_at`` is when the last did, which spaces out the next. ``bot_id``
+    None is the built-in bot. ``options`` holds the switches its turns ask
+    for (``web_search``, ``trading_enabled``).
+
+    SECURITY: ``search_words`` are the only words a run's web searches are
+    built from, so they hold only what the trader typed: the task typed on the
+    Routines page, or the trader's messages in the chat where a bot set the
+    task. Never a task a model wrote.
+    """
+
+    __tablename__ = "ag_routine"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(String(80), nullable=False, index=True)
+    bot_id = Column(Integer, nullable=True)
+    name = Column(String(80), nullable=False)
+    task = Column(Text, nullable=False)
+    search_words = Column(Text, nullable=True)
+    schedule = Column(JSON, nullable=False)
+    enabled = Column(Boolean, nullable=False, default=True, server_default=true())
+    options = Column(JSON, nullable=True)
+    failures = Column(Integer, nullable=False, default=0, server_default="0")
+    failed_at = Column(DateTime, nullable=True)
+    created_at = Column(
+        DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+    )
+    updated_at = Column(
+        DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+    )
+
+
+class AgRoutineRun(Base):
+    """One scheduled time of a routine, or one Run now, and how it went.
+
+    Unique on the routine and the time it was for, so a time is run at most
+    once whatever brings it back. ``status``: ``starting``, ``started``,
+    ``failed``, ``missed`` or ``skipped``.
+    """
+
+    __tablename__ = "ag_routine_run"
+
+    id = Column(Integer, primary_key=True)
+    routine_id = Column(
+        Integer,
+        ForeignKey("ag_routine.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    user_id = Column(String(80), nullable=False)
+    scheduled_for = Column(DateTime, nullable=False)
+    status = Column(String(12), nullable=False)
+    manual = Column(Boolean, nullable=False, default=False, server_default=false())
+    conversation_id = Column(Integer, nullable=True)
+    outcome = Column(String(300), nullable=True)
+    created_at = Column(
+        DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+    )
+
+    __table_args__ = (
+        UniqueConstraint("routine_id", "scheduled_for", name="uq_ag_routine_run_time"),
+    )
 
 
 class AgAudit(Base):
@@ -2820,7 +2891,11 @@ def delete_bot(bot_id: int, user_id: str) -> tuple[bool, str | None]:
         db_session.query(AgMemoryChange).filter_by(bot_id=bot_id, user_id=user_id).delete(
             synchronize_session=False
         )
-        for owned in (AgBotChange, AgSkill, AgSkillChange, AgCheckBack):
+        routines = db_session.query(AgRoutine.id).filter_by(bot_id=bot_id, user_id=user_id)
+        db_session.query(AgRoutineRun).filter(AgRoutineRun.routine_id.in_(routines)).delete(
+            synchronize_session=False
+        )
+        for owned in (AgBotChange, AgSkill, AgSkillChange, AgCheckBack, AgRoutine):
             db_session.query(owned).filter_by(bot_id=bot_id, user_id=user_id).delete(
                 synchronize_session=False
             )
@@ -3659,6 +3734,400 @@ def fail_interrupted_check_backs(outcome: str) -> int:
     except Exception:
         db_session.rollback()
         logger.exception("Could not fail the interrupted check-backs")
+        return 0
+
+
+ROUTINES_PER_BOT = 20
+ROUTINE_NOT_FOUND = "Routine not found"
+ROUTINE_RUN_STATUSES = ("starting", "started", "failed", "missed", "skipped")
+#: The newest runs a routine keeps.
+ROUTINE_RUNS_KEPT = 200
+
+
+def routine_to_dict(row: AgRoutine) -> dict:
+    return {
+        "id": row.id,
+        "bot_id": row.bot_id,
+        "name": row.name,
+        "task": row.task,
+        "schedule": row.schedule,
+        "enabled": bool(row.enabled),
+        "options": row.options or {},
+        "failures": row.failures or 0,
+        "created_at": _iso(row.created_at),
+        "updated_at": _iso(row.updated_at),
+    }
+
+
+def routine_run_to_dict(row: AgRoutineRun) -> dict:
+    return {
+        "id": row.id,
+        "routine_id": row.routine_id,
+        "scheduled_for": _iso(row.scheduled_for),
+        "status": row.status,
+        "manual": bool(row.manual),
+        "conversation_id": row.conversation_id,
+        "outcome": row.outcome,
+        "created_at": _iso(row.created_at),
+    }
+
+
+def _owned_routine(routine_id: int, user_id: str) -> AgRoutine | None:
+    return (
+        db_session.query(AgRoutine)
+        .filter(AgRoutine.id == routine_id, AgRoutine.user_id == user_id)
+        .first()
+    )
+
+
+def _same_bot(column: Any, bot_id: int | None) -> Any:
+    return column.is_(None) if bot_id is None else column == bot_id
+
+
+def list_routines(user_id: str, bot_id: int | None) -> list[dict] | None:
+    """A bot's routines, oldest first; None when the read failed."""
+    try:
+        rows = (
+            db_session.query(AgRoutine)
+            .filter(AgRoutine.user_id == user_id, _same_bot(AgRoutine.bot_id, bot_id))
+            .order_by(AgRoutine.id)
+            .all()
+        )
+        return [routine_to_dict(row) for row in rows]
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the routines of bot %s", bot_id)
+        return None
+
+
+def get_routine(routine_id: int, user_id: str) -> dict | None:
+    try:
+        row = _owned_routine(routine_id, user_id)
+        return routine_to_dict(row) if row is not None else None
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read routine %s", routine_id)
+        return None
+
+
+def create_routine(
+    user_id: str, bot_id: int | None, values: Mapping[str, Any]
+) -> tuple[dict | None, str | None]:
+    """Store a routine of ``values`` (name, task, schedule, enabled, options), already checked.
+
+    Returns:
+        ``(payload, error)``. Exactly one of the two is not None.
+    """
+    try:
+        count = (
+            db_session.query(AgRoutine)
+            .filter(AgRoutine.user_id == user_id, _same_bot(AgRoutine.bot_id, bot_id))
+            .count()
+        )
+        if count >= ROUTINES_PER_BOT:
+            return None, f"A bot has at most {ROUTINES_PER_BOT} routines."
+        row = AgRoutine(
+            user_id=user_id,
+            bot_id=bot_id,
+            name=values["name"],
+            task=values["task"],
+            search_words=values.get("search_words") or None,
+            schedule=dict(values["schedule"]),
+            enabled=bool(values.get("enabled", True)),
+            options=dict(values.get("options") or {}) or None,
+        )
+        db_session.add(row)
+        db_session.commit()
+        return routine_to_dict(row), None
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not store a routine for bot %s", bot_id)
+        return None, "Could not store the routine"
+
+
+def update_routine(
+    routine_id: int, user_id: str, values: Mapping[str, Any]
+) -> tuple[dict | None, str | None]:
+    """Change a routine's fields in ``values``, already checked; any change ends a run of failures.
+
+    Returns:
+        ``(payload, error)``: :data:`ROUTINE_NOT_FOUND` for no such routine.
+    """
+    try:
+        row = _owned_routine(routine_id, user_id)
+        if row is None:
+            return None, ROUTINE_NOT_FOUND
+        for field in ("name", "task", "search_words", "schedule", "enabled", "options"):
+            if field in values:
+                setattr(row, field, values[field])
+        row.failures = 0
+        row.failed_at = None
+        row.updated_at = utcnow()
+        db_session.commit()
+        return routine_to_dict(row), None
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not change routine %s", routine_id)
+        return None, "Could not change the routine"
+
+
+def routine_search_words(routine_id: int, user_id: str) -> str:
+    """The trader's own words a routine's runs search with; empty when it has none."""
+    try:
+        row = _owned_routine(routine_id, user_id)
+        return (row.search_words or "") if row is not None else ""
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read routine %s", routine_id)
+        return ""
+
+
+def delete_routine(routine_id: int, user_id: str) -> tuple[bool, str | None]:
+    try:
+        row = _owned_routine(routine_id, user_id)
+        if row is None:
+            return False, ROUTINE_NOT_FOUND
+        db_session.query(AgRoutineRun).filter(AgRoutineRun.routine_id == routine_id).delete(
+            synchronize_session=False
+        )
+        db_session.delete(row)
+        db_session.commit()
+        return True, None
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not delete routine %s", routine_id)
+        return False, "Could not delete the routine"
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduledRoutine:
+    """An enabled routine, as the clock reads it."""
+
+    id: int
+    user_id: str
+    bot_id: int | None
+    name: str
+    task: str
+    schedule: dict[str, Any]
+    options: dict[str, Any]
+    failures: int
+    failed_at: datetime | None
+    created_at: datetime
+    #: The newest scheduled time it has a run for; None before its first.
+    last_scheduled: datetime | None
+    #: The chat of its newest run that started, to keep two from overlapping.
+    last_chat: int | None
+    search_words: str = ""
+
+
+def scheduled_routines() -> list[ScheduledRoutine]:
+    """Every enabled routine whose bot is not archived."""
+    try:
+        live_bot = or_(
+            AgRoutine.bot_id.is_(None),
+            AgRoutine.bot_id.in_(db_session.query(AgBot.id).filter(AgBot.archived.is_(False))),
+        )
+        rows = db_session.query(AgRoutine).filter(AgRoutine.enabled.is_(True), live_bot).all()
+        found = []
+        for row in rows:
+            last = (
+                db_session.query(func.max(AgRoutineRun.scheduled_for))
+                .filter(AgRoutineRun.routine_id == row.id, AgRoutineRun.manual.is_(False))
+                .scalar()
+            )
+            chat = (
+                db_session.query(AgRoutineRun.conversation_id)
+                .filter(AgRoutineRun.routine_id == row.id, AgRoutineRun.status == "started")
+                .order_by(AgRoutineRun.id.desc())
+                .limit(1)
+                .scalar()
+            )
+            found.append(
+                ScheduledRoutine(
+                    id=row.id,
+                    user_id=row.user_id,
+                    bot_id=row.bot_id,
+                    name=row.name,
+                    task=row.task,
+                    schedule=dict(row.schedule or {}),
+                    options=dict(row.options or {}),
+                    failures=row.failures or 0,
+                    failed_at=row.failed_at,
+                    created_at=row.created_at,
+                    last_scheduled=last,
+                    last_chat=chat,
+                    search_words=row.search_words or "",
+                )
+            )
+        return found
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the scheduled routines")
+        return []
+
+
+def claim_routine_run(
+    routine_id: int,
+    user_id: str,
+    scheduled_for: datetime,
+    status: str,
+    *,
+    manual: bool = False,
+    outcome: str | None = None,
+) -> int | None:
+    """Record a routine's run for ``scheduled_for``; None when that time already has one."""
+    if status not in ROUTINE_RUN_STATUSES:
+        raise ValueError(f"Unknown routine run status {status!r}")
+    try:
+        row = AgRoutineRun(
+            routine_id=routine_id,
+            user_id=user_id,
+            scheduled_for=scheduled_for,
+            status=status,
+            manual=manual,
+            outcome=outcome[:300] if outcome else None,
+        )
+        db_session.add(row)
+        db_session.commit()
+        run_id = int(row.id)
+    except IntegrityError:
+        db_session.rollback()
+        return None
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not record a run of routine %s", routine_id)
+        return None
+    _trim_runs(routine_id)
+    return run_id
+
+
+def _trim_runs(routine_id: int) -> None:
+    try:
+        kept = (
+            db_session.query(AgRoutineRun.id)
+            .filter(AgRoutineRun.routine_id == routine_id)
+            .order_by(AgRoutineRun.id.desc())
+            .offset(ROUTINE_RUNS_KEPT)
+            .limit(1)
+            .scalar()
+        )
+        if kept is None:
+            return
+        db_session.query(AgRoutineRun).filter(
+            AgRoutineRun.routine_id == routine_id,
+            AgRoutineRun.id <= kept,
+            AgRoutineRun.status != "starting",
+        ).delete(synchronize_session=False)
+        db_session.commit()
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not trim the runs of routine %s", routine_id)
+
+
+def settle_routine_run(
+    run_id: int,
+    routine_id: int,
+    status: str,
+    *,
+    conversation_id: int | None = None,
+    outcome: str | None = None,
+) -> None:
+    """Record how a run went, and keep its routine's count of failures in a row."""
+    if status not in ROUTINE_RUN_STATUSES:
+        raise ValueError(f"Unknown routine run status {status!r}")
+    try:
+        db_session.query(AgRoutineRun).filter(AgRoutineRun.id == run_id).update(
+            {
+                AgRoutineRun.status: status,
+                AgRoutineRun.conversation_id: conversation_id,
+                AgRoutineRun.outcome: outcome[:300] if outcome else None,
+            },
+            synchronize_session=False,
+        )
+        failed = status == "failed"
+        db_session.query(AgRoutine).filter(AgRoutine.id == routine_id).update(
+            {
+                AgRoutine.failures: (AgRoutine.failures + 1) if failed else 0,
+                AgRoutine.failed_at: utcnow() if failed else None,
+            },
+            synchronize_session=False,
+        )
+        db_session.commit()
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not record how run %s went", run_id)
+
+
+def release_routine_run(run_id: int) -> None:
+    """Give back a run's time that could not start yet, so it is tried again."""
+    try:
+        db_session.query(AgRoutineRun).filter(
+            AgRoutineRun.id == run_id, AgRoutineRun.status == "starting"
+        ).delete(synchronize_session=False)
+        db_session.commit()
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not give back run %s", run_id)
+
+
+def finish_once_routine(routine_id: int) -> None:
+    """Turn off a one-time routine once its time has had its run."""
+    try:
+        db_session.query(AgRoutine).filter(AgRoutine.id == routine_id).update(
+            {AgRoutine.enabled: False}, synchronize_session=False
+        )
+        db_session.commit()
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not turn off routine %s", routine_id)
+
+
+def routine_runs(routine_id: int, user_id: str, limit: int = 50) -> list[dict] | None:
+    """A routine's newest runs, newest first; None when the read failed."""
+    try:
+        rows = (
+            db_session.query(AgRoutineRun)
+            .filter(AgRoutineRun.routine_id == routine_id, AgRoutineRun.user_id == user_id)
+            .order_by(AgRoutineRun.id.desc())
+            .limit(limit)
+            .all()
+        )
+        return [routine_run_to_dict(row) for row in rows]
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the runs of routine %s", routine_id)
+        return None
+
+
+def fail_interrupted_routine_runs(outcome: str) -> int:
+    """Fail every run a stop caught while starting; how many there were.
+
+    A one-time routine whose time such a run took is turned off, as the run
+    would have turned it off.
+    """
+    try:
+        caught = {
+            routine_id
+            for (routine_id,) in db_session.query(AgRoutineRun.routine_id).filter(
+                AgRoutineRun.status == "starting", AgRoutineRun.manual.is_(False)
+            )
+        }
+        failed = (
+            db_session.query(AgRoutineRun)
+            .filter(AgRoutineRun.status == "starting")
+            .update(
+                {AgRoutineRun.status: "failed", AgRoutineRun.outcome: outcome[:300]},
+                synchronize_session=False,
+            )
+        )
+        for routine in db_session.query(AgRoutine).filter(AgRoutine.id.in_(caught)):
+            if (routine.schedule or {}).get("kind") == "once":
+                routine.enabled = False
+        db_session.commit()
+        return int(failed)
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not fail the interrupted routine runs")
         return 0
 
 

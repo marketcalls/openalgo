@@ -262,16 +262,35 @@ row.
 
 `ag_message`: `id`, `conversation_id` (indexed), `role`, `content` (Text),
 `tools` (JSON), `notices` (JSON), `origin` (null for the trader's words;
-`check_back` on a `user` row the server wrote), `created_at`.
+`check_back` or `routine` on a `user` row the server wrote), `created_at`.
 
 ### `ag_check_back`
 
 One row a time a bot set to come back to a chat: `user_id`, `bot_id` (null:
 the built-in bot), `conversation_id` (indexed), `note`, `due_at` (UTC),
 `retry_at`, `status` (`pending`, `starting`, `started`, `failed` or
-`cancelled`; indexed with `due_at`), `outcome` (why one failed), `options` (the
-switches of the turn that set it), `created_at`, `ended_at`. Deleting the chat
-or the bot deletes its rows. See **Check-backs**.
+`cancelled`; indexed with `due_at`), `outcome` (why one failed, or why its
+last start was refused), `options` (the switches of the turn that set it),
+`created_at`, `ended_at`. Deleting the chat or the bot deletes its rows. See
+**Check-backs**.
+
+### `ag_routine`
+
+One task a bot does on a schedule: `user_id` (indexed), `bot_id` (null: the
+built-in bot), `name`, `task`, `search_words` (what the trader typed that its
+runs search with), `schedule` (JSON: `kind` `once`, `daily` or
+`interval`, `at`, `days`, `every_minutes`, `until`, `trading_days`), `enabled`,
+`options` (`web_search`, `trading_enabled`), `failures` (runs in a row that
+could not start) and `failed_at`, `created_at`, `updated_at`. Deleting the bot
+deletes its routines. See **Routines**.
+
+### `ag_routine_run`
+
+One time a routine was due, or run by hand: `routine_id` (cascades), `user_id`,
+`scheduled_for` (UTC; unique with `routine_id`, so a time runs at most once),
+`status` (`starting`, `started`, `failed`, `missed` or `skipped`), `manual`,
+`conversation_id` (the run's chat), `outcome` (why it failed, was missed or was
+skipped), `created_at`. The newest 200 of a routine are kept.
 
 Agno's own `SqliteDb` owns run/requirement state so a paused confirmation
 survives across requests. These tables own what the UI lists and renders.
@@ -3124,6 +3143,59 @@ toolkit, chat surface only).
 | GET | `/conversations/<id>/check-backs` | the waiting ones and the failed ones, soonest first |
 | DELETE | `/conversations/<id>/check-backs/<check_back_id>` | cancel a waiting one, or clear a failed one; 404 otherwise |
 
+## Routines
+
+A bot does a task on a schedule, each run in a new chat of its own
+(`services/agent/routines.py`, `services/agent/routine_schedule.py`, the
+`routines` toolkit, chat surface only). The built-in bot has routines too.
+
+- **The schedule**, all in IST: `once` at `YYYY-MM-DD HH:MM` (a time ahead);
+  `daily` at `HH:MM` on chosen weekdays; `interval` every 5 to 720 minutes from
+  `at` to `until` on chosen weekdays. Weekdays left out mean Monday to Friday;
+  an empty choice is refused. `trading_days` skips the days NSE is
+  closed, read from the market calendar (a failed read counts as open).
+- **The clock** (the check-backs' loop, every 15 seconds) finds each enabled
+  routine's newest due time after its last run and after it was made. The
+  times before that are passed over: a stopped app runs one catch-up, not a
+  burst. The run row is inserted before anything starts, and its unique time
+  makes a second claim fail, so a time runs at most once. A time more than 12
+  hours late is recorded `missed`; one behind a run still answering, `skipped`.
+  After three runs in a row that could not start, the next waits an hour, and
+  after more, four hours. A `once` routine turns off when its time is taken. A
+  routine of an archived bot waits.
+- **The run** opens a chat under the routine's bot, titled with its name and
+  time, and starts the unattended turn there with `origin` `routine`:
+  `[Routine] <name>, the run for <time IST>. Task: <task>`. A run refused
+  because every stream is busy gives its time back for the next tick; one
+  refused for another reason is `failed` with the reason, and its empty chat
+  is deleted. A run found `starting` at the next start is failed.
+- **What a run may do**: its `options` set the turn's web search and trading
+  switches, and an order it proposes waits for the trader's approval like any
+  other. A run cannot set check-backs or change routines: the tools refuse when
+  `ToolContext.turn_origin` says the server started the turn, and an approval
+  resumes the turn with the origin of the message that opened it.
+- **What a run searches with**: web search builds every query from words the
+  trader typed, and a run's chat has none, so a routine keeps its own
+  `search_words`: the task typed on the Routines page, or the trader's messages
+  in the chat where a bot set the task, never a task the model wrote. The run's
+  first message stores them, so an approval resumes with the same words.
+- **The tool**: `routine_manage(action, routine, name, task, schedule)` makes,
+  changes, pauses, resumes, lists and deletes the routines of the bot the chat
+  runs as, at the trader's request in a chat.
+- **The page**: a Routines row in the bot panel's details, with how many are
+  on, opens the list: each routine's schedule in words, its next time, its last
+  run with a link to its chat, a switch, Run now (which opens the run's chat)
+  and an editor; read again on each `agent_routines` event.
+
+| method | path | purpose |
+| --- | --- | --- |
+| GET | `/bots/<id or builtin>/routines` | a bot's routines, each with `described`, `next_at` and `last_run` |
+| POST | `/bots/<id or builtin>/routines` | make one: `{name, task, schedule, enabled?, options?}`; 400 with the reason |
+| PATCH | `/routines/<id>` | change any of those fields; 404 for another trader's |
+| DELETE | `/routines/<id>` | delete it and its runs |
+| POST | `/routines/<id>/run` | start a run now; the run, with its chat; 429 when every stream is busy |
+| GET | `/routines/<id>/runs` | its newest runs, newest first |
+
 ## HTTP surface
 
 All under `/agent/api`, all `@check_session_validity`, all behind a shared rate
@@ -3207,6 +3279,7 @@ route stays the one source of truth and nothing sensitive crosses the socket.
 | `agent_sign_in` | `{provider}` | a sign-in starts, moves, ends, is cancelled or imported | that provider's sign-in status |
 | `agent_bots` | `{}` | a bot is made, changed, archived or deleted, or a bot renames itself | `/bots` and each bot's history |
 | `agent_check_backs` | `{conversation_id}` | a check-back there is set, cancelled, started or failed | that chat's check-backs |
+| `agent_routines` | `{}` | a routine is made, changed or deleted, or a run starts, fails, is missed or skipped | every bot's routines |
 
 `services/agent/events.py` publishes them with `emit_from_any_thread`, so the
 real threads that run turns, checks and sign-ins can send them, and a failed
@@ -3222,8 +3295,8 @@ Clocks that fetch nothing, such as a sign-in countdown, are not polls and stay.
 **Nothing starts at import.** `app.py` does three things for this module: it
 registers `agent_bp`, it adds `("Agent DB", ensure_agent_tables_exists)` to
 `db_init_functions`, and once the databases are ready it starts the agent clock
-(`services/agent/clock.py`, see **Check-backs**). A clock that cannot start is
-logged and the platform boots without it.
+(`services/agent/clock.py`, see **Check-backs** and **Routines**). A clock that
+cannot start is logged and the platform boots without it.
 
 The alternative, a `runtime.start_agent_module` mirroring
 `services/strategy_module/runtime.py`, was designed and is not built, because

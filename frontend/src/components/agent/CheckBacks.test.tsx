@@ -84,8 +84,8 @@ describe('CheckBacks', () => {
   })
 })
 
-describe("a check-back's opening in the thread", () => {
-  it("is a quiet line, not words in the trader's name", () => {
+describe('an opening the server wrote, in the thread', () => {
+  it("shows a check-back's as a quiet line, not words in the trader's name", () => {
     const opening = createAgentMessage(
       'user',
       '[Check back] Check-back set for 10:30 IST on Mon 7 Dec: Has NIFTY held 24000?',
@@ -95,6 +95,20 @@ describe("a check-back's opening in the thread", () => {
 
     expect(
       screen.getByText('Check-back set for 10:30 IST on Mon 7 Dec: Has NIFTY held 24000?')
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it("shows a routine's opening as a quiet line, never as the trader's words", () => {
+    const opening = createAgentMessage(
+      'user',
+      '[Routine] Open check, the run for 09:20 IST on Mon 7 Dec. Task: Check my positions',
+      { origin: 'routine' }
+    )
+    render(<Message message={opening} onEdit={vi.fn()} />)
+
+    expect(
+      screen.getByText('Open check, the run for 09:20 IST on Mon 7 Dec. Task: Check my positions')
     ).toBeInTheDocument()
     expect(screen.queryByRole('button')).toBeNull()
   })

@@ -1,4 +1,5 @@
-"""A turn the server starts in a chat with no page following it: a check-back's."""
+"""A turn the server starts in a chat with no page following it: a check-back's or a
+routine's."""
 
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ class TurnStart:
     reason: str = ""
 
 
-#: Starts a turn as ``(user_id, conversation_id, message, options)``. The
-#: message is stored as a ``check_back`` row, never as the trader's words.
-TurnStarter = Callable[[str, int, str, dict], TurnStart]
+#: Starts a turn as ``(user_id, conversation_id, message, options, origin)``.
+#: The message is stored with ``origin`` (``agent_db.MESSAGE_ORIGINS``), never
+#: as the trader's words.
+TurnStarter = Callable[[str, int, str, dict, str], TurnStart]

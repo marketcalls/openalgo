@@ -9,6 +9,8 @@ import {
   type BotChange,
   type BotValues,
   listBots,
+  type Routine,
+  type RoutineBotRef,
 } from '@/api/agent'
 import type { PanelView } from '@/lib/agent/panelPages'
 import {
@@ -54,6 +56,8 @@ const server = vi.hoisted(() => ({
   models: [] as AgentModel[],
   started: 0,
   gate: null as Promise<void> | null,
+  routines: [] as Routine[],
+  routinesOf: [] as RoutineBotRef[],
 }))
 
 vi.mock('@/api/agentEngines', async (importOriginal) => ({
@@ -74,6 +78,10 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     toolkits: TOOLKITS,
   }),
   listConversations: async () => [],
+  listRoutines: async (bot: RoutineBotRef) => {
+    server.routinesOf.push(bot)
+    return server.routines
+  },
   updateBot: async (id: number, values: BotValues) => {
     server.started += 1
     if (server.gate) await server.gate
@@ -122,6 +130,8 @@ beforeEach(() => {
   server.models = [modelRow({ id: 1, is_default: true })]
   server.started = 0
   server.gate = null
+  server.routines = []
+  server.routinesOf = []
 })
 
 type Handlers = Pick<
@@ -225,6 +235,43 @@ describe('BotSidePanel', () => {
     await user.keyboard('{ArrowLeft}')
     expect(screen.getByRole('tab', { name: 'Details' })).toHaveFocus()
     expect(screen.getByRole('tab', { name: 'Details' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it("opens the built-in bot's routines from its details, and says how many are on", async () => {
+    server.routines = [
+      {
+        id: 1,
+        bot_id: null,
+        name: 'Open check',
+        task: 'Check my positions',
+        schedule: {
+          kind: 'daily',
+          at: '09:20',
+          days: '12345',
+          every_minutes: null,
+          until: null,
+          trading_days: true,
+        },
+        enabled: true,
+        options: { web_search: true, trading_enabled: false },
+        failures: 0,
+        described: 'Weekdays at 09:20 IST, on trading days',
+        next_at: null,
+        last_run: null,
+        created_at: '',
+        updated_at: '',
+      },
+    ]
+    const user = userEvent.setup()
+    renderPanel({ botId: null })
+
+    const row = await screen.findByRole('button', { name: /^Routines/ })
+    await waitFor(() => expect(row).toHaveTextContent('1 on'))
+    await user.click(row)
+
+    expect(await screen.findByRole('article', { name: 'Open check' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Routines' })).toBeInTheDocument()
+    expect(server.routinesOf).toContain('builtin')
   })
 
   it('renames the bot in place: Enter saves, Escape keeps the old name', async () => {
