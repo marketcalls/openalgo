@@ -85,6 +85,7 @@ import {
 } from '@/lib/agent/attachments'
 import { subscribeComposerPrefill } from '@/lib/agent/composer'
 import { type CommandHandler, composerCommand } from '@/lib/agent/composerCommands'
+import { asTyped, insertIntoBox, pastedText } from '@/lib/agent/pastedText'
 import { useVisionCapable } from '@/lib/agent/useVisionCapable'
 import { cn } from '@/lib/utils'
 import { AttachmentChip } from './AttachmentChip'
@@ -339,21 +340,29 @@ export function Composer({
   )
 
   /**
-   * A pasted file becomes an attachment rather than text.
+   * A pasted file becomes an attachment rather than text, and pasted words come
+   * in without the blank lines a browser adds around a copied block.
    *
-   * The default is prevented only when there is a file, so pasting words still
-   * pastes words. A screenshot on the clipboard often carries a filename
-   * alongside it, and letting the default run would drop that name into the
-   * message as well as attaching the image.
+   * A screenshot on the clipboard often carries a filename alongside it, and
+   * letting the default run would drop that name into the message as well as
+   * attaching the image. Words with nothing to trim paste as the browser would.
    */
   const handlePaste = useCallback(
     (event: ClipboardEvent<HTMLTextAreaElement>) => {
       const files = filesFrom(event.clipboardData)
-      if (files.length === 0) return
+      if (files.length > 0) {
+        event.preventDefault()
+        void addFiles(files)
+        return
+      }
+      const raw = event.clipboardData?.getData('text/plain') ?? ''
+      const words = pastedText(raw)
+      if (words === asTyped(raw)) return
       event.preventDefault()
-      void addFiles(files)
+      insertIntoBox(event.currentTarget, words)
+      handleInput()
     },
-    [addFiles]
+    [addFiles, handleInput]
   )
 
   const handleDragEnter = useCallback((event: DragEvent<HTMLDivElement>) => {

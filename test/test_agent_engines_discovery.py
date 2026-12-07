@@ -874,9 +874,12 @@ AWKWARD_WINDOWS_PATHS = (
     r"C:\Program Files\nodejs\claude.cmd",
 )
 
-POWERSHELL_PARSE = """
+# Windows PowerShell 5.1 finds a cmdlet that is not loaded yet by reading the
+# modules on PSModulePath, Program Files first, and a CI image holds hundreds
+# there; a module-qualified name loads only that module.
+POWERSHELL_PARSE = r"""
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$commands = $env:OA_TEST_COMMANDS | ConvertFrom-Json
+$commands = $env:OA_TEST_COMMANDS | Microsoft.PowerShell.Utility\ConvertFrom-Json
 $out = foreach ($command in $commands) {
     $tokens = $null
     $errors = $null
@@ -889,7 +892,7 @@ $out = foreach ($command in $commands) {
         words = @($element.CommandElements | ForEach-Object { [string]$_.Value })
     }
 }
-ConvertTo-Json -InputObject @($out) -Depth 4 -Compress
+Microsoft.PowerShell.Utility\ConvertTo-Json -InputObject @($out) -Depth 4 -Compress
 """
 
 
