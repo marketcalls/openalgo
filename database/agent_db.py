@@ -298,6 +298,8 @@ class AgBot(Base):
     description = Column(String(300), nullable=True)
     instructions = Column(Text, nullable=True)
     color = Column(String(20), nullable=True)
+    #: The ink of the mascot's face, ``white`` or ``black``; null cuts the face out of the body.
+    face_color = Column(String(8), nullable=True)
     #: An ``ag_provider_model`` row; None runs on the default model.
     model_id = Column(Integer, nullable=True)
     #: One of REASONING_EFFORTS; None leaves the model row's own default.
@@ -2525,6 +2527,7 @@ BOT_FIELDS = (
     "description",
     "instructions",
     "color",
+    "face_color",
     "model_id",
     "reasoning_effort",
     "toolkits",

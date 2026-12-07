@@ -8,17 +8,28 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: a bot opens in a panel beside its chat
+
+- **Click a bot's name in the chat header** and its panel slides in beside the
+  chat: its mascot, name and job, model and reasoning, what it keeps, what it
+  may do and its latest chats. Each change is saved as you make it.
+- **Rename a bot where its name is**, and pick its colour and face from its
+  mascot: twelve colours, a custom one, and a cut-out, white or black face.
+- **New bot makes one at once**, with a name and colour no other bot has, and
+  opens its chat. Set it up from its panel.
+- Instructions, history and delete live behind the gear.
+
 ### Agent: each bot has an animated mascot
 
 - **Every bot is a little candlestick with a face**, shaded in its colour, in
-  the sidebar, the chat header, the editor and an empty chat. The built-in bot
+  the sidebar, the chat header, its panel and an empty chat. The built-in bot
   is polished steel.
 - **It shows what the bot is doing.** It works while a chat answers, thinks in
   the transcript until the answer starts, works beside a tool that is running,
   celebrates a turn that ended well and alerts when one fails. At rest it holds
   still, and looks at your pointer when you hover it.
-- **Twelve colours** to pick from in the bot editor. A new bot starts on one no
-  other bot wears.
+- **Twelve colours** to pick from. A new bot starts on one no other bot
+  wears.
 - With reduced motion turned on in your system, the mascots hold still.
 
 ### Agent: a bot learns how you want a task done

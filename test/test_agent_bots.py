@@ -232,6 +232,13 @@ class TestChecked:
     def test_an_update_checks_only_what_it_names(self) -> None:
         assert bots.checked({"may_trade": True}, creating=False) == {"may_trade": True}
 
+    def test_a_face_is_white_black_or_cut_out(self) -> None:
+        for face in ("white", "black", None):
+            assert bots.checked({"face_color": face}, creating=False) == {"face_color": face}
+        assert bots.checked({"name": "x"}, creating=True)["face_color"] is None
+        with pytest.raises(ValueError, match="face_color must be one of white, black, or null"):
+            bots.checked({"face_color": "red"}, creating=False)
+
 
 class TestScope:
     def test_the_built_in_bot_leaves_the_context_alone(self) -> None:

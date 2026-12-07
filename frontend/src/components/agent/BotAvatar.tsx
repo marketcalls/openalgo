@@ -6,6 +6,8 @@ export interface BotAvatarProps {
   name?: string
   /** A palette name or `#rrggbb`. */
   color?: string | null
+  /** The ink of the face; null or absent cuts it out of the body. */
+  faceColor?: 'white' | 'black' | null
   /** Width and height in px. */
   size?: number
   state?: MascotState
