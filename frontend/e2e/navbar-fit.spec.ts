@@ -2,15 +2,16 @@ import { expect, type Page, test } from '@playwright/test'
 
 /**
  * The desktop navbar has overflowed twice (issues #1384 and #1507): the row is
- * laid out with fixed spacing, so whether nine labelled items fit depends on
+ * laid out with fixed spacing, so whether ten labelled items fit depends on
  * how wide the system font happens to render them. Inside Layout the bar also
  * shares the page `container`, which Tailwind caps at 1280px for every viewport
  * between 1280px and 1535px, so the widest viewport in that band gets no more
  * room than the narrowest.
  *
- * At the 1280px container the row currently leaves ~26px of slack, which is
- * about 2% of its labelled width. That is enough on the fonts we develop
- * against and not obviously enough on every platform, so this spec asserts the
+ * At the 1280px container, with all ten items and the broker badge showing,
+ * the row leaves ~120px between the last item and the account controls in
+ * Chromium on Windows. That is enough on the fonts we develop against and not
+ * obviously enough on every platform, so this spec asserts the
  * invariant directly rather than trusting the measurement: the row must never
  * be wider than the space it has.
  *

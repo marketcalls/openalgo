@@ -8,6 +8,11 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: in the top bar
+
+- **Agent is a tab in the top bar**, after Trading, instead of an entry in the
+  profile menu. In a window narrower than 1024 pixels it is under More, with
+  Tradebook and Trading; on a phone it is in the menu.
 ### Agent: each bot has a shape
 
 - **Pick a bot's shape** from its mascot: a candle, circle, squircle, capsule,
