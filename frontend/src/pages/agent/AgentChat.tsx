@@ -82,6 +82,7 @@ import {
   setConversationModel,
   truncateConversation,
 } from '@/api/agent'
+import { ArchiveBotDialog } from '@/components/agent/ArchiveBotDialog'
 import { BotAvatar } from '@/components/agent/BotAvatar'
 import { BotSidePanel } from '@/components/agent/bot-panel/BotSidePanel'
 import { CreateBotDialog } from '@/components/agent/bot-panel/CreateBotDialog'
@@ -91,7 +92,6 @@ import { ConversationSidebar } from '@/components/agent/ConversationSidebar'
 import { DeleteBotDialog } from '@/components/agent/DeleteBotDialog'
 import { ExportBotDialog } from '@/components/agent/ExportBotDialog'
 import { ImportBotDialog } from '@/components/agent/ImportBotDialog'
-import { JournalPanel } from '@/components/agent/JournalPanel'
 import { MemoryPanel } from '@/components/agent/MemoryPanel'
 import { Message } from '@/components/agent/Message'
 import { ModelPicker } from '@/components/agent/ModelPicker'
@@ -100,6 +100,7 @@ import { ConversationUsageBadge, sumUsage } from '@/components/agent/UsageBadge'
 import { VoiceButton } from '@/components/agent/VoiceButton'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { freshName } from '@/lib/agent/botNames'
 import { prefillComposer } from '@/lib/agent/composer'
 import { useComposerCommands } from '@/lib/agent/composerCommands'
@@ -109,7 +110,7 @@ import { hydrateCompaction, hydrateMessages } from '@/lib/agent/hydrate'
 import { BUILTIN_COLOR, freeColor } from '@/lib/agent/mascot/palette'
 import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
 import type { MemoryBot } from '@/lib/agent/memory'
-import type { PanelPage } from '@/lib/agent/panelPages'
+import type { PanelView } from '@/lib/agent/panelPages'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
 import { useChatQueue } from '@/lib/agent/useChatQueue'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
@@ -155,13 +156,13 @@ export default function AgentChat() {
   const [botId, setBotId] = useState<number | null>(routeBot)
   /** The chat's own model, or the one picked for a new chat; null follows its bot. */
   const [chatModel, setChatModel] = useState<number | null>(null)
-  const [panel, setPanel] = useState<{ botId: number | null; page: PanelPage | null } | null>(null)
+  const [panel, setPanel] = useState<({ botId: number | null } & PanelView) | null>(null)
   const [memoryOf, setMemoryOf] = useState<MemoryBot | null>(null)
   const [creatingBot, setCreatingBot] = useState(false)
   const [exportOf, setExportOf] = useState<MemoryBot | null>(null)
   const [importing, setImporting] = useState<File | null>(null)
   const [deletingBot, setDeletingBot] = useState<Bot | null>(null)
-  const [journalOf, setJournalOf] = useState<MemoryBot | null>(null)
+  const [archivingBot, setArchivingBot] = useState<Bot | null>(null)
   const [modelError, setModelError] = useState<string | null>(null)
   const [routeError, setRouteError] = useState<string | null>(null)
   // Per turn, not persisted: effort belongs to the question being asked. The
@@ -631,7 +632,7 @@ export default function AgentChat() {
       listing ? { ...listing, bots: [...listing.bots, created] } : listing
     )
     handleNewChat(created.id)
-    setPanel({ botId: created.id, page: null })
+    setPanel({ botId: created.id, tab: 'details', pages: [] })
   }
   const newBot = useMutation({
     mutationFn: createBot,
@@ -647,9 +648,14 @@ export default function AgentChat() {
     if (id === botId) setBotId(null)
   }
 
+  const handleBotArchived = (id: number) => {
+    setPanel((current) => (current?.botId === id ? null : current))
+    if (id === botId) handleNewChat(null)
+  }
+
   const panelOpenFor = (id: number | null) => panel !== null && panel.botId === id
   const togglePanel = (id: number | null) =>
-    setPanel((current) => (current?.botId === id ? null : { botId: id, page: null }))
+    setPanel((current) => (current?.botId === id ? null : { botId: id, tab: 'details', pages: [] }))
 
   // A token per open, so an address the operator has already left cannot land.
   const routeToken = useRef(0)
@@ -721,6 +727,20 @@ export default function AgentChat() {
       ? null
       : (botListing.data?.bots.find((item) => item.id === panel.botId) ?? null)
 
+  const phone = useIsMobile()
+  const modelPicker = (
+    <ModelPicker
+      value={chatModel}
+      onChange={handleModelChange}
+      effort={effort}
+      onEffortChange={setEffort}
+      disabled={running || moveModel.isPending}
+      pin={pin}
+      follow={{ botName, modelId: bot?.model_id ?? null }}
+      onManage={() => navigate('/agent/config')}
+    />
+  )
+
   return (
     <div data-agent-ui className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
       {/* The sidebar owns its own width and its own right border; the column
@@ -736,13 +756,16 @@ export default function AgentChat() {
         onSelect={handleSelectConversation}
         onFocusMessage={setFoundMessage}
         onEditBot={(edited) => {
-          if (edited) setPanel({ botId: edited.id, page: null })
+          if (edited) setPanel({ botId: edited.id, tab: 'details', pages: [] })
           else setCreatingBot(true)
         }}
         onOpenMemory={setMemoryOf}
-        onOpenJournal={setJournalOf}
+        onOpenJournal={(journalBot) =>
+          setPanel({ botId: journalBot.id, tab: 'journal', pages: [] })
+        }
         onExportBot={setExportOf}
         onDeleteBot={setDeletingBot}
+        onArchiveBot={setArchivingBot}
       />
       <MemoryPanel
         open={memoryOf !== null}
@@ -783,12 +806,10 @@ export default function AgentChat() {
         onClose={() => setDeletingBot(null)}
         onDeleted={handleBotDeleted}
       />
-      <JournalPanel
-        open={journalOf !== null}
-        bot={journalOf}
-        onOpenChange={(open) => {
-          if (!open) setJournalOf(null)
-        }}
+      <ArchiveBotDialog
+        bot={archivingBot}
+        onClose={() => setArchivingBot(null)}
+        onArchived={handleBotArchived}
       />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* Chrome spans the surface. Only the reading column is capped. */}
@@ -840,6 +861,7 @@ export default function AgentChat() {
                 screen a configured instance never sees again. It sits beside
                 the model picker because adding a model is what the config page
                 is most often opened to do. */}
+            {phone ? null : modelPicker}
             <Button
               asChild
               variant="ghost"
@@ -984,15 +1006,7 @@ export default function AgentChat() {
               modelId={modelId}
               controls={
                 <>
-                  <ModelPicker
-                    value={chatModel}
-                    onChange={handleModelChange}
-                    effort={effort}
-                    onEffortChange={setEffort}
-                    disabled={running || moveModel.isPending}
-                    pin={pin}
-                    follow={{ botName, modelId: bot?.model_id ?? null }}
-                  />
+                  {phone ? modelPicker : null}
                   {/* Renders nothing unless voice is configured and switched
                       on. A spoken turn runs on the same model the picker beside
                       it is showing, so the answer does not change character
@@ -1024,7 +1038,8 @@ export default function AgentChat() {
           activeId={conversationId}
           running={running && panel.botId === botId}
           state={panel.botId === botId ? mascotState : 'idle'}
-          initialPage={panel.page}
+          view={panel}
+          onViewChange={(view) => setPanel((current) => current && { ...current, ...view })}
           onClose={() => setPanel(null)}
           onOpenMemory={setMemoryOf}
           onSelectChat={(id) => navigate(`/agent/c/${id}`)}

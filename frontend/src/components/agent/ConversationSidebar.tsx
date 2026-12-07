@@ -84,6 +84,7 @@ import type { MemoryBot } from '@/lib/agent/memory'
 import { formatRelative } from '@/lib/agent/relativeTime'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import { cn } from '@/lib/utils'
+import { ArchivedBots } from './ArchivedBots'
 import { BotAvatar } from './BotAvatar'
 import { BotRowMenu } from './BotRowMenu'
 import { ChatSearch } from './ChatSearch'
@@ -174,6 +175,8 @@ export interface ConversationSidebarProps {
   onExportBot?: (bot: MemoryBot) => void
   /** Ask to delete a bot. Absent, bots are not deleted here. */
   onDeleteBot?: (bot: Bot) => void
+  /** Ask to archive a bot. Absent, bots are not archived here. */
+  onArchiveBot?: (bot: Bot) => void
   className?: string
 }
 
@@ -234,6 +237,7 @@ export function ConversationSidebar({
   onOpenJournal,
   onExportBot,
   onDeleteBot,
+  onArchiveBot,
   className,
 }: ConversationSidebarProps) {
   const queryClient = useQueryClient()
@@ -270,7 +274,9 @@ export function ConversationSidebar({
   const sections = useMemo<Section[]>(
     () => [
       { id: null, name: builtin.name, color: BUILTIN_COLOR, bot: null },
-      ...bots.map((bot) => ({ id: bot.id, name: bot.name, color: bot.color, bot })),
+      ...bots
+        .filter((bot) => !bot.archived)
+        .map((bot) => ({ id: bot.id, name: bot.name, color: bot.color, bot })),
     ],
     [bots, builtin.name]
   )
@@ -445,6 +451,7 @@ export function ConversationSidebar({
                 onOpenJournal={onOpenJournal}
                 onExportBot={onExportBot}
                 onDeleteBot={onDeleteBot}
+                onArchiveBot={onArchiveBot}
                 onDelete={(conversation) => {
                   setDeleteError(null)
                   setPendingDelete(conversation)
@@ -470,6 +477,7 @@ export function ConversationSidebar({
                 New bot
               </Button>
             )}
+            <ArchivedBots bots={bots} busy={busy} onDeleteBot={onDeleteBot} />
           </>
         )}
       </ChatSearch>
@@ -573,6 +581,7 @@ interface BotSectionProps {
   onOpenJournal?: (bot: MemoryBot) => void
   onExportBot?: (bot: MemoryBot) => void
   onDeleteBot?: (bot: Bot) => void
+  onArchiveBot?: (bot: Bot) => void
   onDelete: (conversation: Conversation) => void
 }
 
@@ -605,6 +614,7 @@ type SectionActionsProps = Pick<
   | 'onOpenJournal'
   | 'onExportBot'
   | 'onDeleteBot'
+  | 'onArchiveBot'
 > & {
   menuOpen: boolean
   onMenuOpenChange: (open: boolean) => void
@@ -619,6 +629,7 @@ function SectionActions({
   onOpenJournal,
   onExportBot,
   onDeleteBot,
+  onArchiveBot,
   menuOpen,
   onMenuOpenChange,
 }: SectionActionsProps) {
@@ -650,6 +661,7 @@ function SectionActions({
         onOpenMemory={onOpenMemory ? () => onOpenMemory(opened) : undefined}
         onOpenJournal={onOpenJournal ? () => onOpenJournal(opened) : undefined}
         onExport={onExportBot ? () => onExportBot(opened) : undefined}
+        onArchive={onArchiveBot && bot ? () => onArchiveBot(bot) : undefined}
         onDelete={onDeleteBot && bot ? () => onDeleteBot(bot) : undefined}
       />
     </>
@@ -700,10 +712,10 @@ function SectionHeader({
   ...actions
 }: SectionHeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false)
-  const { onOpenMemory, onOpenJournal, onExportBot, onEditBot, onDeleteBot } = actions
+  const { onOpenMemory, onOpenJournal, onExportBot, onEditBot, onDeleteBot, onArchiveBot } = actions
   const hasMenu =
     Boolean(onOpenMemory || onOpenJournal || onExportBot) ||
-    Boolean(section.bot && (onEditBot || onDeleteBot))
+    Boolean(section.bot && (onEditBot || onDeleteBot || onArchiveBot))
   return (
     <div
       className="group flex items-center gap-0.5 rounded-lg pr-1 hover:bg-muted/60"
@@ -758,6 +770,7 @@ function BotSection({
   onOpenJournal,
   onExportBot,
   onDeleteBot,
+  onArchiveBot,
   onDelete,
 }: BotSectionProps) {
   const listId = useId()
@@ -800,6 +813,7 @@ function BotSection({
         onOpenJournal={onOpenJournal}
         onExportBot={onExportBot}
         onDeleteBot={onDeleteBot}
+        onArchiveBot={onArchiveBot}
       />
 
       {open && (
