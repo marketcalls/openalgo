@@ -6,7 +6,36 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
-## [Unreleased]
+## [2.0.4.1] - 2026-12-07
+
+### Agent Engines and Bots Release
+
+85 commits since 2.0.4.0, excluding automated frontend build commits and
+including this release. Full notes:
+[version-2.0.4.1-released.md](releases/version-2.0.4.1-released.md).
+Run `uv sync` (or `install/update.sh`) for LiteLLM 1.112.2 and the new
+`keyring`, then `cd upgrade && uv run migrate_all.py`: it runs three new agent
+migrations. Anyone signed in to ChatGPT with the old device sign-in must sign
+in again (Action needed below).
+
+### Highlights
+
+- Claude Code and Codex answer in the Agent chat on your own plans, confined to
+  OpenAlgo's tools, and place an order only after you approve it (#2571,
+  #2575, #2576, #2577).
+- Sign in with ChatGPT replaces the borrowed device sign-in, and the agent
+  reaches external data through connectors: NSE built in, vendor modules and
+  your own MCP servers (#2567).
+- Every chat belongs to a bot with its own instructions, model, tools, limits,
+  memory, skills and journal (#2602, #2603, #2622 to #2629, #2632).
+- Attach images, text, Word, Excel, zip and PDF files; save any chart or card
+  as a PNG or PDF (#2611, #2612, #2613, #2615).
+- A usage ledger, a monthly spend limit, a watchdog for a silent reply, a
+  backup model for engine chats and paper trading for a bot (#2614, #2616,
+  #2618, #2619, #2620).
+- OpenAlgo API keys committed to the repository are removed (#2640).
+- Broker fixes for Zerodha, Kotak, TradeSmart, HDFC Sky, AliceBlue, Delta
+  Exchange, Flattrade, IIFL, Samco, Upstox and Zebu.
 
 ### Agent: each bot has a menu in the sidebar
 
@@ -811,6 +840,79 @@ MCP servers of your own.
   `cd upgrade && uv run migrate_agent_mcp_connectors.py` adds the connectors
   table and NSE's two rows. `--status` reports what it would change without
   changing anything. `migrate_all.py` runs it for you.
+
+### Fixed
+
+- Strategy, Flow and scalping strike offsets reach ITM50 and OTM50, the range
+  the options order API accepts (#2654).
+- OpenScript reads the platform's mode before an exit or a close while a run
+  holds a position, so a mode change can no longer send them to the wrong
+  destination, and a newest bar the clock has passed is replayed as closed
+  (#2650).
+- Portfolio drops a holding with no price and no P&L instead of valuing it at
+  cost, and the tearsheet refuses duplicate symbols with a 400 (#2650).
+- The sandbox's startup column hooks read columns with SQLAlchemy's inspector,
+  so they work when `SANDBOX_DATABASE_URL` names PostgreSQL; the strategy book
+  fails its init on a failed migration and tags each order with its API key's
+  owner; a GTT cancel or modify body that is not a JSON object gets a 400
+  (#2641).
+- Fired alerts reach the alert log and Clear works, now that both send their
+  CSRF token; `{{volume}}` on a transformed chart reads the bar that fired; a
+  TOTP login says when the session could not load; a Docker install waits for
+  its healthcheck; an update closes the databases its migrations create
+  (#2646).
+- The Dhan sandbox feed imports `random`, and CI fails on any undefined Python
+  name (#2563).
+
+### Broker fixes
+
+- Zerodha: `availablecash` is Kite's live cash (#2137, #2548); the GTT book
+  carries a fired leg's order and shows cancelled GTTs (#2511); order
+  responses keep the fills the broker confirmed (#2506).
+- Kotak: `availablecash` includes the day's pay-in and drops as margin is
+  blocked (#2224, #2424, #2557); an order whose reply was lost is looked up in
+  the order book instead of answering a 500 (#2530, #2552).
+- TradeSmart: invalid history candles are repaired and out-of-session bars are
+  fitted into the session, so `/trading` charts load (#2568, #2570); rejected
+  orders and margins are reported (#2647).
+- HDFC Sky: failed reads and square-offs are reported, symbols are kept on a
+  failed refresh, intraday bars start at the session open in IST (#2647).
+- Zebu reports a malformed `BROKER_API_KEY` as a login failure (#2647).
+- AliceBlue refuses a quote or depth for an unknown symbol up front; a Delta
+  Exchange perpetual resolves to its base coin; the Flattrade, IIFL and Samco
+  feeds reconnect without tearing down a healthy socket; Upstox holdings totals
+  handle a missing price or cost (#2642).
+
+### Security
+
+- Three OpenAlgo API keys in the Bruno collection and one in a manual live test
+  script are removed. They stay in git history and must be revoked on the
+  instances that issued them. The security audit report names a hardcoded key
+  by its fingerprint, never its value (#2640).
+- `filelock` 4.3.3 closes 30 Dependabot advisories (#2585).
+
+### Dependencies
+
+- `litellm` 1.110.1 to 1.112.2; `filelock` pinned at 4.3.3; new `keyring`
+  25.7.0 with `jaraco.classes`, `jaraco.context`, `jaraco.functools` and
+  `more-itertools`, plus `pywin32-ctypes` on Windows and `jeepney` and
+  `SecretStorage` on Linux. The SDK pin (2.4.1) and the frontend dependencies
+  are unchanged.
+
+### Contributors
+
+- **@marketcalls** - Claude Code and Codex in the Agent chat, Sign in with
+  ChatGPT and the connectors, bots with memory, skills and journals,
+  attachments, the usage ledger and spend limit, the agent's safety limits,
+  the broker, OpenScript, portfolio and sandbox review fixes, the removal of
+  committed API keys, the code quality rules and the release.
+- **@Kalaiviswa** - Zerodha live cash (#2137, #2548), Kotak cash with the
+  day's pay-in (#2224, #2424, #2557) and a Kotak order with a lost reply
+  (#2530, #2552), TradeSmart history on `/trading` (#2568, #2570), strike
+  offsets out to 50 (#2654), and the trading-chart-check skill (#2572).
+- **@dmchandru (Chandru Dhanasekar)** - fired legs' orders and cancelled GTTs
+  in the Zerodha GTT book (#2511).
+- **@avinashkanaujiya (Avinash A K)** - Zerodha confirmed order fills (#2506).
 
 ## [2.0.4.0] - 2026-12-02
 
