@@ -23,9 +23,12 @@ fills instantly instead of resting, or is rejected outright.
 
 ## Use the shared MPP module — do not invent percentages
 
-`utils/mpp_slab.py` is the canonical implementation, used by **12 brokers**
-(dhan, firstock, fivepaisa, flattrade, hdfcsky, iiflcapital, motilal, pocketful,
-samco, shoonya, tradesmart, zebu). It encodes the exchange protection slabs:
+`utils/mpp_slab.py` is the canonical implementation. Order emulation in
+`mapping/transform_data.py` uses it in dhan, firstock, fivepaisa, flattrade,
+hdfcsky, ibulls, iiflcapital, indmoney, kotak, motilal, nuvama, pocketful,
+samco, shoonya, tradesmart and zebu; angel, fyers, upstox and zerodha use it
+for GTT, and several plugins for margin. It encodes the exchange protection
+slabs:
 
 ```python
 EQ_FUT_MPP_SLABS = [(100, 2.0), (500, 1.0), (inf, 0.5)]      # price < 100 -> 2%, 100-500 -> 1%, > 500 -> 0.5%
@@ -34,7 +37,10 @@ OPT_MPP_SLABS    = [(10, 5.0), (100, 3.0), (500, 2.0), (inf, 1.0)]   # options a
 
 Public helpers:
 
-- `get_instrument_type_from_symbol(symbol)` -> `EQ` / `FUT` / `CE` / `PE`
+- `calculate_protected_price(price, action, symbol, instrument_type, tick_size, ...)`
+  -> the protected limit price, slab applied and rounded to the tick; the one
+  most plugins call
+- `get_instrument_type_from_symbol(symbol, exchange)` -> `EQ` / `FUT` / `CE` / `PE`
 - `get_mpp_percentage(price, instrument_type)` -> the protection percentage
 - `round_to_tick_size(price, tick_size)`
 
@@ -43,9 +49,10 @@ not 0.5%. A single hardcoded percentage across all instruments will be far too
 tight on cheap options (order never fills) and needlessly loose on expensive
 equity.
 
-`broker/indmoney/` is the outlier: it applies a flat 0.1% off LTP and does not
-import `mpp_slab`. Do not copy it for a new integration — prefer the shared
-slabs.
+`broker/indmoney/` is the outlier on MARKET only: it prices an SL-M's
+protective limit with `calculate_protected_price`, but still converts a
+non-MCX MARKET order with a flat 0.1% off LTP (MCX keeps native MARKET). Do
+not copy that MARKET path for a new integration; prefer the shared slabs.
 
 ## Pattern A — emulating MARKET with a crossing LIMIT
 
@@ -128,8 +135,10 @@ else:
     limit = _snap_to_tick(raw, tick_size, "ceil")
 ```
 
-`_snap_to_tick` is currently duplicated in `broker/dhan/` and
-`broker/iiflcapital/` rather than shared — copy from either.
+`_snap_to_tick` is not shared: each of dhan, firstock, fivepaisa, flattrade,
+ibulls, iiflcapital, kotak, pocketful and shoonya defines its own copy in
+`mapping/transform_data.py`. Root `CLAUDE.md` asks for one definition of each
+thing, so promote it to `utils/mpp_slab.py` rather than copying it again.
 
 ## How brokers actually spell SL-M
 
@@ -137,8 +146,9 @@ There is no convention. Real mappings in the tree:
 
 | Broker | `SL-M` maps to |
 | --- | --- |
-| flattrade, arrow | `SL-MKT` |
-| indmoney | `MARKET` (its stop handling is separate) |
+| arrow, rupeezy | `SL-MKT` |
+| flattrade, firstock | `SL-LMT` with an MPP-protected limit priced off the trigger (Noren refuses `SL-MKT` for API orders; the `SL-MKT` entry in the enum map is overridden) |
+| indmoney | `TRIGGER` on `/smart/order`, with an MPP-protected limit off the trigger |
 | dhan | `STOP_LOSS` (stop-limit) + computed protective price |
 | ibulls | `STOPLIMIT` (XTS stop-limit) + computed protective price; MARKET goes out as a protected `LIMIT` |
 

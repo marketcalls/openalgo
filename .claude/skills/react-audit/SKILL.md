@@ -10,11 +10,13 @@ misbehaves at runtime: a ref written during render, an effect that leaves a
 socket or timer behind, a failed reply read as a success, a list keyed so that
 rows swap their state. The typecheck, Biome and vitest do not see these.
 
-The `frontend-react-doctor` CI job fails on **any error and any warning in the
-Bugs or Security categories**. Performance, Accessibility and Maintainability
-findings are advisory (`frontend/doctor.config.json`). In December 2026 the
-project was brought to zero Bugs, Security and error findings, so any new one is
-yours.
+The `frontend-react-doctor` CI job fails on **any Bugs or Security finding,
+error or warning**. Performance, Accessibility and Maintainability findings,
+errors included, are advisory: `surfaces.ciFailure.excludeCategories` in
+`frontend/doctor.config.json` takes them out of the CI gate before severity is
+counted. In December 2026 the project was brought to zero Bugs, Security and
+error findings, so any new one is yours, and the local check below keeps
+errors at zero in every category, which is stricter than CI.
 
 ## Commands
 
@@ -160,7 +162,8 @@ React Doctor does not see these; the review bots do, often.
 ## Before you call it done
 
 1. `npm run doctor -- --verbose <your files>`: no error and no Bugs or Security
-   finding.
+   finding (stricter than CI, which ignores a Performance, Accessibility or
+   Maintainability error).
 2. `npm run lint` and `npx tsc -b`: nothing new.
 3. The tests next to or importing what you changed. A `fetch` mock without
    `ok` is not a real `Response`: add `ok: true` and a `status` rather than

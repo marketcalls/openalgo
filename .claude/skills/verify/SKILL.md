@@ -111,14 +111,20 @@ A tool's output is meaningless without its prior value. Capture the count on
 `HEAD`, apply the change, capture it again.
 
 ```bash
+uv run python scripts/lint_changed.py        # what the blocking CI job enforces
 uv run ruff check <paths> | grep -oE "Found [0-9]+ errors"
 git stash -q && uv run ruff check <paths> | grep -oE "Found [0-9]+ errors"; git stash pop -q
 ```
 
 Two traps specific to this repo:
 
-- **`F401` is in the ruff ignore list** (`pyproject.toml`). An orphaned
-  `import logging` will not be flagged. Verify unused imports by grep.
+- **`F401` is ignored by the base rules only** (`pyproject.toml`). Plain
+  `ruff check` will not flag an orphaned `import logging` in a file you
+  modify; verify unused imports there by grep. A file the branch adds is held
+  to `ruff-strict.toml`, which re-enables `F401`, by `scripts/lint_changed.py`:
+  the `backend-lint-changed` CI job and the pre-commit check in root
+  `CLAUDE.md`. Use `lint_changed.py` for the before and after, because plain
+  `ruff check` passes new files that job refuses.
 - **Windows checkouts fail Biome on CRLF.** Every `.tsx` reports a format error,
   including files you never touched. Run the check on an untouched file first to
   establish that the error is environmental.

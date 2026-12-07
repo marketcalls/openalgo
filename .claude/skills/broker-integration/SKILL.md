@@ -42,10 +42,17 @@ families, and picking the right template saves days:
 
 | Family | Members already in the tree | Auth shape | Copy |
 | --- | --- | --- | --- |
-| **OAuth2 / checksum redirect** | zerodha, upstox, fyers, dhan, arrow, groww, paytm, aliceblue, definedge, rupeezy, nuvama, pocketful, iiflcapital, hdfcsky, hdfcsecurities | Redirect to broker, get `request_token`/`code` back on callback, exchange it (often SHA256 checksum of `api_key + token + secret`) | **`broker/zerodha/`** |
+| **OAuth2 / checksum redirect** | zerodha, upstox, fyers, dhan, arrow, paytm, aliceblue, rupeezy, nuvama, pocketful, iiflcapital, hdfcsky, hdfcsecurities | Redirect to broker, get `request_token`/`code` back on callback, exchange it (often SHA256 checksum of `api_key + token + secret`) | **`broker/zerodha/`** |
 | **Noren / Finvasia** | shoonya, flattrade, tradesmart, zebu | Shared upstream codebase. Near-identical endpoints, `jData=`/`jKey=` form bodies, susurl/scrip-master CSVs per exchange | **`broker/shoonya/`** or `broker/flattrade/` |
 | **Symphony XTS** | fivepaisaxts, jainamxts, compositedge, rmoney, iifl, ibulls, wisdom | Dual credentials: interactive + market-data. `BROKER_API_KEY_MARKET` / `_SECRET_MARKET` | **`broker/fivepaisaxts/`** |
-| **Direct login + TOTP** | angel, mstock, motilal, kotak, firstock, samco, nubra, tradejini, fivepaisa, sahi, indmoney | User submits clientcode/password/TOTP in a form; no redirect | **`broker/angel/`** |
+| **Direct login + TOTP** | angel, mstock, motilal, kotak, firstock, samco, nubra, tradejini, fivepaisa, sahi, indmoney, definedge | User submits clientcode/password/TOTP in a form; no redirect | **`broker/angel/`** |
+
+Some brokers need neither a redirect nor a form: groww, deltaexchange,
+dhan_sandbox and most of the XTS family sign in with one click from the keys
+already saved (groww computes a checksum from its API key and secret and
+ignores the callback code). The `sign_in` kind of each entry in `GUIDES`
+(`utils/broker_setup_guide.py`) records which of `redirect`, `form` or
+`saved_keys` a broker's login is; read it before picking a row.
 
 Special cases: **`broker/fyers/`** if the broker offers depth beyond 5 levels
 (dual WebSocket, 50-level TBT socket). **`broker/deltaexchange/`** is the only
@@ -139,7 +146,7 @@ Services do `importlib.import_module(f"broker.{broker}.api.<module>")` and call
 | intervals | `api.data` | `BrokerData(auth).timeframe_map` (attribute) | dict |
 | master | `database.master_contract_db` | `master_contract_download()` | emits socketio event |
 | margin | `api.margin_api` | `calculate_margin_api(positions, auth)` | `(response, data)`; `data.data` = `{total_margin_required, span_margin, exposure_margin}` (+ optional `total_charges`) |
-| GTT | `api.gtt_api` | `place_gtt_order`, `modify_gtt_order`, `cancel_gtt_order`, `get_gtt_book` | **optional** — angel, dhan, fyers, pocketful, rupeezy, upstox and zerodha have one; the capability gate returns **501** when absent |
+| GTT | `api.gtt_api` | `place_gtt_order`, `modify_gtt_order`, `cancel_gtt_order`, `get_gtt_book` | **optional**: angel, dhan, fyers, indmoney, pocketful, rupeezy, upstox and zerodha have one; the capability gate returns **501** when absent |
 
 `auth` is always the decrypted broker token string (last positional arg).
 
@@ -151,13 +158,18 @@ table above — see `references/order-updates.md`.
 
 ### NUANCE — `BrokerData.__init__` arity is introspected, not fixed
 
-`services/quotes_service.py` inspects `BrokerData.__init__.__code__.co_argcount`
-and passes `(auth_token, feed_token)` when the constructor takes two args,
-otherwise `(auth_token)`. So a broker whose market-data API needs a **separate
-feed token** simply declares `def __init__(self, auth_token, feed_token)` and
-the service adapts. All the common templates (zerodha/dhan/fyers/flattrade/
-angel/arrow) are single-arg — only add the second parameter if the broker truly
-has a distinct feed credential.
+The data services inspect `BrokerData.__init__.__code__.co_argcount`.
+`services/quotes_service.py` and `services/history_service.py` pass
+`(auth_token, feed_token)` when the constructor takes more than `auth_token`,
+otherwise `(auth_token)`. `services/depth_service.py` also passes `user_id`,
+as `(auth_token, feed_token, user_id)`, when the constructor takes three. So a
+broker whose market-data API needs a **separate feed token** declares
+`def __init__(self, auth_token, feed_token=None)` and the services adapt. The
+XTS plugins declare `def __init__(self, auth_token, feed_token=None, user_id=None)`:
+give every parameter after `auth_token` a default, because quotes and history
+never pass `user_id`. All the common templates (zerodha/dhan/fyers/flattrade/
+angel/arrow) are single-arg; only add parameters if the broker truly has a
+distinct feed credential.
 
 ### NUANCE — `get_multiquotes` is optional and silently degrades
 
@@ -238,22 +250,22 @@ every Indian broker in the tree).
 ## Shared `utils/` a broker plugin depends on
 
 Never hand-roll these — the shared helper is the contract, and bypassing it is
-how FD leaks, unredacted secrets and rate-limit breaches get introduced. Usage
-counts across the 39 existing plugins:
+how FD leaks, unredacted secrets and rate-limit breaches get introduced. The
+modules the existing plugins import:
 
-| Module | Uses | What you must take from it |
-| --- | --- | --- |
-| `utils.logging` | ~361 | `logger = get_logger(__name__)` in every module; errors use `logger.exception()`. Its `SensitiveDataFilter` masks known credential patterns, and a bare `print()` or `logging.getLogger()` bypasses it, but it is a backstop, not the control: never log a token, key or secret, any slice of one (prefix, suffix, `[:20]`), a login reply or connect URL carrying one, or header values. Log the length, the type or the header names. A JainamXTS token's first and last four characters passed the filter (#2313). `test/test_xts_credential_logging.py` is the guard; extend it to your broker. |
-| `utils.httpx_client` | ~210 files | `get_httpx_client()` — the shared pooled HTTP/2 client. Never construct a per-call client. Always pass an explicit `timeout=`. |
-| `utils.mpp_slab` | ~25 files | Market Price Protection slabs for emulating MARKET/SL-M. See `references/order-type-emulation.md`. |
-| `utils.config` | ~5 | `get_broker_api_key()`, `get_broker_api_secret()`, `get_host_server()`, rate-limit getters. Prefer these over raw `os.getenv` so composite `:::` keys and defaults resolve consistently. |
-| `utils.constants` | 2 | `EXCHANGE_NSE`, `EXCHANGE_NFO`, ... — canonical exchange codes. Use them instead of string literals. |
-| `utils.plugin_loader` | — | Discovers `broker/*/plugin.json` at startup and requires the exact name `authenticate_broker`. You do not call it; it calls you. |
-| `utils.runtime` | — | `gthread_active()`, `is_monkey_patched()`. Never test `"eventlet" in sys.modules` or import eventlet to find out. |
-| `utils.broker_backpressure` | — | `check_queue_wait`, `BrokerBusyError`, `busy_response`, `cap_server_delay`: the gthread refusal path, see Step 5b. |
-| `utils.smart_order_guard` | — | `SymbolLocks` and `PositionBookCache` for smart orders; never a hand-rolled lock dict or position cache. |
-| `utils.position_read` | — | `read_position_book` and `refuse_smart_order_on_read_failure`: a failed position read places nothing. |
-| `utils.shared_executors`, `utils.lazy`, `utils.thread_safe_cache`, `utils.real_threading` | — | `get_executor(name, n)`, `LazyInit`, `LockedTTLCache`, `wait_for`: see Step 5b. |
+| Module | What you must take from it |
+| --- | --- |
+| `utils.logging` | `logger = get_logger(__name__)` in every module; errors use `logger.exception()`. Its `SensitiveDataFilter` masks known credential patterns, and a bare `print()` or `logging.getLogger()` bypasses it, but it is a backstop, not the control: never log a token, key or secret, any slice of one (prefix, suffix, `[:20]`), a login reply or connect URL carrying one, or header values. Log the length, the type or the header names. A JainamXTS token's first and last four characters passed the filter (#2313). `test/test_xts_credential_logging.py` is the guard; extend it to your broker. |
+| `utils.httpx_client` | `get_httpx_client()`: the shared pooled HTTP/2 client. Never construct a per-call client. Always pass an explicit `timeout=`. |
+| `utils.mpp_slab` | Market Price Protection slabs for emulating MARKET/SL-M. See `references/order-type-emulation.md`. |
+| `utils.config` | `get_broker_api_key()`, `get_broker_api_secret()`, `get_host_server()`, rate-limit getters. Prefer these over raw `os.getenv` so composite `:::` keys and defaults resolve consistently. |
+| `utils.constants` | `EXCHANGE_NSE`, `EXCHANGE_NFO`, `FNO_EXCHANGES`, ...: canonical exchange codes. Use them instead of string literals. |
+| `utils.plugin_loader` | Discovers `broker/*/plugin.json` at startup and requires the exact name `authenticate_broker`. You do not call it; it calls you. |
+| `utils.runtime` | `gthread_active()`, `is_monkey_patched()`. Never test `"eventlet" in sys.modules` or import eventlet to find out. |
+| `utils.broker_backpressure` | `check_queue_wait`, `BrokerBusyError`, `busy_response`, `cap_server_delay`: the gthread refusal path, see Step 5b. |
+| `utils.smart_order_guard` | `SymbolLocks` and `PositionBookCache` for smart orders; never a hand-rolled lock dict or position cache. |
+| `utils.position_read` | `read_position_book` and `refuse_smart_order_on_read_failure`: a failed position read places nothing. |
+| `utils.shared_executors`, `utils.lazy`, `utils.thread_safe_cache`, `utils.real_threading` | `get_executor(name, n)`, `LazyInit`, `LockedTTLCache`, `wait_for`: see Step 5b. |
 
 `utils.event_bus` exists but is a **services-layer** concern — broker modules do
 not publish events.
@@ -309,8 +321,11 @@ as before. None of this shows on Windows: run `test/test_gthread_*.py` on Linux
   answered from REST (Motilal, Pocketful, Nubra, Tradejini, mStock).
 - **Fan out through `utils.shared_executors.get_executor(name, n)`** under
   gthread, never a `ThreadPoolExecutor` per call; keep the per-call pool under
-  eventlet, where the health monitor's thread thresholds expect it. No task
-  submits to the pool it runs on.
+  eventlet and on the dev server, where the health monitor's thread thresholds
+  expect it (`_quote_pool` in `broker/flattrade/api/data.py` is the pattern).
+  That per-call pool off gthread is a deliberate exception to the `fd-audit`
+  skill's "never a `ThreadPoolExecutor` per call" rule: do not flag it there,
+  and never add one under gthread. No task submits to the pool it runs on.
 - **asyncio only on the dev server**:
   `USE_ASYNC = not (runtime.is_monkey_patched() or runtime.gthread_active())`,
   checked at call time, and the async path still goes through the pacer

@@ -68,10 +68,9 @@ keeps yesterday's symbols" below.
   it enumerates the expected NSE_INDEX, BSE_INDEX, MCX_INDEX, NCO and
   GLOBAL_INDEX symbol sets. Reproduce those exact spellings; the options tools
   and expiry dropdowns look symbols up by them.
-- **`MCX_INDEX` exists in `symbol-format.md` and in zerodha's
-  `supported_exchanges`, but is NOT listed in `docs/prompt/order-constants.md`.**
-  It is quote-only. Don't be surprised by the gap, and don't add it to
-  `plugin.json` unless the broker really serves MCX index quotes.
+- **`MCX_INDEX` is quote-only** (`docs/prompt/order-constants.md` marks it
+  so). Declare it in `plugin.json` only if the broker really serves MCX index
+  quotes (zerodha and angel do).
 - **NEVER hardcode market timings** in the broker folder. (Day-boundary strings
   like `00:00:00`/`23:59:59` for history `from`/`to` params are fine.)
 
