@@ -6,7 +6,7 @@ import threading
 import time
 import types
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -65,10 +65,13 @@ def toolkit(chat: int | None, **values: Any) -> CheckBackToolkit:
     return CheckBackToolkit(ToolContext(api_key="k", conversation_id=chat, user_id=USER, **values))
 
 
+STARTED = TurnStart(started=True)
+
+
 class Starter:
     """A turn starter that records what it was asked and answers ``outcome``."""
 
-    def __init__(self, outcome: TurnStart = TurnStart(started=True)) -> None:
+    def __init__(self, outcome: TurnStart = STARTED) -> None:
         self.outcome = outcome
         self.asked: list[tuple[str, int, str, dict]] = []
 
