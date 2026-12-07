@@ -52,6 +52,21 @@ GTT_TYPES = frozenset(
 )
 DEFAULT_TITLE = "Order Update"
 
+#: The ``api_type`` of a bot report, which is not an order.
+BOT_REPORT = "botreport"
+
+#: A bot report's title for each kind of inbox line.
+REPORT_TITLES: dict[str, str] = {
+    "result": "Bot Report",
+    "approval": "Bot Waits On You",
+    "failed": "Bot Could Not Start",
+}
+REPORT_ORIGINS: dict[str, str] = {
+    "check_back": "Check-back",
+    "routine": "Routine",
+    "watch": "Watch",
+}
+
 LIVE_BANNER = "LIVE MODE - Real Order"
 ANALYZE_BANNER = "ANALYZE MODE - No Real Order"
 
@@ -89,7 +104,7 @@ def build_message(
     response: dict[str, Any],
     now: datetime | None = None,
 ) -> AlertMessage:
-    """Describe one order event as an alert.
+    """Describe one order event, or a bot report, as an alert.
 
     Never raises: an event that cannot be read becomes a short message naming
     the order type and status, so a malformed response costs the detail and
@@ -104,6 +119,8 @@ def build_message(
     Returns:
         The alert, ready for a channel to render.
     """
+    if api_type == BOT_REPORT:
+        return report_message(request, now)
     title = TITLES.get(api_type, DEFAULT_TITLE)
     try:
         return AlertMessage(
@@ -119,6 +136,22 @@ def build_message(
             title=title,
             lines=(f"Order Type: {api_type}", f"Status: {response.get('status', 'unknown')}"),
         )
+
+
+def report_message(report: dict[str, Any], now: datetime | None = None) -> AlertMessage:
+    """A bot report as an alert. It has no mode banner: it is not an order."""
+    kind = str(report.get("kind") or "")
+    origin = str(report.get("origin") or "")
+    lines = [
+        f"Bot: {report.get('bot') or 'A bot'}",
+        f"From: {REPORT_ORIGINS.get(origin, origin or 'A run')}",
+    ]
+    if report.get("subject"):
+        lines.append(f"Asked: {report['subject']}")
+    if report.get("text"):
+        lines.append(f"{'Reason' if kind == 'failed' else 'Answer'}: {report['text']}")
+    lines.append(f"Time: {(now or datetime.now()).strftime('%H:%M:%S')}")
+    return AlertMessage(title=REPORT_TITLES.get(kind, REPORT_TITLES["result"]), lines=tuple(lines))
 
 
 def _detail_lines(api_type: str, request: dict[str, Any], response: dict[str, Any]) -> list[str]:

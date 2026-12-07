@@ -4,7 +4,8 @@ A check-back's, a routine's or a watch's turn leaves one line when its answer
 is stored: what it found, or that it waits on the trader's approval. A
 check-back or a routine run that could not start leaves one saying why. The
 page lists them with the unread ones counted, and opening a chat reads its
-lines.
+lines. Each line also goes out as a bot report, to the alert channels the
+trader routed "Bot reports" to on the /alerts page.
 """
 
 from __future__ import annotations
@@ -12,7 +13,9 @@ from __future__ import annotations
 import re
 
 from database import agent_db
-from services.agent import events
+from events.agent_events import BotReportEvent
+from services.agent import bots, events
+from utils.event_bus import bus
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -41,11 +44,30 @@ def _bot_of(conversation_id: int, user_id: str) -> int | None:
     return None if bot_id is None else int(bot_id)
 
 
+def _bot_name(bot_id: int | None, user_id: str) -> str:
+    try:
+        found = bots.by_id(bot_id, user_id)
+    except bots.BotUnreadable:
+        return ""
+    return "" if found is None else found.name
+
+
 def _add(
     user_id: str, bot_id: int | None, conversation_id: int | None, line: agent_db.NewInboxLine
 ) -> None:
-    if agent_db.add_inbox_line(user_id, bot_id, conversation_id, line) is not None:
-        events.inbox_changed()
+    if agent_db.add_inbox_line(user_id, bot_id, conversation_id, line) is None:
+        return
+    events.inbox_changed()
+    bus.publish(
+        BotReportEvent(
+            username=user_id,
+            bot=_bot_name(bot_id, user_id),
+            kind=line.kind,
+            origin=line.origin,
+            subject=line.subject,
+            text=line.text,
+        )
+    )
 
 
 def turn_ended(

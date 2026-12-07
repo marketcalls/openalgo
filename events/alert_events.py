@@ -27,8 +27,12 @@ class AlertRaisedEvent(OrderEvent):
             ``services.alerts.categories.CATEGORY_IDS``. The /alerts page routes
             groups, not individual topics, to each channel.
         source_topic: The order topic the alert was raised from, for logs.
+        username: The trader the alert is for, when the source event names
+            one, as a bot report does. An order alert leaves it empty, and
+            Telegram and WhatsApp find the trader from ``api_key``.
     """
 
     topic: str = ALERT_TOPIC
     category: str = ""
     source_topic: str = ""
+    username: str = ""

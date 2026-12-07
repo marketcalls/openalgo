@@ -40,6 +40,7 @@ from events import (
     SmartOrderNoActionEvent,
     SplitCompletedEvent,
 )
+from events.agent_events import BOT_REPORT_TOPIC, BotReportEvent
 from events.alert_events import ALERT_TOPIC, AlertRaisedEvent
 from services.alerts import router, settings
 from services.alerts.categories import ALERT_TOPICS, CATEGORY_BY_TOPIC, CATEGORY_IDS
@@ -133,8 +134,8 @@ def _placed(**fields) -> OrderPlacedEvent:
 # ---------------------------------------------------------------------------
 
 
-def test_the_same_topics_raise_an_alert_as_before():
-    assert set(ALERT_TOPICS) == PREVIOUSLY_ALERTED
+def test_the_same_order_topics_raise_an_alert_as_before():
+    assert set(ALERT_TOPICS) == PREVIOUSLY_ALERTED | {BOT_REPORT_TOPIC}
 
 
 @pytest.mark.parametrize(
@@ -265,12 +266,19 @@ def test_telegram_and_whatsapp_get_the_arguments_the_old_subscribers_passed(
 
     service = getattr(importlib.import_module(module), attribute)
     calls = []
-    monkeypatch.setattr(service, "send_order_alert", lambda *args: calls.append(args))
+    monkeypatch.setattr(
+        service, "send_order_alert", lambda *args, **kwargs: calls.append((args, kwargs))
+    )
     event = _placed()
 
     get_channel(name).deliver(router.alert_for(event))
 
-    assert calls == [(event.api_type, event.request_data, event.response_data, event.api_key)]
+    assert calls == [
+        (
+            (event.api_type, event.request_data, event.response_data, event.api_key),
+            {"username": None},
+        )
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -317,6 +325,18 @@ def test_one_order_event_reaches_every_channel_exactly_once(wired):
 
     assert [len(channel.received) for channel in wired.channels] == [1, 1, 1]
     assert {channel.received[0].category for channel in wired.channels} == {"orders_placed"}
+
+
+def test_a_bot_report_reaches_every_channel_for_its_trader(wired):
+    wired.bus.publish(
+        BotReportEvent(username="trader", bot="Desk", kind="result", origin="watch", text="Up")
+    )
+    _drain(wired.bus)
+
+    assert [len(channel.received) for channel in wired.channels] == [1, 1, 1]
+    assert {(c.received[0].category, c.received[0].username) for c in wired.channels} == {
+        ("bot_reports", "trader")
+    }
 
 
 def test_a_failing_channel_does_not_stop_the_others(wired):
