@@ -3,6 +3,8 @@
 - TradeSmart's manual fallback takes a ready access token only from a form
   POST. A token in the query string lands in browser history, proxy and access
   logs and Referer headers, so a GET carrying one is not a login.
+- Zebu with a BROKER_API_KEY that is unset or not userid:::client_id answers
+  with a readable login failure instead of raising out of the callback.
 
 The login slot, the pending-login check and the commit are replaced; nothing
 reaches a broker or the network.
@@ -15,6 +17,7 @@ import pytest
 from flask import Flask, session
 
 from blueprints import brlogin
+from broker.zebu.api import auth_api as zebu_auth
 
 TOKEN = "SENTINEL_ACCESS_TOKEN_5d1c"
 
@@ -87,3 +90,40 @@ def test_tradesmart_oauth_code_still_completes_the_login(callback):
     )
 
     assert result.stored == ["CLIENT:::minted"]
+
+
+def _no_network():
+    raise AssertionError("the token exchange must not reach Zebu with a malformed key")
+
+
+@pytest.mark.parametrize("api_key", [None, "", "Z56004", "Z56004:::"])
+def test_zebu_token_exchange_reports_a_malformed_key(monkeypatch, api_key):
+    monkeypatch.setattr(zebu_auth, "get_httpx_client", _no_network)
+    if api_key is None:
+        monkeypatch.delenv("BROKER_API_KEY", raising=False)
+    else:
+        monkeypatch.setenv("BROKER_API_KEY", api_key)
+
+    auth_token, error = zebu_auth.authenticate_broker("code")
+
+    assert auth_token is None
+    assert "userid:::client_id" in error
+
+
+@pytest.mark.parametrize("api_key", ["Z56004", "Z56004:::"])
+def test_zebu_sign_in_reports_a_malformed_key(callback, monkeypatch, api_key):
+    monkeypatch.setenv("BROKER_API_KEY", api_key)
+
+    result = callback("zebu", "/zebu/callback")
+
+    assert result.response == "failed"
+    assert "userid:::client_id" in result.failures[-1]
+
+
+def test_zebu_sign_in_redirects_with_the_client_id(callback, monkeypatch):
+    monkeypatch.setenv("BROKER_API_KEY", "Z56004:::Z56004_U")
+
+    result = callback("zebu", "/zebu/callback")
+
+    assert result.response.status_code == 302
+    assert result.response.headers["Location"].endswith("client_id=Z56004_U")
