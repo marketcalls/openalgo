@@ -89,6 +89,8 @@ import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { ContextReadingPill } from '@/components/agent/ContextReading'
 import { ConversationSidebar } from '@/components/agent/ConversationSidebar'
 import { DeleteBotDialog } from '@/components/agent/DeleteBotDialog'
+import { ExportBotDialog } from '@/components/agent/ExportBotDialog'
+import { ImportBotDialog } from '@/components/agent/ImportBotDialog'
 import { JournalPanel } from '@/components/agent/JournalPanel'
 import { MemoryPanel } from '@/components/agent/MemoryPanel'
 import { Message } from '@/components/agent/Message'
@@ -156,6 +158,8 @@ export default function AgentChat() {
   const [panel, setPanel] = useState<{ botId: number | null; page: PanelPage | null } | null>(null)
   const [memoryOf, setMemoryOf] = useState<MemoryBot | null>(null)
   const [creatingBot, setCreatingBot] = useState(false)
+  const [exportOf, setExportOf] = useState<MemoryBot | null>(null)
+  const [importing, setImporting] = useState<File | null>(null)
   const [deletingBot, setDeletingBot] = useState<Bot | null>(null)
   const [journalOf, setJournalOf] = useState<MemoryBot | null>(null)
   const [modelError, setModelError] = useState<string | null>(null)
@@ -622,16 +626,19 @@ export default function AgentChat() {
   )
 
   const ownBots = botListing.data?.bots ?? NO_BOTS
+  const welcomeBot = (created: Bot) => {
+    queryClient.setQueryData<BotListing>(agentQueryKeys.bots(), (listing) =>
+      listing ? { ...listing, bots: [...listing.bots, created] } : listing
+    )
+    handleNewChat(created.id)
+    setPanel({ botId: created.id, page: null })
+  }
   const newBot = useMutation({
     mutationFn: createBot,
     onSuccess: (created) => {
       setCreatingBot(false)
-      queryClient.setQueryData<BotListing>(agentQueryKeys.bots(), (listing) =>
-        listing ? { ...listing, bots: [...listing.bots, created] } : listing
-      )
+      welcomeBot(created)
       void queryClient.invalidateQueries({ queryKey: agentQueryKeys.bots(), exact: true })
-      handleNewChat(created.id)
-      setPanel({ botId: created.id, page: null })
     },
   })
 
@@ -734,6 +741,7 @@ export default function AgentChat() {
         }}
         onOpenMemory={setMemoryOf}
         onOpenJournal={setJournalOf}
+        onExportBot={setExportOf}
         onDeleteBot={setDeletingBot}
       />
       <MemoryPanel
@@ -754,6 +762,20 @@ export default function AgentChat() {
         creating={newBot.isPending}
         error={newBot.error ? agentErrorMessage(newBot.error, 'Could not create a bot') : null}
         onCreate={(values) => newBot.mutate(values)}
+        onImportFile={(file) => {
+          setCreatingBot(false)
+          newBot.reset()
+          setImporting(file)
+        }}
+      />
+      <ExportBotDialog bot={exportOf} onClose={() => setExportOf(null)} />
+      <ImportBotDialog
+        file={importing}
+        onClose={() => setImporting(null)}
+        onImported={(imported) => {
+          setImporting(null)
+          welcomeBot(imported)
+        }}
       />
       <DeleteBotDialog
         bot={deletingBot}

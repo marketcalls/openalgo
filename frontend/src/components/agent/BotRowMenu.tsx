@@ -1,4 +1,4 @@
-import { Brain, MoreHorizontal, NotebookText, Pencil, Trash2 } from 'lucide-react'
+import { Brain, Download, MoreHorizontal, NotebookText, Pencil, Trash2 } from 'lucide-react'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -19,6 +19,7 @@ export interface BotRowMenuProps {
   onEditProfile?: () => void
   onOpenMemory?: () => void
   onOpenJournal?: () => void
+  onExport?: () => void
   onDelete?: () => void
 }
 
@@ -32,9 +33,10 @@ export function BotRowMenu({
   onEditProfile,
   onOpenMemory,
   onOpenJournal,
+  onExport,
   onDelete,
 }: BotRowMenuProps) {
-  if (!onEditProfile && !onOpenMemory && !onOpenJournal && !onDelete) return null
+  if (!onEditProfile && !onOpenMemory && !onOpenJournal && !onExport && !onDelete) return null
   const label = `Actions for ${name}`
   return (
     <DropdownMenu open={open} onOpenChange={onOpenChange} modal={false}>
@@ -65,6 +67,12 @@ export function BotRowMenu({
           <DropdownMenuItem onSelect={onOpenJournal}>
             <NotebookText aria-hidden />
             Journal
+          </DropdownMenuItem>
+        )}
+        {onExport && (
+          <DropdownMenuItem onSelect={onExport}>
+            <Download aria-hidden />
+            Export
           </DropdownMenuItem>
         )}
         {onDelete && (

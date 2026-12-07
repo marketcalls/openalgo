@@ -4115,6 +4115,60 @@ def write_learned_skill(
         return False, "Could not save the skill"
 
 
+def import_bot(
+    user_id: str,
+    values: Mapping[str, Any],
+    skills: Sequence[LearnedSkill],
+    notes: str,
+    *,
+    summary: str,
+) -> tuple[dict | None, str | None]:
+    """Add a bot with its skills and notes, all or nothing, each journalled as the trader's.
+
+    Args:
+        values: The bot's fields, already checked by ``services.agent.bots.checked``.
+        skills: Checked skills with distinct names.
+
+    Returns:
+        ``(payload, error)``. Exactly one of the two is not None.
+    """
+    try:
+        row = AgBot(user_id=user_id, **{k: v for k, v in values.items() if k in BOT_FIELDS})
+        db_session.add(row)
+        db_session.flush()
+        for skill in skills:
+            _put_skill(user_id, row.id, skill.name, None, skill)
+            _journal_skill(
+                user_id,
+                row.id,
+                skill.name,
+                actor="person",
+                summary=summary,
+                before=None,
+                after=_skill_json(skill),
+                conversation_id=None,
+            )
+        if notes:
+            db_session.add(AgMemory(user_id=user_id, bot_id=row.id, notes=notes, revision=1))
+            db_session.add(
+                AgMemoryChange(
+                    user_id=user_id,
+                    bot_id=row.id,
+                    actor="person",
+                    summary=summary[:300],
+                    revision=1,
+                    notes_before="",
+                    notes_after=notes,
+                )
+            )
+        db_session.commit()
+        return bot_to_dict(row), None
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not import an agent bot for %s", user_id)
+        return None, "Could not import the bot"
+
+
 def skill_changes(user_id: str, bot_id: int, limit: int = 50) -> list[dict] | None:
     """The bot's skill writes, newest first; None when unreadable."""
     try:

@@ -264,6 +264,23 @@ describe('ConversationSidebar bots', () => {
     expect(onOpenMemory).toHaveBeenLastCalledWith(expect.objectContaining({ id: OPTIONS_DESK.id }))
   })
 
+  it('exports a bot from its menu, the built-in bot too', async () => {
+    const user = userEvent.setup()
+    const onExportBot = vi.fn()
+    renderSidebar({ onExportBot })
+
+    await user.click(await screen.findByRole('button', { name: 'Actions for Options desk' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Export' }))
+    expect(onExportBot).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: OPTIONS_DESK.id, name: 'Options desk' })
+    )
+    await user.click(screen.getByRole('button', { name: 'Actions for OpenAlgo' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Export' }))
+    expect(onExportBot).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: null, name: 'OpenAlgo' })
+    )
+  })
+
   it('disables every bot action while work runs that leaving would lose', async () => {
     const user = userEvent.setup()
     renderSidebar({ busy: true, onDeleteBot: vi.fn() })

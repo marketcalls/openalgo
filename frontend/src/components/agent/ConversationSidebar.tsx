@@ -170,6 +170,8 @@ export interface ConversationSidebarProps {
   onOpenMemory?: (bot: MemoryBot) => void
   /** Open a bot's journal, the built-in bot's too. Absent, the journal is not shown here. */
   onOpenJournal?: (bot: MemoryBot) => void
+  /** Export a bot to a file, the built-in bot's too. Absent, bots are not exported here. */
+  onExportBot?: (bot: MemoryBot) => void
   /** Ask to delete a bot. Absent, bots are not deleted here. */
   onDeleteBot?: (bot: Bot) => void
   className?: string
@@ -230,6 +232,7 @@ export function ConversationSidebar({
   onEditBot,
   onOpenMemory,
   onOpenJournal,
+  onExportBot,
   onDeleteBot,
   className,
 }: ConversationSidebarProps) {
@@ -440,6 +443,7 @@ export function ConversationSidebar({
                 onEditBot={onEditBot}
                 onOpenMemory={onOpenMemory}
                 onOpenJournal={onOpenJournal}
+                onExportBot={onExportBot}
                 onDeleteBot={onDeleteBot}
                 onDelete={(conversation) => {
                   setDeleteError(null)
@@ -567,6 +571,7 @@ interface BotSectionProps {
   onEditBot?: (bot: Bot | null) => void
   onOpenMemory?: (bot: MemoryBot) => void
   onOpenJournal?: (bot: MemoryBot) => void
+  onExportBot?: (bot: MemoryBot) => void
   onDeleteBot?: (bot: Bot) => void
   onDelete: (conversation: Conversation) => void
 }
@@ -592,7 +597,14 @@ function SectionMascot({
 
 type SectionActionsProps = Pick<
   BotSectionProps,
-  'section' | 'busy' | 'onNewChat' | 'onEditBot' | 'onOpenMemory' | 'onOpenJournal' | 'onDeleteBot'
+  | 'section'
+  | 'busy'
+  | 'onNewChat'
+  | 'onEditBot'
+  | 'onOpenMemory'
+  | 'onOpenJournal'
+  | 'onExportBot'
+  | 'onDeleteBot'
 > & {
   menuOpen: boolean
   onMenuOpenChange: (open: boolean) => void
@@ -605,6 +617,7 @@ function SectionActions({
   onEditBot,
   onOpenMemory,
   onOpenJournal,
+  onExportBot,
   onDeleteBot,
   menuOpen,
   onMenuOpenChange,
@@ -636,6 +649,7 @@ function SectionActions({
         onEditProfile={onEditBot && bot ? () => onEditBot(bot) : undefined}
         onOpenMemory={onOpenMemory ? () => onOpenMemory(opened) : undefined}
         onOpenJournal={onOpenJournal ? () => onOpenJournal(opened) : undefined}
+        onExport={onExportBot ? () => onExportBot(opened) : undefined}
         onDelete={onDeleteBot && bot ? () => onDeleteBot(bot) : undefined}
       />
     </>
@@ -686,9 +700,10 @@ function SectionHeader({
   ...actions
 }: SectionHeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false)
-  const { onOpenMemory, onOpenJournal, onEditBot, onDeleteBot } = actions
+  const { onOpenMemory, onOpenJournal, onExportBot, onEditBot, onDeleteBot } = actions
   const hasMenu =
-    Boolean(onOpenMemory || onOpenJournal) || Boolean(section.bot && (onEditBot || onDeleteBot))
+    Boolean(onOpenMemory || onOpenJournal || onExportBot) ||
+    Boolean(section.bot && (onEditBot || onDeleteBot))
   return (
     <div
       className="group flex items-center gap-0.5 rounded-lg pr-1 hover:bg-muted/60"
@@ -741,6 +756,7 @@ function BotSection({
   onEditBot,
   onOpenMemory,
   onOpenJournal,
+  onExportBot,
   onDeleteBot,
   onDelete,
 }: BotSectionProps) {
@@ -782,6 +798,7 @@ function BotSection({
         onEditBot={onEditBot}
         onOpenMemory={onOpenMemory}
         onOpenJournal={onOpenJournal}
+        onExportBot={onExportBot}
         onDeleteBot={onDeleteBot}
       />
 
