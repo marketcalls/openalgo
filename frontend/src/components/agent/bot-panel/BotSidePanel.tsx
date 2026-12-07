@@ -70,7 +70,6 @@ export function BotSidePanel({
 
   const save = (values: BotValues) => {
     patch.mutate(values)
-    if ('instructions' in values) setRestored(null)
     if ('color' in values || 'face_color' in values || 'shape' in values) {
       setBeat((last) => ({ kind: 'customize', nonce: (last?.nonce ?? 0) + 1 }))
     }
@@ -78,17 +77,17 @@ export function BotSidePanel({
   const toTop = () => {
     if (bodyRef.current) bodyRef.current.scrollTop = 0
   }
-  const open = (next: PanelPage) => {
+  const open = (next: PanelPage, draft: string | null = null) => {
     setStack((current) => [...current, next])
+    setRestored(draft)
     setEditorOpen(false)
+    patch.reset()
     toTop()
   }
-  const restore = (text: string) => {
-    setRestored(text)
-    open('instructions')
-  }
+  const restore = (text: string) => open('instructions', text)
   const back = () => {
     setStack((current) => current.slice(0, -1))
+    patch.reset()
     toTop()
   }
   const close = () => {
@@ -147,11 +146,10 @@ export function BotSidePanel({
               onToggleEditor={() => setEditorOpen((current) => !current)}
               onPatch={save}
             />
-            {patch.error ? (
-              <p role="alert" className="mx-3.5 mt-3 text-center text-[12px] text-destructive">
-                {agentErrorMessage(patch.error, 'Could not save that change')}
-              </p>
-            ) : null}
+            <SaveError
+              error={patch.error}
+              className="mx-3.5 mt-3 text-center text-[12px] text-destructive"
+            />
             <DetailsTab
               bot={bot}
               surface={surface}
@@ -175,6 +173,7 @@ export function BotSidePanel({
         ) : (
           <div data-panel-page={page}>
             <PageHeader back={backLabel} title={PAGE_TITLES[page]} onBack={back} />
+            <SaveError error={patch.error} className="mb-3 text-[12px] text-destructive" />
             <PageBody
               page={page}
               bot={bot}
@@ -190,6 +189,15 @@ export function BotSidePanel({
         )}
       </div>
     </aside>
+  )
+}
+
+function SaveError({ error, className }: { error: Error | null; className: string }) {
+  if (!error) return null
+  return (
+    <p role="alert" className={className}>
+      {agentErrorMessage(error, 'Could not save that change')}
+    </p>
   )
 }
 
@@ -214,14 +222,7 @@ function PageBody(props: PageBodyProps) {
         <SettingsPage bot={bot} builtinName={builtinName} onOpen={onOpen} onDeleted={onDeleted} />
       )
     case 'instructions':
-      return (
-        <InstructionsPage
-          key={restored ?? 'saved'}
-          bot={bot}
-          restored={restored}
-          onPatch={onPatch}
-        />
-      )
+      return <InstructionsPage bot={bot} restored={restored} onPatch={onPatch} />
     case 'tools':
       return <ToolsPage bot={bot} toolkits={toolkits} onPatch={onPatch} />
     case 'connectors':

@@ -50,6 +50,8 @@ const server = vi.hoisted(() => ({
   history: [] as BotChange[],
   refuse: false,
   models: [] as AgentModel[],
+  started: 0,
+  gate: null as Promise<void> | null,
 }))
 
 vi.mock('@/api/agentEngines', async (importOriginal) => ({
@@ -71,6 +73,8 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   }),
   listConversations: async () => [],
   updateBot: async (id: number, values: BotValues) => {
+    server.started += 1
+    if (server.gate) await server.gate
     if (server.refuse) throw new Error('name is longer than 80 characters')
     server.updated.push([id, values])
     server.bot = { ...(server.bot as Bot), ...values }
@@ -95,6 +99,8 @@ beforeEach(() => {
   server.history = []
   server.refuse = false
   server.models = [modelRow({ id: 1, is_default: true })]
+  server.started = 0
+  server.gate = null
 })
 
 type Handlers = Pick<
@@ -267,6 +273,43 @@ describe('BotSidePanel', () => {
     ).toBeDisabled()
   })
 
+  it('sends a second change to the same bot only after the first is saved', async () => {
+    let release = () => {}
+    server.gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const user = userEvent.setup()
+    renderPanel()
+
+    const trading = await screen.findByRole('switch', { name: 'May place orders' })
+    await user.click(trading)
+    await user.click(trading)
+    await waitFor(() => expect(server.started).toBe(1))
+    expect(trading).not.toBeChecked()
+
+    release()
+    await waitFor(() =>
+      expect(server.updated).toEqual([
+        [7, { may_trade: true }],
+        [7, { may_trade: false }],
+      ])
+    )
+    expect(server.bot?.may_trade).toBe(false)
+  })
+
+  it('says why a save on a settings page was refused, on that page', async () => {
+    server.refuse = true
+    const user = userEvent.setup()
+    renderPanel()
+
+    await user.click(await screen.findByRole('button', { name: /Tools/ }))
+    await user.click(screen.getByRole('checkbox', { name: 'All tools' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('name is longer than 80 characters')
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('switches trading on and paper on, each on its own', async () => {
     const user = userEvent.setup()
     renderPanel()
@@ -336,6 +379,8 @@ describe('BotSidePanel', () => {
     expect(server.updated).toEqual([])
     await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(server.updated).toEqual([[7, { instructions: 'Watch BANKNIFTY.' }]]))
+    expect(screen.getByRole('textbox', { name: 'Instructions' })).toHaveValue('Watch BANKNIFTY.')
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
   })
 
   it('asks before deleting a bot, and says its chats stay under the built-in bot', async () => {
