@@ -24,6 +24,12 @@ import {
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import Plot from '@/lib/Plot2D'
 import { serverSentence } from '@/lib/serverSentence'
+import {
+  formatIndian,
+  formatPercent,
+  formatStrike,
+  PLOTLY_INDIAN_LOCALE,
+} from '@/lib/trading/format'
 import { useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 
@@ -201,6 +207,7 @@ export default function IVSmile() {
   // Plotly config
   const plotConfig: Partial<PlotlyTypes.Config> = useMemo(
     () => ({
+      ...PLOTLY_INDIAN_LOCALE,
       displayModeBar: true,
       displaylogo: false,
       modeBarButtonsToRemove: [
@@ -242,7 +249,7 @@ export default function IVSmile() {
         name: 'Call IV',
         line: { color: themeColors.callIV, width: 2.5 },
         marker: { size: 4, color: themeColors.callIV },
-        hovertemplate: 'Strike: %{x}<br>Call IV: %{y:.2f}%<extra></extra>',
+        hovertemplate: 'Strike: %{x:,}<br>Call IV: %{y:.2f}%<extra></extra>',
         connectgaps: true,
       },
       {
@@ -253,7 +260,7 @@ export default function IVSmile() {
         name: 'Put IV',
         line: { color: themeColors.putIV, width: 2.5 },
         marker: { size: 4, color: themeColors.putIV },
-        hovertemplate: 'Strike: %{x}<br>Put IV: %{y:.2f}%<extra></extra>',
+        hovertemplate: 'Strike: %{x:,}<br>Put IV: %{y:.2f}%<extra></extra>',
         connectgaps: true,
       },
     ]
@@ -276,7 +283,7 @@ export default function IVSmile() {
         x: spotPrice,
         y: 1,
         yref: 'paper' as const,
-        text: `Spot ${spotPrice?.toFixed(1)}`,
+        text: `Spot ${formatIndian(spotPrice, 2)}`,
         showarrow: false,
         font: { color: themeColors.text, size: 11 },
         yanchor: 'bottom' as const,
@@ -324,6 +331,7 @@ export default function IVSmile() {
       xaxis: {
         title: { text: 'Strike Price', font: { color: themeColors.text, size: 12 } },
         tickfont: { color: themeColors.text, size: 10 },
+        tickformat: ',',
         gridcolor: themeColors.grid,
         tickangle: -45,
       },
@@ -457,20 +465,20 @@ export default function IVSmile() {
       {ivData && ivData.status === 'success' && (
         <div className="flex flex-wrap gap-2">
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            Spot: {ivData.spot_price?.toFixed(1)}
+            Spot: {formatIndian(ivData.spot_price, 2)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            ATM: {ivData.atm_strike}
+            ATM: {formatStrike(ivData.atm_strike)}
           </Badge>
           {ivData.atm_iv !== null && ivData.atm_iv !== undefined && (
             <Badge variant="secondary" className="text-sm px-3 py-1">
-              ATM IV: {ivData.atm_iv}%
+              ATM IV: {formatPercent(ivData.atm_iv, 2)}
             </Badge>
           )}
           {ivData.skew !== null && ivData.skew !== undefined && (
             <Badge variant="secondary" className="text-sm px-3 py-1">
               Skew (25d): {ivData.skew > 0 ? '+' : ''}
-              {ivData.skew}%
+              {formatPercent(ivData.skew, 2)}
             </Badge>
           )}
         </div>
@@ -529,16 +537,16 @@ export default function IVSmile() {
                       }`}
                     >
                       <td className="py-2 px-3">
-                        {row.strike}
+                        {formatStrike(row.strike)}
                         {row.isATM && (
                           <span className="ml-1 text-xs text-muted-foreground">(ATM)</span>
                         )}
                       </td>
                       <td className="text-right py-2 px-3 text-blue-500">
-                        {row.ce_iv !== null ? `${row.ce_iv}%` : '-'}
+                        {row.ce_iv !== null ? formatPercent(row.ce_iv, 2) : '-'}
                       </td>
                       <td className="text-right py-2 px-3 text-red-500">
-                        {row.pe_iv !== null ? `${row.pe_iv}%` : '-'}
+                        {row.pe_iv !== null ? formatPercent(row.pe_iv, 2) : '-'}
                       </td>
                       <td
                         className={`text-right py-2 px-3 ${
@@ -550,7 +558,7 @@ export default function IVSmile() {
                         }`}
                       >
                         {row.diff !== null
-                          ? `${row.diff > 0 ? '+' : ''}${row.diff.toFixed(2)}%`
+                          ? `${row.diff > 0 ? '+' : ''}${formatPercent(row.diff, 2)}`
                           : '-'}
                       </td>
                     </tr>

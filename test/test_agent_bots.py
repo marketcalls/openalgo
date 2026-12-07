@@ -815,15 +815,19 @@ class TestRoutes:
         assert asked.toolkits == {"market", bots.ORDERS_TOOLKIT}
 
     def test_a_spoken_question_in_a_bots_chat_runs_as_that_bot(self, routes: Any) -> None:
-        bot = new_bot(toolkits=["market"], may_trade=True, paper=True)
+        bot = new_bot(
+            toolkits=["market"], may_trade=True, paper=True, instructions="Watch the open"
+        )
         chat_id = conversation(bot_id=bot["id"])
 
         chat(routes, conversation_id=chat_id, surface="voice", trading_enabled=True)
 
-        ((asked, _kwargs),) = routes.built
+        ((asked, kwargs),) = routes.built
         assert asked.bot_id == bot["id"]
         assert asked.paper is True
         assert asked.toolkits == {"market", bots.ORDERS_TOOLKIT}
+        (section,) = [s for s in kwargs["extra_sections"] if s.key == bots.SECTION_KEY]
+        assert "Watch the open" in section.body
 
     def test_a_chat_whose_bot_cannot_be_read_is_refused(
         self, routes: Any, monkeypatch: Any

@@ -56,6 +56,77 @@ fix, live in [docs/releases](releases/).
   sidebar with every chat kept, and answers nothing until you restore it from
   "archived" at the foot of the sidebar, where it can also be deleted.
 
+### Agent: a bot saves to a file, and a file becomes a bot
+
+- **Export in a bot's menu saves it to a file**: its name, look, job,
+  instructions, tools and skills. Its memory goes in only when you tick it.
+  Its chats, journal, model, connectors and trading switches stay on this
+  install, and secrets are masked.
+- **Import a file in the New bot dialog** shows what the file holds before
+  anything is added: the mascot, the job, the tools, the skills, how much
+  memory, and its instructions in full. Import adds the bot and opens its chat.
+- **An imported bot arrives with trading off**, whatever the file says, so you
+  read its instructions before you let it trade. A file from a newer OpenAlgo,
+  or one that breaks a rule, is refused with the reason, and nothing is added.
+
+### Agent: the journal is a tab of the bot's panel
+
+- **A bot's panel has two tabs, Details and Journal.** The journal shows the
+  bot's day beside the chat, under its mascot, instead of in a sheet over it.
+  Journal in a bot's sidebar menu opens the panel on that tab.
+- **A chat named in the journal opens beside the panel**, so you can read the
+  chat and go on through the day. On a phone, where the panel covers the chat,
+  opening a chat closes it.
+
+### Agent: a new model picker
+
+- **The model picker sits in the chat header**, beside the bot's name. On a
+  phone it stays in the composer.
+- **One menu for the model and how hard it thinks.** A rail on its left lists
+  the providers under Cloud, API keys and Local, each with whether it is ready.
+  The chosen provider shows four suggested models and the rest behind "Show
+  all", with a search once it has more than six.
+- **Reasoning** is Auto, Low, Medium or High for the next message, each with a
+  hint of what it costs in time.
+- **"Use {bot}'s model"** stays the first row, and **Manage models** opens the
+  model settings.
+
+### Tools: Indian number and time formats on the options pages
+
+- **OI Tracker, OI Range, GEX Dashboard, Max Pain, IV Smile, Gamma Density,
+  Option Greeks and Strike Profile group every figure the Indian way**: spot
+  25,752.80 rather than 25752.8, strike 25,750 rather than 25750, and chart
+  axes and hovers 1,50,000 rather than 150k or 150,000. Prices show two
+  decimals, strikes are written as listed, and an IV column keeps two decimals
+  throughout (31.70% beside 36.28%).
+- **Open interest and Net GEX totals stay in lakh and crore** (4.4L, -1.1L,
+  1.5Cr). A total under a lakh is now written in full (85,000) instead of in
+  thousands (85.0K).
+- **Last updated on OI Range and Gamma Density, and As of on Strike Profile,
+  show the date and the Indian time** (07 Dec 2026, 10:15 IST) on a device set
+  to any zone. OI Range and Gamma Density showed the device's own clock and
+  format before.
+- Display only: nothing is stored or sent differently, and Strike Profile's
+  Copy table still gives plain numbers for a spreadsheet.
+
+### Tools: Indian number and date formats on the portfolio tools and Strategy Builder
+
+- **Portfolio Backtester, SIP Backtester and Portfolio Analyzer write dates day
+  first**: 7 Dec 2021 rather than 2021-12-07 in the report heading, the
+  drawdown, rolling-window and crisis tables, every SIP installment and the
+  chart readout, and 10 Dec rather than Dec 10 on the weekly heatmap.
+- **Counts and amounts are grouped the Indian way** (1,261 installments,
+  ₹41,23,457, 1,234 sessions, a holding's price 2,450.50), and an amount
+  shown with paise keeps both decimals (₹1,234.50 rather than ₹1,234.5).
+- **Strategy Builder's header writes spot, futures, basis and lot size
+  grouped** (81,234.50, +1,285.50, 1,250). The payoff chart's spot label and
+  axes follow (24,600.00, and 1,50,000 rather than 150k), and so do the
+  positional Greeks.
+- Not changed: the start and end date boxes and the SIP amount box on the
+  backtester forms are the browser's own inputs, so they keep the device's
+  date format (a phone set to English (India) shows 07/12/2021) and show the
+  amount without grouping.
+
 ## [2.0.4.1] - 2026-12-07
 
 ### Agent Engines and Bots Release

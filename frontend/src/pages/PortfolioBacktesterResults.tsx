@@ -20,14 +20,14 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
 import { healthGradeTone } from '@/lib/portfolioRequest'
+import { formatDate, formatIndian } from '@/lib/trading/format'
 import { usePortfolioBacktestStore } from '@/stores/portfolioBacktestStore'
 
 const pct = (v: number | null | undefined, dp = 2) =>
-  v === null || v === undefined ? '-' : `${(v * 100).toFixed(dp)}%`
+  v === null || v === undefined ? '-' : `${formatIndian(v * 100, dp)}%`
 const num = (v: number | null | undefined, dp = 2) =>
-  v === null || v === undefined ? '-' : v.toFixed(dp)
-const money = (v: number) =>
-  `₹${v.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`
+  v === null || v === undefined ? '-' : formatIndian(v, dp)
+const money = (v: number) => `₹${formatIndian(v, 0)}`
 
 /** A metric with its benchmark counterpart, the way the tabs present them. */
 function Stat({
@@ -162,7 +162,7 @@ export default function PortfolioBacktesterResults() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Backtest Report</h1>
           <p className="text-sm text-muted-foreground">
-            {result.meta.start} to {result.meta.end}
+            {formatDate(result.meta.start)} to {formatDate(result.meta.end)}
             {result.meta.benchmark ? ` · benchmark ${result.meta.benchmark}` : ''}
           </p>
         </div>
@@ -228,7 +228,7 @@ export default function PortfolioBacktesterResults() {
                       1
                   : null
               )}
-              sub={`${result.meta.sessions} sessions`}
+              sub={`${formatIndian(result.meta.sessions, 0)} sessions`}
               tone="good"
             />
             <Stat label="CAGR" value={pct(m.cagr)} sub={`benchmark ${pct(m.benchmark_cagr)}`} />
@@ -314,7 +314,7 @@ export default function PortfolioBacktesterResults() {
               <CardTitle className="text-base">Cumulative Returns</CardTitle>
               <p className="text-sm text-muted-foreground">
                 Value of {money(result.meta.initial_capital)} invested on{' '}
-                {result.meta.start}
+                {formatDate(result.meta.start)}
               </p>
             </CardHeader>
             <CardContent>
@@ -532,10 +532,10 @@ export default function PortfolioBacktesterResults() {
                           key={`${d.start}-${d.valley}`}
                           className="border-b last:border-0"
                         >
-                          <td className="p-3">{d.start}</td>
-                          <td className="p-3">{d.valley}</td>
-                          <td className="p-3">{d.end}</td>
-                          <td className="p-3 text-right tabular-nums">{d.days}</td>
+                          <td className="p-3">{formatDate(d.start)}</td>
+                          <td className="p-3">{formatDate(d.valley)}</td>
+                          <td className="p-3">{formatDate(d.end)}</td>
+                          <td className="p-3 text-right tabular-nums">{formatIndian(d.days, 0)}</td>
                           <td className="p-3 text-right tabular-nums text-rose-500">
                             {pct(d.depth)}
                           </td>
@@ -736,7 +736,7 @@ export default function PortfolioBacktesterResults() {
                           <tr key={q.period} className="border-b last:border-0">
                             <td className="p-3 font-medium">{q.period}</td>
                             <td className="p-3 text-right tabular-nums text-muted-foreground">
-                              {q.count}
+                              {formatIndian(q.count, 0)}
                             </td>
                             <td className="p-3 text-right tabular-nums text-rose-500">
                               {pct(q.min)}
@@ -974,7 +974,7 @@ export default function PortfolioBacktesterResults() {
                         {result.walk_forward.windows.map((w) => (
                           <tr key={w.start} className="border-b last:border-0">
                             <td className="p-3 text-xs text-muted-foreground">
-                              {w.start} → {w.end}
+                              {formatDate(w.start)} → {formatDate(w.end)}
                             </td>
                             <td
                               className={cn(
@@ -1008,7 +1008,7 @@ export default function PortfolioBacktesterResults() {
             <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="text-base">
-                  Monte Carlo, {result.monte_carlo.paths.toLocaleString()} paths
+                  Monte Carlo, {formatIndian(result.monte_carlo.paths, 0)} paths
                 </CardTitle>
                 <p className="text-sm text-muted-foreground">
                   Block bootstrap, not independent days: drawing single days
@@ -1447,7 +1447,7 @@ export default function PortfolioBacktesterResults() {
                           )}
                         </td>
                         <td className="p-3 text-xs text-muted-foreground">
-                          {c.start} → {c.end}
+                          {formatDate(c.start)} → {formatDate(c.end)}
                           {c.days ? (
                             <div>
                               {c.days} days

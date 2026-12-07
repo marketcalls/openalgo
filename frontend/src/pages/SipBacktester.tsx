@@ -26,6 +26,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { type ChargeState, DEFAULT_CHARGES } from '@/lib/portfolioRequest'
+import { formatIndian } from '@/lib/trading/format'
 import { useAuthStore } from '@/stores/authStore'
 import { useSipBacktestStore } from '@/stores/sipBacktestStore'
 
@@ -42,7 +43,7 @@ function todayISO(offsetYears = 0): string {
   return d.toISOString().slice(0, 10)
 }
 
-const inr = (n: number) => new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 }).format(n)
+const inr = (n: number) => formatIndian(n, 0)
 
 export default function SipBacktester() {
   const navigate = useNavigate()
