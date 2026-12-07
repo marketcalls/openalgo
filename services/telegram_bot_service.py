@@ -939,7 +939,7 @@ class TelegramBotService:
 
                 # Add callback query handler for inline buttons
                 self.application.add_handler(
-                    CallbackQueryHandler(self.agent_bot_button, pattern=r"^agent:bot:")
+                    CallbackQueryHandler(self.agent_button, pattern=r"^agent:(bot|ok|no):")
                 )
                 self.application.add_handler(CallbackQueryHandler(self.button_callback))
                 self.application.add_handler(
@@ -1547,8 +1547,8 @@ Once paired, any other message goes to your bot.
             listed.text, reply_markup=InlineKeyboardMarkup(keyboard) if keyboard else None
         )
 
-    async def agent_bot_button(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        """A /bots button: talk to that bot from the next message."""
+    async def agent_button(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """An agent button: a /bots choice, or Approve or Deny on a call waiting on the trader."""
         from services.agent import telegram_chat
 
         query = update.callback_query
@@ -1557,14 +1557,15 @@ Once paired, any other message goes to your bot.
         await query.answer()
         try:
             reply = await self._in_app_world(
-                telegram_chat.switch_reply,
+                telegram_chat.button_reply,
                 str(query.from_user.id),
                 str(query.message.chat.id),
                 query.data,
-                timeout=15,
+                getattr(query.message, "text", None) or "",
+                timeout=30,
             )
         except Exception:
-            logger.exception("Could not switch bots from Telegram")
+            logger.exception("Could not answer an agent button from Telegram")
             return
         await query.edit_message_text(reply)
 

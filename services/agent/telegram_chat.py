@@ -24,6 +24,8 @@ KIND = "telegram"
 API_BASE = "https://api.telegram.org"
 MESSAGE_CHARS = 4000
 BUTTON_PREFIX = "agent:bot:"
+APPROVE_PREFIX = "agent:ok:"
+DENY_PREFIX = "agent:no:"
 BUILTIN_REF = "builtin"
 
 PRIVATE_ONLY = "Pair in a private chat with this bot, not in a group."
@@ -43,6 +45,7 @@ PICK_BOT = "Which bot do you want to talk to? Your next message starts a new cha
 SWITCHED = "Now talking to {bot}. Your next message starts a new chat with it."
 NO_SUCH_BOT = "That bot is not there any more. Send /bots to pick again."
 NOT_READ = "OpenAlgo could not read this pairing. Try again in a moment."
+NOT_DECIDED = "OpenAlgo could not take that answer. Answer it in the chat in OpenAlgo."
 NOT_PAIRED = "This account is not paired."
 NOT_UNPAIRED = "OpenAlgo could not unpair this account. Try again in a moment."
 
@@ -133,6 +136,18 @@ class TelegramMessenger:
     def working(self) -> None:
         self._call("sendChatAction", {"chat_id": self.chat_id, "action": "typing"})
 
+    def ask(self, text: str, token: str, can_approve: bool) -> None:
+        approve = {"text": "Approve", "callback_data": f"{APPROVE_PREFIX}{token}"}
+        deny = {"text": "Deny", "callback_data": f"{DENY_PREFIX}{token}"}
+        self._call(
+            "sendMessage",
+            {
+                "chat_id": self.chat_id,
+                "text": text[:MESSAGE_CHARS],
+                "reply_markup": {"inline_keyboard": [[approve, deny] if can_approve else [deny]]},
+            },
+        )
+
 
 def on_message(external_id: str, chat_id: str, chat_type: str, label: str, words: str) -> None:
     """Hand a private chat's message to the bridge; groups and blank messages are ignored."""
@@ -203,6 +218,30 @@ def bots_reply(external_id: str, chat_id: str) -> BotButtons:
             for choice in choices
         ),
     )
+
+
+def button_reply(external_id: str, chat_id: str, data: str, shown: str) -> str:
+    """A pressed button of the agent's: the text to show in place of its message."""
+    if data.startswith(BUTTON_PREFIX):
+        return switch_reply(external_id, chat_id, data)
+    if data.startswith((APPROVE_PREFIX, DENY_PREFIX)):
+        return f"{shown}\n\n{decide_reply(external_id, chat_id, data)}".strip()
+    return shown
+
+
+def decide_reply(external_id: str, chat_id: str, data: str) -> str:
+    """An Approve or Deny press: answer the call it names."""
+    approve = data.startswith(APPROVE_PREFIX)
+    token = data.removeprefix(APPROVE_PREFIX if approve else DENY_PREFIX)
+    try:
+        with session_cleanup():
+            link = _link(external_id, chat_id)
+            if link is None:
+                return NOT_PAIRED
+            return chat_bridge.decide(link, token, approve, TelegramMessenger(chat_id))
+    except Exception:
+        logger.exception("Could not take an approval from Telegram")
+        return NOT_DECIDED
 
 
 def switch_reply(external_id: str, chat_id: str, data: str) -> str:

@@ -4,8 +4,8 @@ A message from a paired account goes to the chat its pairing points at, or to
 a new chat under the pairing's bot, titled from the words. The words are the
 trader's own, stored as if typed on the page. The bridge follows the turn to
 its end, says it is working meanwhile, and hands the app what the trader
-should read: the answer, any questions the bot asked, and a call that waits
-on their approval.
+should read: the answer, any questions the bot asked, and each call that waits
+on their approval, offered with Approve and Deny buttons.
 """
 
 from __future__ import annotations
@@ -20,8 +20,16 @@ from flask import Flask
 
 from database import agent_db
 from database.agent_db import ChannelAccount
-from services.agent import bots, live_turns
-from services.agent.unattended import ChannelTurnStarter
+from services.agent import bots, channel_approvals, live_turns
+from services.agent.channel_approvals import Waiting
+from services.agent.engines import approvals as engine_approvals
+from services.agent.tools.mcp import MCP_ACTION_TOOL
+from services.agent.unattended import (
+    ChannelResume,
+    ChannelResumeStarter,
+    ChannelTurnStarter,
+    FollowedTurn,
+)
 from utils.db_sessions import session_cleanup
 from utils.logging import get_logger
 from utils.runtime import spawn_background
@@ -30,12 +38,20 @@ logger = get_logger(__name__)
 
 TITLE_CHARS = 80
 WORKING_EVERY_SECONDS = 4.0
+ARGS_CHARS = 1500
 
 BUSY = "Your bot is still answering. Wait for its answer, or send /stop to stop it."
 NOT_CONNECTED = "OpenAlgo is still starting. Send it again in a moment."
 NO_ANSWER = "The bot ended without an answer."
 FAILED = "OpenAlgo could not answer this message. Try again in a moment."
-WAITS_ON_PAGE = "It waits on your approval of {what}. Approve or deny it in the chat in OpenAlgo."
+ASKS = "Your bot asks to:\n{what}\n\nApprove it?"
+LACKS = (
+    "Your bot asks to:\n{what}\n\nIt lacks {missing}, so it cannot be approved. "
+    "Deny it, or answer it in the chat in OpenAlgo."
+)
+APPROVED = "Approved. Your bot goes on."
+DENIED = "Denied. Your bot is told."
+ENDED = "That request has ended, or was answered already."
 
 
 class Messenger(Protocol):
@@ -47,6 +63,18 @@ class Messenger(Protocol):
     def working(self) -> None:
         """Show the trader the bot is working, for the next few seconds."""
 
+    def ask(self, text: str, token: str, can_approve: bool) -> None:
+        """Send ``text`` with Deny, and Approve when ``can_approve``, both carrying ``token``."""
+
+
+@dataclass(frozen=True)
+class Turn:
+    """Whose turn the bridge follows, and where."""
+
+    user_id: str
+    conversation_id: int
+    trading: bool
+
 
 @dataclass
 class Reading:
@@ -55,27 +83,32 @@ class Reading:
     text: list[str] = field(default_factory=list)
     questions: list[str] = field(default_factory=list)
     error: str | None = None
+    waiting: bool = False
 
-    def answer(self) -> str:
+    def answer(self) -> str | None:
+        """What to send at the turn's end: None when it only waits on the trader."""
         parts = ["".join(self.text).strip(), *self.questions]
         if self.error:
             parts.append(self.error)
-        return "\n\n".join(part for part in parts if part) or NO_ANSWER
+        said = "\n\n".join(part for part in parts if part)
+        return said or (None if self.waiting else NO_ANSWER)
 
 
 @dataclass
 class _Connection:
     app: Flask | None = None
     start: ChannelTurnStarter | None = None
+    resume: ChannelResumeStarter | None = None
 
 
 _connection = _Connection()
 
 
-def connect(app: Flask, start_turn: ChannelTurnStarter) -> None:
-    """Let chat apps start turns. Called once, when the app starts."""
+def connect(app: Flask, start_turn: ChannelTurnStarter, resume: ChannelResumeStarter) -> None:
+    """Let chat apps start and resume turns. Called once, when the app starts."""
     _connection.app = app
     _connection.start = start_turn
+    _connection.resume = resume
 
 
 def frames_of(chunks: Iterable[str]) -> Iterator[dict[str, Any]]:
@@ -101,18 +134,79 @@ def question_lines(frame: dict[str, Any]) -> str:
     return "\n".join(line for line in lines if line)
 
 
-def waits_line(frame: dict[str, Any]) -> str:
-    """What a call waiting on the trader's approval is, in one line."""
+def _shown_args(args: Any) -> str:
+    text = json.dumps(args, ensure_ascii=False, default=str)
+    return text if len(text) <= ARGS_CHARS else f"{text[:ARGS_CHARS]}..."
+
+
+def _call_line(tool: str, args: dict[str, Any]) -> str:
+    if tool == MCP_ACTION_TOOL:
+        return f"Send this to a connector: {_shown_args(args)}"
+    return engine_approvals.order_summary(tool, args)
+
+
+def waiting_of(frame: dict[str, Any], turn: Turn) -> tuple[Waiting, list[str]]:
+    """A ``confirm`` or ``engine_request`` frame as a call held for buttons, and what it lacks."""
+    run_id = str(frame.get("run_id") or "")
     if frame.get("type") == "engine_request":
-        what = str(frame.get("summary") or frame.get("tool") or "a call")
-    else:
-        names = [str(item.get("tool_name") or "a call") for item in frame.get("requirements") or ()]
-        what = ", ".join(names) or "a call"
-    return WAITS_ON_PAGE.format(what=what.rstrip("."))
+        what = str(
+            frame.get("summary") or engine_approvals.order_summary(str(frame.get("tool")), {})
+        )
+        if frame.get("kind") == "connector":
+            what = f"{what}\n{_shown_args(frame.get('args') or {})}"
+        if frame.get("paper"):
+            what = f"{what} (paper)"
+        missing = [str(name) for name in frame.get("missing") or ()]
+        return (
+            Waiting(
+                turn.user_id,
+                turn.conversation_id,
+                run_id,
+                what,
+                not missing,
+                turn.trading,
+                request_id=str(frame.get("request_id") or ""),
+            ),
+            missing,
+        )
+    asked = [item for item in frame.get("requirements") or () if isinstance(item, dict)]
+    missing = [str(name) for item in asked for name in item.get("missing") or ()]
+    what = "\n".join(
+        _call_line(str(item.get("tool_name") or ""), item.get("args") or {}) for item in asked
+    )
+    calls = tuple(
+        (str(item.get("tool_call_id") or item.get("id") or ""), str(item.get("tool_name") or ""))
+        for item in asked
+    )
+    return (
+        Waiting(
+            turn.user_id,
+            turn.conversation_id,
+            run_id,
+            what or "Run a call.",
+            bool(calls) and not missing,
+            turn.trading,
+            session_id=str(frame.get("session_id") or ""),
+            calls=calls,
+        ),
+        missing,
+    )
 
 
-def read(frames: Iterable[dict[str, Any]], messenger: Messenger) -> Reading:
-    """Gather a turn's frames to its end, telling the trader at once what waits on them."""
+def offer(frame: dict[str, Any], turn: Turn, messenger: Messenger) -> None:
+    """Hold a waiting call and send it to the trader with its buttons."""
+    waiting, missing = waiting_of(frame, turn)
+    token = channel_approvals.hold(waiting)
+    text = (
+        LACKS.format(what=waiting.text, missing=", ".join(missing))
+        if missing
+        else ASKS.format(what=waiting.text)
+    )
+    messenger.ask(text, token, waiting.can_approve)
+
+
+def read(frames: Iterable[dict[str, Any]], messenger: Messenger, turn: Turn) -> Reading:
+    """Gather a turn's frames to its end, offering each call that waits on the trader at once."""
     reading = Reading()
     for frame in frames:
         kind = frame.get("type")
@@ -121,7 +215,8 @@ def read(frames: Iterable[dict[str, Any]], messenger: Messenger) -> Reading:
         elif kind == "question":
             reading.questions.append(question_lines(frame))
         elif kind in ("confirm", "engine_request"):
-            messenger.say(waits_line(frame))
+            reading.waiting = True
+            offer(frame, turn, messenger)
         elif kind == "error":
             reading.error = str(frame.get("message") or FAILED)
         elif kind == "done":
@@ -159,6 +254,28 @@ def _keep_working(messenger: Messenger, stop: threading.Event) -> None:
         stop.wait(WORKING_EVERY_SECONDS)
 
 
+def follow(followed: FollowedTurn, messenger: Messenger, turn: Turn) -> None:
+    """Follow a started turn to its end, then send what the trader should read."""
+    if followed.frames is None:
+        messenger.say(BUSY if followed.start.busy else followed.start.reason or FAILED)
+        return
+    stop = threading.Event()
+    spawn_background(lambda: _keep_working(messenger, stop), "AgentChatWorking")
+    try:
+        reading = read(frames_of(followed.frames), messenger, turn)
+    except Exception:
+        logger.exception("Could not follow a turn from a chat app")
+        reading = Reading(error=FAILED)
+    finally:
+        stop.set()
+        close = getattr(followed.frames, "close", None)
+        if close is not None:
+            close()
+    said = reading.answer()
+    if said is not None:
+        messenger.say(said)
+
+
 def answer(account: ChannelAccount, words: str, messenger: Messenger) -> None:
     """Answer one message from ``account``; a message from an account not paired is ignored.
 
@@ -172,46 +289,74 @@ def answer(account: ChannelAccount, words: str, messenger: Messenger) -> None:
         link = agent_db.channel_link(account.kind, account.external_id, account.chat_id)
         if link is None:
             return
-        user_id = str(link["user_id"])
-        conversation_id = chat_for(link, words)
-        if live_turns.busy(conversation_id, user_id):
+        turn = Turn(str(link["user_id"]), chat_for(link, words), bool(link.get("trading")))
+        if live_turns.busy(turn.conversation_id, turn.user_id):
             messenger.say(BUSY)
             return
-        followed = start(user_id, conversation_id, words, bool(link.get("trading")))
+        followed = start(turn.user_id, turn.conversation_id, words, turn.trading)
     except Exception:
         logger.exception("Could not start a turn from %s", account.kind)
         messenger.say(FAILED)
         return
-    if followed.frames is None:
-        messenger.say(BUSY if followed.start.busy else followed.start.reason or FAILED)
-        return
-    stop = threading.Event()
-    spawn_background(lambda: _keep_working(messenger, stop), "AgentChatWorking")
-    try:
-        reading = read(frames_of(followed.frames), messenger)
-    except Exception:
-        logger.exception("Could not follow a turn from %s", account.kind)
-        reading = Reading(error=FAILED)
-    finally:
-        stop.set()
-        close = getattr(followed.frames, "close", None)
-        if close is not None:
-            close()
-    messenger.say(reading.answer())
+    follow(followed, messenger, turn)
 
 
-def take(account: ChannelAccount, words: str, messenger: Messenger) -> None:
-    """Answer a message off the app's own thread, inside the web app."""
+def _in_the_app(work: Any, name: str) -> None:
     app = _connection.app
 
     def run() -> None:
         if app is None:
-            messenger.say(NOT_CONNECTED)
             return
         with app.app_context(), session_cleanup():
-            answer(account, words, messenger)
+            work()
 
-    spawn_background(run, f"AgentChat-{account.kind}")
+    spawn_background(run, name)
+
+
+def take(account: ChannelAccount, words: str, messenger: Messenger) -> None:
+    """Answer a message off the app's own thread, inside the web app."""
+    if _connection.app is None:
+        messenger.say(NOT_CONNECTED)
+        return
+    _in_the_app(lambda: answer(account, words, messenger), f"AgentChat-{account.kind}")
+
+
+def decide(link: dict[str, Any], token: str, approve: bool, messenger: Messenger) -> str:
+    """Answer the call a pressed button names: what to show in place of its buttons.
+
+    An engine request is answered at once, and the turn already followed goes
+    on. A paused API run is resumed, and followed to its answer.
+    """
+    waiting = channel_approvals.take(token, str(link["user_id"]))
+    if waiting is None or (approve and not waiting.can_approve):
+        return ENDED
+    if waiting.request_id:
+        try:
+            engine_approvals.answer(
+                waiting.run_id, waiting.request_id, user_id=waiting.user_id, allow=approve
+            )
+        except (engine_approvals.UnknownRequest, engine_approvals.AlreadyAnswered):
+            return ENDED
+        return APPROVED if approve else DENIED
+    return _resume(waiting, approve, messenger)
+
+
+def _resume(waiting: Waiting, approve: bool, messenger: Messenger) -> str:
+    resume, app = _connection.resume, _connection.app
+    if resume is None or app is None:
+        return NOT_CONNECTED
+    turn = Turn(waiting.user_id, waiting.conversation_id, waiting.trading)
+    with app.app_context():
+        followed = resume(
+            turn.user_id,
+            turn.conversation_id,
+            ChannelResume(waiting.run_id, waiting.session_id, waiting.calls, approve),
+            turn.trading,
+        )
+    if followed.frames is None:
+        return followed.start.reason or FAILED
+    _in_the_app(lambda: follow(followed, messenger, turn), "AgentChatResume")
+    return APPROVED if approve else DENIED
 
 
 def new_chat(link: dict[str, Any]) -> str:

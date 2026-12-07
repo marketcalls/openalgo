@@ -5698,6 +5698,22 @@ def unpair_channel(user_id: str, kind: str) -> bool | None:
         return None
 
 
+def set_channel_trading(user_id: str, kind: str, trading: bool) -> bool | None:
+    """Let the trader's pairing with ``kind`` trade, or not: whether there was one, None on failure."""
+    try:
+        changed = (
+            db_session.query(AgChannel)
+            .filter(AgChannel.user_id == user_id, AgChannel.kind == kind)
+            .update({AgChannel.trading: trading}, synchronize_session=False)
+        )
+        db_session.commit()
+        return changed > 0
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not set trading on %s for %s", kind, user_id)
+        return None
+
+
 def unpair_account(kind: str, external_id: str) -> str | None:
     """Remove an account's pairing, as asked from the app; the trader it had, or None.
 

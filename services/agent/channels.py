@@ -140,6 +140,18 @@ def unpair(user_id: str, kind: str) -> bool | None:
     return removed
 
 
+def set_trading(user_id: str, kind: str, trading: bool) -> bool | None:
+    """Let the pairing with ``kind`` trade, or not: whether there was one, None on failure.
+
+    It only narrows: a turn from the app trades when this and the agent's own
+    trading setting are both on, and each order still waits on the trader.
+    """
+    changed = agent_db.set_channel_trading(user_id, kind, trading)
+    if changed:
+        events.channels_changed()
+    return changed
+
+
 def unpair_account(kind: str, external_id: str) -> str | None:
     """Remove an account's pairing, as asked from the app: the trader it had, or None."""
     user_id = agent_db.unpair_account(kind, external_id)

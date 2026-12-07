@@ -1,13 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChannelListing } from '@/api/agent'
-import { render, screen, userEvent } from '@/test/test-utils'
-import { ChatAppsGroup } from './ChatAppsGroup'
+import { render, screen, userEvent, waitFor } from '@/test/test-utils'
+import { ChatAppsGroup, TELEGRAM_TRADING_LABEL } from './ChatAppsGroup'
 import { telegramStatus } from './settingsStatus'
 
 const api = vi.hoisted(() => ({
   listChannels: vi.fn(),
   makePairingCode: vi.fn(),
+  setChannelTrading: vi.fn(),
   unpairChannel: vi.fn(),
 }))
 
@@ -46,6 +47,7 @@ describe('the chat apps settings', () => {
   beforeEach(() => {
     api.listChannels.mockReset()
     api.makePairingCode.mockReset()
+    api.setChannelTrading.mockReset()
     api.unpairChannel.mockReset()
   })
 
@@ -113,6 +115,24 @@ describe('the chat apps settings', () => {
 
     expect(api.unpairChannel).toHaveBeenCalledWith('telegram')
     expect(await screen.findByText('Not paired')).toBeInTheDocument()
+  })
+
+  it('lets the paired account trade, off until switched on', async () => {
+    api.listChannels.mockResolvedValueOnce(listing({ channels: [PAIRED] }))
+    api.listChannels.mockResolvedValue(listing({ channels: [{ ...PAIRED, trading: true }] }))
+    api.setChannelTrading.mockResolvedValue(undefined)
+    const user = userEvent.setup()
+    renderGroup()
+
+    await user.click(await screen.findByRole('button', { name: 'Manage' }))
+    const trading = screen.getByRole('switch', { name: TELEGRAM_TRADING_LABEL })
+    expect(trading).not.toBeChecked()
+    await user.click(trading)
+
+    expect(api.setChannelTrading).toHaveBeenCalledWith('telegram', true)
+    await waitFor(() =>
+      expect(screen.getByRole('switch', { name: TELEGRAM_TRADING_LABEL })).toBeChecked()
+    )
   })
 })
 

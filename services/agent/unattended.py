@@ -43,3 +43,22 @@ class FollowedTurn:
 #: Starts a turn of the trader's own words sent from a chat app, as
 #: ``(user_id, conversation_id, message, trading)``.
 ChannelTurnStarter = Callable[[str, int, str, bool], FollowedTurn]
+
+
+@dataclass(frozen=True)
+class ChannelResume:
+    """The trader's answer, pressed in a chat app, to an API run paused on approval.
+
+    ``calls`` are the paused run's ``(tool call id, tool name)`` pairs; the one
+    answer applies to all of them.
+    """
+
+    run_id: str
+    session_id: str
+    calls: tuple[tuple[str, str], ...]
+    approved: bool
+
+
+#: Resumes a paused run with a chat app's answer, as
+#: ``(user_id, conversation_id, resume, trading)``.
+ChannelResumeStarter = Callable[[str, int, ChannelResume, bool], FollowedTurn]

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { Link } from 'react-router'
 import {
   agentErrorMessage,
@@ -8,9 +8,12 @@ import {
   listChannels,
   makePairingCode,
   type PairingCode,
+  setChannelTrading,
   unpairChannel,
 } from '@/api/agent'
 import { Button } from '@/components/ui/button'
+import { Label } from '@/components/ui/label'
+import { Switch } from '@/components/ui/switch'
 import { CopyButton } from './CopyButton'
 import { SettingsGroup, SettingsItem } from './SettingsList'
 import { telegramStatus } from './settingsStatus'
@@ -101,19 +104,20 @@ function PairTelegram({ running }: { running: boolean }) {
   )
 }
 
+export const TELEGRAM_TRADING_LABEL = 'Trade from Telegram'
+
 function PairedTelegram({ channel }: { channel: ChatChannel }) {
   const queryClient = useQueryClient()
-  const unpair = useMutation({
-    mutationFn: () => unpairChannel('telegram'),
-    onSuccess: () =>
-      void queryClient.invalidateQueries({ queryKey: agentQueryKeys.channels(), exact: true }),
-  })
+  const refresh = () =>
+    void queryClient.invalidateQueries({ queryKey: agentQueryKeys.channels(), exact: true })
+  const unpair = useMutation({ mutationFn: () => unpairChannel('telegram'), onSuccess: refresh })
   return (
     <div className="space-y-3">
       <p className="text-sm text-muted-foreground">
         {channel.label} talks to your bots from its private chat with OpenAlgo's Telegram bot. Send
         /unpair there, or unpair here.
       </p>
+      <TradingSwitch trading={channel.trading} onSaved={refresh} />
       <Button
         type="button"
         size="sm"
@@ -126,6 +130,36 @@ function PairedTelegram({ channel }: { channel: ChatChannel }) {
       {unpair.isError ? (
         <p role="alert" className="text-sm text-destructive">
           {agentErrorMessage(unpair.error, 'Could not unpair Telegram')}
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
+function TradingSwitch({ trading, onSaved }: { trading: boolean; onSaved: () => void }) {
+  const id = useId()
+  const save = useMutation({
+    mutationFn: (next: boolean) => setChannelTrading('telegram', next),
+    onSuccess: onSaved,
+  })
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center gap-3">
+        <Switch
+          id={id}
+          checked={trading}
+          disabled={save.isPending}
+          onCheckedChange={(next) => save.mutate(next)}
+        />
+        <Label htmlFor={id}>{TELEGRAM_TRADING_LABEL}</Label>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Your bots may then propose orders from Telegram, when trading is also on in Trading above.
+        Each order still waits for you to press Approve, in Telegram or here.
+      </p>
+      {save.isError ? (
+        <p role="alert" className="text-sm text-destructive">
+          {agentErrorMessage(save.error, 'Could not change trading from Telegram')}
         </p>
       ) : null}
     </div>
