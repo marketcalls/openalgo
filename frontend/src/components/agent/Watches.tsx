@@ -1,13 +1,12 @@
 /**
- * The prices the bot watches for in this chat, above its composer, each with
- * Stop; and one that ended unmet, with Dismiss.
+ * The prices and orders the bot watches in this chat, above its composer, each
+ * with Stop; and one that ended unmet, with Dismiss.
  */
 
 import { Eye, X } from 'lucide-react'
 import type { Watch } from '@/api/agent'
 import { Button } from '@/components/ui/button'
-import { istTime } from '@/lib/agent/istTime'
-import { priceText, watchCondition } from '@/lib/agent/watches'
+import { watchLead } from '@/lib/agent/watches'
 import { cn } from '@/lib/utils'
 
 interface WatchesProps {
@@ -28,16 +27,11 @@ function WatchRow({
   onCancel: (item: Watch) => void
 }) {
   const ended = item.status === 'expired'
-  const seen = item.last_price === null ? '' : `, last ${priceText(item.last_price)}`
   return (
     <li className="flex items-center gap-1.5 py-0.5">
       <Eye className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
       <span className="min-w-0 flex-1 px-0.5 text-xs">
-        <span className="text-muted-foreground">
-          {ended
-            ? `${item.symbol} never got to ${priceText(item.level)} by ${istTime(item.expires_at)}: `
-            : `${botName} watches for ${watchCondition(item)}${seen}: `}
-        </span>
+        <span className="text-muted-foreground">{watchLead(item, botName)}</span>
         <span className="line-clamp-2 break-words">{item.note}</span>
       </span>
       <Button

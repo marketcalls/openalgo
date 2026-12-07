@@ -1746,8 +1746,10 @@ export interface Watch {
   conversation_id: number
   symbol: string
   exchange: string
-  /** Met at or past `level`. */
-  condition: 'above' | 'below'
+  /** Set on an order watch, which its order's update ends rather than a price. */
+  orderid: string | null
+  /** A price watch is met at or past `level`; an order watch has `order` and level 0. */
+  condition: 'above' | 'below' | 'order'
   level: number
   note: string
   status: 'watching' | 'expired'

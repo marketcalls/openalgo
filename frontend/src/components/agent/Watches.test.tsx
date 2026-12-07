@@ -14,6 +14,7 @@ function watch(id: number, values: Partial<Watch> = {}): Watch {
     exchange: 'NSE_INDEX',
     condition: 'above',
     level: 124450,
+    orderid: null,
     note: 'Check the straddle',
     status: 'watching',
     set_price: 124380,
@@ -48,6 +49,29 @@ describe('Watches', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Dismiss: Check the straddle' }))
 
     expect(onCancel).toHaveBeenCalledWith(ended)
+  })
+
+  it('names an order it watches, and one still open when the watch ended', () => {
+    const order = { orderid: '250408000989443', condition: 'order' as const, level: 0 }
+    render(
+      <Watches
+        items={[
+          watch(3, { ...order, symbol: 'NIFTY24DECFUT', note: 'Place the stop' }),
+          watch(4, { ...order, status: 'expired', note: 'Trail it' }),
+        ]}
+        error={null}
+        botName="Desk"
+        onCancel={vi.fn()}
+      />
+    )
+
+    const strip = screen.getByRole('region', { name: 'Watches' })
+    expect(strip).toHaveTextContent(
+      'Desk watches order 250408000989443 (NIFTY24DECFUT): Place the stop'
+    )
+    expect(strip).toHaveTextContent(
+      'Order 250408000989443 was still open at Mon 14 Dec, 10:00 IST: Trail it'
+    )
   })
 
   it('shows nothing when there is nothing to show', () => {

@@ -8,6 +8,18 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: a bot watches an order for you
+
+- **Ask a bot to watch an order** ("when my limit buy fills, place the stop")
+  and it comes back to the chat when the order completes, is rejected or is
+  cancelled. Your broker's own order update brings it back, so nothing polls.
+- **It says what happened**: how many filled at what price, or why the order
+  was rejected.
+- **It tells you when it cannot**: a broker that sends no order updates gets a
+  check-back instead. Paper orders always work.
+- **An order it then wants to place** goes through the same approval as one
+  you asked for in the chat.
+
 ### Agent: a bot watches a price for you
 
 - **Ask a bot to watch a price** ("tell me when NIFTY crosses 24,450") and it

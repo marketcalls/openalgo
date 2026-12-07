@@ -3,7 +3,9 @@
 It reads its work from the database on every tick, so nothing it waits on is
 lost when OpenAlgo stops; a row it was starting when OpenAlgo stopped is failed
 at the next start, never started twice. Each tick checks the price watches
-first, so a watch met now starts its turn in the same tick.
+first, so a watch met now starts its turn in the same tick. At start it also
+listens for order updates and settles the watches on orders that ended while
+OpenAlgo was not running.
 """
 
 from __future__ import annotations
@@ -15,7 +17,7 @@ from datetime import datetime
 from flask import Flask
 
 from database import agent_db
-from services.agent import check_backs, routines, watches
+from services.agent import check_backs, order_watches, routines, watches
 from services.agent.unattended import TurnStarter
 from utils.db_sessions import session_cleanup
 from utils.logging import get_logger
@@ -59,6 +61,11 @@ def start(app: Flask, start_turn: TurnStarter) -> bool:
             failed += agent_db.fail_interrupted_routine_runs(routines.INTERRUPTED)
             if failed:
                 logger.info("Failed %s check-backs and runs a stop caught while starting", failed)
+            order_watches.subscribe()
+            try:
+                order_watches.reconcile(order_watches.read_state)
+            except Exception:
+                logger.exception("Could not settle the watched orders at start")
         while True:
             with app.app_context(), session_cleanup():
                 tick(start_turn)
