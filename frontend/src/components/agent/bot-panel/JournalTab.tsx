@@ -1,6 +1,7 @@
 /**
- * A bot's journal: one IST day of the changes it made, such as orders, with how
- * each ended; the answers it gave; and what its model calls spent.
+ * A bot's journal, a tab of its panel: one IST day of the changes it made, such
+ * as orders, with how each ended; the answers it gave; and what its model calls
+ * spent.
  */
 
 import { useQuery } from '@tanstack/react-query'
@@ -17,40 +18,20 @@ import {
   type JournalSpend,
 } from '@/api/agent'
 import { Button } from '@/components/ui/button'
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
 import { callMode, journalDay, journalTime, OUTCOME_LABELS, spendKind } from '@/lib/agent/journal'
 import { type MemoryBot, memoryOwner } from '@/lib/agent/memory'
 import { cn } from '@/lib/utils'
-import { BotAvatar } from './BotAvatar'
-import { formatCost, formatTokens } from './UsageBadge'
+import { formatCost, formatTokens } from '../UsageBadge'
 
-export interface JournalPanelProps {
-  open: boolean
-  bot: MemoryBot | null
-  onOpenChange: (open: boolean) => void
+interface JournalTabProps {
+  bot: MemoryBot
+  /** A chat named in the journal is being opened. */
+  onOpenChat?: () => void
 }
 
-export function JournalPanel({ open, bot, onOpenChange }: JournalPanelProps) {
-  return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-md">
-        {/* Keyed so each bot opens on today. */}
-        {open && bot && (
-          <JournalDays key={memoryOwner(bot)} bot={bot} onClose={() => onOpenChange(false)} />
-        )}
-      </SheetContent>
-    </Sheet>
-  )
-}
-
-function JournalDays({ bot, onClose }: { bot: MemoryBot; onClose: () => void }) {
+/** The bot's days, today first. The panel mounts one per bot, so each opens on today. */
+export function JournalTab({ bot, onOpenChat }: JournalTabProps) {
   const owner = memoryOwner(bot)
   const [day, setDay] = useState<string | null>(null)
   const journal = useQuery({
@@ -61,20 +42,14 @@ function JournalDays({ bot, onClose }: { bot: MemoryBot; onClose: () => void }) 
   const shown = journal.data
 
   return (
-    <>
-      <SheetHeader className="flex-row items-center gap-3 border-b border-border px-5 py-4">
-        <BotAvatar name={bot.name} color={bot.color} faceColor={bot.face_color} shape={bot.shape} />
-        <div className="min-w-0">
-          <SheetTitle className="truncate">{bot.name}'s journal</SheetTitle>
-          <SheetDescription className="text-xs">
-            What it did each day: the changes it made, its answers and what it spent. Times are IST.
-          </SheetDescription>
-        </div>
-      </SheetHeader>
-
+    <div className="space-y-3 pt-3">
+      <p className="px-0.5 text-[12px] leading-4 text-muted-foreground">
+        What {bot.name} did each day: the changes it made, its answers and what it spent. Times are
+        IST.
+      </p>
       <nav
         aria-label="Day"
-        className="flex items-center gap-1 border-b border-border px-3 py-2 text-sm"
+        className="flex items-center gap-1 rounded-lg bg-foreground/[0.03] px-1 py-1 text-sm"
       >
         <Button
           type="button"
@@ -106,22 +81,22 @@ function JournalDays({ bot, onClose }: { bot: MemoryBot; onClose: () => void }) 
         )}
       </nav>
 
-      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
+      <div className="space-y-5 px-0.5">
         {journal.isError ? (
           <p role="alert" className="text-xs text-destructive">
             {agentErrorMessage(journal.error, 'Could not read the journal')}
           </p>
         ) : shown ? (
-          <JournalBody journal={shown} onClose={onClose} />
+          <JournalBody journal={shown} onOpenChat={onOpenChat} />
         ) : (
           <Skeleton className="h-48 w-full" />
         )}
       </div>
-    </>
+    </div>
   )
 }
 
-function JournalBody({ journal, onClose }: { journal: BotJournal; onClose: () => void }) {
+function JournalBody({ journal, onOpenChat }: { journal: BotJournal; onOpenChat?: () => void }) {
   return (
     <>
       <JournalSection
@@ -130,13 +105,13 @@ function JournalBody({ journal, onClose }: { journal: BotJournal; onClose: () =>
         count={journal.calls.length}
       >
         {journal.calls.map((call) => (
-          <CallRow key={call.id} call={call} onClose={onClose} />
+          <CallRow key={call.id} call={call} onOpenChat={onOpenChat} />
         ))}
         {journal.more_calls && <MoreLine />}
       </JournalSection>
       <JournalSection title="Answers" empty="No answers." count={journal.replies.length}>
         {journal.replies.map((reply) => (
-          <ReplyRow key={reply.id} reply={reply} onClose={onClose} />
+          <ReplyRow key={reply.id} reply={reply} onOpenChat={onOpenChat} />
         ))}
         {journal.more_replies && <MoreLine />}
       </JournalSection>
@@ -185,24 +160,24 @@ function ChatLink({
   conversationId,
   chat,
   deleted,
-  onClose,
+  onOpenChat,
 }: {
   conversationId: number | null
   chat: string | null
   deleted?: boolean
-  onClose: () => void
+  onOpenChat?: () => void
 }) {
   if (deleted || conversationId === null) {
     return <span className="text-muted-foreground">a deleted chat</span>
   }
   return (
-    <Link to={`/agent/c/${conversationId}`} onClick={onClose} className="underline">
+    <Link to={`/agent/c/${conversationId}`} onClick={onOpenChat} className="underline">
       {chat || 'Untitled chat'}
     </Link>
   )
 }
 
-function CallRow({ call, onClose }: { call: JournalCall; onClose: () => void }) {
+function CallRow({ call, onOpenChat }: { call: JournalCall; onOpenChat?: () => void }) {
   const mode = callMode(call)
   const refused = call.outcome === 'failed' || call.outcome === 'blocked'
   return (
@@ -222,7 +197,7 @@ function CallRow({ call, onClose }: { call: JournalCall; onClose: () => void }) 
           conversationId={call.conversation_id}
           chat={call.chat}
           deleted={call.chat_deleted}
-          onClose={onClose}
+          onOpenChat={onOpenChat}
         />
         {call.order_ids.length > 0 && <>, order {call.order_ids.join(', ')}</>}
       </p>
@@ -230,12 +205,16 @@ function CallRow({ call, onClose }: { call: JournalCall; onClose: () => void }) 
   )
 }
 
-function ReplyRow({ reply, onClose }: { reply: JournalReply; onClose: () => void }) {
+function ReplyRow({ reply, onOpenChat }: { reply: JournalReply; onOpenChat?: () => void }) {
   return (
     <li className="space-y-0.5 text-xs">
       <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground">
         <span className="tabular-nums">{journalTime(reply.at)}</span>
-        <ChatLink conversationId={reply.conversation_id} chat={reply.chat} onClose={onClose} />
+        <ChatLink
+          conversationId={reply.conversation_id}
+          chat={reply.chat}
+          onOpenChat={onOpenChat}
+        />
       </div>
       <p className="break-words">{reply.text}</p>
       {reply.tools.length > 0 && (

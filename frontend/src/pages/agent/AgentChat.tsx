@@ -90,16 +90,15 @@ import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { ContextReadingPill } from '@/components/agent/ContextReading'
 import { ConversationSidebar } from '@/components/agent/ConversationSidebar'
 import { DeleteBotDialog } from '@/components/agent/DeleteBotDialog'
-import { JournalPanel } from '@/components/agent/JournalPanel'
 import { MemoryPanel } from '@/components/agent/MemoryPanel'
 import { Message } from '@/components/agent/Message'
 import { ModelPicker } from '@/components/agent/ModelPicker'
-import { useIsMobile } from '@/hooks/use-mobile'
 import { QueuedMessages } from '@/components/agent/QueuedMessages'
 import { ConversationUsageBadge, sumUsage } from '@/components/agent/UsageBadge'
 import { VoiceButton } from '@/components/agent/VoiceButton'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { freshName } from '@/lib/agent/botNames'
 import { prefillComposer } from '@/lib/agent/composer'
 import { useComposerCommands } from '@/lib/agent/composerCommands'
@@ -109,7 +108,7 @@ import { hydrateCompaction, hydrateMessages } from '@/lib/agent/hydrate'
 import { BUILTIN_COLOR, freeColor } from '@/lib/agent/mascot/palette'
 import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
 import type { MemoryBot } from '@/lib/agent/memory'
-import type { PanelPage } from '@/lib/agent/panelPages'
+import type { PanelView } from '@/lib/agent/panelPages'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
 import { useChatQueue } from '@/lib/agent/useChatQueue'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
@@ -155,12 +154,11 @@ export default function AgentChat() {
   const [botId, setBotId] = useState<number | null>(routeBot)
   /** The chat's own model, or the one picked for a new chat; null follows its bot. */
   const [chatModel, setChatModel] = useState<number | null>(null)
-  const [panel, setPanel] = useState<{ botId: number | null; page: PanelPage | null } | null>(null)
+  const [panel, setPanel] = useState<({ botId: number | null } & PanelView) | null>(null)
   const [memoryOf, setMemoryOf] = useState<MemoryBot | null>(null)
   const [creatingBot, setCreatingBot] = useState(false)
   const [deletingBot, setDeletingBot] = useState<Bot | null>(null)
   const [archivingBot, setArchivingBot] = useState<Bot | null>(null)
-  const [journalOf, setJournalOf] = useState<MemoryBot | null>(null)
   const [modelError, setModelError] = useState<string | null>(null)
   const [routeError, setRouteError] = useState<string | null>(null)
   // Per turn, not persisted: effort belongs to the question being asked. The
@@ -634,7 +632,7 @@ export default function AgentChat() {
       )
       void queryClient.invalidateQueries({ queryKey: agentQueryKeys.bots(), exact: true })
       handleNewChat(created.id)
-      setPanel({ botId: created.id, page: null })
+      setPanel({ botId: created.id, tab: 'details', pages: [] })
     },
   })
 
@@ -650,7 +648,7 @@ export default function AgentChat() {
 
   const panelOpenFor = (id: number | null) => panel !== null && panel.botId === id
   const togglePanel = (id: number | null) =>
-    setPanel((current) => (current?.botId === id ? null : { botId: id, page: null }))
+    setPanel((current) => (current?.botId === id ? null : { botId: id, tab: 'details', pages: [] }))
 
   // A token per open, so an address the operator has already left cannot land.
   const routeToken = useRef(0)
@@ -751,11 +749,13 @@ export default function AgentChat() {
         onSelect={handleSelectConversation}
         onFocusMessage={setFoundMessage}
         onEditBot={(edited) => {
-          if (edited) setPanel({ botId: edited.id, page: null })
+          if (edited) setPanel({ botId: edited.id, tab: 'details', pages: [] })
           else setCreatingBot(true)
         }}
         onOpenMemory={setMemoryOf}
-        onOpenJournal={setJournalOf}
+        onOpenJournal={(journalBot) =>
+          setPanel({ botId: journalBot.id, tab: 'journal', pages: [] })
+        }
         onDeleteBot={setDeletingBot}
         onArchiveBot={setArchivingBot}
       />
@@ -788,13 +788,6 @@ export default function AgentChat() {
         bot={archivingBot}
         onClose={() => setArchivingBot(null)}
         onArchived={handleBotArchived}
-      />
-      <JournalPanel
-        open={journalOf !== null}
-        bot={journalOf}
-        onOpenChange={(open) => {
-          if (!open) setJournalOf(null)
-        }}
       />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* Chrome spans the surface. Only the reading column is capped. */}
@@ -1023,7 +1016,8 @@ export default function AgentChat() {
           activeId={conversationId}
           running={running && panel.botId === botId}
           state={panel.botId === botId ? mascotState : 'idle'}
-          initialPage={panel.page}
+          view={panel}
+          onViewChange={(view) => setPanel((current) => current && { ...current, ...view })}
           onClose={() => setPanel(null)}
           onOpenMemory={setMemoryOf}
           onSelectChat={(id) => navigate(`/agent/c/${id}`)}
