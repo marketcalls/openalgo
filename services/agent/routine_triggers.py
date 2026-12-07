@@ -37,7 +37,16 @@ SAME_BODY_SECONDS = 60
 _TOKEN_BODY = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
 _SYMBOL = re.compile(r"^[A-Z0-9][A-Z0-9&_.:-]*$")
 _PLAIN = re.compile(r"[^A-Za-z0-9 &_.:/+-]")
-_CREDENTIAL_KEYS = ("token", "secret", "password", "passwd", "apikey", "api_key", "auth", "signature")
+_CREDENTIAL_KEYS = (
+    "token",
+    "secret",
+    "password",
+    "passwd",
+    "apikey",
+    "api_key",
+    "auth",
+    "signature",
+)
 _DEPTH = 6
 _ITEMS = 100
 
@@ -215,7 +224,9 @@ def event_opening(
     name: str, task: str, happened: str, at: datetime, details: Mapping[str, Any]
 ) -> str:
     """The first message of a run an event started; ``happened`` is already plain."""
-    lines = "\n".join(f"{key}: {value}" for key, value in details.items() if value not in ("", None))
+    lines = "\n".join(
+        f"{key}: {value}" for key, value in details.items() if value not in ("", None)
+    )
     return (
         f"[Routine] {name}, started because {happened} at {_ist_label(at)}. Task: {task}\n\n"
         + wrap_outside_event("event", lines or "(no more details)", routine=name)
