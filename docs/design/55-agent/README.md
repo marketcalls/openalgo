@@ -2727,9 +2727,9 @@ open chat stays in view past the first six. A row's "+" starts a new chat with
 that bot; nothing is stored until its first message, which carries `bot_id`.
 A row's "..." button, or a right-click on the row, opens the bot's actions
 (`BotRowMenu.tsx`): Edit profile (its panel), Memory, Journal (its panel on the
-Journal tab), Archive and Delete. Delete asks first in the same dialog as the
-panel's (`DeleteBotDialog.tsx`), and the server moves the bot's chats to the
-built-in bot. The built-in bot's menu has Memory and Journal only.
+Journal tab), Export, Archive and Delete. Delete asks first in the same dialog
+as the panel's (`DeleteBotDialog.tsx`), and the server moves the bot's chats to
+the built-in bot. The built-in bot's menu has Memory, Journal and Export only.
 
 Archive also asks first, then sets `archived` with a `PATCH`, journalled as
 "Archived" or "Restored". An archived bot leaves the sidebar's sections and its
@@ -3002,6 +3002,53 @@ same id starts with none. A section stops at 300 rows and says so.
 | GET | `/bots/<id or builtin>/skills/changes` | the latest 50 skill writes |
 | POST | `/bots/<id or builtin>/skills/changes/<change_id>/undo` | 409 unless it is the latest and the skill is as it left it |
 | GET | `/bots/<id or builtin>/journal?day=` | one IST day (`YYYY-MM-DD`, today by default; 400 after today) |
+
+### A bot as a file
+
+A bot exports to a file and imports from one (`services/agent/bot_file.py`,
+`ExportBotDialog.tsx`, `ImportBotDialog.tsx`), so a trader can keep a bot, move
+it to another install or give it to someone. The file is JSON:
+
+```json
+{"format": "openalgo.bot", "version": 1, "exported_on": "2026-12-07",
+ "bot": {"name": "...", "description": "...", "instructions": "...",
+         "color": "...", "face_color": null, "shape": "star",
+         "toolkits": ["market", "options"],
+         "skills": [{"name": "trade-plan", "description": "Use when ...", "body": "..."}],
+         "memory": "..."}}
+```
+
+- **It is the bot's definition, never its state.** Its ids, model and
+  reasoning, connectors, trading and paper switches, position, chats, journal,
+  memory archive, forgotten phrases and histories never go in. Its notes go in
+  only when Include its memory is ticked, which the dialog offers only when it
+  has some. The built-in bot exports its name, skills and notes. Every text,
+  the bot's name and the download's name included, is masked for secrets on the
+  way out and again on the way in; a skill named like a credential is renamed
+  `redacted-skill-N`, since a masked name is not one an import accepts.
+- **An import keeps only the fields it knows**, checked by the rules a bot made
+  here keeps: the bot's field limits, the skill name, description and body
+  rules (at most 30, no two named alike) and the memory caps. A toolkit this
+  install lacks is dropped, so a tool list only narrows; null stays every tool.
+  A file from a newer version, or one over 1 MB, is refused with the reason.
+- **An imported bot never trades.** Whatever the file says, it arrives with
+  trading and paper off, no model of its own and every connector, since its
+  instructions are someone else's words until the trader has read them.
+- **It lands whole or not at all**: the bot, its skills and its notes in one
+  transaction, each skill and the notes journalled as the trader's with
+  "Imported from a file", so the History and Undo see them like any edit.
+- **The page shows the file before adding it.** Import a file in the New bot
+  dialog sends the file to `/bots/import/check`, which stores nothing and
+  answers with what an import would store; the dialog shows the mascot, name,
+  job, tools, skills, how many lines of notes and the instructions in full,
+  with "It arrives with trading off". Import then opens the new bot's chat and
+  panel, as Create does.
+
+| method | path | purpose |
+| --- | --- | --- |
+| GET | `/bots/<id or builtin>/export?memory=1` | the file, as a download named after the bot; notes only with `memory=1` |
+| POST | `/bots/import/check` | the file as the body; what an import would store, stored nowhere |
+| POST | `/bots/import` | the file as the body; 201 with the new bot, 400 with the reason, 413 over 1 MB |
 
 ## HTTP surface
 

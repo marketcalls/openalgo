@@ -95,6 +95,7 @@ const api = vi.hoisted(() => ({
   created: [] as BotValues[],
   refuseCreate: null as string | null,
   deleted: [] as number[],
+  importedFiles: [] as string[],
 }))
 
 vi.mock('@/lib/agent/stream', async (importOriginal) => ({
@@ -124,6 +125,23 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     const created = { ...DESK, ...values, id: 8, instructions: null, model_id: null }
     api.bots = [...api.bots, created]
     return created
+  },
+  checkBotFile: async () => ({
+    name: 'Night watch',
+    description: 'Watches the close',
+    instructions: 'Flag gaps over 1 percent.',
+    color: 'teal',
+    face_color: null,
+    shape: 'star',
+    toolkits: null,
+    skills: [],
+    memory_lines: 0,
+  }),
+  importBot: async (file: File) => {
+    api.importedFiles.push(file.name)
+    const imported = { ...DESK, id: 9, name: 'Night watch', may_trade: false }
+    api.bots = [...api.bots, imported]
+    return imported
   },
   updateBot: async (id: number, values: BotValues) => {
     api.bots = api.bots.map((bot) => (bot.id === id ? { ...bot, ...values } : bot))
@@ -184,6 +202,7 @@ beforeEach(() => {
   api.created = []
   api.refuseCreate = null
   api.deleted = []
+  api.importedFiles = []
 })
 
 function Address() {
@@ -353,6 +372,30 @@ describe('AgentChat with bots', () => {
     expect(heading()).toHaveTextContent('Scout')
     expect(screen.getByRole('complementary', { name: 'Scout' })).toBeInTheDocument()
     expect(screen.queryByRole('dialog', { name: 'Create a new bot' })).toBeNull()
+  })
+
+  it('imports a bot from a file after showing what it holds, and opens its chat and its panel', async () => {
+    const user = userEvent.setup()
+    renderAt('/agent')
+
+    await user.click(await screen.findByRole('button', { name: 'New bot' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Create a new bot' })
+    await user.upload(
+      within(dialog).getByLabelText('Bot file'),
+      new File(['{}'], 'night-watch.openalgo-bot.json', { type: 'application/json' })
+    )
+
+    const preview = await screen.findByRole('dialog', { name: 'Import a bot' })
+    expect(await within(preview).findByText('Flag gaps over 1 percent.')).toBeInTheDocument()
+    expect(within(preview).getByText('All tools')).toBeInTheDocument()
+    await user.click(within(preview).getByRole('button', { name: 'Import' }))
+
+    await waitFor(() => expect(address()).toHaveTextContent('/agent?bot=9'))
+    expect(api.importedFiles).toEqual(['night-watch.openalgo-bot.json'])
+    expect(api.created).toEqual([])
+    expect(heading()).toHaveTextContent('Night watch')
+    expect(screen.getByRole('complementary', { name: 'Night watch' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Import a bot' })).toBeNull()
   })
 
   it('creates a bot with the name, shape and colour picked in the dialog', async () => {

@@ -126,6 +126,15 @@ def _body(raw: str) -> str:
     return text
 
 
+def checked(name: str, description: str, body: str) -> agent_db.LearnedSkill:
+    """A skill as it would be stored, secrets masked.
+
+    Raises:
+        SkillRefusal: A field breaks the rules a skill the bot writes keeps.
+    """
+    return agent_db.LearnedSkill(checked_name(name), _description(description), _body(body))
+
+
 def _named(skills: list[agent_db.LearnedSkill], name: str) -> agent_db.LearnedSkill:
     for skill in skills:
         if skill.name == name:
