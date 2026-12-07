@@ -19,7 +19,7 @@ want.
 - ``ag_message``         what the UI renders
 - ``ag_queued_message``  a question typed while its chat answered, sent next
 - ``ag_check_back``      a time a bot set to come back to a chat, and what to check
-- ``ag_watch``           a price a bot watches for in a chat
+- ``ag_watch``           a price or an order a bot watches in a chat
 - ``ag_routine``         a task a bot does on a schedule, each run in a chat of its own
 - ``ag_routine_run``     one row a scheduled time of a routine, and how it went
 - ``ag_audit``           append-only record of every mutating tool call
