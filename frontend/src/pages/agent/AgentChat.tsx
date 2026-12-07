@@ -82,6 +82,7 @@ import {
   setConversationModel,
   truncateConversation,
 } from '@/api/agent'
+import { ArchiveBotDialog } from '@/components/agent/ArchiveBotDialog'
 import { BotAvatar } from '@/components/agent/BotAvatar'
 import { BotSidePanel } from '@/components/agent/bot-panel/BotSidePanel'
 import { CreateBotDialog } from '@/components/agent/bot-panel/CreateBotDialog'
@@ -157,6 +158,7 @@ export default function AgentChat() {
   const [memoryOf, setMemoryOf] = useState<MemoryBot | null>(null)
   const [creatingBot, setCreatingBot] = useState(false)
   const [deletingBot, setDeletingBot] = useState<Bot | null>(null)
+  const [archivingBot, setArchivingBot] = useState<Bot | null>(null)
   const [journalOf, setJournalOf] = useState<MemoryBot | null>(null)
   const [modelError, setModelError] = useState<string | null>(null)
   const [routeError, setRouteError] = useState<string | null>(null)
@@ -640,6 +642,11 @@ export default function AgentChat() {
     if (id === botId) setBotId(null)
   }
 
+  const handleBotArchived = (id: number) => {
+    setPanel((current) => (current?.botId === id ? null : current))
+    if (id === botId) handleNewChat(null)
+  }
+
   const panelOpenFor = (id: number | null) => panel !== null && panel.botId === id
   const togglePanel = (id: number | null) =>
     setPanel((current) => (current?.botId === id ? null : { botId: id, page: null }))
@@ -735,6 +742,7 @@ export default function AgentChat() {
         onOpenMemory={setMemoryOf}
         onOpenJournal={setJournalOf}
         onDeleteBot={setDeletingBot}
+        onArchiveBot={setArchivingBot}
       />
       <MemoryPanel
         open={memoryOf !== null}
@@ -760,6 +768,11 @@ export default function AgentChat() {
         builtinName={botListing.data?.builtin.name ?? 'OpenAlgo'}
         onClose={() => setDeletingBot(null)}
         onDeleted={handleBotDeleted}
+      />
+      <ArchiveBotDialog
+        bot={archivingBot}
+        onClose={() => setArchivingBot(null)}
+        onArchived={handleBotArchived}
       />
       <JournalPanel
         open={journalOf !== null}

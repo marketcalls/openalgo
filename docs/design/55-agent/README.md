@@ -215,9 +215,10 @@ reached existing installs already on: see **External data (MCP)**.
 ### `ag_bot`
 
 `id`, `user_id` (indexed), `name`, `description`, `instructions`, `color`,
-`model_id` (null: the default model), `reasoning_effort` (null: the model row's
+`face_color` and `shape` (null: a cut-out face, the candle), `model_id` (null:
+the default model), `reasoning_effort` (null: the model row's
 own), `toolkits` and `connectors` (JSON lists; null: every one), `may_trade`,
-`paper`, `position`, `created_at`, `updated_at`. See **Bots**.
+`paper`, `archived`, `position`, `created_at`, `updated_at`. See **Bots**.
 
 ### `ag_bot_change`
 
@@ -2725,10 +2726,18 @@ on screen is always open. Six chats show, the rest behind "Show all", and the
 open chat stays in view past the first six. A row's "+" starts a new chat with
 that bot; nothing is stored until its first message, which carries `bot_id`.
 A row's "..." button, or a right-click on the row, opens the bot's actions
-(`BotRowMenu.tsx`): Edit profile (its panel), Memory, Journal and Delete. Delete
-asks first in the same dialog as the panel's (`DeleteBotDialog.tsx`), and the
-server moves the bot's chats to the built-in bot. The built-in bot's menu has
-Memory and Journal only.
+(`BotRowMenu.tsx`): Edit profile (its panel), Memory, Journal, Archive and
+Delete. Delete asks first in the same dialog as the panel's
+(`DeleteBotDialog.tsx`), and the server moves the bot's chats to the built-in
+bot. The built-in bot's menu has Memory and Journal only.
+
+Archive also asks first, then sets `archived` with a `PATCH`, journalled as
+"Archived" or "Restored". An archived bot leaves the sidebar's sections and its
+chats stay with it; a turn in one of them, a new chat naming it and an empty
+chat under it are refused with 409 (kind `config`) and the way back. "N
+archived" at the foot of the sidebar lists them (`ArchivedBots.tsx`), each with
+Restore and Delete. Archiving the bot of the chat on screen starts a new chat
+with the built-in bot.
 
 The header names the chat's bot and opens its panel, 320 pixels beside the
 chat; under 768 pixels it covers the chat instead. It slides in from the edge

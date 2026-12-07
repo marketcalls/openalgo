@@ -125,6 +125,10 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     api.bots = [...api.bots, created]
     return created
   },
+  updateBot: async (id: number, values: BotValues) => {
+    api.bots = api.bots.map((bot) => (bot.id === id ? { ...bot, ...values } : bot))
+    return api.bots.find((bot) => bot.id === id)
+  },
   deleteBot: async (id: number) => {
     api.deleted.push(id)
     api.bots = api.bots.filter((bot) => bot.id !== id)
@@ -406,6 +410,25 @@ describe('AgentChat with bots', () => {
     expect(screen.queryByRole('complementary', { name: 'Options desk' })).toBeNull()
     expect(heading()).toHaveTextContent('OpenAlgo')
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Options desk' })).toBeNull())
+  })
+
+  it('archives a bot after asking, and leaves its chat for a new one with the built-in bot', async () => {
+    const user = userEvent.setup()
+    renderAt('/agent/c/42')
+
+    await user.click(await headerBot('Options desk'))
+    await user.click(screen.getByRole('button', { name: 'Actions for Options desk' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Archive' }))
+    const confirm = await screen.findByRole('dialog', { name: 'Archive Options desk?' })
+    expect(confirm).toHaveTextContent('every chat is kept')
+    await user.click(within(confirm).getByRole('button', { name: 'Archive' }))
+
+    await waitFor(() => expect(address()).toHaveTextContent(/^\/agent$/))
+    expect(api.bots[0]).toMatchObject({ id: 7, archived: true })
+    expect(screen.queryByRole('complementary', { name: 'Options desk' })).toBeNull()
+    expect(heading()).toHaveTextContent('OpenAlgo')
+    expect(await screen.findByRole('button', { name: '1 archived' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Options desk' })).toBeNull()
   })
 
   it("opens the chat's bot from the header, and closes it from there too", async () => {
