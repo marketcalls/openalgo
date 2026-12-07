@@ -129,14 +129,14 @@ function JournalBody({ journal, onClose }: { journal: BotJournal; onClose: () =>
         empty="No orders or other changes."
         count={journal.calls.length}
       >
-        {journal.calls.map((call, index) => (
-          <CallRow key={`${call.at}-${index}`} call={call} onClose={onClose} />
+        {journal.calls.map((call) => (
+          <CallRow key={call.id} call={call} onClose={onClose} />
         ))}
         {journal.more_calls && <MoreLine />}
       </JournalSection>
       <JournalSection title="Answers" empty="No answers." count={journal.replies.length}>
-        {journal.replies.map((reply, index) => (
-          <ReplyRow key={`${reply.at}-${index}`} reply={reply} onClose={onClose} />
+        {journal.replies.map((reply) => (
+          <ReplyRow key={reply.id} reply={reply} onClose={onClose} />
         ))}
         {journal.more_replies && <MoreLine />}
       </JournalSection>

@@ -55,7 +55,7 @@ import {
   Settings2,
   Trash2,
 } from 'lucide-react'
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   type AgentSurface,
   agentErrorMessage,
@@ -570,6 +570,88 @@ interface BotSectionProps {
   onDelete: (conversation: Conversation) => void
 }
 
+type SectionActionsProps = Pick<
+  BotSectionProps,
+  'section' | 'busy' | 'onNewChat' | 'onEditBot' | 'onOpenMemory' | 'onOpenJournal'
+>
+
+function SectionActions({
+  section,
+  busy,
+  onNewChat,
+  onEditBot,
+  onOpenMemory,
+  onOpenJournal,
+}: SectionActionsProps) {
+  const bot = section.bot
+  const opened = { id: section.id, name: section.name, color: section.color }
+  return (
+    <>
+      {onEditBot && bot && (
+        <SectionAction
+          label={`${section.name} settings`}
+          title="Bot settings"
+          disabled={busy}
+          onClick={() => onEditBot(bot)}
+        >
+          <Settings2 className="h-3.5 w-3.5" aria-hidden />
+        </SectionAction>
+      )}
+      {onOpenMemory && (
+        <SectionAction
+          label={`${section.name} memory`}
+          title="Memory"
+          onClick={() => onOpenMemory(opened)}
+        >
+          <Brain className="h-3.5 w-3.5" aria-hidden />
+        </SectionAction>
+      )}
+      {onOpenJournal && (
+        <SectionAction
+          label={`${section.name} journal`}
+          title="Journal"
+          onClick={() => onOpenJournal(opened)}
+        >
+          <NotebookText className="h-3.5 w-3.5" aria-hidden />
+        </SectionAction>
+      )}
+      <SectionAction
+        label={`New chat with ${section.name}`}
+        title="New chat"
+        disabled={busy}
+        onClick={() => onNewChat(section.id)}
+      >
+        <Plus className="h-3.5 w-3.5" aria-hidden />
+      </SectionAction>
+    </>
+  )
+}
+
+interface SectionActionProps {
+  label: string
+  title: string
+  disabled?: boolean
+  onClick: () => void
+  children: ReactNode
+}
+
+function SectionAction({ label, title, disabled, onClick, children }: SectionActionProps) {
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-sm"
+      className={cn('size-7 text-muted-foreground', ON_HOVER)}
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={label}
+      title={title}
+    >
+      {children}
+    </Button>
+  )
+}
+
 function BotSection({
   section,
   open,
@@ -634,62 +716,14 @@ function BotSection({
             <Loader2 className="h-3 w-3 shrink-0 animate-spin text-muted-foreground" aria-hidden />
           )}
         </button>
-        {onEditBot && section.bot && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className={cn('size-7 text-muted-foreground', ON_HOVER)}
-            onClick={() => section.bot && onEditBot(section.bot)}
-            disabled={busy}
-            aria-label={`${section.name} settings`}
-            title="Bot settings"
-          >
-            <Settings2 className="h-3.5 w-3.5" aria-hidden />
-          </Button>
-        )}
-        {onOpenMemory && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className={cn('size-7 text-muted-foreground', ON_HOVER)}
-            onClick={() =>
-              onOpenMemory({ id: section.id, name: section.name, color: section.color })
-            }
-            aria-label={`${section.name} memory`}
-            title="Memory"
-          >
-            <Brain className="h-3.5 w-3.5" aria-hidden />
-          </Button>
-        )}
-        {onOpenJournal && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className={cn('size-7 text-muted-foreground', ON_HOVER)}
-            onClick={() =>
-              onOpenJournal({ id: section.id, name: section.name, color: section.color })
-            }
-            aria-label={`${section.name} journal`}
-            title="Journal"
-          >
-            <NotebookText className="h-3.5 w-3.5" aria-hidden />
-          </Button>
-        )}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          className={cn('size-7 text-muted-foreground', ON_HOVER)}
-          onClick={() => onNewChat(section.id)}
-          disabled={busy}
-          aria-label={`New chat with ${section.name}`}
-          title="New chat"
-        >
-          <Plus className="h-3.5 w-3.5" aria-hidden />
-        </Button>
+        <SectionActions
+          section={section}
+          busy={busy}
+          onNewChat={onNewChat}
+          onEditBot={onEditBot}
+          onOpenMemory={onOpenMemory}
+          onOpenJournal={onOpenJournal}
+        />
       </div>
 
       {open && (

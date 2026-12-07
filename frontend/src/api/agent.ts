@@ -1887,6 +1887,8 @@ export type JournalOutcome = 'done' | 'failed' | 'blocked' | 'approved' | 'decli
 
 /** A tool call that changes something, such as an order, or the trader's answer to one. */
 export interface JournalCall {
+  /** The audit row's id. */
+  id: number
   at: string
   tool: string
   /** Its arguments on one line, order fields first. */
@@ -1902,6 +1904,8 @@ export interface JournalCall {
 }
 
 export interface JournalReply {
+  /** The message's id. */
+  id: number
   at: string
   conversation_id: number
   chat: string | null

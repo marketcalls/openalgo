@@ -3630,6 +3630,7 @@ def usage_since(since: datetime) -> dict[str, UsageTotals] | None:
 class JournalCall:
     """One ``result`` or ``decision`` row of a bot's mutating tool calls."""
 
+    id: int
     at: datetime
     phase: str
     tool: str
@@ -3645,6 +3646,7 @@ class JournalCall:
 class JournalReply:
     """One answer a bot gave, cut to :data:`JOURNAL_REPLY_CHARS`."""
 
+    id: int
     at: datetime
     conversation_id: int
     title: str | None
@@ -3692,6 +3694,7 @@ def journal_calls(
     )
     return [
         JournalCall(
+            id=row.id,
             at=row.ts,
             phase=row.phase,
             tool=row.tool,
@@ -3712,6 +3715,7 @@ def journal_replies(
     """A bot's answers in ``[start, end)`` (naive UTC), oldest first."""
     rows = (
         db_session.query(
+            AgMessage.id,
             AgMessage.created_at,
             AgMessage.conversation_id,
             AgConversation.title,
@@ -3732,9 +3736,14 @@ def journal_replies(
     )
     return [
         JournalReply(
-            at=at, conversation_id=conversation_id, title=title, content=content or "", tools=tools
+            id=message_id,
+            at=at,
+            conversation_id=conversation_id,
+            title=title,
+            content=content or "",
+            tools=tools,
         )
-        for at, conversation_id, title, content, tools in rows
+        for message_id, at, conversation_id, title, content, tools in rows
     ]
 
 

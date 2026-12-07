@@ -85,6 +85,12 @@ def spent(chat: int, moment: datetime, kind: str = usage_ledger.TURN, **fields: 
     moved(agent_db.AgUsage, agent_db.AgUsage.ts, row.id, moment)
 
 
+def paper_of(row_id: int | None) -> object:
+    row = agent_db.db_session.get(agent_db.AgAudit, row_id)
+    assert row is not None
+    return row.paper
+
+
 def day_of(bot_id: int | None, day: date = DAY, user: str = USER) -> journal.Day:
     found = journal.read(user, bot_id, day)
     assert found is not None
@@ -113,8 +119,7 @@ class TestStamps:
                 "place_order", approved=True, args=ORDER, conversation_id=chat
             )
 
-        papers = {row.id: row.paper for row in agent_db.db_session.query(agent_db.AgAudit).all()}
-        assert (papers[live], papers[paper], papers[decided]) == (False, True, None)
+        assert (paper_of(live), paper_of(paper), paper_of(decided)) == (False, True, None)
 
     def test_a_mode_that_cannot_be_read_leaves_paper_unknown_and_keeps_the_row(
         self, monkeypatch: pytest.MonkeyPatch

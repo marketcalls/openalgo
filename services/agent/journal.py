@@ -39,6 +39,7 @@ DECLINED = "declined"
 class Call:
     """A tool call that changes something, or the trader's answer to one."""
 
+    id: int
     at: datetime
     tool: str
     line: str
@@ -54,6 +55,7 @@ class Call:
 class Reply:
     """One answer, cut to :data:`REPLY_CHARS`, with the tools it used."""
 
+    id: int
     at: datetime
     conversation_id: int
     chat: str | None
@@ -162,6 +164,7 @@ def read(user_id: str, bot_id: int | None, day: date) -> Day | None:
         next=None if day >= today() else day + timedelta(days=1),
         calls=[
             Call(
+                id=call.id,
                 at=call.at,
                 tool=call.tool,
                 line=args_line(call.args),
@@ -178,6 +181,7 @@ def read(user_id: str, bot_id: int | None, day: date) -> Day | None:
         more_calls=len(calls) > ROWS,
         replies=[
             Reply(
+                id=reply.id,
                 at=reply.at,
                 conversation_id=reply.conversation_id,
                 chat=reply.title,
@@ -202,6 +206,7 @@ def to_dict(day: Day) -> dict[str, Any]:
         "next": day.next.isoformat() if day.next else None,
         "calls": [
             {
+                "id": call.id,
                 "at": _utc(call.at),
                 "tool": call.tool,
                 "line": call.line,
@@ -217,6 +222,7 @@ def to_dict(day: Day) -> dict[str, Any]:
         "more_calls": day.more_calls,
         "replies": [
             {
+                "id": reply.id,
                 "at": _utc(reply.at),
                 "conversation_id": reply.conversation_id,
                 "chat": reply.chat,

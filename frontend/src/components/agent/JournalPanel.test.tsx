@@ -5,6 +5,7 @@ import { render, screen, userEvent, within } from '@/test/test-utils'
 import { JournalPanel } from './JournalPanel'
 
 const ORDER: JournalCall = {
+  id: 1,
   at: '2026-12-04T03:45:00+00:00',
   tool: 'place_order',
   line: 'action=BUY quantity=50 symbol=NIFTY24DECFUT exchange=NFO',
@@ -73,6 +74,7 @@ describe('the journal', () => {
       calls: [ORDER],
       replies: [
         {
+          id: 41,
           at: '2026-12-04T03:46:00+00:00',
           conversation_id: 12,
           chat: 'Morning plan',
@@ -131,7 +133,14 @@ describe('the journal', () => {
       next: null,
       calls: [
         ORDER,
-        { ...ORDER, outcome: 'blocked', conversation_id: null, chat: null, chat_deleted: true },
+        {
+          ...ORDER,
+          id: 2,
+          outcome: 'blocked',
+          conversation_id: null,
+          chat: null,
+          chat_deleted: true,
+        },
       ],
     })
     const user = userEvent.setup()
