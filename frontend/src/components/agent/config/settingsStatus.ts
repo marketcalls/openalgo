@@ -1,4 +1,10 @@
-import type { AgentModel, ChatGptStatus, VoiceConfig, WebSearchConfig } from '@/api/agent'
+import type {
+  AgentModel,
+  ChannelListing,
+  ChatGptStatus,
+  VoiceConfig,
+  WebSearchConfig,
+} from '@/api/agent'
 import type { EngineSnapshot } from '@/api/agentEngines'
 import type { McpConnector } from '@/api/agentMcp'
 import { CHAT_ENGINES, isEngineModel } from '@/lib/agent/engines'
@@ -96,6 +102,17 @@ export function modelsStatus(models: AgentModel[] | undefined): {
 }
 
 /** `analyzeMode` is null while the platform's mode is unknown. */
+/** The Telegram chat app's line: the account it is paired with, or what pairing needs. */
+export function telegramStatus(listing: ChannelListing | undefined, failed: boolean): RowStatus {
+  if (failed) return { tone: 'attention', text: 'Could not read the chat apps' }
+  if (!listing) return { tone: null, text: 'Checking' }
+  const paired = listing.channels.find((channel) => channel.kind === 'telegram')
+  if (paired) return { tone: 'ready', text: `Paired · ${paired.label}` }
+  if (!listing.telegram.running)
+    return { tone: 'attention', text: "Not paired · Start OpenAlgo's Telegram bot first" }
+  return { tone: null, text: 'Not paired' }
+}
+
 export function tradingStatus(enabled: boolean, analyzeMode: boolean | null): RowStatus {
   if (!enabled) return { tone: null, text: 'Off' }
   if (analyzeMode === false)

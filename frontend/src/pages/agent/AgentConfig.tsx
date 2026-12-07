@@ -28,23 +28,24 @@ import {
   listModels,
 } from '@/api/agent'
 import { BackupModelRow } from '@/components/agent/config/BackupModelRow'
+import { ChatAppsGroup } from '@/components/agent/config/ChatAppsGroup'
 import { ChatGptSubscriptionPanel } from '@/components/agent/config/ChatGptSubscriptionPanel'
 import { chatGptPanelState } from '@/components/agent/config/chatGptSignIn'
 import { EngineRows } from '@/components/agent/config/EnginesPanel'
 import { McpPanel } from '@/components/agent/config/McpPanel'
+import { MemoryNoticeRow } from '@/components/agent/config/MemoryNoticeRow'
 import { ProviderCatalogPanel } from '@/components/agent/config/ProviderCatalogPanel'
+import { QuickModelRow } from '@/components/agent/config/QuickModelRow'
 import { RegisteredModelsTable } from '@/components/agent/config/RegisteredModelsTable'
 import { SettingsGroup, SettingsItem } from '@/components/agent/config/SettingsList'
+import { ShowUsageRow } from '@/components/agent/config/ShowUsageRow'
+import { SpendLimitRow } from '@/components/agent/config/SpendLimitRow'
 import {
   chatGptStatus,
   modelsStatus,
   voiceStatus,
   webSearchStatus,
 } from '@/components/agent/config/settingsStatus'
-import { MemoryNoticeRow } from '@/components/agent/config/MemoryNoticeRow'
-import { QuickModelRow } from '@/components/agent/config/QuickModelRow'
-import { ShowUsageRow } from '@/components/agent/config/ShowUsageRow'
-import { SpendLimitRow } from '@/components/agent/config/SpendLimitRow'
 import { TradingRow } from '@/components/agent/config/TradingRow'
 import { VoicePanel } from '@/components/agent/config/VoicePanel'
 import { WebSearchPanel } from '@/components/agent/config/WebSearchPanel'
@@ -184,6 +185,9 @@ export default function AgentConfig() {
               <SettingsGroup label="Trading">
                 <TradingRow />
               </SettingsGroup>
+            </Section>
+            <Section name="Chat apps">
+              <ChatAppsGroup />
             </Section>
             <Section name="Connectors">
               <McpPanel />

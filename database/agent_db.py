@@ -23,6 +23,7 @@ want.
 - ``ag_routine``         a task a bot does on a schedule, each run in a chat of its own
 - ``ag_routine_run``     one row a scheduled time of a routine, and how it went
 - ``ag_inbox``           one line per unattended turn that ended or could not start
+- ``ag_channel``         a chat app the trader talks to their bots from, once paired
 - ``ag_audit``           append-only record of every mutating tool call
 - ``ag_usage``           append-only record of what each answer and summary cost
 - ``ag_engine``          per engine CLI: the program path override and its switches
@@ -678,6 +679,41 @@ class AgInbox(Base):
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
     )
     read_at = Column(DateTime, nullable=True)
+
+
+CHANNEL_KINDS = ("telegram",)
+
+
+class AgChannel(Base):
+    """A chat app the trader talks to their bots from, paired with a one-time code.
+
+    A trader has at most one of each ``kind``, and an account in the app
+    (``external_id``, such as a Telegram user id) belongs to one trader only.
+    Messages are taken only from ``chat_id``, the private chat it paired in.
+    ``bot_id`` (None for the built-in bot) and ``conversation_id`` are where
+    its next message goes. ``trading`` lets its turns use the order tools;
+    it is off until the trader turns it on.
+    """
+
+    __tablename__ = "ag_channel"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(String(80), nullable=False)
+    kind = Column(String(16), nullable=False)
+    external_id = Column(String(64), nullable=False)
+    chat_id = Column(String(64), nullable=False)
+    label = Column(String(120), nullable=False, default="")
+    bot_id = Column(Integer, nullable=True)
+    conversation_id = Column(Integer, nullable=True)
+    trading = Column(Boolean, nullable=False, default=False)
+    created_at = Column(
+        DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+    )
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "kind", name="uq_ag_channel_owner"),
+        UniqueConstraint("kind", "external_id", name="uq_ag_channel_account"),
+    )
 
 
 class AgRoutine(Base):
@@ -2986,6 +3022,9 @@ def delete_bot(bot_id: int, user_id: str) -> tuple[bool, str | None]:
             db_session.query(owned).filter_by(bot_id=bot_id, user_id=user_id).delete(
                 synchronize_session=False
             )
+        db_session.query(AgChannel).filter_by(bot_id=bot_id, user_id=user_id).update(
+            {AgChannel.bot_id: None, AgChannel.conversation_id: None}, synchronize_session=False
+        )
         db_session.delete(row)
         db_session.commit()
         return True, None
@@ -3272,6 +3311,9 @@ def delete_conversation(conversation_id: int, user_id: str) -> tuple[bool, str |
             db_session.query(owned).filter(owned.conversation_id == conversation_id).delete(
                 synchronize_session=False
             )
+        db_session.query(AgChannel).filter(AgChannel.conversation_id == conversation_id).update(
+            {AgChannel.conversation_id: None}, synchronize_session=False
+        )
         db_session.delete(row)
         db_session.commit()
         return True, None
@@ -5524,3 +5566,131 @@ def undo_skill_change(user_id: str, bot_id: int, change_id: int) -> tuple[bool, 
         db_session.rollback()
         logger.exception("Could not undo a skill change of agent bot %s", bot_id)
         return False, "Could not undo the change"
+
+
+# ---------------------------------------------------------------------------
+# Chat apps
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ChannelAccount:
+    """The account a chat app message came from, as the app names it."""
+
+    kind: str
+    external_id: str
+    chat_id: str
+    label: str
+
+
+def channel_to_dict(row: AgChannel) -> dict:
+    return {
+        "kind": row.kind,
+        "label": row.label,
+        "bot_id": row.bot_id,
+        "conversation_id": row.conversation_id,
+        "trading": bool(row.trading),
+        "created_at": _iso(row.created_at),
+    }
+
+
+def pair_channel(user_id: str, account: ChannelAccount) -> dict | None:
+    """Pair ``account`` with the trader, replacing either side's earlier pairing.
+
+    Returns:
+        The pairing, or None when it could not be stored.
+    """
+    if account.kind not in CHANNEL_KINDS:
+        raise ValueError(f"Unknown chat app {account.kind!r}")
+    try:
+        db_session.query(AgChannel).filter(
+            AgChannel.kind == account.kind,
+            or_(AgChannel.user_id == user_id, AgChannel.external_id == account.external_id),
+        ).delete(synchronize_session=False)
+        row = AgChannel(
+            user_id=user_id,
+            kind=account.kind,
+            external_id=account.external_id,
+            chat_id=account.chat_id,
+            label=account.label[:120],
+        )
+        db_session.add(row)
+        db_session.commit()
+        return channel_to_dict(row)
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not pair a %s account", account.kind)
+        return None
+
+
+def channels_of(user_id: str) -> list[dict] | None:
+    """The trader's paired chat apps; None when the read failed."""
+    try:
+        rows = (
+            db_session.query(AgChannel)
+            .filter(AgChannel.user_id == user_id)
+            .order_by(AgChannel.kind)
+            .all()
+        )
+        return [channel_to_dict(row) for row in rows]
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the chat apps of %s", user_id)
+        return None
+
+
+def channel_owner(kind: str, external_id: str, chat_id: str) -> str | None:
+    """The trader an account in a chat app is paired with, in the chat it paired in.
+
+    Raises:
+        SQLAlchemyError: The read failed.
+    """
+    row = (
+        db_session.query(AgChannel.user_id)
+        .filter(
+            AgChannel.kind == kind,
+            AgChannel.external_id == external_id,
+            AgChannel.chat_id == chat_id,
+        )
+        .first()
+    )
+    return None if row is None else str(row.user_id)
+
+
+def unpair_channel(user_id: str, kind: str) -> bool | None:
+    """Remove the trader's pairing with ``kind``: whether there was one, None on failure."""
+    try:
+        removed = (
+            db_session.query(AgChannel)
+            .filter(AgChannel.user_id == user_id, AgChannel.kind == kind)
+            .delete(synchronize_session=False)
+        )
+        db_session.commit()
+        return removed > 0
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not unpair %s for %s", kind, user_id)
+        return None
+
+
+def unpair_account(kind: str, external_id: str) -> str | None:
+    """Remove an account's pairing, as asked from the app; the trader it had, or None.
+
+    Raises:
+        SQLAlchemyError: The write failed.
+    """
+    try:
+        row = (
+            db_session.query(AgChannel)
+            .filter(AgChannel.kind == kind, AgChannel.external_id == external_id)
+            .first()
+        )
+        if row is None:
+            return None
+        user_id = str(row.user_id)
+        db_session.delete(row)
+        db_session.commit()
+        return user_id
+    except SQLAlchemyError:
+        db_session.rollback()
+        raise

@@ -916,6 +916,8 @@ class TelegramBotService:
                 self.application.add_handler(CommandHandler("help", self.cmd_help))
                 self.application.add_handler(CommandHandler("link", self.cmd_link))
                 self.application.add_handler(CommandHandler("unlink", self.cmd_unlink))
+                self.application.add_handler(CommandHandler("pair", self.cmd_pair))
+                self.application.add_handler(CommandHandler("unpair", self.cmd_unpair))
                 self.application.add_handler(CommandHandler("status", self.cmd_status))
                 self.application.add_handler(CommandHandler("orderbook", self.cmd_orderbook))
                 self.application.add_handler(CommandHandler("tradebook", self.cmd_tradebook))
@@ -1265,6 +1267,10 @@ class TelegramBotService:
 /unlink - Unlink your account
 /status - Check connection status
 
+*Chat with your bots:*
+/pair `<code>` - Pair with your agent (make the code in OpenAlgo: Agent, Settings, Chat apps)
+/unpair - End the pairing
+
 *Trading Information:*
 /orderbook - View open orders
 /tradebook - View executed trades
@@ -1413,6 +1419,45 @@ class TelegramBotService:
             )
 
         log_command(user.id, "unlink", update.effective_chat.id)
+
+    async def cmd_pair(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Handle /pair: pair this account with the trader's agent, with a code from OpenAlgo."""
+        from services.agent import telegram_chat
+
+        user, chat, message = update.effective_user, update.effective_chat, update.message
+        if user is None or chat is None or message is None:
+            return
+        label = telegram_chat.label_of(user.username, user.full_name, user.id)
+        try:
+            reply = await self._in_app_world(
+                telegram_chat.pair_reply,
+                str(user.id),
+                str(chat.id),
+                chat.type,
+                label,
+                " ".join(context.args or []),
+                timeout=15,
+            )
+        except Exception:
+            logger.exception("Could not pair a Telegram account")
+            reply = "OpenAlgo could not pair this account. Try again in a moment."
+        await message.reply_text(reply)
+        log_command(user.id, "pair", chat.id)
+
+    async def cmd_unpair(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Handle /unpair: this account no longer reaches the trader's agent."""
+        from services.agent import telegram_chat
+
+        user, chat, message = update.effective_user, update.effective_chat, update.message
+        if user is None or chat is None or message is None:
+            return
+        try:
+            reply = await self._in_app_world(telegram_chat.unpair_reply, str(user.id), timeout=15)
+        except Exception:
+            logger.exception("Could not unpair a Telegram account")
+            reply = telegram_chat.NOT_UNPAIRED
+        await message.reply_text(reply)
+        log_command(user.id, "unpair", chat.id)
 
     async def cmd_status(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Handle /status command"""
