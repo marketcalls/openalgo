@@ -719,10 +719,14 @@ class AgChannel(Base):
 
 
 class AgRoutine(Base):
-    """A task a bot does on a schedule, each run in a new chat of its own.
+    """A task a bot does each time its trigger comes, each run in a new chat of its own.
 
-    ``schedule`` is :class:`services.agent.routine_schedule.Schedule` as JSON.
-    ``failures`` counts the runs in a row that failed to start, and
+    ``trigger`` is ``schedule``, ``webhook`` or ``event``, set when it is made.
+    ``schedule`` is :class:`services.agent.routine_schedule.Schedule` as JSON
+    for a scheduled routine, and empty for the others. ``event`` is what an
+    event routine waits for, ``{"on", "symbol"}``. ``webhook_hash`` is the
+    SHA-256 of a webhook routine's address token; the token itself is never
+    stored. ``failures`` counts the runs in a row that failed to start, and
     ``failed_at`` is when the last did, which spaces out the next. ``bot_id``
     None is the built-in bot. ``options`` holds the switches its turns ask
     for (``web_search``, ``trading_enabled``).
@@ -730,7 +734,8 @@ class AgRoutine(Base):
     SECURITY: ``search_words`` are the only words a run's web searches are
     built from, so they hold only what the trader typed: the task typed on the
     Routines page, or the trader's messages in the chat where a bot set the
-    task. Never a task a model wrote.
+    task. Never a task a model wrote, nor the words of a webhook call or an
+    event that started a run.
     """
 
     __tablename__ = "ag_routine"
@@ -742,6 +747,9 @@ class AgRoutine(Base):
     task = Column(Text, nullable=False)
     search_words = Column(Text, nullable=True)
     schedule = Column(JSON, nullable=False)
+    trigger = Column(String(10), nullable=False, default="schedule", server_default="schedule")
+    event = Column(JSON, nullable=True)
+    webhook_hash = Column(String(64), nullable=True)
     enabled = Column(Boolean, nullable=False, default=True, server_default=true())
     options = Column(JSON, nullable=True)
     failures = Column(Integer, nullable=False, default=0, server_default="0")
@@ -753,13 +761,19 @@ class AgRoutine(Base):
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
     )
 
+    __table_args__ = (Index("ix_ag_routine_webhook_hash", "webhook_hash", unique=True),)
+
 
 class AgRoutineRun(Base):
-    """One scheduled time of a routine, or one Run now, and how it went.
+    """One scheduled time of a routine, one call or event, or one Run now, and how it went.
 
     Unique on the routine and the time it was for, so a time is run at most
-    once whatever brings it back. ``status``: ``starting``, ``started``,
-    ``failed``, ``missed`` or ``skipped``.
+    once whatever brings it back, and on the routine and ``delivery``, so a
+    call or event delivered twice runs once. ``source``: ``schedule``,
+    ``manual``, ``webhook`` or ``event``. ``status``: ``waiting`` (a call or
+    event the clock has yet to start), ``starting``, ``started``, ``failed``,
+    ``missed`` or ``skipped``. ``opening`` is a waiting run's first message,
+    kept until it starts.
     """
 
     __tablename__ = "ag_routine_run"
@@ -775,6 +789,9 @@ class AgRoutineRun(Base):
     scheduled_for = Column(DateTime, nullable=False)
     status = Column(String(12), nullable=False)
     manual = Column(Boolean, nullable=False, default=False, server_default=false())
+    source = Column(String(10), nullable=False, default="schedule", server_default="schedule")
+    delivery = Column(String(80), nullable=True)
+    opening = Column(Text, nullable=True)
     conversation_id = Column(Integer, nullable=True)
     outcome = Column(String(300), nullable=True)
     created_at = Column(
@@ -783,6 +800,7 @@ class AgRoutineRun(Base):
 
     __table_args__ = (
         UniqueConstraint("routine_id", "scheduled_for", name="uq_ag_routine_run_time"),
+        Index("ix_ag_routine_run_delivery", "routine_id", "delivery", unique=True),
     )
 
 
@@ -4303,18 +4321,26 @@ def fail_interrupted_check_backs(outcome: str) -> int:
 
 ROUTINES_PER_BOT = 20
 ROUTINE_NOT_FOUND = "Routine not found"
-ROUTINE_RUN_STATUSES = ("starting", "started", "failed", "missed", "skipped")
+ROUTINE_RUN_STATUSES = ("waiting", "starting", "started", "failed", "missed", "skipped")
+ROUTINE_TRIGGERS = ("schedule", "webhook", "event")
+ROUTINE_RUN_SOURCES = ("schedule", "manual", "webhook", "event")
+#: The run sources an outside call or event starts.
+CALLED_SOURCES = ("webhook", "event")
 #: The newest runs a routine keeps.
 ROUTINE_RUNS_KEPT = 200
 
 
 def routine_to_dict(row: AgRoutine) -> dict:
+    trigger = row.trigger or "schedule"
     return {
         "id": row.id,
         "bot_id": row.bot_id,
         "name": row.name,
         "task": row.task,
-        "schedule": row.schedule,
+        "trigger": trigger,
+        "schedule": row.schedule if trigger == "schedule" else None,
+        "event": row.event if trigger == "event" else None,
+        "has_address": row.webhook_hash is not None,
         "enabled": bool(row.enabled),
         "options": row.options or {},
         "failures": row.failures or 0,
@@ -4330,6 +4356,7 @@ def routine_run_to_dict(row: AgRoutineRun) -> dict:
         "scheduled_for": _iso(row.scheduled_for),
         "status": row.status,
         "manual": bool(row.manual),
+        "source": row.source or ("manual" if row.manual else "schedule"),
         "conversation_id": row.conversation_id,
         "outcome": row.outcome,
         "created_at": _iso(row.created_at),
@@ -4377,7 +4404,10 @@ def get_routine(routine_id: int, user_id: str) -> dict | None:
 def create_routine(
     user_id: str, bot_id: int | None, values: Mapping[str, Any]
 ) -> tuple[dict | None, str | None]:
-    """Store a routine of ``values`` (name, task, schedule, enabled, options), already checked.
+    """Store a routine of ``values``, already checked.
+
+    ``values``: name, task, trigger, schedule or event, enabled, options, and
+    ``webhook_hash`` for a webhook routine.
 
     Returns:
         ``(payload, error)``. Exactly one of the two is not None.
@@ -4396,7 +4426,10 @@ def create_routine(
             name=values["name"],
             task=values["task"],
             search_words=values.get("search_words") or None,
-            schedule=dict(values["schedule"]),
+            trigger=values.get("trigger", "schedule"),
+            schedule=dict(values.get("schedule") or {}),
+            event=dict(values["event"]) if values.get("event") else None,
+            webhook_hash=values.get("webhook_hash"),
             enabled=bool(values.get("enabled", True)),
             options=dict(values.get("options") or {}) or None,
         )
@@ -4421,7 +4454,15 @@ def update_routine(
         row = _owned_routine(routine_id, user_id)
         if row is None:
             return None, ROUTINE_NOT_FOUND
-        for field in ("name", "task", "search_words", "schedule", "enabled", "options"):
+        for field in (
+            "name",
+            "task",
+            "search_words",
+            "schedule",
+            "event",
+            "enabled",
+            "options",
+        ):
             if field in values:
                 setattr(row, field, values[field])
         row.failures = 0
@@ -4484,14 +4525,36 @@ class ScheduledRoutine:
     search_words: str = ""
 
 
+def _live_bot() -> Any:
+    return or_(
+        AgRoutine.bot_id.is_(None),
+        AgRoutine.bot_id.in_(db_session.query(AgBot.id).filter(AgBot.archived.is_(False))),
+    )
+
+
+def _last_chat(routine_id: int) -> int | None:
+    """The chat of a routine's newest run that started, to keep two from overlapping."""
+    return (
+        db_session.query(AgRoutineRun.conversation_id)
+        .filter(AgRoutineRun.routine_id == routine_id, AgRoutineRun.status == "started")
+        .order_by(AgRoutineRun.id.desc())
+        .limit(1)
+        .scalar()
+    )
+
+
 def scheduled_routines() -> list[ScheduledRoutine]:
-    """Every enabled routine whose bot is not archived."""
+    """Every enabled scheduled routine whose bot is not archived."""
     try:
-        live_bot = or_(
-            AgRoutine.bot_id.is_(None),
-            AgRoutine.bot_id.in_(db_session.query(AgBot.id).filter(AgBot.archived.is_(False))),
+        rows = (
+            db_session.query(AgRoutine)
+            .filter(
+                AgRoutine.enabled.is_(True),
+                AgRoutine.trigger == "schedule",
+                _live_bot(),
+            )
+            .all()
         )
-        rows = db_session.query(AgRoutine).filter(AgRoutine.enabled.is_(True), live_bot).all()
         found = []
         for row in rows:
             last = (
@@ -4499,13 +4562,7 @@ def scheduled_routines() -> list[ScheduledRoutine]:
                 .filter(AgRoutineRun.routine_id == row.id, AgRoutineRun.manual.is_(False))
                 .scalar()
             )
-            chat = (
-                db_session.query(AgRoutineRun.conversation_id)
-                .filter(AgRoutineRun.routine_id == row.id, AgRoutineRun.status == "started")
-                .order_by(AgRoutineRun.id.desc())
-                .limit(1)
-                .scalar()
-            )
+            chat = _last_chat(row.id)
             found.append(
                 ScheduledRoutine(
                     id=row.id,
@@ -4538,17 +4595,30 @@ def claim_routine_run(
     *,
     manual: bool = False,
     outcome: str | None = None,
+    source: str | None = None,
+    delivery: str | None = None,
+    opening: str | None = None,
 ) -> int | None:
-    """Record a routine's run for ``scheduled_for``; None when that time already has one."""
+    """Record a routine's run for ``scheduled_for``.
+
+    Returns:
+        The run's id; None when that time, or that ``delivery``, already has one.
+    """
     if status not in ROUTINE_RUN_STATUSES:
         raise ValueError(f"Unknown routine run status {status!r}")
+    source = source or ("manual" if manual else "schedule")
+    if source not in ROUTINE_RUN_SOURCES:
+        raise ValueError(f"Unknown routine run source {source!r}")
     try:
         row = AgRoutineRun(
             routine_id=routine_id,
             user_id=user_id,
             scheduled_for=scheduled_for,
             status=status,
-            manual=manual,
+            manual=source == "manual",
+            source=source,
+            delivery=delivery[:80] if delivery else None,
+            opening=opening,
             outcome=outcome[:300] if outcome else None,
         )
         db_session.add(row)
@@ -4605,6 +4675,7 @@ def settle_routine_run(
                 AgRoutineRun.status: status,
                 AgRoutineRun.conversation_id: conversation_id,
                 AgRoutineRun.outcome: outcome[:300] if outcome else None,
+                AgRoutineRun.opening: None,
             },
             synchronize_session=False,
         )
@@ -4693,6 +4764,237 @@ def fail_interrupted_routine_runs(outcome: str) -> int:
         db_session.rollback()
         logger.exception("Could not fail the interrupted routine runs")
         return 0
+
+
+@dataclass(frozen=True, slots=True)
+class CalledRoutine:
+    """A webhook or event routine, as a call or an event reads it."""
+
+    id: int
+    user_id: str
+    bot_id: int | None
+    name: str
+    task: str
+    trigger: str
+    event: dict[str, Any]
+    enabled: bool
+    #: The chat of its newest run that started, to keep two from overlapping.
+    last_chat: int | None
+
+
+def _called(row: AgRoutine) -> CalledRoutine:
+    return CalledRoutine(
+        id=row.id,
+        user_id=row.user_id,
+        bot_id=row.bot_id,
+        name=row.name,
+        task=row.task,
+        trigger=row.trigger or "schedule",
+        event=dict(row.event or {}),
+        enabled=bool(row.enabled),
+        last_chat=_last_chat(row.id),
+    )
+
+
+def routine_by_webhook(digest: str) -> CalledRoutine | None:
+    """The webhook routine whose address token hashes to ``digest``, its bot not archived."""
+    try:
+        row = (
+            db_session.query(AgRoutine)
+            .filter(
+                AgRoutine.webhook_hash == digest,
+                AgRoutine.trigger == "webhook",
+                _live_bot(),
+            )
+            .first()
+        )
+        return _called(row) if row is not None else None
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read a webhook routine")
+        return None
+
+
+def event_routines(user_id: str, on: str) -> list[CalledRoutine]:
+    """A trader's enabled event routines, their bots not archived, that wait for ``on``."""
+    try:
+        rows = (
+            db_session.query(AgRoutine)
+            .filter(
+                AgRoutine.user_id == user_id,
+                AgRoutine.trigger == "event",
+                AgRoutine.enabled.is_(True),
+                _live_bot(),
+            )
+            .order_by(AgRoutine.id)
+            .all()
+        )
+        return [_called(row) for row in rows if (row.event or {}).get("on") == on]
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the event routines of one trader")
+        return []
+
+
+def set_routine_webhook(routine_id: int, user_id: str, digest: str) -> tuple[bool, str | None]:
+    """Give a webhook routine a new address; the old one stops working at once."""
+    try:
+        row = _owned_routine(routine_id, user_id)
+        if row is None:
+            return False, ROUTINE_NOT_FOUND
+        if (row.trigger or "schedule") != "webhook":
+            return False, "Only a webhook routine has an address."
+        row.webhook_hash = digest
+        row.updated_at = utcnow()
+        db_session.commit()
+        return True, None
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not replace the address of routine %s", routine_id)
+        return False, "Could not replace the address"
+
+
+def routine_run_for_delivery(routine_id: int, delivery: str) -> int | None:
+    """The run a call or event delivered as ``delivery`` already has, if any."""
+    try:
+        return (
+            db_session.query(AgRoutineRun.id)
+            .filter(AgRoutineRun.routine_id == routine_id, AgRoutineRun.delivery == delivery[:80])
+            .scalar()
+        )
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the runs of routine %s", routine_id)
+        return None
+
+
+def called_runs_since(routine_id: int, since: datetime) -> int:
+    """How many calls or events a routine took on since ``since``, the skipped ones aside."""
+    try:
+        return int(
+            db_session.query(func.count(AgRoutineRun.id))
+            .filter(
+                AgRoutineRun.routine_id == routine_id,
+                AgRoutineRun.source.in_(CALLED_SOURCES),
+                AgRoutineRun.status != "skipped",
+                AgRoutineRun.created_at >= since,
+            )
+            .scalar()
+            or 0
+        )
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not count the calls of routine %s", routine_id)
+        return 0
+
+
+def routine_run_open(routine_id: int) -> bool:
+    """Whether a run of the routine waits for the clock or is starting now."""
+    try:
+        return (
+            db_session.query(AgRoutineRun.id)
+            .filter(
+                AgRoutineRun.routine_id == routine_id,
+                AgRoutineRun.status.in_(("waiting", "starting")),
+            )
+            .first()
+            is not None
+        )
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the open runs of routine %s", routine_id)
+        return True
+
+
+@dataclass(frozen=True, slots=True)
+class WaitingRun:
+    """A call or event's run the clock has yet to start, with its routine."""
+
+    id: int
+    routine_id: int
+    user_id: str
+    bot_id: int | None
+    name: str
+    task: str
+    options: dict[str, Any]
+    scheduled_for: datetime
+    source: str
+    opening: str
+    created_at: datetime
+    enabled: bool
+    bot_live: bool
+    #: The routine's own, never words from the call or event.
+    search_words: str = ""
+
+
+def waiting_routine_runs() -> list[WaitingRun]:
+    """Every run waiting for the clock, oldest first."""
+    try:
+        rows = (
+            db_session.query(AgRoutineRun, AgRoutine)
+            .join(AgRoutine, AgRoutine.id == AgRoutineRun.routine_id)
+            .filter(AgRoutineRun.status == "waiting")
+            .order_by(AgRoutineRun.id)
+            .all()
+        )
+        archived = {
+            bot_id
+            for (bot_id,) in db_session.query(AgBot.id).filter(
+                AgBot.id.in_({routine.bot_id for _, routine in rows if routine.bot_id}),
+                AgBot.archived.is_(True),
+            )
+        }
+        return [
+            WaitingRun(
+                id=run.id,
+                routine_id=routine.id,
+                user_id=routine.user_id,
+                bot_id=routine.bot_id,
+                name=routine.name,
+                task=routine.task,
+                options=dict(routine.options or {}),
+                scheduled_for=run.scheduled_for,
+                source=run.source or "webhook",
+                opening=run.opening or "",
+                created_at=run.created_at,
+                enabled=bool(routine.enabled),
+                bot_live=routine.bot_id not in archived,
+                search_words=routine.search_words or "",
+            )
+            for run, routine in rows
+        ]
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the waiting routine runs")
+        return []
+
+
+def take_waiting_run(run_id: int) -> bool:
+    """Claim a waiting run for starting; False when something else took it first."""
+    try:
+        taken = (
+            db_session.query(AgRoutineRun)
+            .filter(AgRoutineRun.id == run_id, AgRoutineRun.status == "waiting")
+            .update({AgRoutineRun.status: "starting"}, synchronize_session=False)
+        )
+        db_session.commit()
+        return taken == 1
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not claim run %s", run_id)
+        return False
+
+
+def return_waiting_run(run_id: int) -> None:
+    """Put a run that could not start yet back to wait for the next tick."""
+    try:
+        db_session.query(AgRoutineRun).filter(
+            AgRoutineRun.id == run_id, AgRoutineRun.status == "starting"
+        ).update({AgRoutineRun.status: "waiting"}, synchronize_session=False)
+        db_session.commit()
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not put run %s back to wait", run_id)
 
 
 def take_queued(conversation_id: int, queued_id: int | None = None) -> dict | None:
