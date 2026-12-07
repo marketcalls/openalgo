@@ -8,6 +8,12 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: in the top bar
+
+- **Agent is a tab in the top bar**, after Trading, instead of an entry in the
+  profile menu. In a window narrower than 1024 pixels it is under More, with
+  Tradebook and Trading; on a phone it is in the menu.
+
 ### Agent: a bot opens in a panel beside its chat
 
 - **Click a bot's name in the chat header** and its panel slides in beside the
