@@ -270,8 +270,12 @@ Point `SqliteDb` at its own file under `db/`, not at `openalgo.db`.
 
 Append-only. `id`, `ts`, `phase` (`attempt`/`result`/`decision`), `tool`,
 `conversation_id`, `run_id`, `args` (JSON), `risk_verdict`, `ok`, `response`
-(JSON), `order_ids` (JSON). Two rows per mutating call, one more per approval
-decision. A write failure here is logged and swallowed; it never blocks a trade.
+(JSON), `order_ids` (JSON), `user_id` and `bot_id` (the chat's when the row was
+written; indexed with `ts`), `paper` (whether the call ran against the sandbox;
+null on a decision). Two rows per mutating call, one more per approval
+decision. A write failure here is logged and swallowed; it never blocks a trade,
+and neither does a chat or mode that cannot be read: the row is written with
+those columns null.
 
 ## Provider model
 
@@ -812,7 +816,8 @@ editing a conversation leaves the month's spend where it was. A streamed
 answer books its last `usage` frame once, when the stream ends, including a
 stream the client left. A summary of earlier turns books its own model calls,
 priced and billed as an answer on the same model would be, and so does a
-noticing pass, as `memory`. A month is the IST
+noticing pass, as `memory`. Each row keeps its chat's `user_id` and `bot_id`,
+as `ag_audit` does, for the journal. A month is the IST
 calendar month, and only `metered` usage is money spent: a plan turn and an
 engine turn are booked with their tokens and no cost. `GET /agent/api/usage`
 returns the month. Not booked yet: the browser's realtime voice session, which
@@ -2871,6 +2876,26 @@ switches it off like any other tool.
   one click at the revision shown, and the skill changes with Undo on the latest.
   Undo is refused when the skill is no longer as that change left it.
 
+### The journal
+
+What a bot did on one IST day, from its Journal button in the sidebar
+(`services/agent/journal.py`, `JournalPanel.tsx`). It is read from what is
+already kept and never written, and it is never in a prompt:
+
+- **Changes it made**: the day's `result` and `decision` rows of `ag_audit` for
+  the bot, each with its arguments on one line (order fields first), how it
+  ended (`done`, `failed`, `blocked` by the risk guard, `approved` or `declined`
+  by the trader), paper or live, its order ids, and its chat.
+- **Answers**: each assistant message of the bot's chats that day, as one masked
+  line of 240 characters, with the tools it used.
+- **Spend**: the day's `ag_usage` rows by kind (answers, summaries, noticing)
+  and billing.
+
+Calls and spend carry their owner, so they stay after their chat is deleted
+(shown as from a deleted chat) while its answers go. Deleting a bot moves its
+calls and spend to the built-in bot with its chats, so a later bot given the
+same id starts with none. A section stops at 300 rows and says so.
+
 | method | path | purpose |
 | --- | --- | --- |
 | GET | `/bots/<id or builtin>/memory` | the notes, revision and usage |
@@ -2881,6 +2906,7 @@ switches it off like any other tool.
 | DELETE | `/bots/<id or builtin>/skills/<name>` | `{revision}`; 409 when the skill changed since |
 | GET | `/bots/<id or builtin>/skills/changes` | the latest 50 skill writes |
 | POST | `/bots/<id or builtin>/skills/changes/<change_id>/undo` | 409 unless it is the latest and the skill is as it left it |
+| GET | `/bots/<id or builtin>/journal?day=` | one IST day (`YYYY-MM-DD`, today by default; 400 after today) |
 
 ## HTTP surface
 
@@ -2986,6 +3012,9 @@ This applies to the first release and to every change after it.**
 - Imports `_pragmas` so it waits on the lock the way the running app does.
 - **Not** in `REQUIRED_MIGRATIONS`. The agent is optional and its absence must
   not fail an upgrade for an operator who never uses it.
+- Gives each `ag_audit` and `ag_usage` row with no owner the `user_id` and
+  `bot_id` of its chat, when the chat is still there. Only rows from before
+  they kept their owner have none, and one whose chat is gone stays unowned.
 
 ### The three orderings it must survive
 

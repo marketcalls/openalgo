@@ -82,6 +82,7 @@ import {
 } from '@/api/agent'
 import { BotAvatar } from '@/components/agent/BotAvatar'
 import { BotPanel } from '@/components/agent/BotPanel'
+import { JournalPanel } from '@/components/agent/JournalPanel'
 import { MemoryPanel } from '@/components/agent/MemoryPanel'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { ContextReadingPill } from '@/components/agent/ContextReading'
@@ -143,6 +144,7 @@ export default function AgentChat() {
   const [chatModel, setChatModel] = useState<number | null>(null)
   const [editing, setEditing] = useState<{ bot: Bot | null } | null>(null)
   const [memoryOf, setMemoryOf] = useState<MemoryBot | null>(null)
+  const [journalOf, setJournalOf] = useState<MemoryBot | null>(null)
   const [modelError, setModelError] = useState<string | null>(null)
   const [routeError, setRouteError] = useState<string | null>(null)
   // Per turn, not persisted: effort belongs to the question being asked. The
@@ -683,12 +685,20 @@ export default function AgentChat() {
         onFocusMessage={setFoundMessage}
         onEditBot={(edited) => setEditing({ bot: edited })}
         onOpenMemory={setMemoryOf}
+        onOpenJournal={setJournalOf}
       />
       <MemoryPanel
         open={memoryOf !== null}
         bot={memoryOf}
         onOpenChange={(open) => {
           if (!open) setMemoryOf(null)
+        }}
+      />
+      <JournalPanel
+        open={journalOf !== null}
+        bot={journalOf}
+        onOpenChange={(open) => {
+          if (!open) setJournalOf(null)
         }}
       />
       <BotPanel
