@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChannelListing } from '@/api/agent'
 import { render, screen, userEvent, waitFor } from '@/test/test-utils'
-import { ChatAppsGroup, TRADING_LABEL } from './ChatAppsGroup'
+import { ChatAppsGroup, TELEGRAM_TRADING_LABEL, WHATSAPP_TRADING_LABEL } from './ChatAppsGroup'
 import { telegramStatus, whatsappStatus } from './settingsStatus'
 
 const api = vi.hoisted(() => ({
@@ -132,13 +132,13 @@ describe('the chat apps settings', () => {
     renderGroup()
 
     await user.click(await screen.findByRole('button', { name: 'Manage' }))
-    const trading = screen.getByRole('switch', { name: TRADING_LABEL.telegram })
+    const trading = screen.getByRole('switch', { name: TELEGRAM_TRADING_LABEL })
     expect(trading).not.toBeChecked()
     await user.click(trading)
 
     expect(api.setChannelTrading).toHaveBeenCalledWith('telegram', true)
     await waitFor(() =>
-      expect(screen.getByRole('switch', { name: TRADING_LABEL.telegram })).toBeChecked()
+      expect(screen.getByRole('switch', { name: TELEGRAM_TRADING_LABEL })).toBeChecked()
     )
   })
 })
@@ -205,7 +205,7 @@ describe('WhatsApp in the chat apps settings', () => {
     renderGroup()
 
     await user.click(await screen.findByRole('button', { name: 'Manage' }))
-    await user.click(screen.getByRole('switch', { name: TRADING_LABEL.whatsapp }))
+    await user.click(screen.getByRole('switch', { name: WHATSAPP_TRADING_LABEL }))
     await user.click(screen.getByRole('button', { name: 'Turn off' }))
 
     expect(api.setChannelTrading).toHaveBeenCalledWith('whatsapp', true)

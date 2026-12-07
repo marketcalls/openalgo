@@ -23,9 +23,12 @@ import { useSecondsLeft } from './useSecondsLeft'
 
 type Kind = ChatChannel['kind']
 
-export const TRADING_LABEL: Record<Kind, string> = {
-  telegram: 'Trade from Telegram',
-  whatsapp: 'Trade from WhatsApp',
+export const TELEGRAM_TRADING_LABEL = 'Trade from Telegram'
+export const WHATSAPP_TRADING_LABEL = 'Trade from WhatsApp'
+
+const TRADING_LABEL: Record<Kind, string> = {
+  telegram: TELEGRAM_TRADING_LABEL,
+  whatsapp: WHATSAPP_TRADING_LABEL,
 }
 
 const APP_NAME: Record<Kind, string> = { telegram: 'Telegram', whatsapp: 'WhatsApp' }
@@ -35,11 +38,7 @@ const HOW_TO_APPROVE: Record<Kind, string> = {
   whatsapp: 'reply approve, in WhatsApp or here',
 }
 
-function useRefreshChannels() {
-  const queryClient = useQueryClient()
-  return () =>
-    void queryClient.invalidateQueries({ queryKey: agentQueryKeys.channels(), exact: true })
-}
+const CHANNELS = { queryKey: agentQueryKeys.channels(), exact: true }
 
 /**
  * The chat apps the trader talks to their bots from: Telegram, paired with a
@@ -160,8 +159,11 @@ function PairedTelegram({ channel }: { channel: ChatChannel }) {
 }
 
 function TurnOnWhatsApp({ device }: { device: ChannelListing['whatsapp'] | null }) {
-  const refresh = useRefreshChannels()
-  const turnOn = useMutation({ mutationFn: () => turnOnChannel('whatsapp'), onSuccess: refresh })
+  const queryClient = useQueryClient()
+  const turnOn = useMutation({
+    mutationFn: () => turnOnChannel('whatsapp'),
+    onSuccess: () => queryClient.invalidateQueries(CHANNELS),
+  })
 
   if (!device?.linked) {
     return (
@@ -222,8 +224,11 @@ function WhatsAppOn({ channel, running }: { channel: ChatChannel; running: boole
 }
 
 function EndButton({ kind, label }: { kind: Kind; label: string }) {
-  const refresh = useRefreshChannels()
-  const end = useMutation({ mutationFn: () => unpairChannel(kind), onSuccess: refresh })
+  const queryClient = useQueryClient()
+  const end = useMutation({
+    mutationFn: () => unpairChannel(kind),
+    onSuccess: () => queryClient.invalidateQueries(CHANNELS),
+  })
   return (
     <>
       <Button
@@ -246,10 +251,10 @@ function EndButton({ kind, label }: { kind: Kind; label: string }) {
 
 function TradingSwitch({ kind, trading }: { kind: Kind; trading: boolean }) {
   const id = useId()
-  const refresh = useRefreshChannels()
+  const queryClient = useQueryClient()
   const save = useMutation({
     mutationFn: (next: boolean) => setChannelTrading(kind, next),
-    onSuccess: refresh,
+    onSuccess: () => queryClient.invalidateQueries(CHANNELS),
   })
   return (
     <div className="space-y-1">
