@@ -122,6 +122,14 @@ class TestBook:
         row = rows()[0]
         assert (row.input_tokens, row.output_tokens) == (0, 0)
 
+    @pytest.mark.parametrize(
+        "kind", [usage_ledger.TURN, usage_ledger.COMPACTION, usage_ledger.MEMORY]
+    )
+    def test_every_kind_the_ledger_names_is_booked(self, store, kind):
+        assert usage_ledger.book(usage(), kind=kind, conversation_id=None)
+
+        assert [row.kind for row in rows()] == [kind]
+
     def test_an_unknown_kind_is_refused(self, store):
         assert not usage_ledger.book(usage(), kind="guess", conversation_id=None)
         assert rows() == []

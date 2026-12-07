@@ -139,8 +139,9 @@ MESSAGE_ROLES = ("user", "assistant", "system", "tool", "compaction")
 
 AUDIT_PHASES = ("attempt", "result", "decision")
 
-#: ``AgUsage.kind``: an answer, or a summary of a chat's earlier turns.
-USAGE_KINDS = ("turn", "compaction")
+#: ``AgUsage.kind``: an answer, a summary of a chat's earlier turns, or noticing what to
+#: remember from them.
+USAGE_KINDS = ("turn", "compaction", "memory")
 
 ENGINE_CONFINEMENTS = ("untested", "confined", "cannot_confine")
 
