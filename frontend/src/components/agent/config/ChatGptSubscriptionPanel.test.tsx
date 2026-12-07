@@ -9,11 +9,11 @@ import {
   type ChatGptLogin,
   type ChatGptStatus,
 } from '@/api/agent'
+import { AgentEvents } from '@/components/agent/AgentEvents'
+import { testSocket } from '@/test/fakeSocket'
 import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import { ChatGptSubscriptionPanel } from './ChatGptSubscriptionPanel'
 import { chatGptPanelState, loginOutcome } from './chatGptSignIn'
-
-const POLL_WAIT = { timeout: 4000 }
 
 let statusAnswer: ChatGptStatus
 let statusFailure: unknown = null
@@ -45,6 +45,11 @@ const DIFFERENT_ACCOUNT =
 
 const STATE_VALUE = 'state-k3J9q'
 const NONCE_VALUE = 'nonce-Z81x'
+
+vi.mock('@/components/socket/SocketProvider', async () => {
+  const { testSocket } = await import('@/test/fakeSocket')
+  return { useSocketContext: () => ({ socket: testSocket, playAlertSound: () => {} }) }
+})
 
 function authorizeUrl(redirect = 'http://127.0.0.1:1455/auth/callback'): string {
   const params = new URLSearchParams({
@@ -114,7 +119,12 @@ function importCode(overrides: Partial<ChatGptImportCode> = {}): ChatGptImportCo
 
 function wrap(node: ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const view = render(<QueryClientProvider client={client}>{node}</QueryClientProvider>)
+  const view = render(
+    <QueryClientProvider client={client}>
+      <AgentEvents />
+      {node}
+    </QueryClientProvider>
+  )
   return { ...view, client }
 }
 
@@ -266,8 +276,9 @@ describe('ChatGptSubscriptionPanel on the machine running OpenAlgo', () => {
     await user.click(await screen.findByRole('button', { name: 'Continue with ChatGPT' }))
     await screen.findByText('Waiting for you to finish signing in')
     statusAnswer = signedIn()
+    testSocket.push('agent_sign_in', { provider: 'chatgpt' })
 
-    expect(await screen.findByText('trader@example.com', {}, POLL_WAIT)).toBeInTheDocument()
+    expect(await screen.findByText('trader@example.com')).toBeInTheDocument()
     expect(screen.getByText('Plan usage allowed')).toBeInTheDocument()
     expect(screen.getByText("You're using your ChatGPT plan")).toBeInTheDocument()
     expect(screen.getByText('The machine running OpenAlgo')).toBeInTheDocument()
@@ -383,8 +394,9 @@ describe('ChatGptSubscriptionPanel on a remote or Docker install', () => {
     await user.click(await screen.findByRole('button', { name: 'Get an import code' }))
     await screen.findByText('K7QD-M2XP')
     statusAnswer = signedIn({ direct_sign_in: false, transferred: true })
+    testSocket.push('agent_sign_in', { provider: 'chatgpt' })
 
-    expect(await screen.findByText('trader@example.com', {}, POLL_WAIT)).toBeInTheDocument()
+    expect(await screen.findByText('trader@example.com')).toBeInTheDocument()
     expect(screen.getByText('Your own computer, with the sign-in tool')).toBeInTheDocument()
     expect(screen.queryByText('K7QD-M2XP')).not.toBeInTheDocument()
     expect(screen.getByText("You're using your ChatGPT plan")).toBeInTheDocument()

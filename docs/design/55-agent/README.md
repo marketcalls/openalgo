@@ -2738,8 +2738,8 @@ counted as a 404 toward an IP ban.
 An answer does not hold the page: another chat can be opened or started while
 one answers, and leaving does not stop it (see **Turns outlive the page**). A
 chat still answering says "Answering" in the sidebar, whose lists are read
-again every five seconds while one does, and opening it follows the answer
-from its first frame. Stop still cancels the run.
+again when a turn starts or ends (the `agent_conversations` event), and opening
+it follows the answer from its first frame. Stop still cancels the run.
 
 #### Finding a message in past chats
 
@@ -2939,16 +2939,38 @@ mid-sign-in leaves nothing behind polling for a code nobody will enter, and it
 leaves the registered `chatgpt/` rows alone, because those are operator intent
 and only the credential was revoked.
 
-The panel polls `/chatgpt/status` every 2s, but only while `login.state` is
-`pending`, and **in the background**. That last part is not a detail: the panel
+The panel reads `/chatgpt/status` again on each `agent_sign_in` event for
+`chatgpt`, which the server pushes whenever `login.state` moves and when an
+import lands. A pushed event reaches a hidden tab, and that matters: the panel
 tells the operator to open OpenAI's page in another tab, so this one is hidden
-for the entire wait, and a poll that pauses on a hidden tab is a poll that never
-runs during the only period it is needed. Found in a browser, with the code
-sitting there approved while the panel counted down.
+for the entire wait. A timer that pauses on a hidden tab never runs during the
+only period it is needed; that was found in a browser, with the code sitting
+there approved while the panel counted down.
 
 Register the blueprint in `app.py` beside `flow_bp`. Register the React routes
 in `blueprints/react_app.py` as well, or an unauthenticated hit on `/agent`
 counts toward an IP ban through `Error404Tracker`.
+
+## Page events
+
+The agent pages never poll. The server pushes an event on the app's one
+Socket.IO connection when something a page shows has changed, and the page
+reads that route again. An event names what changed and carries no data, so a
+route stays the one source of truth and nothing sensitive crosses the socket.
+
+| Event | Payload | Pushed when | The page reads again |
+|---|---|---|---|
+| `agent_engines` | `{}` | an engine check ends, after any check queued behind it | `/engines` |
+| `agent_conversations` | `{conversation_id, running}` | a turn starts, and once when it ends | every chat list |
+| `agent_sign_in` | `{provider}` | a sign-in starts, moves, ends, is cancelled or imported | that provider's sign-in status |
+
+`services/agent/events.py` publishes them with `emit_from_any_thread`, so the
+real threads that run turns, checks and sign-ins can send them, and a failed
+emit is logged and never reaches the caller. Nothing is sent while the
+Socket.IO server is not bound to an app. The page side is one hook,
+`useAgentEvents`, mounted once in each signed-in layout. An event sent while
+the socket was down is not sent again, so a reconnect reads every agent route.
+Clocks that fetch nothing, such as a sign-in countdown, are not polls and stay.
 
 ## Startup
 

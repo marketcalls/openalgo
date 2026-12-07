@@ -8,6 +8,14 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: pages follow the server instead of asking it on a timer
+
+- **An engine found after a restart shows as ready without a reload.** The
+  chat and the engine settings update the moment the server's check ends.
+- **The chat list, engine sign-ins and Sign in with ChatGPT update when the
+  server says they changed**, rather than asking every few seconds. A page
+  that reconnects after the network drops reads everything again.
+
 ### Agent: a bot learns how you want a task done
 
 - **Tell a bot how you want a kind of task done** ("when you plan an options

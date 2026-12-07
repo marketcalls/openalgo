@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { EngineSignInFlow, EngineSnapshot, EnginesListing } from '@/api/agentEngines'
+import { AgentEvents } from '@/components/agent/AgentEvents'
 import {
   claudeSnapshot,
   codexSnapshot,
@@ -9,6 +10,7 @@ import {
   signInFlow,
   testOutcome,
 } from '@/test/engineFixtures'
+import { testSocket } from '@/test/fakeSocket'
 import { fireEvent, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import { EngineRows } from './EnginesPanel'
 import { type EngineRowState, engineRowState } from './engineRowState'
@@ -33,6 +35,11 @@ vi.mock('@/api/agentEngines', async (importOriginal) => ({
 
 let served: EnginesListing
 
+vi.mock('@/components/socket/SocketProvider', async () => {
+  const { testSocket } = await import('@/test/fakeSocket')
+  return { useSocketContext: () => ({ socket: testSocket, playAlertSound: () => {} }) }
+})
+
 function idleFlow(kind: EngineSignInFlow['kind'] = 'codex'): EngineSignInFlow {
   return signInFlow({
     kind,
@@ -48,6 +55,7 @@ function renderPanel() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
+      <AgentEvents />
       <EngineRows />
     </QueryClientProvider>
   )
@@ -160,9 +168,11 @@ describe('EnginesPanel', () => {
     const grok = await row('Grok Build')
     expect(within(grok).getByText('Grok Build is not available on Windows.')).toBeInTheDocument()
     expect(within(grok).getByText('Not available here')).toBeInTheDocument()
-    expect(within(grok).getAllByRole('button').map((button) => button.textContent)).toEqual([
-      'Close',
-    ])
+    expect(
+      within(grok)
+        .getAllByRole('button')
+        .map((button) => button.textContent)
+    ).toEqual(['Close'])
     expect(grok.textContent).not.toContain('install.sh')
   })
 
@@ -338,7 +348,7 @@ describe('EnginesPanel', () => {
     expect(codex.textContent).not.toContain('status code')
   })
 
-  it('refreshes the row when a polled sign-in completes', async () => {
+  it('refreshes the row when the server says the sign-in completed', async () => {
     served = listing([codexSnapshot({ signed_in: false })])
     startsWith(signInFlow())
     renderPanel()
@@ -350,10 +360,9 @@ describe('EnginesPanel', () => {
 
     served = listing([codexSnapshot({ signed_in: true, account: 'trader@example.com' })])
     api.getEngineSignIn.mockResolvedValue(signInFlow({ state: 'signed_in', user_code: null }))
+    testSocket.push('agent_sign_in', { provider: 'codex' })
 
-    expect(
-      await within(codex).findByText('Codex is signed in.', undefined, { timeout: 4000 })
-    ).toBeInTheDocument()
+    expect(await within(codex).findByText('Codex is signed in.')).toBeInTheDocument()
     await waitFor(() => expect(api.getEngines.mock.calls.length).toBeGreaterThan(listedBefore))
     expect(await within(codex).findByText('Yes, as trader@example.com')).toBeInTheDocument()
   })
@@ -523,7 +532,9 @@ describe('EnginesPanel', () => {
     renderPanel()
 
     const claude = await row('Claude Code')
-    expect(within(claude).getByText('Off for chats', { selector: '[data-settings-status]' })).toBeVisible()
+    expect(
+      within(claude).getByText('Off for chats', { selector: '[data-settings-status]' })
+    ).toBeVisible()
     expect(within(claude).getByText('2.1.40')).toBeInTheDocument()
     expect(within(claude).getByText('/home/trader/.local/bin/claude')).toBeInTheDocument()
     expect(within(claude).getByText(/Claude Code passed the safety test/)).toBeVisible()
@@ -580,7 +591,7 @@ describe('EnginesPanel', () => {
     expect(api.startEngineSignIn).toHaveBeenCalledWith('codex', true)
   })
 
-  it('rescans on request and polls while the server is still checking', async () => {
+  it('rescans on request and shows Checking until the server says the check finished', async () => {
     served = listing([
       codexSnapshot({ installed: false, path: null, candidates: [], version: null }),
     ])
@@ -594,9 +605,8 @@ describe('EnginesPanel', () => {
     expect(await within(codex).findByRole('button', { name: 'Checking' })).toBeDisabled()
 
     served = listing(served.engines, { refreshing: false })
-    expect(
-      await within(codex).findByRole('button', { name: 'Check again' }, { timeout: 4000 })
-    ).not.toBeDisabled()
+    testSocket.push('agent_engines', {})
+    expect(await within(codex).findByRole('button', { name: 'Check again' })).not.toBeDisabled()
   })
 
   it('saves a program path, and shows the reason when the server refuses one', async () => {
@@ -721,7 +731,9 @@ describe('EnginesPanel safety test', () => {
         'Claude Code passed the safety test. You can turn it on for chats.'
       )
     ).toBeVisible()
-    expect(within(claude).getByText('Off for chats', { selector: '[data-settings-status]' })).toBeVisible()
+    expect(
+      within(claude).getByText('Off for chats', { selector: '[data-settings-status]' })
+    ).toBeVisible()
     expect(within(claude).getByRole('button', { name: 'Test again' })).toBeEnabled()
     expect(within(claude).getByRole('switch', { name: 'Use for chats' })).not.toBeChecked()
   })

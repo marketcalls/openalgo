@@ -174,9 +174,6 @@ export interface ConversationSidebarProps {
 /** How many of a bot's chats show before "Show all". */
 const CHATS_SHOWN = 6
 
-/** How often a list with a chat still answering is read again, in ms. */
-const ANSWERING_POLL_MS = 5_000
-
 const NO_CHATS: Conversation[] = []
 
 /** What the list shows when the bots cannot be read: the built-in bot alone. */
@@ -592,8 +589,6 @@ function BotSection({
     // column.
     staleTime: 15_000,
     enabled: open,
-    refetchInterval: (query) =>
-      query.state.data?.some((conversation) => conversation.running) ? ANSWERING_POLL_MS : false,
   })
   const conversations = chats.data ?? NO_CHATS
   const visible = useMemo(() => {
