@@ -8,6 +8,20 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: a new bot sets itself up
+
+- **A new bot's first chat offers five starting points**, such as watching the
+  market, options, or your positions and P&L, and Something else. Pick one and
+  the bot asks you up to three questions, then writes its own description and
+  standing instructions. Something else lets you describe the job in your own
+  words.
+- **Its tools, model, trading and paper switches stay yours**: the bot never
+  sets them. You can change anything it wrote in its panel, and its History
+  marks the change "by the bot".
+- **Only a pick starts setup.** A message typed without one is an ordinary
+  first message, and a bot that already has a description or instructions
+  opens as before.
+
 ### Agent: a chat costs fewer tokens
 
 - **A chat keeps its bot's name, skills and notes as its first turn read them**

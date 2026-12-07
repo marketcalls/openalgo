@@ -18,6 +18,7 @@ import type {
   ListConversationsParams,
 } from '@/api/agent'
 import type { AgentFrame, AgentStreamRequest } from '@/lib/agent/stream'
+import { SETUP_JOBS } from '@/lib/agent/setup'
 import { listing, modelRow } from '@/test/engineFixtures'
 import AgentChat from './AgentChat'
 
@@ -451,5 +452,60 @@ describe('AgentChat with bots', () => {
     expect(within(alert).getByText('Conversation not found')).toBeInTheDocument()
     await waitFor(() => expect(address()).toHaveTextContent(/^\/agent$/))
     expect(heading()).toHaveTextContent('OpenAlgo')
+  })
+})
+
+describe('AgentChat with a new bot', () => {
+  const SCOUT: Bot = { ...DESK, id: 9, name: 'Scout', description: null, instructions: null }
+  const card = () => screen.findByRole('region', { name: 'What should I help you with first?' })
+  const composer = () => screen.getByLabelText('Message the agent')
+
+  beforeEach(() => {
+    api.bots = [DESK, SCOUT]
+  })
+
+  it('opens its first chat on the jobs it can set itself up for, and a pick asks it to', async () => {
+    const user = userEvent.setup()
+    renderAt('/agent?bot=9')
+
+    await user.click(within(await card()).getByRole('button', { name: SETUP_JOBS[2] }))
+
+    await waitFor(() => expect(api.sent).toHaveLength(1))
+    expect(api.sent[0]).toMatchObject({ message: SETUP_JOBS[2], bot_id: SCOUT.id, setup: true })
+  })
+
+  it('takes the next message as the job after Something else', async () => {
+    const user = userEvent.setup()
+    renderAt('/agent?bot=9')
+
+    await user.click(within(await card()).getByRole('button', { name: 'Something else' }))
+    expect(
+      screen.getByText('Your next message is the job Scout sets itself up for')
+    ).toBeInTheDocument()
+    expect(composer()).toHaveFocus()
+    await user.type(composer(), 'Track my SIP holdings{Enter}')
+
+    await waitFor(() => expect(api.sent).toHaveLength(1))
+    expect(api.sent[0]).toMatchObject({ message: 'Track my SIP holdings', setup: true })
+  })
+
+  it('sends an ordinary first message once Something else is taken back', async () => {
+    const user = userEvent.setup()
+    renderAt('/agent?bot=9')
+
+    await user.click(within(await card()).getByRole('button', { name: 'Something else' }))
+    await user.click(screen.getByRole('button', { name: 'Back to the starting points' }))
+    expect(await card()).toBeInTheDocument()
+    await user.type(composer(), 'Hello{Enter}')
+
+    await waitFor(() => expect(api.sent).toHaveLength(1))
+    expect(api.sent[0]).not.toHaveProperty('setup')
+  })
+
+  it('offers no setup to a bot that already has instructions', async () => {
+    renderAt('/agent?bot=7')
+
+    expect(await screen.findByText('Ask Options desk')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'What should I help you with first?' })).toBeNull()
   })
 })

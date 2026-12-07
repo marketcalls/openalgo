@@ -483,6 +483,9 @@ class AgConversation(Base):
     model_id = Column(Integer, nullable=True)
     #: The last message a noticing pass read; None before the first.
     noticed_through = Column(Integer, nullable=True)
+    #: Opened by a pick on a new bot's setup card; its turns are setup until the bot
+    #: has instructions.
+    setting_up = Column(Boolean, nullable=False, default=False, server_default=false())
 
     created_at = Column(
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
@@ -999,6 +1002,7 @@ def conversation_to_dict(row: AgConversation, engine_kind: str | None = None) ->
         "engine_kind": engine_kind,
         "bot_id": row.bot_id,
         "model_id": row.model_id,
+        "setting_up": bool(row.setting_up),
         "created_at": _iso(row.created_at),
         "updated_at": _iso(row.updated_at),
     }
@@ -2159,6 +2163,7 @@ def create_conversation(
     agno_session_id: str | None = None,
     bot_id: int | None = None,
     model_id: int | None = None,
+    setting_up: bool = False,
 ) -> tuple[dict | None, str | None]:
     """Open a conversation on one surface.
 
@@ -2171,6 +2176,7 @@ def create_conversation(
             it is already known.
         bot_id: The bot it belongs to, None for the built-in one.
         model_id: Its own model, None to follow its bot's.
+        setting_up: Opened by a pick on its bot's setup card.
 
     Returns:
         ``(payload, error)``. Exactly one of the two is not None.
@@ -2185,6 +2191,7 @@ def create_conversation(
             agno_session_id=agno_session_id,
             bot_id=bot_id,
             model_id=model_id,
+            setting_up=setting_up,
         )
         db_session.add(row)
         db_session.commit()

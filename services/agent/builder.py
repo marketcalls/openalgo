@@ -1150,6 +1150,7 @@ def tool_factory(context: ToolContext) -> Callable[..., list[Any]]:
             toolkits=context.toolkits,
             connectors=context.connectors,
             bot_id=context.bot_id,
+            bot_setup=context.bot_setup,
         )
         from services.agent import tool_directory
 

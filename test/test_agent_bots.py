@@ -15,13 +15,21 @@ from typing import Any
 
 import pytest
 from agent_engines_harness import agent_app, scratch_agent_db, signed_in
+from sqlalchemy.exc import OperationalError
 
 import blueprints.agent as agent_routes
 from database import agent_db, agent_engines_db
-from sqlalchemy.exc import OperationalError
-
 from limiter import limiter
-from services.agent import bot_history, bot_profile, bots, events, learned_skills, memory, prompts
+from services.agent import (
+    bot_history,
+    bot_profile,
+    bot_setup,
+    bots,
+    events,
+    learned_skills,
+    memory,
+    prompts,
+)
 from services.agent import tools as agent_tools
 from services.agent.engines import chat as engine_chat
 from services.agent.engines.chat import TurnTools
@@ -443,6 +451,7 @@ def every_section_a_bot_is_taught() -> list[prompts.PromptSection]:
         prompts.ENGINE_SDK_SECTION,
         prompts.ENGINE_BRIDGE_SDK_SECTION,
         memory.RULES,
+        bot_setup.SECTION,
         index,
         built_in_skills,
     ]

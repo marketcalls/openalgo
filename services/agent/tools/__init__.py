@@ -188,6 +188,8 @@ class ToolContext:
             every enabled one.
         bot_id: The id of the bot this run is, None for the built-in bot.
             Whose memory a memory write changes.
+        bot_setup: True when this run's bot is setting itself up, the one time
+            it may write its own standing instructions.
     """
 
     api_key: str
@@ -206,6 +208,7 @@ class ToolContext:
     toolkits: frozenset[str] | None = None
     connectors: frozenset[str] | None = None
     bot_id: int | None = None
+    bot_setup: bool = False
 
     def __post_init__(self) -> None:
         """Normalise the surface and reject a context with no API key."""
