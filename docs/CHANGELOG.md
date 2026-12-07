@@ -8,6 +8,19 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: a bot watches a price for you
+
+- **Ask a bot to watch a price** ("tell me when NIFTY crosses 24,450") and it
+  sets a watch. Plain code checks the price every 15 seconds with no model
+  running, so a watch costs nothing until it is met.
+- **When the price gets there, the bot comes back to the chat** and looks, as
+  it does for a check-back. A watch fires once.
+- **You see what it watches** above the box you type in, with the last price
+  seen and a Stop. A watch lasts a week unless you ask for longer, up to 30
+  days; one that ends unmet says so.
+- **It never trades on its own.** An order it suggests waits for your approval
+  like any other.
+
 ### Agent: routines, a bot doing a task on a schedule
 
 - **Give a bot a routine** ("every weekday at 9:20, check my positions") in

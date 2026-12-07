@@ -3,6 +3,7 @@ import type { MessageOrigin } from '@/api/agent'
 const MARKERS: Record<MessageOrigin, string> = {
   check_back: '[Check back] ',
   routine: '[Routine] ',
+  watch: '[Watch] ',
 }
 
 export function isMessageOrigin(value: unknown): value is MessageOrigin {

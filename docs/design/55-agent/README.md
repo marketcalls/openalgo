@@ -262,7 +262,8 @@ row.
 
 `ag_message`: `id`, `conversation_id` (indexed), `role`, `content` (Text),
 `tools` (JSON), `notices` (JSON), `origin` (null for the trader's words;
-`check_back` or `routine` on a `user` row the server wrote), `created_at`.
+`check_back`, `routine` or `watch` on a `user` row the server wrote),
+`created_at`.
 
 ### `ag_check_back`
 
@@ -271,8 +272,19 @@ the built-in bot), `conversation_id` (indexed), `note`, `due_at` (UTC),
 `retry_at`, `status` (`pending`, `starting`, `started`, `failed` or
 `cancelled`; indexed with `due_at`), `outcome` (why one failed, or why its
 last start was refused), `options` (the switches of the turn that set it),
-`created_at`, `ended_at`. Deleting the chat or the bot deletes its rows. See
-**Check-backs**.
+`watch_id` (the watch that fired it, if one did), `created_at`, `ended_at`.
+Deleting the chat or the bot deletes its rows. See **Check-backs**.
+
+### `ag_watch`
+
+One price a bot watches for in a chat: `user_id`, `bot_id`,
+`conversation_id` (indexed), `symbol`, `exchange`, `condition` (`above` or
+`below`, met at the level itself), `level`, `note`, `status` (`watching`,
+`fired`, `expired` or `cancelled`; indexed), `set_price` (when it was set),
+`last_price` and `checked_at`, `fired_price` and `fired_words` (what it saw,
+which its turn's opening puts before the whole `note`), `expires_at` (UTC),
+`options`, `created_at`, `ended_at`. Deleting the chat or the bot deletes its
+rows. See **Watches**.
 
 ### `ag_routine`
 
@@ -3143,6 +3155,39 @@ toolkit, chat surface only).
 | GET | `/conversations/<id>/check-backs` | the waiting ones and the failed ones, soonest first |
 | DELETE | `/conversations/<id>/check-backs/<check_back_id>` | cancel a waiting one, or clear a failed one; 404 otherwise |
 
+## Watches
+
+"Tell me when NIFTY crosses 24,450": plain code watches the price with no
+model running, and the bot comes back to the chat when it is met
+(`services/agent/watches.py`, the `watch` toolkit, chat surface only).
+
+- **The tool**: `watch_price(symbol, exchange, when, note, days, cancel)`.
+  `when` is `above <price>` or `below <price>`, met at that price or past it.
+  The pair must be listed; the tool reads the price now and refuses a level
+  already met. A watch lasts 1 to 30 days (7 when not given). A chat holds at
+  most 10, a bot 50 and a trader 100. A routine's run sets none.
+- **The prompt**: `PRICE WATCHES YOU SET IN THIS CHAT` (order 996) lists them
+  with the last price seen, and says they are not orders.
+- **The check**: each clock tick (every 15 seconds) first ends the watches
+  past their time, then reads the prices of the rest with one
+  `get_multiquotes` call per trader, through that trader's own API key. A pair
+  the broker did not price, or a read that failed, leaves its watches
+  watching. A price that meets one fires it: the row moves to `fired` and a
+  check-back due at once, with `watch_id`, is added in the same transaction,
+  so a watch fires at most once. Its turn starts in the same tick and from
+  then on is a check-back's: retried while the chat is busy, failed with the
+  reason after an hour of refusals. Its opening is stored with `origin`
+  `watch`: `[Watch] <symbol> (<exchange>) is at <price>, at or above <level>
+  as you watched for: <note>`.
+- **The page**: the watching ones and the ones that ended unmet sit above the
+  composer with the check-backs, each with Stop (or Dismiss), read again on
+  each `agent_watches` event. The opening shows as a quiet line.
+
+| method | path | purpose |
+| --- | --- | --- |
+| GET | `/conversations/<id>/watches` | the watching ones and the ones that ended unmet, oldest first |
+| DELETE | `/conversations/<id>/watches/<watch_id>` | stop one, or clear one that ended; 404 otherwise |
+
 ## Routines
 
 A bot does a task on a schedule, each run in a new chat of its own
@@ -3279,6 +3324,7 @@ route stays the one source of truth and nothing sensitive crosses the socket.
 | `agent_sign_in` | `{provider}` | a sign-in starts, moves, ends, is cancelled or imported | that provider's sign-in status |
 | `agent_bots` | `{}` | a bot is made, changed, archived or deleted, or a bot renames itself | `/bots` and each bot's history |
 | `agent_check_backs` | `{conversation_id}` | a check-back there is set, cancelled, started or failed | that chat's check-backs |
+| `agent_watches` | `{conversation_id}` | a watch there is set, stopped, fired or ends unmet | that chat's watches |
 | `agent_routines` | `{}` | a routine is made, changed or deleted, or a run starts, fails, is missed or skipped | every bot's routines |
 
 `services/agent/events.py` publishes them with `emit_from_any_thread`, so the

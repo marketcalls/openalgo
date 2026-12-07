@@ -633,6 +633,14 @@ TOOLKITS: list[ToolkitSpec] = [
         description="Do a task on a schedule, each run in a new chat.",
     ),
     ToolkitSpec(
+        key="watch",
+        module="services.agent.tools.watch",
+        attr="WatchToolkit",
+        surfaces=CHAT_ONLY,
+        order=78,
+        description="Watch a price and come back to a chat when it gets there.",
+    ),
+    ToolkitSpec(
         key="websearch",
         module="services.agent.tools.websearch",
         attr="WebSearchToolkit",

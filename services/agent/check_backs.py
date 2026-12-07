@@ -34,6 +34,7 @@ REFUSED_RETRY = timedelta(minutes=1)
 REFUSED_FOR = timedelta(hours=1)
 SECTION_KEY = "check_backs"
 ORIGIN = "check_back"
+WATCH_ORIGIN = "watch"
 INTERRUPTED = "OpenAlgo stopped while starting this check-back."
 
 _CLOCK = re.compile(r"^(\d{1,2}):(\d{2})$")
@@ -111,8 +112,13 @@ def checked_note(raw: str) -> str:
 
 
 def opening(row: agent_db.DueCheckBack, now_utc: datetime) -> str:
-    """The message a check-back's turn starts with."""
-    text = f"[Check back] Check-back set for {label(row.due_at)}: {row.note}"
+    """The message a check-back's turn starts with; a fired watch's says what the price did."""
+    if row.watch_id is None:
+        text = f"[Check back] Check-back set for {label(row.due_at)}: {row.note}"
+    elif row.seen:
+        text = f"[Watch] {row.seen}: {row.note}"
+    else:
+        text = f"[Watch] {row.note}"
     late = now_utc - row.due_at
     if late > ON_TIME:
         minutes = int(late.total_seconds() // 60)
@@ -128,7 +134,9 @@ def section(conversation_id: int | None, user_id: str | None) -> prompts.PromptS
     waiting = [row for row in rows if row["status"] == "pending"]
     if not waiting:
         return None
-    lines = [f"- #{row['id']} at {label(_stored(row['due_at']))}: {row['note']}" for row in waiting]
+    lines = [
+        f"- #{row['id']} at {label(stored_time(row['due_at']))}: {row['note']}" for row in waiting
+    ]
     return prompts.PromptSection(
         key=SECTION_KEY,
         title="CHECK-BACKS YOU SET IN THIS CHAT",
@@ -144,7 +152,8 @@ def section(conversation_id: int | None, user_id: str | None) -> prompts.PromptS
     )
 
 
-def _stored(iso: str) -> datetime:
+def stored_time(iso: str) -> datetime:
+    """A stored UTC ISO time as the naive UTC the clock compares."""
     return datetime.fromisoformat(iso).astimezone(UTC).replace(tzinfo=None)
 
 
@@ -156,8 +165,9 @@ def _start(row: agent_db.DueCheckBack, start_turn: TurnStarter, now: datetime) -
         events.check_backs_changed(row.conversation_id)
         return False
     try:
+        origin = ORIGIN if row.watch_id is None else WATCH_ORIGIN
         outcome = start_turn(
-            row.user_id, row.conversation_id, opening(row, now), row.options, ORIGIN
+            row.user_id, row.conversation_id, opening(row, now), row.options, origin
         )
     except Exception:
         logger.exception("Could not start check-back %s", row.id)

@@ -19,6 +19,7 @@ want.
 - ``ag_message``         what the UI renders
 - ``ag_queued_message``  a question typed while its chat answered, sent next
 - ``ag_check_back``      a time a bot set to come back to a chat, and what to check
+- ``ag_watch``           a price a bot watches for in a chat
 - ``ag_routine``         a task a bot does on a schedule, each run in a chat of its own
 - ``ag_routine_run``     one row a scheduled time of a routine, and how it went
 - ``ag_audit``           append-only record of every mutating tool call
@@ -144,7 +145,7 @@ REASONING_EFFORTS = ("off", "low", "medium", "high")
 SURFACES = ("chat", "chart", "voice")
 
 MESSAGE_ROLES = ("user", "assistant", "system", "tool", "compaction")
-MESSAGE_ORIGINS = ("check_back", "routine")
+MESSAGE_ORIGINS = ("check_back", "routine", "watch")
 
 AUDIT_PHASES = ("attempt", "result", "decision")
 
@@ -593,12 +594,55 @@ class AgCheckBack(Base):
     status = Column(String(12), nullable=False, default="pending")
     outcome = Column(String(300), nullable=True)
     options = Column(JSON, nullable=True)
+    watch_id = Column(Integer, nullable=True)
     created_at = Column(
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
     )
     ended_at = Column(DateTime, nullable=True)
 
     __table_args__ = (Index("ix_ag_check_back_status_due", "status", "due_at"),)
+
+
+class AgWatch(Base):
+    """A price a bot watches for in a chat, checked by plain code with no model running.
+
+    ``status`` moves watching -> fired, expired or cancelled. Firing moves the
+    row to ``fired`` and adds a check-back due at once, with this row's id as
+    its ``watch_id``, in one transaction, so a watch fires at most once and its
+    turn starts the way a check-back's does. ``condition`` is ``above`` (the
+    price at or above ``level``) or ``below``. ``options`` holds the switches
+    of the turn that set it. ``fired_words`` say what it saw when it fired,
+    which its turn's opening puts before ``note``.
+    """
+
+    __tablename__ = "ag_watch"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(String(80), nullable=False)
+    bot_id = Column(Integer, nullable=True)
+    conversation_id = Column(
+        Integer,
+        ForeignKey("ag_conversation.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    symbol = Column(String(60), nullable=False)
+    exchange = Column(String(20), nullable=False)
+    condition = Column(String(8), nullable=False)
+    level = Column(Float, nullable=False)
+    note = Column(String(500), nullable=False)
+    status = Column(String(12), nullable=False, default="watching", index=True)
+    set_price = Column(Float, nullable=True)
+    last_price = Column(Float, nullable=True)
+    checked_at = Column(DateTime, nullable=True)
+    fired_price = Column(Float, nullable=True)
+    fired_words = Column(String(300), nullable=True)
+    expires_at = Column(DateTime, nullable=False)
+    options = Column(JSON, nullable=True)
+    created_at = Column(
+        DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+    )
+    ended_at = Column(DateTime, nullable=True)
 
 
 class AgRoutine(Base):
@@ -2895,7 +2939,7 @@ def delete_bot(bot_id: int, user_id: str) -> tuple[bool, str | None]:
         db_session.query(AgRoutineRun).filter(AgRoutineRun.routine_id.in_(routines)).delete(
             synchronize_session=False
         )
-        for owned in (AgBotChange, AgSkill, AgSkillChange, AgCheckBack, AgRoutine):
+        for owned in (AgBotChange, AgSkill, AgSkillChange, AgCheckBack, AgWatch, AgRoutine):
             db_session.query(owned).filter_by(bot_id=bot_id, user_id=user_id).delete(
                 synchronize_session=False
             )
@@ -3181,7 +3225,7 @@ def delete_conversation(conversation_id: int, user_id: str) -> tuple[bool, str |
         db_session.query(AgEngineSession).filter(
             AgEngineSession.conversation_id == conversation_id
         ).delete(synchronize_session=False)
-        for owned in (AgQueuedMessage, AgCheckBack):
+        for owned in (AgQueuedMessage, AgCheckBack, AgWatch):
             db_session.query(owned).filter(owned.conversation_id == conversation_id).delete(
                 synchronize_session=False
             )
@@ -3532,6 +3576,7 @@ def check_back_to_dict(row: AgCheckBack) -> dict:
         "due_at": _iso(row.due_at),
         "status": row.status,
         "outcome": row.outcome,
+        "watch_id": row.watch_id,
         "created_at": _iso(row.created_at),
     }
 
@@ -3639,6 +3684,9 @@ class DueCheckBack:
     note: str
     due_at: datetime
     options: dict[str, Any]
+    watch_id: int | None = None
+    #: What a fired watch saw, put before its note in the opening.
+    seen: str = ""
 
 
 def due_check_backs(now: datetime, limit: int = 20) -> list[DueCheckBack]:
@@ -3654,6 +3702,7 @@ def due_check_backs(now: datetime, limit: int = 20) -> list[DueCheckBack]:
             .limit(limit)
             .all()
         )
+        seen = _fired_words({row.watch_id for row in rows if row.watch_id is not None})
     except Exception:
         db_session.rollback()
         logger.exception("Could not read the due check-backs")
@@ -3666,9 +3715,18 @@ def due_check_backs(now: datetime, limit: int = 20) -> list[DueCheckBack]:
             note=row.note,
             due_at=row.due_at,
             options=dict(row.options) if isinstance(row.options, Mapping) else {},
+            watch_id=row.watch_id,
+            seen=seen.get(row.watch_id, "") if row.watch_id is not None else "",
         )
         for row in rows
     ]
+
+
+def _fired_words(watch_ids: set[int]) -> dict[int, str]:
+    if not watch_ids:
+        return {}
+    rows = db_session.query(AgWatch.id, AgWatch.fired_words).filter(AgWatch.id.in_(watch_ids))
+    return {watch_id: words or "" for watch_id, words in rows}
 
 
 def claim_check_back(check_back_id: int) -> bool:
@@ -3712,6 +3770,266 @@ def settle_check_back(
     except Exception:
         db_session.rollback()
         logger.exception("Could not record how check-back %s went", check_back_id)
+
+
+WATCH_CONDITIONS = ("above", "below")
+WATCH_STATUSES = ("watching", "fired", "expired", "cancelled")
+WATCHES_PER_CHAT = 10
+WATCHES_PER_BOT = 50
+WATCHES_PER_TRADER = 100
+WATCH_NOT_FOUND = "No such watch in this chat."
+
+
+def watch_to_dict(row: AgWatch) -> dict:
+    return {
+        "id": row.id,
+        "conversation_id": row.conversation_id,
+        "symbol": row.symbol,
+        "exchange": row.exchange,
+        "condition": row.condition,
+        "level": row.level,
+        "note": row.note,
+        "status": row.status,
+        "set_price": row.set_price,
+        "last_price": row.last_price,
+        "checked_at": _iso(row.checked_at),
+        "fired_price": row.fired_price,
+        "expires_at": _iso(row.expires_at),
+        "created_at": _iso(row.created_at),
+        "ended_at": _iso(row.ended_at),
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class NewWatch:
+    symbol: str
+    exchange: str
+    condition: str
+    level: float
+    note: str
+    expires_at: datetime
+    set_price: float | None
+    options: dict[str, Any]
+
+
+def add_watch(
+    user_id: str, bot_id: int | None, conversation_id: int, watch: NewWatch
+) -> tuple[dict | None, str | None]:
+    """Store a watch unless its chat, its bot or its trader already has as many as they may.
+
+    Returns:
+        ``(payload, error)``. Exactly one of the two is not None.
+    """
+    if watch.condition not in WATCH_CONDITIONS:
+        raise ValueError(f"Unknown watch condition {watch.condition!r}")
+    try:
+        watching = db_session.query(AgWatch).filter(
+            AgWatch.user_id == user_id, AgWatch.status == "watching"
+        )
+        if watching.filter(AgWatch.conversation_id == conversation_id).count() >= (
+            WATCHES_PER_CHAT
+        ):
+            return None, f"This chat already has {WATCHES_PER_CHAT} watches."
+        if watching.filter(_same_bot(AgWatch.bot_id, bot_id)).count() >= WATCHES_PER_BOT:
+            return None, f"This bot already has {WATCHES_PER_BOT} watches."
+        if watching.count() >= WATCHES_PER_TRADER:
+            return None, f"You already have {WATCHES_PER_TRADER} watches across your bots."
+        row = AgWatch(
+            user_id=user_id,
+            bot_id=bot_id,
+            conversation_id=conversation_id,
+            symbol=watch.symbol,
+            exchange=watch.exchange,
+            condition=watch.condition,
+            level=watch.level,
+            note=watch.note,
+            set_price=watch.set_price,
+            last_price=watch.set_price,
+            expires_at=watch.expires_at,
+            options=dict(watch.options) or None,
+        )
+        db_session.add(row)
+        db_session.commit()
+        return watch_to_dict(row), None
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not store a watch in conversation %s", conversation_id)
+        return None, "Could not store the watch"
+
+
+def watches_of(conversation_id: int, user_id: str) -> list[dict] | None:
+    """The chat's watches still watching, and the ones that expired, oldest first.
+
+    None when the read failed.
+    """
+    try:
+        rows = (
+            db_session.query(AgWatch)
+            .filter(
+                AgWatch.conversation_id == conversation_id,
+                AgWatch.user_id == user_id,
+                AgWatch.status.in_(("watching", "expired")),
+            )
+            .order_by(AgWatch.id)
+            .all()
+        )
+        return [watch_to_dict(row) for row in rows]
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the watches of conversation %s", conversation_id)
+        return None
+
+
+def cancel_watch(watch_id: int, conversation_id: int, user_id: str) -> tuple[bool, str | None]:
+    """Stop a watch, or clear an expired one, of this chat's."""
+    try:
+        changed = (
+            db_session.query(AgWatch)
+            .filter(
+                AgWatch.id == watch_id,
+                AgWatch.conversation_id == conversation_id,
+                AgWatch.user_id == user_id,
+                AgWatch.status.in_(("watching", "expired")),
+            )
+            .update(
+                {AgWatch.status: "cancelled", AgWatch.ended_at: utcnow()},
+                synchronize_session=False,
+            )
+        )
+        db_session.commit()
+        return (True, None) if changed else (False, WATCH_NOT_FOUND)
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not cancel watch %s", watch_id)
+        return False, "Could not cancel the watch"
+
+
+@dataclass(frozen=True, slots=True)
+class ActiveWatch:
+    id: int
+    user_id: str
+    conversation_id: int
+    symbol: str
+    exchange: str
+    condition: str
+    level: float
+    note: str
+    last_price: float | None
+
+
+def active_watches(now: datetime) -> list[ActiveWatch]:
+    """Every watch still watching and not past its end, oldest first."""
+    try:
+        rows = (
+            db_session.query(AgWatch)
+            .filter(AgWatch.status == "watching", AgWatch.expires_at > now)
+            .order_by(AgWatch.id)
+            .all()
+        )
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the watches")
+        return []
+    return [
+        ActiveWatch(
+            id=row.id,
+            user_id=row.user_id,
+            conversation_id=row.conversation_id,
+            symbol=row.symbol,
+            exchange=row.exchange,
+            condition=row.condition,
+            level=float(row.level),
+            note=row.note,
+            last_price=None if row.last_price is None else float(row.last_price),
+        )
+        for row in rows
+    ]
+
+
+def expire_watches(now: datetime) -> list[int]:
+    """End every watch past its time; the chats they were in."""
+    try:
+        rows = (
+            db_session.query(AgWatch.id, AgWatch.conversation_id)
+            .filter(AgWatch.status == "watching", AgWatch.expires_at <= now)
+            .all()
+        )
+        if not rows:
+            return []
+        db_session.query(AgWatch).filter(
+            AgWatch.id.in_([row.id for row in rows]), AgWatch.status == "watching"
+        ).update(
+            {AgWatch.status: "expired", AgWatch.ended_at: now},
+            synchronize_session=False,
+        )
+        db_session.commit()
+        return sorted({row.conversation_id for row in rows})
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not end the watches past their time")
+        return []
+
+
+def record_watch_price(watch_id: int, price: float, now: datetime) -> None:
+    try:
+        db_session.query(AgWatch).filter(
+            AgWatch.id == watch_id, AgWatch.status == "watching"
+        ).update(
+            {AgWatch.last_price: price, AgWatch.checked_at: now},
+            synchronize_session=False,
+        )
+        db_session.commit()
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not record the price of watch %s", watch_id)
+
+
+def fire_watch(watch_id: int, price: float, now: datetime, words: str) -> int | None:
+    """Mark a watch fired with ``words`` saying what it saw, and add its check-back due
+    now, together; the check-back carries the watch's note whole.
+
+    Returns:
+        The check-back's id; None when the watch had already ended.
+    """
+    try:
+        fired = (
+            db_session.query(AgWatch)
+            .filter(AgWatch.id == watch_id, AgWatch.status == "watching")
+            .update(
+                {
+                    AgWatch.status: "fired",
+                    AgWatch.fired_price: price,
+                    AgWatch.fired_words: words[:300],
+                    AgWatch.last_price: price,
+                    AgWatch.checked_at: now,
+                    AgWatch.ended_at: now,
+                },
+                synchronize_session=False,
+            )
+        )
+        if not fired:
+            db_session.rollback()
+            return None
+        row = db_session.get(AgWatch, watch_id)
+        if row is None:
+            db_session.rollback()
+            return None
+        check_back = AgCheckBack(
+            user_id=row.user_id,
+            bot_id=row.bot_id,
+            conversation_id=row.conversation_id,
+            note=row.note,
+            due_at=now,
+            options=row.options,
+            watch_id=watch_id,
+        )
+        db_session.add(check_back)
+        db_session.commit()
+        return int(check_back.id)
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not fire watch %s", watch_id)
+        return None
 
 
 def fail_interrupted_check_backs(outcome: str) -> int:

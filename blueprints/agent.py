@@ -98,6 +98,7 @@ from services.agent import (
     spend_cap,
     turn_context,
     usage_ledger,
+    watches,
 )
 from services.agent import events as agent_events
 from services.agent import settings as agent_settings
@@ -3703,6 +3704,41 @@ def cancel_check_back(conversation_id: int, check_back_id: int):
     return _ok()
 
 
+@agent_bp.route("/api/conversations/<int:conversation_id>/watches", methods=["GET"])
+@check_session_validity
+@_api_limit
+def list_watches(conversation_id: int):
+    """The chat's watches still watching, and the ones that ended unmet."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    if agent_db.get_conversation(conversation_id, username) is None:
+        return _error(NOT_FOUND, 404)
+    rows = agent_db.watches_of(conversation_id, username)
+    if rows is None:
+        return _error("Could not read the watches", 500)
+    return _ok({"data": rows})
+
+
+@agent_bp.route(
+    "/api/conversations/<int:conversation_id>/watches/<int:watch_id>",
+    methods=["DELETE"],
+)
+@check_session_validity
+@_api_limit
+def cancel_watch(conversation_id: int, watch_id: int):
+    """Stop a watch, or clear one that ended unmet."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    done, message = agent_db.cancel_watch(watch_id, conversation_id, username)
+    if not done:
+        missing = message == agent_db.WATCH_NOT_FOUND
+        return _error(message or "Could not cancel the watch", 404 if missing else 500)
+    agent_events.watches_changed(conversation_id)
+    return _ok()
+
+
 @agent_bp.route("/api/conversations/<int:conversation_id>/queue", methods=["GET", "POST"])
 @check_session_validity
 @_api_limit
@@ -5494,6 +5530,8 @@ class _TurnBot:
             found.extend((memory.RULES, context.skills, context.notes))
         if bots.may_use(self.bot, check_backs.TOOLKIT):
             found.append(check_backs.section(conversation_id, username))
+        if bots.may_use(self.bot, watches.TOOLKIT):
+            found.append(watches.section(conversation_id, username))
         return tuple(section for section in found if section is not None)
 
     def _context(self, username: str) -> turn_context.BotContext:
