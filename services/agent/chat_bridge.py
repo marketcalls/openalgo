@@ -83,15 +83,23 @@ class Reading:
     text: list[str] = field(default_factory=list)
     questions: list[str] = field(default_factory=list)
     error: str | None = None
-    waiting: bool = False
+    told: bool = False
+
+    def flush(self, messenger: Messenger) -> None:
+        """Send the words so far, so what comes next reads after them."""
+        said = "".join(self.text).strip()
+        self.text.clear()
+        if said:
+            messenger.say(said)
+        self.told = True
 
     def answer(self) -> str | None:
-        """What to send at the turn's end: None when it only waits on the trader."""
+        """What is left to send at the turn's end: None when it was all sent already."""
         parts = ["".join(self.text).strip(), *self.questions]
         if self.error:
             parts.append(self.error)
         said = "\n\n".join(part for part in parts if part)
-        return said or (None if self.waiting else NO_ANSWER)
+        return said or (None if self.told else NO_ANSWER)
 
 
 @dataclass
@@ -215,7 +223,7 @@ def read(frames: Iterable[dict[str, Any]], messenger: Messenger, turn: Turn) -> 
         elif kind == "question":
             reading.questions.append(question_lines(frame))
         elif kind in ("confirm", "engine_request"):
-            reading.waiting = True
+            reading.flush(messenger)
             offer(frame, turn, messenger)
         elif kind == "error":
             reading.error = str(frame.get("message") or FAILED)
