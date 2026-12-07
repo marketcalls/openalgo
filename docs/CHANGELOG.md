@@ -8,6 +8,16 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: an inbox for what your bots did while you were away
+
+- **An Inbox at the top of the chat list** counts what you have not read: each
+  routine run, fired watch and check-back that ran with nobody watching, with
+  what the bot found.
+- **"Waits on you"** marks a run that stopped on an order or another call
+  waiting for your approval, and **"Could not start"** one that never ran,
+  with the reason.
+- **A line opens its chat**, and opening a chat marks its lines read.
+
 ### Agent: a bot watches an order for you
 
 - **Ask a bot to watch an order** ("when my limit buy fills, place the stop")
