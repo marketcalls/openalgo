@@ -1,0 +1,90 @@
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+import type { BotListing, InboxLine } from '@/api/agent'
+import type { UseInboxResult } from '@/lib/agent/inbox'
+import { InboxList } from './Inbox'
+
+const BOTS = {
+  bots: [{ id: 3, name: 'Desk' }],
+  builtin: { id: null, name: 'OpenAlgo' },
+  toolkits: [],
+} as unknown as BotListing
+
+function line(id: number, values: Partial<InboxLine> = {}): InboxLine {
+  return {
+    id,
+    bot_id: 3,
+    conversation_id: 40 + id,
+    kind: 'result',
+    origin: 'routine',
+    subject: 'Morning scan, the run for 09:20 IST on Mon 7 Dec',
+    text: 'Two breakouts: INFY and TCS.',
+    created_at: '2026-12-07T03:51:00+00:00',
+    read_at: null,
+    ...values,
+  }
+}
+
+function inbox(rows: InboxLine[], unread = rows.filter((row) => !row.read_at).length) {
+  return {
+    view: { rows, unread },
+    error: null,
+    markRead: vi.fn(),
+    clear: vi.fn(),
+  } satisfies UseInboxResult
+}
+
+describe('InboxList', () => {
+  it('opens a line in its chat and marks it read', async () => {
+    const onOpenChat = vi.fn()
+    const state = inbox([line(1)])
+    render(<InboxList inbox={state} bots={BOTS} onOpenChat={onOpenChat} />)
+
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Unread: Desk, Morning scan, the run for 09:20 IST on Mon 7 Dec',
+      })
+    )
+
+    expect(state.markRead).toHaveBeenCalledWith({ id: 1 })
+    expect(onOpenChat).toHaveBeenCalledWith(41)
+  })
+
+  it('says which lines wait on the trader and which could not start', () => {
+    render(
+      <InboxList
+        inbox={inbox([
+          line(1, { kind: 'approval' }),
+          line(2, { kind: 'failed', conversation_id: null, bot_id: null, text: 'No API key' }),
+        ])}
+        bots={BOTS}
+        onOpenChat={vi.fn()}
+      />
+    )
+
+    const [approval, failed] = screen.getAllByRole('listitem')
+    expect(within(approval).getByText('Waits on you')).toBeInTheDocument()
+    expect(within(failed).getByText('Could not start')).toBeInTheDocument()
+    expect(within(failed).getByText('OpenAlgo')).toBeInTheDocument()
+    expect(within(failed).queryByRole('button', { name: /OpenAlgo,/ })).toBeNull()
+  })
+
+  it('marks every line read, and clears one', async () => {
+    const state = inbox([line(1), line(2, { read_at: '2026-12-07T04:00:00+00:00' })])
+    render(<InboxList inbox={state} bots={BOTS} onOpenChat={vi.fn()} />)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Mark all read' }))
+    await userEvent.click(screen.getAllByRole('button', { name: /^Clear: / })[1])
+
+    expect(state.markRead).toHaveBeenCalledWith({})
+    expect(state.clear).toHaveBeenCalledWith(line(2, { read_at: '2026-12-07T04:00:00+00:00' }))
+  })
+
+  it('says what will show up when there is nothing yet', () => {
+    render(<InboxList inbox={inbox([])} bots={BOTS} onOpenChat={vi.fn()} />)
+
+    expect(screen.getByText('Nothing here yet.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Mark all read' })).toBeNull()
+  })
+})

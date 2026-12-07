@@ -22,6 +22,7 @@ want.
 - ``ag_watch``           a price or an order a bot watches in a chat
 - ``ag_routine``         a task a bot does on a schedule, each run in a chat of its own
 - ``ag_routine_run``     one row a scheduled time of a routine, and how it went
+- ``ag_inbox``           one line per unattended turn that ended or could not start
 - ``ag_audit``           append-only record of every mutating tool call
 - ``ag_usage``           append-only record of what each answer and summary cost
 - ``ag_engine``          per engine CLI: the program path override and its switches
@@ -646,6 +647,37 @@ class AgWatch(Base):
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
     )
     ended_at = Column(DateTime, nullable=True)
+
+
+class AgInbox(Base):
+    """One line of the trader's inbox: a turn nobody watched, and how it went.
+
+    A check-back's, a routine's or a watch's turn leaves one when it ends
+    (``kind`` ``result``, or ``approval`` when it waits on the trader), and a
+    start that failed leaves one too (``failed``). ``conversation_id`` is None
+    for a routine run whose chat was removed when it could not start.
+    ``read_at`` is when the trader read it.
+    """
+
+    __tablename__ = "ag_inbox"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(String(80), nullable=False, index=True)
+    bot_id = Column(Integer, nullable=True)
+    conversation_id = Column(
+        Integer,
+        ForeignKey("ag_conversation.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    kind = Column(String(12), nullable=False)
+    origin = Column(String(16), nullable=False)
+    subject = Column(String(200), nullable=False)
+    text = Column(Text, nullable=False)
+    created_at = Column(
+        DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+    )
+    read_at = Column(DateTime, nullable=True)
 
 
 class AgRoutine(Base):
@@ -2942,7 +2974,15 @@ def delete_bot(bot_id: int, user_id: str) -> tuple[bool, str | None]:
         db_session.query(AgRoutineRun).filter(AgRoutineRun.routine_id.in_(routines)).delete(
             synchronize_session=False
         )
-        for owned in (AgBotChange, AgSkill, AgSkillChange, AgCheckBack, AgWatch, AgRoutine):
+        for owned in (
+            AgBotChange,
+            AgSkill,
+            AgSkillChange,
+            AgCheckBack,
+            AgWatch,
+            AgRoutine,
+            AgInbox,
+        ):
             db_session.query(owned).filter_by(bot_id=bot_id, user_id=user_id).delete(
                 synchronize_session=False
             )
@@ -3228,7 +3268,7 @@ def delete_conversation(conversation_id: int, user_id: str) -> tuple[bool, str |
         db_session.query(AgEngineSession).filter(
             AgEngineSession.conversation_id == conversation_id
         ).delete(synchronize_session=False)
-        for owned in (AgQueuedMessage, AgCheckBack, AgWatch):
+        for owned in (AgQueuedMessage, AgCheckBack, AgWatch, AgInbox):
             db_session.query(owned).filter(owned.conversation_id == conversation_id).delete(
                 synchronize_session=False
             )
@@ -4068,6 +4108,130 @@ def fire_watch(watch_id: int, price: float | None, now: datetime, words: str) ->
         db_session.rollback()
         logger.exception("Could not fire watch %s", watch_id)
         return None
+
+
+INBOX_KINDS = ("result", "approval", "failed")
+INBOX_KEPT = 200
+INBOX_LISTED = 100
+INBOX_NOT_FOUND = "No such line in your inbox."
+
+
+@dataclass(frozen=True, slots=True)
+class NewInboxLine:
+    kind: str
+    origin: str
+    subject: str
+    text: str
+
+
+def inbox_line_to_dict(row: AgInbox) -> dict:
+    return {
+        "id": row.id,
+        "bot_id": row.bot_id,
+        "conversation_id": row.conversation_id,
+        "kind": row.kind,
+        "origin": row.origin,
+        "subject": row.subject,
+        "text": row.text,
+        "created_at": _iso(row.created_at),
+        "read_at": _iso(row.read_at),
+    }
+
+
+def add_inbox_line(
+    user_id: str, bot_id: int | None, conversation_id: int | None, line: NewInboxLine
+) -> int | None:
+    """Store a line, keeping the trader's newest :data:`INBOX_KEPT`; its id, or None."""
+    if line.kind not in INBOX_KINDS:
+        raise ValueError(f"Unknown inbox kind {line.kind!r}")
+    try:
+        row = AgInbox(
+            user_id=user_id,
+            bot_id=bot_id,
+            conversation_id=conversation_id,
+            kind=line.kind,
+            origin=line.origin,
+            subject=line.subject[:200],
+            text=line.text,
+        )
+        db_session.add(row)
+        db_session.flush()
+        kept = (
+            db_session.query(AgInbox.id)
+            .filter(AgInbox.user_id == user_id)
+            .order_by(AgInbox.id.desc())
+            .limit(INBOX_KEPT)
+        )
+        db_session.query(AgInbox).filter(
+            AgInbox.user_id == user_id, AgInbox.id.not_in(kept.scalar_subquery())
+        ).delete(synchronize_session=False)
+        db_session.commit()
+        return int(row.id)
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not store an inbox line")
+        return None
+
+
+def inbox_of(user_id: str) -> tuple[list[dict], int] | None:
+    """The trader's newest lines and how many of all are unread; None when the read failed."""
+    try:
+        rows = (
+            db_session.query(AgInbox)
+            .filter(AgInbox.user_id == user_id)
+            .order_by(AgInbox.id.desc())
+            .limit(INBOX_LISTED)
+            .all()
+        )
+        unread = (
+            db_session.query(AgInbox)
+            .filter(AgInbox.user_id == user_id, AgInbox.read_at.is_(None))
+            .count()
+        )
+        return [inbox_line_to_dict(row) for row in rows], unread
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read an inbox")
+        return None
+
+
+def read_inbox(
+    user_id: str, *, line_id: int | None = None, conversation_id: int | None = None
+) -> int | None:
+    """Mark read one line, a chat's lines, or with neither every line; how many changed.
+
+    None when the write failed.
+    """
+    try:
+        unread = db_session.query(AgInbox).filter(
+            AgInbox.user_id == user_id, AgInbox.read_at.is_(None)
+        )
+        if line_id is not None:
+            unread = unread.filter(AgInbox.id == line_id)
+        if conversation_id is not None:
+            unread = unread.filter(AgInbox.conversation_id == conversation_id)
+        changed = unread.update({AgInbox.read_at: utcnow()}, synchronize_session=False)
+        db_session.commit()
+        return int(changed)
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not mark inbox lines read")
+        return None
+
+
+def clear_inbox_line(user_id: str, line_id: int) -> tuple[bool, str | None]:
+    try:
+        removed = (
+            db_session.query(AgInbox)
+            .filter(AgInbox.id == line_id, AgInbox.user_id == user_id)
+            .delete(synchronize_session=False)
+        )
+        db_session.commit()
+        return (True, None) if removed else (False, INBOX_NOT_FOUND)
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not clear inbox line %s", line_id)
+        return False, "Could not clear the line"
 
 
 def fail_interrupted_check_backs(outcome: str) -> int:

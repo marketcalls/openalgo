@@ -287,6 +287,15 @@ which its turn's opening puts before the whole `note`), `expires_at` (UTC),
 `options`, `created_at`, `ended_at`. Deleting the chat or the bot deletes its
 rows. See **Watches**.
 
+### `ag_inbox`
+
+One line of the trader's inbox: `user_id` (indexed), `bot_id`,
+`conversation_id` (indexed; None for a routine run whose chat was removed when
+it could not start), `kind` (`result`, `approval` or `failed`), `origin`
+(`check_back`, `routine` or `watch`), `subject` (the turn's opening without
+its marker), `text`, `created_at`, `read_at`. A trader keeps the newest 200.
+Deleting the chat or the bot deletes its lines. See **Inbox**.
+
 ### `ag_routine`
 
 One task a bot does on a schedule: `user_id` (indexed), `bot_id` (null: the
@@ -3219,6 +3228,30 @@ bot back (`services/agent/order_watches.py`).
 | GET | `/conversations/<id>/watches` | the watching ones and the ones that ended unmet, oldest first |
 | DELETE | `/conversations/<id>/watches/<watch_id>` | stop one, or clear one that ended; 404 otherwise |
 
+## Inbox
+
+What the bots did with nobody watching (`services/agent/inbox.py`).
+
+- **A turn's line**: a turn the server started (a check-back's, a routine's
+  or a watch's) leaves one line once its answer is stored, from the stream's
+  own end, for an API model and an engine alike: `result` with the answer cut
+  to 600 characters on one line, or `approval` when the turn stopped on a call
+  waiting for the trader. A turn the trader asked for leaves none.
+- **A start that failed**: a check-back that failed (missed, or refused for an
+  hour) and a routine run that could not start leave a `failed` line with the
+  reason; the run's has no chat, as its chat was removed.
+- **The page**: an Inbox row at the top of the sidebar counts the unread lines
+  and opens the list, newest first: the bot, "Waits on you" or "Could not
+  start", the subject, the text and when. A line opens its chat; Mark all read
+  and Clear. The chat on screen has its lines marked read, the moment one
+  arrives too. Each `agent_inbox` event reads the list again.
+
+| method | path | purpose |
+| --- | --- | --- |
+| GET | `/inbox` | the newest 100 lines and how many of all are unread |
+| POST | `/inbox/read` | mark read one line (`id`), a chat's (`conversation_id`), or with neither, every line |
+| DELETE | `/inbox/<id>` | remove one line; 404 when it is not the trader's |
+
 ## Routines
 
 A bot does a task on a schedule, each run in a new chat of its own
@@ -3356,6 +3389,7 @@ route stays the one source of truth and nothing sensitive crosses the socket.
 | `agent_bots` | `{}` | a bot is made, changed, archived or deleted, or a bot renames itself | `/bots` and each bot's history |
 | `agent_check_backs` | `{conversation_id}` | a check-back there is set, cancelled, started or failed | that chat's check-backs |
 | `agent_watches` | `{conversation_id}` | a watch there is set, stopped, fired or ends unmet | that chat's watches |
+| `agent_inbox` | `{}` | a line reaches the inbox, or lines are read or cleared | the inbox |
 | `agent_routines` | `{}` | a routine is made, changed or deleted, or a run starts, fails, is missed or skipped | every bot's routines |
 
 `services/agent/events.py` publishes them with `emit_from_any_thread`, so the

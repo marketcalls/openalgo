@@ -15,7 +15,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from database import agent_db
-from services.agent import events, live_turns
+from services.agent import events, inbox, live_turns
 from services.agent import routine_schedule as schedules
 from services.agent.journal import DAY_ZONE as IST
 from services.agent.unattended import TurnStart, TurnStarter
@@ -190,6 +190,14 @@ def start_run(run: Run, start_turn: TurnStarter, now: datetime) -> TurnStart:
         agent_db.settle_routine_run(run.id, run.routine_id, "started", conversation_id=chat["id"])
     else:
         agent_db.settle_routine_run(run.id, run.routine_id, "failed", outcome=outcome.reason)
+        inbox.start_failed(
+            run.user_id,
+            None,
+            ORIGIN,
+            chat_title(run.name, run.scheduled_for),
+            outcome.reason,
+            bot_id=run.bot_id,
+        )
     if run.once:
         agent_db.finish_once_routine(run.routine_id)
     events.routines_changed()

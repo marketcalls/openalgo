@@ -13,6 +13,7 @@ Adds the tables backing the LLM agent, all prefixed ``ag_``:
 - ag_queued_message   a question typed while its chat answered, sent next
 - ag_check_back       a time a bot set to come back to a chat, and what to check
 - ag_watch            a price or an order a bot watches in a chat
+- ag_inbox            one line per unattended turn that ended or could not start
 - ag_routine          a task a bot does on a schedule
 - ag_routine_run      one row a scheduled time of a routine, and how it went
 - ag_audit            append-only record of every mutating tool call
@@ -131,6 +132,7 @@ TABLES = (
     "ag_queued_message",
     "ag_check_back",
     "ag_watch",
+    "ag_inbox",
     "ag_routine",
     "ag_routine_run",
     "ag_audit",
