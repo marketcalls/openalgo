@@ -19,6 +19,8 @@ const KEYS = {
   chatgpt: agentQueryKeys.chatgpt(),
   codexSignIn: engineQueryKeys.signIn('codex'),
   claudeSignIn: engineQueryKeys.signIn('claude_code'),
+  bots: agentQueryKeys.bots(),
+  botChanges: agentQueryKeys.botChanges(3),
 }
 
 function mountAll() {
@@ -70,6 +72,16 @@ describe('useAgentEvents', () => {
     expect(reads).toMatchObject({ open: 1, engines: 1 })
   })
 
+  it('reads the bots and their histories again when a bot changes, and no chat', async () => {
+    const { reads } = mountAll()
+    await waitFor(() => expect(reads.bots).toBe(1))
+
+    socket.push('agent_bots', {})
+
+    await waitFor(() => expect(reads).toMatchObject({ bots: 2, botChanges: 2 }))
+    expect(reads).toMatchObject({ list: 1, open: 1, engines: 1 })
+  })
+
   it('reads only the sign-in that moved', async () => {
     const { reads } = mountAll()
     await waitFor(() => expect(reads.codexSignIn).toBe(1))
@@ -97,13 +109,15 @@ describe('useAgentEvents', () => {
         chatgpt: 2,
         codexSignIn: 2,
         claudeSignIn: 2,
+        bots: 2,
+        botChanges: 2,
       })
     )
   })
 
   it('stops listening when the page goes', async () => {
     const { view } = mountAll()
-    expect(socket.listeners()).toBe(4)
+    expect(socket.listeners()).toBe(5)
 
     view.unmount()
 

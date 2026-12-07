@@ -212,9 +212,11 @@ def scratch_agent_db(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(agent_db, "db_session", session)
     monkeypatch.setattr(agent_db, "engine", engine)
     agent_settings.invalidate_cache()
+    agent_db.clear_agent_cache()
 
     def cleanup() -> None:
         agent_settings.invalidate_cache()
+        agent_db.clear_agent_cache()
         session.remove()
         engine.dispose()
 

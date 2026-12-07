@@ -17,7 +17,7 @@ from agno.exceptions import RetryAgentRun
 
 from database import agent_db
 from database.agent_db import MemoryState
-from services.agent import builder, memory, prompts
+from services.agent import bots, builder, memory, prompts
 from services.agent.tools import ToolContext
 from services.agent.tools.memory import MemoryToolkit
 
@@ -378,12 +378,13 @@ class TestThePrompt:
         bot_tests.chat(routes)
 
         (_asked, without), (_asked2, built_in) = routes.built
-        assert [section.key for section in without["extra_sections"]] == []
+        assert [section.key for section in without["extra_sections"]] == [bots.SECTION_KEY]
         assert [section.key for section in built_in["extra_sections"]] == [
+            bots.SECTION_KEY,
             memory.RULES_KEY,
             memory.NOTES_KEY,
         ]
-        assert "Likes NIFTY" in built_in["extra_sections"][1].body
+        assert "Likes NIFTY" in built_in["extra_sections"][2].body
 
     def test_a_turn_s_tools_know_its_bot(self, routes: Any) -> None:
         bot = bot_tests.new_bot()

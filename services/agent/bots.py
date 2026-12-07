@@ -1,9 +1,9 @@
 """Bots: a name, instructions of their own, a model and the tools they may use.
 
 Every chat conversation belongs to a bot. One with no ``bot_id`` belongs to
-:data:`BUILTIN`, which has no row: it runs on the default model with every
-tool, as a chat did before bots, and its trading follows the request and the
-operator's switch. A bot's own row narrows a run and never widens it: its
+:func:`builtin`, which has no row and a name the trader can change: it runs on
+the default model with every tool, as a chat did before bots, and its trading
+follows the request and the operator's switch. A bot's own row narrows a run and never widens it: its
 toolkits and connectors are an allow-list over what the run would otherwise
 get, and ``may_trade`` can only take the order tools away.
 """
@@ -43,6 +43,7 @@ class Bot:
     Attributes:
         id: The ``ag_bot`` row, None for the built-in bot.
         name: What the chat calls it.
+        description: Its one-line job, empty for none.
         instructions: Its own instructions, added to the system prompt.
         model_id: Its model row, None for the default model.
         reasoning_effort: Its effort, None for the model row's own.
@@ -57,6 +58,7 @@ class Bot:
 
     id: int | None
     name: str
+    description: str = ""
     instructions: str = ""
     model_id: int | None = None
     reasoning_effort: str | None = None
@@ -83,6 +85,7 @@ def from_row(row: Mapping[str, Any]) -> Bot:
     return Bot(
         id=int(row["id"]),
         name=str(row["name"]),
+        description=str(row.get("description") or ""),
         instructions=str(row.get("instructions") or ""),
         model_id=row.get("model_id"),
         reasoning_effort=row.get("reasoning_effort"),
@@ -94,6 +97,29 @@ def from_row(row: Mapping[str, Any]) -> Bot:
     )
 
 
+def builtin_name() -> str:
+    """The built-in bot's name: the trader's, else :data:`BUILTIN_NAME`."""
+    return agent_db.get_setting(agent_db.SETTING_BUILTIN_BOT_NAME) or BUILTIN_NAME
+
+
+def builtin() -> Bot:
+    """The built-in bot, under its current name."""
+    return replace(BUILTIN, name=builtin_name())
+
+
+def rename_builtin(name: Any) -> str:
+    """Store a new name for the built-in bot.
+
+    Raises:
+        ValueError: The name is empty, too long or could not be stored.
+    """
+    checked_name = _text({"name": name}, "name", NAME_CHARS, required=True)
+    assert checked_name is not None
+    if not agent_db.set_setting(agent_db.SETTING_BUILTIN_BOT_NAME, checked_name):
+        raise ValueError("Could not rename the built-in bot")
+    return checked_name
+
+
 def by_id(bot_id: int | None, user_id: str) -> Bot | None:
     """The bot ``bot_id`` of ``user_id``; :data:`BUILTIN` for None, None for a missing row.
 
@@ -101,7 +127,7 @@ def by_id(bot_id: int | None, user_id: str) -> Bot | None:
         BotUnreadable: The read failed.
     """
     if bot_id is None:
-        return BUILTIN
+        return builtin()
     try:
         row = agent_db.get_bot(bot_id, user_id)
     except SQLAlchemyError as exc:
@@ -121,7 +147,7 @@ def of_conversation(conversation: Mapping[str, Any] | None, user_id: str) -> Bot
         BotUnreadable: The conversation names a bot that could not be read.
     """
     if conversation is None:
-        return BUILTIN
+        return builtin()
     bot_id = conversation.get("bot_id")
     found = by_id(bot_id, user_id)
     if found is None:
@@ -188,14 +214,17 @@ def run_the_sandbox() -> None:
         logger.exception("Could not start the sandbox for a paper bot")
 
 
-def section(bot: Bot) -> prompts.PromptSection | None:
-    """The system prompt section that carries the bot's own instructions."""
-    if bot.id is None or not bot.instructions.strip():
-        return None
+def section(bot: Bot) -> prompts.PromptSection:
+    """The system prompt section that names the bot, its job and its own instructions."""
+    lines = [f"Your name is {bot.name}."]
+    if bot.description.strip():
+        lines.append(f"Your job: {bot.description.strip()}")
+    if bot.instructions.strip():
+        lines.extend(("", bot.instructions.strip()))
     return prompts.PromptSection(
         key=SECTION_KEY,
         title=f"YOU ARE {bot.name.upper()}",
-        body=bot.instructions.strip(),
+        body="\n".join(lines),
         order=12,
     )
 

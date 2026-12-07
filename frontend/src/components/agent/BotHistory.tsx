@@ -78,7 +78,10 @@ function ChangeRow({ change, instructions, onUse }: ChangeRowProps) {
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
           <p className="break-words">{change.summary}</p>
-          <p className="text-[11px] text-muted-foreground">{formatRelative(change.at)}</p>
+          <p className="text-[11px] text-muted-foreground">
+            {formatRelative(change.at)}
+            {change.actor === 'bot' ? ', by the bot' : null}
+          </p>
         </div>
         {keepsInstructions && (
           <Button

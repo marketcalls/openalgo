@@ -13,6 +13,7 @@ const STEP_WORDS: Record<string, string> = {
   ask_trader: 'Ask you',
   memory_update: 'Update its memory',
   memory_search: 'Search its memory',
+  profile_update: 'Change its name',
 }
 
 /** The OpenAlgo tools that reach a connector; the step is the connector tool they name. */

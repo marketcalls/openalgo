@@ -9,6 +9,7 @@ export const AGENT_EVENTS = {
   engines: 'agent_engines',
   conversations: 'agent_conversations',
   signIn: 'agent_sign_in',
+  bots: 'agent_bots',
 } as const
 
 function isConversationList(key: readonly unknown[]): boolean {
@@ -37,6 +38,7 @@ function listen(client: QueryClient) {
       const key = signInKey(payload?.provider)
       if (key) void client.invalidateQueries({ queryKey: key })
     },
+    bots: () => void client.invalidateQueries({ queryKey: agentQueryKeys.bots() }),
     caughtUp: () => void client.invalidateQueries({ queryKey: agentQueryKeys.all }),
   }
 }
@@ -56,11 +58,13 @@ export function useAgentEvents(): void {
     socket.on(AGENT_EVENTS.engines, on.engines)
     socket.on(AGENT_EVENTS.conversations, on.conversations)
     socket.on(AGENT_EVENTS.signIn, on.signIn)
+    socket.on(AGENT_EVENTS.bots, on.bots)
     socket.on('connect', on.caughtUp)
     return () => {
       socket.off(AGENT_EVENTS.engines, on.engines)
       socket.off(AGENT_EVENTS.conversations, on.conversations)
       socket.off(AGENT_EVENTS.signIn, on.signIn)
+      socket.off(AGENT_EVENTS.bots, on.bots)
       socket.off('connect', on.caughtUp)
     }
   }, [socket, client])

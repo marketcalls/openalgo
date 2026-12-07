@@ -21,7 +21,7 @@ from database import agent_db, agent_engines_db
 from sqlalchemy.exc import OperationalError
 
 from limiter import limiter
-from services.agent import bot_history, bots, learned_skills, memory, prompts
+from services.agent import bot_history, bot_profile, bots, events, learned_skills, memory, prompts
 from services.agent import tools as agent_tools
 from services.agent.engines import chat as engine_chat
 from services.agent.engines.chat import TurnTools
@@ -29,6 +29,7 @@ from services.agent.mcp import prompt as mcp_prompt
 from services.agent.mcp import registry
 from services.agent.skills.prompt import skills_section
 from services.agent.tools import ToolContext
+from services.agent.tools.memory import MemoryToolkit
 from utils import stream_registry
 
 pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
@@ -307,6 +308,61 @@ class TestChecked:
             bots.checked({"shape": "triangle"}, creating=False)
 
 
+@pytest.mark.usefixtures("store")
+class TestOwnProfile:
+    @pytest.fixture
+    def told(self, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+        published: list[str] = []
+        monkeypatch.setattr(events, "publish", lambda event, data=None: published.append(event))
+        return published
+
+    def test_a_bot_renames_itself_and_its_history_says_the_bot_did(self, told: list[str]) -> None:
+        created = new_bot(description="Options")
+        tools = MemoryToolkit(context(user_id=USER, bot_id=created["id"]))
+
+        reply = tools.profile_update(name="  Desk two ", description="Options and futures")
+
+        assert "Your name is now Desk two." in reply
+        assert "Your description is now: Options and futures" in reply
+        renamed = bots.by_id(created["id"], USER)
+        assert renamed is not None
+        assert (renamed.name, renamed.description) == ("Desk two", "Options and futures")
+        history = agent_db.bot_changes(USER, created["id"])
+        assert history is not None
+        assert {(row["field"], row["actor"]) for row in history} == {
+            ("name", "bot"),
+            ("description", "bot"),
+        }
+        assert told == [events.BOTS]
+
+    def test_the_built_in_bot_renames_itself_and_answers_to_the_new_name(
+        self, told: list[str]
+    ) -> None:
+        tools = MemoryToolkit(context(user_id=USER, bot_id=None))
+
+        assert "Your name is now bossbot." in tools.profile_update(name="bossbot")
+
+        assert bots.builtin_name() == "bossbot"
+        assert bots.by_id(None, USER) == replace(bots.BUILTIN, name="bossbot")
+        assert bots.section(bots.builtin()).body == "Your name is bossbot."
+        assert told == [events.BOTS]
+
+    def test_a_change_that_cannot_be_made_is_refused_in_words_the_bot_can_use(
+        self, told: list[str]
+    ) -> None:
+        bot_id = new_bot()["id"]
+        builtin_tools = MemoryToolkit(context(user_id=USER, bot_id=None))
+        bot_tools = MemoryToolkit(context(user_id=USER, bot_id=bot_id))
+
+        assert "Give a new name, a new description, or both." in bot_tools.profile_update()
+        assert "only its name can change" in builtin_tools.profile_update(description="Desk")
+        assert f"longer than {bots.NAME_CHARS}" in bot_tools.profile_update(name="x" * 81)
+        with pytest.raises(bot_profile.ProfileRefusal, match=re.escape(agent_db.BOT_NOT_FOUND)):
+            bot_profile.update(OTHER, bot_id, name="Mine now")
+        assert bots.builtin_name() == bots.BUILTIN_NAME
+        assert told == []
+
+
 class TestScope:
     def test_the_built_in_bot_leaves_the_context_alone(self) -> None:
         asked = context()
@@ -431,16 +487,22 @@ class TestPromptTies:
         assert prompts.SDK_GUIDE_TOOL not in text
         assert "the `openalgo` SDK is the only supported way" in text
 
-    def test_the_bot_section_carries_its_instructions_and_name(self) -> None:
-        bot = bots.Bot(id=3, name="Options desk", instructions="  Only talk about options.  ")
+    def test_the_bot_section_names_the_bot_and_carries_its_job_and_instructions(self) -> None:
+        bot = bots.Bot(
+            id=3,
+            name="Options desk",
+            description=" Options only ",
+            instructions="  Only talk about options.  ",
+        )
 
         section = bots.section(bot)
 
-        assert section is not None
         assert section.title == "YOU ARE OPTIONS DESK"
-        assert section.body == "Only talk about options."
-        assert bots.section(bots.BUILTIN) is None
-        assert bots.section(bots.Bot(id=3, name="x", instructions=" ")) is None
+        assert section.body == (
+            "Your name is Options desk.\nYour job: Options only\n\nOnly talk about options."
+        )
+        assert bots.section(bots.BUILTIN).body == "Your name is OpenAlgo."
+        assert bots.section(bots.Bot(id=3, name="x", instructions=" ")).body == "Your name is x."
 
 
 @pytest.fixture
@@ -491,6 +553,20 @@ class TestRoutes:
 
         assert pages.match("/agent/c/42") == ("react.react_agent_chat", {"conversation_id": 42})
         assert pages.match("/agent") == ("react.react_agent", {})
+
+    def test_the_built_in_bot_is_listed_by_its_name_and_each_edit_tells_every_page(
+        self, routes: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        told: list[str] = []
+        monkeypatch.setattr(events, "publish", lambda event, data=None: told.append(event))
+        bots.rename_builtin("bossbot")
+
+        assert call(routes, "get", "/bots")[1]["builtin"] == {"id": None, "name": "bossbot"}
+        bot_id = call(routes, "post", "/bots", {"name": "Scalper"})[1]["data"]["id"]
+        assert call(routes, "patch", f"/bots/{bot_id}", {"name": "Scalper two"})[0] == 200
+        assert call(routes, "delete", f"/bots/{bot_id}")[0] == 200
+
+        assert told == [events.BOTS] * 3
 
     def test_bots_are_created_listed_changed_and_deleted(self, routes: Any) -> None:
         status, created = call(routes, "post", "/bots", {"name": "Scalper", "may_trade": True})
@@ -556,7 +632,10 @@ class TestRoutes:
         assert asked.toolkits is None
         assert asked.connectors is None
         assert kwargs["model_id"] is None
-        assert [section.key for section in kwargs["extra_sections"]] == [memory.RULES_KEY]
+        assert [section.key for section in kwargs["extra_sections"]] == [
+            bots.SECTION_KEY,
+            memory.RULES_KEY,
+        ]
 
     def test_a_model_named_in_the_request_still_wins(self, routes: Any) -> None:
         bot = new_bot(model_id=model_row("bot-model"))
@@ -727,15 +806,19 @@ class TestRoutes:
         assert asked.toolkits == {"market", bots.ORDERS_TOOLKIT}
 
     def test_a_spoken_question_in_a_bots_chat_runs_as_that_bot(self, routes: Any) -> None:
-        bot = new_bot(toolkits=["market"], may_trade=True, paper=True)
+        bot = new_bot(
+            toolkits=["market"], may_trade=True, paper=True, instructions="Watch the open"
+        )
         chat_id = conversation(bot_id=bot["id"])
 
         chat(routes, conversation_id=chat_id, surface="voice", trading_enabled=True)
 
-        ((asked, _kwargs),) = routes.built
+        ((asked, kwargs),) = routes.built
         assert asked.bot_id == bot["id"]
         assert asked.paper is True
         assert asked.toolkits == {"market", bots.ORDERS_TOOLKIT}
+        (section,) = [s for s in kwargs["extra_sections"] if s.key == bots.SECTION_KEY]
+        assert "Watch the open" in section.body
 
     def test_a_chat_whose_bot_cannot_be_read_is_refused(
         self, routes: Any, monkeypatch: Any

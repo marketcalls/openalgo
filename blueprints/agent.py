@@ -2977,7 +2977,7 @@ def list_bots():
     return _ok(
         {
             "data": agent_db.list_bots(username),
-            "builtin": {"id": None, "name": bots.BUILTIN_NAME},
+            "builtin": {"id": None, "name": bots.builtin_name()},
             "toolkits": [
                 {"key": key, "description": description}
                 for key, description in bots.toolkit_choices().items()
@@ -3008,6 +3008,7 @@ def create_bot():
         return _error(message or "Could not create the bot", 500)
     if created.get("paper"):
         bots.run_the_sandbox()
+    agent_events.bots_changed()
     return _ok({"data": created}, 201)
 
 
@@ -3125,6 +3126,7 @@ def update_bot(bot_id: int):
         )
     if updated.get("paper"):
         bots.run_the_sandbox()
+    agent_events.bots_changed()
     return _ok({"data": updated})
 
 
@@ -3157,6 +3159,7 @@ def delete_bot(bot_id: int):
         return _error(
             message or "Could not delete the bot", 404 if message == agent_db.BOT_NOT_FOUND else 500
         )
+    agent_events.bots_changed()
     return _ok({"message": "Bot deleted"})
 
 
@@ -5145,6 +5148,8 @@ class _TurnBot:
     username: str | None = None
 
     def sections(self) -> tuple[prompts.PromptSection, ...]:
+        if self.username is None and self.bot.id is None:
+            return ()
         found = [bots.section(self.bot), *self._memory()]
         return tuple(section for section in found if section is not None)
 
