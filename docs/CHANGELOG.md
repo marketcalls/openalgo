@@ -35,7 +35,7 @@ in again (Action needed below).
   #2618, #2619, #2620).
 - Token usage under answers is hidden until "Show token usage in chats" is
   switched on in Agent settings; an engine turn shows its tokens with no cost
-  line (#USAGEPR).
+  line (#2656).
 - OpenAlgo API keys committed to the repository are removed (#2640).
 - Broker fixes for Zerodha, Kotak, TradeSmart, HDFC Sky, AliceBlue, Delta
   Exchange, Flattrade, IIFL, Samco, Upstox and Zebu.

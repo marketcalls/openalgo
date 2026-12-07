@@ -36,7 +36,7 @@ To upgrade:
   - The pages follow server events instead of polling.
   - Past chats are searchable from the sidebar (`590e52d37`, #2607).
   - When the choice is yours, the agent asks with buttons (`9b3df6f0f`, #2608).
-- **Token usage is hidden until you turn it on (#USAGEPR)** - the tokens and cost under each answer, and the conversation's total in the chat header, show only while "Show token usage in chats" is on under AI in Agent settings. It is off by default, and the usage ledger and spend limit work either way. An engine turn shows its tokens with no cost line.
+- **Token usage is hidden until you turn it on (#2656)** - the tokens and cost under each answer, and the conversation's total in the chat header, show only while "Show token usage in chats" is on under AI in Agent settings. It is off by default, and the usage ledger and spend limit work either way. An engine turn shows its tokens with no cost line.
 - **Attachments and exports (`23dba170e`, `38c2f7068`, `8d636b762`, `023df2427`, #2611, #2612, #2615, #2613)** - images and text files in engine chats; Word, Excel and zip files in any chat, read on the server; PDFs read by the model itself; and every chart or card saved as a PNG or PDF.
 - **Long chats and fewer tokens (`192a2f06a`, `e36881c5d`, `d4eba3ccf`, `39a79ab93`, `32dc5846f`, `ef1aedce0`, #2586, #2609, #2610, #2590, #2591, #2598)**:
   - API chats condense their earlier turns into a summary automatically.
