@@ -8,6 +8,7 @@ under Gunicorn + eventlet deployments.
 """
 
 import json
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -22,6 +23,7 @@ from database.telegram_db import (
     get_bot_config,
     get_telegram_user_by_username,
 )
+from services.alerts.formatting import BOT_REPORT, AlertMessage, build_message
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -31,6 +33,19 @@ alert_executor = ThreadPoolExecutor(max_workers=5, thread_name_prefix="telegram_
 
 # Synchronous HTTP client for Telegram Bot API calls (thread-safe)
 _http_client = httpx.Client(timeout=30.0)
+
+_MARKDOWN = re.compile(r"([_*`\[])")
+
+
+def _escape_markdown(text: str) -> str:
+    return _MARKDOWN.sub(r"\\\1", text)
+
+
+def render_report(message: AlertMessage) -> str:
+    """A bot report in Telegram's Markdown, with the bot's own words escaped."""
+    lines = (_escape_markdown(line) for line in message.lines)
+    return "\n".join([f"*{_escape_markdown(message.title)}*", *lines])
+
 
 TELEGRAM_API_BASE = "https://api.telegram.org"
 
@@ -359,6 +374,7 @@ class TelegramAlertService:
         order_data: dict[str, Any],
         response: dict[str, Any],
         api_key: str | None = None,
+        username: str | None = None,
     ):
         """
         Send order alert to telegram user (non-blocking)
@@ -368,6 +384,8 @@ class TelegramAlertService:
             order_data: Original order data
             response: Order response
             api_key: API key to identify user
+            username: The trader, when the alert names one, as a bot report
+                does; else found from the API key
         """
         try:
             logger.info(
@@ -386,16 +404,15 @@ class TelegramAlertService:
                 return
 
             # Get username from API key
-            username = None
             api_key_used = api_key or order_data.get("apikey")
 
-            if api_key_used:
+            if not username and api_key_used:
                 logger.debug(
                     f"Looking up username for API key (first 10 chars): {api_key_used[:10] if api_key_used else 'None'}..."
                 )
                 username = get_username_by_apikey(api_key_used)
                 logger.debug(f"Username lookup result: {username}")
-            else:
+            elif not username:
                 logger.warning("No API key provided for telegram alert")
 
             if not username:
@@ -429,9 +446,12 @@ class TelegramAlertService:
             )
 
             # Format message
-            template = self.alert_templates.get(order_type, "*Order Update*\n{details}")
-            details = self.format_order_details(order_type, order_data, response)
-            message = template.format(details=details)
+            if order_type == BOT_REPORT:
+                message = render_report(build_message(order_type, order_data, response))
+            else:
+                template = self.alert_templates.get(order_type, "*Order Update*\n{details}")
+                details = self.format_order_details(order_type, order_data, response)
+                message = template.format(details=details)
 
             # Send alert in thread pool (non-blocking)
             telegram_id = telegram_user["telegram_id"]

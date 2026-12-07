@@ -8,6 +8,17 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: bot reports on Telegram, WhatsApp, Slack and Discord
+
+- **"Bot reports" is a new group on the Alerts page.** What a bot found on a
+  routine, a watch or a check-back, a run that waits on your approval, and one
+  that could not start reach the channels you route it to, with the bot's
+  name, what it was asked and its answer.
+- **Telegram sends it to your own linked account** and WhatsApp to the paired
+  device, with no mode banner, since it is not an order.
+- **A channel whose groups you saved before keeps them**: tick Bot reports on
+  the Alerts page to add it.
+
 ### Agent: an inbox for what your bots did while you were away
 
 - **An Inbox at the top of the chat list** counts what you have not read: each

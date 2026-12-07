@@ -24,8 +24,8 @@ import { showToast } from '@/utils/toast'
  *
  * A card per channel says how it stands, switches it on or off, sends a test
  * and links to the channel's own setup page (/telegram, /whatsapp, /slack,
- * /discord). Below them, one row per group of order events and one column per
- * channel chooses which orders each channel hears about.
+ * /discord). Below them, one row per group of events and one column per
+ * channel chooses which events each channel hears about.
  *
  * The server decides everything this page shows: what is configured, what is
  * ready and why not. The page only renders it and sends the trader's changes.
@@ -118,9 +118,9 @@ export default function AlertsIndex() {
       <div>
         <h1 className="text-2xl font-bold">Alerts</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Choose where OpenAlgo tells you about your orders, and which orders each channel hears
-          about. An order that fails on its own is never sent as an alert; a basket, split or
-          options alert lists any of its orders that were rejected.
+          Choose where OpenAlgo tells you about your orders and your bots, and which events each
+          channel hears about. An order that fails on its own is never sent as an alert; a basket,
+          split or options alert lists any of its orders that were rejected.
         </p>
       </div>
 
@@ -138,7 +138,7 @@ export default function AlertsIndex() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Which orders each channel hears about</CardTitle>
+          <CardTitle>Which events each channel hears about</CardTitle>
           <CardDescription>
             A channel that is switched off receives nothing, whatever is ticked here. Its groups can
             still be chosen, ready for when it is switched on.
@@ -148,7 +148,7 @@ export default function AlertsIndex() {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b">
-                <th className="py-2 pr-4 text-left font-medium">Orders</th>
+                <th className="py-2 pr-4 text-left font-medium">Events</th>
                 {channels.map((channel) => (
                   <th key={channel.name} className="px-3 py-2 text-center font-medium">
                     {channel.label}

@@ -3240,6 +3240,13 @@ What the bots did with nobody watching (`services/agent/inbox.py`).
 - **A start that failed**: a check-back that failed (missed, or refused for an
   hour) and a routine run that could not start leave a `failed` line with the
   reason; the run's has no chat, as its chat was removed.
+- **Bot reports**: each line kept is also published as a `BotReportEvent` on
+  `agent.report` (`events/agent_events.py`), with the trader's username, the
+  bot's name, the kind, the origin, the subject and the text. It is the "Bot
+  reports" group of the alert channels (`docs/alerts.md`): the router makes it
+  an alert carrying the username, so Telegram and WhatsApp find the trader
+  without an API key, and `formatting.report_message` writes it with no mode
+  banner. A line the inbox could not keep sends nothing.
 - **The page**: an Inbox row at the top of the sidebar counts the unread lines
   and opens the list, newest first: the bot, "Waits on you" or "Could not
   start", the subject, the text and when. A line opens its chat; Mark all read
