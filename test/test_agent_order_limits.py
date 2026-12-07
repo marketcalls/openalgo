@@ -163,7 +163,7 @@ def toolkit(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 
 
 def smart_order(kit: Any, held: int | None, position_size: int, quantity: int = 0) -> Any:
-    setattr(kit, "_open_position_quantity", lambda symbol, exchange, product: held)
+    kit._open_position_quantity = lambda symbol, exchange, product: held
     return kit.place_smart_order(
         symbol="SBIN",
         exchange="NSE",
