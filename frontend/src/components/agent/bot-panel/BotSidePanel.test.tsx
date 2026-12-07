@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { fireEvent } from '@testing-library/react'
 import { useState } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   type AgentModel,
   agentQueryKeys,
@@ -10,7 +10,7 @@ import {
   type BotValues,
   listBots,
 } from '@/api/agent'
-import type { PanelTab } from '@/lib/agent/panelPages'
+import type { PanelView } from '@/lib/agent/panelPages'
 import {
   claudeSnapshot,
   codexSnapshot,
@@ -89,7 +89,16 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     next: null,
     calls: [],
     more_calls: false,
-    replies: [],
+    replies: [
+      {
+        id: 1,
+        at: '2026-12-04T04:00:00+00:00',
+        conversation_id: 12,
+        chat: 'Morning plan',
+        text: 'Bought 50 on paper.',
+        tools: [],
+      },
+    ],
     more_replies: false,
     spend: [],
   }),
@@ -123,7 +132,7 @@ type Handlers = Pick<
 /** The panel as the chat page mounts it: the bot comes from the shared listing. */
 function Mounted({ botId, ...props }: Partial<BotSidePanelProps> & { botId: number | null }) {
   const listing = useQuery({ queryKey: agentQueryKeys.bots(), queryFn: listBots })
-  const [tab, setTab] = useState<PanelTab>('details')
+  const [view, setView] = useState<PanelView>({ tab: 'details', pages: [] })
   if (!listing.data) return null
   const bot = listing.data.bots.find((item) => item.id === botId) ?? null
   const handlers: Handlers = {
@@ -142,8 +151,8 @@ function Mounted({ botId, ...props }: Partial<BotSidePanelProps> & { botId: numb
       activeId={null}
       running={false}
       state="idle"
-      tab={tab}
-      onTabChange={setTab}
+      view={view}
+      onViewChange={setView}
       {...handlers}
       {...props}
     />
@@ -167,7 +176,39 @@ function renderPanel(props: Partial<BotSidePanelProps> & { botId?: number | null
   return { client, handlers }
 }
 
+/** A screen as narrow as a phone's or not; motion is reduced so a close is immediate. */
+function screenIs(phone: boolean) {
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    value: (query: string) => ({
+      matches: query.includes('max-width') ? phone : true,
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }),
+  })
+}
+
+const realMatchMedia = window.matchMedia
+afterEach(() => {
+  Object.defineProperty(window, 'matchMedia', { configurable: true, value: realMatchMedia })
+})
+
 describe('BotSidePanel', () => {
+  it.each([
+    [true, 1],
+    [false, 0],
+  ])('opening a chat from the journal closes the panel only where it covers the chat (phone %s)', async (phone, closes) => {
+    screenIs(phone)
+    const user = userEvent.setup()
+    const { handlers } = renderPanel()
+
+    await user.click(await screen.findByRole('tab', { name: 'Journal' }))
+    await user.click(await screen.findByRole('link', { name: 'Morning plan' }))
+
+    expect(handlers.onClose).toHaveBeenCalledTimes(closes)
+  })
+
   it('shows the journal on its tab, and the arrow keys move between the tabs', async () => {
     const user = userEvent.setup()
     renderPanel()

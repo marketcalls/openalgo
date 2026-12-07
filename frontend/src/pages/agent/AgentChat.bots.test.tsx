@@ -423,6 +423,25 @@ describe('AgentChat with bots', () => {
     expect(screen.getByRole('complementary', { name: 'Options desk' })).toBeInTheDocument()
   })
 
+  it("shows the journal from the menu even when the bot's panel is on a page", async () => {
+    const user = userEvent.setup()
+    renderAt('/agent?bot=7')
+
+    await user.click(await headerBot('Options desk'))
+    const panel = screen.getByRole('complementary', { name: 'Options desk' })
+    await user.click(within(panel).getByRole('button', { name: 'Settings' }))
+    expect(within(panel).queryByRole('tab', { name: 'Journal' })).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Actions for Options desk' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Journal' }))
+
+    expect(within(panel).getByRole('tab', { name: 'Journal' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    expect(await within(panel).findByText('The straddle is up 4 percent.')).toBeInTheDocument()
+  })
+
   it('deletes a bot from its sidebar menu after asking, and its open chat goes to the built-in bot', async () => {
     const user = userEvent.setup()
     renderAt('/agent?bot=7')

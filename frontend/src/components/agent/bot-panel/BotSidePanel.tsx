@@ -10,7 +10,13 @@ import {
 import type { MascotBeatCue, MascotState } from '@/lib/agent/mascot/motion'
 import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
 import { type MemoryBot, memoryOwner } from '@/lib/agent/memory'
-import { PAGE_TITLES, PANEL_TABS, type PanelPage, type PanelTab } from '@/lib/agent/panelPages'
+import {
+  PAGE_TITLES,
+  PANEL_TABS,
+  type PanelPage,
+  type PanelTab,
+  type PanelView,
+} from '@/lib/agent/panelPages'
 import { useBotPatch } from '@/lib/agent/useBotPatch'
 import { DetailsTab } from './DetailsTab'
 import { JournalTab } from './JournalTab'
@@ -28,10 +34,8 @@ export interface BotSidePanelProps {
   /** A turn of this bot is running: its model and reasoning wait for it to end. */
   running: boolean
   state: MascotState
-  initialPage?: PanelPage | null
-  /** The tab shown under the hero. */
-  tab: PanelTab
-  onTabChange: (tab: PanelTab) => void
+  view: PanelView
+  onViewChange: (view: PanelView) => void
   onClose: () => void
   onOpenMemory: (bot: MemoryBot) => void
   onSelectChat: (id: number) => void
@@ -47,16 +51,14 @@ export function BotSidePanel({
   activeId,
   running,
   state,
-  initialPage = null,
-  tab,
-  onTabChange,
+  view,
+  onViewChange,
   onClose,
   onOpenMemory,
   onSelectChat,
   onNewChat,
   onDeleted,
 }: BotSidePanelProps) {
-  const [stack, setStack] = useState<PanelPage[]>(initialPage ? [initialPage] : [])
   const [editorOpen, setEditorOpen] = useState(false)
   const [leaving, setLeaving] = useState(false)
   const [beat, setBeat] = useState<MascotBeatCue | null>(null)
@@ -64,7 +66,9 @@ export function BotSidePanel({
   const bodyRef = useRef<HTMLDivElement>(null)
   const tabsId = useId()
   const patch = useBotPatch(bot?.id ?? null)
+  const { tab, pages: stack } = view
   const page = stack.at(-1) ?? null
+  const setStack = (pages: PanelPage[]) => onViewChange({ ...view, pages })
   const name = bot?.name ?? builtinName
   const shown: PanelBot = bot ?? {
     id: null,
@@ -92,7 +96,7 @@ export function BotSidePanel({
     if (bodyRef.current) bodyRef.current.scrollTop = 0
   }
   const open = (next: PanelPage, draft: string | null = null) => {
-    setStack((current) => [...current, next])
+    setStack([...stack, next])
     setRestored(draft)
     setEditorOpen(false)
     patch.reset()
@@ -100,13 +104,16 @@ export function BotSidePanel({
   }
   const restore = (text: string) => open('instructions', text)
   const back = () => {
-    setStack((current) => current.slice(0, -1))
+    setStack(stack.slice(0, -1))
     patch.reset()
     toTop()
   }
   const close = () => {
     if (motionReduced()) onClose()
     else setLeaving(true)
+  }
+  const leaveForChat = () => {
+    if (coversChat()) close()
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -164,10 +171,14 @@ export function BotSidePanel({
               error={patch.error}
               className="mx-3.5 mt-3 text-center text-[12px] text-destructive"
             />
-            <PanelTabs id={tabsId} tab={tab} onChange={onTabChange} />
+            <PanelTabs
+              id={tabsId}
+              tab={tab}
+              onChange={(next) => onViewChange({ tab: next, pages: [] })}
+            />
             <div role="tabpanel" id={`${tabsId}-${tab}`} aria-labelledby={`${tabsId}-tab-${tab}`}>
               {tab === 'journal' ? (
-                <JournalTab key={memoryOwner(self)} bot={self} />
+                <JournalTab key={memoryOwner(self)} bot={self} onOpenChat={leaveForChat} />
               ) : (
                 <DetailsTab
                   bot={bot}
@@ -177,7 +188,10 @@ export function BotSidePanel({
                   onPatch={save}
                   onOpen={open}
                   onOpenMemory={() => onOpenMemory(self)}
-                  onSelectChat={onSelectChat}
+                  onSelectChat={(id) => {
+                    onSelectChat(id)
+                    leaveForChat()
+                  }}
                   onNewChat={() => onNewChat(bot?.id ?? null)}
                 />
               )}
@@ -287,6 +301,11 @@ function PageBody(props: PageBodyProps) {
     case 'history':
       return <HistoryPage bot={bot} onRestore={onRestore} />
   }
+}
+
+/** Under the md breakpoint the panel covers the chat instead of sitting beside it. */
+function coversChat(): boolean {
+  return window.matchMedia?.('(max-width: 767px)').matches === true
 }
 
 function motionReduced(): boolean {

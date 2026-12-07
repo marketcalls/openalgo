@@ -24,8 +24,14 @@ import { type MemoryBot, memoryOwner } from '@/lib/agent/memory'
 import { cn } from '@/lib/utils'
 import { formatCost, formatTokens } from '../UsageBadge'
 
+interface JournalTabProps {
+  bot: MemoryBot
+  /** A chat named in the journal is being opened. */
+  onOpenChat?: () => void
+}
+
 /** The bot's days, today first. The panel mounts one per bot, so each opens on today. */
-export function JournalTab({ bot }: { bot: MemoryBot }) {
+export function JournalTab({ bot, onOpenChat }: JournalTabProps) {
   const owner = memoryOwner(bot)
   const [day, setDay] = useState<string | null>(null)
   const journal = useQuery({
@@ -81,7 +87,7 @@ export function JournalTab({ bot }: { bot: MemoryBot }) {
             {agentErrorMessage(journal.error, 'Could not read the journal')}
           </p>
         ) : shown ? (
-          <JournalBody journal={shown} />
+          <JournalBody journal={shown} onOpenChat={onOpenChat} />
         ) : (
           <Skeleton className="h-48 w-full" />
         )}
@@ -90,7 +96,7 @@ export function JournalTab({ bot }: { bot: MemoryBot }) {
   )
 }
 
-function JournalBody({ journal }: { journal: BotJournal }) {
+function JournalBody({ journal, onOpenChat }: { journal: BotJournal; onOpenChat?: () => void }) {
   return (
     <>
       <JournalSection
@@ -99,13 +105,13 @@ function JournalBody({ journal }: { journal: BotJournal }) {
         count={journal.calls.length}
       >
         {journal.calls.map((call) => (
-          <CallRow key={call.id} call={call} />
+          <CallRow key={call.id} call={call} onOpenChat={onOpenChat} />
         ))}
         {journal.more_calls && <MoreLine />}
       </JournalSection>
       <JournalSection title="Answers" empty="No answers." count={journal.replies.length}>
         {journal.replies.map((reply) => (
-          <ReplyRow key={reply.id} reply={reply} />
+          <ReplyRow key={reply.id} reply={reply} onOpenChat={onOpenChat} />
         ))}
         {journal.more_replies && <MoreLine />}
       </JournalSection>
@@ -154,22 +160,24 @@ function ChatLink({
   conversationId,
   chat,
   deleted,
+  onOpenChat,
 }: {
   conversationId: number | null
   chat: string | null
   deleted?: boolean
+  onOpenChat?: () => void
 }) {
   if (deleted || conversationId === null) {
     return <span className="text-muted-foreground">a deleted chat</span>
   }
   return (
-    <Link to={`/agent/c/${conversationId}`} className="underline">
+    <Link to={`/agent/c/${conversationId}`} onClick={onOpenChat} className="underline">
       {chat || 'Untitled chat'}
     </Link>
   )
 }
 
-function CallRow({ call }: { call: JournalCall }) {
+function CallRow({ call, onOpenChat }: { call: JournalCall; onOpenChat?: () => void }) {
   const mode = callMode(call)
   const refused = call.outcome === 'failed' || call.outcome === 'blocked'
   return (
@@ -189,6 +197,7 @@ function CallRow({ call }: { call: JournalCall }) {
           conversationId={call.conversation_id}
           chat={call.chat}
           deleted={call.chat_deleted}
+          onOpenChat={onOpenChat}
         />
         {call.order_ids.length > 0 && <>, order {call.order_ids.join(', ')}</>}
       </p>
@@ -196,12 +205,16 @@ function CallRow({ call }: { call: JournalCall }) {
   )
 }
 
-function ReplyRow({ reply }: { reply: JournalReply }) {
+function ReplyRow({ reply, onOpenChat }: { reply: JournalReply; onOpenChat?: () => void }) {
   return (
     <li className="space-y-0.5 text-xs">
       <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground">
         <span className="tabular-nums">{journalTime(reply.at)}</span>
-        <ChatLink conversationId={reply.conversation_id} chat={reply.chat} />
+        <ChatLink
+          conversationId={reply.conversation_id}
+          chat={reply.chat}
+          onOpenChat={onOpenChat}
+        />
       </div>
       <p className="break-words">{reply.text}</p>
       {reply.tools.length > 0 && (

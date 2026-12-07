@@ -6,6 +6,12 @@ export const PANEL_TABS: ReadonlyArray<{ tab: PanelTab; label: string }> = [
   { tab: 'journal', label: 'Journal' },
 ]
 
+/** What a bot's panel shows: a tab, and the pages opened over it, the last on top. */
+export interface PanelView {
+  tab: PanelTab
+  pages: PanelPage[]
+}
+
 /** A page of a bot's panel, opened over its details. */
 export type PanelPage = 'settings' | 'instructions' | 'tools' | 'connectors' | 'history'
 
