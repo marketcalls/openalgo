@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AgentModel } from '@/api/agent'
+import type { AgentModel, ReasoningEffort } from '@/api/agent'
 import type { ConversationPin } from '@/lib/agent/engines'
 import {
   claudeSnapshot,
@@ -45,6 +45,10 @@ function renderPicker(
     pin?: ConversationPin
     hideEngines?: boolean
     onChange?: (id: number | null) => void
+    value?: number | null
+    effort?: ReasoningEffort
+    onEffortChange?: (effort: ReasoningEffort) => void
+    onManage?: () => void
   } = {}
 ) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -64,46 +68,71 @@ function option(name: RegExp) {
   return screen.getByRole('menuitemradio', { name })
 }
 
+function rail() {
+  return screen.getByRole('group', { name: 'Providers' })
+}
+
+async function showProvider(name: string) {
+  await userEvent.click(await within(rail()).findByRole('menuitemradio', { name }))
+}
+
 beforeEach(() => {
   models = [api, claude, codex]
   getEngines.mockReset()
   getEngines.mockImplementation(async () => usable())
 })
 
-describe('ModelPicker engines group', () => {
-  it('lists engine rows under Engines, each naming the engine it runs on', async () => {
+describe('ModelPicker providers', () => {
+  it('opens on the provider of the model in use, with a rail of every provider', async () => {
     renderPicker()
     await openMenu()
 
-    const group = await screen.findByRole('group', { name: 'Engines' })
-    const rows = within(group).getAllByRole('menuitemradio')
-    expect(rows).toHaveLength(2)
-    expect(await within(group).findByText('runs on Claude Code')).toBeInTheDocument()
-    expect(within(group).getByText('runs on Codex')).toBeInTheDocument()
-    expect(within(group).queryByText(/GPT-6\.1 Sol/)).toBeNull()
-    for (const row of [option(/GPT-6\.1 Sol/), option(/Claude Code: its default model/)]) {
-      expect(row).not.toHaveAttribute('aria-disabled')
-    }
+    const entries = await within(rail()).findAllByRole('menuitemradio')
+    await waitFor(() =>
+      expect(entries.map((entry) => entry.getAttribute('aria-label'))).toEqual([
+        'Claude Code',
+        'Codex',
+        'OpenAI',
+      ])
+    )
+    expect(within(rail()).getByRole('menuitemradio', { name: 'OpenAI' })).toHaveAttribute(
+      'aria-checked',
+      'true'
+    )
+    expect(screen.getByText('Choose a model for this chat.')).toBeInTheDocument()
+    expect(screen.getAllByRole('menuitemradio', { name: /GPT-6\.1 Sol/ })).toHaveLength(1)
+    expect(screen.queryByRole('menuitemradio', { name: /Codex: GPT-6-Luna/ })).toBeNull()
   })
 
-  it('disables an engine that has not passed its safety test, with the route sentence', async () => {
+  it('lists an engine as a provider of its own, under Cloud', async () => {
     renderPicker()
     await openMenu()
-    await screen.findByText('runs on Codex')
+    await showProvider('Claude Code')
 
+    expect(screen.getByText('Cloud')).toBeInTheDocument()
+    expect(screen.getByText('API keys')).toBeInTheDocument()
+    expect(option(/Claude Code: its default model/)).not.toHaveAttribute('aria-disabled')
+    expect(screen.queryByRole('menuitemradio', { name: /GPT-6\.1 Sol/ })).toBeNull()
+  })
+
+  it('marks an engine that cannot answer, and says why above its models', async () => {
+    renderPicker()
+    await openMenu()
+    const sentence = 'Run the safety test for Codex in Agent settings, before chatting with it.'
+
+    const entry = await within(rail()).findByRole('menuitemradio', { name: 'Codex' })
+    await waitFor(() => expect(entry).toHaveAttribute('title', 'Codex · Not ready'))
+    await showProvider('Codex')
+    expect(screen.getByText(sentence)).toBeInTheDocument()
     const codexRow = option(/Codex: GPT-6-Luna/)
-    await waitFor(() => expect(codexRow).toHaveAttribute('aria-disabled', 'true'))
-    expect(codexRow).toHaveAttribute(
-      'title',
-      'Run the safety test for Codex in Agent settings, before chatting with it.'
-    )
+    expect(codexRow).toHaveAttribute('aria-disabled', 'true')
+    expect(codexRow).toHaveAttribute('title', sentence)
   })
 
   it('disables API models and other engines in a conversation pinned to an engine', async () => {
     const onChange = vi.fn()
     renderPicker({ pin: { engine: 'claude_code' }, onChange })
     await openMenu()
-    await screen.findByText('runs on Claude Code')
 
     const apiRow = option(/GPT-6\.1 Sol/)
     expect(apiRow).toHaveAttribute('aria-disabled', 'true')
@@ -111,30 +140,33 @@ describe('ModelPicker engines group', () => {
       'title',
       'This conversation runs on Claude Code. Start a new conversation to use API models.'
     )
+    await userEvent.click(apiRow)
+    expect(onChange).not.toHaveBeenCalled()
+
+    await showProvider('Codex')
     const codexRow = option(/Codex: GPT-6-Luna/)
     expect(codexRow).toHaveAttribute('aria-disabled', 'true')
     expect(codexRow).toHaveAttribute(
       'title',
       'This conversation runs on Claude Code. Start a new conversation to use Codex.'
     )
+    await showProvider('Claude Code')
     const claudeRow = option(/Claude Code: its default model/)
     expect(claudeRow).not.toHaveAttribute('aria-disabled')
     expect(claudeRow).not.toHaveAttribute('title')
-
-    await userEvent.click(apiRow)
-    expect(onChange).not.toHaveBeenCalled()
   })
 
   it('disables every engine in a conversation that has API-model turns', async () => {
     renderPicker({ pin: 'api' })
     await openMenu()
-    await screen.findByText('runs on Claude Code')
 
     expect(option(/GPT-6\.1 Sol/)).not.toHaveAttribute('aria-disabled')
+    await showProvider('Claude Code')
     expect(option(/Claude Code: its default model/)).toHaveAttribute(
       'title',
       'This conversation runs on API models. Start a new conversation to use Claude Code.'
     )
+    await showProvider('Codex')
     expect(option(/Codex: GPT-6-Luna/)).toHaveAttribute('aria-disabled', 'true')
   })
 
@@ -144,7 +176,7 @@ describe('ModelPicker engines group', () => {
     )
     renderPicker()
     await openMenu()
-    await screen.findByText('runs on Claude Code')
+    await showProvider('Claude Code')
 
     const claudeRow = option(/Claude Code: its default model/)
     await waitFor(() => expect(claudeRow).toHaveAttribute('aria-disabled', 'true'))
@@ -152,7 +184,6 @@ describe('ModelPicker engines group', () => {
       'title',
       'Claude Code is switched off for chats. Turn it on in Agent settings.'
     )
-    expect(option(/GPT-6\.1 Sol/)).not.toHaveAttribute('aria-disabled')
   })
 
   it('disables an engine that is on but signed out, and says so on the trigger', async () => {
@@ -176,25 +207,6 @@ describe('ModelPicker engines group', () => {
     })
     expect(claudeRow).toHaveAttribute('aria-disabled', 'true')
     expect(claudeRow).toHaveAttribute('title', signedOut)
-    expect(option(/GPT-6\.1 Sol/)).not.toHaveAttribute('aria-disabled')
-  })
-
-  it('disables an engine that is on but has not passed its safety test', async () => {
-    getEngines.mockImplementation(async () =>
-      listing([claudeSnapshot({ enabled: true }), codexSnapshot({ enabled: true })])
-    )
-    renderPicker()
-    await openMenu()
-    await screen.findByText('runs on Claude Code')
-
-    const claudeRow = option(/Claude Code: its default model/)
-    await waitFor(() => expect(claudeRow).toHaveAttribute('aria-disabled', 'true'))
-    expect(claudeRow).toHaveAttribute(
-      'title',
-      'Run the safety test for Claude Code in Agent settings, before chatting with it.'
-    )
-    expect(option(/Codex: GPT-6-Luna/)).toHaveAttribute('aria-disabled', 'true')
-    expect(option(/GPT-6\.1 Sol/)).not.toHaveAttribute('aria-disabled')
   })
 
   it('says on the trigger why the picked model cannot run in this conversation', async () => {
@@ -214,12 +226,16 @@ describe('ModelPicker engines group', () => {
     )
   })
 
-  it('leaves engine rows out where engines do not answer, and asks for no engine names', async () => {
+  it('leaves engines out where engines do not answer, and asks for no engine names', async () => {
     renderPicker({ hideEngines: true })
     await openMenu()
 
-    expect(screen.queryByRole('group', { name: 'Engines' })).toBeNull()
-    expect(screen.getAllByRole('menuitemradio')).toHaveLength(1)
+    expect(
+      within(rail())
+        .getAllByRole('menuitemradio')
+        .map((entry) => entry.getAttribute('aria-label'))
+    ).toEqual(['OpenAI'])
+    expect(screen.queryByText('Cloud')).toBeNull()
     expect(getEngines).not.toHaveBeenCalled()
   })
 
@@ -228,7 +244,133 @@ describe('ModelPicker engines group', () => {
     renderPicker()
     await openMenu()
 
-    expect(screen.queryByText('Engines')).toBeNull()
+    expect(screen.queryByText('Cloud')).toBeNull()
     expect(getEngines).not.toHaveBeenCalled()
+  })
+
+  it('says a pick sets the bot when it sits in the bot panel', async () => {
+    models = [api]
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <ModelPicker value={null} onChange={vi.fn()} scope="bot" variant="row" />
+      </QueryClientProvider>
+    )
+    await openMenu()
+
+    expect(screen.getByText('Choose a model for this bot.')).toBeInTheDocument()
+  })
+})
+
+const openai = (id: number, name: string) =>
+  modelRow({ id, model_name: name.toLowerCase().replace(/ /g, '-'), display_name: name })
+
+const SEVEN_OPENAI = [
+  openai(11, 'GPT A'),
+  openai(12, 'GPT B'),
+  openai(13, 'GPT C'),
+  openai(14, 'GPT D'),
+  openai(15, 'GPT E'),
+  openai(16, 'GPT F'),
+  openai(17, 'Mini G'),
+]
+
+describe('ModelPicker menu', () => {
+  it('suggests four models, the rest behind Show all, and the one in use always', async () => {
+    models = SEVEN_OPENAI.slice(0, 6)
+    const user = userEvent.setup()
+    renderPicker({ value: 16 })
+    await openMenu()
+
+    const suggested = screen.getByRole('group', { name: 'Suggested' })
+    expect(
+      within(suggested)
+        .getAllByRole('menuitemradio')
+        .map((row) => row.textContent)
+    ).toEqual(['GPT A', 'GPT B', 'GPT C', 'GPT D', 'GPT F'])
+    await user.click(screen.getByRole('menuitem', { name: 'Show all 6 models' }))
+    const all = screen.getByRole('group', { name: 'All models · 6' })
+    expect(within(all).getAllByRole('menuitemradio')).toHaveLength(6)
+    await user.click(screen.getByRole('menuitem', { name: 'Show suggested only' }))
+    expect(screen.getByRole('group', { name: 'Suggested' })).toBeInTheDocument()
+  })
+
+  it('marks the default model and the bot model a chat follows', async () => {
+    models = [
+      modelRow({ id: 1, display_name: 'GPT One', is_default: true }),
+      modelRow({ id: 2, display_name: 'GPT Two' }),
+    ]
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <ModelPicker value={null} onChange={vi.fn()} follow={{ botName: 'Scout', modelId: 2 }} />
+      </QueryClientProvider>
+    )
+    await openMenu()
+
+    expect(option(/^GPT One/)).toHaveTextContent('GPT OneDefault')
+    expect(option(/^GPT Two/)).toHaveTextContent("GPT Two(bot's model)")
+    expect(screen.getByRole('menuitemradio', { name: /Use Scout's model/ })).toHaveAttribute(
+      'aria-checked',
+      'true'
+    )
+  })
+
+  it("searches a provider's models once it has more than six", async () => {
+    models = SEVEN_OPENAI
+    const user = userEvent.setup()
+    renderPicker()
+    await openMenu()
+
+    await user.type(screen.getByRole('textbox', { name: 'Search models' }), 'gpt')
+    expect(
+      within(screen.getByRole('group', { name: '6 results' })).getAllByRole('menuitemradio')
+    ).toHaveLength(6)
+    expect(screen.queryByRole('menuitem', { name: /Show all/ })).toBeNull()
+    await user.type(screen.getByRole('textbox', { name: 'Search models' }), 'zzz')
+    expect(screen.getByText('Nothing matches “gptzzz”')).toBeInTheDocument()
+  })
+
+  it('sets the reasoning for the next turn from the row under the models', async () => {
+    models = [modelRow({ id: 1, is_default: true, supports_reasoning: true })]
+    const onEffortChange = vi.fn()
+    const user = userEvent.setup()
+    renderPicker({ effort: 'off', onEffortChange })
+    await openMenu()
+
+    const levels = screen.getByRole('group', { name: 'Reasoning' })
+    expect(within(levels).getByRole('menuitemradio', { name: 'Auto' })).toHaveAttribute(
+      'aria-checked',
+      'true'
+    )
+    await user.click(within(levels).getByRole('menuitemradio', { name: 'High' }))
+    expect(onEffortChange).toHaveBeenCalledWith('high')
+  })
+
+  it('says why a model that does not reason offers no levels', async () => {
+    models = [modelRow({ id: 1, is_default: true, supports_reasoning: false })]
+    renderPicker({ onEffortChange: vi.fn() })
+    await openMenu()
+
+    expect(screen.queryByRole('group', { name: 'Reasoning' })).toBeNull()
+    expect(screen.getByText('Not offered by GPT-6.1 Sol')).toHaveAttribute(
+      'title',
+      expect.stringContaining('GPT-6.1 Sol does not take a reasoning effort')
+    )
+  })
+
+  it('opens the model settings from its last row, and only when asked to', async () => {
+    models = [api]
+    const onManage = vi.fn()
+    const user = userEvent.setup()
+    const view = renderPicker()
+    await openMenu()
+    expect(screen.queryByRole('menuitem', { name: 'Manage models' })).toBeNull()
+    view.unmount()
+
+    renderPicker({ onManage })
+    await openMenu()
+    await user.click(screen.getByRole('menuitem', { name: 'Manage models' }))
+    expect(onManage).toHaveBeenCalledTimes(1)
   })
 })

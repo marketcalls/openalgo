@@ -95,6 +95,7 @@ const api = vi.hoisted(() => ({
   created: [] as BotValues[],
   refuseCreate: null as string | null,
   deleted: [] as number[],
+  importedFiles: [] as string[],
 }))
 
 vi.mock('@/lib/agent/stream', async (importOriginal) => ({
@@ -125,6 +126,23 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     api.bots = [...api.bots, created]
     return created
   },
+  checkBotFile: async () => ({
+    name: 'Night watch',
+    description: 'Watches the close',
+    instructions: 'Flag gaps over 1 percent.',
+    color: 'teal',
+    face_color: null,
+    shape: 'star',
+    toolkits: null,
+    skills: [],
+    memory_lines: 0,
+  }),
+  importBot: async (file: File) => {
+    api.importedFiles.push(file.name)
+    const imported = { ...DESK, id: 9, name: 'Night watch', may_trade: false }
+    api.bots = [...api.bots, imported]
+    return imported
+  },
   updateBot: async (id: number, values: BotValues) => {
     api.bots = api.bots.map((bot) => (bot.id === id ? { ...bot, ...values } : bot))
     return api.bots.find((bot) => bot.id === id)
@@ -142,6 +160,25 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     if (!row) throw new Error('Conversation not found')
     return { conversation: row, messages: turns(id) }
   },
+  getBotJournal: async () => ({
+    day: '2026-12-04',
+    previous: '2026-12-03',
+    next: null,
+    calls: [],
+    more_calls: false,
+    replies: [
+      {
+        id: 1,
+        at: '2026-12-04T04:00:00+00:00',
+        conversation_id: deskChat.id,
+        chat: deskChat.title,
+        text: 'The straddle is up 4 percent.',
+        tools: [],
+      },
+    ],
+    more_replies: false,
+    spend: [],
+  }),
   setConversationModel: async (id: number, modelId: number | null) => {
     api.moved.push([id, modelId])
     return { ...stored[id], model_id: modelId }
@@ -165,6 +202,7 @@ beforeEach(() => {
   api.created = []
   api.refuseCreate = null
   api.deleted = []
+  api.importedFiles = []
 })
 
 function Address() {
@@ -336,6 +374,30 @@ describe('AgentChat with bots', () => {
     expect(screen.queryByRole('dialog', { name: 'Create a new bot' })).toBeNull()
   })
 
+  it('imports a bot from a file after showing what it holds, and opens its chat and its panel', async () => {
+    const user = userEvent.setup()
+    renderAt('/agent')
+
+    await user.click(await screen.findByRole('button', { name: 'New bot' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Create a new bot' })
+    await user.upload(
+      within(dialog).getByLabelText('Bot file'),
+      new File(['{}'], 'night-watch.openalgo-bot.json', { type: 'application/json' })
+    )
+
+    const preview = await screen.findByRole('dialog', { name: 'Import a bot' })
+    expect(await within(preview).findByText('Flag gaps over 1 percent.')).toBeInTheDocument()
+    expect(within(preview).getByText('All tools')).toBeInTheDocument()
+    await user.click(within(preview).getByRole('button', { name: 'Import' }))
+
+    await waitFor(() => expect(address()).toHaveTextContent('/agent?bot=9'))
+    expect(api.importedFiles).toEqual(['night-watch.openalgo-bot.json'])
+    expect(api.created).toEqual([])
+    expect(heading()).toHaveTextContent('Night watch')
+    expect(screen.getByRole('complementary', { name: 'Night watch' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Import a bot' })).toBeNull()
+  })
+
   it('creates a bot with the name, shape and colour picked in the dialog', async () => {
     const user = userEvent.setup()
     renderAt('/agent')
@@ -387,6 +449,44 @@ describe('AgentChat with bots', () => {
 
     expect(screen.queryByRole('dialog', { name: 'Create a new bot' })).toBeNull()
     expect(api.created).toEqual([])
+  })
+
+  it("opens a bot's journal on its panel's Journal tab, and a chat named there opens beside it", async () => {
+    const user = userEvent.setup()
+    renderAt('/agent')
+
+    await user.click(await screen.findByRole('button', { name: 'Actions for Options desk' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Journal' }))
+
+    const panel = await screen.findByRole('complementary', { name: 'Options desk' })
+    expect(within(panel).getByRole('tab', { name: 'Journal' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    await user.click(await within(panel).findByRole('link', { name: 'Weekly straddle' }))
+
+    await waitFor(() => expect(address()).toHaveTextContent('/agent/c/42'))
+    await waitFor(() => expect(api.opened).toContain(42))
+    expect(screen.getByRole('complementary', { name: 'Options desk' })).toBeInTheDocument()
+  })
+
+  it("shows the journal from the menu even when the bot's panel is on a page", async () => {
+    const user = userEvent.setup()
+    renderAt('/agent?bot=7')
+
+    await user.click(await headerBot('Options desk'))
+    const panel = screen.getByRole('complementary', { name: 'Options desk' })
+    await user.click(within(panel).getByRole('button', { name: 'Settings' }))
+    expect(within(panel).queryByRole('tab', { name: 'Journal' })).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Actions for Options desk' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Journal' }))
+
+    expect(within(panel).getByRole('tab', { name: 'Journal' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    expect(await within(panel).findByText('The straddle is up 4 percent.')).toBeInTheDocument()
   })
 
   it('deletes a bot from its sidebar menu after asking, and its open chat goes to the built-in bot', async () => {

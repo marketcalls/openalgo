@@ -26,6 +26,41 @@ fix, live in [docs/releases](releases/).
   sidebar with every chat kept, and answers nothing until you restore it from
   "archived" at the foot of the sidebar, where it can also be deleted.
 
+### Agent: a bot saves to a file, and a file becomes a bot
+
+- **Export in a bot's menu saves it to a file**: its name, look, job,
+  instructions, tools and skills. Its memory goes in only when you tick it.
+  Its chats, journal, model, connectors and trading switches stay on this
+  install, and secrets are masked.
+- **Import a file in the New bot dialog** shows what the file holds before
+  anything is added: the mascot, the job, the tools, the skills, how much
+  memory, and its instructions in full. Import adds the bot and opens its chat.
+- **An imported bot arrives with trading off**, whatever the file says, so you
+  read its instructions before you let it trade. A file from a newer OpenAlgo,
+  or one that breaks a rule, is refused with the reason, and nothing is added.
+
+### Agent: the journal is a tab of the bot's panel
+
+- **A bot's panel has two tabs, Details and Journal.** The journal shows the
+  bot's day beside the chat, under its mascot, instead of in a sheet over it.
+  Journal in a bot's sidebar menu opens the panel on that tab.
+- **A chat named in the journal opens beside the panel**, so you can read the
+  chat and go on through the day. On a phone, where the panel covers the chat,
+  opening a chat closes it.
+
+### Agent: a new model picker
+
+- **The model picker sits in the chat header**, beside the bot's name. On a
+  phone it stays in the composer.
+- **One menu for the model and how hard it thinks.** A rail on its left lists
+  the providers under Cloud, API keys and Local, each with whether it is ready.
+  The chosen provider shows four suggested models and the rest behind "Show
+  all", with a search once it has more than six.
+- **Reasoning** is Auto, Low, Medium or High for the next message, each with a
+  hint of what it costs in time.
+- **"Use {bot}'s model"** stays the first row, and **Manage models** opens the
+  model settings.
+
 ## [2.0.4.1] - 2026-12-07
 
 ### Agent Engines and Bots Release
