@@ -28,21 +28,23 @@ for the exact client-facing payloads your normalized dict must be able to fill
 ### Depth levels beyond 5
 
 `depth_level` may be 5, 20, 30, or 50 depending on broker capability. Declare
-what you actually support via `get_supported_depth_levels()` and return
-`actual_depth` from `subscribe()`. When a client requests an unsupported level
-the proxy emits an `UNSUPPORTED_DEPTH_LEVEL` error listing `supported_depths`,
-so an inaccurate registry surfaces as a confusing client-side error rather than
-a server failure.
+what you actually support via `get_supported_depth_levels()`, fall back in
+`subscribe()` to a level you serve (your registry's `get_fallback_depth_level`,
+as `broker/angel/streaming/angel_adapter.py` does) and return that level as
+`actual_depth`. The proxy does not check the registry: it reports
+`actual_depth` as `depth` in the subscribe reply, or your message on failure.
+So an inaccurate `actual_depth` surfaces only as a reply that claims more
+levels than the book carries.
 - Register the class in `websocket_proxy/__init__.py` (`register_adapter`). The
   factory also has a dynamic-import fallback expecting module
   `broker.<name>.streaming.<name>_adapter` and class `<Name>WebSocketAdapter`.
 - Capability registry (`<name>_mapping.py`): declare modes and
-  `get_supported_depth_levels()`. **Most plugins do not implement this** — the
-  live mechanism is the `depth_level=5` parameter on `subscribe()` plus the
-  `actual_depth` you return, which is what the proxy reports. Implement the
-  registry method anyway if you serve more than 5 levels, or clients cannot
-  discover the capability. For depth > 5, follow the **fyers** pattern (a
-  second TBT socket routed by `depth_level`).
+  `get_supported_depth_levels()`. Most plugins implement it (zerodha and fyers
+  do not), but the proxy never reads it: the live mechanism is the
+  `depth_level=5` parameter on `subscribe()` plus the `actual_depth` you
+  return, which is what the proxy reports. The registry is what your adapter
+  falls back with. For depth > 5, follow the **fyers** pattern (a second TBT
+  socket routed by `depth_level`).
 
 ## Repo-wide invariants that apply here
 
