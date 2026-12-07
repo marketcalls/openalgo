@@ -148,6 +148,7 @@ def toolkit(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         return True, {"status": "success", "orderid": "A1"}, 200
 
     for name, attribute in (
+        ("services.place_order_service", "place_order"),
         ("services.place_smart_order_service", "place_smart_order"),
         ("services.modify_order_service", "modify_order"),
     ):
@@ -187,6 +188,27 @@ class TestSmartOrder:
 
         (checked,) = toolkit.guard.orders
         assert (checked["action"], checked["quantity"]) == (side, size)
+
+    @pytest.mark.parametrize(
+        ("held", "target", "side", "size"),
+        [(999, 1000, "BUY", 1), (100, -100, "SELL", 200), (0, 0, "BUY", 5)],
+    )
+    def test_the_order_sent_is_the_one_checked(
+        self, toolkit: SimpleNamespace, held: int, target: int, side: str, size: int
+    ) -> None:
+        result = smart_order(toolkit.kit, held, target, quantity=5)
+
+        assert result["ok"] is True
+        (sent,) = toolkit.sent
+        assert (sent["order_data"]["action"], sent["order_data"]["quantity"]) == (side, size)
+        assert "position_size" not in sent["order_data"]
+
+    def test_a_position_already_at_the_target_sends_nothing(self, toolkit: SimpleNamespace) -> None:
+        result = smart_order(toolkit.kit, 150, 150)
+
+        assert result["ok"] is False
+        assert result["status"] == "already_at_target"
+        assert toolkit.sent == []
 
     def test_with_no_position_and_no_target_the_quantity_is_checked(
         self, toolkit: SimpleNamespace
