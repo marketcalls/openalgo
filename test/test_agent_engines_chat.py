@@ -102,7 +102,7 @@ def app(monkeypatch, engines):
 
 
 @pytest.fixture
-def client(app):
+def client(app, rollover_half_a_day_away):
     return signed_in(app, USER)
 
 

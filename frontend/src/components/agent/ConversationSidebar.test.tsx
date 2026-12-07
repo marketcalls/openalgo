@@ -194,6 +194,24 @@ describe('ConversationSidebar bots', () => {
     expect(screen.queryByRole('button', { name: 'OpenAlgo settings' })).toBeNull()
   })
 
+  it("opens a bot's memory and journal, the built-in bot's too", async () => {
+    const user = userEvent.setup()
+    const onOpenMemory = vi.fn()
+    const onOpenJournal = vi.fn()
+    renderSidebar({ onOpenMemory, onOpenJournal })
+
+    await user.click(await screen.findByRole('button', { name: 'Options desk journal' }))
+    expect(onOpenJournal).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: OPTIONS_DESK.id, name: 'Options desk' })
+    )
+    await user.click(screen.getByRole('button', { name: 'OpenAlgo journal' }))
+    expect(onOpenJournal).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: null, name: 'OpenAlgo' })
+    )
+    await user.click(screen.getByRole('button', { name: 'Options desk memory' }))
+    expect(onOpenMemory).toHaveBeenLastCalledWith(expect.objectContaining({ id: OPTIONS_DESK.id }))
+  })
+
   it('disables every bot action while work runs that leaving would lose', async () => {
     renderSidebar({ busy: true })
 

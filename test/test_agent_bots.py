@@ -377,7 +377,9 @@ class TestPromptTies:
 
 
 @pytest.fixture
-def routes(monkeypatch: pytest.MonkeyPatch, store: None) -> Iterator[types.SimpleNamespace]:
+def routes(
+    monkeypatch: pytest.MonkeyPatch, store: None, rollover_half_a_day_away: None
+) -> Iterator[types.SimpleNamespace]:
     """The agent blueprint with a default API model whose agent and stream are stubbed."""
     monkeypatch.setattr(limiter, "enabled", False)
     monkeypatch.setattr(agent_routes, "_openalgo_api_key", lambda _username: "oa-test-key")

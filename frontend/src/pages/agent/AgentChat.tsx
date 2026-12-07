@@ -86,6 +86,7 @@ import { BotSidePanel } from '@/components/agent/bot-panel/BotSidePanel'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { ContextReadingPill } from '@/components/agent/ContextReading'
 import { ConversationSidebar } from '@/components/agent/ConversationSidebar'
+import { JournalPanel } from '@/components/agent/JournalPanel'
 import { MemoryPanel } from '@/components/agent/MemoryPanel'
 import { Message } from '@/components/agent/Message'
 import { ModelPicker } from '@/components/agent/ModelPicker'
@@ -148,6 +149,7 @@ export default function AgentChat() {
   const [chatModel, setChatModel] = useState<number | null>(null)
   const [panel, setPanel] = useState<{ botId: number | null; page: PanelPage | null } | null>(null)
   const [memoryOf, setMemoryOf] = useState<MemoryBot | null>(null)
+  const [journalOf, setJournalOf] = useState<MemoryBot | null>(null)
   const [modelError, setModelError] = useState<string | null>(null)
   const [routeError, setRouteError] = useState<string | null>(null)
   // Per turn, not persisted: effort belongs to the question being asked. The
@@ -722,12 +724,20 @@ export default function AgentChat() {
           else newBot.mutate()
         }}
         onOpenMemory={setMemoryOf}
+        onOpenJournal={setJournalOf}
       />
       <MemoryPanel
         open={memoryOf !== null}
         bot={memoryOf}
         onOpenChange={(open) => {
           if (!open) setMemoryOf(null)
+        }}
+      />
+      <JournalPanel
+        open={journalOf !== null}
+        bot={journalOf}
+        onOpenChange={(open) => {
+          if (!open) setJournalOf(null)
         }}
       />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">

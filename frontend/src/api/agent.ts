@@ -1882,6 +1882,74 @@ export interface BotMemoryChange {
   revision: number
 }
 
+/**
+ * How a call in a bot's journal ended: it ran and succeeded or failed, the risk
+ * guard refused it, or the trader answered its approval.
+ */
+export type JournalOutcome = 'done' | 'failed' | 'blocked' | 'approved' | 'declined'
+
+/** A tool call that changes something, such as an order, or the trader's answer to one. */
+export interface JournalCall {
+  /** The audit row's id. */
+  id: number
+  at: string
+  tool: string
+  /** Its arguments on one line, order fields first. */
+  line: string
+  outcome: JournalOutcome
+  /** Whether it ran against the sandbox; null on an approval and on older calls. */
+  paper: boolean | null
+  order_ids: string[]
+  /** Null when its chat was deleted. */
+  conversation_id: number | null
+  chat: string | null
+  chat_deleted: boolean
+}
+
+export interface JournalReply {
+  /** The message's id. */
+  id: number
+  at: string
+  conversation_id: number
+  chat: string | null
+  /** The answer on one line, cut to 240 characters. */
+  text: string
+  tools: string[]
+}
+
+/** A day's model calls of one kind and billing, added up. */
+export interface JournalSpend {
+  kind: 'turn' | 'compaction' | 'memory'
+  billing: UsageBilling
+  calls: number
+  /** Calls with no price, whose cost is not in `cost_usd`. */
+  unpriced: number
+  input_tokens: number
+  output_tokens: number
+  cost_usd: number
+}
+
+/** One IST day of what a bot did; `next` is null on today. */
+export interface BotJournal {
+  day: string
+  previous: string
+  next: string | null
+  calls: JournalCall[]
+  more_calls: boolean
+  replies: JournalReply[]
+  more_replies: boolean
+  spend: JournalSpend[]
+}
+
+/** A bot's journal for `day` (`YYYY-MM-DD`, IST), or today's when null. */
+export async function getBotJournal(owner: MemoryOwner, day: string | null): Promise<BotJournal> {
+  const response = await webClient.get<{ data: BotJournal }>(
+    `${AGENT_API_BASE}/bots/${owner}/journal`,
+    { params: day ? { day } : {} }
+  )
+  return response.data.data
+}
+
 export async function getBotMemory(owner: MemoryOwner): Promise<BotMemory> {
   const response = await webClient.get<{ data: BotMemory }>(
     `${AGENT_API_BASE}/bots/${owner}/memory`
@@ -2025,6 +2093,8 @@ export const agentQueryKeys = {
     [...agentQueryKeys.botMemory(owner), 'changes'] as const,
   botSkills: (owner: MemoryOwner) => [...agentQueryKeys.bots(), 'skills', owner] as const,
   botSkillChanges: (owner: MemoryOwner) => [...agentQueryKeys.botSkills(owner), 'changes'] as const,
+  botJournal: (owner: MemoryOwner, day: string | null) =>
+    [...agentQueryKeys.bots(), 'journal', owner, day ?? 'today'] as const,
   search: (params: SearchMessagesParams) => [...agentQueryKeys.all, 'search', params] as const,
   conversation: (id: number) => [...agentQueryKeys.all, 'conversations', id] as const,
   queue: (conversationId: number) => [...agentQueryKeys.all, 'queue', conversationId] as const,

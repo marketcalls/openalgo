@@ -32,6 +32,19 @@ fix, live in [docs/releases](releases/).
   wears.
 - With reduced motion turned on in your system, the mascots hold still.
 
+### Agent: each bot keeps a journal of its days
+
+- **Open a bot's Journal** from its row in the sidebar to see one day of what
+  it did: the orders and other changes it made, each with how it ended (done,
+  failed, blocked by a risk limit, or approved or declined by you) and whether
+  it was paper or live; the answers it gave; and what its model calls spent,
+  answers, summaries and noticing apart. Step back a day at a time; times are
+  IST.
+- **Nothing new is kept and nothing reaches a prompt.** The journal is read
+  from the trade audit, the chats and the usage ledger. Orders and spend stay
+  after their chat is deleted; its answers go with it. A deleted bot's orders
+  and spend move to the built-in bot with its chats.
+
 ### Agent: a bot learns how you want a task done
 
 - **Tell a bot how you want a kind of task done** ("when you plan an options

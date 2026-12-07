@@ -58,7 +58,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
@@ -559,6 +559,11 @@ class AgAudit(Base):
 
     ``run_id`` is a String because agno's run ids are opaque strings, and the
     same id appears in the ``start`` frame the client received.
+
+    ``user_id`` and ``bot_id`` are the chat's owner when the row was written
+    (``bot_id`` None is the built-in bot), so a bot's journal keeps its orders
+    after the chat is deleted. ``paper`` is whether the call ran against the
+    sandbox; None on a ``decision`` row and on rows written before it was kept.
     """
 
     __tablename__ = "ag_audit"
@@ -577,9 +582,14 @@ class AgAudit(Base):
     response = Column(JSON, nullable=True)
     order_ids = Column(JSON, nullable=True)
 
+    user_id = Column(String(80), nullable=True)
+    bot_id = Column(Integer, nullable=True)
+    paper = Column(Boolean, nullable=True)
+
     __table_args__ = (
         Index("ix_ag_audit_conversation_ts", "conversation_id", "ts"),
         Index("ix_ag_audit_run_ts", "run_id", "ts"),
+        Index("ix_ag_audit_owner_ts", "user_id", "ts"),
     )
 
 
@@ -595,6 +605,7 @@ class AgUsage(Base):
     ``billing`` is the usage frame's: ``metered``, ``subscription`` or
     ``engine``. ``cost_usd`` is None when the turn has no per-token price (a
     plan or an engine sign-in) or its model is missing from the price table.
+    ``user_id`` and ``bot_id`` are stamped from the chat as ``ag_audit``'s are.
     """
 
     __tablename__ = "ag_usage"
@@ -616,7 +627,13 @@ class AgUsage(Base):
     reasoning_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
 
-    __table_args__ = (Index("ix_ag_usage_ts", "ts"),)
+    user_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    bot_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    __table_args__ = (
+        Index("ix_ag_usage_ts", "ts"),
+        Index("ix_ag_usage_owner_ts", "user_id", "ts"),
+    )
 
 
 class AgEngine(Base):
@@ -2719,7 +2736,8 @@ def bot_changes(user_id: str, bot_id: int, limit: int = 50) -> list[dict] | None
 
 
 def delete_bot(bot_id: int, user_id: str) -> tuple[bool, str | None]:
-    """Remove a bot. Its conversations stay, under the built-in bot.
+    """Remove a bot. Its conversations, calls and spend stay, under the built-in bot, so a
+    later bot given the same id starts with none of them.
 
     Returns:
         ``(deleted, error)``.
@@ -2728,9 +2746,10 @@ def delete_bot(bot_id: int, user_id: str) -> tuple[bool, str | None]:
         row = get_bot(bot_id, user_id)
         if row is None:
             return False, BOT_NOT_FOUND
-        db_session.query(AgConversation).filter_by(bot_id=bot_id, user_id=user_id).update(
-            {AgConversation.bot_id: None}, synchronize_session=False
-        )
+        for moved in (AgConversation, AgAudit, AgUsage):
+            db_session.query(moved).filter_by(bot_id=bot_id, user_id=user_id).update(
+                {moved.bot_id: None}, synchronize_session=False
+            )
         db_session.query(AgMemory).filter_by(bot_id=bot_id, user_id=user_id).delete(
             synchronize_session=False
         )
@@ -3417,6 +3436,36 @@ def restore_queued(taken: Mapping[str, Any]) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _owner(conversation_id: object) -> tuple[str | None, int | None]:
+    """The user and bot of a chat, for a row that has to outlive it; unknown when the chat is
+    gone or cannot be read, since the row is written either way."""
+    if not isinstance(conversation_id, int):
+        return None, None
+    try:
+        row = db_session.get(AgConversation, conversation_id)
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the owner of conversation %s", conversation_id)
+        return None, None
+    if row is None:
+        return None, None
+    return row.user_id, row.bot_id
+
+
+def _on_paper(phase: str) -> bool | None:
+    """Whether a call writing a ``phase`` row runs against the sandbox; unknown when the mode
+    cannot be read, since the row is written either way."""
+    if phase not in ("attempt", "result"):
+        return None
+    from database.settings_db import get_analyze_mode
+
+    try:
+        return bool(get_analyze_mode())
+    except Exception:
+        logger.exception("Could not read the analyze mode for an audit row")
+        return None
+
+
 def record_audit(
     phase: str,
     tool: str,
@@ -3453,6 +3502,8 @@ def record_audit(
     Returns:
         The new row id, or None when the write failed.
     """
+    user_id, bot_id = _owner(conversation_id)
+    paper = _on_paper(phase)
     try:
         row = AgAudit(
             phase=phase,
@@ -3464,6 +3515,9 @@ def record_audit(
             ok=ok,
             response=response,
             order_ids=order_ids,
+            user_id=user_id,
+            bot_id=bot_id,
+            paper=paper,
         )
         db_session.add(row)
         db_session.commit()
@@ -3518,9 +3572,12 @@ def record_usage(usage: UsageRow) -> bool:
     if usage.kind not in USAGE_KINDS:
         logger.warning("Not booking agent usage of unknown kind %r", usage.kind)
         return False
+    user_id, bot_id = _owner(usage.conversation_id)
     try:
         db_session.add(
             AgUsage(
+                user_id=user_id,
+                bot_id=bot_id,
                 kind=usage.kind,
                 billing=usage.billing[:16],
                 model=usage.model[:200] if usage.model else None,
@@ -3571,6 +3628,178 @@ def usage_since(since: datetime) -> dict[str, UsageTotals] | None:
         )
         for billing, count, priced, input_tokens, output_tokens, cost in rows
     }
+
+
+@dataclass(frozen=True, slots=True)
+class JournalCall:
+    """One ``result`` or ``decision`` row of a bot's mutating tool calls."""
+
+    id: int
+    at: datetime
+    phase: str
+    tool: str
+    args: Any
+    risk_verdict: str | None
+    ok: bool | None
+    paper: bool | None
+    order_ids: list | None
+    conversation_id: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class JournalReply:
+    """One answer a bot gave, cut to :data:`JOURNAL_REPLY_CHARS`."""
+
+    id: int
+    at: datetime
+    conversation_id: int
+    title: str | None
+    content: str
+    tools: list | None
+
+
+@dataclass(frozen=True, slots=True)
+class JournalSpend:
+    """A bot's ``ag_usage`` rows of one kind and billing, added up."""
+
+    kind: str
+    billing: str
+    calls: int
+    unpriced: int
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float
+
+
+JOURNAL_REPLY_CHARS = 2000
+
+
+def _of_bot(column: Any, bot_id: int | None) -> Any:
+    return column.is_(None) if bot_id is None else column == bot_id
+
+
+def journal_calls(
+    user_id: str, bot_id: int | None, start: datetime, end: datetime, limit: int
+) -> list[JournalCall]:
+    """A bot's call outcomes and approval decisions in ``[start, end)`` (naive UTC), oldest
+    first. ``bot_id`` None is the built-in bot."""
+    rows = (
+        db_session.query(AgAudit)
+        .filter(
+            AgAudit.user_id == user_id,
+            _of_bot(AgAudit.bot_id, bot_id),
+            AgAudit.phase.in_(("result", "decision")),
+            AgAudit.ts >= start,
+            AgAudit.ts < end,
+        )
+        .order_by(AgAudit.ts, AgAudit.id)
+        .limit(limit)
+        .all()
+    )
+    return [
+        JournalCall(
+            id=row.id,
+            at=row.ts,
+            phase=row.phase,
+            tool=row.tool,
+            args=row.args,
+            risk_verdict=row.risk_verdict,
+            ok=row.ok,
+            paper=row.paper,
+            order_ids=row.order_ids,
+            conversation_id=row.conversation_id,
+        )
+        for row in rows
+    ]
+
+
+def journal_replies(
+    user_id: str, bot_id: int | None, start: datetime, end: datetime, limit: int
+) -> list[JournalReply]:
+    """A bot's answers in ``[start, end)`` (naive UTC), oldest first."""
+    rows = (
+        db_session.query(
+            AgMessage.id,
+            AgMessage.created_at,
+            AgMessage.conversation_id,
+            AgConversation.title,
+            func.substr(AgMessage.content, 1, JOURNAL_REPLY_CHARS),
+            AgMessage.tools,
+        )
+        .join(AgConversation, AgConversation.id == AgMessage.conversation_id)
+        .filter(
+            AgConversation.user_id == user_id,
+            _of_bot(AgConversation.bot_id, bot_id),
+            AgMessage.role == "assistant",
+            AgMessage.created_at >= start,
+            AgMessage.created_at < end,
+        )
+        .order_by(AgMessage.created_at, AgMessage.id)
+        .limit(limit)
+        .all()
+    )
+    return [
+        JournalReply(
+            id=message_id,
+            at=at,
+            conversation_id=conversation_id,
+            title=title,
+            content=content or "",
+            tools=tools,
+        )
+        for message_id, at, conversation_id, title, content, tools in rows
+    ]
+
+
+def journal_spend(
+    user_id: str, bot_id: int | None, start: datetime, end: datetime
+) -> list[JournalSpend]:
+    """A bot's ``ag_usage`` in ``[start, end)`` (naive UTC), by kind and billing."""
+    rows = (
+        db_session.query(
+            AgUsage.kind,
+            AgUsage.billing,
+            func.count(AgUsage.id),
+            func.count(AgUsage.cost_usd),
+            func.coalesce(func.sum(AgUsage.input_tokens), 0),
+            func.coalesce(func.sum(AgUsage.output_tokens), 0),
+            func.coalesce(func.sum(AgUsage.cost_usd), 0.0),
+        )
+        .filter(
+            AgUsage.user_id == user_id,
+            _of_bot(AgUsage.bot_id, bot_id),
+            AgUsage.ts >= start,
+            AgUsage.ts < end,
+        )
+        .group_by(AgUsage.kind, AgUsage.billing)
+        .order_by(AgUsage.kind, AgUsage.billing)
+        .all()
+    )
+    return [
+        JournalSpend(
+            kind=kind,
+            billing=billing,
+            calls=int(count),
+            unpriced=int(count) - int(priced),
+            input_tokens=int(input_tokens),
+            output_tokens=int(output_tokens),
+            cost_usd=float(cost),
+        )
+        for kind, billing, count, priced, input_tokens, output_tokens, cost in rows
+    ]
+
+
+def conversation_titles(user_id: str, ids: Iterable[int]) -> dict[int, str | None]:
+    """The titles of those of ``ids`` that are still the user's chats."""
+    wanted = sorted(set(ids))
+    if not wanted:
+        return {}
+    rows = (
+        db_session.query(AgConversation.id, AgConversation.title)
+        .filter(AgConversation.user_id == user_id, AgConversation.id.in_(wanted))
+        .all()
+    )
+    return {int(conversation_id): title for conversation_id, title in rows}
 
 
 def list_audit(
