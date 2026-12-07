@@ -4,10 +4,13 @@ import { agentQueryKeys, type BotListing, type BotValues, updateBot } from '@/ap
 /**
  * Saves one or more of a bot's fields at once, showing them in every list
  * before the server answers and putting the old values back if it refuses.
+ * One bot's saves reach the server in the order they were made, so a quick
+ * on then off never ends on.
  */
 export function useBotPatch(botId: number | null) {
   const queryClient = useQueryClient()
   return useMutation({
+    scope: { id: `agent-bot-${botId ?? 'builtin'}` },
     mutationFn: (values: BotValues) => {
       if (botId === null) throw new Error('The built-in bot has no settings to change')
       return updateBot(botId, values)
