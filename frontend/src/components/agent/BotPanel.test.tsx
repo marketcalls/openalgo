@@ -89,6 +89,23 @@ function renderPanel(props: Partial<BotPanelProps> = {}) {
 }
 
 describe('BotPanel', () => {
+  it('saves the colour picked, over the free one a new bot starts on', async () => {
+    const user = userEvent.setup()
+    renderPanel()
+
+    expect(screen.getByRole('button', { name: 'Use green' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    await user.type(screen.getByLabelText('Name'), 'Scalper')
+    await user.click(screen.getByRole('button', { name: 'Use teal' }))
+    expect(screen.getByRole('button', { name: 'Use teal' })).toHaveAttribute('aria-pressed', 'true')
+    await user.click(screen.getByRole('button', { name: 'Create bot' }))
+
+    await waitFor(() => expect(calls.created).toHaveLength(1))
+    expect(calls.created[0]).toMatchObject({ name: 'Scalper', color: 'teal' })
+  })
+
   it('creates a bot from what was typed, with trading off and every tool', async () => {
     const user = userEvent.setup()
     const handlers = renderPanel()
@@ -106,7 +123,7 @@ describe('BotPanel', () => {
       name: 'Scalper',
       description: null,
       instructions: 'Keep answers short.',
-      color: 'blue',
+      color: 'green',
       model_id: null,
       reasoning_effort: null,
       toolkits: null,

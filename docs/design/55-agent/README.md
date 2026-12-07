@@ -2746,6 +2746,32 @@ chat still answering says "Answering" in the sidebar, whose lists are read
 again every five seconds while one does, and opening it follows the answer
 from its first frame. Stop still cancels the run.
 
+#### The mascot
+
+Each bot shows as a mascot: a soft candlestick with a face, shaded in the bot's
+colour. `color` holds one of twelve palette names or a custom `#rrggbb`; a name
+from before the palette maps onto its nearest (`slate` to silver, `amber` to
+orange, `rose` to red, `violet` to purple), and anything else draws silver. The
+built-in bot wears steel, which a new bot never starts on: it takes the first
+colour no other bot wears.
+
+The mascot moves with what its bot is doing. In the sidebar it works while any
+of the bot's chats answers; in the header it works through a turn, turns its
+head when the chat changes bot, alerts when a turn fails and celebrates one
+that ends well; in the transcript it stands in for "Thinking" until anything
+arrives, and works beside a tool that is still running. At rest it holds still
+and breathes, blinks and follows the pointer only while hovered. Each state has
+its own body loop, faces and blink rate, and a change blends over a spring
+rather than cutting (`lib/agent/mascot/motion.ts`).
+
+One clock draws every mascot on the page (`lib/agent/mascot/clock.ts`). A
+mascot asks to be drawn again at a time, or never, and the clock runs only
+those due, on one animation frame; one off screen, and all of them while the
+tab is hidden, are not drawn. A small one at rest is drawn at 30 frames a
+second. The animator writes SVG attributes directly, so a frame re-renders no
+React. With reduced motion asked for, a mascot shows its state's first face and
+does not move.
+
 #### Finding a message in past chats
 
 The search box above the bots finds a question or an answer in any of the

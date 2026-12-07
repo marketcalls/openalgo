@@ -61,18 +61,20 @@ import { isMcpActionRequirement } from '@/api/agentMcp'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import type { AgentEngineRequest } from '@/lib/agent/engineRequests'
+import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { cn } from '@/lib/utils'
 import { MissingDetails, RequestedCall } from './ApprovalParts'
 import { AttachmentChip } from './AttachmentChip'
+import { BotAvatar } from './BotAvatar'
 import { CodeArtifact } from './CodeArtifact'
 import { CompactionDivider, EngineCompactionNote } from './CompactionNote'
 import { EngineRequestCard } from './EngineRequestCard'
-import { QuestionCard } from './QuestionCard'
 import { McpActionRequest } from './McpActionRequest'
 import { MessageActions } from './MessageActions'
 import { MessageEditor } from './MessageEditor'
+import { QuestionCard } from './QuestionCard'
 import { ToolTimeline } from './ToolTimeline'
 import { UsageBadge } from './UsageBadge'
 import { VizBlock } from './viz/VizBlock'
@@ -306,15 +308,18 @@ export function splitTurn(
 // Turn parts
 // ---------------------------------------------------------------------------
 
-function ThinkingIndicator() {
+/**
+ * The bot's mascot while its turn has shown nothing yet, saying it is thinking,
+ * and while a tool runs, beside the tool's own step.
+ */
+function TurnPresence({ color, working }: { color: string | null; working: boolean }) {
   return (
-    <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground">
-      <span className="flex gap-1" aria-hidden>
-        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted-foreground/70 [animation-delay:0ms]" />
-        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted-foreground/70 [animation-delay:200ms]" />
-        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted-foreground/70 [animation-delay:400ms]" />
-      </span>
-      <span>Thinking</span>
+    <div
+      className="mascot-in flex items-center gap-2 py-1 text-xs text-muted-foreground"
+      data-testid="turn-presence"
+    >
+      <BotAvatar color={color} size={28} state={working ? 'working' : 'thinking'} />
+      {working ? null : <span>Thinking</span>}
     </div>
   )
 }
@@ -462,6 +467,8 @@ export interface MessageProps {
   busy?: boolean
   /** The plain-text name of the engine the conversation runs on, for the usage line. */
   engineTitle?: string | null
+  /** The colour of the bot answering, for its mascot while the turn runs. */
+  mascotColor?: string | null
   className?: string
 }
 
@@ -478,6 +485,7 @@ export const Message = memo(function Message({
   onAnswer,
   busy = false,
   engineTitle,
+  mascotColor = BUILTIN_COLOR,
   className,
 }: MessageProps) {
   const [editing, setEditing] = useState(false)
@@ -559,6 +567,8 @@ export const Message = memo(function Message({
     message.viz.length === 0 &&
     message.engineRequests.length === 0 &&
     message.questions.length === 0
+  const working = message.tools.some((tool) => tool.ok === undefined)
+  const presence = message.streaming && (empty || working)
 
   return (
     <div className={cn('group space-y-3', className)} data-message-id={message.id}>
@@ -577,7 +587,7 @@ export const Message = memo(function Message({
       {split?.hasOpenFence && (
         <CodeArtifact code={split.openCode} language={split.openLanguage} streaming />
       )}
-      {message.streaming && empty && <ThinkingIndicator />}
+      {presence && <TurnPresence color={mascotColor} working={working} />}
       <Notices notices={message.notices} />
       {message.questions.map((set) => (
         <QuestionCard key={set.id} set={set} onAnswer={onAnswer} />

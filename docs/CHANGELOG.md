@@ -8,6 +8,19 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: each bot has an animated mascot
+
+- **Every bot is a little candlestick with a face**, shaded in its colour, in
+  the sidebar, the chat header, the editor and an empty chat. The built-in bot
+  is polished steel.
+- **It shows what the bot is doing.** It works while a chat answers, thinks in
+  the transcript until the answer starts, works beside a tool that is running,
+  celebrates a turn that ended well and alerts when one fails. At rest it holds
+  still, and looks at your pointer when you hover it.
+- **Twelve colours** to pick from in the bot editor. A new bot starts on one no
+  other bot wears.
+- With reduced motion turned on in your system, the mascots hold still.
+
 ### Agent: each bot keeps a journal of its days
 
 - **Open a bot's Journal** from its row in the sidebar to see one day of what

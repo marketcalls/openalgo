@@ -58,7 +58,8 @@ import {
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { BOT_COLORS, type BotColor, isBotColor } from '@/lib/agent/botColors'
+import type { MascotBeatCue } from '@/lib/agent/mascot/motion'
+import { COLOR_NAMES, freeColor, mascotStops, storedColor } from '@/lib/agent/mascot/palette'
 import { cn } from '@/lib/utils'
 import { BotAvatar } from './BotAvatar'
 import { BotHistory } from './BotHistory'
@@ -111,7 +112,8 @@ interface Draft {
   name: string
   description: string
   instructions: string
-  color: BotColor
+  /** Null until the trader picks one: a new bot then wears a colour no other bot does. */
+  color: string | null
   modelId: number | null
   effort: ReasoningEffort | null
   toolkits: string[] | null
@@ -125,7 +127,7 @@ function draftOf(bot: Bot | null): Draft {
     name: bot?.name ?? '',
     description: bot?.description ?? '',
     instructions: bot?.instructions ?? '',
-    color: isBotColor(bot?.color) ? bot.color : 'blue',
+    color: storedColor(bot?.color),
     modelId: bot?.model_id ?? null,
     effort: bot?.reasoning_effort ?? null,
     toolkits: bot?.toolkits ?? null,
@@ -135,12 +137,12 @@ function draftOf(bot: Bot | null): Draft {
   }
 }
 
-function valuesOf(draft: Draft): BotValues {
+function valuesOf(draft: Draft, color: string): BotValues {
   return {
     name: draft.name.trim(),
     description: draft.description.trim() || null,
     instructions: draft.instructions.trim() || null,
-    color: draft.color,
+    color,
     model_id: draft.modelId,
     reasoning_effort: draft.effort,
     toolkits: draft.toolkits,
@@ -170,10 +172,20 @@ function BotForm({ bot, onClose, onSaved, onDeleted }: BotFormProps) {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const set: SetField = (field, value) => setDraft((current) => ({ ...current, [field]: value }))
   const listing = useQuery({ queryKey: agentQueryKeys.bots(), queryFn: listBots })
+  const [beat, setBeat] = useState<MascotBeatCue | null>(null)
+  const color =
+    draft.color ??
+    freeColor(
+      (listing.data?.bots ?? []).filter((other) => other.id !== bot?.id).map((other) => other.color)
+    )
+  const pickColor = (picked: string) => {
+    set('color', picked)
+    setBeat((last) => ({ kind: 'customize', nonce: (last?.nonce ?? 0) + 1 }))
+  }
 
   const save = useMutation({
     mutationFn: () =>
-      bot === null ? createBot(valuesOf(draft)) : updateBot(bot.id, valuesOf(draft)),
+      bot === null ? createBot(valuesOf(draft, color)) : updateBot(bot.id, valuesOf(draft, color)),
     onSuccess: (saved) => {
       void queryClient.invalidateQueries({ queryKey: agentQueryKeys.bots() })
       onSaved?.(saved, bot === null)
@@ -192,7 +204,6 @@ function BotForm({ bot, onClose, onSaved, onDeleted }: BotFormProps) {
     },
   })
 
-  const name = draft.name.trim() || 'New bot'
   const busy = save.isPending || remove.isPending
   const error = remove.error
     ? agentErrorMessage(remove.error, 'Could not delete the bot')
@@ -209,7 +220,7 @@ function BotForm({ bot, onClose, onSaved, onDeleted }: BotFormProps) {
       }}
     >
       <SheetHeader className="flex-row items-center gap-3 border-b border-border px-5 py-4">
-        <BotAvatar name={name} color={draft.color} />
+        <BotAvatar color={color} size={40} beat={beat} />
         <div className="min-w-0">
           <SheetTitle className="truncate">{bot?.name ?? 'New bot'}</SheetTitle>
           <SheetDescription className="text-xs">
@@ -219,7 +230,7 @@ function BotForm({ bot, onClose, onSaved, onDeleted }: BotFormProps) {
       </SheetHeader>
 
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
-        <IdentityFields draft={draft} set={set} name={name} />
+        <IdentityFields draft={draft} set={set} color={color} onColor={pickColor} />
         <ModelFields draft={draft} set={set} />
         <ScopeFields draft={draft} set={set} toolkits={listing.data?.toolkits ?? []} />
         {bot !== null && (
@@ -271,12 +282,44 @@ function BotForm({ bot, onClose, onSaved, onDeleted }: BotFormProps) {
   )
 }
 
+function ColorSwatch({
+  name,
+  picked,
+  onPick,
+}: {
+  name: string
+  picked: boolean
+  onPick: (name: string) => void
+}) {
+  const [light, middle, dark] = mascotStops(name)
+  return (
+    <button
+      type="button"
+      onClick={() => onPick(name)}
+      aria-label={`Use ${name}`}
+      aria-pressed={picked}
+      className={cn(
+        'size-6 rounded-full ring-offset-2 ring-offset-background focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+        picked && 'ring-2 ring-foreground/80'
+      )}
+      style={{
+        background: `radial-gradient(circle at 34% 26%, ${light} 0%, ${middle} 55%, ${dark} 100%)`,
+      }}
+    />
+  )
+}
+
 interface FieldsProps {
   draft: Draft
   set: SetField
 }
 
-function IdentityFields({ draft, set, name }: FieldsProps & { name: string }) {
+function IdentityFields({
+  draft,
+  set,
+  color,
+  onColor,
+}: FieldsProps & { color: string; onColor: (color: string) => void }) {
   const nameId = useId()
   const descriptionId = useId()
   const instructionsId = useId()
@@ -327,21 +370,9 @@ function IdentityFields({ draft, set, name }: FieldsProps & { name: string }) {
 
       <fieldset className="space-y-1.5">
         <legend className="text-sm font-medium">Colour</legend>
-        <div className="flex gap-2">
-          {(Object.keys(BOT_COLORS) as BotColor[]).map((color) => (
-            <button
-              key={color}
-              type="button"
-              onClick={() => set('color', color)}
-              aria-label={color}
-              aria-pressed={draft.color === color}
-              className={cn(
-                'rounded-full p-0.5 ring-offset-background focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-                draft.color === color && 'ring-2 ring-primary'
-              )}
-            >
-              <BotAvatar name={name} color={color} size="sm" />
-            </button>
+        <div className="flex flex-wrap gap-2.5">
+          {COLOR_NAMES.map((name) => (
+            <ColorSwatch key={name} name={name} picked={color === name} onPick={onColor} />
           ))}
         </div>
       </fieldset>
