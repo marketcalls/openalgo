@@ -186,6 +186,8 @@ class ToolContext:
         toolkits: The toolkit keys this run's bot may use, None for every one.
         connectors: The MCP connector keys this run's bot may reach, None for
             every enabled one.
+        bot_id: The id of the bot this run is, None for the built-in bot.
+            Whose memory a memory write changes.
     """
 
     api_key: str
@@ -203,6 +205,7 @@ class ToolContext:
     extras: dict[str, Any] = field(default_factory=dict)
     toolkits: frozenset[str] | None = None
     connectors: frozenset[str] | None = None
+    bot_id: int | None = None
 
     def __post_init__(self) -> None:
         """Normalise the surface and reject a context with no API key."""
@@ -595,6 +598,14 @@ TOOLKITS: list[ToolkitSpec] = [
         surfaces=CHAT_ONLY,
         order=70,
         description="Validate Flow workflow JSON, and import a valid one as an inactive workflow.",
+    ),
+    ToolkitSpec(
+        key="memory",
+        module="services.agent.tools.memory",
+        attr="MemoryToolkit",
+        surfaces=CHAT_ONLY,
+        order=75,
+        description="Remember what the trader asks it to keep across chats, and forget it on request.",
     ),
     ToolkitSpec(
         key="websearch",

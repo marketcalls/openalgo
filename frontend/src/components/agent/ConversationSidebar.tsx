@@ -45,6 +45,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertCircle,
+  Brain,
   ChevronRight,
   Loader2,
   PanelLeftClose,
@@ -80,6 +81,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { hydrateMessages } from '@/lib/agent/hydrate'
+import type { MemoryBot } from '@/lib/agent/memory'
 import { formatRelative } from '@/lib/agent/relativeTime'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import { cn } from '@/lib/utils'
@@ -164,6 +166,8 @@ export interface ConversationSidebarProps {
   onFocusMessage?: (messageId: number) => void
   /** Open a bot's settings, or a new bot's with null. Absent, bots are not edited here. */
   onEditBot?: (bot: Bot | null) => void
+  /** Open a bot's memory, the built-in bot's too. Absent, memory is not shown here. */
+  onOpenMemory?: (bot: MemoryBot) => void
   className?: string
 }
 
@@ -223,6 +227,7 @@ export function ConversationSidebar({
   onSelect,
   onFocusMessage,
   onEditBot,
+  onOpenMemory,
   className,
 }: ConversationSidebarProps) {
   const queryClient = useQueryClient()
@@ -430,6 +435,7 @@ export function ConversationSidebar({
                 onOpen={handleOpen}
                 onNewChat={startFresh}
                 onEditBot={onEditBot}
+                onOpenMemory={onOpenMemory}
                 onDelete={(conversation) => {
                   setDeleteError(null)
                   setPendingDelete(conversation)
@@ -465,51 +471,77 @@ export function ConversationSidebar({
         </p>
       )}
 
-      <AlertDialog
-        open={pendingDelete !== null}
-        onOpenChange={(open) => {
-          if (!open) setPendingDelete(null)
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete this conversation?</AlertDialogTitle>
-            <AlertDialogDescription>
-              {pendingDelete ? `"${titleOf(pendingDelete)}" and every message in it go. ` : null}
-              This cannot be undone. Audit rows are kept: they are a trade record and they outlive
-              the conversation the trade was typed into.
-              {pendingDelete?.engine_kind
-                ? " The engine keeps its own copy of this chat, in its program's folder on the machine running OpenAlgo."
-                : null}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          {deleteError && (
-            // Inside the dialog, not only under it. This is a modal with a
-            // full-screen overlay, so the sidebar's own error line is covered
-            // while it is open and a refused delete would read as the Delete
-            // button having done nothing at all.
-            <p className="flex items-start gap-1.5 text-sm leading-relaxed text-destructive">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-              <span>{deleteError}</span>
-            </p>
-          )}
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={remove.isPending}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={(event) => {
-                // The dialog closes itself on action; the row is only gone once
-                // the server says so, so the close is driven by the mutation.
-                event.preventDefault()
-                if (pendingDelete) remove.mutate(pendingDelete.id)
-              }}
-              disabled={remove.isPending}
-            >
-              {remove.isPending ? 'Deleting' : 'Delete'}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <DeleteConversationDialog
+        conversation={pendingDelete}
+        error={deleteError}
+        deleting={remove.isPending}
+        onCancel={() => setPendingDelete(null)}
+        onDelete={(conversation) => remove.mutate(conversation.id)}
+      />
     </aside>
+  )
+}
+
+interface DeleteConversationDialogProps {
+  conversation: Conversation | null
+  error: string | null
+  deleting: boolean
+  onCancel: () => void
+  onDelete: (conversation: Conversation) => void
+}
+
+function DeleteConversationDialog({
+  conversation,
+  error,
+  deleting,
+  onCancel,
+  onDelete,
+}: DeleteConversationDialogProps) {
+  return (
+    <AlertDialog
+      open={conversation !== null}
+      onOpenChange={(open) => {
+        if (!open) onCancel()
+      }}
+    >
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Delete this conversation?</AlertDialogTitle>
+          <AlertDialogDescription>
+            {conversation ? `"${titleOf(conversation)}" and every message in it go. ` : null}
+            This cannot be undone. Audit rows are kept: they are a trade record and they outlive the
+            conversation the trade was typed into.
+            {conversation?.engine_kind
+              ? " The engine keeps its own copy of this chat, in its program's folder on the machine running OpenAlgo."
+              : null}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        {error && (
+          // Inside the dialog, not only under it. This is a modal with a
+          // full-screen overlay, so the sidebar's own error line is covered
+          // while it is open and a refused delete would read as the Delete
+          // button having done nothing at all.
+          <p className="flex items-start gap-1.5 text-sm leading-relaxed text-destructive">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+            <span>{error}</span>
+          </p>
+        )}
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            onClick={(event) => {
+              // The dialog closes itself on action; the row is only gone once
+              // the server says so, so the close is driven by the mutation.
+              event.preventDefault()
+              if (conversation) onDelete(conversation)
+            }}
+            disabled={deleting}
+          >
+            {deleting ? 'Deleting' : 'Delete'}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   )
 }
 
@@ -528,6 +560,7 @@ interface BotSectionProps {
   onOpen: (id: number) => void
   onNewChat: (botId: number | null) => void
   onEditBot?: (bot: Bot | null) => void
+  onOpenMemory?: (bot: MemoryBot) => void
   onDelete: (conversation: Conversation) => void
 }
 
@@ -542,6 +575,7 @@ function BotSection({
   onOpen,
   onNewChat,
   onEditBot,
+  onOpenMemory,
   onDelete,
 }: BotSectionProps) {
   const listId = useId()
@@ -605,6 +639,21 @@ function BotSection({
             title="Bot settings"
           >
             <Settings2 className="h-3.5 w-3.5" aria-hidden />
+          </Button>
+        )}
+        {onOpenMemory && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className={cn('size-7 text-muted-foreground', ON_HOVER)}
+            onClick={() =>
+              onOpenMemory({ id: section.id, name: section.name, color: section.color })
+            }
+            aria-label={`${section.name} memory`}
+            title="Memory"
+          >
+            <Brain className="h-3.5 w-3.5" aria-hidden />
           </Button>
         )}
         <Button

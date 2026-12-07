@@ -117,6 +117,8 @@ TABLES = (
     "ag_secret",
     "ag_setting",
     "ag_bot",
+    "ag_memory",
+    "ag_memory_change",
     "ag_conversation",
     "ag_message",
     "ag_queued_message",

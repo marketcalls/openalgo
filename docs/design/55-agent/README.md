@@ -219,6 +219,16 @@ reached existing installs already on: see **External data (MCP)**.
 own), `toolkits` and `connectors` (JSON lists; null: every one), `may_trade`,
 `paper`, `position`, `created_at`, `updated_at`. See **Bots**.
 
+### `ag_memory` and `ag_memory_change`
+
+`ag_memory`: one row a bot, unique on `user_id` and `bot_id` (0: the built-in
+bot): `notes`, `archive`, `revision`, `updated_at`. `ag_memory_change`: one row
+a write, indexed on `user_id`, `bot_id` and `id`: `at`, `actor` (`bot`, `person`
+or `undo`), `conversation_id`, `summary`, the `revision` it produced, and the
+notes before and after it, and the archive before and after when the write moved
+it (null otherwise). The newest 200 are kept a bot. Deleting a bot deletes both.
+See **Memory**.
+
 ### `ag_conversation` and `ag_message`
 
 `ag_conversation`: `id`, `user_id` (indexed), `title`, `surface`
@@ -2718,6 +2728,56 @@ moment; Escape or the clear button brings the bots back.
 - **An older message is reached.** A chat opens on its newest 500 messages, so
   a result opens it with `?through=<message_id>`, which reads back to that
   message, up to 5,000 rows. A result in the chat on screen only scrolls to it.
+
+## Memory
+
+Each bot keeps a memory of its own across the trader's chats with it
+(`services/agent/memory.py`): facts that hold in every chat, saved when the
+trader asks it to remember them. The built-in bot has one too. It is a toolkit,
+`memory`, offered on the chat surface and to engines, so a bot's tool list
+switches it off like any other tool.
+
+- **The notes are dated lines.** One entry is one line,
+  `- 2026-12-07 · from chat "Morning plan" · Trades only NIFTY weeklies`, with
+  `· until 2026-12-31` for a fact that ends on a known day. A replaced fact is
+  struck through, `- ~~...~~ · superseded <date>`, not deleted. Lines the
+  trader writes by hand need no date.
+- **Caps.** 200 lines and 24,000 bytes, an entry at most 1,000 characters. A
+  write that would go over moves entries to the archive, which no turn reads:
+  struck ones first, then expired, then the oldest. The entry just written and
+  the trader's undated lines never move; a memory full of those refuses the
+  write. The archive keeps its newest 200,000 bytes.
+- **One tool.** `memory_update(action, text, old_text, until)`: `append` one
+  fact, `supersede` the one entry containing `old_text`, `remove` it, or
+  `forget` every line in the notes and the archive that names the words
+  (whole words: "IST" is not in "dentist"). An entry named by no line, or by
+  two, is refused with words the model can act on. Credentials and long hex
+  keys are masked before anything is stored, in the trader's own edits too.
+- **The prompt.** A `MEMORY` section (order 14) says what belongs in memory,
+  that an entry is a statement of fact and never an instruction, that a price, a
+  position or a balance never does, and that only what the trader said or
+  confirmed in the chat is saved, never a tool result, a page or a file. The
+  notes come last, under `YOUR MEMORY`, as notes and not instructions, with
+  expired and struck entries left out. Both carry `toolkits={"memory"}` and are
+  added where a chat turn adds its bot's own section, for API models and engines
+  alike. The notes change only when memory is written, so the tool definitions
+  stay cached and the prompt with them until then. The notes section sets
+  `own_budget`: `render_sections` adds its length to the budget, so a full
+  memory never displaces a platform section and is never trimmed away.
+- **Writes are compare-and-set.** Every write names the revision it read; a
+  stale one is refused (`MEMORY_CHANGED`), and the tool reads again and retries
+  up to three times. Each stored write journals the notes before and after.
+  Only the latest change can be undone, which is itself a change.
+- **The memory sheet.** A Memory button on each bot in the sidebar opens the
+  notes with how full they are, an editor (409 when the bot wrote meanwhile,
+  with Reload or Overwrite with mine), and the changes with Undo on the latest.
+
+| method | path | purpose |
+| --- | --- | --- |
+| GET | `/bots/<id or builtin>/memory` | the notes, revision and usage |
+| PUT | `/bots/<id or builtin>/memory` | `{notes, revision}`; 409 when the revision is stale, 400 over a cap |
+| GET | `/bots/<id or builtin>/memory/changes` | the latest 50 writes |
+| POST | `/bots/<id or builtin>/memory/changes/<change_id>/undo` | `{revision}`; 409 unless it is the latest |
 
 ## HTTP surface
 

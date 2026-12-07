@@ -316,6 +316,56 @@ class AgBot(Base):
     )
 
 
+class AgMemory(Base):
+    """One bot's memory: the notes its turns read, and the archive they overflow into.
+
+    ``bot_id`` 0 is the built-in bot, which has no ``ag_bot`` row. ``revision``
+    grows with every write, so a writer that read an older one is refused
+    rather than overwriting what it never saw.
+    """
+
+    __tablename__ = "ag_memory"
+    __table_args__ = (UniqueConstraint("user_id", "bot_id", name="uq_ag_memory_owner"),)
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(String(80), nullable=False)
+    bot_id = Column(Integer, nullable=False)
+    notes = Column(Text, nullable=False, default="")
+    archive = Column(Text, nullable=False, default="")
+    revision = Column(Integer, nullable=False, default=0)
+    updated_at = Column(
+        DateTime,
+        nullable=False,
+        default=lambda: datetime.now(UTC).replace(tzinfo=None),
+        onupdate=lambda: datetime.now(UTC).replace(tzinfo=None),
+    )
+
+
+class AgMemoryChange(Base):
+    """One write to a bot's memory, with the text before and after it, for Undo.
+
+    The archive columns are null when the write left the archive alone.
+    """
+
+    __tablename__ = "ag_memory_change"
+    __table_args__ = (Index("ix_ag_memory_change_owner", "user_id", "bot_id", "id"),)
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(String(80), nullable=False)
+    bot_id = Column(Integer, nullable=False)
+    at = Column(DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None))
+    #: One of MEMORY_ACTORS.
+    actor = Column(String(10), nullable=False)
+    conversation_id = Column(Integer, nullable=True)
+    summary = Column(String(300), nullable=False)
+    #: The memory's revision once this write was stored.
+    revision = Column(Integer, nullable=False)
+    notes_before = Column(Text, nullable=False)
+    notes_after = Column(Text, nullable=False)
+    archive_before = Column(Text, nullable=True)
+    archive_after = Column(Text, nullable=True)
+
+
 class AgConversation(Base):
     """One conversation, on one surface.
 
@@ -2388,6 +2438,12 @@ def delete_bot(bot_id: int, user_id: str) -> tuple[bool, str | None]:
         db_session.query(AgConversation).filter_by(bot_id=bot_id, user_id=user_id).update(
             {AgConversation.bot_id: None}, synchronize_session=False
         )
+        db_session.query(AgMemory).filter_by(bot_id=bot_id, user_id=user_id).delete(
+            synchronize_session=False
+        )
+        db_session.query(AgMemoryChange).filter_by(bot_id=bot_id, user_id=user_id).delete(
+            synchronize_session=False
+        )
         db_session.delete(row)
         db_session.commit()
         return True, None
@@ -2395,6 +2451,204 @@ def delete_bot(bot_id: int, user_id: str) -> tuple[bool, str | None]:
         db_session.rollback()
         logger.exception("Could not delete agent bot %s", bot_id)
         return False, "Could not delete the bot"
+
+
+MEMORY_CHANGED = "The memory changed since it was read"
+MEMORY_CHANGE_NOT_FOUND = "That change is not in this memory's history"
+MEMORY_NOT_LATEST = "Only the latest change can be undone"
+MEMORY_ACTORS = ("bot", "person", "undo")
+MEMORY_CHANGES_KEPT = 200
+
+
+@dataclass(frozen=True)
+class MemoryState:
+    """A bot's memory as stored. A write names the revision it was made from."""
+
+    notes: str = ""
+    archive: str = ""
+    revision: int = 0
+
+
+def read_memory(user_id: str, bot_id: int) -> MemoryState | None:
+    """The bot's memory: empty at revision 0 before its first write, None when unreadable."""
+    try:
+        row = db_session.query(AgMemory).filter_by(user_id=user_id, bot_id=bot_id).first()
+        if row is None:
+            return MemoryState()
+        return MemoryState(notes=row.notes or "", archive=row.archive or "", revision=row.revision)
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the memory of agent bot %s", bot_id)
+        return None
+
+
+def write_memory(
+    user_id: str,
+    bot_id: int,
+    written: MemoryState,
+    *,
+    expected_revision: int,
+    actor: str,
+    summary: str,
+    conversation_id: int | None = None,
+) -> tuple[MemoryState | None, str | None]:
+    """Store ``written`` if the memory is still at ``expected_revision``, with its journal row.
+
+    Returns:
+        ``(state, error)``: the stored memory at its new revision, or
+        :data:`MEMORY_CHANGED` when another write was stored first.
+    """
+    if actor not in MEMORY_ACTORS:
+        raise ValueError(f"Unknown memory actor {actor!r}")
+    try:
+        row = db_session.query(AgMemory).filter_by(user_id=user_id, bot_id=bot_id).first()
+        before = (
+            MemoryState()
+            if row is None
+            else MemoryState(row.notes or "", row.archive or "", row.revision)
+        )
+        if before.revision != expected_revision:
+            return None, MEMORY_CHANGED
+        notes_before, archive_before = before.notes, before.archive
+        revision = expected_revision + 1
+        if row is None:
+            db_session.add(
+                AgMemory(
+                    user_id=user_id,
+                    bot_id=bot_id,
+                    notes=written.notes,
+                    archive=written.archive,
+                    revision=revision,
+                )
+            )
+        else:
+            stored = (
+                db_session.query(AgMemory)
+                .filter_by(id=row.id, revision=expected_revision)
+                .update(
+                    {
+                        AgMemory.notes: written.notes,
+                        AgMemory.archive: written.archive,
+                        AgMemory.revision: revision,
+                        AgMemory.updated_at: datetime.now(UTC).replace(tzinfo=None),
+                    },
+                    synchronize_session=False,
+                )
+            )
+            if stored != 1:
+                db_session.rollback()
+                return None, MEMORY_CHANGED
+        archive_changed = written.archive != archive_before
+        db_session.add(
+            AgMemoryChange(
+                user_id=user_id,
+                bot_id=bot_id,
+                actor=actor,
+                conversation_id=conversation_id,
+                summary=summary[:300],
+                revision=revision,
+                notes_before=notes_before,
+                notes_after=written.notes,
+                archive_before=archive_before if archive_changed else None,
+                archive_after=written.archive if archive_changed else None,
+            )
+        )
+        db_session.flush()
+        _prune_memory_changes(user_id, bot_id)
+        db_session.commit()
+        return MemoryState(written.notes, written.archive, revision), None
+    except IntegrityError:
+        db_session.rollback()
+        return None, MEMORY_CHANGED
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not save the memory of agent bot %s", bot_id)
+        return None, "Could not save the memory"
+
+
+def _prune_memory_changes(user_id: str, bot_id: int) -> None:
+    stale = [
+        change_id
+        for (change_id,) in db_session.query(AgMemoryChange.id)
+        .filter_by(user_id=user_id, bot_id=bot_id)
+        .order_by(AgMemoryChange.id.desc())
+        .offset(MEMORY_CHANGES_KEPT)
+    ]
+    if stale:
+        db_session.query(AgMemoryChange).filter(AgMemoryChange.id.in_(stale)).delete(
+            synchronize_session=False
+        )
+
+
+def memory_changes(user_id: str, bot_id: int, limit: int = 50) -> list[dict] | None:
+    """The bot's memory writes, newest first; None when unreadable."""
+    try:
+        rows = (
+            db_session.query(AgMemoryChange)
+            .filter_by(user_id=user_id, bot_id=bot_id)
+            .order_by(AgMemoryChange.id.desc())
+            .limit(limit)
+            .all()
+        )
+        return [
+            {
+                "id": row.id,
+                "at": row.at.replace(tzinfo=UTC).isoformat(),
+                "actor": row.actor,
+                "conversation_id": row.conversation_id,
+                "summary": row.summary,
+                "revision": row.revision,
+            }
+            for row in rows
+        ]
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the memory history of agent bot %s", bot_id)
+        return None
+
+
+def undo_memory_change(
+    user_id: str, bot_id: int, change_id: int, *, expected_revision: int
+) -> tuple[MemoryState | None, str | None]:
+    """Put the memory back as it was before ``change_id``, the latest change.
+
+    Returns:
+        ``(state, error)``. A change with later ones after it is refused with
+        :data:`MEMORY_NOT_LATEST`; a stale ``expected_revision`` with
+        :data:`MEMORY_CHANGED`.
+    """
+    try:
+        change = (
+            db_session.query(AgMemoryChange)
+            .filter_by(id=change_id, user_id=user_id, bot_id=bot_id)
+            .first()
+        )
+        if change is None:
+            return None, MEMORY_CHANGE_NOT_FOUND
+        current = read_memory(user_id, bot_id)
+        if current is None:
+            return None, "Could not read the memory"
+        if current.revision != expected_revision:
+            return None, MEMORY_CHANGED
+        if change.revision != current.revision:
+            return None, MEMORY_NOT_LATEST
+        restored = MemoryState(
+            notes=change.notes_before,
+            archive=change.archive_before if change.archive_before is not None else current.archive,
+        )
+        summary = f"Undid: {change.summary}"
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read memory change %s of agent bot %s", change_id, bot_id)
+        return None, "Could not undo the change"
+    return write_memory(
+        user_id,
+        bot_id,
+        restored,
+        expected_revision=expected_revision,
+        actor="undo",
+        summary=summary,
+    )
 
 
 def touch_conversation(conversation_id: int) -> bool:

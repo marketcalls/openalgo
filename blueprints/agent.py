@@ -71,6 +71,7 @@ from services.agent import (
     chatgpt_transfer,
     compaction,
     live_turns,
+    memory,
     prompts,
     providers,
     quick_model,
@@ -3038,6 +3039,140 @@ def delete_bot(bot_id: int):
     return _ok({"message": "Bot deleted"})
 
 
+def _memory_owner(username: str, bot_ref: str):
+    """``(bot_key, error_response)`` for a bot named in a memory route: an id, or ``builtin``."""
+    if bot_ref == "builtin":
+        return memory.BUILTIN_BOT, None
+    if not bot_ref.isdigit() or bots.by_id(int(bot_ref), username) is None:
+        return None, _error(agent_db.BOT_NOT_FOUND, 404)
+    return int(bot_ref), None
+
+
+def _memory_payload(state: agent_db.MemoryState) -> dict:
+    return {
+        "notes": state.notes,
+        "revision": state.revision,
+        "lines": len([line for line in state.notes.splitlines() if line.strip()]),
+        "bytes": memory.byte_size(state.notes),
+        "archived": len([line for line in state.archive.splitlines() if line.strip()]),
+        "max_lines": memory.MAX_LINES,
+        "max_bytes": memory.MAX_BYTES,
+    }
+
+
+def _expected_revision(body: dict):
+    revision = body.get("revision")
+    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
+        return None, _error("revision must be the revision the memory was read at", 400)
+    return revision, None
+
+
+def _memory_write_error(message: str | None):
+    if message in (agent_db.MEMORY_CHANGED, agent_db.MEMORY_NOT_LATEST):
+        return _error(message, 409)
+    if message == agent_db.MEMORY_CHANGE_NOT_FOUND:
+        return _error(message, 404)
+    return _error(message or "Could not save the memory", 500)
+
+
+@agent_bp.route("/api/bots/<bot_ref>/memory", methods=["GET"])
+@check_session_validity
+@_api_limit
+def get_bot_memory(bot_ref: str):
+    """A bot's memory, ``builtin`` for the built-in bot's."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_key, error = _memory_owner(username, bot_ref)
+    if error:
+        return error
+    state = agent_db.read_memory(username, bot_key)
+    if state is None:
+        return _error("Could not read the memory", 500)
+    return _ok({"data": _memory_payload(state)})
+
+
+@agent_bp.route("/api/bots/<bot_ref>/memory", methods=["PUT"])
+@check_session_validity
+@_api_limit
+def put_bot_memory(bot_ref: str):
+    """Replace a bot's notes with the trader's own text, if nothing changed them since it was read."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_key, error = _memory_owner(username, bot_ref)
+    if error:
+        return error
+    body, error = _json_body()
+    if error:
+        return error
+    revision, error = _expected_revision(body)
+    if error:
+        return error
+    if not isinstance(body.get("notes"), str):
+        return _error("notes must be text", 400)
+    try:
+        notes = memory.person_edit(body["notes"])
+    except memory.MemoryRefusal as refusal:
+        return _error(str(refusal), 400)
+    current = agent_db.read_memory(username, bot_key)
+    if current is None:
+        return _error("Could not read the memory", 500)
+    stored, message = agent_db.write_memory(
+        username,
+        bot_key,
+        agent_db.MemoryState(notes=notes, archive=current.archive),
+        expected_revision=revision,
+        actor="person",
+        summary="Edited by you",
+    )
+    if stored is None:
+        return _memory_write_error(message)
+    return _ok({"data": _memory_payload(stored)})
+
+
+@agent_bp.route("/api/bots/<bot_ref>/memory/changes", methods=["GET"])
+@check_session_validity
+@_api_limit
+def get_bot_memory_changes(bot_ref: str):
+    """A bot's memory writes, newest first."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_key, error = _memory_owner(username, bot_ref)
+    if error:
+        return error
+    changes = agent_db.memory_changes(username, bot_key)
+    if changes is None:
+        return _error("Could not read the memory's history", 500)
+    return _ok({"data": changes})
+
+
+@agent_bp.route("/api/bots/<bot_ref>/memory/changes/<int:change_id>/undo", methods=["POST"])
+@check_session_validity
+@_api_limit
+def undo_bot_memory_change(bot_ref: str, change_id: int):
+    """Put a bot's memory back as it was before its latest change."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_key, error = _memory_owner(username, bot_ref)
+    if error:
+        return error
+    body, error = _json_body()
+    if error:
+        return error
+    revision, error = _expected_revision(body)
+    if error:
+        return error
+    stored, message = agent_db.undo_memory_change(
+        username, bot_key, change_id, expected_revision=revision
+    )
+    if stored is None:
+        return _memory_write_error(message)
+    return _ok({"data": _memory_payload(stored)})
+
+
 @agent_bp.route("/api/conversations", methods=["POST"])
 @check_session_validity
 @_api_limit
@@ -4686,10 +4821,17 @@ class _TurnBot:
     bot: bots.Bot
     model_id: Any
     own_model: int | None = None
+    #: Whose memory of the bot the turn reads; None on a surface with no bots.
+    username: str | None = None
 
     def sections(self) -> tuple[prompts.PromptSection, ...]:
-        section = bots.section(self.bot)
-        return (section,) if section is not None else ()
+        found = [bots.section(self.bot), *self._memory()]
+        return tuple(section for section in found if section is not None)
+
+    def _memory(self) -> tuple[prompts.PromptSection | None, ...]:
+        if self.username is None or not bots.may_use(self.bot, memory.TOOLKIT):
+            return ()
+        return (memory.RULES, memory.notes_section(self.username, self.bot.id))
 
 
 def _named_bot(username: str, raw: Any):
@@ -4728,9 +4870,9 @@ def _turn_bot(username: str, body: dict, surface: str):
         bot = named
     asked = body.get("model_id")
     if asked in (None, ""):
-        return _TurnBot(bot, bots.model_for(bot, conversation)), None
+        return _TurnBot(bot, bots.model_for(bot, conversation), username=username), None
     own = _whole(asked) if conversation is None else None
-    return _TurnBot(bot, asked, own if own != bot.model_id else None), None
+    return _TurnBot(bot, asked, own if own != bot.model_id else None, username=username), None
 
 
 def _whole(value: Any) -> int | None:

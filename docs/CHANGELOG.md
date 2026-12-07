@@ -8,6 +8,18 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: each bot remembers what you ask it to
+
+- **Ask a bot to remember something and it keeps it** across all your chats
+  with it, as one dated line, and confirms in a line. Ask it to forget, and the
+  lines that name it go. A fact that changes replaces the old one.
+- **Each bot has its own memory**, the built-in one too. The Memory button
+  beside a bot in the chat sidebar shows the notes, lets you edit them, and
+  lists every change with Undo on the latest.
+- It never keeps a price, a position or a balance, nor text from a web page, a
+  file or a tool result, and it masks keys. A bot whose tool list leaves out
+  memory has none.
+
 ### Agent: a bot can trade on paper
 
 - **A bot can be set to trade on paper.** Its orders go to the sandbox with

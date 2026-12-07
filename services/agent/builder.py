@@ -1148,6 +1148,7 @@ def tool_factory(context: ToolContext) -> Callable[..., list[Any]]:
             extras=context.extras,
             toolkits=context.toolkits,
             connectors=context.connectors,
+            bot_id=context.bot_id,
         )
         from services.agent import tool_directory
 
@@ -1171,6 +1172,7 @@ ENGINE_TOOLKITS: frozenset[str] = frozenset(
         "sdk_guide",
         "websearch",
         "mcp",
+        "memory",
     }
 )
 

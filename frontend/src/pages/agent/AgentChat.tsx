@@ -82,6 +82,7 @@ import {
 } from '@/api/agent'
 import { BotAvatar } from '@/components/agent/BotAvatar'
 import { BotPanel } from '@/components/agent/BotPanel'
+import { MemoryPanel } from '@/components/agent/MemoryPanel'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { ContextReadingPill } from '@/components/agent/ContextReading'
 import { ConversationSidebar } from '@/components/agent/ConversationSidebar'
@@ -97,6 +98,7 @@ import { contextReading, showsContext } from '@/lib/agent/context'
 import { useComposerCommands } from '@/lib/agent/composerCommands'
 import { conversationPin } from '@/lib/agent/engines'
 import { hydrateCompaction, hydrateMessages } from '@/lib/agent/hydrate'
+import type { MemoryBot } from '@/lib/agent/memory'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
 import { useChatQueue } from '@/lib/agent/useChatQueue'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
@@ -140,6 +142,7 @@ export default function AgentChat() {
   /** The chat's own model, or the one picked for a new chat; null follows its bot. */
   const [chatModel, setChatModel] = useState<number | null>(null)
   const [editing, setEditing] = useState<{ bot: Bot | null } | null>(null)
+  const [memoryOf, setMemoryOf] = useState<MemoryBot | null>(null)
   const [modelError, setModelError] = useState<string | null>(null)
   const [routeError, setRouteError] = useState<string | null>(null)
   // Per turn, not persisted: effort belongs to the question being asked. The
@@ -679,6 +682,14 @@ export default function AgentChat() {
         onSelect={handleSelectConversation}
         onFocusMessage={setFoundMessage}
         onEditBot={(edited) => setEditing({ bot: edited })}
+        onOpenMemory={setMemoryOf}
+      />
+      <MemoryPanel
+        open={memoryOf !== null}
+        bot={memoryOf}
+        onOpenChange={(open) => {
+          if (!open) setMemoryOf(null)
+        }}
       />
       <BotPanel
         open={editing !== null}
