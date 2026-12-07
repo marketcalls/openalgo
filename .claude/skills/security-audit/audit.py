@@ -128,6 +128,17 @@ def pyfiles(*dirs):
 # ==========================================================================
 # 1. Secrets and key hygiene
 # ==========================================================================
+def fernet_salt_decodes(salt):
+    """The test database/auth_db.py::_resolve_fernet_salt applies before using a salt."""
+    if len(salt) < 32:
+        return False
+    try:
+        bytes.fromhex(salt)
+    except ValueError:
+        return False
+    return True
+
+
 def check_keys(env):
     if not env:
         add("Secrets: .env present", "HIGH", "WARN", ".env not found; key checks skipped",
@@ -166,10 +177,10 @@ def check_keys(env):
         add("Secrets: FERNET_SALT not publicly known", "HIGH", "FAIL",
             "FERNET_SALT is a publicly-known placeholder or leaked value", remedy,
             fingerprint(salt))
-    elif len(salt) < 32 or not re.fullmatch(r"[0-9a-fA-F]+", salt):
+    elif not fernet_salt_decodes(salt):
         add("Secrets: FERNET_SALT strength", "HIGH", "FAIL",
-            "FERNET_SALT is not 32 or more hex characters; the app ignores it and "
-            "uses the public legacy salt", remedy, fingerprint(salt))
+            "FERNET_SALT is not 32 or more characters of whole hex bytes; the app "
+            "ignores it and uses the public legacy salt", remedy, fingerprint(salt))
     else:
         add("Secrets: FERNET_SALT strength", "HIGH", "PASS",
             "FERNET_SALT unique and full length", "", fingerprint(salt))

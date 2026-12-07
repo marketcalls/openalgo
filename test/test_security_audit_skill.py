@@ -74,6 +74,13 @@ def test_a_fresh_fernet_salt_passes(audit: ModuleType) -> None:
     assert _finding(audit, "Secrets: FERNET_SALT strength")["Status"] == "PASS"
 
 
+@pytest.mark.parametrize("salt", [secrets.token_hex(16) + "a", "g" * 32, secrets.token_hex(8)])
+def test_a_salt_the_app_cannot_decode_fails(audit: ModuleType, salt: str) -> None:
+    audit.check_keys(_keys(FERNET_SALT=salt))
+
+    assert _finding(audit, "Secrets: FERNET_SALT strength")["Status"] == "FAIL"
+
+
 def test_locked_ttl_caches_holding_auth_material_are_listed(
     audit: ModuleType, tmp_path: Path
 ) -> None:

@@ -26,7 +26,7 @@ share with someone helping you triage.
 
 | Area | Checks |
 | --- | --- |
-| **Secrets** | `APP_KEY`/`API_KEY_PEPPER` present, full-entropy, and not a placeholder or a value once published in `.sample.env` (the list in `utils/env_check.py`); `FERNET_SALT` present, not the placeholder, 32+ hex characters; no credentials tracked in git or ever committed to its history; `detect-secrets` sweep against `.secrets.baseline` |
+| **Secrets** | `APP_KEY`/`API_KEY_PEPPER` present, full-entropy, and not a placeholder or a value once published in `.sample.env` (the list in `utils/env_check.py`); `FERNET_SALT` present, not the placeholder, and 32+ characters that decode as hex bytes (the test `database/auth_db.py` applies before it falls back to the public legacy salt); no credentials tracked in git or ever committed to its history; `detect-secrets` sweep against `.secrets.baseline` |
 | **Runtime posture** | `FLASK_DEBUG` off; remote MCP never with debug; CSRF on; CSP enforcing (not report-only); CORS not wildcard-with-credentials; HTTPS; ngrok off; rate limits set |
 | **Routes** | Every blueprint route checked for an authentication decorator (`@check_session_validity`, `@check_signed_in`, `@session_or_device` or `@device_only`; a rate limit alone does not count) against an allowlist of intentionally-public paths; state-changing routes reported separately; test/debug surfaces flagged; each `csrf.exempt` in `app.py` listed for review |
 | **Auth** | Argon2 password hashing, API keys hashed with the pepper, session cleared on logout, login and reset rate limited |
