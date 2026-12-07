@@ -10,6 +10,7 @@ export const AGENT_EVENTS = {
   conversations: 'agent_conversations',
   signIn: 'agent_sign_in',
   bots: 'agent_bots',
+  checkBacks: 'agent_check_backs',
 } as const
 
 function isConversationList(key: readonly unknown[]): boolean {
@@ -39,6 +40,12 @@ function listen(client: QueryClient) {
       if (key) void client.invalidateQueries({ queryKey: key })
     },
     bots: () => void client.invalidateQueries({ queryKey: agentQueryKeys.bots() }),
+    checkBacks: (payload?: { conversation_id?: unknown }) => {
+      if (typeof payload?.conversation_id !== 'number') return
+      void client.invalidateQueries({
+        queryKey: agentQueryKeys.checkBacks(payload.conversation_id),
+      })
+    },
     caughtUp: () => void client.invalidateQueries({ queryKey: agentQueryKeys.all }),
   }
 }
@@ -59,12 +66,14 @@ export function useAgentEvents(): void {
     socket.on(AGENT_EVENTS.conversations, on.conversations)
     socket.on(AGENT_EVENTS.signIn, on.signIn)
     socket.on(AGENT_EVENTS.bots, on.bots)
+    socket.on(AGENT_EVENTS.checkBacks, on.checkBacks)
     socket.on('connect', on.caughtUp)
     return () => {
       socket.off(AGENT_EVENTS.engines, on.engines)
       socket.off(AGENT_EVENTS.conversations, on.conversations)
       socket.off(AGENT_EVENTS.signIn, on.signIn)
       socket.off(AGENT_EVENTS.bots, on.bots)
+      socket.off(AGENT_EVENTS.checkBacks, on.checkBacks)
       socket.off('connect', on.caughtUp)
     }
   }, [socket, client])

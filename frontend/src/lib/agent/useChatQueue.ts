@@ -1,11 +1,14 @@
 /**
- * The questions a trader leaves while a chat answers.
+ * The questions a trader leaves while a chat answers, and the turns the server
+ * starts in the chat on screen.
  *
  * They wait on the server, which sends the oldest as the chat's next turn when
  * the answer ends, whether or not this page is still open. What this hook adds
  * is the page's side: the list, adding and removing, and moving the thread on
  * to the turn the server sent, by reopening the chat once
- * {@link showsNextTurn} says that turn is there.
+ * {@link showsNextTurn} says that turn is there. A turn the server starts on
+ * its own, as a check-back does, is followed the same way when the
+ * `agent_conversations` event says it started.
  *
  * A chat on an engine can also take a question into the answer running now,
  * as the engine's own terminal does: Enter sends it in when nothing else is
@@ -27,7 +30,9 @@ import {
   queueMessage,
   steerQueued,
 } from '@/api/agent'
+import { useSocketContext } from '@/components/socket/SocketProvider'
 import { newestShownQuestion, showsNextTurn } from './nextTurn'
+import { AGENT_EVENTS } from './pageEvents'
 import type { AgentMessage, AgentTurnOptions } from './useAgentStream'
 
 /** How many times, and how often in ms, the chat is read for the turn the server sent. */
@@ -99,25 +104,48 @@ export function useChatQueue({
     [queryClient]
   )
 
+  // One follow at a time: the queue's next turn also raises the started event.
+  const following = useRef(false)
   const followNext = useCallback(
     async (id: number, shownUpTo: number) => {
-      for (let read = 0; read < NEXT_TURN_READS; read += 1) {
-        if (read > 0) await pause(NEXT_TURN_READ_MS)
-        if (latest.current.conversationId !== id) return
-        const detail = await getConversation(id).catch(() => null)
-        if (latest.current.conversationId !== id) return
-        if (
-          detail &&
-          showsNextTurn(detail.messages, Boolean(detail.conversation.running), shownUpTo)
-        ) {
-          latest.current.reopen(id, detail)
-          break
+      if (following.current) return
+      following.current = true
+      try {
+        for (let read = 0; read < NEXT_TURN_READS; read += 1) {
+          if (read > 0) await pause(NEXT_TURN_READ_MS)
+          if (latest.current.conversationId !== id) return
+          const detail = await getConversation(id).catch(() => null)
+          if (latest.current.conversationId !== id) return
+          if (
+            detail &&
+            showsNextTurn(detail.messages, Boolean(detail.conversation.running), shownUpTo)
+          ) {
+            latest.current.reopen(id, detail)
+            break
+          }
         }
+      } finally {
+        following.current = false
       }
       void refresh(id)
     },
     [refresh]
   )
+
+  const { socket } = useSocketContext()
+  useEffect(() => {
+    if (!socket) return
+    const started = (payload?: { conversation_id?: unknown; running?: unknown }) => {
+      const now = latest.current
+      if (payload?.running !== true || now.running) return
+      if (now.conversationId === null || payload.conversation_id !== now.conversationId) return
+      void followNext(now.conversationId, newestShownQuestion(now.messages))
+    }
+    socket.on(AGENT_EVENTS.conversations, started)
+    return () => {
+      socket.off(AGENT_EVENTS.conversations, started)
+    }
+  }, [socket, followNext])
 
   // A turn ending with questions waiting is when the server sends the next.
   // Switching chats also ends the turn on screen; that one is not followed.

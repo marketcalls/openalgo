@@ -95,6 +95,7 @@ import { ImportBotDialog } from '@/components/agent/ImportBotDialog'
 import { MemoryPanel } from '@/components/agent/MemoryPanel'
 import { Message } from '@/components/agent/Message'
 import { ModelPicker } from '@/components/agent/ModelPicker'
+import { CheckBacks } from '@/components/agent/CheckBacks'
 import { QueuedMessages } from '@/components/agent/QueuedMessages'
 import { SetupCard } from '@/components/agent/SetupCard'
 import { ConversationUsageBadge, sumUsage } from '@/components/agent/UsageBadge'
@@ -114,6 +115,7 @@ import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
 import type { MemoryBot } from '@/lib/agent/memory'
 import type { PanelView } from '@/lib/agent/panelPages'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
+import { useCheckBacks } from '@/lib/agent/checkBacks'
 import { useChatQueue } from '@/lib/agent/useChatQueue'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
 import { useFocusMessage, usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
@@ -579,6 +581,7 @@ export default function AgentChat() {
     steers: threadEngine !== null,
   })
   const { queue: queueNext, remove: removeQueued } = waiting
+  const checkBacks = useCheckBacks(conversationId)
   const tradingEnabled = settings.data?.data.trading_enabled ?? false
   const showUsage = settings.data?.data.show_usage ?? false
 
@@ -967,7 +970,9 @@ export default function AgentChat() {
                     onConfirm={handleConfirm}
                     onEdit={message.role === 'user' ? handleEdit : undefined}
                     onRetry={
-                      message.role === 'assistant' && message.id === lastAssistantId
+                      message.role === 'assistant' &&
+                      message.id === lastAssistantId &&
+                      lastUserMessage?.origin !== 'check_back'
                         ? handleRetry
                         : undefined
                     }
@@ -1017,6 +1022,12 @@ export default function AgentChat() {
                 className="px-1 sm:hidden"
               />
             )}
+            <CheckBacks
+              items={checkBacks.items}
+              error={checkBacks.error}
+              botName={botName}
+              onCancel={checkBacks.cancel}
+            />
             <QueuedMessages
               items={waiting.items}
               running={running}

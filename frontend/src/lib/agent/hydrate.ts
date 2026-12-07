@@ -336,6 +336,7 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
     quickModel,
     backup,
     questions,
+    origin: row.origin === 'check_back' ? 'check_back' : null,
     streaming: false,
     runId: pending?.runId ?? null,
     sessionId: pending?.sessionId ?? null,

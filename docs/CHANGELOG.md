@@ -8,6 +8,19 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: a bot comes back to check
+
+- **Ask a bot to look again later** ("check NIFTY at 2:30", "see if my order
+  filled in 20 minutes") and it sets a check-back: at that time it comes back
+  to the same chat as a new turn and looks.
+- **You see what it set.** Each waiting check-back sits above the box you type
+  in, with when and what for, and a Cancel. When it comes back, the chat shows
+  a quiet line saying so, and an open chat follows the answer live.
+- **It runs while you are away**, as long as OpenAlgo is running. One the app
+  missed by more than 12 hours is not run late; the chat says it was missed.
+- **It never trades on its own.** An order it suggests waits for your approval
+  like any other.
+
 ### Agent: a new bot sets itself up
 
 - **A new bot's first chat offers five starting points**, such as watching the

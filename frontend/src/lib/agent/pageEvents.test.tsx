@@ -21,6 +21,8 @@ const KEYS = {
   claudeSignIn: engineQueryKeys.signIn('claude_code'),
   bots: agentQueryKeys.bots(),
   botChanges: agentQueryKeys.botChanges(3),
+  checkBacks: agentQueryKeys.checkBacks(7),
+  otherCheckBacks: agentQueryKeys.checkBacks(8),
 }
 
 function mountAll() {
@@ -52,6 +54,17 @@ function mountAll() {
 beforeEach(() => socket.reset())
 
 describe('useAgentEvents', () => {
+  it("reads a chat's check-backs again when one in it changes, and no other chat's", async () => {
+    const { reads } = mountAll()
+    await waitFor(() => expect(reads.checkBacks).toBe(1))
+
+    socket.push('agent_check_backs', { conversation_id: 7 })
+
+    await waitFor(() => expect(reads.checkBacks).toBe(2))
+    expect(reads.otherCheckBacks).toBe(1)
+    expect(reads.list).toBe(1)
+  })
+
   it('reads the engine listing again when a check finishes, and nothing else', async () => {
     const { reads } = mountAll()
     await waitFor(() => expect(reads.engines).toBe(1))
@@ -111,13 +124,15 @@ describe('useAgentEvents', () => {
         claudeSignIn: 2,
         bots: 2,
         botChanges: 2,
+        checkBacks: 2,
+        otherCheckBacks: 2,
       })
     )
   })
 
   it('stops listening when the page goes', async () => {
     const { view } = mountAll()
-    expect(socket.listeners()).toBe(5)
+    expect(socket.listeners()).toBe(6)
 
     view.unmount()
 

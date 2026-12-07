@@ -3,7 +3,7 @@
 Persistence for the /agent module: the LLM agent with a chat surface and a
 docked chart surface.
 
-Twelve tables, all ``ag_`` prefixed. The prefix is not decoration: this codebase
+The tables, all ``ag_`` prefixed. The prefix is not decoration: this codebase
 already carries ``strategy_``, ``sm_`` and ``flow_`` prefixes for unrelated
 things, and "model" and "message" are words several of them would otherwise
 want.
@@ -18,6 +18,7 @@ want.
 - ``ag_conversation``    what the UI lists
 - ``ag_message``         what the UI renders
 - ``ag_queued_message``  a question typed while its chat answered, sent next
+- ``ag_check_back``      a time a bot set to come back to a chat, and what to check
 - ``ag_audit``           append-only record of every mutating tool call
 - ``ag_usage``           append-only record of what each answer and summary cost
 - ``ag_engine``          per engine CLI: the program path override and its switches
@@ -140,6 +141,7 @@ REASONING_EFFORTS = ("off", "low", "medium", "high")
 SURFACES = ("chat", "chart", "voice")
 
 MESSAGE_ROLES = ("user", "assistant", "system", "tool", "compaction")
+MESSAGE_ORIGINS = ("check_back",)
 
 AUDIT_PHASES = ("attempt", "result", "decision")
 
@@ -521,6 +523,9 @@ class AgMessage(Base):
     content = Column(Text, nullable=False, default="")
     tools = Column(JSON, nullable=True)
     notices = Column(JSON, nullable=True)
+    #: Who wrote a ``user`` row the trader did not type: one of MESSAGE_ORIGINS,
+    #: or None for the trader's own words.
+    origin = Column(String(20), nullable=True)
 
     created_at = Column(
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
@@ -554,6 +559,43 @@ class AgQueuedMessage(Base):
     created_at = Column(
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
     )
+
+
+class AgCheckBack(Base):
+    """A time a bot set to come back to a chat, with what to check then.
+
+    ``status`` moves pending -> starting -> started, or to failed or cancelled.
+    The clock claims a row by moving it to ``starting`` before it asks for the
+    turn, so a row is started at most once; a row found ``starting`` after a
+    restart is failed, never started again. ``retry_at`` puts off a row whose
+    chat was busy. ``bot_id`` None is the built-in bot. ``options`` holds the
+    switches of the turn that set it (``web_search``, ``trading_enabled``), and
+    its own turn asks for the same.
+    """
+
+    __tablename__ = "ag_check_back"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(String(80), nullable=False)
+    bot_id = Column(Integer, nullable=True)
+    conversation_id = Column(
+        Integer,
+        ForeignKey("ag_conversation.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    note = Column(String(500), nullable=False)
+    due_at = Column(DateTime, nullable=False)
+    retry_at = Column(DateTime, nullable=True)
+    status = Column(String(12), nullable=False, default="pending")
+    outcome = Column(String(300), nullable=True)
+    options = Column(JSON, nullable=True)
+    created_at = Column(
+        DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+    )
+    ended_at = Column(DateTime, nullable=True)
+
+    __table_args__ = (Index("ix_ag_check_back_status_due", "status", "due_at"),)
 
 
 class AgAudit(Base):
@@ -1033,6 +1075,7 @@ def message_to_dict(row: AgMessage) -> dict:
         "content": row.content or "",
         "tools": row.tools or [],
         "notices": row.notices or [],
+        "origin": row.origin,
         "created_at": _iso(row.created_at),
     }
 
@@ -2777,7 +2820,7 @@ def delete_bot(bot_id: int, user_id: str) -> tuple[bool, str | None]:
         db_session.query(AgMemoryChange).filter_by(bot_id=bot_id, user_id=user_id).delete(
             synchronize_session=False
         )
-        for owned in (AgBotChange, AgSkill, AgSkillChange):
+        for owned in (AgBotChange, AgSkill, AgSkillChange, AgCheckBack):
             db_session.query(owned).filter_by(bot_id=bot_id, user_id=user_id).delete(
                 synchronize_session=False
             )
@@ -3063,9 +3106,10 @@ def delete_conversation(conversation_id: int, user_id: str) -> tuple[bool, str |
         db_session.query(AgEngineSession).filter(
             AgEngineSession.conversation_id == conversation_id
         ).delete(synchronize_session=False)
-        db_session.query(AgQueuedMessage).filter(
-            AgQueuedMessage.conversation_id == conversation_id
-        ).delete(synchronize_session=False)
+        for owned in (AgQueuedMessage, AgCheckBack):
+            db_session.query(owned).filter(owned.conversation_id == conversation_id).delete(
+                synchronize_session=False
+            )
         db_session.delete(row)
         db_session.commit()
         return True, None
@@ -3086,6 +3130,7 @@ def add_message(
     content: str,
     tools: list | None = None,
     notices: list | None = None,
+    origin: str | None = None,
 ) -> tuple[dict | None, str | None]:
     """Append one turn, and move its conversation to the top of the list.
 
@@ -3104,6 +3149,8 @@ def add_message(
     """
     if role not in MESSAGE_ROLES:
         return None, f"Unknown message role '{role}'"
+    if origin is not None and origin not in MESSAGE_ORIGINS:
+        return None, f"Unknown message origin '{origin}'"
     try:
         row = AgMessage(
             conversation_id=conversation_id,
@@ -3111,6 +3158,7 @@ def add_message(
             content=content or "",
             tools=tools,
             notices=notices,
+            origin=origin,
         )
         db_session.add(row)
         db_session.query(AgConversation).filter(AgConversation.id == conversation_id).update(
@@ -3393,6 +3441,225 @@ def delete_queued(conversation_id: int, queued_id: int) -> bool:
         db_session.rollback()
         logger.exception("Could not remove waiting question %s", queued_id)
         return False
+
+
+CHECK_BACK_STATUSES = ("pending", "starting", "started", "failed", "cancelled")
+CHECK_BACKS_PER_CHAT = 10
+CHECK_BACKS_PER_BOT = 50
+CHECK_BACK_NOT_FOUND = "Check-back not found"
+
+
+def check_back_to_dict(row: AgCheckBack) -> dict:
+    return {
+        "id": row.id,
+        "conversation_id": row.conversation_id,
+        "note": row.note,
+        "due_at": _iso(row.due_at),
+        "status": row.status,
+        "outcome": row.outcome,
+        "created_at": _iso(row.created_at),
+    }
+
+
+def add_check_back(
+    user_id: str,
+    bot_id: int | None,
+    conversation_id: int,
+    note: str,
+    due_at: datetime,
+    options: Mapping[str, Any] | None = None,
+) -> tuple[dict | None, str | None]:
+    """Store a check-back unless its chat or its bot already waits on as many as they may.
+
+    Returns:
+        ``(payload, error)``. Exactly one of the two is not None.
+    """
+    try:
+        waiting = db_session.query(AgCheckBack).filter(
+            AgCheckBack.user_id == user_id, AgCheckBack.status == "pending"
+        )
+        if waiting.filter(AgCheckBack.conversation_id == conversation_id).count() >= (
+            CHECK_BACKS_PER_CHAT
+        ):
+            return None, f"This chat already has {CHECK_BACKS_PER_CHAT} check-backs waiting."
+        same_bot = AgCheckBack.bot_id.is_(None) if bot_id is None else AgCheckBack.bot_id == bot_id
+        if waiting.filter(same_bot).count() >= CHECK_BACKS_PER_BOT:
+            return None, f"This bot already has {CHECK_BACKS_PER_BOT} check-backs waiting."
+        row = AgCheckBack(
+            user_id=user_id,
+            bot_id=bot_id,
+            conversation_id=conversation_id,
+            note=note,
+            due_at=due_at,
+            options=dict(options) if options else None,
+        )
+        db_session.add(row)
+        db_session.commit()
+        return check_back_to_dict(row), None
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not store a check-back in conversation %s", conversation_id)
+        return None, "Could not store the check-back"
+
+
+def check_backs_of(conversation_id: int, user_id: str) -> list[dict] | None:
+    """The chat's check-backs still waiting, and the ones that failed, soonest first.
+
+    None when the read failed.
+    """
+    try:
+        rows = (
+            db_session.query(AgCheckBack)
+            .filter(
+                AgCheckBack.conversation_id == conversation_id,
+                AgCheckBack.user_id == user_id,
+                AgCheckBack.status.in_(("pending", "starting", "failed")),
+            )
+            .order_by(AgCheckBack.due_at, AgCheckBack.id)
+            .all()
+        )
+        return [check_back_to_dict(row) for row in rows]
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the check-backs of conversation %s", conversation_id)
+        return None
+
+
+def cancel_check_back(
+    check_back_id: int, conversation_id: int, user_id: str
+) -> tuple[bool, str | None]:
+    """Cancel a waiting check-back, or clear a failed one from the chat.
+
+    Returns:
+        ``(done, error)``: :data:`CHECK_BACK_NOT_FOUND` when no such row waits
+        or failed in that chat.
+    """
+    try:
+        changed = (
+            db_session.query(AgCheckBack)
+            .filter(
+                AgCheckBack.id == check_back_id,
+                AgCheckBack.conversation_id == conversation_id,
+                AgCheckBack.user_id == user_id,
+                AgCheckBack.status.in_(("pending", "failed")),
+            )
+            .update(
+                {AgCheckBack.status: "cancelled", AgCheckBack.ended_at: utcnow()},
+                synchronize_session=False,
+            )
+        )
+        db_session.commit()
+        return (True, None) if changed == 1 else (False, CHECK_BACK_NOT_FOUND)
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not cancel check-back %s", check_back_id)
+        return False, "Could not cancel the check-back"
+
+
+@dataclass(frozen=True, slots=True)
+class DueCheckBack:
+    id: int
+    user_id: str
+    conversation_id: int
+    note: str
+    due_at: datetime
+    options: dict[str, Any]
+
+
+def due_check_backs(now: datetime, limit: int = 20) -> list[DueCheckBack]:
+    """Waiting check-backs whose time, or retry time, has come, soonest first."""
+    try:
+        rows = (
+            db_session.query(AgCheckBack)
+            .filter(
+                AgCheckBack.status == "pending",
+                func.coalesce(AgCheckBack.retry_at, AgCheckBack.due_at) <= now,
+            )
+            .order_by(AgCheckBack.due_at, AgCheckBack.id)
+            .limit(limit)
+            .all()
+        )
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the due check-backs")
+        return []
+    return [
+        DueCheckBack(
+            id=row.id,
+            user_id=row.user_id,
+            conversation_id=row.conversation_id,
+            note=row.note,
+            due_at=row.due_at,
+            options=dict(row.options) if isinstance(row.options, Mapping) else {},
+        )
+        for row in rows
+    ]
+
+
+def claim_check_back(check_back_id: int) -> bool:
+    """Move a waiting check-back to ``starting``; False when another claim got there first."""
+    try:
+        claimed = (
+            db_session.query(AgCheckBack)
+            .filter(AgCheckBack.id == check_back_id, AgCheckBack.status == "pending")
+            .update({AgCheckBack.status: "starting"}, synchronize_session=False)
+        )
+        db_session.commit()
+        return claimed == 1
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not claim check-back %s", check_back_id)
+        return False
+
+
+def settle_check_back(
+    check_back_id: int,
+    status: str,
+    *,
+    outcome: str | None = None,
+    retry_at: datetime | None = None,
+) -> None:
+    """Record how a claimed check-back went: started, failed, or pending again at ``retry_at``."""
+    if status not in CHECK_BACK_STATUSES:
+        raise ValueError(f"Unknown check-back status {status!r}")
+    values: dict[Any, Any] = {
+        AgCheckBack.status: status,
+        AgCheckBack.outcome: outcome[:300] if outcome else None,
+        AgCheckBack.retry_at: retry_at,
+    }
+    if status in ("started", "failed"):
+        values[AgCheckBack.ended_at] = utcnow()
+    try:
+        db_session.query(AgCheckBack).filter(AgCheckBack.id == check_back_id).update(
+            values, synchronize_session=False
+        )
+        db_session.commit()
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not record how check-back %s went", check_back_id)
+
+
+def fail_interrupted_check_backs(outcome: str) -> int:
+    """Fail every check-back a stop caught while starting; how many there were."""
+    try:
+        failed = (
+            db_session.query(AgCheckBack)
+            .filter(AgCheckBack.status == "starting")
+            .update(
+                {
+                    AgCheckBack.status: "failed",
+                    AgCheckBack.outcome: outcome[:300],
+                    AgCheckBack.ended_at: utcnow(),
+                },
+                synchronize_session=False,
+            )
+        )
+        db_session.commit()
+        return int(failed)
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not fail the interrupted check-backs")
+        return 0
 
 
 def take_queued(conversation_id: int, queued_id: int | None = None) -> dict | None:

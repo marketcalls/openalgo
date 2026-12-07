@@ -614,6 +614,14 @@ TOOLKITS: list[ToolkitSpec] = [
         ),
     ),
     ToolkitSpec(
+        key="check_back",
+        module="services.agent.tools.check_back",
+        attr="CheckBackToolkit",
+        surfaces=CHAT_ONLY,
+        order=76,
+        description="Come back to a chat at a set time to check on something.",
+    ),
+    ToolkitSpec(
         key="websearch",
         module="services.agent.tools.websearch",
         attr="WebSearchToolkit",

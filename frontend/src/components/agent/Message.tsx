@@ -52,7 +52,7 @@
  * writing in the same turn once the call is decided.
  */
 
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, Clock } from 'lucide-react'
 import { type ComponentProps, Fragment, memo, useCallback, useMemo, useState } from 'react'
 import Markdown, { type Components, type ExtraProps } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -60,6 +60,7 @@ import type { ConfirmRequirement } from '@/api/agent'
 import { isMcpActionRequirement } from '@/api/agentMcp'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { checkBackLine } from '@/lib/agent/checkBacks'
 import type { AgentEngineRequest } from '@/lib/agent/engineRequests'
 import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
@@ -523,6 +524,21 @@ export const Message = memo(function Message({
         by={message.compaction?.by}
         className={className}
       />
+    )
+  }
+
+  if (message.role === 'user' && message.origin === 'check_back') {
+    return (
+      <div
+        className={cn(
+          'flex items-start justify-center gap-1.5 px-4 text-xs text-muted-foreground',
+          className
+        )}
+        data-message-id={message.id}
+      >
+        <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+        <span className="min-w-0 break-words">{checkBackLine(message.content)}</span>
+      </div>
     )
   }
 

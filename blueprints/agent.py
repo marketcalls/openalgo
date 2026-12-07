@@ -37,6 +37,7 @@ drains a real queue. Nothing in this file may block on that thread.
 
 from __future__ import annotations
 
+import functools
 import ipaddress
 import json
 import math
@@ -51,7 +52,17 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from flask import Blueprint, Response, copy_current_request_context, jsonify, request, session
+from flask import (
+    Blueprint,
+    Flask,
+    Response,
+    copy_current_request_context,
+    current_app,
+    has_request_context,
+    jsonify,
+    request,
+    session,
+)
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from database import agent_db, agent_engines_db
@@ -72,6 +83,7 @@ from services.agent import (
     chatgpt_oauth,
     chatgpt_plan,
     chatgpt_transfer,
+    check_backs,
     compaction,
     journal,
     learned_skills,
@@ -113,6 +125,7 @@ from services.agent.frames import (
 from services.agent.providers import litellm_model_id, pdf_capable, reasoning_capable
 from services.agent.safety import audit
 from services.agent.tools import ToolContext
+from services.agent.unattended import TurnStart
 from utils import stream_registry
 from utils.logging import get_logger
 from utils.session import check_session_validity
@@ -3512,6 +3525,41 @@ def get_conversation(conversation_id: int):
     )
 
 
+@agent_bp.route("/api/conversations/<int:conversation_id>/check-backs", methods=["GET"])
+@check_session_validity
+@_api_limit
+def list_check_backs(conversation_id: int):
+    """The chat's check-backs still waiting, and the ones that failed."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    if agent_db.get_conversation(conversation_id, username) is None:
+        return _error(NOT_FOUND, 404)
+    rows = agent_db.check_backs_of(conversation_id, username)
+    if rows is None:
+        return _error("Could not read the check-backs", 500)
+    return _ok({"data": rows})
+
+
+@agent_bp.route(
+    "/api/conversations/<int:conversation_id>/check-backs/<int:check_back_id>",
+    methods=["DELETE"],
+)
+@check_session_validity
+@_api_limit
+def cancel_check_back(conversation_id: int, check_back_id: int):
+    """Cancel a waiting check-back, or clear a failed one."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    done, message = agent_db.cancel_check_back(check_back_id, conversation_id, username)
+    if not done:
+        missing = message == agent_db.CHECK_BACK_NOT_FOUND
+        return _error(message or "Could not cancel the check-back", 404 if missing else 500)
+    agent_events.check_backs_changed(conversation_id)
+    return _ok()
+
+
 @agent_bp.route("/api/conversations/<int:conversation_id>/queue", methods=["GET", "POST"])
 @check_session_validity
 @_api_limit
@@ -4130,13 +4178,30 @@ def _stream_response(
 
     follower = turn.drive(
         _record_stream(chunks, recorder, conversation_id, username, ticket, recorded),
-        wrap=copy_current_request_context,
+        wrap=_carried,
         then=_send_next_queued,
     )
     response = Response(follower, mimetype="text/event-stream")
     for header, value in SSE_HEADERS.items():
         response.headers[header] = value
     return response
+
+
+def _carried[**P, R](work: Callable[P, R]) -> Callable[P, R]:
+    """``work`` with the request's context where there is one, else the app's.
+
+    A turn the clock starts has no request; its driver still needs the app.
+    """
+    if has_request_context():
+        return copy_current_request_context(work)
+    app: Flask = current_app._get_current_object()  # type: ignore[attr-defined]
+
+    @functools.wraps(work)
+    def in_app(*args: P.args, **kwargs: P.kwargs) -> R:
+        with app.app_context():
+            return work(*args, **kwargs)
+
+    return in_app
 
 
 def _send_next_queued(turn: live_turns.LiveTurn) -> None:
@@ -4152,9 +4217,8 @@ def _send_next_queued(turn: live_turns.LiveTurn) -> None:
 def _drain_queue(conversation_id: int, username: str) -> bool:
     """Start the oldest waiting question as the chat's next turn, with no page following it.
 
-    Runs in a request's context, which is where the session and the stream
-    slot come from. A question that cannot start goes back in its place, for
-    the trader to send or remove.
+    A question that cannot start goes back in its place, for the trader to send
+    or remove.
 
     Returns:
         Whether a turn started.
@@ -4170,12 +4234,10 @@ def _drain_queue(conversation_id: int, username: str) -> bool:
     }
 
     def start(ticket: stream_registry.StreamTicket):
-        session_user, api_key, error = _chat_preconditions(api_model=False)
+        api_key, error = _preconditions_for(username, api_model=False)
         if error:
             return error
-        if session_user != username:
-            return _error(NOT_FOUND, 404)
-        return _start_chat_turn(ticket, session_user, api_key, body)
+        return _start_chat_turn(ticket, username, api_key, body)
 
     try:
         response = _with_stream_slot(start)
@@ -4188,6 +4250,44 @@ def _drain_queue(conversation_id: int, username: str) -> bool:
     agent_db.restore_queued(item)
     logger.warning("A waiting question in conversation %s could not start", conversation_id)
     return False
+
+
+def _refused_turn(answer: Any) -> TurnStart:
+    response, status = answer if isinstance(answer, tuple) else (answer, answer.status_code)
+    payload = response.get_json(silent=True) or {}
+    return TurnStart(
+        busy=payload.get("kind") == engine_chat.ERROR_KIND_BUSY,
+        reason=str(payload.get("message") or f"The turn could not start ({status})."),
+    )
+
+
+def start_unattended_turn(
+    user_id: str, conversation_id: int, message: str, options: Mapping[str, Any]
+) -> TurnStart:
+    """Start a turn in ``user_id``'s chat with no page following it, as a check-back does.
+
+    ``options`` are the switches of the turn that asked for this one. Its
+    message is stored as a ``check_back`` row.
+    """
+    body = {
+        "message": message,
+        "conversation_id": conversation_id,
+        "surface": "chat",
+        "web_search": options.get("web_search", True) is not False,
+        "trading_enabled": bool(options.get("trading_enabled", False)),
+    }
+
+    def start(ticket: stream_registry.StreamTicket):
+        api_key, error = _preconditions_for(user_id, api_model=False)
+        if error:
+            return error
+        return _start_chat_turn(ticket, user_id, api_key, body, origin="check_back")
+
+    answer = _with_stream_slot(start)
+    if isinstance(answer, Response) and answer.is_streamed:
+        answer.close()
+        return TurnStart(started=True)
+    return _refused_turn(answer)
 
 
 def _store_answer(recorder: _TurnRecorder, conversation_id: int) -> dict | None:
@@ -4300,15 +4400,18 @@ def _chat_preconditions(*, api_model: bool = True):
     username = _current_user()
     if not username:
         return None, None, _error("Not authenticated", 401)
+    api_key, error = _preconditions_for(username, api_model=api_model)
+    return (None, None, error) if error else (username, api_key, None)
 
+
+def _preconditions_for(username: str, *, api_model: bool = True):
+    """``(api_key, error_response)`` for a turn of ``username``'s, with or without a request."""
     if api_model and not agent_db.is_configured():
-        return None, None, _not_configured()
-
+        return None, _not_configured()
     api_key = _openalgo_api_key(username)
     if not api_key:
-        return None, None, _no_api_key()
-
-    return username, api_key, None
+        return None, _no_api_key()
+    return api_key, None
 
 
 def _no_api_key():
@@ -4387,7 +4490,7 @@ def _model_id_of(agent: Any) -> str | None:
 def _operator_history(conversation_id: int) -> str:
     """The operator's own earlier messages in a conversation, newest last.
 
-    Only rows with the ``user`` role, which hold exactly what the operator typed:
+    Only ``user`` rows the operator typed, which hold exactly what they typed:
     the route stores the typed text and never the composed input, so an attached
     file's contents are not in them, and an assistant reply, which can quote a web
     page, is not either. That is what makes these words safe to treat as the
@@ -4421,11 +4524,7 @@ def _operator_history(conversation_id: int) -> str:
         logger.exception("Could not read the earlier messages of conversation %s", conversation_id)
         return ""
 
-    typed = [
-        str(row.get("content") or "")
-        for row in rows
-        if isinstance(row, dict) and row.get("role") == "user"
-    ]
+    typed = [str(row.get("content") or "") for row in rows if isinstance(row, dict) and _typed(row)]
     cleaned: list[str] = []
     for text in typed[-MAX_OPERATOR_HISTORY_MESSAGES:]:
         try:
@@ -4604,6 +4703,32 @@ def _last_user_row(conversation_id: int) -> dict[str, Any]:
         if row.get("role") == "user":
             return dict(row)
     return {}
+
+
+def _typed(row: Mapping[str, Any]) -> bool:
+    """Whether a stored row holds words the operator typed.
+
+    SECURITY: a ``user`` row the server wrote, such as a check-back's opening,
+    holds words the model chose. Counting them as typed would let the model
+    put any words it read into an outbound search query.
+    """
+    return row.get("role") == "user" and not row.get("origin")
+
+
+def _last_typed_message(conversation_id: int) -> str:
+    """The newest message the operator typed in a conversation; empty when there is none."""
+    try:
+        rows = agent_db.list_messages(conversation_id)
+    except Exception:
+        logger.exception("Could not read the messages of conversation %s", conversation_id)
+        return ""
+    return next((_operator_message_of(row) for row in reversed(rows) if _typed(row)), "")
+
+
+def _operator_words(message: str, origin: str | None, conversation_id: int) -> str:
+    """The operator's message for a turn's web search boundary: its own, or for a turn
+    the server opened, the last one they typed."""
+    return message if origin is None else _last_typed_message(conversation_id)
 
 
 def _operator_message_of(row: dict[str, Any]) -> str:
@@ -4842,8 +4967,18 @@ def _chat_stream_body(ticket: stream_registry.StreamTicket):
     return _start_chat_turn(ticket, username, api_key, body)
 
 
-def _start_chat_turn(ticket: stream_registry.StreamTicket, username: str, api_key: str, body: dict):
-    """Start one turn from a ``/chat/stream`` body: its SSE response, or an error response."""
+def _start_chat_turn(
+    ticket: stream_registry.StreamTicket,
+    username: str,
+    api_key: str,
+    body: dict,
+    *,
+    origin: str | None = None,
+):
+    """Start one turn from a ``/chat/stream`` body: its SSE response, or an error response.
+
+    ``origin`` marks a message the server wrote, such as a check-back's.
+    """
     message = str(body.get("message") or "").strip()
     if not message:
         return _error("A message is required", 400)
@@ -4889,6 +5024,7 @@ def _start_chat_turn(ticket: stream_registry.StreamTicket, username: str, api_ke
                 files=files,
                 web_search=web_search,
                 turn_bot=turn_bot,
+                origin=origin,
             ),
         )
     gate = _api_model_gate(surface)
@@ -4929,7 +5065,7 @@ def _start_chat_turn(ticket: stream_registry.StreamTicket, username: str, api_ke
             body,
             conversation_id,
             surface,
-            message,
+            _operator_words(message, origin, conversation_id),
             viz_sink=viz_sink,
             web_search=web_search,
         ),
@@ -4980,6 +5116,7 @@ def _start_chat_turn(ticket: stream_registry.StreamTicket, username: str, api_ke
                 conversation_id,
                 "user",
                 message,
+                origin=origin,
                 notices=_run_options_notice(
                     effort,
                     runtime_lines,
@@ -5183,6 +5320,8 @@ class _TurnBot:
             found.append(bot_setup.SECTION)
         if bots.may_use(self.bot, memory.TOOLKIT):
             found.extend((memory.RULES, context.skills, context.notes))
+        if bots.may_use(self.bot, check_backs.TOOLKIT):
+            found.append(check_backs.section(conversation_id, username))
         return tuple(section for section in found if section is not None)
 
     def _context(self, username: str) -> turn_context.BotContext:
@@ -5325,6 +5464,7 @@ class _EngineAsk:
     files: list[agent_attachments.Attachment]
     web_search: bool
     turn_bot: _TurnBot
+    origin: str | None = None
 
 
 def _engine_refusal(exc: engine_chat.EngineRefusal):
@@ -5471,7 +5611,7 @@ def _backup_run(
             {**body, "model_id": backup.row_id},
             conversation_id,
             ask.surface,
-            ask.message,
+            _operator_words(ask.message, ask.origin, conversation_id),
             viz_sink=viz_sink,
             web_search=ask.web_search,
         ),
@@ -5553,6 +5693,7 @@ def _signed_out_backup(
                 conversation_id,
                 "user",
                 ask.message,
+                origin=ask.origin,
                 notices=_run_options_notice(
                     ask.effort, [], ask.web_search, agent_attachments.stored_metadata(ask.files)
                 ),
@@ -5654,7 +5795,7 @@ def _engine_chat_turn(
             body,
             conversation_id,
             "chat",
-            ask.message,
+            _operator_words(ask.message, ask.origin, conversation_id),
             web_search=ask.web_search,
         ),
     )
@@ -5700,6 +5841,7 @@ def _engine_chat_turn(
             conversation_id,
             "user",
             ask.message,
+            origin=ask.origin,
             notices=_run_options_notice(
                 ask.effort, [], True, agent_attachments.stored_metadata(ask.files)
             ),
@@ -5838,7 +5980,11 @@ def _chat_confirm_body(ticket: stream_registry.StreamTicket):
             body,
             conversation_id,
             surface,
-            _operator_message_of(last_user),
+            (
+                _operator_message_of(last_user)
+                if _typed(last_user)
+                else _last_typed_message(conversation_id)
+            ),
             viz_sink=viz_sink,
             web_search=web_search,
         ),
