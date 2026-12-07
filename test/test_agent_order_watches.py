@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 import test_agent_watches as watch_tests
 
-from database import agent_db
+from database import agent_db, auth_db, settings_db
 from events.order_events import OrderUpdateEvent
 from services import orderstatus_service
 from services.agent import check_backs, clock, order_watches, watches
@@ -101,17 +101,32 @@ def watched(chat: int, *, user: str = USER, orderid: str = ORDER_ID, **values: A
     return int(row["id"])
 
 
-def opening_notes() -> list[str]:
-    return [row.note for row in agent_db.due_check_backs(check_backs.utcnow() + timedelta(days=2))]
+def sandbox_reads(monkeypatch: pytest.MonkeyPatch, *, platform_on_paper: bool) -> list[bool]:
+    """Whether each order lookup reached the sandbox, with the platform in analyze mode or not."""
+    reads: list[bool] = []
+
+    def get_order_status(status_data: dict[str, Any], api_key: str | None = None) -> Any:
+        reads.append(settings_db.get_analyze_mode())
+        return True, {"status": "success", "data": {**OPEN_ORDER, "order_status": "complete"}}, 200
+
+    monkeypatch.setattr(settings_db, "_settings_cache", {"analyze_mode": platform_on_paper})
+    monkeypatch.setattr(auth_db, "get_api_key_for_tradingview", lambda _user: "key")
+    monkeypatch.setattr(orderstatus_service, "get_order_status", get_order_status)
+    return reads
+
+
+def openings() -> list[str]:
+    due = agent_db.due_check_backs(check_backs.utcnow() + timedelta(days=2))
+    return [check_backs.opening(row, row.due_at) for row in due]
 
 
 class TestWords:
     def test_a_fill_says_how_many_at_what_price(self) -> None:
         state = OrderState("complete", "NIFTY24DECFUT", "NFO", "BUY", 50, 50, 24398.5)
 
-        assert order_watches.fire_note(ORDER_ID, state, "Place the stop") == (
+        assert order_watches.fire_words(ORDER_ID, state) == (
             f"Order {ORDER_ID} (BUY 50 NIFTY24DECFUT, NFO) is complete: 50 filled at "
-            "24,398.50. You watched it for: Place the stop"
+            "24,398.50. You watched it for"
         )
 
     @pytest.mark.parametrize(
@@ -136,15 +151,13 @@ class TestWords:
     def test_a_broker_s_spelling_of_a_status_is_read_as_ours(self, raw: str, status: str) -> None:
         assert order_watches.status_of(raw) == status
 
-    def test_the_longest_openings_fit_a_check_back(self) -> None:
-        note = "n" * watches.NOTE_CHARS
+    def test_the_longest_fired_words_fit_the_watch(self) -> None:
         order = OrderState("rejected", "S" * 60, "E" * 20, "BUY", 99999, reason="r" * 120)
-        price = agent_db.ActiveWatch(1, USER, 1, "S" * 60, "E" * 20, "above", 1e12, note, None)
+        price = agent_db.ActiveWatch(1, USER, 1, "S" * 60, "E" * 20, "above", 1e12, "n", None)
+        room = agent_db.AgWatch.__table__.c.fired_words.type.length
 
-        assert len(order_watches.fire_note("9" * order_watches.ID_CHARS, order, note)) <= (
-            check_backs.NOTE_CHARS
-        )
-        assert len(watches.fire_note(price, 1e12)) <= check_backs.NOTE_CHARS
+        assert len(order_watches.fire_words("9" * order_watches.ID_CHARS, order)) <= room
+        assert len(watches.fire_words(price, 1e12)) <= room
 
 
 @pytest.mark.usefixtures("store")
@@ -190,9 +203,9 @@ class TestTool:
         toolkit(chat).watch_order(ORDER_ID, "Place the stop")
 
         assert [row["status"] for row in agent_db.watches_of(chat, USER) or []] == []
-        assert opening_notes() == [
-            f"Order {ORDER_ID} (BUY 50 NIFTY24DECFUT, NFO) is complete: 50 filled at 24,398.50. "
-            "You watched it for: Place the stop"
+        assert openings() == [
+            f"[Watch] Order {ORDER_ID} (BUY 50 NIFTY24DECFUT, NFO) is complete: 50 filled at "
+            "24,398.50. You watched it for: Place the stop"
         ]
 
     def test_a_live_order_is_not_watched_when_its_broker_sends_no_updates(
@@ -209,6 +222,27 @@ class TestTool:
         book["mode"] = "analyze"
 
         assert "Watch #" in toolkit(conversation()).watch_order(ORDER_ID, "x")
+        assert agent_db.watched_orders(check_backs.utcnow()) == [
+            agent_db.WatchedOrder(USER, ORDER_ID, paper=True)
+        ]
+
+    def test_a_live_order_s_watch_is_looked_up_in_the_live_book(self, book: dict[str, Any]) -> None:
+        assert "Watch #" in toolkit(conversation()).watch_order(ORDER_ID, "x")
+        assert agent_db.watched_orders(check_backs.utcnow()) == [
+            agent_db.WatchedOrder(USER, ORDER_ID, paper=False)
+        ]
+
+    def test_an_unreadable_update_feed_leaves_the_order_unread(
+        self, book: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def busy(_user: str) -> bool:
+            raise RuntimeError("the adapter registry is busy")
+
+        monkeypatch.setattr(order_watches, "updates_reach", busy)
+
+        reply = toolkit(conversation()).watch_order(ORDER_ID, "x")
+
+        assert "Could not read order" in reply and "no order updates" not in reply
 
     def test_a_routine_s_run_watches_no_order(self, book: dict[str, Any]) -> None:
         reply = toolkit(conversation(), turn_origin="routine").watch_order(ORDER_ID, "x")
@@ -235,9 +269,9 @@ class TestUpdates:
         order_watches.on_update(update("REJECTED", rejection_reason="Insufficient margin"))
 
         assert watch_tests.status_of(watch) == "fired"
-        assert opening_notes() == [
-            f"Order {ORDER_ID} (BUY 50 NIFTY24DECFUT, NFO) is rejected: Insufficient margin. "
-            "You watched it for: Place the stop at 24,300"
+        assert openings() == [
+            f"[Watch] Order {ORDER_ID} (BUY 50 NIFTY24DECFUT, NFO) is rejected: Insufficient "
+            "margin. You watched it for: Place the stop at 24,300"
         ]
         assert ("agent_watches", {"conversation_id": chat}) in store
 
@@ -281,11 +315,34 @@ class TestUpdates:
         ended, still_open = watched(conversation()), watched(conversation(), orderid="777")
         states = {ORDER_ID: OrderState("cancelled"), "777": OrderState("open")}
 
-        fired = order_watches.reconcile(lambda _user, orderid: states.get(orderid), NOW)
+        fired = order_watches.reconcile(lambda order: states.get(order.orderid), NOW)
 
         assert fired == 1
         assert watch_tests.status_of(ended) == "fired"
         assert watch_tests.status_of(still_open) == "watching"
+
+    @pytest.mark.parametrize(
+        ("paper", "platform_on_paper", "reads"),
+        [
+            (True, False, [True]),
+            (True, True, [True]),
+            (False, False, [False]),
+            (False, True, []),
+        ],
+    )
+    def test_at_start_an_order_is_looked_up_in_the_book_it_was_watched_in(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        paper: bool,
+        platform_on_paper: bool,
+        reads: list[bool],
+    ) -> None:
+        looked = sandbox_reads(monkeypatch, platform_on_paper=platform_on_paper)
+
+        state = order_watches.read_state(agent_db.WatchedOrder(USER, ORDER_ID, paper))
+
+        assert looked == reads
+        assert (state.status if state else None) == ("complete" if reads else None)
 
     def test_the_clock_starts_the_turn_with_the_order_s_ending(self) -> None:
         chat = conversation()

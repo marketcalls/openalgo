@@ -614,6 +614,9 @@ class AgWatch(Base):
     price at or above ``level``) or ``below``, checked on the clock; or
     ``order`` with ``orderid`` set and ``level`` 0, fired by the order's own
     update. ``options`` holds the switches of the turn that set it.
+    ``fired_words`` say what it saw when it fired, which its turn's opening
+    puts before ``note``. ``paper`` marks an order read from the sandbox, the
+    book it is looked up in again at start.
     """
 
     __tablename__ = "ag_watch"
@@ -630,6 +633,7 @@ class AgWatch(Base):
     symbol = Column(String(60), nullable=False)
     exchange = Column(String(20), nullable=False)
     orderid = Column(String(60), nullable=True, index=True)
+    paper = Column(Boolean, nullable=True)
     condition = Column(String(8), nullable=False)
     level = Column(Float, nullable=False)
     note = Column(String(500), nullable=False)
@@ -638,6 +642,7 @@ class AgWatch(Base):
     last_price = Column(Float, nullable=True)
     checked_at = Column(DateTime, nullable=True)
     fired_price = Column(Float, nullable=True)
+    fired_words = Column(String(300), nullable=True)
     expires_at = Column(DateTime, nullable=False)
     options = Column(JSON, nullable=True)
     created_at = Column(
@@ -685,6 +690,11 @@ class AgRoutine(Base):
     ``failed_at`` is when the last did, which spaces out the next. ``bot_id``
     None is the built-in bot. ``options`` holds the switches its turns ask
     for (``web_search``, ``trading_enabled``).
+
+    SECURITY: ``search_words`` are the only words a run's web searches are
+    built from, so they hold only what the trader typed: the task typed on the
+    Routines page, or the trader's messages in the chat where a bot set the
+    task. Never a task a model wrote.
     """
 
     __tablename__ = "ag_routine"
@@ -694,6 +704,7 @@ class AgRoutine(Base):
     bot_id = Column(Integer, nullable=True)
     name = Column(String(80), nullable=False)
     task = Column(Text, nullable=False)
+    search_words = Column(Text, nullable=True)
     schedule = Column(JSON, nullable=False)
     enabled = Column(Boolean, nullable=False, default=True, server_default=true())
     options = Column(JSON, nullable=True)
@@ -3719,6 +3730,8 @@ class DueCheckBack:
     due_at: datetime
     options: dict[str, Any]
     watch_id: int | None = None
+    #: What a fired watch saw, put before its note in the opening.
+    seen: str = ""
 
 
 def due_check_backs(now: datetime, limit: int = 20) -> list[DueCheckBack]:
@@ -3734,6 +3747,7 @@ def due_check_backs(now: datetime, limit: int = 20) -> list[DueCheckBack]:
             .limit(limit)
             .all()
         )
+        seen = _fired_words({row.watch_id for row in rows if row.watch_id is not None})
     except Exception:
         db_session.rollback()
         logger.exception("Could not read the due check-backs")
@@ -3747,9 +3761,17 @@ def due_check_backs(now: datetime, limit: int = 20) -> list[DueCheckBack]:
             due_at=row.due_at,
             options=dict(row.options) if isinstance(row.options, Mapping) else {},
             watch_id=row.watch_id,
+            seen=seen.get(row.watch_id, "") if row.watch_id is not None else "",
         )
         for row in rows
     ]
+
+
+def _fired_words(watch_ids: set[int]) -> dict[int, str]:
+    if not watch_ids:
+        return {}
+    rows = db_session.query(AgWatch.id, AgWatch.fired_words).filter(AgWatch.id.in_(watch_ids))
+    return {watch_id: words or "" for watch_id, words in rows}
 
 
 def claim_check_back(check_back_id: int) -> bool:
@@ -3836,6 +3858,16 @@ class NewWatch:
     set_price: float | None
     options: dict[str, Any]
     orderid: str | None = None
+    paper: bool = False
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class WatchedOrder:
+    """An order a watch waits on; ``paper`` when it was read from the sandbox."""
+
+    user_id: str
+    orderid: str
+    paper: bool
 
 
 def add_watch(
@@ -3869,6 +3901,7 @@ def add_watch(
             symbol=watch.symbol,
             exchange=watch.exchange,
             orderid=watch.orderid,
+            paper=watch.paper,
             condition=watch.condition,
             level=watch.level,
             note=watch.note,
@@ -3956,11 +3989,11 @@ def order_watches(user_id: str, orderid: str, now: datetime) -> list[ActiveWatch
     return _watching(now, AgWatch.user_id == user_id, AgWatch.orderid == orderid)
 
 
-def watched_orders(now: datetime) -> list[tuple[str, str]]:
-    """Each ``(user_id, orderid)`` an order watch still waits on."""
+def watched_orders(now: datetime) -> list[WatchedOrder]:
+    """Each order a watch still waits on."""
     try:
         rows = (
-            db_session.query(AgWatch.user_id, AgWatch.orderid)
+            db_session.query(AgWatch.user_id, AgWatch.orderid, AgWatch.paper)
             .filter(
                 AgWatch.status == "watching",
                 AgWatch.expires_at > now,
@@ -3973,7 +4006,7 @@ def watched_orders(now: datetime) -> list[tuple[str, str]]:
         db_session.rollback()
         logger.exception("Could not read the watched orders")
         return []
-    return sorted((str(row.user_id), str(row.orderid)) for row in rows)
+    return sorted(WatchedOrder(str(row.user_id), str(row.orderid), bool(row.paper)) for row in rows)
 
 
 def _watching(now: datetime, *criteria: Any) -> list[ActiveWatch]:
@@ -4042,8 +4075,9 @@ def record_watch_price(watch_id: int, price: float, now: datetime) -> None:
         logger.exception("Could not record the price of watch %s", watch_id)
 
 
-def fire_watch(watch_id: int, price: float | None, now: datetime, note: str) -> int | None:
-    """Mark a watch fired and add its check-back due now, together.
+def fire_watch(watch_id: int, price: float | None, now: datetime, words: str) -> int | None:
+    """Mark a watch fired with ``words`` saying what it saw, and add its check-back due
+    now, together; the check-back carries the watch's note whole.
 
     Returns:
         The check-back's id; None when the watch had already ended.
@@ -4056,6 +4090,7 @@ def fire_watch(watch_id: int, price: float | None, now: datetime, note: str) -> 
                 {
                     AgWatch.status: "fired",
                     AgWatch.fired_price: price,
+                    AgWatch.fired_words: words[:300],
                     AgWatch.last_price: price,
                     AgWatch.checked_at: now,
                     AgWatch.ended_at: now,
@@ -4074,7 +4109,7 @@ def fire_watch(watch_id: int, price: float | None, now: datetime, note: str) -> 
             user_id=row.user_id,
             bot_id=row.bot_id,
             conversation_id=row.conversation_id,
-            note=note[:500],
+            note=row.note,
             due_at=now,
             options=row.options,
             watch_id=watch_id,
@@ -4329,6 +4364,7 @@ def create_routine(
             bot_id=bot_id,
             name=values["name"],
             task=values["task"],
+            search_words=values.get("search_words") or None,
             schedule=dict(values["schedule"]),
             enabled=bool(values.get("enabled", True)),
             options=dict(values.get("options") or {}) or None,
@@ -4354,7 +4390,7 @@ def update_routine(
         row = _owned_routine(routine_id, user_id)
         if row is None:
             return None, ROUTINE_NOT_FOUND
-        for field in ("name", "task", "schedule", "enabled", "options"):
+        for field in ("name", "task", "search_words", "schedule", "enabled", "options"):
             if field in values:
                 setattr(row, field, values[field])
         row.failures = 0
@@ -4366,6 +4402,17 @@ def update_routine(
         db_session.rollback()
         logger.exception("Could not change routine %s", routine_id)
         return None, "Could not change the routine"
+
+
+def routine_search_words(routine_id: int, user_id: str) -> str:
+    """The trader's own words a routine's runs search with; empty when it has none."""
+    try:
+        row = _owned_routine(routine_id, user_id)
+        return (row.search_words or "") if row is not None else ""
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read routine %s", routine_id)
+        return ""
 
 
 def delete_routine(routine_id: int, user_id: str) -> tuple[bool, str | None]:
@@ -4403,6 +4450,7 @@ class ScheduledRoutine:
     last_scheduled: datetime | None
     #: The chat of its newest run that started, to keep two from overlapping.
     last_chat: int | None
+    search_words: str = ""
 
 
 def scheduled_routines() -> list[ScheduledRoutine]:
@@ -4441,6 +4489,7 @@ def scheduled_routines() -> list[ScheduledRoutine]:
                     created_at=row.created_at,
                     last_scheduled=last,
                     last_chat=chat,
+                    search_words=row.search_words or "",
                 )
             )
         return found
@@ -4584,8 +4633,18 @@ def routine_runs(routine_id: int, user_id: str, limit: int = 50) -> list[dict] |
 
 
 def fail_interrupted_routine_runs(outcome: str) -> int:
-    """Fail every run a stop caught while starting; how many there were."""
+    """Fail every run a stop caught while starting; how many there were.
+
+    A one-time routine whose time such a run took is turned off, as the run
+    would have turned it off.
+    """
     try:
+        caught = {
+            routine_id
+            for (routine_id,) in db_session.query(AgRoutineRun.routine_id).filter(
+                AgRoutineRun.status == "starting", AgRoutineRun.manual.is_(False)
+            )
+        }
         failed = (
             db_session.query(AgRoutineRun)
             .filter(AgRoutineRun.status == "starting")
@@ -4594,6 +4653,9 @@ def fail_interrupted_routine_runs(outcome: str) -> int:
                 synchronize_session=False,
             )
         )
+        for routine in db_session.query(AgRoutine).filter(AgRoutine.id.in_(caught)):
+            if (routine.schedule or {}).get("kind") == "once":
+                routine.enabled = False
         db_session.commit()
         return int(failed)
     except Exception:
