@@ -16,6 +16,8 @@ The events, and what each payload holds:
   ``provider`` is an engine kind or ``"chatgpt"``.
 - ``agent_bots`` ``{}``: a bot was made, changed, archived or deleted, or the
   built-in bot was renamed, by the trader or by the bot itself.
+- ``agent_check_backs`` ``{"conversation_id": int}``: a check-back in that
+  conversation was set, cancelled, started or failed.
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ ENGINES = "agent_engines"
 CONVERSATIONS = "agent_conversations"
 SIGN_IN = "agent_sign_in"
 BOTS = "agent_bots"
+CHECK_BACKS = "agent_check_backs"
 
 CHATGPT = "chatgpt"
 
@@ -63,6 +66,10 @@ def engines_checked() -> None:
 
 def sign_in_moved(provider: str) -> None:
     publish(SIGN_IN, {"provider": provider})
+
+
+def check_backs_changed(conversation_id: int) -> None:
+    publish(CHECK_BACKS, {"conversation_id": conversation_id})
 
 
 def bots_changed() -> None:

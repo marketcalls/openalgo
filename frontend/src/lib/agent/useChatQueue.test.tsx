@@ -2,9 +2,15 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatMessage, ConversationDetail, QueuedMessage } from '@/api/agent'
+import { testSocket as socket } from '@/test/fakeSocket'
 import { act, renderHook, waitFor } from '@/test/test-utils'
 import type { AgentMessage } from './useAgentStream'
 import { NOT_TAKEN_NOW, type UseChatQueueOptions, useChatQueue } from './useChatQueue'
+
+vi.mock('@/components/socket/SocketProvider', async () => {
+  const { testSocket } = await import('@/test/fakeSocket')
+  return { useSocketContext: () => ({ socket: testSocket, playAlertSound: () => {} }) }
+})
 
 const CHAT = 7
 
@@ -86,6 +92,7 @@ function renderQueue(overrides: Partial<UseChatQueueOptions> = {}) {
 }
 
 beforeEach(() => {
+  socket.reset()
   api.waiting = []
   api.details = []
   api.started = false
@@ -122,6 +129,45 @@ describe('useChatQueue', () => {
     const [id, opened] = vi.mocked(props.reopen).mock.calls[0]
     expect(id).toBe(CHAT)
     expect(opened.messages.at(-1)?.id).toBe(7)
+  })
+
+  it('follows a turn the server started in the chat on screen, as a check-back does', async () => {
+    api.details = [detail([row(5, 'user'), row(6, 'assistant'), row(8, 'user')], true)]
+    const { props } = renderQueue({ running: false })
+
+    socket.push('agent_conversations', { conversation_id: CHAT, running: true })
+
+    await waitFor(() => expect(props.reopen).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(props.reopen).mock.calls[0][1].messages.at(-1)?.id).toBe(8)
+  })
+
+  it.each([
+    ['another chat', { conversation_id: CHAT + 1, running: true }, false],
+    ['a turn that ended', { conversation_id: CHAT, running: false }, false],
+    ['a turn while this page answers', { conversation_id: CHAT, running: true }, true],
+  ])('follows nothing for %s', async (_case, payload, running) => {
+    api.details = [detail([row(5, 'user'), row(6, 'assistant'), row(8, 'user')], true)]
+    const { props } = renderQueue({ running })
+
+    socket.push('agent_conversations', payload)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+
+    expect(props.reopen).not.toHaveBeenCalled()
+  })
+
+  it("follows the queue's next turn once when its started event comes too", async () => {
+    api.waiting = [item(1, 'And BANKNIFTY?')]
+    const answered = [row(5, 'user'), row(6, 'assistant')]
+    api.details = [detail(answered, false), detail([...answered, row(7, 'user')], true)]
+    const { result, rerender, props } = renderQueue()
+    await waitFor(() => expect(result.current.items).toHaveLength(1))
+
+    rerender({ ...props, running: false })
+    socket.push('agent_conversations', { conversation_id: CHAT, running: true })
+
+    await waitFor(() => expect(props.reopen).toHaveBeenCalledTimes(1), { timeout: 3000 })
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    expect(props.reopen).toHaveBeenCalledTimes(1)
   })
 
   it('follows nothing when the answer ended with nothing waiting', async () => {

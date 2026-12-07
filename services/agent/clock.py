@@ -1,0 +1,57 @@
+"""The agent's clock: one loop that starts the turns the server owes, when they come due.
+
+It reads its work from the database on every tick, so nothing it waits on is
+lost when OpenAlgo stops; a row it was starting when OpenAlgo stopped is failed
+at the next start, never started twice.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from datetime import datetime
+
+from flask import Flask
+
+from database import agent_db
+from services.agent import check_backs
+from services.agent.unattended import TurnStarter
+from utils.db_sessions import session_cleanup
+from utils.logging import get_logger
+from utils.runtime import spawn_background
+
+logger = get_logger(__name__)
+
+TICK_SECONDS = 15
+
+_started = threading.Event()
+_start_lock = threading.Lock()
+
+
+def tick(start_turn: TurnStarter, now_utc: datetime | None = None) -> None:
+    """Start what has come due. Never raises: a bad tick must not stop the clock."""
+    try:
+        check_backs.run_due(start_turn, now_utc)
+    except Exception:
+        logger.exception("The agent clock's tick failed")
+
+
+def start(app: Flask, start_turn: TurnStarter) -> bool:
+    """Run the clock for the life of the process; False when it already runs."""
+    with _start_lock:
+        if _started.is_set():
+            return False
+        _started.set()
+
+    def run() -> None:
+        with app.app_context(), session_cleanup():
+            failed = agent_db.fail_interrupted_check_backs(check_backs.INTERRUPTED)
+            if failed:
+                logger.info("Failed %s check-backs a stop caught while starting", failed)
+        while True:
+            with app.app_context(), session_cleanup():
+                tick(start_turn)
+            time.sleep(TICK_SECONDS)
+
+    spawn_background(run, "AgentClock")
+    return True

@@ -1018,8 +1018,12 @@ export interface ChatMessage {
   content: string
   tools: ToolCall[]
   notices: MessageNotice[]
+  /** Set on a `user` row the server wrote, such as a check-back's opening; null for the trader's words. */
+  origin?: MessageOrigin | null
   created_at: string
 }
+
+export type MessageOrigin = 'check_back'
 
 export interface ConversationDetail {
   conversation: Conversation
@@ -1723,6 +1727,33 @@ export async function steerQueued(conversationId: number, queuedId: number): Pro
 }
 
 /** Remove a waiting question. 404 when it was sent in the meantime. */
+/** A time the bot set to come back to a chat: one waiting, or one that failed. */
+export interface CheckBack {
+  id: number
+  conversation_id: number
+  note: string
+  /** UTC ISO. */
+  due_at: string
+  status: 'pending' | 'starting' | 'failed'
+  /** Why a failed one failed. */
+  outcome: string | null
+  created_at: string
+}
+
+export async function listCheckBacks(conversationId: number): Promise<CheckBack[]> {
+  const response = await webClient.get<{ data: CheckBack[] }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/check-backs`
+  )
+  return response.data.data ?? []
+}
+
+/** Cancel a waiting check-back, or clear a failed one. */
+export async function cancelCheckBack(conversationId: number, checkBackId: number): Promise<void> {
+  await webClient.delete(
+    `${AGENT_API_BASE}/conversations/${conversationId}/check-backs/${checkBackId}`
+  )
+}
+
 export async function deleteQueued(
   conversationId: number,
   queuedId: number
@@ -2163,6 +2194,8 @@ export const agentQueryKeys = {
   search: (params: SearchMessagesParams) => [...agentQueryKeys.all, 'search', params] as const,
   conversation: (id: number) => [...agentQueryKeys.all, 'conversations', id] as const,
   queue: (conversationId: number) => [...agentQueryKeys.all, 'queue', conversationId] as const,
+  checkBacks: (conversationId: number) =>
+    [...agentQueryKeys.all, 'check-backs', conversationId] as const,
 }
 
 /**

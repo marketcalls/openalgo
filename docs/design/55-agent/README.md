@@ -261,7 +261,17 @@ in the same transaction, because SQLite hands a deleted row's id to the next
 row.
 
 `ag_message`: `id`, `conversation_id` (indexed), `role`, `content` (Text),
-`tools` (JSON), `notices` (JSON), `created_at`.
+`tools` (JSON), `notices` (JSON), `origin` (null for the trader's words;
+`check_back` on a `user` row the server wrote), `created_at`.
+
+### `ag_check_back`
+
+One row a time a bot set to come back to a chat: `user_id`, `bot_id` (null:
+the built-in bot), `conversation_id` (indexed), `note`, `due_at` (UTC),
+`retry_at`, `status` (`pending`, `starting`, `started`, `failed` or
+`cancelled`; indexed with `due_at`), `outcome` (why one failed), `options` (the
+switches of the turn that set it), `created_at`, `ended_at`. Deleting the chat
+or the bot deletes its rows. See **Check-backs**.
 
 Agno's own `SqliteDb` owns run/requirement state so a paused confirmation
 survives across requests. These tables own what the UI lists and renders.
@@ -3072,6 +3082,48 @@ it to another install or give it to someone. The file is JSON:
 | POST | `/bots/import/check` | the file as the body; what an import would store, stored nowhere |
 | POST | `/bots/import` | the file as the body; 201 with the new bot, 400 with the reason, 413 over 1 MB |
 
+## Check-backs
+
+A bot comes back to a chat at a time it set, to look again at something the
+trader wants checked then (`services/agent/check_backs.py`, the `check_back`
+toolkit, chat surface only).
+
+- **The tool**: `check_back(note, at | in_minutes, cancel)`. `at` is IST,
+  `HH:MM` for the next one or `YYYY-MM-DD HH:MM`; a time from a minute to 30
+  days away. A chat holds at most 10 waiting and a bot 50. `cancel` drops one
+  set in this chat by its number. The row keeps the turn's trading and web
+  search switches, and the turn it starts asks for the same.
+- **The prompt**: `CHECK-BACKS YOU SET IN THIS CHAT` (order 995, at the tail so
+  a change disturbs no cached prefix) lists the waiting ones with their
+  numbers, and says they are reminders to look again, not permission to act.
+- **The clock** (`services/agent/clock.py`): one loop, started after the
+  databases are ready, reads due rows every 15 seconds. It moves a row to
+  `starting` with a conditional update before it asks for the turn, so a row
+  starts at most once; one found `starting` at the next start is failed, never
+  started again.
+- **The turn** (`start_unattended_turn` in the blueprint): the chat route's own
+  turn, run with no request and no page. Its message is stored with `origin`
+  `check_back`: `[Check back] Check-back set for <time IST>: <note>`, with how
+  many minutes after its time it starts when it starts late. A chat that is
+  answering, or every stream slot taken, is tried again 15 seconds later. A
+  turn refused for another reason (no API key, the spend cap) is tried again
+  every minute for an hour, the reason showing on the page, then fails with
+  it; one more than 12 hours late fails as missed. An order it proposes waits
+  for the trader's approval like any other.
+- **Its words are not the trader's.** An API model's web search boundary and
+  the earlier-messages history read only `user` rows with no `origin`, so a
+  check-back's turn searches on the last message the trader typed.
+- **The page**: the waiting and failed ones sit above the composer, each with
+  Cancel (or Dismiss), read again on each `agent_check_backs` event. The
+  opening shows as a quiet line, not as the trader's words, and its answer
+  offers no Retry. A turn the server starts in the chat on screen is followed
+  live from its `agent_conversations` event.
+
+| method | path | purpose |
+| --- | --- | --- |
+| GET | `/conversations/<id>/check-backs` | the waiting ones and the failed ones, soonest first |
+| DELETE | `/conversations/<id>/check-backs/<check_back_id>` | cancel a waiting one, or clear a failed one; 404 otherwise |
+
 ## HTTP surface
 
 All under `/agent/api`, all `@check_session_validity`, all behind a shared rate
@@ -3108,8 +3160,8 @@ limit, CSRF on by default.
 | POST | `/chat/confirm` | SSE, resume a paused run |
 | POST | `/chat/<run_id>/cancel` | cancel |
 
-Thirty-six routes in all, counting each method separately, plus the eight voice
-routes documented in `docs/design/56-voice-agent/`. The shared limit is 240 per
+The eight voice routes are documented in `docs/design/56-voice-agent/`. The
+shared limit is 240 per
 minute, with 30 on the streaming routes and 12 on the ones that reach upstream.
 The external data switch has no route of its own: it is the `mcp_enabled` field
 of `/settings`, like the trading switch.
@@ -3154,6 +3206,7 @@ route stays the one source of truth and nothing sensitive crosses the socket.
 | `agent_conversations` | `{conversation_id, running}` | a turn starts, and once when it ends | every chat list |
 | `agent_sign_in` | `{provider}` | a sign-in starts, moves, ends, is cancelled or imported | that provider's sign-in status |
 | `agent_bots` | `{}` | a bot is made, changed, archived or deleted, or a bot renames itself | `/bots` and each bot's history |
+| `agent_check_backs` | `{conversation_id}` | a check-back there is set, cancelled, started or failed | that chat's check-backs |
 
 `services/agent/events.py` publishes them with `emit_from_any_thread`, so the
 real threads that run turns, checks and sign-ins can send them, and a failed
@@ -3166,14 +3219,15 @@ Clocks that fetch nothing, such as a sign-in countdown, are not polls and stay.
 
 ## Startup
 
-**There is no lifecycle call and nothing starts at import.** `app.py` does
-exactly two things for this module: it registers `agent_bp`, and it adds
-`("Agent DB", ensure_agent_tables_exists)` to `db_init_functions`. That is the
-whole wiring.
+**Nothing starts at import.** `app.py` does three things for this module: it
+registers `agent_bp`, it adds `("Agent DB", ensure_agent_tables_exists)` to
+`db_init_functions`, and once the databases are ready it starts the agent clock
+(`services/agent/clock.py`, see **Check-backs**). A clock that cannot start is
+logged and the platform boots without it.
 
 The alternative, a `runtime.start_agent_module` mirroring
 `services/strategy_module/runtime.py`, was designed and is not built, because
-nothing here needs starting: the catalog is read on first use, the model is
+nothing else here needs starting: the catalog is read on first use, the model is
 constructed per run, and `chatgpt_oauth.ensure_ready()` is called lazily by
 `builder.resolve_model`. A platform that will not boot because the agent failed
 to start is worse than one that boots without it, and having nothing to start is

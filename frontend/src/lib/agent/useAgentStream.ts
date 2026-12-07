@@ -40,6 +40,7 @@ import {
   type CompactionBy,
   type ConfirmRequirement,
   cancelRun,
+  type MessageOrigin,
   type ReasoningEffort,
   type ToolCall,
 } from '@/api/agent'
@@ -167,6 +168,8 @@ export interface AgentMessage {
   backup: AgentBackup | null
   /** What the model asked the trader with `ask_trader`, in the order it asked. */
   questions: AgentQuestionSet[]
+  /** Who wrote a user message the trader did not type; null for the trader's own. */
+  origin: MessageOrigin | null
   /** True while the turn is still streaming into this message. */
   streaming: boolean
   runId: string | null
@@ -209,6 +212,7 @@ export function createAgentMessage(
     quickModel: null,
     backup: null,
     questions: [],
+    origin: null,
     streaming: false,
     runId: null,
     sessionId: null,
