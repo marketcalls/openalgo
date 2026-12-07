@@ -1,10 +1,9 @@
-// Plotly 3D build — adds only the `surface` trace, used exclusively by
-// /volsurface. Kept as its own module so 2D tools don't bundle the gl3d
-// WebGL engine. Vite / Rollup dedupes `plotly.js/lib/core` into a shared
-// vendor chunk between this file and plotly-2d.ts.
+// Plotly 3D build — registers `surface`, `scatter3d`, and `mesh3d` (for /volsurface and 3D parameter sweeps).
 import Plotly from 'plotly.js/lib/core'
+import mesh3d from 'plotly.js/lib/mesh3d'
+import scatter3d from 'plotly.js/lib/scatter3d'
 import surface from 'plotly.js/lib/surface'
 
-Plotly.register([surface])
+Plotly.register([surface, scatter3d, mesh3d])
 
 export default Plotly

@@ -789,6 +789,11 @@ def react_backtest_archive():
     return serve_react_app()
 
 
+@react_bp.route("/stress-test", strict_slashes=False)
+def react_stress_test():
+    return serve_react_app()
+
+
 # Historify Charts
 @react_bp.route("/historify/charts", strict_slashes=False)
 def react_historify_charts():

@@ -1,4 +1,5 @@
 import {
+  Activity,
   Archive,
   BarChart3,
   Bell,
@@ -52,6 +53,7 @@ export const navItems: NavItem[] = [
   { href: '/homework', label: 'Homework', icon: BookOpenCheck, collapseBelow: 'xl' },
   { href: '/platforms', label: 'Platforms', icon: Layers, collapseBelow: 'xl' },
   { href: '/strategy', label: 'Strategies', icon: Boxes, collapseBelow: 'xl' },
+  { href: '/stress-test', label: 'Stress Test Lab', icon: Activity, collapseBelow: 'xl' },
   { href: '/logs', label: 'Logs', icon: FileBarChart, collapseBelow: 'xl' },
   { href: '/tools', label: 'Tools', icon: Wrench, collapseBelow: 'xl' },
 ]

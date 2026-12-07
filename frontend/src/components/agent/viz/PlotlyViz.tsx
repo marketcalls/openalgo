@@ -272,7 +272,7 @@ function useVizTheme(): VizTheme {
   const isAnalyzer = appMode === 'analyzer'
   // Analyzer mode is the dark purple theme, so it reads as dark regardless of
   // the light and dark setting. PayoffChart and CodeArtifact do the same.
-  const isDark = mode === 'dark' || isAnalyzer
+  const isDark = mode === 'dark' || (mode === 'emerald' || mode === 'cobalt') || isAnalyzer
 
   return useMemo(
     () => ({

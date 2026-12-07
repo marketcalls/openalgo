@@ -13,12 +13,10 @@ import {
   Key,
   LogOut,
   Menu,
-  Moon,
   Plus,
   RefreshCw,
   Search,
   Send,
-  Sun,
   Terminal,
   X,
   Zap,
@@ -27,6 +25,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { authApi } from '@/api/auth'
 import { LogoutConfirmDialog } from '@/components/auth/LogoutConfirmDialog'
+import { ThemeModeToggle } from '@/components/layout/ThemeModeToggle'
 import { WebSocketTesterPanel } from '@/components/playground/WebSocketTesterPanel'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -172,7 +171,7 @@ function isValidApiUrl(url: string, method?: string): { valid: boolean; error?: 
 export default function Playground() {
   const navigate = useNavigate()
   // Theme store
-  const { mode, appMode, toggleMode, toggleAppMode, isTogglingMode } = useThemeStore()
+  const { appMode, toggleAppMode, isTogglingMode } = useThemeStore()
   const { user, logout } = useAuthStore()
   // Filtered by broker capabilities (hides crypto-only Leverage on Indian brokers, issue #1480)
   const profileMenuItems = useProfileMenuItems()
@@ -738,17 +737,7 @@ export default function Playground() {
           </Button>
 
           {/* Theme Toggle */}
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8"
-            onClick={toggleMode}
-            disabled={appMode !== 'live'}
-            title={mode === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
-            aria-label={mode === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
-          >
-            {mode === 'light' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </Button>
+          <ThemeModeToggle disabled={appMode !== 'live'} />
 
           <Button variant="ghost" size="sm" className="h-7 text-xs" asChild>
             <Link to="/dashboard">

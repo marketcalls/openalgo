@@ -97,6 +97,8 @@ export async function foldBacktest(message: BacktestMessage): Promise<BacktestRe
       // copying the rest would be paying the clone for data nobody uses.
       report: {
         summary: report.summary as unknown as Record<string, unknown>,
+        analysis: report.analysis as unknown as Record<string, unknown>,
+        monthly: report.monthly as unknown as Record<string, unknown>[],
         trades: report.trades as unknown as Record<string, unknown>[],
         equity: report.equity as unknown as Record<string, unknown>[],
         markers: report.markers as unknown as Record<string, unknown>[],

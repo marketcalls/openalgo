@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
-export type ThemeMode = 'light' | 'dark'
+export type ThemeMode = 'light' | 'dark' | 'emerald' | 'cobalt'
 export type AppMode = 'live' | 'analyzer'
 export type ThemeColor =
   | 'zinc'
@@ -12,8 +12,13 @@ export type ThemeColor =
   | 'red'
   | 'rose'
   | 'orange'
+  | 'amber'
   | 'green'
+  | 'emerald'
+  | 'teal'
+  | 'cyan'
   | 'blue'
+  | 'indigo'
   | 'yellow'
   | 'violet'
 
@@ -35,15 +40,71 @@ const notifyModeChange = (newMode: AppMode) => {
 interface ThemeStore {
   mode: ThemeMode
   color: ThemeColor
+  customPrimary: string | null
+  customBg: string | null
   appMode: AppMode
   isTogglingMode: boolean
 
   setMode: (mode: ThemeMode) => void
   setColor: (color: ThemeColor) => void
+  setCustomColors: (colors: { primary?: string | null; bg?: string | null }) => void
   setAppMode: (appMode: AppMode) => void
   toggleMode: () => void
   toggleAppMode: () => Promise<{ success: boolean; message?: string }>
   syncAppMode: () => Promise<void>
+}
+
+export function nextThemeMode(mode: ThemeMode): ThemeMode {
+  if (mode === 'light') return 'dark'
+  if (mode === 'dark') return 'emerald'
+  if (mode === 'emerald') return 'cobalt'
+  return 'light'
+}
+
+export function themeModeToggleLabel(mode: ThemeMode): string {
+  if (mode === 'light') return 'Switch to dark mode'
+  if (mode === 'dark') return 'Switch to obsidian green mode'
+  if (mode === 'emerald') return 'Switch to midnight blue mode'
+  return 'Switch to light mode'
+}
+
+export function isDarkLikeTheme(mode: ThemeMode, appMode: AppMode = 'live'): boolean {
+  return appMode === 'analyzer' || mode === 'dark' || mode === 'emerald' || mode === 'cobalt'
+}
+
+export function applyDocumentTheme(mode: ThemeMode, appMode: AppMode, color?: ThemeColor): void {
+  if (typeof document === 'undefined') return
+  const root = document.documentElement
+  root.classList.remove('analyzer', 'sandbox', 'dark', 'emerald', 'cobalt')
+  if (appMode === 'analyzer') {
+    root.classList.add('analyzer')
+  } else if (mode === 'dark') {
+    root.classList.add('dark')
+  } else if (mode === 'emerald') {
+    root.classList.add('dark', 'emerald')
+  } else if (mode === 'cobalt') {
+    root.classList.add('dark', 'cobalt')
+  }
+  if (color) {
+    root.setAttribute('data-theme', color)
+  }
+}
+
+export function applyCustomThemeColors(primary: string | null, bg: string | null): void {
+  if (typeof document === 'undefined') return
+  const style = document.documentElement.style
+  if (primary) {
+    style.setProperty('--primary', primary)
+    style.setProperty('--ring', primary)
+  } else {
+    style.removeProperty('--primary')
+    style.removeProperty('--ring')
+  }
+  if (bg) {
+    style.setProperty('--background', bg)
+  } else {
+    style.removeProperty('--background')
+  }
 }
 
 export const useThemeStore = create<ThemeStore>()(
@@ -51,6 +112,8 @@ export const useThemeStore = create<ThemeStore>()(
     (set, get) => ({
       mode: 'light',
       color: 'zinc',
+      customPrimary: null,
+      customBg: null,
       appMode: 'live',
       isTogglingMode: false,
 
@@ -59,37 +122,32 @@ export const useThemeStore = create<ThemeStore>()(
         if (get().appMode !== 'live') return
 
         set({ mode })
-        if (typeof document !== 'undefined') {
-          document.documentElement.classList.toggle('dark', mode === 'dark')
-        }
+        applyDocumentTheme(mode, get().appMode)
       },
 
       setColor: (color) => {
         // Only allow color change in live mode
         if (get().appMode !== 'live') return
 
-        set({ color })
+        set({ color, customPrimary: null })
+        applyCustomThemeColors(null, get().customBg)
         if (typeof document !== 'undefined') {
           document.documentElement.setAttribute('data-theme', color)
         }
       },
 
+      setCustomColors: ({ primary, bg }) => {
+        if (get().appMode !== 'live') return
+        const nextPrimary = primary !== undefined ? primary : get().customPrimary
+        const nextBg = bg !== undefined ? bg : get().customBg
+        set({ customPrimary: nextPrimary, customBg: nextBg })
+        applyCustomThemeColors(nextPrimary, nextBg)
+      },
+
       setAppMode: (appMode) => {
         const previousMode = get().appMode
         set({ appMode })
-        if (typeof document !== 'undefined') {
-          // Remove all mode classes first
-          document.documentElement.classList.remove('analyzer', 'sandbox', 'dark')
-
-          if (appMode === 'live') {
-            // Restore the saved light/dark mode when returning to live
-            const savedMode = get().mode
-            document.documentElement.classList.toggle('dark', savedMode === 'dark')
-          } else {
-            // Analyzer mode uses its own dark purple theme (like dracula)
-            document.documentElement.classList.add('analyzer')
-          }
-        }
+        applyDocumentTheme(get().mode, appMode)
         // Notify listeners if mode changed
         if (previousMode !== appMode) {
           notifyModeChange(appMode)
@@ -100,11 +158,9 @@ export const useThemeStore = create<ThemeStore>()(
         // Only allow toggle in live mode
         if (get().appMode !== 'live') return
 
-        const newMode = get().mode === 'light' ? 'dark' : 'light'
+        const newMode = nextThemeMode(get().mode)
         set({ mode: newMode })
-        if (typeof document !== 'undefined') {
-          document.documentElement.classList.toggle('dark', newMode === 'dark')
-        }
+        applyDocumentTheme(newMode, get().appMode)
       },
 
       // Toggle app mode via backend API
@@ -178,17 +234,8 @@ export const useThemeStore = create<ThemeStore>()(
       }),
       onRehydrateStorage: () => (state) => {
         // Apply theme on rehydration
-        if (state && typeof document !== 'undefined') {
-          document.documentElement.classList.remove('analyzer', 'sandbox', 'dark')
-
-          // Apply persisted appMode for visual continuity
-          if (state.appMode === 'analyzer') {
-            document.documentElement.classList.add('analyzer')
-          } else {
-            // Live mode - apply light/dark preference
-            document.documentElement.classList.toggle('dark', state.mode === 'dark')
-          }
-          document.documentElement.setAttribute('data-theme', state.color)
+        if (state) {
+          applyDocumentTheme(state.mode, state.appMode, state.color)
         }
       },
     }

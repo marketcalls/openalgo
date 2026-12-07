@@ -93,6 +93,8 @@ export type BacktestReply =
       /** The report channels, exactly as the engine built them. */
       report: {
         summary: Record<string, unknown>
+        analysis?: Record<string, unknown>
+        monthly?: readonly Record<string, unknown>[]
         trades: readonly Record<string, unknown>[]
         equity: readonly Record<string, unknown>[]
         markers: readonly Record<string, unknown>[]
@@ -108,3 +110,36 @@ export type BacktestReply =
       code: string
       message: string
     }
+
+/** One-time base dataset sent once per persistent pool worker. */
+export interface BacktestPoolInitMessage {
+  type: 'init'
+  program: unknown
+  bars: readonly unknown[]
+  contract: BacktestMessage['contract']
+  instrument: RunInstrument
+}
+
+/** Lightweight per-combination job dispatched to an initialized pool worker. */
+export interface BacktestPoolRunMessage {
+  type: 'run'
+  jobId: number
+  inputs: Record<string, unknown>
+  program?: unknown
+  bars?: readonly unknown[]
+  contract?: BacktestMessage['contract']
+  instrument?: RunInstrument
+}
+
+export type BacktestWorkerIncoming =
+  | BacktestMessage
+  | BacktestPoolInitMessage
+  | BacktestPoolRunMessage
+
+export interface BacktestPoolRunReply {
+  type: 'run-result'
+  jobId: number
+  reply: BacktestReply
+}
+
+export type BacktestWorkerOutgoing = BacktestReply | BacktestPoolRunReply

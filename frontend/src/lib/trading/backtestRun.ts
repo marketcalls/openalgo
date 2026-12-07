@@ -42,6 +42,7 @@
  */
 
 import { apiClient } from '@/api/client'
+import { attachAnalyticsToSummary, computeBacktestMetrics } from './backtestMetrics'
 import { foldBacktest } from './backtestFold'
 import { runOnWorker, workersAvailable } from './backtestWorker'
 import type {
@@ -148,6 +149,8 @@ export interface BacktestOutcome {
   /** The script's own diagnostics, when it is the script that is wrong. */
   diagnostics?: EditorDiagnostic[]
   summary?: Record<string, unknown>
+  analysis?: Record<string, unknown>
+  monthly?: readonly Record<string, unknown>[]
   trades?: readonly Record<string, unknown>[]
   equity?: readonly Record<string, unknown>[]
   markers?: readonly Record<string, unknown>[]
@@ -173,7 +176,7 @@ export interface BacktestOutcome {
   program?: unknown
 }
 
-function refused(problem: string): BacktestOutcome {
+function refused(problem: string): { ok: false; problem: string } {
   return { ok: false, problem }
 }
 
@@ -351,7 +354,28 @@ export function barsFromHistory(rows: readonly HistoryRow[]): EngineBar[] {
  * when that route could not answer at all, so that the money is still priced
  * on the stored tick and lot size when the session facts are what is missing.
  */
-export async function runBacktest(request: BacktestRequest): Promise<BacktestOutcome> {
+/** Prepared compilation, bars, contract and instrument ready to run through the engine. */
+export type PreparedBacktest =
+  | {
+      ok: true
+      program: unknown
+      bars: EngineBar[]
+      contract: Contract
+      priced: BacktestMessage['contract']
+      instrument: RunInstrument
+      inputs: Record<string, unknown>
+    }
+  | {
+      ok: false
+      problem?: string
+      diagnostics?: EditorDiagnostic[]
+    }
+
+/**
+ * Compile a script, fetch history bars once, and resolve contract/instrument facts.
+ * Shared by single backtest runs and multi-scenario stress suites so bars are only fetched once.
+ */
+export async function prepareBacktestInputs(request: BacktestRequest): Promise<PreparedBacktest> {
   const compiled = await compileSource(request.file, request.source)
   if (compiled.problem) return refused(compiled.problem)
   if (!compiled.ok || !compiled.program) {
@@ -412,7 +436,7 @@ export async function runBacktest(request: BacktestRequest): Promise<BacktestOut
     return refused('The compiled strategy could not be read back.')
   }
 
-  const priced = {
+  const priced: BacktestMessage['contract'] = {
     currency: contract.currency,
     symbol: contract.symbol,
     exchange: contract.exchange,
@@ -423,7 +447,26 @@ export async function runBacktest(request: BacktestRequest): Promise<BacktestOut
   }
   const inputs = (request.inputs ?? {}) as Record<string, unknown>
 
-  const folded = await fold({ program, bars, contract: priced, inputs, instrument }, request.signal)
+  return {
+    ok: true,
+    program,
+    bars,
+    contract,
+    priced,
+    instrument,
+    inputs,
+  }
+}
+
+export async function runBacktest(request: BacktestRequest): Promise<BacktestOutcome> {
+  const prepared = await prepareBacktestInputs(request)
+  if (!prepared.ok) return prepared
+
+  const { program, bars, contract, priced, instrument, inputs } = prepared
+  const folded = await runPreparedBacktest(
+    { program, bars, contract: priced, inputs, instrument },
+    request.signal
+  )
   if (folded === null) return refused('This run was stopped.')
 
   // A run can be refused before its first bar: a cost model stated twice, a
@@ -434,9 +477,20 @@ export async function runBacktest(request: BacktestRequest): Promise<BacktestOut
     return refused(folded.code ? `${folded.code}: ${folded.message}` : folded.message)
   }
 
+  const metrics = computeBacktestMetrics({
+    summary: folded.report.summary,
+    analysis: folded.report.analysis,
+    trades: folded.report.trades,
+    equity: folded.report.equity,
+    timeZone: instrument.timezone,
+  })
+  const enrichedSummary = attachAnalyticsToSummary(folded.report.summary, metrics)
+
   return {
     ok: true,
-    summary: folded.report.summary,
+    summary: enrichedSummary,
+    analysis: folded.report.analysis,
+    monthly: folded.report.monthly,
     trades: folded.report.trades as Record<string, unknown>[],
     equity: folded.report.equity as Record<string, unknown>[],
     markers: folded.report.markers as Record<string, unknown>[],
@@ -447,6 +501,14 @@ export async function runBacktest(request: BacktestRequest): Promise<BacktestOut
     ...(folded.stopped ? { stopped: folded.stopped } : {}),
     program,
   }
+}
+
+/** Execute a prepared program + bar payload through the worker (or inline fallback). */
+export async function runPreparedBacktest(
+  message: BacktestMessage,
+  signal?: AbortSignal
+): Promise<BacktestReply | null> {
+  return fold(message, signal)
 }
 
 /**

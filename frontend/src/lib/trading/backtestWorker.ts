@@ -35,7 +35,14 @@
  * beside the rest of the build and the page loads it from its own origin.
  */
 
-import type { BacktestMessage, BacktestReply } from './backtestWorkerProtocol'
+import type {
+  BacktestMessage,
+  BacktestPoolInitMessage,
+  BacktestPoolRunMessage,
+  BacktestPoolRunReply,
+  BacktestReply,
+  BacktestWorkerOutgoing,
+} from './backtestWorkerProtocol'
 
 /** How long a run may take before the page stops waiting for it. */
 const PATIENCE_MS = 60_000
@@ -142,4 +149,256 @@ export function runOnWorker(
       )
     }
   })
+}
+
+export function getHardwareConcurrency(): number {
+  if (typeof navigator !== 'undefined' && Number.isFinite(navigator.hardwareConcurrency)) {
+    const cores = Math.floor(navigator.hardwareConcurrency)
+    if (cores > 0) return cores
+  }
+  return 4
+}
+
+export function defaultPoolConcurrency(): number {
+  return Math.max(1, Math.min(16, getHardwareConcurrency()))
+}
+
+export type BacktestPoolJobInput = Omit<BacktestPoolRunMessage, 'type' | 'jobId'>
+
+export interface BacktestWorkerPool {
+  readonly size: number
+  runJob: (job: BacktestPoolJobInput, signal?: AbortSignal) => Promise<BacktestReply | null>
+  dispose: () => void
+}
+
+/**
+ * Persistent multi-worker pool initialized once with shared `(program, bars, contract, instrument)`.
+ * Dispatches lightweight per-run `inputs` across all CPU cores simultaneously instead of
+ * respawning workers and re-cloning full OHLCV history on every sweep iteration.
+ */
+export function createBacktestWorkerPool(
+  base: Omit<BacktestPoolInitMessage, 'type'>,
+  options: {
+    concurrency?: number
+    fallbackExecute?: (message: BacktestMessage, signal?: AbortSignal) => Promise<BacktestReply | null>
+  } = {}
+): BacktestWorkerPool {
+  const requested = Math.max(1, Math.min(16, Math.round(options.concurrency ?? defaultPoolConcurrency())))
+  const fallbackRun = (job: BacktestPoolJobInput, signal?: AbortSignal): Promise<BacktestReply | null> => {
+    if (signal?.aborted) return Promise.resolve(null)
+    if (!options.fallbackExecute) return Promise.resolve(null)
+    return options.fallbackExecute(
+      {
+        program: job.program ?? base.program,
+        bars: job.bars ?? base.bars,
+        contract: job.contract ?? base.contract,
+        inputs: job.inputs,
+        instrument: job.instrument ?? base.instrument,
+      },
+      signal
+    )
+  }
+
+  if (!workersAvailable()) {
+    return {
+      size: 1,
+      runJob: fallbackRun,
+      dispose: () => {},
+    }
+  }
+
+  interface QueuedJob {
+    jobId: number
+    job: BacktestPoolJobInput
+    signal?: AbortSignal
+    settled: boolean
+    timer: number | null
+    abortListener?: () => void
+    resolve: (reply: BacktestReply | null) => void
+  }
+
+  interface WorkerSlot {
+    worker: Worker
+    alive: boolean
+    active: QueuedJob | null
+  }
+
+  const slots: WorkerSlot[] = []
+  const queue: QueuedJob[] = []
+  let disposed = false
+  let nextJobId = 1
+
+  const initMsg: BacktestPoolInitMessage = {
+    type: 'init',
+    program: base.program,
+    bars: base.bars,
+    contract: base.contract,
+    instrument: base.instrument,
+  }
+
+  const settleItem = (item: QueuedJob, reply: BacktestReply | null) => {
+    if (item.settled) return
+    item.settled = true
+    if (item.timer !== null) {
+      window.clearTimeout(item.timer)
+      item.timer = null
+    }
+    if (item.abortListener && item.signal) {
+      item.signal.removeEventListener('abort', item.abortListener)
+    }
+    item.resolve(reply)
+  }
+
+  const pump = () => {
+    if (disposed || queue.length === 0) return
+    for (const slot of slots) {
+      if (!slot.alive || slot.active !== null) continue
+      while (queue.length > 0) {
+        const next = queue.shift()!
+        if (next.settled || next.signal?.aborted) {
+          settleItem(next, null)
+          continue
+        }
+        slot.active = next
+        next.timer = window.setTimeout(() => {
+          if (slot.active === next) {
+            slot.active = null
+            // Replace timed-out worker so future jobs aren't stalled
+            slot.alive = false
+            try {
+              slot.worker.terminate()
+            } catch {
+              // ignore
+            }
+            settleItem(next, {
+              ok: false,
+              code: 'WORKER_TIMEOUT',
+              message: 'The backtest worker timed out on this combination.',
+            })
+            pump()
+          }
+        }, PATIENCE_MS)
+
+        try {
+          const msg: BacktestPoolRunMessage = {
+            type: 'run',
+            jobId: next.jobId,
+            inputs: next.job.inputs,
+            ...(next.job.program !== undefined ? { program: next.job.program } : {}),
+            ...(next.job.bars !== undefined ? { bars: next.job.bars } : {}),
+            ...(next.job.contract !== undefined ? { contract: next.job.contract } : {}),
+            ...(next.job.instrument !== undefined ? { instrument: next.job.instrument } : {}),
+          }
+          slot.worker.postMessage(msg)
+        } catch {
+          slot.active = null
+          slot.alive = false
+          try {
+            slot.worker.terminate()
+          } catch {
+            // ignore
+          }
+          void fallbackRun(next.job, next.signal).then((r) => settleItem(next, r))
+          pump()
+        }
+        break
+      }
+    }
+  }
+
+  for (let i = 0; i < requested; i++) {
+    try {
+      const worker = new Worker(new URL('./backtestWorkerEntry.ts', import.meta.url), {
+        type: 'module',
+      })
+      const slot: WorkerSlot = { worker, alive: true, active: null }
+
+      worker.onmessage = (event: MessageEvent<BacktestWorkerOutgoing>) => {
+        const data = event.data
+        if (!data || typeof data !== 'object' || !('type' in data) || data.type !== 'run-result') {
+          return
+        }
+        const active = slot.active
+        if (!active || active.jobId !== (data as BacktestPoolRunReply).jobId) return
+        slot.active = null
+        settleItem(active, (data as BacktestPoolRunReply).reply)
+        pump()
+      }
+
+      const failSlot = () => {
+        slot.alive = false
+        try {
+          worker.terminate()
+        } catch {
+          // ignore
+        }
+        const active = slot.active
+        slot.active = null
+        if (active && !active.settled) {
+          void fallbackRun(active.job, active.signal).then((r) => settleItem(active, r))
+        }
+        pump()
+      }
+
+      worker.onerror = failSlot
+      worker.onmessageerror = failSlot
+
+      worker.postMessage(initMsg)
+      slots.push(slot)
+    } catch {
+      // Partial pool still proceeds; falls back if zero workers spawned
+      break
+    }
+  }
+
+  if (slots.length === 0) {
+    return {
+      size: 1,
+      runJob: fallbackRun,
+      dispose: () => {},
+    }
+  }
+
+  return {
+    size: slots.length,
+    runJob: (job, signal) => {
+      if (disposed || signal?.aborted) return Promise.resolve(null)
+      return new Promise((resolve) => {
+        const item: QueuedJob = {
+          jobId: nextJobId++,
+          job,
+          signal,
+          settled: false,
+          timer: null,
+          resolve,
+        }
+        if (signal) {
+          item.abortListener = () => settleItem(item, null)
+          signal.addEventListener('abort', item.abortListener, { once: true })
+        }
+        queue.push(item)
+        pump()
+      })
+    },
+    dispose: () => {
+      if (disposed) return
+      disposed = true
+      while (queue.length > 0) {
+        const queued = queue.shift()!
+        settleItem(queued, null)
+      }
+      for (const slot of slots) {
+        slot.alive = false
+        if (slot.active) {
+          settleItem(slot.active, null)
+          slot.active = null
+        }
+        try {
+          slot.worker.terminate()
+        } catch {
+          // ignore
+        }
+      }
+    },
+  }
 }

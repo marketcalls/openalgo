@@ -11,14 +11,12 @@ import {
   ListPlus,
   Loader2,
   LogOut,
-  Moon,
   Pause,
   Play,
   Plus,
   RefreshCw,
   Settings,
   Square,
-  Sun,
   Target,
   Trash2,
   TrendingUp,
@@ -31,6 +29,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { authApi } from '@/api/auth'
 import { LogoutConfirmDialog } from '@/components/auth/LogoutConfirmDialog'
+import { ThemeModeToggle } from '@/components/layout/ThemeModeToggle'
 import { useSocketContext } from '@/components/socket/SocketProvider'
 import {
   AlertDialog,
@@ -254,7 +253,7 @@ function getDateFromPreset(months: number): string {
 }
 
 export default function Historify() {
-  const { appMode, toggleAppMode, mode, toggleMode, isTogglingMode } = useThemeStore()
+  const { appMode, toggleAppMode, isTogglingMode } = useThemeStore()
   const { user, logout } = useAuthStore()
   // Filtered by broker capabilities (hides crypto-only Leverage on Indian brokers, issue #1480)
   const profileMenuItems = useProfileMenuItems()
@@ -1576,17 +1575,7 @@ export default function Historify() {
             </Button>
 
             {/* Theme Toggle */}
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8"
-              onClick={toggleMode}
-              disabled={appMode !== 'live'}
-              title={mode === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
-              aria-label={mode === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
-            >
-              {mode === 'light' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </Button>
+            <ThemeModeToggle disabled={appMode !== 'live'} />
 
             {/* Seconds Recorder Dedicated Window */}
             <Button

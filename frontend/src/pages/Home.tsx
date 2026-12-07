@@ -11,18 +11,17 @@ import {
   LogIn,
   Menu,
   MessageCircle,
-  Moon,
   Server,
   ShieldCheck,
   Sigma,
   Sparkles,
-  Sun,
   Wand2,
   Zap,
 } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { Footer } from '@/components/layout/Footer'
+import { ThemeModeToggle } from '@/components/layout/ThemeModeToggle'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import {
@@ -34,7 +33,6 @@ import {
   SheetTrigger,
 } from '@/components/ui/sheet'
 import { tools } from '@/lib/tools'
-import { useThemeStore } from '@/stores/themeStore'
 
 const integrations = [
   'Amibroker',
@@ -96,7 +94,6 @@ const platformDesks = [
 ]
 
 export default function Home() {
-  const { mode, toggleMode } = useThemeStore()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
 
   const navLinks = [
@@ -239,14 +236,7 @@ export default function Home() {
             <Link to="/download">
               <Button size="sm">Download</Button>
             </Link>
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={toggleMode}
-              aria-label={mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            >
-              {mode === 'dark' ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
-            </Button>
+            <ThemeModeToggle className="h-9 w-9" iconClassName="h-5 w-5" />
           </div>
         </nav>
       </header>

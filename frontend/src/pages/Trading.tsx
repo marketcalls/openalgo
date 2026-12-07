@@ -80,6 +80,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Switch } from '@/components/ui/switch'
 import { useChartWorkspaceCatalog } from '@/hooks/useChartWorkspaceCatalog'
+import { formatPageTitle } from '@/hooks/usePageTitle'
 import { useWorkspaceAutosave } from '@/hooks/useWorkspaceAutosave'
 import { useWorkspaceGridTransition } from '@/hooks/useWorkspaceGridTransition'
 import type { AgentChartCommand } from '@/lib/agent/stream'
@@ -87,7 +88,15 @@ import { LAYOUTS, LayoutIcon, type LayoutPreset } from '@/lib/chart/layouts'
 import { clearLog, fetchLog, type LoggedFire } from '@/lib/trading/alertLog'
 import { alertRuntimeKey, removeWorkspaceAlertRuntime } from '@/lib/trading/alertRuntime'
 import { historyChord } from '@/lib/trading/chartHistory'
-import { hasChartRequest, readChartRequest, withoutChartRequest } from '@/lib/trading/chartLink'
+import {
+  hasChartRequest,
+  hasPanelLinkRequest,
+  readBacktestLinkRequest,
+  readChartRequest,
+  readScriptLinkRequest,
+  withoutChartRequest,
+} from '@/lib/trading/chartLink'
+import { saveInputsFor, saveSelectedFile } from '@/lib/trading/backtestInputs'
 import { chartMayTakeKey } from '@/lib/trading/drawingKeys'
 import { ChromeIcon, lineStroke24 } from '@/lib/trading/glyphs'
 import {
@@ -614,6 +623,14 @@ function TradingWorkspace({ account }: { account: string | null }) {
     },
     [noteChartChanged]
   )
+
+  useEffect(() => {
+    const ctx = panelTarget()?.chartContext()
+    const sym = ctx?.symbol ?? paneSymbols[focusedPane]
+    const iv = ctx?.interval
+    const label = sym ? (iv ? `${sym} (${iv}) · Charts` : `${sym} · Charts`) : 'Charts'
+    document.title = formatPageTitle(label)
+  }, [focusedPane, paneSymbols, panelTarget, chartRevision])
 
   /**
    * Load an instrument chosen in a side panel.
@@ -1176,7 +1193,7 @@ function TradingWorkspace({ account }: { account: string | null }) {
   const [searchParams, setSearchParams] = useSearchParams()
   const handledChartQuery = useRef<string | null>(null)
   useEffect(() => {
-    if (!hasChartRequest(searchParams)) return
+    if (!hasChartRequest(searchParams) && !hasPanelLinkRequest(searchParams)) return
     const query = searchParams.toString()
     if (handledChartQuery.current === query) return
     if (workspacePending.current || workspaceCatalog.loading) return
@@ -1188,6 +1205,19 @@ function TradingWorkspace({ account }: { account: string | null }) {
       void target.whenReady().then(() => {
         if (!workspacePending.current) sendToFocusedPane(request)
       })
+    }
+    const scriptFile = readScriptLinkRequest(searchParams)
+    if (scriptFile) {
+      showScriptSource(scriptFile)
+    }
+    const btReq = readBacktestLinkRequest(searchParams)
+    if (btReq) {
+      if (btReq.file) {
+        saveSelectedFile(btReq.file)
+        if (btReq.inputs) saveInputsFor(btReq.file, btReq.inputs)
+        setBacktestFile(btReq.file)
+      }
+      if (btReq.openPanel) setPanel('backtest')
     }
     handledChartQuery.current = query
     setSearchParams(withoutChartRequest(searchParams), { replace: true })
@@ -1827,6 +1857,7 @@ function TradingWorkspace({ account }: { account: string | null }) {
               }}
               runFile={backtestFile}
               onRan={() => setBacktestFile(null)}
+              onOpenScriptSource={showScriptSource}
             />
           )}
           {apiKey && wsUrl && panel === 'scripts' && (

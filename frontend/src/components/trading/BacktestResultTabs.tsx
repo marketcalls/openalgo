@@ -8,8 +8,12 @@
  * first on the next run.
  */
 
-import { Maximize2 } from 'lucide-react'
+import { FileJson, Maximize2 } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
+import {
+  type BacktestExportContext,
+  downloadBacktestEventsJson,
+} from '@/lib/trading/backtestExportJson'
 import type { BacktestOutcome } from '@/lib/trading/backtestRun'
 import { cn } from '@/lib/utils'
 import { momentText, moneyText, signedMoney, signedPercent } from '@/lib/trading/backtestFormat'
@@ -53,6 +57,8 @@ interface Props {
   title?: string
   /** Optional subtitle for the popped-out trades table dialog. */
   subtitle?: string
+  /** Strategy/target/input metadata included when exporting the full events JSON. */
+  exportContext?: BacktestExportContext
 }
 
 function quantityText(value: unknown): string {
@@ -77,7 +83,14 @@ function tradeTimeText(seconds: number, timeZone: string): string {
   }
 }
 
-export function BacktestResultTabs({ outcome, money, onSelectTrade, title, subtitle }: Props) {
+export function BacktestResultTabs({
+  outcome,
+  money,
+  onSelectTrade,
+  title,
+  subtitle,
+  exportContext,
+}: Props) {
   const [tab, setTab] = useState<Tab>(storedTab)
   const [tablePopoutOpen, setTablePopoutOpen] = useState(false)
   const [selected, setSelected] = useState<{ outcome: BacktestOutcome; index: unknown } | null>(
@@ -253,18 +266,30 @@ export function BacktestResultTabs({ outcome, money, onSelectTrade, title, subti
             {id === 'trades' && trades.length > 0 ? ` (${trades.length})` : ''}
           </button>
         ))}
-        {trades.length > 0 && (
+        <div className="ml-auto flex items-center gap-1">
           <button
             type="button"
-            onClick={() => setTablePopoutOpen(true)}
-            className="ml-auto inline-flex h-6 items-center gap-1 rounded border border-border px-1.5 text-[10px] text-muted-foreground hover:bg-accent hover:text-foreground"
-            title="Pop out trades table"
-            aria-label="Pop out trades table"
+            onClick={() => downloadBacktestEventsJson(outcome, exportContext)}
+            className="inline-flex h-6 items-center gap-1 rounded border border-border px-1.5 text-[10px] text-muted-foreground hover:bg-accent hover:text-foreground"
+            title="Download full backtest events, trade sizing breakdown, and equity curve as JSON"
+            aria-label="Export backtest JSON"
           >
-            <Maximize2 className="h-3 w-3" />
-            Table
+            <FileJson className="h-3 w-3" />
+            Export JSON
           </button>
-        )}
+          {trades.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setTablePopoutOpen(true)}
+              className="inline-flex h-6 items-center gap-1 rounded border border-border px-1.5 text-[10px] text-muted-foreground hover:bg-accent hover:text-foreground"
+              title="Pop out trades table"
+              aria-label="Pop out trades table"
+            >
+              <Maximize2 className="h-3 w-3" />
+              Table
+            </button>
+          )}
+        </div>
       </div>
       <div role="tabpanel" aria-label={TABS.find((t) => t.id === tab)?.label}>
         {body}
@@ -279,6 +304,7 @@ export function BacktestResultTabs({ outcome, money, onSelectTrade, title, subti
           title={title || 'Backtest Trades Table'}
           subtitle={subtitle}
           onSelectTrade={onSelectTrade}
+          onExportJson={() => downloadBacktestEventsJson(outcome, exportContext)}
         />
       )}
     </div>

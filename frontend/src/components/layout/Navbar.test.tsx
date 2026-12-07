@@ -34,7 +34,9 @@ describe('Navbar', () => {
 
     const positions = screen.getByRole('link', { name: 'Positions' })
     const dashboard = screen.getByRole('link', { name: 'Dashboard' })
+    const stressLab = screen.getByRole('link', { name: 'Stress Test Lab' })
 
+    expect(stressLab).toHaveAttribute('href', '/stress-test')
     expect(positions).toHaveAttribute('aria-current', 'page')
     expect(dashboard).not.toHaveAttribute('aria-current')
     const desktopNav = screen
@@ -73,6 +75,32 @@ describe('Navbar', () => {
     expect(profile).toHaveAttribute('aria-current', 'page')
     expect(trading).not.toHaveAttribute('aria-current')
     expect(currentLinks(sheet)).toEqual([profile])
+  })
+
+  it('cycles theme mode from light to dark to obsidian green to midnight blue on toggle click', async () => {
+    const user = userEvent.setup()
+    document.documentElement.classList.remove('dark', 'emerald', 'cobalt', 'analyzer')
+    renderNavbar('/dashboard')
+
+    const toDark = screen.getByRole('button', { name: 'Switch to dark mode' })
+    await user.click(toDark)
+    expect(document.documentElement.classList.contains('dark')).toBe(true)
+    expect(document.documentElement.classList.contains('emerald')).toBe(false)
+
+    const toEmerald = screen.getByRole('button', { name: 'Switch to obsidian green mode' })
+    await user.click(toEmerald)
+    expect(document.documentElement.classList.contains('dark')).toBe(true)
+    expect(document.documentElement.classList.contains('emerald')).toBe(true)
+
+    const toCobalt = screen.getByRole('button', { name: 'Switch to midnight blue mode' })
+    await user.click(toCobalt)
+    expect(document.documentElement.classList.contains('dark')).toBe(true)
+    expect(document.documentElement.classList.contains('cobalt')).toBe(true)
+
+    const toLight = screen.getByRole('button', { name: 'Switch to light mode' })
+    await user.click(toLight)
+    expect(document.documentElement.classList.contains('dark')).toBe(false)
+    expect(document.documentElement.classList.contains('cobalt')).toBe(false)
   })
 })
 
@@ -116,6 +144,7 @@ describe('Navbar More menu', () => {
       'Homework',
       'Platforms',
       'Strategies',
+      'Stress Test Lab',
       'Logs',
       'Tools',
     ])
@@ -131,6 +160,7 @@ describe('Navbar More menu', () => {
       'Homework',
       'Platforms',
       'Strategies',
+      'Stress Test Lab',
       'Logs',
       'Tools',
     ])

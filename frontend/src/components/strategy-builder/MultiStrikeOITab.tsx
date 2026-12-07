@@ -148,7 +148,7 @@ export default function MultiStrikeOITab({
   const [hidden, setHidden] = useState<Record<string, boolean>>({})
 
   const underlyingColor = useMemo(
-    () => (mode === 'dark' || appMode === 'analyzer' ? '#fbbf24' : '#d97706'),
+    () => (mode === 'dark' || (mode === 'emerald' || mode === 'cobalt') || appMode === 'analyzer' ? '#fbbf24' : '#d97706'),
     [mode, appMode]
   )
 

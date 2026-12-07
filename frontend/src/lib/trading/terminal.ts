@@ -4529,7 +4529,7 @@ export class TradingTerminal {
           chart,
           draw: this.draw,
           alerts: this.alerts,
-          theme: this.getTheme().mode,
+          theme: this.getTheme().mode === 'light' ? 'light' : 'dark',
           chartTheme: this.chartTheme ?? undefined,
           onOpenChange: (open) => {
             if (this.alertUi) this.alertUi.root.dataset.tradingDialogOpen = String(open)

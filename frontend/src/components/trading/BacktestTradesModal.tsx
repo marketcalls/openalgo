@@ -1,4 +1,4 @@
-import { ArrowUpDown, Download, Search, X } from 'lucide-react'
+import { ArrowUpDown, Download, FileJson, Search, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import {
   Dialog,
@@ -18,6 +18,7 @@ interface Props {
   title?: string
   subtitle?: string
   onSelectTrade?: (timeSec: number) => void
+  onExportJson?: () => void
 }
 
 type SortKey = 'index' | 'side' | 'qty' | 'openedAt' | 'closedAt' | 'netProfit' | 'cumulativeProfit'
@@ -71,6 +72,7 @@ export function BacktestTradesModal({
   title = 'Backtest Trades Table',
   subtitle,
   onSelectTrade,
+  onExportJson,
 }: Props) {
   const [outcomeFilter, setOutcomeFilter] = useState<OutcomeFilter>('all')
   const [sideFilter, setSideFilter] = useState<SideFilter>('all')
@@ -235,14 +237,27 @@ export function BacktestTradesModal({
                 {subtitle ?? 'Filter, sort, inspect, and export individual backtest trades.'}
               </DialogDescription>
             </div>
-            <button
-              type="button"
-              onClick={exportCsv}
-              className="inline-flex h-7 items-center gap-1.5 rounded border border-border px-2.5 text-xs hover:bg-accent"
-            >
-              <Download className="h-3.5 w-3.5" />
-              Export CSV
-            </button>
+            <div className="flex items-center gap-1.5">
+              {onExportJson && (
+                <button
+                  type="button"
+                  onClick={onExportJson}
+                  className="inline-flex h-7 items-center gap-1.5 rounded border border-border px-2.5 text-xs hover:bg-accent"
+                  title="Download full backtest events, sizing breakdown, and equity curve as JSON"
+                >
+                  <FileJson className="h-3.5 w-3.5" />
+                  Export JSON
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={exportCsv}
+                className="inline-flex h-7 items-center gap-1.5 rounded border border-border px-2.5 text-xs hover:bg-accent"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export CSV
+              </button>
+            </div>
           </div>
         </DialogHeader>
 

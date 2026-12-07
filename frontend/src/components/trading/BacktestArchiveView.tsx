@@ -1,6 +1,9 @@
 import {
+  Activity,
   ArrowUpDown,
   BarChart2,
+  Braces,
+  Download,
   ExternalLink,
   RefreshCw,
   Search,
@@ -18,8 +21,10 @@ import {
   backtestArchiveApi,
 } from '@/api/backtestArchive'
 import { moneyText, signedPercent } from '@/lib/trading/backtestFormat'
+import { computeBacktestMetrics } from '@/lib/trading/backtestMetrics'
 import { cn } from '@/lib/utils'
 import { BacktestChart, type CurvePoint } from './BacktestChart'
+import { BacktestMetricsTable } from './BacktestMetricsTable'
 import { BacktestTradesModal } from './BacktestTradesModal'
 
 interface Props {
@@ -31,6 +36,13 @@ interface Props {
   onSelectTrade?: (timeSec: number) => void
   /** Optional handler to open symbol+interval in trading chart directly. */
   onOpenChart?: (symbol: string, exchange: string, interval: string) => void
+  /** Optional handler to open an archived run inside the Backtest Workspace Stress Test tab. */
+  onOpenStressTest?: (run: ArchivedBacktestDetail) => void
+  /** Optional handler to open the strategy's `.oscript` source code in the Scripts editor. */
+  onOpenScriptSource?: (
+    file: string,
+    target?: { symbol: string; exchange: string; interval?: string } | null
+  ) => void
 }
 
 type InspectorTab = 'equity' | 'drawdown' | 'trades' | 'inputs' | 'notes'
@@ -69,6 +81,8 @@ export function BacktestArchiveView({
   refreshSignal = 0,
   onSelectTrade,
   onOpenChart,
+  onOpenStressTest,
+  onOpenScriptSource,
 }: Props) {
   const [filters, setFilters] = useState<ArchiveFilters>({
     pnl: 'all',
@@ -86,8 +100,9 @@ export function BacktestArchiveView({
   const [detailLoading, setDetailLoading] = useState(false)
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('equity')
 
-  const [compareIds, setCompareIds] = useState<string[]>([])
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [showCompare, setShowCompare] = useState(false)
+  const [bulkBusy, setBulkBusy] = useState(false)
 
   const [tradesModalRun, setTradesModalRun] = useState<ArchivedBacktestDetail | null>(null)
   const [notesDraft, setNotesDraft] = useState('')
@@ -173,12 +188,70 @@ export function BacktestArchiveView({
   const handleDelete = async (runId: string) => {
     try {
       await backtestArchiveApi.deleteRun(runId)
-      setCompareIds((ids) => ids.filter((id) => id !== runId))
+      setSelectedIds((ids) => ids.filter((id) => id !== runId))
       if (selectedId === runId) setSelectedId(null)
       void loadList()
     } catch {
       // ignore
     }
+  }
+
+  const openStressForRun = async (runId: string) => {
+    if (!onOpenStressTest) {
+      window.location.href = `/stress-test?archiveId=${encodeURIComponent(runId)}`
+      return
+    }
+    if (detail && detail.id === runId) {
+      onOpenStressTest(detail)
+      return
+    }
+    try {
+      const loaded = await backtestArchiveApi.getRun(runId)
+      onOpenStressTest(loaded)
+    } catch {
+      // ignore
+    }
+  }
+
+  const handleBulkPin = async () => {
+    if (selectedIds.length === 0) return
+    setBulkBusy(true)
+    try {
+      const picked = runs.filter((r) => selectedIds.includes(r.id))
+      const allPinned = picked.length > 0 && picked.every((r) => r.isFavorite)
+      await Promise.all(
+        selectedIds.map((id) => backtestArchiveApi.updateRun(id, { isFavorite: !allPinned }))
+      )
+      void loadList()
+    } finally {
+      setBulkBusy(false)
+    }
+  }
+
+  const handleBulkDelete = async () => {
+    if (selectedIds.length === 0) return
+    setBulkBusy(true)
+    try {
+      await Promise.all(selectedIds.map((id) => backtestArchiveApi.deleteRun(id)))
+      if (selectedId && selectedIds.includes(selectedId)) setSelectedId(null)
+      setSelectedIds([])
+      setShowCompare(false)
+      void loadList()
+    } finally {
+      setBulkBusy(false)
+    }
+  }
+
+  const handleBulkExport = () => {
+    const picked = runs.filter((r) => selectedIds.includes(r.id))
+    if (picked.length === 0) return
+    const blob = new Blob([JSON.stringify(picked, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = `openalgo-backtests-${picked.length}.json`
+    anchor.click()
+    URL.revokeObjectURL(url)
   }
 
   const handleSaveNotes = async () => {
@@ -223,9 +296,10 @@ export function BacktestArchiveView({
   }
 
   const comparedRuns = useMemo(
-    () => runs.filter((r) => compareIds.includes(r.id)),
-    [runs, compareIds]
+    () => runs.filter((r) => selectedIds.includes(r.id)).slice(0, 4),
+    [runs, selectedIds]
   )
+  const allVisibleSelected = runs.length > 0 && runs.every((r) => selectedIds.includes(r.id))
 
   const hasActiveFilters = Boolean(
     filters.security ||
@@ -266,260 +340,344 @@ export function BacktestArchiveView({
   )
 
   return (
-    <div className={cn('flex min-h-0 flex-1 flex-col gap-3', compact ? 'text-xs' : 'text-sm')}>
-      {/* Filter Controls */}
-      <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-card/50 p-2.5">
-        {/* Search */}
-        <div className="relative min-w-[180px] flex-1 max-w-xs">
-          <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-muted-foreground" />
+    <div className={cn('flex min-h-0 flex-1 flex-col gap-2', compact ? 'text-xs' : 'text-xs')}>
+      {/* Filter Controls + Compact KPI Summary Pills & Bulk Actions */}
+      <div className="flex flex-col gap-1.5 rounded border border-border bg-card/50 p-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Search */}
+          <div className="relative min-w-[160px] flex-1 max-w-xs">
+            <Search className="pointer-events-none absolute top-1.5 left-2 h-3.5 w-3.5 text-muted-foreground" />
+            <input
+              type="text"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Search symbol, strategy, notes..."
+              className="h-7 w-full rounded border border-border bg-background pr-6 pl-7 text-[11px] focus:outline-none focus:ring-1 focus:ring-ring"
+            />
+            {searchInput && (
+              <button
+                type="button"
+                onClick={() => setSearchInput('')}
+                className="absolute top-1.5 right-1.5 text-muted-foreground hover:text-foreground"
+                aria-label="Clear search"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* Security / Underlying */}
+          <select
+            aria-label="Filter by security"
+            className="h-7 rounded border border-border bg-background px-1.5 text-[11px]"
+            value={filters.security ?? ''}
+            onChange={(e) => setFilters((f) => ({ ...f, security: e.target.value || undefined }))}
+          >
+            <option value="">All Securities</option>
+            {(facets?.underlyings ?? []).length > 0 && (
+              <optgroup label="Underlying Groups">
+                {facets?.underlyings.map((u) => (
+                  <option key={`u-${u}`} value={u}>
+                    {u} (all contracts)
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {(facets?.symbols ?? []).length > 0 && (
+              <optgroup label="Exact Contracts / Symbols">
+                {facets?.symbols.map((s) => (
+                  <option key={`s-${s}`} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+
+          {/* Strategy */}
+          <select
+            aria-label="Filter by strategy"
+            className="h-7 rounded border border-border bg-background px-1.5 text-[11px]"
+            value={filters.strategy ?? ''}
+            onChange={(e) => setFilters((f) => ({ ...f, strategy: e.target.value || undefined }))}
+          >
+            <option value="">All Strategies</option>
+            {facets?.strategies.map((st) => (
+              <option key={st} value={st}>
+                {st}
+              </option>
+            ))}
+          </select>
+
+          {/* P&L Segmented Filter */}
+          <div
+            role="group"
+            aria-label="Filter by profit or loss"
+            className="flex h-7 items-center gap-0.5 rounded border border-border bg-background p-0.5"
+          >
+            {(
+              [
+                { id: 'all', label: 'All' },
+                { id: 'profit', label: 'Profit' },
+                { id: 'loss', label: 'Loss' },
+                { id: 'breakeven', label: 'Flat' },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setFilters((f) => ({ ...f, pnl: item.id }))}
+                className={cn(
+                  'h-5.5 rounded px-1.5 text-[11px] transition-colors',
+                  (filters.pnl ?? 'all') === item.id
+                    ? item.id === 'profit'
+                      ? 'bg-emerald-500/20 font-medium text-emerald-500'
+                      : item.id === 'loss'
+                        ? 'bg-destructive/20 font-medium text-destructive'
+                        : 'bg-accent font-medium text-foreground'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Interval */}
+          <select
+            aria-label="Filter by interval"
+            className="h-7 rounded border border-border bg-background px-1.5 text-[11px]"
+            value={filters.interval ?? ''}
+            onChange={(e) => setFilters((f) => ({ ...f, interval: e.target.value || undefined }))}
+          >
+            <option value="">All TF</option>
+            {facets?.intervals.map((iv) => (
+              <option key={iv} value={iv}>
+                {iv}
+              </option>
+            ))}
+          </select>
+
+          {/* Min Win Rate */}
           <input
-            type="text"
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Search symbol, strategy, notes, tags..."
-            className="h-8 w-full rounded border border-border bg-background pr-7 pl-8 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
+            type="number"
+            min={0}
+            max={100}
+            placeholder="Win%"
+            value={filters.minWinRate ? String(Math.round(Number(filters.minWinRate) * 100)) : ''}
+            onChange={(e) => {
+              const raw = e.target.value.trim()
+              setFilters((f) => ({
+                ...f,
+                minWinRate: raw === '' ? undefined : String(Number(raw) / 100),
+              }))
+            }}
+            className="h-7 w-16 rounded border border-border bg-background px-1.5 text-[11px]"
+            title="Minimum Win Rate (%)"
           />
-          {searchInput && (
-            <button
-              type="button"
-              onClick={() => setSearchInput('')}
-              className="absolute top-2 right-2 text-muted-foreground hover:text-foreground"
-              aria-label="Clear search"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
 
-        {/* Security / Underlying */}
-        <select
-          aria-label="Filter by security"
-          className="h-8 rounded border border-border bg-background px-2 text-xs"
-          value={filters.security ?? ''}
-          onChange={(e) => setFilters((f) => ({ ...f, security: e.target.value || undefined }))}
-        >
-          <option value="">All Securities</option>
-          {(facets?.underlyings ?? []).length > 0 && (
-            <optgroup label="Underlying Groups">
-              {facets?.underlyings.map((u) => (
-                <option key={`u-${u}`} value={u}>
-                  {u} (all contracts)
-                </option>
-              ))}
-            </optgroup>
-          )}
-          {(facets?.symbols ?? []).length > 0 && (
-            <optgroup label="Exact Contracts / Symbols">
-              {facets?.symbols.map((s) => (
-                <option key={`s-${s}`} value={s}>
-                  {s}
-                </option>
-              ))}
-            </optgroup>
-          )}
-        </select>
-
-        {/* Strategy */}
-        <select
-          aria-label="Filter by strategy"
-          className="h-8 rounded border border-border bg-background px-2 text-xs"
-          value={filters.strategy ?? ''}
-          onChange={(e) => setFilters((f) => ({ ...f, strategy: e.target.value || undefined }))}
-        >
-          <option value="">All Strategies</option>
-          {facets?.strategies.map((st) => (
-            <option key={st} value={st}>
-              {st}
-            </option>
-          ))}
-        </select>
-
-        {/* P&L Segmented Filter */}
-        <div
-          role="group"
-          aria-label="Filter by profit or loss"
-          className="flex h-8 items-center gap-0.5 rounded border border-border bg-background p-0.5"
-        >
-          {(
-            [
-              { id: 'all', label: 'All P&L' },
-              { id: 'profit', label: 'Profit' },
-              { id: 'loss', label: 'Loss' },
-              { id: 'breakeven', label: 'Flat' },
-            ] as const
-          ).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setFilters((f) => ({ ...f, pnl: item.id }))}
-              className={cn(
-                'h-6.5 rounded px-2 text-[11px] transition-colors',
-                (filters.pnl ?? 'all') === item.id
-                  ? item.id === 'profit'
-                    ? 'bg-emerald-500/20 font-medium text-emerald-500'
-                    : item.id === 'loss'
-                      ? 'bg-destructive/20 font-medium text-destructive'
-                      : 'bg-accent font-medium text-foreground'
-                  : 'text-muted-foreground hover:text-foreground'
-              )}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Interval */}
-        <select
-          aria-label="Filter by interval"
-          className="h-8 rounded border border-border bg-background px-2 text-xs"
-          value={filters.interval ?? ''}
-          onChange={(e) => setFilters((f) => ({ ...f, interval: e.target.value || undefined }))}
-        >
-          <option value="">All Timeframes</option>
-          {facets?.intervals.map((iv) => (
-            <option key={iv} value={iv}>
-              {iv}
-            </option>
-          ))}
-        </select>
-
-        {/* Min Win Rate */}
-        <input
-          type="number"
-          min={0}
-          max={100}
-          placeholder="Min Win%"
-          value={filters.minWinRate ? String(Math.round(Number(filters.minWinRate) * 100)) : ''}
-          onChange={(e) => {
-            const raw = e.target.value.trim()
-            setFilters((f) => ({
-              ...f,
-              minWinRate: raw === '' ? undefined : String(Number(raw) / 100),
-            }))
-          }}
-          className="h-8 w-22 rounded border border-border bg-background px-2 text-xs"
-          title="Minimum Win Rate (%)"
-        />
-
-        {/* Favorites toggle */}
-        <button
-          type="button"
-          onClick={() => setFilters((f) => ({ ...f, favorites: !f.favorites }))}
-          className={cn(
-            'inline-flex h-8 items-center gap-1 rounded border border-border px-2.5 text-xs',
-            filters.favorites
-              ? 'border-amber-500/50 bg-amber-500/15 text-amber-400'
-              : 'text-muted-foreground hover:bg-accent'
-          )}
-        >
-          <Star className={cn('h-3.5 w-3.5', filters.favorites && 'fill-current')} />
-          Pinned
-        </button>
-
-        {compareIds.length >= 2 && (
+          {/* Favorites toggle */}
           <button
             type="button"
-            onClick={() => setShowCompare((v) => !v)}
+            onClick={() => setFilters((f) => ({ ...f, favorites: !f.favorites }))}
             className={cn(
-              'inline-flex h-8 items-center gap-1 rounded border px-2.5 text-xs font-medium',
-              showCompare
-                ? 'border-primary bg-primary/15 text-primary'
-                : 'border-border hover:bg-accent'
+              'inline-flex h-7 items-center gap-1 rounded border border-border px-2 text-[11px]',
+              filters.favorites
+                ? 'border-amber-500/50 bg-amber-500/15 text-amber-400'
+                : 'text-muted-foreground hover:bg-accent'
             )}
           >
-            <BarChart2 className="h-3.5 w-3.5" />
-            Compare ({compareIds.length})
+            <Star className={cn('h-3 w-3', filters.favorites && 'fill-current')} />
+            Pinned
           </button>
-        )}
 
-        {hasActiveFilters && (
-          <button
-            type="button"
-            onClick={clearFilters}
-            className="h-8 rounded border border-border px-2.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            Reset
-          </button>
-        )}
-
-        <div className="ml-auto flex items-center gap-1.5">
-          {dedupNotice && (
-            <span className="text-[11px] text-muted-foreground">{dedupNotice}</span>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="h-7 rounded border border-border px-2 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              Reset
+            </button>
           )}
-          <button
-            type="button"
-            onClick={() => void handleDeduplicate()}
-            className="inline-flex h-8 items-center gap-1 rounded border border-border px-2.5 text-xs hover:bg-accent"
-            title="Remove exact duplicate backtests from archive"
-          >
-            Deduplicate
-          </button>
-          <button
-            type="button"
-            onClick={() => void loadList()}
-            className="inline-flex h-8 items-center gap-1 rounded border border-border px-2.5 text-xs hover:bg-accent"
-            title="Refresh archive"
-          >
-            <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
-            Refresh
-          </button>
+        </div>
+
+        {/* Compact KPI Summary Chips + Checked Checklist Actions + Utility Buttons */}
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-1.5 text-[11px]">
+          {aggregates && (
+            <div className="flex flex-wrap items-center gap-1">
+              <span
+                className="inline-flex h-6 items-center gap-1 rounded border border-border bg-background px-2 font-mono text-[10px]"
+                title={`${aggregates.profitableRuns}W · ${aggregates.losingRuns}L · ${aggregates.breakevenRuns}F`}
+              >
+                <span className="font-sans text-muted-foreground">Runs</span>
+                <span className="font-semibold">{aggregates.totalRuns}</span>
+                <span className="text-muted-foreground">
+                  ({aggregates.profitableRuns}W/{aggregates.losingRuns}L)
+                </span>
+              </span>
+              <span
+                className="inline-flex h-6 items-center gap-1 rounded border border-border bg-background px-2 font-mono text-[10px]"
+                title="Combined Net P&L across matching runs"
+              >
+                <span className="font-sans text-muted-foreground">Combined</span>
+                <span
+                  className={cn(
+                    'font-semibold',
+                    aggregates.totalNetProfit >= 0 ? 'text-emerald-500' : 'text-destructive'
+                  )}
+                >
+                  {safeMoney(aggregates.totalNetProfit)}
+                </span>
+              </span>
+              <span
+                className="inline-flex h-6 items-center gap-1 rounded border border-border bg-background px-2 font-mono text-[10px]"
+                title={`Avg Return ${safePercent(aggregates.avgReturnPercent)}`}
+              >
+                <span className="font-sans text-muted-foreground">Avg</span>
+                <span
+                  className={cn(
+                    'font-semibold',
+                    aggregates.avgNetProfit >= 0 ? 'text-emerald-500' : 'text-destructive'
+                  )}
+                >
+                  {safeMoney(aggregates.avgNetProfit)}
+                </span>
+              </span>
+              <span className="inline-flex h-6 items-center gap-1 rounded border border-border bg-background px-2 font-mono text-[10px]">
+                <span className="font-sans text-muted-foreground">Win</span>
+                <span className="font-semibold">{safeWinRate(aggregates.avgWinRate)}</span>
+              </span>
+              {aggregates.bestRun && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedId(aggregates.bestRun!.id)}
+                  className="inline-flex h-6 items-center gap-1 rounded border border-border bg-background px-2 font-mono text-[10px] hover:bg-accent"
+                  title={`${aggregates.bestRun.symbol} · ${aggregates.bestRun.strategyFile}`}
+                >
+                  <span className="font-sans text-muted-foreground">Best</span>
+                  <span className="font-semibold text-emerald-500">
+                    {safeMoney(aggregates.bestRun.netProfit)}
+                  </span>
+                </button>
+              )}
+              {aggregates.worstRun && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedId(aggregates.worstRun!.id)}
+                  className="inline-flex h-6 items-center gap-1 rounded border border-border bg-background px-2 font-mono text-[10px] hover:bg-accent"
+                  title={`${aggregates.worstRun.symbol} · ${aggregates.worstRun.strategyFile}`}
+                >
+                  <span className="font-sans text-muted-foreground">Worst</span>
+                  <span
+                    className={cn(
+                      'font-semibold',
+                      aggregates.worstRun.netProfit < 0 && 'text-destructive'
+                    )}
+                  >
+                    {safeMoney(aggregates.worstRun.netProfit)}
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Contextual Actions when rows are checked */}
+          {selectedIds.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1 rounded border border-primary/40 bg-primary/5 px-1.5 py-0.5">
+              <span className="px-1 text-[10px] font-medium text-primary">
+                {selectedIds.length} checked:
+              </span>
+              {selectedIds.length === 1 && (
+                <button
+                  type="button"
+                  onClick={() => void openStressForRun(selectedIds[0])}
+                  className="inline-flex h-5.5 items-center gap-1 rounded bg-primary px-2 text-[10px] font-medium text-primary-foreground hover:bg-primary/90"
+                >
+                  <Activity className="h-3 w-3" />
+                  Stress Test
+                </button>
+              )}
+              {selectedIds.length >= 2 && (
+                <button
+                  type="button"
+                  onClick={() => setShowCompare((v) => !v)}
+                  className={cn(
+                    'inline-flex h-5.5 items-center gap-1 rounded border px-2 text-[10px] font-medium',
+                    showCompare
+                      ? 'border-primary bg-primary text-primary-foreground'
+                      : 'border-border bg-background hover:bg-accent'
+                  )}
+                  title={selectedIds.length > 4 ? 'Compares first 4 checked runs' : undefined}
+                >
+                  <BarChart2 className="h-3 w-3" />
+                  Compare ({Math.min(4, selectedIds.length)})
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => void handleBulkPin()}
+                className="inline-flex h-5.5 items-center gap-1 rounded border border-border bg-background px-1.5 text-[10px] hover:bg-accent disabled:opacity-50"
+              >
+                <Star className="h-3 w-3" />
+                Pin
+              </button>
+              <button
+                type="button"
+                onClick={handleBulkExport}
+                className="inline-flex h-5.5 items-center gap-1 rounded border border-border bg-background px-1.5 text-[10px] hover:bg-accent"
+              >
+                <Download className="h-3 w-3" />
+                Export
+              </button>
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => void handleBulkDelete()}
+                className="inline-flex h-5.5 items-center gap-1 rounded border border-destructive/40 bg-background px-1.5 text-[10px] text-destructive hover:bg-destructive/15 disabled:opacity-50"
+              >
+                <Trash2 className="h-3 w-3" />
+                Delete
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedIds([])
+                  setShowCompare(false)
+                }}
+                className="px-1 text-[10px] text-muted-foreground hover:text-foreground"
+                aria-label="Clear checked runs"
+              >
+                Clear
+              </button>
+            </div>
+          )}
+
+          <div className="ml-auto flex items-center gap-1">
+            {dedupNotice && (
+              <span className="text-[10px] text-muted-foreground">{dedupNotice}</span>
+            )}
+            <button
+              type="button"
+              onClick={() => void handleDeduplicate()}
+              className="inline-flex h-6 items-center gap-1 rounded border border-border px-2 text-[11px] hover:bg-accent"
+              title="Remove exact duplicate backtests from archive"
+            >
+              Deduplicate
+            </button>
+            <button
+              type="button"
+              onClick={() => void loadList()}
+              className="inline-flex h-6 items-center gap-1 rounded border border-border px-2 text-[11px] hover:bg-accent"
+              title="Refresh archive"
+            >
+              <RefreshCw className={cn('h-3 w-3', loading && 'animate-spin')} />
+              Refresh
+            </button>
+          </div>
         </div>
       </div>
-
-      {/* Aggregates Strip */}
-      {aggregates && (
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-          <StatTile
-            label="Matching Runs"
-            value={`${aggregates.totalRuns}`}
-            sub={`${aggregates.profitableRuns}W · ${aggregates.losingRuns}L · ${aggregates.breakevenRuns}F`}
-          />
-          <StatTile
-            label="Combined Net P&L"
-            value={safeMoney(aggregates.totalNetProfit)}
-            tone={aggregates.totalNetProfit >= 0 ? 'good' : 'bad'}
-          />
-          <StatTile
-            label="Avg Net P&L"
-            value={safeMoney(aggregates.avgNetProfit)}
-            tone={aggregates.avgNetProfit >= 0 ? 'good' : 'bad'}
-            sub={`Avg Return ${safePercent(aggregates.avgReturnPercent)}`}
-          />
-          <StatTile
-            label="Avg Win Rate"
-            value={safeWinRate(aggregates.avgWinRate)}
-            sub={`${aggregates.totalTrades.toLocaleString()} total trades`}
-          />
-          <StatTile
-            label="Best Run"
-            value={aggregates.bestRun ? safeMoney(aggregates.bestRun.netProfit) : '-'}
-            tone={
-              aggregates.bestRun && aggregates.bestRun.netProfit >= 0 ? 'good' : 'plain'
-            }
-            sub={
-              aggregates.bestRun
-                ? `${aggregates.bestRun.symbol} · ${aggregates.bestRun.strategyFile}`
-                : undefined
-            }
-            onClick={
-              aggregates.bestRun ? () => setSelectedId(aggregates.bestRun!.id) : undefined
-            }
-          />
-          <StatTile
-            label="Worst Run"
-            value={aggregates.worstRun ? safeMoney(aggregates.worstRun.netProfit) : '-'}
-            tone={aggregates.worstRun && aggregates.worstRun.netProfit < 0 ? 'bad' : 'plain'}
-            sub={
-              aggregates.worstRun
-                ? `${aggregates.worstRun.symbol} · ${aggregates.worstRun.strategyFile}`
-                : undefined
-            }
-            onClick={
-              aggregates.worstRun ? () => setSelectedId(aggregates.worstRun!.id) : undefined
-            }
-          />
-        </div>
-      )}
 
       {/* Side-by-Side Compare Strip */}
       {showCompare && comparedRuns.length >= 2 && (
@@ -532,7 +690,7 @@ export function BacktestArchiveView({
               type="button"
               onClick={() => {
                 setShowCompare(false)
-                setCompareIds([])
+                setSelectedIds([])
               }}
               className="text-xs text-muted-foreground hover:text-foreground"
             >
@@ -569,6 +727,33 @@ export function BacktestArchiveView({
                       (r: ArchivedBacktestSummary) =>
                         r.profitFactor !== null ? r.profitFactor.toFixed(2) : '-',
                     ],
+                    [
+                      'Avg Win / Loss',
+                      (r: ArchivedBacktestSummary) => {
+                        const m = computeBacktestMetrics({ summary: r.summary })
+                        return `${safeMoney(m.averageWin, r.currency)} / ${safeMoney(m.averageLoss, r.currency)}`
+                      },
+                    ],
+                    [
+                      'Sharpe Ratio',
+                      (r: ArchivedBacktestSummary) => {
+                        const m = computeBacktestMetrics({ summary: r.summary })
+                        return m.sharpeRatio !== null ? m.sharpeRatio.toFixed(2) : '-'
+                      },
+                    ],
+                    [
+                      'Recovery Factor',
+                      (r: ArchivedBacktestSummary) => {
+                        const m = computeBacktestMetrics({
+                          summary: {
+                            ...r.summary,
+                            netProfit: r.netProfit,
+                            maxDrawdown: r.maxDrawdown,
+                          },
+                        })
+                        return m.recoveryFactor !== null ? m.recoveryFactor.toFixed(2) : '-'
+                      },
+                    ],
                     ['Max Drawdown', (r: ArchivedBacktestSummary) => safeMoney(r.maxDrawdown, r.currency)],
                     [
                       'Range',
@@ -600,36 +785,43 @@ export function BacktestArchiveView({
       {/* Main Split: Archive Table + Selected Run Inspector */}
       <div
         className={cn(
-          'grid min-h-0 flex-1 gap-3',
+          'grid min-h-0 flex-1 gap-2',
           compact ? 'grid-cols-1 lg:grid-cols-12' : 'grid-cols-1 xl:grid-cols-12'
         )}
       >
         {/* Left: Archived Runs Table */}
         <div
           className={cn(
-            'flex min-h-[240px] flex-col overflow-hidden rounded-md border border-border bg-card/30',
+            'flex min-h-[220px] flex-col overflow-hidden rounded border border-border bg-card/30',
             compact ? 'lg:col-span-7' : 'xl:col-span-7'
           )}
         >
           <div className="min-h-0 flex-1 overflow-auto">
-            <table className="w-full text-xs">
+            <table className="w-full text-[11px]">
               <thead className="sticky top-0 z-10 border-b border-border bg-muted/85 backdrop-blur">
                 <tr>
-                  <th className="w-7 px-2 py-2 text-center" title="Select to compare">
-                    Cmp
+                  <th className="w-7 px-1.5 py-1.5 text-center" title="Select all visible runs">
+                    <input
+                      type="checkbox"
+                      checked={allVisibleSelected}
+                      onChange={(e) =>
+                        setSelectedIds(e.target.checked ? runs.map((r) => r.id) : [])
+                      }
+                      aria-label="Select all archived runs"
+                    />
                   </th>
-                  <th className="w-7 px-1 py-2 text-center">★</th>
-                  <th className="px-2 py-2 text-left">{sortHeader('Ran', 'createdAt')}</th>
-                  <th className="px-2 py-2 text-left">{sortHeader('Security', 'symbol')}</th>
-                  <th className="px-2 py-2 text-left">{sortHeader('Strategy', 'strategyFile')}</th>
-                  <th className="px-2 py-2 text-center font-medium text-muted-foreground">TF</th>
-                  <th className="px-2 py-2 text-right">{sortHeader('Trades', 'tradeCount', true)}</th>
-                  <th className="px-2 py-2 text-right">{sortHeader('Win%', 'winRate', true)}</th>
-                  <th className="px-2 py-2 text-right">{sortHeader('Net P&L', 'netProfit', true)}</th>
-                  <th className="px-2 py-2 text-right">
+                  <th className="w-6 px-1 py-1.5 text-center">★</th>
+                  <th className="px-1.5 py-1.5 text-left">{sortHeader('Ran', 'createdAt')}</th>
+                  <th className="px-1.5 py-1.5 text-left">{sortHeader('Security', 'symbol')}</th>
+                  <th className="px-1.5 py-1.5 text-left">{sortHeader('Strategy', 'strategyFile')}</th>
+                  <th className="px-1.5 py-1.5 text-center font-medium text-muted-foreground">TF</th>
+                  <th className="px-1.5 py-1.5 text-right">{sortHeader('Trades', 'tradeCount', true)}</th>
+                  <th className="px-1.5 py-1.5 text-right">{sortHeader('Win%', 'winRate', true)}</th>
+                  <th className="px-1.5 py-1.5 text-right">{sortHeader('Net P&L', 'netProfit', true)}</th>
+                  <th className="px-1.5 py-1.5 text-right">
                     {sortHeader('Ret%', 'returnPercent', true)}
                   </th>
-                  <th className="px-2 py-2 text-right font-medium text-muted-foreground">
+                  <th className="px-1.5 py-1.5 text-right font-medium text-muted-foreground">
                     Actions
                   </th>
                 </tr>
@@ -646,7 +838,7 @@ export function BacktestArchiveView({
                 ) : (
                   runs.map((run) => {
                     const isSelected = run.id === selectedId
-                    const isCompared = compareIds.includes(run.id)
+                    const isChecked = selectedIds.includes(run.id)
                     return (
                       <tr
                         key={run.id}
@@ -657,26 +849,24 @@ export function BacktestArchiveView({
                         )}
                       >
                         <td
-                          className="px-2 py-1.5 text-center"
+                          className="px-1.5 py-1 text-center"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <input
                             type="checkbox"
-                            checked={isCompared}
+                            checked={isChecked}
                             onChange={(e) => {
-                              setCompareIds((prev) =>
+                              setSelectedIds((prev) =>
                                 e.target.checked
-                                  ? prev.length >= 4
-                                    ? prev
-                                    : [...prev, run.id]
+                                  ? [...prev, run.id]
                                   : prev.filter((id) => id !== run.id)
                               )
                             }}
-                            aria-label={`Compare ${run.symbol} ${run.strategyFile}`}
+                            aria-label={`Select ${run.symbol} ${run.strategyFile}`}
                           />
                         </td>
                         <td
-                          className="px-1 py-1.5 text-center"
+                          className="px-1 py-1 text-center"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <button
@@ -689,21 +879,21 @@ export function BacktestArchiveView({
                             aria-label={run.isFavorite ? 'Unpin run' : 'Pin run'}
                           >
                             <Star
-                              className={cn('h-3.5 w-3.5', run.isFavorite && 'fill-current')}
+                              className={cn('h-3 w-3', run.isFavorite && 'fill-current')}
                             />
                           </button>
                         </td>
-                        <td className="px-2 py-1.5 whitespace-nowrap text-[11px] text-muted-foreground">
+                        <td className="px-1.5 py-1 whitespace-nowrap text-[10px] text-muted-foreground">
                           {formatRanAt(run.createdAt)}
                         </td>
-                        <td className="px-2 py-1.5 font-sans">
-                          <div className="font-medium">{run.symbol}</div>
+                        <td className="px-1.5 py-1 font-sans">
+                          <div className="font-medium leading-tight">{run.symbol}</div>
                           <div className="text-[10px] text-muted-foreground">
                             {run.exchange} · {run.startDate} → {run.endDate}
                           </div>
                         </td>
-                        <td className="px-2 py-1.5 font-sans">
-                          <div className="max-w-[160px] truncate" title={run.strategyFile}>
+                        <td className="px-1.5 py-1 font-sans">
+                          <div className="max-w-[150px] truncate" title={run.strategyFile}>
                             {run.strategyFile}
                           </div>
                           {run.tags.length > 0 && (
@@ -712,12 +902,12 @@ export function BacktestArchiveView({
                             </div>
                           )}
                         </td>
-                        <td className="px-2 py-1.5 text-center">{run.interval}</td>
-                        <td className="px-2 py-1.5 text-right">{run.tradeCount}</td>
-                        <td className="px-2 py-1.5 text-right">{safeWinRate(run.winRate)}</td>
+                        <td className="px-1.5 py-1 text-center">{run.interval}</td>
+                        <td className="px-1.5 py-1 text-right">{run.tradeCount}</td>
+                        <td className="px-1.5 py-1 text-right">{safeWinRate(run.winRate)}</td>
                         <td
                           className={cn(
-                            'px-2 py-1.5 text-right font-semibold',
+                            'px-1.5 py-1 text-right font-semibold',
                             run.netProfit >= 0 ? 'text-emerald-500' : 'text-destructive'
                           )}
                         >
@@ -725,17 +915,43 @@ export function BacktestArchiveView({
                         </td>
                         <td
                           className={cn(
-                            'px-2 py-1.5 text-right',
+                            'px-1.5 py-1 text-right',
                             run.returnPercent >= 0 ? 'text-emerald-500' : 'text-destructive'
                           )}
                         >
                           {safePercent(run.returnPercent)}
                         </td>
                         <td
-                          className="px-2 py-1.5 text-right whitespace-nowrap"
+                          className="px-1.5 py-1 text-right whitespace-nowrap"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          <div className="inline-flex items-center gap-1">
+                          <div className="inline-flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              onClick={() => void openStressForRun(run.id)}
+                              className="rounded border border-border p-1 text-muted-foreground hover:bg-accent hover:text-primary"
+                              title="Open in Stress Test"
+                              aria-label="Open in Stress Test"
+                            >
+                              <Activity className="h-3 w-3" />
+                            </button>
+                            {onOpenScriptSource && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onOpenScriptSource(run.strategyFile, {
+                                    symbol: run.symbol,
+                                    exchange: run.exchange,
+                                    interval: run.interval,
+                                  })
+                                }
+                                className="rounded border border-border p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                                title="Open strategy source code"
+                                aria-label="Open strategy source code"
+                              >
+                                <Braces className="h-3 w-3" />
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => void openPopoutTradesFor(run.id)}
@@ -743,7 +959,7 @@ export function BacktestArchiveView({
                               title="Pop out trades table"
                               aria-label="Pop out trades table"
                             >
-                              <Table2 className="h-3.5 w-3.5" />
+                              <Table2 className="h-3 w-3" />
                             </button>
                             {onOpenChart ? (
                               <button
@@ -752,7 +968,7 @@ export function BacktestArchiveView({
                                 className="rounded border border-border p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
                                 title="Open symbol in chart"
                               >
-                                <ExternalLink className="h-3.5 w-3.5" />
+                                <ExternalLink className="h-3 w-3" />
                               </button>
                             ) : (
                               <a
@@ -760,7 +976,7 @@ export function BacktestArchiveView({
                                 className="rounded border border-border p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
                                 title="Open in Trading chart"
                               >
-                                <ExternalLink className="h-3.5 w-3.5" />
+                                <ExternalLink className="h-3 w-3" />
                               </a>
                             )}
                             <button
@@ -770,7 +986,7 @@ export function BacktestArchiveView({
                               title="Delete archived run"
                               aria-label="Delete archived run"
                             >
-                              <Trash2 className="h-3.5 w-3.5" />
+                              <Trash2 className="h-3 w-3" />
                             </button>
                           </div>
                         </td>
@@ -786,7 +1002,7 @@ export function BacktestArchiveView({
         {/* Right: Selected Run Inspector */}
         <div
           className={cn(
-            'flex min-h-[300px] flex-col gap-2.5 overflow-y-auto rounded-md border border-border bg-card/30 p-3',
+            'flex min-h-[260px] flex-col gap-2 overflow-y-auto rounded border border-border bg-card/30 p-2',
             compact ? 'lg:col-span-5' : 'xl:col-span-5'
           )}
         >
@@ -800,72 +1016,81 @@ export function BacktestArchiveView({
             </div>
           ) : detail ? (
             <>
-              <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border pb-2">
+              <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border pb-1.5">
                 <div>
-                  <div className="font-semibold text-sm">
+                  <div className="font-semibold text-xs">
                     {detail.symbol}{' '}
-                    <span className="font-mono text-xs text-muted-foreground">
+                    <span className="font-mono text-[11px] text-muted-foreground">
                       {detail.exchange} · {detail.interval}
                     </span>
                   </div>
-                  <div className="text-xs text-muted-foreground">
+                  <div className="text-[11px] text-muted-foreground">
                     {detail.strategyFile} · {detail.startDate} → {detail.endDate} (
                     {detail.barCount.toLocaleString()} bars)
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setTradesModalRun(detail)}
-                  className="inline-flex h-7 items-center gap-1.5 rounded border border-border bg-accent/50 px-2.5 text-xs font-medium hover:bg-accent"
-                >
-                  <Table2 className="h-3.5 w-3.5" />
-                  Pop-out Trades ({detail.trades.length})
-                </button>
+                <div className="flex items-center gap-1">
+                  {onOpenScriptSource && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenScriptSource(detail.strategyFile, {
+                          symbol: detail.symbol,
+                          exchange: detail.exchange,
+                          interval: detail.interval,
+                        })
+                      }
+                      className="inline-flex h-6 items-center gap-1 rounded border border-border px-2 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                      title="Open strategy source code in editor"
+                    >
+                      <Braces className="h-3 w-3" />
+                      Source
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void openStressForRun(detail.id)}
+                    className="inline-flex h-6 items-center gap-1 rounded bg-primary px-2 text-[11px] font-medium text-primary-foreground hover:bg-primary/90"
+                  >
+                    <Activity className="h-3 w-3" />
+                    Stress Test
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTradesModalRun(detail)}
+                    className="inline-flex h-6 items-center gap-1 rounded border border-border bg-accent/50 px-2 text-[11px] font-medium hover:bg-accent"
+                  >
+                    <Table2 className="h-3 w-3" />
+                    Trades ({detail.trades.length})
+                  </button>
+                </div>
               </div>
 
-              {/* Metrics Grid */}
-              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-                <StatTile
-                  label="Net Profit"
-                  value={safeMoney(detail.netProfit, detail.currency)}
-                  tone={detail.netProfit >= 0 ? 'good' : 'bad'}
-                />
-                <StatTile
-                  label="Return"
-                  value={safePercent(detail.returnPercent)}
-                  tone={detail.returnPercent >= 0 ? 'good' : 'bad'}
-                />
-                <StatTile
-                  label="Win Rate"
-                  value={safeWinRate(detail.winRate)}
-                  sub={`${detail.tradeCount} trades`}
-                />
-                <StatTile
-                  label="Max Drawdown"
-                  value={safeMoney(detail.maxDrawdown, detail.currency)}
-                  tone="bad"
-                />
-                <StatTile
-                  label="Profit Factor"
-                  value={detail.profitFactor !== null ? detail.profitFactor.toFixed(2) : '-'}
-                />
-                <StatTile
-                  label="Expectancy"
-                  value={
-                    detail.expectancy !== null ? safeMoney(detail.expectancy, detail.currency) : '-'
-                  }
-                />
-                <StatTile
-                  label="Gross Profit"
-                  value={safeMoney(detail.grossProfit, detail.currency)}
-                  tone="good"
-                />
-                <StatTile
-                  label="Gross Loss"
-                  value={safeMoney(detail.grossLoss, detail.currency)}
-                  tone="bad"
-                />
-              </div>
+              {/* Consolidated Metrics Table */}
+              <BacktestMetricsTable
+                metrics={computeBacktestMetrics({
+                  summary: {
+                    ...detail.summary,
+                    capital: detail.capital ?? detail.summary?.capital,
+                    currency: detail.currency,
+                    netProfit: detail.netProfit,
+                    returnPercent: detail.returnPercent,
+                    grossProfit: detail.grossProfit,
+                    grossLoss: detail.grossLoss,
+                    tradeCount: detail.tradeCount,
+                    winRate: detail.winRate,
+                    profitFactor: detail.profitFactor,
+                    expectancy: detail.expectancy,
+                    maxDrawdown: detail.maxDrawdown,
+                    maxDrawdownPercent: detail.maxDrawdownPercent,
+                    maxRunUp: detail.maxRunUp,
+                    barCount: detail.barCount,
+                  },
+                  trades: detail.trades,
+                  equity: detail.equity,
+                  timeZone: String(detail.instrument?.timezone ?? 'Asia/Kolkata'),
+                })}
+              />
 
               {/* Inspector Tabs */}
               <div className="flex items-center gap-1 border-b border-border pb-1.5">
@@ -1072,46 +1297,5 @@ export function BacktestArchiveView({
         />
       )}
     </div>
-  )
-}
-
-function StatTile({
-  label,
-  value,
-  sub,
-  tone = 'plain',
-  onClick,
-}: {
-  label: string
-  value: string
-  sub?: string
-  tone?: 'plain' | 'good' | 'bad'
-  onClick?: () => void
-}) {
-  const cls = cn(
-    'flex flex-col gap-0.5 rounded border border-border bg-card/40 px-2.5 py-2 text-left',
-    onClick && 'cursor-pointer hover:bg-accent/40'
-  )
-  const content = (
-    <>
-      <span className="text-[10px] uppercase tracking-wide text-muted-foreground">{label}</span>
-      <span
-        className={cn(
-          'font-mono text-sm font-semibold tabular-nums',
-          tone === 'good' && 'text-emerald-500',
-          tone === 'bad' && 'text-destructive'
-        )}
-      >
-        {value}
-      </span>
-      {sub && <span className="truncate text-[10px] text-muted-foreground">{sub}</span>}
-    </>
-  )
-  return onClick ? (
-    <button type="button" onClick={onClick} className={cls}>
-      {content}
-    </button>
-  ) : (
-    <div className={cls}>{content}</div>
   )
 }

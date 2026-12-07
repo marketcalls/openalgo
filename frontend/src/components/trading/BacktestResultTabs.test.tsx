@@ -124,6 +124,85 @@ describe('BacktestResultTabs', () => {
     expect(screen.getByText('75')).toBeInTheDocument()
     expect(screen.queryByText('150')).toBeNull()
   })
+
+  it('builds a complete backtest events JSON report with sizing outliers and exports on click', async () => {
+    const { buildBacktestEventsReport } = await import('@/lib/trading/backtestExportJson')
+    const mixedOutcome = outcome({
+      trades: [
+        {
+          index: 1,
+          side: 'long',
+          units: 400,
+          entryPrice: 120,
+          exitPrice: 125,
+          openedAt: 1789462800000,
+          closedAt: 1789462860000,
+          netProfit: 2000,
+        },
+        {
+          index: 2,
+          side: 'long',
+          units: 400,
+          entryPrice: 125,
+          exitPrice: 126,
+          openedAt: 1789462920000,
+          closedAt: 1789462980000,
+          netProfit: 400,
+        },
+        {
+          index: 3,
+          side: 'long',
+          units: 8,
+          entryPrice: 3500,
+          exitPrice: 3450,
+          openedAt: 1789463040000,
+          closedAt: 1789463100000,
+          netProfit: -400,
+        },
+      ],
+    })
+
+    const report = buildBacktestEventsReport(mixedOutcome, {
+      file: 'ema.oscript',
+      target: { symbol: 'NIFTY', exchange: 'NFO', interval: '5m' },
+      from: '2026-09-01',
+      to: '2026-09-15',
+      inputs: { fast: 9 },
+    })
+
+    expect(report.meta.file).toBe('ema.oscript')
+    expect(report.sizingAnalysis.minQty).toBe(8)
+    expect(report.sizingAnalysis.maxQty).toBe(400)
+    expect(report.sizingAnalysis.mostCommonQty).toBe(400)
+    expect(report.sizingAnalysis.anomalousQtyTrades).toHaveLength(1)
+    expect(report.sizingAnalysis.anomalousQtyTrades[0]).toMatchObject({
+      tradeIndex: 3,
+      qty: 8,
+      entryPrice: 3500,
+      notionalValue: 28000,
+    })
+    expect(report.events.length).toBeGreaterThanOrEqual(6)
+
+    const createUrl = vi.fn(() => 'blob:mock-url')
+    const revokeUrl = vi.fn()
+    vi.stubGlobal('URL', { createObjectURL: createUrl, revokeObjectURL: revokeUrl })
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+
+    render(
+      <BacktestResultTabs
+        outcome={mixedOutcome}
+        money={money}
+        exportContext={{ file: 'ema.oscript' }}
+      />
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Export backtest JSON' }))
+    expect(createUrl).toHaveBeenCalledTimes(1)
+    expect(clickSpy).toHaveBeenCalledTimes(1)
+    expect(revokeUrl).toHaveBeenCalledWith('blob:mock-url')
+
+    clickSpy.mockRestore()
+    vi.unstubAllGlobals()
+  })
 })
 
 describe('the line over each curve', () => {

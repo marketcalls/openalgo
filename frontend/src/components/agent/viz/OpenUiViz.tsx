@@ -141,13 +141,14 @@ export const OpenUiViz = memo(function OpenUiViz({
   className,
 }: OpenUiVizProps) {
   const mode = useThemeStore((state) => state.mode)
+  const resolvedMode = mode === 'light' ? 'light' : 'dark'
 
   // Nothing at all until there is something to parse. An empty wrapper would
   // otherwise reserve margins in the thread before the first token lands.
   if (!markup.trim()) return null
 
   return (
-    <ThemeProvider mode={mode} cssSelector={`.${OPENUI_SCOPE}`}>
+    <ThemeProvider mode={resolvedMode} cssSelector={`.${OPENUI_SCOPE}`}>
       <div className={cn(OPENUI_SCOPE, 'my-3 min-w-0', className)}>
         <OpenUiBoundary resetKey={markup}>
           <Renderer
