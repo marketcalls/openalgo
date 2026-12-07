@@ -124,6 +124,22 @@ ones most specific to this platform:
 - **Webhook tokens.** Flow and strategy webhook URLs are bearer credentials — anyone holding the URL can trigger the strategy.
 - **Pepper discipline.** Never hand-edit `API_KEY_PEPPER` on a populated database; it invalidates every password hash and encrypted token. Use `upgrade/rotate_pepper.py`.
 
+## What the reviews keep finding
+
+- **No key in a committed file.** Bruno collections, tests, examples and docs
+  carry an empty `apikey` or read `OPENALGO_API_KEY`. A key that was ever
+  committed stays in git history: it is revoked, not just deleted.
+- **Mask a secret on the full text before truncating or excerpting it**, in a
+  report, a log line or an error.
+- **Compare addresses parsed**, with `ipaddress`, every embedded IPv4 included
+  (`ipv4_mapped`, 6to4, NAT64), before any allow or deny decision.
+- **A token never rides in a query string**, where it reaches access logs,
+  browser history and `Referer`.
+- **Owner-only permissions are applied after migrations run**, so a database a
+  migration creates is not left world-readable.
+- **An exception's text never goes into a response body**; the trader reads a
+  sentence with the cause and the next action, and the log keeps the detail.
+
 ## Threat model this is calibrated to
 
 OpenAlgo is **single-user and self-hosted**: one user, one broker session per

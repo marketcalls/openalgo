@@ -328,6 +328,46 @@ as before. None of this shows on Windows: run `test/test_gthread_*.py` on Linux
   (`from turtle import position`) needs tkinter, which servers lack, and broke
   the order books of six XTS brokers.
 
+## What the reviews keep finding
+
+Most review findings on broker pull requests are one of these. Check each
+before asking for review; `references/hardening-and-verification.md` has the
+detail.
+
+- **A refusal is an error.** An order, modify or cancel the broker refuses
+  over HTTP 200 (`stat: Not_Ok`, `status: false`, an error code in the body)
+  returns an error with the broker's message, never success with a null order
+  id.
+- **A failed read is an error.** An order book, position book, holdings or
+  funds read that fails returns an error, never an empty list or zeros.
+  `close_all_positions` and `cancel_all_orders` report success only when the
+  read and every order succeeded, and list the ones that did not.
+- **Modify uses place's mapping.** One transform for order type, product and
+  market-protection price, called with a modify flag; never a second copy.
+- **An exchange the broker does not trade is refused** before a payload is
+  built. There is no default exchange.
+- **Numbers from the broker are parsed through one helper** that returns
+  `None` for null, blank, `"-"`, NaN and infinity. A field the broker did not
+  send stays absent, never `0`.
+- **The master contract is replaced, never emptied.** Download and build every
+  file first, then swap the rows in one transaction; a failed download keeps
+  the old table and records the failure (`references/master-contract.md`).
+- **Keys are read inside the function's error handling**, through one helper
+  that names the missing setting: never `os.getenv(...).split(...)` at import
+  or before a `try`.
+- **Client order ids come from `uuid4`**, cut to the broker's length, never
+  from the clock.
+- **No trace of the broker you copied.** After copying from a family member,
+  `grep -rni <that broker> broker/<name>/` finds nothing: no import, class,
+  logger name or string. `test/test_broker_plugin_boundaries.py` refuses an
+  import of another plugin outside the shared family modules.
+- **Timestamps are timezone-aware IST** before they are compared or sorted,
+  and intraday bars are anchored to the session open, not to UTC midnight.
+- **A reconnect cannot be undone by the client it replaced.** Every timer and
+  callback checks that its client is still the adapter's current one (a
+  generation counter or an identity check, as the Pocketful adapter does), and
+  a replaced client is disconnected and its thread joined (**`fd-audit`**).
+
 ## Detailed references — load the one for the phase you are in
 
 | Phase | Read |
