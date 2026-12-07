@@ -199,6 +199,7 @@ Scan NFO and MCX futures calendar spreads using near/far expiry pairs.
 
 ## Tips
 
+- The options tools write numbers the Indian way (1,23,456.78): prices to two decimals, strikes as listed, and open interest and GEX totals in lakh (L) and crore (Cr). A time is shown with its date on the Indian clock (07 Dec 2026, 10:15 IST).
 - Live analytics need the broker data each tool requests. Keep its WebSocket connected when the page streams prices; OI Range and history-based tools also use request/refresh workflows.
 - For missing data, check the page's server message, symbol/expiry, broker entitlement and feed status. For Historify, download the required daily histories first; it does not fetch missing local data automatically.
 - Use the **Strategy Builder** + **Strategy Portfolio** pair as your end-to-end workflow: design a strategy, save it to a watchlist, then execute the full basket with one click when conditions align.
