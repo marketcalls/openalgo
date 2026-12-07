@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import extensions
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -38,11 +39,9 @@ def publish(event: str, data: dict[str, Any] | None = None) -> None:
     a test that builds no app.
     """
     try:
-        from extensions import emit_from_any_thread, socketio
-
-        if socketio.server is None:
+        if extensions.socketio.server is None:
             return
-        emit_from_any_thread(event, data or {})
+        extensions.emit_from_any_thread(event, data or {})
     except Exception:
         logger.exception(f"Could not push {event}")
 
