@@ -62,7 +62,7 @@ import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import type { AgentEngineRequest } from '@/lib/agent/engineRequests'
 import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
-import { openingLine } from '@/lib/agent/openings'
+import { openingParts } from '@/lib/agent/openings'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { cn } from '@/lib/utils'
@@ -535,16 +535,24 @@ export const Message = memo(function Message({
 
   if (message.role === 'user' && message.origin) {
     const Icon = OPENING_ICONS[message.origin]
+    const { line, detail } = openingParts(message.origin, message.content)
     return (
       <div
-        className={cn(
-          'flex items-start justify-center gap-1.5 px-4 text-xs text-muted-foreground',
-          className
-        )}
+        className={cn('px-4 text-xs text-muted-foreground', className)}
         data-message-id={message.id}
       >
-        <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-        <span className="min-w-0 break-words">{openingLine(message.origin, message.content)}</span>
+        <div className="flex items-start justify-center gap-1.5">
+          <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+          <span className="min-w-0 break-words">{line}</span>
+        </div>
+        {detail ? (
+          <details className="mx-auto mt-1 max-w-[85%]">
+            <summary className="cursor-pointer text-center">What started it</summary>
+            <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted/60 p-2 font-mono text-[11px]">
+              {detail}
+            </pre>
+          </details>
+        ) : null}
       </div>
     )
   }
