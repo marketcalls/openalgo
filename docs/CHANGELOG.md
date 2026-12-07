@@ -13,8 +13,9 @@ fix, live in [docs/releases](releases/).
 - **A bot's panel has two tabs, Details and Journal.** The journal shows the
   bot's day beside the chat, under its mascot, instead of in a sheet over it.
   Journal in a bot's sidebar menu opens the panel on that tab.
-- **A chat named in the journal opens without closing the panel**, so you can
-  read the chat and go on through the day.
+- **A chat named in the journal opens beside the panel**, so you can read the
+  chat and go on through the day. On a phone, where the panel covers the chat,
+  opening a chat closes it.
 
 ## [2.0.4.1] - 2026-12-07
 
