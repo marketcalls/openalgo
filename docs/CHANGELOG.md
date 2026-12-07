@@ -6,6 +6,26 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
+## [Unreleased]
+
+### Agent: a bot can change its own name
+
+- **Ask a bot to change its name, and the sidebar and the chat header follow at
+  once.** It can change its one-line description the same way. Its instructions,
+  model, tools and trading stay yours to change in its panel.
+- **The built-in bot can be renamed too**, by asking it.
+- **Every bot is told its name and description in each chat**, so it answers to
+  the name you gave it.
+- **A bot's History marks the changes it made itself** with "by the bot".
+- **The sidebar and an open bot panel update when a bot changes** in another tab
+  or by the bot, without a reload.
+
+### Agent: archive a bot you are not using
+
+- **Archive is in a bot's sidebar menu**, before Delete. The bot leaves the
+  sidebar with every chat kept, and answers nothing until you restore it from
+  "archived" at the foot of the sidebar, where it can also be deleted.
+
 ## [2.0.4.1] - 2026-12-07
 
 ### Agent Engines and Bots Release
@@ -40,27 +60,11 @@ in again (Action needed below).
 - Broker fixes for Zerodha, Kotak, TradeSmart, HDFC Sky, AliceBlue, Delta
   Exchange, Flattrade, IIFL, Samco, Upstox and Zebu.
 
-### Agent: a bot can change its own name
-
-- **Ask a bot to change its name, and the sidebar and the chat header follow at
-  once.** It can change its one-line description the same way. Its instructions,
-  model, tools and trading stay yours to change in its panel.
-- **The built-in bot can be renamed too**, by asking it.
-- **Every bot is told its name and description in each chat**, so it answers to
-  the name you gave it.
-- **A bot's History marks the changes it made itself** with "by the bot".
-- **The sidebar and an open bot panel update when a bot changes** in another tab
-  or by the bot, without a reload.
-
 ### Agent: each bot has a menu in the sidebar
 
 - **Hover a bot in the sidebar and click "...", or right-click its row**, for
-  Edit profile, Memory, Journal, Archive and Delete. Delete asks first, and the
-  bot's chats stay, under the built-in bot. The "+" beside it still starts a
-  chat.
-- **Archive a bot you are not using.** It leaves the sidebar with every chat
-  kept, and answers nothing until you restore it from "archived" at the foot of
-  the sidebar, where it can also be deleted.
+  Edit profile, Memory, Journal and Delete. Delete asks first, and the bot's
+  chats stay, under the built-in bot. The "+" beside it still starts a chat.
 
 ### Agent: in the top bar
 
