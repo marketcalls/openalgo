@@ -10,6 +10,8 @@ What is the same as /python:
   copied alone into a folder of its own, and the host's resource limit
   bootstrap and limits, read from blueprints/python_strategy.py
 * Stop: SIGTERM to the process group, then a kill after the same grace period
+  (Linux and macOS). On Windows /python kills a strategy at once, so a
+  rehearsal there cannot exercise a graceful stop and reports a WARN
 
 What is different: REST calls go to a guard on 127.0.0.1 instead of straight to
 OpenAlgo. The guard forwards read-only calls (quotes, history, symbols,
@@ -52,14 +54,16 @@ READ_ONLY = {
     "funds", "orderbook", "tradebook", "positionbook", "holdings", "orderstatus",
     "openposition", "symbol", "search", "expiry", "instruments", "optionchain",
     "optiongreeks", "multioptiongreeks", "optionsymbol", "syntheticfuture", "margin",
-    "market/holidays", "market/timings", "gttorderbook", "ticker",
+    "market/holidays", "market/timings", "gttorderbook", "ticker", "charges",
+    "strategy/list", "strategy/status", "strategy/runs", "strategy/orders",
+    "strategy/events",
 }  # fmt: skip
 ORDER_CALLS = {
     "placeorder", "placesmartorder", "optionsorder", "optionsmultiorder", "basketorder",
     "splitorder", "modifyorder", "cancelorder", "cancelallorder", "closeposition",
     "placegttorder", "modifygttorder", "cancelgttorder",
 }  # fmt: skip
-MESSAGES = {"telegram/notify", "whatsapp/notify"}
+MESSAGES = {"telegram/notify", "whatsapp/notify", "discord/notify", "slack/notify"}
 
 
 class Guard:
@@ -318,7 +322,7 @@ def serve(guard: Guard) -> ThreadingHTTPServer:
 def calendar_exchange(path: Path) -> str:
     found = validator.settings(validator.ast.parse(path.read_text(encoding="utf-8")))
     exchange = str(found.get("EXCHANGE") or "NSE").upper()
-    return {"NSE_INDEX": "NSE", "BSE_INDEX": "BSE"}.get(exchange, exchange)
+    return validator.calendar_of(exchange)
 
 
 def main() -> int:
@@ -345,8 +349,8 @@ def main() -> int:
         )
         return 1
 
-    facts = _host.host_facts()
     base_env = _host.strategy_env()
+    facts = _host.host_facts(base_env)
     if not base_env.get("OPENALGO_API_KEY"):
         print("No API key: generate one at /apikey in OpenAlgo (or set OPENALGO_API_KEY).")
         return 1
@@ -428,7 +432,12 @@ def main() -> int:
     else:
         results.append(("PASS", f"ran {ran_for:.0f}s under /python's interpreter, folder, "
                         "environment and limits"))  # fmt: skip
-        if stop_seconds is None:
+        if not posix:
+            results.append(("WARN", "on Windows /python kills a strategy at once on Stop, as "
+                            "this rehearsal did, so the SIGTERM handler, CLOSE_ON_STOP and any "
+                            "last log line were not exercised; rehearse on Linux or macOS to "
+                            "check them"))  # fmt: skip
+        elif stop_seconds is None:
             results.append(("FAIL", f"did not stop within {facts['stop_grace_seconds']:.0f}s "
                             "of Stop and had to be killed, so nothing after Stop ran"))  # fmt: skip
         else:
