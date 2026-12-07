@@ -7,6 +7,7 @@ import {
   listWatches,
   type Watch,
 } from '@/api/agent'
+import { istTime } from '@/lib/agent/istTime'
 
 const NONE: Watch[] = []
 
@@ -20,6 +21,21 @@ export function priceText(value: number): string {
 /** `NIFTY at or above 24,450.00`. */
 export function watchCondition(watch: Watch): string {
   return `${watch.symbol} at or ${watch.condition} ${priceText(watch.level)}`
+}
+
+/** The words before a watch's note in the strip, for each kind and whether it ended unmet. */
+export function watchLead(watch: Watch, botName: string): string {
+  const ended = watch.status === 'expired'
+  if (watch.orderid !== null) {
+    return ended
+      ? `Order ${watch.orderid} was still open at ${istTime(watch.expires_at)}: `
+      : `${botName} watches order ${watch.orderid} (${watch.symbol}): `
+  }
+  if (ended) {
+    return `${watch.symbol} never got to ${priceText(watch.level)} by ${istTime(watch.expires_at)}: `
+  }
+  const seen = watch.last_price === null ? '' : `, last ${priceText(watch.last_price)}`
+  return `${botName} watches for ${watchCondition(watch)}${seen}: `
 }
 
 export interface UseWatchesResult {

@@ -277,10 +277,12 @@ Deleting the chat or the bot deletes its rows. See **Check-backs**.
 
 ### `ag_watch`
 
-One price a bot watches for in a chat: `user_id`, `bot_id`,
-`conversation_id` (indexed), `symbol`, `exchange`, `condition` (`above` or
-`below`, met at the level itself), `level`, `note`, `status` (`watching`,
-`fired`, `expired` or `cancelled`; indexed), `set_price` (when it was set),
+One price or order a bot watches in a chat: `user_id`, `bot_id`,
+`conversation_id` (indexed), `symbol`, `exchange`, `orderid` (indexed; set
+on an order watch only), `paper` (the order was read from the sandbox),
+`condition` (`above` or `below`, met at the level
+itself; `order` on an order watch), `level` (0 on an order watch), `note`,
+`status` (`watching`, `fired`, `expired` or `cancelled`; indexed), `set_price` (when it was set),
 `last_price` and `checked_at`, `fired_price` and `fired_words` (what it saw,
 which its turn's opening puts before the whole `note`), `expires_at` (UTC),
 `options`, `created_at`, `ended_at`. Deleting the chat or the bot deletes its
@@ -3161,13 +3163,14 @@ toolkit, chat surface only).
 model running, and the bot comes back to the chat when it is met
 (`services/agent/watches.py`, the `watch` toolkit, chat surface only).
 
-- **The tool**: `watch_price(symbol, exchange, when, note, days, cancel)`.
+- **The tools**: `watch_price(symbol, exchange, when, note, days, cancel)`,
+  and `watch_order` for an order (below).
   `when` is `above <price>` or `below <price>`, met at that price or past it.
   The pair must be listed; the tool reads the price now and refuses a level
   already met. A watch lasts 1 to 30 days (7 when not given). A chat holds at
   most 10, a bot 50 and a trader 100. A routine's run sets none.
-- **The prompt**: `PRICE WATCHES YOU SET IN THIS CHAT` (order 996) lists them
-  with the last price seen, and says they are not orders.
+- **The prompt**: `WATCHES YOU SET IN THIS CHAT` (order 996) lists them with
+  the last price seen, and says a watch places no order.
 - **The check**: each clock tick (every 15 seconds) first ends the watches
   past their time, then reads the prices of the rest with one
   `get_multiquotes` call per trader, through that trader's own API key. A pair
@@ -3182,6 +3185,39 @@ model running, and the bot comes back to the chat when it is met
 - **The page**: the watching ones and the ones that ended unmet sit above the
   composer with the check-backs, each with Stop (or Dismiss), read again on
   each `agent_watches` event. The opening shows as a quiet line.
+
+### Order watches
+
+"When my limit buy fills, place the stop": the order's own update brings the
+bot back (`services/agent/order_watches.py`).
+
+- **The tool**: `watch_order(order_id, note, days)` reads the order from
+  today's book through the turn's API key. It refuses an id not in the book,
+  an order already complete, rejected or cancelled (saying which), and a live
+  order whose broker sends OpenAlgo no order updates (no update adapter runs
+  for the trader), pointing to `check_back` instead; a paper order is always
+  watched, as the sandbox sends its own updates. A watch lasts 1 to 30 days,
+  1 when not given, and shares the price watches' limits, table and prompt
+  section. `watch_price`'s `cancel` drops either kind.
+- **The update**: one subscriber on the event bus's `order.update` topic, on
+  the critical lane, so an update is never shed under load. An update that
+  ends the order (`complete`, `rejected` or `cancelled`, as the broker spells
+  it) fires every watch on that order id whose `user_id` is the update's
+  `request_data.user_id`; an update with no owner fires nothing. Firing is the
+  price watch's: a check-back due at once, so the bot is back within one
+  clock tick. Its opening: `[Watch] Order <id> (<action> <quantity> <symbol>,
+  <exchange>) is complete: <filled> filled at <average price>. You watched it
+  for: <note>`, or `is rejected: <reason>`, or `is cancelled`.
+- **The races**: the subscriber remembers the last 500 endings it saw. The
+  tool stores the watch and then looks there, and the subscriber remembers an
+  ending before it reads the watches, so an update arriving while a watch is
+  set is caught by one side; firing claims the row, so never both.
+- **At start**: the clock reads each watched order once and fires the ones
+  that ended while OpenAlgo was not running. Nothing else polls the broker.
+  An order is read from the book the tool found it in: a paper bot's order
+  from the sandbox whatever the platform's mode, and a live order not at all
+  while the platform is in analyze mode, where its watch waits for the
+  order's update or the next start.
 
 | method | path | purpose |
 | --- | --- | --- |

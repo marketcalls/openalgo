@@ -1,5 +1,8 @@
 """Prices a bot watches for in a chat, checked by plain code with no model running.
 
+An order watch shares the table, the limits and the prompt section, but the
+order's own update fires it, not the clock.
+
 Each tick of the agent clock reads the price of every watch still watching,
 one quote call per trader, and fires the ones whose condition holds: the watch
 ends and a check-back due at once brings the bot back to its chat, so the turn
@@ -107,13 +110,13 @@ def section(conversation_id: int | None, user_id: str | None) -> prompts.PromptS
         return None
     return prompts.PromptSection(
         key=SECTION_KEY,
-        title="PRICE WATCHES YOU SET IN THIS CHAT",
+        title="WATCHES YOU SET IN THIS CHAT",
         body="\n".join(
             [
                 *(_line(row) for row in watching),
-                "Plain code checks these every 15 seconds and brings you back to this chat "
-                "when one is met. They are not orders. To drop one, call watch_price with "
-                "its number as cancel.",
+                "Plain code checks a price every 15 seconds, and an order's own update ends "
+                "its watch; either brings you back to this chat. A watch places no order. To "
+                "drop one, call watch_price with its number as cancel.",
             ]
         ),
         order=996,
@@ -122,13 +125,16 @@ def section(conversation_id: int | None, user_id: str | None) -> prompts.PromptS
 
 
 def _line(row: Mapping[str, object]) -> str:
+    until = check_backs.label(check_backs.stored_time(str(row["expires_at"])))
+    if row["orderid"]:
+        text = f"- #{row['id']} order {row['orderid']} ({row['symbol']}, {row['exchange']})"
+        return f"{text}, until it ends or {until}: {row['note']}"
     level = float(str(row["level"]))
     seen = row["last_price"]
     text = f"- #{row['id']} {row['symbol']} ({row['exchange']})"
     text += f" {describe(str(row['condition']), level)}"
     if seen is not None:
         text += f", last seen {price_text(float(str(seen)))}"
-    until = check_backs.label(check_backs.stored_time(str(row["expires_at"])))
     return f"{text}, until {until}: {row['note']}"
 
 
