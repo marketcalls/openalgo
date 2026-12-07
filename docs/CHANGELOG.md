@@ -8,6 +8,22 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: routines, a bot doing a task on a schedule
+
+- **Give a bot a routine** ("every weekday at 9:20, check my positions") in
+  its panel or by asking it in a chat. Each run is a new chat of the bot's,
+  started with the task, so you read the answers when you like.
+- **Daily, every few minutes between two times, or once**, on chosen weekdays,
+  and if you want only on the days NSE trades. Times are IST.
+- **See how it went.** Each routine shows its next time and its last run with
+  a link to that chat, a switch to pause it, and Run now.
+- **It runs while you are away**, as long as OpenAlgo is running. After a stop
+  it runs once for the newest time it missed, not once for each; a time missed
+  by more than 12 hours is shown as missed.
+- **It never trades on its own.** An order a run suggests waits for your
+  approval like any other, and a routine offers orders only if you switch that
+  on.
+
 ### Agent: a bot comes back to check
 
 - **Ask a bot to look again later** ("check NIFTY at 2:30", "see if my order

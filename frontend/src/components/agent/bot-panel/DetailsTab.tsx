@@ -5,6 +5,7 @@ import {
   FileText,
   MessageSquare,
   NotebookPen,
+  Repeat2,
   Server,
   ShieldCheck,
   Sparkles,
@@ -29,6 +30,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import type { PanelPage } from '@/lib/agent/panelPages'
 import { formatRelative } from '@/lib/agent/relativeTime'
+import { useRoutinesOn } from '@/lib/agent/routines'
 import { cn } from '@/lib/utils'
 import { ModelPicker } from '../ModelPicker'
 import { NavRow, PANEL_ACTION, ROW, RowIcon, SectionLabel, SwitchRow } from './rows'
@@ -87,6 +89,7 @@ export function DetailsTab({
           onClick={() => onOpen('instructions')}
         />
       ) : null}
+      <RoutinesRow botId={bot?.id ?? null} onOpen={() => onOpen('routines')} />
 
       {bot ? (
         <>
@@ -134,6 +137,20 @@ export function DetailsTab({
         onNewChat={onNewChat}
       />
     </div>
+  )
+}
+
+function RoutinesRow({ botId, onOpen }: { botId: number | null; onOpen: () => void }) {
+  const on = useRoutinesOn(botId ?? 'builtin')
+  return (
+    <NavRow
+      flat
+      icon={Repeat2}
+      title="Routines"
+      hint="Tasks it does on a schedule"
+      value={on === null ? undefined : on > 0 ? `${on} on` : 'None'}
+      onClick={onOpen}
+    />
   )
 }
 
