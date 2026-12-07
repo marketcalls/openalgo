@@ -615,12 +615,16 @@ class TestRoutes:
         old = routes.client.post(
             f"{API}/chat/stream", json={"message": "Again", "conversation_id": opened["id"]}
         )
+        spoken = routes.client.post(
+            f"{API}/chat/stream",
+            json={"message": "Again", "conversation_id": opened["id"], "surface": "voice"},
+        )
         fresh = routes.client.post(
             f"{API}/chat/stream", json={"message": "Hi", "bot_id": bot["id"]}
         )
         empty, body = call(routes, "post", "/conversations", {"bot_id": bot["id"]})
 
-        assert old.status_code == fresh.status_code == empty == 409
+        assert old.status_code == spoken.status_code == fresh.status_code == empty == 409
         assert old.get_json()["message"] == (
             "Desk is archived. Restore it from Archived bots in the sidebar to chat with it."
         )

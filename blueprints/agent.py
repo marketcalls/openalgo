@@ -5097,9 +5097,7 @@ def _turn_bot(username: str, body: dict, surface: str):
         except (TypeError, ValueError):
             return None, _error("conversation_id must be a whole number", 400)
         conversation = agent_db.conversation_to_dict(row) if row is not None else None
-    if surface != "chat":
-        return _TurnBot(bots.of_conversation(conversation, username), body.get("model_id")), None
-    if conversation is not None:
+    if conversation is not None or surface != "chat":
         bot = bots.of_conversation(conversation, username)
     else:
         named, error = _named_bot(username, body.get("bot_id"))
@@ -5108,6 +5106,8 @@ def _turn_bot(username: str, body: dict, surface: str):
         bot = named
     if bot.archived:
         return None, _archived(bot)
+    if surface != "chat":
+        return _TurnBot(bot, body.get("model_id")), None
     asked = body.get("model_id")
     if asked in (None, ""):
         return _TurnBot(bot, bots.model_for(bot, conversation), username=username), None
