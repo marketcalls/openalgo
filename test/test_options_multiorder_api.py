@@ -8,11 +8,12 @@ Works in both:
 - Live Mode: Places real orders with the broker
 - Analyze Mode (Sandbox): Places sandbox orders for testing
 
-Make sure the OpenAlgo application is running before executing this script.
+Make sure the OpenAlgo application is running before executing this script,
+and set OPENALGO_API_KEY to that instance's API key.
 
 Usage:
     cd D:/openalgo-class/openalgo/test
-    python test_options_multiorder_api.py
+    OPENALGO_API_KEY=<your key> python test_options_multiorder_api.py
 """
 
 import os
@@ -28,7 +29,7 @@ import requests
 
 # Configuration
 BASE_URL = "http://127.0.0.1:5000"
-API_KEY = "c32eb9dee6673190bb9dfab5f18ef0a96b0d76ba484cd36bc5ca5f7ebc8745bf"
+API_KEY = os.environ.get("OPENALGO_API_KEY", "")
 
 
 def test_iron_condor():
@@ -501,12 +502,14 @@ def test_calendar_spread():
 
 
 if __name__ == "__main__":
+    if not API_KEY:
+        sys.exit("OPENALGO_API_KEY is required before running this manual script")
+
     print("\n" + "=" * 60)
     print("OpenAlgo Options Multi-Order API Test Suite")
     print("=" * 60)
     print(f"\nBase URL: {BASE_URL}")
-    print(f"API Key: {API_KEY[:10]}..." if len(API_KEY) > 10 else f"API Key: {API_KEY}")
-    print("\nNote: Replace API_KEY in this script with your actual API key")
+    print("API key loaded from OPENALGO_API_KEY")
     print("\nExecution Order: BUY legs execute first, then SELL legs")
     print("\nAnalyze Mode Status:")
     print("  - If Analyze Mode is ON: Orders will be placed in sandbox (sandbox)")
