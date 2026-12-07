@@ -32,7 +32,7 @@ from utils.chart_sync.credentials import (
 )
 
 USER = "trader"
-API_KEY = "6f1c0d3e9b8a7f6e5d4c3b2a19081726354433221100ffeeddccbbaa99887766"
+API_KEY = "ab" * 32
 AUTH_TOKEN = "eyJhbGciOiJIUzI1NiJ9.broker-auth-token-body"
 FEED_TOKEN = "feed-token-0123456789"
 SECRET_KEY = "samco-secret-key-abcdef"

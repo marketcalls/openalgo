@@ -37,7 +37,7 @@ from database.engine_factory import create_db_engine
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "test" / "fixtures" / "chart_sync"
 USER = "trader"
-API_KEY = "6f1c0d3e9b8a7f6e5d4c3b2a19081726354433221100ffeeddccbbaa99887766"
+API_KEY = "ab" * 32
 SECRET_KEY = "chart-sync-route-tests"
 
 

@@ -4,17 +4,19 @@ Test analyzer toggle restriction in semi-auto mode
 This test verifies that Research Analysts cannot toggle analyzer mode
 via API when in semi-auto mode, but clients can via UI.
 
-Run with: python test/test_analyzer_toggle_restriction.py
+Run with: OPENALGO_API_KEY=<your key> python test/test_analyzer_toggle_restriction.py
 """
 
 import json
+import os
+import sys
 from datetime import datetime
 
 import requests
 
 # Configuration
 BASE_URL = "http://127.0.0.1:5000"
-API_KEY = "bf1267a177b7ece1b10ca29b0ee8c4d62b153fe60caba3c566619e607cf9169f"
+API_KEY = os.environ.get("OPENALGO_API_KEY", "")
 
 
 def log(message, level="INFO"):
@@ -77,4 +79,6 @@ def test_analyzer_toggle_restriction():
 
 
 if __name__ == "__main__":
+    if not API_KEY:
+        sys.exit("OPENALGO_API_KEY is required before running this manual script")
     test_analyzer_toggle_restriction()

@@ -25,7 +25,7 @@ import pytest
 
 import services.chart_sync_modules as modules
 
-KEY = "9f2c4be1d0a8e7f6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a3928170615f"
+KEY = "cd" * 32
 TELEGRAM = "7123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw"
 CREDS = (("api_key", KEY), ("telegram", TELEGRAM))
 CHANGED = "This indicator changed on OpenAlgo. Open the chart again to fetch it."
