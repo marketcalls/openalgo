@@ -28,6 +28,7 @@ import {
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import Plot from '@/lib/Plot2D'
 import { serverSentence } from '@/lib/serverSentence'
+import { formatDateTimeIst, formatIndian, PLOTLY_INDIAN_LOCALE } from '@/lib/trading/format'
 import { useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 
@@ -44,8 +45,7 @@ function convertExpiryForAPI(expiry: string): string {
 }
 
 function formatNum(n: number | undefined | null, digits = 2): string {
-  if (n == null || !Number.isFinite(n)) return '--'
-  return n.toLocaleString('en-IN', { maximumFractionDigits: digits })
+  return formatIndian(n, digits) || '--'
 }
 
 export default function GammaDensity() {
@@ -323,6 +323,7 @@ export default function GammaDensity() {
           range: [minK, maxK],
           title: { text: 'Strike / Price', font: { color: themeColors.text, size: 11 } },
           tickfont: { color: themeColors.text, size: 10 },
+          tickformat: ',',
           gridcolor: themeColors.grid,
         },
         yaxis: {
@@ -350,6 +351,7 @@ export default function GammaDensity() {
 
   const plotConfig: Partial<PlotlyTypes.Config> = useMemo(
     () => ({
+      ...PLOTLY_INDIAN_LOCALE,
       displayModeBar: false,
       displaylogo: false,
       responsive: true,
@@ -470,7 +472,7 @@ export default function GammaDensity() {
       {/* Stat cards */}
       {hasData && (
         <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-3">
-          <StatCard label="Spot" value={formatNum(data?.spot_price, 1)} />
+          <StatCard label="Spot" value={formatNum(data?.spot_price, 2)} />
           <StatCard label="ATM IV" value={`${formatNum(data?.atm_iv)}%`} />
           <StatCard
             label="Sigma Move"
@@ -528,7 +530,7 @@ export default function GammaDensity() {
         concentrated — spot gravitates to (long gamma) or accelerates away from (short gamma) these
         zones. Greeks use the Black-76 model (opengreeks).
         {lastUpdated && (
-          <span className="ml-1">Last updated: {lastUpdated.toLocaleTimeString()}.</span>
+          <span className="ml-1">Last updated: {formatDateTimeIst(lastUpdated)} IST.</span>
         )}
       </p>
     </div>
