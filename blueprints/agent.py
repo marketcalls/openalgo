@@ -81,6 +81,7 @@ from services.agent import (
     providers,
     quick_model,
     spend_cap,
+    turn_context,
     usage_ledger,
 )
 from services.agent import events as agent_events
@@ -3126,6 +3127,7 @@ def update_bot(bot_id: int):
         )
     if updated.get("paper"):
         bots.run_the_sandbox()
+    turn_context.release(username, memory.owner_bot(bot_id))
     agent_events.bots_changed()
     return _ok({"data": updated})
 
@@ -3288,6 +3290,7 @@ def put_bot_memory(bot_ref: str):
     )
     if stored is None:
         return _memory_write_error(message)
+    turn_context.release(username, bot_key)
     return _ok({"data": _memory_payload(stored)})
 
 
@@ -3330,6 +3333,7 @@ def undo_bot_memory_change(bot_ref: str, change_id: int):
     )
     if stored is None:
         return _memory_write_error(message)
+    turn_context.release(username, bot_key)
     return _ok({"data": _memory_payload(stored)})
 
 
@@ -3402,6 +3406,7 @@ def delete_bot_skill(bot_ref: str, name: str):
     )
     if not stored:
         return _skill_write_error(message)
+    turn_context.release(username, bot_key)
     return _skills_payload(username, bot_key)
 
 
@@ -3436,6 +3441,7 @@ def undo_bot_skill_change(bot_ref: str, change_id: int):
     undone, message = agent_db.undo_skill_change(username, bot_key, change_id)
     if not undone:
         return _skill_write_error(message)
+    turn_context.release(username, bot_key)
     return _skills_payload(username, bot_key)
 
 
@@ -4939,7 +4945,7 @@ def _start_chat_turn(ticket: stream_registry.StreamTicket, username: str, api_ke
             model_id=quick.row_id if quick is not None else body.get("model_id"),
             session_id=session_id,
             reasoning_effort="off" if quick is not None else effort,
-            extra_sections=(*history.sections(), *turn_bot.sections()),
+            extra_sections=(*history.sections(), *turn_bot.sections(conversation_id)),
             require_vision=agent_attachments.has_image(files),
             require_pdf=agent_attachments.has_pdf(files),
             num_history_runs=history.runs,
@@ -5147,19 +5153,33 @@ class _TurnBot:
     #: Whose memory of the bot the turn reads; None on a surface with no bots.
     username: str | None = None
 
-    def sections(self) -> tuple[prompts.PromptSection, ...]:
-        if self.username is None and self.bot.id is None:
-            return ()
-        found = [bots.section(self.bot), *self._memory()]
+    def sections(self, conversation_id: int | None) -> tuple[prompts.PromptSection, ...]:
+        """The bot's sections of this turn's prompt, held steady while the chat is active."""
+        username = self.username
+        if username is None:
+            return () if self.bot.id is None else (bots.section(self.bot),)
+        context = (
+            self._context(username)
+            if conversation_id is None
+            else turn_context.held(
+                username,
+                conversation_id,
+                memory.owner_bot(self.bot.id),
+                lambda: self._context(username),
+            )
+        )
+        found = [bots.section(replace(self.bot, name=context.name))]
+        if bots.may_use(self.bot, memory.TOOLKIT):
+            found.extend((memory.RULES, context.skills, context.notes))
         return tuple(section for section in found if section is not None)
 
-    def _memory(self) -> tuple[prompts.PromptSection | None, ...]:
-        if self.username is None or not bots.may_use(self.bot, memory.TOOLKIT):
-            return ()
-        return (
-            memory.RULES,
-            learned_skills.index_section(self.username, self.bot.id),
-            memory.notes_section(self.username, self.bot.id),
+    def _context(self, username: str) -> turn_context.BotContext:
+        if not bots.may_use(self.bot, memory.TOOLKIT):
+            return turn_context.BotContext(name=self.bot.name, skills=None, notes=None)
+        return turn_context.BotContext(
+            name=self.bot.name,
+            skills=learned_skills.index_section(username, self.bot.id),
+            notes=memory.notes_section(username, self.bot.id),
         )
 
 
@@ -5422,7 +5442,10 @@ def _backup_run(
         replace(context, trading_enabled=False),
         model_id=backup.row_id,
         session_id=session_id,
-        extra_sections=(*((history,) if history else ()), *ask.turn_bot.sections()),
+        extra_sections=(
+            *((history,) if history else ()),
+            *ask.turn_bot.sections(conversation_id),
+        ),
         require_vision=agent_attachments.has_image(ask.files),
         require_pdf=agent_attachments.has_pdf(ask.files),
     )
@@ -5607,7 +5630,7 @@ def _engine_chat_turn(
         effort = None if quick is not None else engine_chat.effort_for(turn, ask.effort, row)
         sign_in_command = _engine_sign_in_command(turn.spec.kind)
         tools = engine_chat.open_tools(context, turn.spec, orders=quick is None)
-        tools = replace(tools, sections=(*tools.sections, *ask.turn_bot.sections()))
+        tools = replace(tools, sections=(*tools.sections, *ask.turn_bot.sections(conversation_id)))
         handed_over = (
             "" if opened_here else backup_model.carryover(conversation_id, turn.spec.title)
         )
@@ -5787,7 +5810,7 @@ def _chat_confirm_body(ticket: stream_registry.StreamTicket):
             reasoning_effort=effort,
             extra_sections=[
                 *history.sections(),
-                *turn_bot.sections(),
+                *turn_bot.sections(conversation_id),
                 prompts.approval_section(datetime.now(builder.IST)),
             ],
             num_history_runs=history.runs,

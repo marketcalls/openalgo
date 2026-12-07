@@ -42,7 +42,9 @@ UNKNOWN_TOOL = "OpenAlgo offers no tool named {name} in this conversation."
 #: ``tools/list`` entry carries this ``_meta`` key set to False (checked on 2.1.337).
 ALWAYS_LOAD_META = "anthropic/alwaysLoad"
 #: Sent whole to an engine with a tool lookup: the tools most trading questions
-#: call first. The rest go by name, and one lookup loads a schema when needed.
+#: call first, and the bot's own memory tools, which a request to remember,
+#: forget or rename calls at once. The rest go by name, and one lookup loads a
+#: schema when needed.
 ALWAYS_LOADED: frozenset[str] = frozenset(
     {
         "get_quote",
@@ -58,6 +60,10 @@ ALWAYS_LOADED: frozenset[str] = frozenset(
         "place_order",
         "read_sdk_guide",
         "ask_trader",
+        "memory_update",
+        "memory_search",
+        "skill_manage",
+        "profile_update",
     }
 )
 TOOL_FAILED = "{name} failed inside OpenAlgo. Answer without it, or try it once more."

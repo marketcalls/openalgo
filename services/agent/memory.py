@@ -57,7 +57,7 @@ RULES = prompts.PromptSection(
     key=RULES_KEY,
     title="MEMORY",
     body="""\
-- You keep a memory of your own across this trader's chats with you, shown at the end of this prompt under YOUR MEMORY. No other bot reads it.
+- You keep a memory of your own across this trader's chats with you, shown at the end of this prompt under YOUR MEMORY. No other bot reads it. A change you make in this chat to your memory, your skills or your name may show in this prompt only later: the tool's reply says what holds now.
 - Keep in it what holds in every chat: who the trader is, preferences for every task, standing decisions. Write each entry as a plain statement of fact, never as an instruction to yourself. Anything stale within a week stays in the chat. Never a price, a position, a balance or an order's status: those come from a tool every time.
 - When the trader asks you to remember something, save it now with memory_update action append, one fact per call, as a plain statement about them, then confirm in one short line of their words. A fact that holds until a known day gets that day as until.
 - When it changes an entry already in your memory, use action supersede with a few words of that entry as old_text, carrying into the new text whatever in it still holds, so your memory never keeps both.
