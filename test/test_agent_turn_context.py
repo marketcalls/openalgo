@@ -75,9 +75,7 @@ class TestHeld:
 
         assert turn_context.held(USER, 1, 5, reads).name == "second"
 
-    def test_a_new_day_reads_again_so_notes_kept_until_yesterday_drop_out(
-        self, clock: Any
-    ) -> None:
+    def test_a_new_day_reads_again_so_notes_kept_until_yesterday_drop_out(self, clock: Any) -> None:
         reads = Reads("yesterday", "today")
         turn_context.held(USER, 1, 5, reads, today=date(2026, 12, 7))
 
