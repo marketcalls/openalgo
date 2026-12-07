@@ -28,6 +28,8 @@ from services.agent.skills.prompt import skills_section
 from services.agent.tools import ToolContext
 from utils import stream_registry
 
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
 USER = "bots-tests"
 OTHER = "someone-else"
 API = "/agent/api"

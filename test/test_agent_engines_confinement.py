@@ -64,6 +64,8 @@ from services.agent.frames import Done, DoneReason, Error, ToolEnd, ToolStart, V
 from services.agent.tools import TOOLKITS, agno_available
 from utils import stream_registry
 
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
 requires_agno = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")
 
 USER = "engines-confinement-tests"

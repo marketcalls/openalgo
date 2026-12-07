@@ -56,6 +56,8 @@ from services.agent.mcp import modules as mcp_modules
 from services.agent.mcp import registry, store
 from services.agent.tools import ALL_SURFACES, ToolContext, agno_available
 
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
 ROOT = Path(__file__).resolve().parents[1]
 
 requires_agno = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")

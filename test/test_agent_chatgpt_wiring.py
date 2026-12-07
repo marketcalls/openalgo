@@ -63,6 +63,8 @@ from services.agent.frames import Error, ErrorKind, Usage
 from services.agent.providers import litellm_model_id, validate_provider_config
 from services.agent.stream import EventTranslator, _kind_for_name
 
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 USER = "chatgpt-wiring-tests"
 SYSTEM_PROMPT = "You are OpenAlgo's trading assistant."
