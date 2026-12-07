@@ -555,6 +555,7 @@ export default function AgentChat() {
   })
   const { queue: queueNext, remove: removeQueued } = waiting
   const tradingEnabled = settings.data?.data.trading_enabled ?? false
+  const showUsage = settings.data?.data.show_usage ?? false
 
   const handleQueue = useCallback(
     (text: string, turn: Omit<ComposerTurn, 'attachments'>) => {
@@ -802,7 +803,7 @@ export default function AgentChat() {
             {/* What the whole conversation has cost, hydrated turns included.
                 New chat lives in the sidebar, which is the one place a thread
                 is started, opened or deleted. */}
-            {totals.turns > 0 && (
+            {showUsage && totals.turns > 0 && (
               <div className="hidden items-center gap-1.5 sm:flex">
                 <span className="text-[11px] leading-none tracking-wide text-muted-foreground uppercase">
                   Total
@@ -899,7 +900,7 @@ export default function AgentChat() {
                         : undefined
                     }
                     busy={running}
-                    engineTitle={threadEngineTitle}
+                    showUsage={showUsage}
                   />
                   {(linesByAnchor.get(index + 1) ?? []).map((line) => (
                     <SpokenLine key={line.id} line={line} agentName={voiceName} />
@@ -932,11 +933,13 @@ export default function AgentChat() {
                 className="w-fit sm:hidden"
               />
             )}
-            <ConversationUsageBadge
-              totals={totals}
-              engineTitle={threadEngineTitle}
-              className="px-1 sm:hidden"
-            />
+            {showUsage && (
+              <ConversationUsageBadge
+                totals={totals}
+                engineTitle={threadEngineTitle}
+                className="px-1 sm:hidden"
+              />
+            )}
             <QueuedMessages
               items={waiting.items}
               running={running}

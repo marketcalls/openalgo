@@ -299,6 +299,8 @@ export interface AgentSettings {
   monthly_spend_limit_usd: string
   /** A model reads finished chats for lasting facts the trader stated. Off by default. */
   memory_notice: boolean
+  /** Chats show each answer's tokens and cost, and the conversation's total. Off by default. */
+  show_usage: boolean
 }
 
 /**

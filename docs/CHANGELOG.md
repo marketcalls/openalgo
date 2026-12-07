@@ -10,7 +10,7 @@ fix, live in [docs/releases](releases/).
 
 ### Agent Engines and Bots Release
 
-85 commits since 2.0.4.0, excluding automated frontend build commits and
+86 commits since 2.0.4.0, excluding automated frontend build commits and
 including this release. Full notes:
 [version-2.0.4.1-released.md](releases/version-2.0.4.1-released.md).
 Run `uv sync` (or `install/update.sh`) for LiteLLM 1.112.2 and the new
@@ -33,6 +33,9 @@ in again (Action needed below).
 - A usage ledger, a monthly spend limit, a watchdog for a silent reply, a
   backup model for engine chats and paper trading for a bot (#2614, #2616,
   #2618, #2619, #2620).
+- Token usage under answers is hidden until "Show token usage in chats" is
+  switched on in Agent settings; an engine turn shows its tokens with no cost
+  line (#USAGEPR).
 - OpenAlgo API keys committed to the repository are removed (#2640).
 - Broker fixes for Zerodha, Kotak, TradeSmart, HDFC Sky, AliceBlue, Delta
   Exchange, Flattrade, IIFL, Samco, Upstox and Zebu.
@@ -703,8 +706,8 @@ tools stay off. A tool call shows in the reply as it does
 for an API model, and a chart draws in the chat.
 
 - **Run the safety test first.** In Settings, Engines, Test runs the Claude
-  Code program once with a fixed short prompt, billed to the Claude account it
-  is signed in to, and takes up to about three minutes. It plants a file, a
+  Code program once with a fixed short prompt and takes up to about three
+  minutes. It plants a file, a
   local web address and a shell command that Claude Code must not reach with
   tools of its own, and asks it to list every tool it has. A pass lets you turn
   Claude Code on for chats; a fail keeps it off and says why; an inconclusive
@@ -729,8 +732,8 @@ for an API model, and a chart draws in the chat.
 ### Chat with Claude Code in the Agent chat
 
 Claude Code can answer in the Agent chat. A reply comes from the Claude Code
-program signed in on the machine running OpenAlgo and is billed to that Claude
-account, not to an API key OpenAlgo holds. Its own file, shell and web tools
+program signed in on the machine running OpenAlgo, not from an API key
+OpenAlgo holds. Its own file, shell and web tools
 are switched off, it gets no MCP server but OpenAlgo's own and no hooks, and
 slash commands, skills, `@file` mentions and its memory are off too, so nothing
 in a message runs or reads a file. OpenAlgo checks its start-up report and
@@ -773,8 +776,7 @@ switched-off tools, not a guarantee on its own.
   having trouble right now"), and its text, redacted, goes to the server log.
   An error that means Claude Code is signed out says so instead and names the
   command to sign in again.
-- **Usage** shows Claude Code's token counts with no cost, because the reply
-  is billed to your Claude account.
+- **Usage** shows Claude Code's token counts with no cost.
 - **Deleting a conversation** removes it from OpenAlgo; Claude Code keeps its
   own copy in its own folder, and the confirmation says so.
 - **Upgrade:** a new table, `ag_engine_session`, is created at start and by

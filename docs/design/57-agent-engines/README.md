@@ -2023,7 +2023,7 @@ either.
     `engine_request_resolved` into the card. Its `usage` handler copies
     `billing`, which fixes the defect above.
   - `hydrate.ts` shows an unresolved request as expired.
-  - `UsageBadge` renders `engine` as "billed to your <title> account".
+  - `UsageBadge` shows an `engine` turn as its tokens alone, with no cost.
 - **`noLogos.test.ts`.** Reads the source of `EnginesPanel`, `DeviceCodeCard`,
   `ChatGptSubscriptionPanel`, `ModelPicker`, `EngineRequestCard` and
   `UsageBadge` as raw text and fails on an import of an `.svg`, `.png`,

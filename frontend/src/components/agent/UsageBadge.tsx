@@ -16,15 +16,15 @@
  * per-token price to publish: it is covered by a fee that was paid whether or
  * not the turn happened. `litellm.model_cost` prices `gpt-5.4` and deliberately
  * returns nothing for `chatgpt/gpt-5.4` for exactly that reason. An engine turn
- * is billed to whatever account its CLI is signed in to, which OpenAlgo cannot
- * price either. Four statements, four renderings, and no two may share one:
+ * has no price OpenAlgo can state, so it shows its tokens and no cost at all.
+ * Four situations, and no two share a rendering:
  *
  * | situation | rendered | means |
  * | --- | --- | --- |
  * | a price is known | `$0.0123` | that much was spent |
  * | no price is published | `-` | unknown, and not zero |
  * | the turn ran on a plan | `included in your ChatGPT plan` | already paid for |
- * | the turn ran on an engine | `billed to your Claude Code account` | that account pays |
+ * | the turn ran on an engine | tokens only | no cost to state |
  *
  * The conversation total follows from that: turns with a known price are summed,
  * a total that had at least one unpriced turn says so rather than quietly
@@ -62,15 +62,6 @@ export function isSubscriptionTurn(usage: AgentUsage | null | undefined): boolea
 
 function isEngineTurn(usage: AgentUsage | null | undefined): boolean {
   return usage?.billing === 'engine'
-}
-
-/** What an engine turn reads as. `title` is the engine's plain-text name, when known. */
-function engineCost(title: string | null | undefined): string {
-  return title ? `billed to your ${title} account` : "billed to the engine's own account"
-}
-
-function engineCostTitle(title: string | null | undefined): string {
-  return `${title || 'The engine'} runs as it is signed in on the machine running OpenAlgo, so that account pays for its turns. OpenAlgo has no price for them.`
 }
 
 const tokenFormatter = new Intl.NumberFormat('en-US')
@@ -116,7 +107,7 @@ export interface UsageTotals {
   hasUnpricedTurn: boolean
   /** How many turns came out of a ChatGPT plan rather than out of credits. */
   subscriptionTurns: number
-  /** How many turns an engine ran, billed to the account its CLI is signed in to. */
+  /** How many turns an engine ran. They have tokens and no cost to state. */
   engineTurns: number
 }
 
@@ -171,7 +162,7 @@ export function sumUsage(usages: readonly (AgentUsage | null | undefined)[]): Us
  * The line stays short enough to ignore; the title is where the model id, the
  * cache hits, the reasoning tokens and the time to first token live.
  */
-function usageTitle(usage: AgentUsage, engineTitle: string | null | undefined): string {
+function usageTitle(usage: AgentUsage): string {
   const parts: string[] = []
   if (usage.model) parts.push(`Model: ${usage.model}`)
   parts.push(`Input: ${formatTokens(usage.input_tokens)} tokens`)
@@ -187,7 +178,7 @@ function usageTitle(usage: AgentUsage, engineTitle: string | null | undefined): 
   if (isSubscriptionTurn(usage)) {
     parts.push(`Billing: ChatGPT plan. ${SUBSCRIPTION_COST_TITLE}`)
   } else if (isEngineTurn(usage)) {
-    parts.push(`Billing: ${engineCostTitle(engineTitle)}`)
+    return parts.join('\n')
   } else if (typeof usage.cost_usd === 'number' && Number.isFinite(usage.cost_usd)) {
     parts.push(`Cost: ${formatCost(usage.cost_usd)}`)
   } else {
@@ -198,15 +189,13 @@ function usageTitle(usage: AgentUsage, engineTitle: string | null | undefined): 
 
 export interface UsageBadgeProps {
   usage: AgentUsage | null | undefined
-  /** The plain-text name of the engine the conversation runs on, for an engine turn. */
-  engineTitle?: string | null
   className?: string
 }
 
 /**
  * One turn's tokens and cost, shown under the answer it belongs to.
  */
-export function UsageBadge({ usage, engineTitle, className }: UsageBadgeProps) {
+export function UsageBadge({ usage, className }: UsageBadgeProps) {
   if (!usage) return null
 
   const onPlan = isSubscriptionTurn(usage)
@@ -220,7 +209,7 @@ export function UsageBadge({ usage, engineTitle, className }: UsageBadgeProps) {
         'flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] leading-none text-muted-foreground',
         className
       )}
-      title={usageTitle(usage, engineTitle)}
+      title={usageTitle(usage)}
     >
       <span>{formatTokens(usage.input_tokens)} in</span>
       <span aria-hidden>&middot;</span>
@@ -237,14 +226,12 @@ export function UsageBadge({ usage, engineTitle, className }: UsageBadgeProps) {
           <span>{formatTokens(usage.reasoning_tokens)} reasoning</span>
         </>
       )}
-      <span aria-hidden>&middot;</span>
-      {onPlan ? (
+      {onEngine ? null : <span aria-hidden>&middot;</span>}
+      {onEngine ? null : onPlan ? (
         // Neither a number nor the unknown dash. The dash means "nobody
         // published a price"; this turn has no price to publish, which is a
         // different and more useful thing to say.
         <span title={SUBSCRIPTION_COST_TITLE}>{SUBSCRIPTION_COST}</span>
-      ) : onEngine ? (
-        <span title={engineCostTitle(engineTitle)}>{engineCost(engineTitle)}</span>
       ) : priced ? (
         <span className="tabular-nums">{formatCost(usage.cost_usd)}</span>
       ) : (
@@ -268,7 +255,7 @@ function conversationTitle(totals: UsageTotals, engineTitle?: string | null): st
   const turnCount = `${totals.turns} turn${totals.turns === 1 ? '' : 's'}`
   const counted = `${turnCount}, ${formatTokens(totals.totalTokens)} tokens.`
   if (totals.subscriptionTurns === totals.turns) return `${counted} ${SUBSCRIPTION_COST_TITLE}`
-  if (totals.engineTurns === totals.turns) return `${counted} ${engineCostTitle(engineTitle)}`
+  if (totals.engineTurns === totals.turns) return counted
 
   const planNote =
     totals.subscriptionTurns > 0
@@ -276,7 +263,7 @@ function conversationTitle(totals: UsageTotals, engineTitle?: string | null): st
       : ''
   const engineNote =
     totals.engineTurns > 0
-      ? ` ${totals.engineTurns} of them ran on ${engineTitle || 'an engine'} and are ${engineCost(engineTitle)}, not counted here.`
+      ? ` ${totals.engineTurns} of them ran on ${engineTitle || 'an engine'} and have no cost to count here.`
       : ''
   if (totals.hasUnpricedTurn) {
     return `${turnCount}. ${UNKNOWN_COST_TITLE} The total covers only the turns that had one.${planNote}${engineNote}`
@@ -284,9 +271,8 @@ function conversationTitle(totals: UsageTotals, engineTitle?: string | null): st
   return `${counted}${planNote}${engineNote}`
 }
 
-function ConversationCost({ totals, engineTitle }: ConversationUsageBadgeProps) {
+function ConversationCost({ totals }: ConversationUsageBadgeProps) {
   if (totals.subscriptionTurns === totals.turns) return <span>{SUBSCRIPTION_COST}</span>
-  if (totals.engineTurns === totals.turns) return <span>{engineCost(engineTitle)}</span>
   const costLabel = totals.costUsd === null ? UNKNOWN_COST : formatCost(totals.costUsd)
   return (
     <span className="tabular-nums">
@@ -308,7 +294,7 @@ function ConversationCost({ totals, engineTitle }: ConversationUsageBadgeProps) 
  * money its metered turns cost and names the plan turns in the hover, because
  * the number on the line is then the complete answer to "what did this spend"
  * even though it is not the complete answer to "what did this use". A
- * conversation an engine ran says whose account it was billed to, the same way.
+ * conversation an engine ran shows its tokens alone.
  */
 export function ConversationUsageBadge({
   totals,
@@ -325,8 +311,12 @@ export function ConversationUsageBadge({
       title={conversationTitle(totals, engineTitle)}
     >
       <span>{formatTokens(totals.totalTokens)} tokens</span>
-      <span aria-hidden>&middot;</span>
-      <ConversationCost totals={totals} engineTitle={engineTitle} />
+      {totals.engineTurns === totals.turns ? null : (
+        <>
+          <span aria-hidden>&middot;</span>
+          <ConversationCost totals={totals} />
+        </>
+      )}
     </div>
   )
 }

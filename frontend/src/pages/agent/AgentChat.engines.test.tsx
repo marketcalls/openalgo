@@ -176,11 +176,13 @@ const engineCompaction: ChatMessage = {
   created_at: '2026-12-04T09:06:00+00:00',
 }
 
+const usageSetting = vi.hoisted(() => ({ on: true }))
+
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   listModels: async () => models,
   listCatalogModels: async () => ({ available: false, provider: null, data: [] }),
-  getSettings: async () => ({ data: { trading_enabled: false } }),
+  getSettings: async () => ({ data: { trading_enabled: false, show_usage: usageSetting.on } }),
   getVoiceConfig: async () => ({ data: {} }),
   listConversations: async () => [pinnedRow],
   getConversation: async () => ({
@@ -242,18 +244,29 @@ async function drawnChart(symbol: string) {
 
 afterEach(() => {
   vi.restoreAllMocks()
+  usageSetting.on = true
 })
 
 describe('AgentChat engine conversations', () => {
-  it('opens a conversation pinned to an engine with API models refused and its billing named', async () => {
+  it('shows no usage line while the token usage setting is off', async () => {
+    usageSetting.on = false
     const user = userEvent.setup()
     wrap(<AgentChat />)
 
     await user.click(await screen.findByRole('button', { name: /^Nifty outlook/ }))
     expect(await screen.findByText('The RBI policy on Friday.')).toBeInTheDocument()
-    await waitFor(() =>
-      expect(screen.getAllByText('billed to your Claude Code account').length).toBeGreaterThan(0)
-    )
+    expect(screen.queryByText('900 in')).not.toBeInTheDocument()
+    expect(screen.queryByText('940 tokens')).not.toBeInTheDocument()
+  })
+
+  it('opens a conversation pinned to an engine with API models refused and its usage shown', async () => {
+    const user = userEvent.setup()
+    wrap(<AgentChat />)
+
+    await user.click(await screen.findByRole('button', { name: /^Nifty outlook/ }))
+    expect(await screen.findByText('The RBI policy on Friday.')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getAllByText('900 in').length).toBeGreaterThan(0))
+    expect(screen.queryByText(/billed to/)).not.toBeInTheDocument()
 
     const apiRow = await apiRowInPicker(/^Model GPT-6\.1 Sol/)
     expect(apiRow).toHaveAttribute('aria-disabled', 'true')
@@ -295,7 +308,8 @@ describe('AgentChat engine conversations', () => {
     await user.type(screen.getByLabelText('Message the agent'), 'hello{Enter}')
     expect(await screen.findByText('Hello from the engine.')).toBeInTheDocument()
     expect(sent[0]).toMatchObject({ model_id: 2, surface: 'chat' })
-    expect(screen.getAllByText('billed to your Claude Code account').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('10 in').length).toBeGreaterThan(0)
+    expect(screen.queryByText(/billed to/)).not.toBeInTheDocument()
 
     const pinned = await apiRowInPicker(/^Model Claude Code/)
     expect(pinned).toHaveAttribute('title', API_REFUSED)
@@ -390,7 +404,8 @@ describe('AgentChat engine conversations', () => {
     ).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Get quote · Failed · Tool details' }))
     expect(screen.getByText(/used its 25 tool calls/)).toBeVisible()
-    expect(screen.getAllByText('billed to your Claude Code account').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('1,200 in').length).toBeGreaterThan(0)
+    expect(screen.queryByText(/billed to/)).not.toBeInTheDocument()
   })
 
   it("shows an engine chat's context reading on /context, below the share it shows from", async () => {

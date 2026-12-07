@@ -129,6 +129,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
     staleTime: 30_000,
   })
   const tradingEnabled = settings.data?.data.trading_enabled ?? false
+  const showUsage = settings.data?.data.show_usage ?? false
 
   const { messages, running, error, send, stop, confirm, reset } = useAgentStream({
     surface: 'chart',
@@ -214,6 +215,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
                     key={message.id}
                     message={message}
                     busy={running}
+                    showUsage={showUsage}
                     onConfirm={handleConfirm}
                   />
                 ))}

@@ -599,6 +599,11 @@ renders "included in your ChatGPT plan" where a price would go. Unknown is read
 as metered everywhere, because claiming a turn was covered by a plan when nobody
 said so is the reading that costs somebody money.
 
+The usage lines, under each answer and the conversation's total in the header,
+show only while the `show_usage` agent setting is on ("Show token usage in
+chats" under AI in Agent settings). It is off by default; the ledger records
+every turn's usage either way.
+
 ### The model test streams, and is drained
 
 `blueprints/agent.py:test_model` passes `stream=True`, for the upstream reason

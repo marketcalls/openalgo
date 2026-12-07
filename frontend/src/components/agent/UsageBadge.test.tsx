@@ -74,27 +74,27 @@ describe('UsageBadge', () => {
     expect(screen.queryByText('$0.0123')).not.toBeInTheDocument()
   })
 
-  it('says whose account an engine turn is billed to, and shows neither a dash nor a zero', () => {
-    render(
-      <UsageBadge
-        usage={usage({ cost_usd: null, billing: 'engine', model: 'claude-opus-5-5' })}
-        engineTitle="Claude Code"
-      />
+  it('shows an engine turn as tokens alone, naming no cost and no account', () => {
+    const { container } = render(
+      <UsageBadge usage={usage({ cost_usd: null, billing: 'engine', model: 'claude-opus-5-5' })} />
     )
 
-    const line = screen.getByText('billed to your Claude Code account')
-    expect(line).toHaveAttribute('title', expect.stringContaining('OpenAlgo has no price for them'))
+    expect(screen.getByText('1,024 in')).toBeInTheDocument()
+    expect(screen.getByText('180 out')).toBeInTheDocument()
+    expect(container).not.toHaveTextContent(/billed|account/)
     expect(screen.queryByText('-')).not.toBeInTheDocument()
     expect(screen.queryByText('$0.00')).not.toBeInTheDocument()
-    expect(screen.queryByText(/ChatGPT plan/)).not.toBeInTheDocument()
-    expect(screen.getByText('1,024 in')).toBeInTheDocument()
+    const line = container.firstElementChild
+    expect(line).toHaveAttribute('title', expect.not.stringMatching(/Billing|Cost|billed/))
   })
 
-  it('trusts the engine billing over a stray cost, and still says so before the title loads', () => {
-    render(<UsageBadge usage={usage({ cost_usd: 0.0123, billing: 'engine' })} />)
+  it('shows no stray cost on an engine turn', () => {
+    const { container } = render(
+      <UsageBadge usage={usage({ cost_usd: 0.0123, billing: 'engine' })} />
+    )
 
-    expect(screen.getByText("billed to the engine's own account")).toBeInTheDocument()
     expect(screen.queryByText('$0.0123')).not.toBeInTheDocument()
+    expect(container).not.toHaveTextContent(/billed/)
   })
 
   it('reads an unknown billing value as metered rather than as a plan', () => {
@@ -145,11 +145,14 @@ describe('ConversationUsageBadge', () => {
     expect(screen.queryByText('-')).not.toBeInTheDocument()
   })
 
-  it("says a conversation an engine ran is billed to that engine's account", () => {
+  it('shows a conversation an engine ran as its tokens alone', () => {
     const totals = sumUsage([usage({ cost_usd: null, billing: 'engine' })])
-    render(<ConversationUsageBadge totals={totals} engineTitle="Claude Code" />)
+    const { container } = render(
+      <ConversationUsageBadge totals={totals} engineTitle="Claude Code" />
+    )
 
-    expect(screen.getByText('billed to your Claude Code account')).toBeInTheDocument()
+    expect(screen.getByText('1,204 tokens')).toBeInTheDocument()
+    expect(container).not.toHaveTextContent(/billed|account/)
     expect(screen.queryByText('-')).not.toBeInTheDocument()
   })
 
