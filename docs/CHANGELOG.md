@@ -8,6 +8,24 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: start a routine from a webhook or an OpenAlgo event
+
+- **A routine can start when its webhook is called.** Make one on a bot's
+  Routines page and copy its address into TradingView, Chartink or any app that
+  sends webhooks. The address is shown once; Replace address makes a new one
+  and stops the old one at once.
+- **Or when something happens to your orders**: an order placed, filled,
+  rejected or cancelled, or a position closed, for every symbol or one. Ask a
+  bot in a chat ("whenever an order of mine is rejected, tell me why") or make
+  it on the page. Orders the bots place themselves never start one.
+- **What the caller sent is information, never instructions.** The bot reads
+  it below your task, marked as coming from outside, and nothing in it can set
+  the task or approve an order. Every order still waits for your approval.
+- **Retries and floods are handled.** The same alert sent again runs once, a
+  call while the last run is still answering is skipped, and a routine takes at
+  most 30 calls and events an hour. Test run tries one without anything coming,
+  and asks the bot not to touch any order.
+
 ### Agent: talk to your bots from WhatsApp
 
 - **Turn on WhatsApp** in Agent settings, Chat apps, once your WhatsApp is
