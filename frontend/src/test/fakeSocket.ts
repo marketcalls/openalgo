@@ -4,35 +4,24 @@ type Handler = (payload?: unknown) => void
 
 /**
  * The app's Socket.IO connection, for a test that mocks `SocketProvider`:
- * `push` delivers a server event, `reconnect` fires the manager's reconnect.
+ * `push` delivers a server event, `connect` fires the socket's connect.
  */
 export function fakeSocket() {
   const handlers = new Map<string, Set<Handler>>()
-  const manager = new Map<string, Set<Handler>>()
-  const add = (map: Map<string, Set<Handler>>, name: string, handler: Handler) => {
-    if (!map.has(name)) map.set(name, new Set())
-    map.get(name)?.add(handler)
-  }
+  const emit = (name: string, payload?: unknown) =>
+    act(() => {
+      for (const handler of handlers.get(name) ?? []) handler(payload)
+    })
   return {
-    on: (name: string, handler: Handler) => add(handlers, name, handler),
+    on: (name: string, handler: Handler) => {
+      if (!handlers.has(name)) handlers.set(name, new Set())
+      handlers.get(name)?.add(handler)
+    },
     off: (name: string, handler: Handler) => handlers.get(name)?.delete(handler),
-    io: {
-      on: (name: string, handler: Handler) => add(manager, name, handler),
-      off: (name: string, handler: Handler) => manager.get(name)?.delete(handler),
-    },
-    push: (name: string, payload?: unknown) =>
-      act(() => {
-        for (const handler of handlers.get(name) ?? []) handler(payload)
-      }),
-    reconnect: () =>
-      act(() => {
-        for (const handler of manager.get('reconnect') ?? []) handler()
-      }),
+    push: emit,
+    connect: () => emit('connect'),
     listeners: () => [...handlers.values()].reduce((sum, set) => sum + set.size, 0),
-    reset: () => {
-      handlers.clear()
-      manager.clear()
-    },
+    reset: () => handlers.clear(),
   }
 }
 

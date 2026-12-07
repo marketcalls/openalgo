@@ -83,11 +83,11 @@ describe('useAgentEvents', () => {
     expect(reads).toMatchObject({ claudeSignIn: 1, engines: 1 })
   })
 
-  it('reads every agent route again after the socket reconnects', async () => {
+  it('reads every agent route again each time the socket connects, the first time too', async () => {
     const { reads } = mountAll()
     await waitFor(() => expect(reads.open).toBe(1))
 
-    socket.reconnect()
+    socket.connect()
 
     await waitFor(() =>
       expect(reads).toEqual({
@@ -103,7 +103,7 @@ describe('useAgentEvents', () => {
 
   it('stops listening when the page goes', async () => {
     const { view } = mountAll()
-    expect(socket.listeners()).toBe(3)
+    expect(socket.listeners()).toBe(4)
 
     view.unmount()
 

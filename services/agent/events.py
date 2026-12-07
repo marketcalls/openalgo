@@ -2,8 +2,8 @@
 
 An event names what changed and never carries the data: the page asks its
 route again, so no event holds a secret, an account or a message, and one that
-is missed costs only freshness (the page asks every route again when the
-socket reconnects). The connection itself is signed in
+is missed costs only freshness (the page asks every route again each time the
+socket connects). The connection itself is signed in
 (``extensions.require_signed_in_session``).
 
 The events, and what each payload holds:

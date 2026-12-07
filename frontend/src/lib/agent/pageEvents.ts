@@ -43,8 +43,9 @@ function listen(client: QueryClient) {
 
 /**
  * Keeps the agent's queries current from the server's pushed events, on the
- * app's one Socket.IO connection. A reconnect asks every agent route again,
- * since an event sent while the socket was down is not sent twice.
+ * app's one Socket.IO connection. Each connect, the first one and every
+ * reconnect, asks every agent route again: an event sent while the socket was
+ * still opening or was down is not sent twice.
  */
 export function useAgentEvents(): void {
   const { socket } = useSocketContext()
@@ -55,12 +56,12 @@ export function useAgentEvents(): void {
     socket.on(AGENT_EVENTS.engines, on.engines)
     socket.on(AGENT_EVENTS.conversations, on.conversations)
     socket.on(AGENT_EVENTS.signIn, on.signIn)
-    socket.io.on('reconnect', on.caughtUp)
+    socket.on('connect', on.caughtUp)
     return () => {
       socket.off(AGENT_EVENTS.engines, on.engines)
       socket.off(AGENT_EVENTS.conversations, on.conversations)
       socket.off(AGENT_EVENTS.signIn, on.signIn)
-      socket.io.off('reconnect', on.caughtUp)
+      socket.off('connect', on.caughtUp)
     }
   }, [socket, client])
 }

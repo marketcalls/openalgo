@@ -3041,7 +3041,8 @@ real threads that run turns, checks and sign-ins can send them, and a failed
 emit is logged and never reaches the caller. Nothing is sent while the
 Socket.IO server is not bound to an app. The page side is one hook,
 `useAgentEvents`, mounted once in each signed-in layout. An event sent while
-the socket was down is not sent again, so a reconnect reads every agent route.
+the socket was still opening or was down is not sent again, so each connect,
+the first one included, reads every agent route.
 Clocks that fetch nothing, such as a sign-in countdown, are not polls and stay.
 
 ## Startup
