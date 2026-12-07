@@ -1,19 +1,30 @@
 """Telegram as a chat app the trader talks to their bots from.
 
-The OpenAlgo Telegram bot hands each command here from its own thread. Each
-function answers with the words to send back, and never raises.
+The OpenAlgo Telegram bot hands each message and command here from its own
+thread. A message goes to :mod:`services.agent.chat_bridge`, which answers it
+through :class:`TelegramMessenger`; each command answers with the words to send
+back, and never raises.
 """
 
 from __future__ import annotations
 
+import functools
+from dataclasses import dataclass
+
+import httpx
+
 from database.agent_db import ChannelAccount
-from services.agent import channels
+from services.agent import channels, chat_bridge
 from utils.db_sessions import session_cleanup
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
 
 KIND = "telegram"
+API_BASE = "https://api.telegram.org"
+MESSAGE_CHARS = 4000
+BUTTON_PREFIX = "agent:bot:"
+BUILTIN_REF = "builtin"
 
 PRIVATE_ONLY = "Pair in a private chat with this bot, not in a group."
 HOW = (
@@ -25,6 +36,13 @@ PAIRED = (
     "/unpair ends the pairing."
 )
 UNPAIRED = "Unpaired. This account no longer reaches your bots."
+NEW_CHAT = "Your next message starts a new chat with {bot}."
+STOPPED = "Stopped."
+NOTHING_RUNS = "Nothing is running."
+PICK_BOT = "Which bot do you want to talk to? Your next message starts a new chat with it."
+SWITCHED = "Now talking to {bot}. Your next message starts a new chat with it."
+NO_SUCH_BOT = "That bot is not there any more. Send /bots to pick again."
+NOT_READ = "OpenAlgo could not read this pairing. Try again in a moment."
 NOT_PAIRED = "This account is not paired."
 NOT_UNPAIRED = "OpenAlgo could not unpair this account. Try again in a moment."
 
@@ -62,3 +80,144 @@ def unpair_reply(external_id: str) -> str:
         logger.exception("Could not unpair a Telegram account")
         return NOT_UNPAIRED
     return UNPAIRED if user_id is not None else NOT_PAIRED
+
+
+def pieces(text: str, limit: int = MESSAGE_CHARS) -> list[str]:
+    """``text`` cut into messages Telegram takes, at line breaks where it can."""
+    rest = text.strip()
+    out: list[str] = []
+    while len(rest) > limit:
+        cut = rest.rfind("\n", 0, limit)
+        cut = cut if cut > limit // 2 else limit
+        out.append(rest[:cut].rstrip())
+        rest = rest[cut:].lstrip("\n")
+    if rest:
+        out.append(rest)
+    return out
+
+
+@functools.cache
+def _shared_client() -> httpx.Client:
+    return httpx.Client(timeout=15.0)
+
+
+def _bot_token() -> str | None:
+    from database.telegram_db import get_bot_config
+
+    return (get_bot_config() or {}).get("bot_token") or None
+
+
+class TelegramMessenger:
+    """Sends a bot's words to one Telegram chat, as plain text."""
+
+    def __init__(self, chat_id: str, client: httpx.Client | None = None) -> None:
+        self.chat_id = chat_id
+        self._client = client or _shared_client()
+
+    @functools.cached_property
+    def _token(self) -> str | None:
+        return _bot_token()
+
+    def _call(self, method: str, payload: dict) -> None:
+        if not self._token:
+            logger.warning("No Telegram bot token, so an agent reply was not sent")
+            return
+        response = self._client.post(f"{API_BASE}/bot{self._token}/{method}", json=payload)
+        if response.status_code != 200:
+            logger.warning("Telegram %s answered %s", method, response.status_code)
+
+    def say(self, text: str) -> None:
+        for piece in pieces(text):
+            self._call("sendMessage", {"chat_id": self.chat_id, "text": piece})
+
+    def working(self) -> None:
+        self._call("sendChatAction", {"chat_id": self.chat_id, "action": "typing"})
+
+
+def on_message(external_id: str, chat_id: str, chat_type: str, label: str, words: str) -> None:
+    """Hand a private chat's message to the bridge; groups and blank messages are ignored."""
+    if chat_type != "private" or not words.strip():
+        return
+    account = ChannelAccount(KIND, external_id, chat_id, label)
+    chat_bridge.take(account, words, TelegramMessenger(chat_id))
+
+
+def _link(external_id: str, chat_id: str) -> dict | None:
+    from database import agent_db
+
+    return agent_db.channel_link(KIND, external_id, chat_id)
+
+
+def new_chat_reply(external_id: str, chat_id: str) -> str:
+    """``/new``: the pairing's next message opens a new chat."""
+    try:
+        with session_cleanup():
+            link = _link(external_id, chat_id)
+            if link is None:
+                return NOT_PAIRED
+            return NEW_CHAT.format(bot=chat_bridge.new_chat(link))
+    except Exception:
+        logger.exception("Could not start a new chat from Telegram")
+        return NOT_READ
+
+
+def stop_reply(external_id: str, chat_id: str) -> str:
+    """``/stop``: stop the turn running in the pairing's chat."""
+    try:
+        with session_cleanup():
+            link = _link(external_id, chat_id)
+            if link is None:
+                return NOT_PAIRED
+            return STOPPED if chat_bridge.stop_turn(link) else NOTHING_RUNS
+    except Exception:
+        logger.exception("Could not stop a turn from Telegram")
+        return NOT_READ
+
+
+@dataclass(frozen=True)
+class BotButtons:
+    """``/bots``: the words, and one button per bot as ``(label, callback data)``."""
+
+    text: str
+    buttons: tuple[tuple[str, str], ...] = ()
+
+
+def bots_reply(external_id: str, chat_id: str) -> BotButtons:
+    """``/bots``: the bots the trader can talk to, one button each."""
+    try:
+        with session_cleanup():
+            link = _link(external_id, chat_id)
+            if link is None:
+                return BotButtons(NOT_PAIRED)
+            choices = chat_bridge.bot_choices(str(link["user_id"]))
+    except Exception:
+        logger.exception("Could not list the bots for Telegram")
+        return BotButtons(NOT_READ)
+    return BotButtons(
+        PICK_BOT,
+        tuple(
+            (
+                choice.name,
+                f"{BUTTON_PREFIX}{BUILTIN_REF if choice.bot_id is None else choice.bot_id}",
+            )
+            for choice in choices
+        ),
+    )
+
+
+def switch_reply(external_id: str, chat_id: str, data: str) -> str:
+    """A ``/bots`` button press: talk to that bot from the next message."""
+    ref = data.removeprefix(BUTTON_PREFIX)
+    if ref != BUILTIN_REF and not ref.isdigit():
+        return NO_SUCH_BOT
+    bot_id = None if ref == BUILTIN_REF else int(ref)
+    try:
+        with session_cleanup():
+            link = _link(external_id, chat_id)
+            if link is None:
+                return NOT_PAIRED
+            name = chat_bridge.switch_bot(link, bot_id)
+    except Exception:
+        logger.exception("Could not switch bots from Telegram")
+        return NOT_READ
+    return NO_SUCH_BOT if name is None else SWITCHED.format(bot=name)

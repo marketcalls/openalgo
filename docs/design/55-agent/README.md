@@ -296,6 +296,17 @@ it could not start), `kind` (`result`, `approval` or `failed`), `origin`
 its marker), `text`, `created_at`, `read_at`. A trader keeps the newest 200.
 Deleting the chat or the bot deletes its lines. See **Inbox**.
 
+### `ag_channel`
+
+A chat app account paired with a trader: `user_id`, `kind` (`telegram`),
+`external_id` (the app's id for the account), `chat_id` (the private chat it
+paired in; only messages from there reach the bots), `label` (how the settings
+page names the account), `bot_id` and `conversation_id` (where its next message
+goes: None for the built-in bot, and for a new chat), `trading` (off),
+`created_at`. One pairing per trader and kind, and one trader per account:
+pairing again replaces either. Deleting the bot or the chat clears them. See
+**Chat apps**.
+
 ### `ag_routine`
 
 One task a bot does on a schedule: `user_id` (indexed), `bot_id` (null: the
@@ -3123,6 +3134,43 @@ it to another install or give it to someone. The file is JSON:
 | POST | `/bots/import/check` | the file as the body; what an import would store, stored nowhere |
 | POST | `/bots/import` | the file as the body; 201 with the new bot, 400 with the reason, 413 over 1 MB |
 
+## Chat apps
+
+The trader talks to their bots from a chat app: Telegram so far
+(`services/agent/channels.py`, `services/agent/chat_bridge.py`, and
+`services/agent/telegram_chat.py`, which `services/telegram_bot_service.py`
+hands each message and command to).
+
+- **Pairing**: Agent settings, Chat apps makes a one-time code of twelve
+  symbols, shown in groups of four, from an alphabet with no 0, 1, I, L or O.
+  It works once, for ten minutes, and a new one replaces the trader's earlier
+  code. The trader sends `/pair CODE` to OpenAlgo's Telegram bot in a private
+  chat, so the API key is never typed there. Only the code's SHA-256 is held,
+  in memory; five wrong codes in five minutes lock that account for five
+  minutes. `/unpair` in Telegram, or Unpair on the page, ends the pairing.
+- **A message**: any other text from the paired account, in the chat it paired
+  in, goes to the chat the pairing points at, or to a new chat under the
+  pairing's bot, titled from the words. The words are the trader's own,
+  stored with no origin as if typed on the page, and the turn runs with
+  trading off. While it runs Telegram shows the bot typing. At its end the
+  answer is sent as plain text, cut into messages of 4,000 characters at line
+  breaks, with any questions the bot asked and their options numbered. A call
+  that waits on the trader's approval is told at once, to be answered in the
+  chat in OpenAlgo; the bridge keeps following the turn meanwhile, so it is
+  not abandoned. A chat still answering gets "still answering" instead of a
+  second turn.
+- **Commands**: `/bots` offers one button per bot (the built-in one first,
+  archived ones left out), and the pressed bot gets the next message, in a new
+  chat. `/new` starts a new chat with the same bot, and `/stop` stops the
+  answer running.
+- Messages from groups, and from accounts not paired, are ignored.
+
+| method | path | purpose |
+| --- | --- | --- |
+| GET | `/channels` | the trader's pairings, and whether the Telegram bot runs and its username |
+| POST | `/channels/<kind>/code` | a new code, when it expires, and the bot's username; 409 when the bot is not running, 404 for an unknown app |
+| DELETE | `/channels/<kind>` | end the pairing; 404 when there is none |
+
 ## Check-backs
 
 A bot comes back to a chat at a time it set, to look again at something the
@@ -3397,6 +3445,7 @@ route stays the one source of truth and nothing sensitive crosses the socket.
 | `agent_check_backs` | `{conversation_id}` | a check-back there is set, cancelled, started or failed | that chat's check-backs |
 | `agent_watches` | `{conversation_id}` | a watch there is set, stopped, fired or ends unmet | that chat's watches |
 | `agent_inbox` | `{}` | a line reaches the inbox, or lines are read or cleared | the inbox |
+| `agent_channels` | `{}` | a chat app account is paired or unpaired | the Chat apps settings |
 | `agent_routines` | `{}` | a routine is made, changed or deleted, or a run starts, fails, is missed or skipped | every bot's routines |
 
 `services/agent/events.py` publishes them with `emit_from_any_thread`, so the

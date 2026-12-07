@@ -897,6 +897,8 @@ class TelegramBotService:
             Application,
             CallbackQueryHandler,
             CommandHandler,
+            MessageHandler,
+            filters,
         )
 
         if stop is None:
@@ -918,6 +920,9 @@ class TelegramBotService:
                 self.application.add_handler(CommandHandler("unlink", self.cmd_unlink))
                 self.application.add_handler(CommandHandler("pair", self.cmd_pair))
                 self.application.add_handler(CommandHandler("unpair", self.cmd_unpair))
+                self.application.add_handler(CommandHandler("new", self.cmd_new))
+                self.application.add_handler(CommandHandler("stop", self.cmd_stop))
+                self.application.add_handler(CommandHandler("bots", self.cmd_bots))
                 self.application.add_handler(CommandHandler("status", self.cmd_status))
                 self.application.add_handler(CommandHandler("orderbook", self.cmd_orderbook))
                 self.application.add_handler(CommandHandler("tradebook", self.cmd_tradebook))
@@ -933,7 +938,16 @@ class TelegramBotService:
                 self.application.add_handler(CommandHandler("menu", self.cmd_menu))
 
                 # Add callback query handler for inline buttons
+                self.application.add_handler(
+                    CallbackQueryHandler(self.agent_bot_button, pattern=r"^agent:bot:")
+                )
                 self.application.add_handler(CallbackQueryHandler(self.button_callback))
+                self.application.add_handler(
+                    MessageHandler(
+                        filters.ChatType.PRIVATE & filters.TEXT & ~filters.COMMAND,
+                        self.on_agent_message,
+                    )
+                )
 
                 # Add error handler for network issues
                 self.application.add_error_handler(self.handle_error)
@@ -1270,6 +1284,10 @@ class TelegramBotService:
 *Chat with your bots:*
 /pair `<code>` - Pair with your agent (make the code in OpenAlgo: Agent, Settings, Chat apps)
 /unpair - End the pairing
+/bots - Choose which bot to talk to
+/new - Start a new chat with the bot
+/stop - Stop the bot's answer
+Once paired, any other message goes to your bot.
 
 *Trading Information:*
 /orderbook - View open orders
@@ -1458,6 +1476,97 @@ class TelegramBotService:
             reply = telegram_chat.NOT_UNPAIRED
         await message.reply_text(reply)
         log_command(user.id, "unpair", chat.id)
+
+    async def on_agent_message(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """A message that is not a command goes to the trader's bot, if this account is paired."""
+        from services.agent import telegram_chat
+
+        user, chat, message = update.effective_user, update.effective_chat, update.message
+        if user is None or chat is None or message is None or not message.text:
+            return
+        label = telegram_chat.label_of(user.username, user.full_name, user.id)
+        try:
+            await self._in_app_world(
+                telegram_chat.on_message,
+                str(user.id),
+                str(chat.id),
+                chat.type,
+                label,
+                message.text,
+                timeout=15,
+                offload=False,
+            )
+        except Exception:
+            logger.exception("Could not hand a Telegram message to the agent")
+
+    async def _agent_reply(self, update: Update, reply_of, *args) -> None:
+        user, chat, message = update.effective_user, update.effective_chat, update.message
+        if user is None or chat is None or message is None:
+            return
+        try:
+            reply = await self._in_app_world(
+                reply_of, str(user.id), str(chat.id), *args, timeout=15
+            )
+        except Exception:
+            logger.exception("Could not answer an agent command from Telegram")
+            return
+        await message.reply_text(reply)
+
+    async def cmd_new(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Handle /new: the next message starts a new chat with the bot."""
+        from services.agent import telegram_chat
+
+        await self._agent_reply(update, telegram_chat.new_chat_reply)
+
+    async def cmd_stop(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Handle /stop: stop the bot's answer."""
+        from services.agent import telegram_chat
+
+        await self._agent_reply(update, telegram_chat.stop_reply)
+
+    async def cmd_bots(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Handle /bots: one button per bot the trader can talk to."""
+        from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+
+        from services.agent import telegram_chat
+
+        user, chat, message = update.effective_user, update.effective_chat, update.message
+        if user is None or chat is None or message is None:
+            return
+        try:
+            listed = await self._in_app_world(
+                telegram_chat.bots_reply, str(user.id), str(chat.id), timeout=15
+            )
+        except Exception:
+            logger.exception("Could not list the bots for Telegram")
+            return
+        keyboard = [
+            [InlineKeyboardButton(name, callback_data=data)] for name, data in listed.buttons
+        ]
+        await message.reply_text(
+            listed.text, reply_markup=InlineKeyboardMarkup(keyboard) if keyboard else None
+        )
+
+    async def agent_bot_button(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """A /bots button: talk to that bot from the next message."""
+        from services.agent import telegram_chat
+
+        query = update.callback_query
+        if query is None or query.message is None or query.data is None:
+            return
+        await query.answer()
+        try:
+            reply = await self._in_app_world(
+                telegram_chat.switch_reply,
+                str(query.from_user.id),
+                str(query.message.chat.id),
+                query.data,
+                timeout=15,
+            )
+        except Exception:
+            logger.exception("Could not switch bots from Telegram")
+            return
+        await query.edit_message_text(reply)
 
     async def cmd_status(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Handle /status command"""

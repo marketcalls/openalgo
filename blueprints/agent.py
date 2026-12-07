@@ -130,7 +130,7 @@ from services.agent.frames import (
 from services.agent.providers import litellm_model_id, pdf_capable, reasoning_capable
 from services.agent.safety import audit
 from services.agent.tools import ToolContext
-from services.agent.unattended import TurnStart
+from services.agent.unattended import FollowedTurn, TurnStart
 from utils import stream_registry
 from utils.logging import get_logger
 from utils.session import check_session_validity
@@ -4596,20 +4596,14 @@ def _refused_turn(answer: Any) -> TurnStart:
     )
 
 
-def start_unattended_turn(
+def _start_server_turn(
     user_id: str,
     conversation_id: int,
     message: str,
     options: Mapping[str, Any],
-    origin: str,
-) -> TurnStart:
-    """Start a turn in ``user_id``'s chat with no page following it, as a check-back or a
-    routine does.
-
-    ``options`` are the switches the turn asks for, and its ``search_words``,
-    words the trader typed that its web searches are built from. Its message is
-    stored with ``origin``.
-    """
+    origin: str | None,
+) -> Any:
+    """Start a turn no request asked for: the streamed response, or the refusal."""
     search_words = str(options.get("search_words") or "")
     body = {
         "message": message,
@@ -4627,11 +4621,45 @@ def start_unattended_turn(
             ticket, user_id, api_key, body, origin=origin, search_words=search_words
         )
 
-    answer = _with_stream_slot(start)
+    return _with_stream_slot(start)
+
+
+def start_unattended_turn(
+    user_id: str,
+    conversation_id: int,
+    message: str,
+    options: Mapping[str, Any],
+    origin: str,
+) -> TurnStart:
+    """Start a turn in ``user_id``'s chat with no page following it, as a check-back or a
+    routine does.
+
+    ``options`` are the switches the turn asks for, and its ``search_words``,
+    words the trader typed that its web searches are built from. Its message is
+    stored with ``origin``.
+    """
+    answer = _start_server_turn(user_id, conversation_id, message, options, origin)
     if isinstance(answer, Response) and answer.is_streamed:
         answer.close()
         return TurnStart(started=True)
     return _refused_turn(answer)
+
+
+def start_channel_turn(
+    user_id: str, conversation_id: int, message: str, trading: bool
+) -> FollowedTurn:
+    """Start a turn of words the trader sent from a paired chat app, and keep following it.
+
+    The words are stored as the trader's own, as if typed on the page. The
+    frames come back still followed, so a call that waits on the trader keeps
+    the turn going until the app answers it or closes them.
+    """
+    answer = _start_server_turn(
+        user_id, conversation_id, message, {"trading_enabled": trading}, None
+    )
+    if isinstance(answer, Response) and answer.is_streamed:
+        return FollowedTurn(TurnStart(started=True), answer.response)
+    return FollowedTurn(_refused_turn(answer), None)
 
 
 def _store_answer(recorder: _TurnRecorder, conversation_id: int) -> dict | None:
