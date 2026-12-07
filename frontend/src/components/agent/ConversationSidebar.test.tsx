@@ -43,6 +43,8 @@ const OPTIONS_DESK: Bot = {
   description: null,
   instructions: null,
   color: 'amber',
+  face_color: 'white',
+  shape: 'star',
   model_id: null,
   reasoning_effort: null,
   toolkits: null,
@@ -194,6 +196,18 @@ describe('ConversationSidebar bots', () => {
     expect(screen.queryByRole('button', { name: 'OpenAlgo settings' })).toBeNull()
   })
 
+  it('draws each bot in its own shape, and the built-in bot as the candle', async () => {
+    renderSidebar()
+
+    const desk = await screen.findByRole('button', { name: 'Options desk' })
+    expect(desk.querySelector('[data-mascot-shape]')).toHaveAttribute('data-mascot-shape', 'star')
+    const builtin = screen.getByRole('button', { name: 'OpenAlgo' })
+    expect(builtin.querySelector('[data-mascot-shape]')).toHaveAttribute(
+      'data-mascot-shape',
+      'candle'
+    )
+  })
+
   it("opens a bot's memory and journal, the built-in bot's too", async () => {
     const user = userEvent.setup()
     const onOpenMemory = vi.fn()
@@ -202,7 +216,12 @@ describe('ConversationSidebar bots', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Options desk journal' }))
     expect(onOpenJournal).toHaveBeenLastCalledWith(
-      expect.objectContaining({ id: OPTIONS_DESK.id, name: 'Options desk' })
+      expect.objectContaining({
+        id: OPTIONS_DESK.id,
+        name: 'Options desk',
+        face_color: 'white',
+        shape: 'star',
+      })
     )
     await user.click(screen.getByRole('button', { name: 'OpenAlgo journal' }))
     expect(onOpenJournal).toHaveBeenLastCalledWith(

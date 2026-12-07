@@ -2,6 +2,7 @@ import { Pencil } from 'lucide-react'
 import { type KeyboardEvent, useCallback, useState } from 'react'
 import type { BotValues } from '@/api/agent'
 import type { MascotBeatCue, MascotState } from '@/lib/agent/mascot/motion'
+import { bodyShapeOf } from '@/lib/agent/mascot/shapes'
 import { BotAvatar } from '../BotAvatar'
 import { AvatarEditor, type FaceInk } from './AvatarEditor'
 
@@ -12,11 +13,12 @@ export interface PanelBot {
   description: string | null
   color: string | null
   face_color: FaceInk
+  shape: string | null
 }
 
 const NAME_CHARS = 80
 const JOB_CHARS = 300
-const RESET_LOOK: BotValues = { color: 'green', face_color: null }
+const RESET_LOOK: BotValues = { color: 'green', face_color: null, shape: null }
 
 interface PanelHeroProps {
   bot: PanelBot
@@ -37,7 +39,14 @@ export function PanelHero({
 }: PanelHeroProps) {
   const editable = bot.id !== null
   const avatar = (
-    <BotAvatar color={bot.color} faceColor={bot.face_color} size={64} state={state} beat={beat} />
+    <BotAvatar
+      color={bot.color}
+      faceColor={bot.face_color}
+      shape={bot.shape}
+      size={64}
+      state={state}
+      beat={beat}
+    />
   )
   return (
     <div className="relative mt-3.5 flex flex-col items-center text-center">
@@ -94,8 +103,10 @@ export function PanelHero({
         <AvatarEditor
           color={bot.color ?? 'green'}
           face={bot.face_color}
+          shape={bodyShapeOf(bot.shape)}
           onColor={(color) => onPatch({ color })}
           onFace={(face_color) => onPatch({ face_color })}
+          onShape={(shape) => onPatch({ shape })}
           onReset={() => onPatch(RESET_LOOK)}
           onClose={onToggleEditor}
         />

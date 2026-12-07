@@ -573,15 +573,17 @@ interface BotSectionProps {
 
 /** A bot's mascot in its section, at work while any of its chats is answering. */
 function SectionMascot({
-  color,
+  section,
   chats,
 }: {
-  color: string | null
+  section: Section
   chats: readonly { running?: boolean }[]
 }) {
   return (
     <BotAvatar
-      color={color}
+      color={section.color}
+      faceColor={section.bot?.face_color}
+      shape={section.bot?.shape}
       size={26}
       state={chats.some((chat) => chat.running) ? 'working' : 'idle'}
     />
@@ -602,7 +604,13 @@ function SectionActions({
   onOpenJournal,
 }: SectionActionsProps) {
   const bot = section.bot
-  const opened = { id: section.id, name: section.name, color: section.color }
+  const opened = {
+    id: section.id,
+    name: section.name,
+    color: section.color,
+    face_color: section.bot?.face_color ?? null,
+    shape: section.bot?.shape ?? null,
+  }
   return (
     <>
       {onEditBot && bot && (
@@ -728,7 +736,7 @@ function BotSection({
             )}
             aria-hidden
           />
-          <SectionMascot color={section.color} chats={conversations} />
+          <SectionMascot section={section} chats={conversations} />
           <span className="truncate text-sm font-medium">{section.name}</span>
           {open && chats.isFetching && !chats.isPending && (
             <Loader2 className="h-3 w-3 shrink-0 animate-spin text-muted-foreground" aria-hidden />

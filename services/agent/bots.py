@@ -234,6 +234,31 @@ def _face_color(values: Mapping[str, Any]) -> str | None:
     return face
 
 
+#: The mascot bodies, in the picker's order; the frontend draws each one.
+BODY_SHAPES = (
+    "candle",
+    "circle",
+    "squircle",
+    "capsule",
+    "blob",
+    "egg",
+    "drop",
+    "cloud",
+    "ghost",
+    "shield",
+    "hexagon",
+    "diamond",
+    "star",
+)
+
+
+def _shape(values: Mapping[str, Any]) -> str | None:
+    shape = values.get("shape")
+    if shape is not None and shape not in BODY_SHAPES:
+        raise ValueError(f"shape must be one of {', '.join(BODY_SHAPES)}, or null")
+    return shape
+
+
 def _connectors(values: Mapping[str, Any]) -> list[str] | None:
     from services.agent.mcp import registry
 
@@ -263,6 +288,7 @@ _CHECKS: dict[str, Callable[[Mapping[str, Any]], Any]] = {
     ),
     "color": lambda values: _text(values, "color", COLOR_CHARS, required=False),
     "face_color": _face_color,
+    "shape": _shape,
     "model_id": lambda values: checked_model(values.get("model_id")),
     "reasoning_effort": _effort,
     "toolkits": lambda values: _key_list(values, "toolkits", frozenset(toolkit_choices())),

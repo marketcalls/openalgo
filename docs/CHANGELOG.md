@@ -13,6 +13,13 @@ fix, live in [docs/releases](releases/).
 - **Agent is a tab in the top bar**, after Trading, instead of an entry in the
   profile menu. In a window narrower than 1024 pixels it is under More, with
   Tradebook and Trading; on a phone it is in the menu.
+### Agent: each bot has a shape
+
+- **Pick a bot's shape** from its mascot: a candle, circle, squircle, capsule,
+  blob, egg, drop, cloud, ghost, shield, hexagon, diamond or star, in the bot's
+  colour, with its face and every animation.
+- **New bot asks for a name, a shape and a colour** in one small dialog. Create
+  with nothing typed uses a free name and colour.
 
 ### Agent: a bot opens in a panel beside its chat
 
@@ -23,8 +30,8 @@ fix, live in [docs/releases](releases/).
   beside the API models, so a bot works with only an engine set up.
 - **Rename a bot where its name is**, and pick its colour and face from its
   mascot: twelve colours, a custom one, and a cut-out, white or black face.
-- **New bot makes one at once**, with a name and colour no other bot has, and
-  opens its chat. Set it up from its panel.
+- **New bot opens its chat** with a name and colour no other bot has, unless
+  you pick others. Set it up from its panel.
 - Instructions, history and delete live behind the gear.
 
 ### Agent: each bot has an animated mascot
