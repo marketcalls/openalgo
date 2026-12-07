@@ -26,6 +26,7 @@ const DESK: Bot = {
   instructions: 'Keep answers short.',
   color: 'blue',
   face_color: null,
+  shape: null,
   model_id: null,
   reasoning_effort: null,
   toolkits: null,
@@ -177,6 +178,29 @@ describe('BotSidePanel', () => {
     await user.clear(screen.getByRole('textbox', { name: 'Name' }))
     await user.keyboard('{Enter}')
     expect(server.updated).toEqual([])
+  })
+
+  it('saves a shape as soon as it is picked, and draws the bot in it', async () => {
+    const user = userEvent.setup()
+    renderPanel()
+
+    await user.click(await screen.findByRole('button', { name: 'Edit avatar' }))
+    const editor = screen.getByRole('dialog', { name: 'Edit avatar' })
+    const shapes = within(editor).getByRole('group', { name: 'Shape' })
+    expect(within(shapes).getAllByRole('button')).toHaveLength(13)
+    expect(within(shapes).getByRole('button', { name: 'Candle shape' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    await user.click(within(shapes).getByRole('button', { name: 'Star shape' }))
+
+    await waitFor(() => expect(server.updated).toEqual([[7, { shape: 'star' }]]))
+    expect(within(shapes).getByRole('button', { name: 'Star shape' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    const avatar = screen.getByRole('button', { name: 'Edit avatar' })
+    expect(avatar.querySelector('svg')).toHaveAttribute('data-mascot-shape', 'star')
   })
 
   it("offers the engines for the bot's model, so a bot runs on one when only engines are set up", async () => {
@@ -388,6 +412,8 @@ describe('BotSidePanel', () => {
       id: null,
       name: 'OpenAlgo',
       color: 'steel',
+      face_color: null,
+      shape: null,
     })
   })
 

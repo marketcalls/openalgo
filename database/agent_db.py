@@ -300,6 +300,8 @@ class AgBot(Base):
     color = Column(String(20), nullable=True)
     #: The ink of the mascot's face, ``white`` or ``black``; null cuts the face out of the body.
     face_color = Column(String(8), nullable=True)
+    #: The mascot's body, one of ``services.agent.bots.BODY_SHAPES``; null is the candle.
+    shape = Column(String(16), nullable=True)
     #: An ``ag_provider_model`` row; None runs on the default model.
     model_id = Column(Integer, nullable=True)
     #: One of REASONING_EFFORTS; None leaves the model row's own default.
@@ -2545,6 +2547,7 @@ BOT_FIELDS = (
     "instructions",
     "color",
     "face_color",
+    "shape",
     "model_id",
     "reasoning_effort",
     "toolkits",

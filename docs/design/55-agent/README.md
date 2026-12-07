@@ -2724,8 +2724,9 @@ The header names the chat's bot and opens its panel, 320 pixels beside the
 chat; under 768 pixels it covers the chat instead. It slides in from the edge
 and back out on close. Its top shows the mascot, the name and the job line;
 the name and the job edit in place (Enter or leaving saves, Escape keeps the
-old), and the mascot opens a card with the twelve colours, a custom colour and
-the face ink: cut out, white or black (`face_color`). Below are the model and
+old), and the mascot opens a card with the thirteen shapes (`shape`), the
+twelve colours, a custom colour and the face ink: cut out, white or black
+(`face_color`). Below are the model and
 reasoning, what the bot keeps (memory, instructions), what it may do (tools,
 connectors, the order and paper switches, which wear the bot's colour) and its
 latest chats. The gear opens Settings: instructions, history and delete.
@@ -2738,9 +2739,12 @@ with the server's reason, if the save is refused (`lib/agent/useBotPatch.ts`).
 The instructions save from their page, since a half-typed prompt is not a
 change. The model and reasoning wait while a turn of that bot runs.
 
-New bot makes one at once: the first name from a list of 38 that no bot has
-(then the names again, numbered), the first colour no bot wears, trading off,
-every tool. Its chat and its panel open. "All tools" and "All connectors"
+New bot opens a small dialog (`CreateBotDialog.tsx`) with a name, the shapes
+and the colours. The name field suggests the first name from a list of 38 that
+no bot has (then the names again, numbered), and the first colour no bot wears
+is picked; Create with nothing typed uses both. A new bot starts as a candle
+unless another shape is picked, with trading off and every tool. Its chat and
+its panel open. "All tools" and "All connectors"
 store null, so whatever is added later is included; a chosen list starts from
 everything ticked.
 
@@ -2767,8 +2771,14 @@ from its first frame. Stop still cancels the run.
 
 #### The mascot
 
-Each bot shows as a mascot: a soft candlestick with a face, shaded in the bot's
-colour. Its face is cut out of the body, or drawn in white or black ink when
+Each bot shows as a mascot: a body with a face, shaded in the bot's colour.
+The body is one of thirteen shapes (`shape`, `lib/agent/mascot/shapes.ts`):
+candle, circle, squircle, capsule, blob, egg, drop, cloud, ghost, shield,
+hexagon, diamond and star; null, or a name it does not know, draws the candle.
+Each shape names where its face sits and at what size, and a test checks that
+every expression, at every glance, stays inside every body. The server keeps
+the same list (`services/agent/bots.py` `BODY_SHAPES`) and a test holds the two
+equal. Its face is cut out of the body, or drawn in white or black ink when
 `face_color` says so. `color` holds one of twelve palette names or a custom `#rrggbb`; a name
 from before the palette maps onto its nearest (`slate` to silver, `amber` to
 orange, `rose` to red, `violet` to purple), and anything else draws silver. The

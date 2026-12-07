@@ -65,11 +65,12 @@ export function BotSidePanel({
     description: null,
     color: BUILTIN_COLOR,
     face_color: null,
+    shape: null,
   }
 
   const save = (values: BotValues) => {
     patch.mutate(values)
-    if ('color' in values || 'face_color' in values) {
+    if ('color' in values || 'face_color' in values || 'shape' in values) {
       setBeat((last) => ({ kind: 'customize', nonce: (last?.nonce ?? 0) + 1 }))
     }
   }
@@ -156,7 +157,15 @@ export function BotSidePanel({
               locked={running}
               onPatch={save}
               onOpen={open}
-              onOpenMemory={() => onOpenMemory({ id: bot?.id ?? null, name, color: shown.color })}
+              onOpenMemory={() =>
+                onOpenMemory({
+                  id: bot?.id ?? null,
+                  name,
+                  color: shown.color,
+                  face_color: shown.face_color,
+                  shape: shown.shape,
+                })
+              }
               onSelectChat={onSelectChat}
               onNewChat={() => onNewChat(bot?.id ?? null)}
             />
