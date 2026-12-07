@@ -82,6 +82,7 @@ from services.agent import (
     spend_cap,
     usage_ledger,
 )
+from services.agent import events as agent_events
 from services.agent import settings as agent_settings
 from services.agent import stream as agent_stream
 from services.agent import tools as tools_module
@@ -1817,6 +1818,7 @@ def chatgpt_import():
         logger.error("A ChatGPT sign-in upload failed: %s", type(exc).__name__)
         return _error("OpenAlgo could not store the ChatGPT sign-in. Try again.", 500)
 
+    agent_events.sign_in_moved(agent_events.CHATGPT)
     return _ok(
         {
             "message": CHATGPT_IMPORT_STORED,

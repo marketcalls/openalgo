@@ -1,0 +1,112 @@
+import { QueryClient, QueryClientProvider, useQueries } from '@tanstack/react-query'
+import { renderHook, waitFor } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { agentQueryKeys } from '@/api/agent'
+import { engineQueryKeys } from '@/api/agentEngines'
+import { testSocket as socket } from '@/test/fakeSocket'
+import { useAgentEvents } from './pageEvents'
+
+vi.mock('@/components/socket/SocketProvider', async () => {
+  const { testSocket } = await import('@/test/fakeSocket')
+  return { useSocketContext: () => ({ socket: testSocket, playAlertSound: () => {} }) }
+})
+
+const KEYS = {
+  engines: engineQueryKeys.list(),
+  list: agentQueryKeys.conversations({ surface: 'chat' }),
+  open: agentQueryKeys.conversation(7),
+  chatgpt: agentQueryKeys.chatgpt(),
+  codexSignIn: engineQueryKeys.signIn('codex'),
+  claudeSignIn: engineQueryKeys.signIn('claude_code'),
+}
+
+function mountAll() {
+  const reads: Record<string, number> = {}
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  })
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  )
+  const view = renderHook(
+    () => {
+      useAgentEvents()
+      useQueries({
+        queries: Object.entries(KEYS).map(([name, queryKey]) => ({
+          queryKey,
+          queryFn: () => {
+            reads[name] = (reads[name] ?? 0) + 1
+            return reads[name]
+          },
+        })),
+      })
+    },
+    { wrapper }
+  )
+  return { reads, view }
+}
+
+beforeEach(() => socket.reset())
+
+describe('useAgentEvents', () => {
+  it('reads the engine listing again when a check finishes, and nothing else', async () => {
+    const { reads } = mountAll()
+    await waitFor(() => expect(reads.engines).toBe(1))
+
+    socket.push('agent_engines', {})
+
+    await waitFor(() => expect(reads.engines).toBe(2))
+    expect(reads).toMatchObject({ list: 1, open: 1, chatgpt: 1, codexSignIn: 1 })
+  })
+
+  it('reads the chat lists again when a turn starts or ends, leaving the open chat alone', async () => {
+    const { reads } = mountAll()
+    await waitFor(() => expect(reads.list).toBe(1))
+
+    socket.push('agent_conversations', { conversation_id: 7, running: false })
+
+    await waitFor(() => expect(reads.list).toBe(2))
+    expect(reads).toMatchObject({ open: 1, engines: 1 })
+  })
+
+  it('reads only the sign-in that moved', async () => {
+    const { reads } = mountAll()
+    await waitFor(() => expect(reads.codexSignIn).toBe(1))
+
+    socket.push('agent_sign_in', { provider: 'codex' })
+    await waitFor(() => expect(reads.codexSignIn).toBe(2))
+    socket.push('agent_sign_in', { provider: 'chatgpt' })
+    await waitFor(() => expect(reads.chatgpt).toBe(2))
+    socket.push('agent_sign_in', { provider: 'something else' })
+
+    expect(reads).toMatchObject({ claudeSignIn: 1, engines: 1 })
+  })
+
+  it('reads every agent route again each time the socket connects, the first time too', async () => {
+    const { reads } = mountAll()
+    await waitFor(() => expect(reads.open).toBe(1))
+
+    socket.connect()
+
+    await waitFor(() =>
+      expect(reads).toEqual({
+        engines: 2,
+        list: 2,
+        open: 2,
+        chatgpt: 2,
+        codexSignIn: 2,
+        claudeSignIn: 2,
+      })
+    )
+  })
+
+  it('stops listening when the page goes', async () => {
+    const { view } = mountAll()
+    expect(socket.listeners()).toBe(4)
+
+    view.unmount()
+
+    expect(socket.listeners()).toBe(0)
+  })
+})

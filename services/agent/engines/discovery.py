@@ -80,6 +80,7 @@ from pathlib import Path
 from subprocess import list2cmdline
 from typing import Any
 
+from services.agent import events
 from services.agent.engines import procs
 from services.agent.engines.models import EngineModels, engine_models, outdated_models
 from services.agent.engines.models import forget as forget_models
@@ -941,6 +942,8 @@ def _refresh(key: tuple[tuple[str, str], ...], rescan: bool, forced: bool) -> No
                 _idle.set()
         if follow is not None:
             probe_worker.submit(lambda: _refresh(*follow, True))
+        else:
+            events.engines_checked()
 
 
 def snapshot(cli_paths: Mapping[str, str] | None = None) -> Snapshot:

@@ -40,6 +40,7 @@ from collections.abc import Callable, Generator, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
+from services.agent import events
 from services.agent.frames import Done, DoneReason, Error, ErrorKind, heartbeat, sse
 from utils import real_threading
 from utils.db_sessions import remove_all_scoped_sessions
@@ -119,6 +120,7 @@ class LiveTurn:
     _paused: bool = field(default=False, init=False)
     _stopping: bool = field(default=False, init=False)
     _abandoned: bool = field(default=False, init=False)
+    _ended_told: bool = field(default=False, init=False)
     _lock: Any = field(default_factory=real_threading.Lock, init=False)
 
     @property
@@ -134,6 +136,14 @@ class LiveTurn:
     def mark_answered(self) -> None:
         """Note that the recorder stored the answer."""
         self._answered = True
+        self._tell_ended()
+
+    def _tell_ended(self) -> None:
+        with self._lock:
+            if self._ended_told:
+                return
+            self._ended_told = True
+        events.turn_ended(self.conversation_id)
 
     @property
     def paused(self) -> bool:
@@ -195,6 +205,7 @@ class LiveTurn:
     def finish(self) -> None:
         with self._lock:
             self._finished_at = time.monotonic()
+        self._tell_ended()
 
     def expired(self, now: float) -> bool:
         return self._finished_at is not None and now - self._finished_at > FINISHED_KEPT_SECONDS
@@ -452,6 +463,7 @@ def begin(
     with _registry_lock:
         _purge(time.monotonic())
         _turns[conversation_id] = turn
+    events.turn_started(conversation_id)
     return turn
 
 

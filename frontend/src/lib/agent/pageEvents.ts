@@ -1,0 +1,67 @@
+import { type QueryClient, useQueryClient } from '@tanstack/react-query'
+import { useEffect } from 'react'
+import { agentQueryKeys } from '@/api/agent'
+import { type EngineKind, engineQueryKeys } from '@/api/agentEngines'
+import { useSocketContext } from '@/components/socket/SocketProvider'
+
+/** The events `services/agent/events.py` pushes; each names what changed, never the data. */
+export const AGENT_EVENTS = {
+  engines: 'agent_engines',
+  conversations: 'agent_conversations',
+  signIn: 'agent_sign_in',
+} as const
+
+function isConversationList(key: readonly unknown[]): boolean {
+  return (
+    key[0] === agentQueryKeys.all[0] &&
+    key[1] === 'conversations' &&
+    typeof key[2] === 'object' &&
+    key[2] !== null
+  )
+}
+
+function signInKey(provider: unknown): readonly unknown[] | null {
+  if (provider === 'chatgpt') return agentQueryKeys.chatgpt()
+  if (provider === 'claude_code' || provider === 'codex' || provider === 'grok') {
+    return engineQueryKeys.signIn(provider as EngineKind)
+  }
+  return null
+}
+
+function listen(client: QueryClient) {
+  return {
+    engines: () => void client.invalidateQueries({ queryKey: engineQueryKeys.list() }),
+    conversations: () =>
+      void client.invalidateQueries({ predicate: (query) => isConversationList(query.queryKey) }),
+    signIn: (payload?: { provider?: unknown }) => {
+      const key = signInKey(payload?.provider)
+      if (key) void client.invalidateQueries({ queryKey: key })
+    },
+    caughtUp: () => void client.invalidateQueries({ queryKey: agentQueryKeys.all }),
+  }
+}
+
+/**
+ * Keeps the agent's queries current from the server's pushed events, on the
+ * app's one Socket.IO connection. Each connect, the first one and every
+ * reconnect, asks every agent route again: an event sent while the socket was
+ * still opening or was down is not sent twice.
+ */
+export function useAgentEvents(): void {
+  const { socket } = useSocketContext()
+  const client = useQueryClient()
+  useEffect(() => {
+    if (!socket) return
+    const on = listen(client)
+    socket.on(AGENT_EVENTS.engines, on.engines)
+    socket.on(AGENT_EVENTS.conversations, on.conversations)
+    socket.on(AGENT_EVENTS.signIn, on.signIn)
+    socket.on('connect', on.caughtUp)
+    return () => {
+      socket.off(AGENT_EVENTS.engines, on.engines)
+      socket.off(AGENT_EVENTS.conversations, on.conversations)
+      socket.off(AGENT_EVENTS.signIn, on.signIn)
+      socket.off('connect', on.caughtUp)
+    }
+  }, [socket, client])
+}

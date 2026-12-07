@@ -43,8 +43,6 @@ import {
 import { formatCountdown } from './deviceSignIn'
 import { useSecondsLeft } from './useSecondsLeft'
 
-const POLL_MS = 2000
-
 /** Where OpenAI's UI guidelines send "Manage usage" (developers.openai.com/siwc/ui-ux-guidelines, read 4 Dec 2026). */
 const CHATGPT_USAGE_URL = 'https://chatgpt.com/settings/usage'
 
@@ -53,10 +51,6 @@ const DIRECT_REFUSED =
 
 const SETTINGS_SENTENCE =
   "OpenAI has not confirmed that OpenAlgo's access was withdrawn, so remove OpenAlgo's access in your ChatGPT Settings as well."
-
-function codeIsLive(code: ChatGptImportCode | null): boolean {
-  return code !== null && code.expires_at * 1000 > Date.now()
-}
 
 function Countdown({ expiresAt, expired }: { expiresAt: number | null; expired: string }) {
   const remaining = useSecondsLeft(expiresAt)
@@ -633,11 +627,6 @@ export function ChatGptSubscriptionPanel() {
     },
     retry: false,
     staleTime: 15_000,
-    refetchInterval: (entry) =>
-      entry.state.data?.login.state === 'pending' || codeIsLive(importCode) ? POLL_MS : false,
-    // OpenAI's page or the sign-in tool has the trader's attention for the
-    // whole wait, so this tab is hidden exactly when the poll matters.
-    refetchIntervalInBackground: true,
   })
 
   const status = query.data
