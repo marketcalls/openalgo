@@ -132,6 +132,19 @@ def pair(account: ChannelAccount, raw: str, now: datetime | None = None) -> Pair
     return Pairing(user_id)
 
 
+def turn_on(user_id: str, account: ChannelAccount) -> dict | None:
+    """Pair ``account`` with the trader with no code, for an app the trader linked to OpenAlgo.
+
+    Returns:
+        The pairing, or None when it could not be stored.
+    """
+    row = agent_db.pair_channel(user_id, account)
+    if row is not None:
+        logger.info("A %s account paired with %s", account.kind, user_id)
+        events.channels_changed()
+    return row
+
+
 def unpair(user_id: str, kind: str) -> bool | None:
     """Remove the trader's pairing with ``kind``: whether there was one, None on failure."""
     removed = agent_db.unpair_channel(user_id, kind)
