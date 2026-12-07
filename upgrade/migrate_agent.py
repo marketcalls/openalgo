@@ -410,6 +410,46 @@ def apply_drift(engine, columns, indexes):
     return True
 
 
+OWNER_BACKFILLS = (
+    (
+        "ag_audit",
+        "UPDATE ag_audit SET"
+        " user_id = (SELECT c.user_id FROM ag_conversation c WHERE c.id = ag_audit.conversation_id),"
+        " bot_id = (SELECT c.bot_id FROM ag_conversation c WHERE c.id = ag_audit.conversation_id)"
+        " WHERE user_id IS NULL AND conversation_id IN (SELECT id FROM ag_conversation)",
+    ),
+    (
+        "ag_usage",
+        "UPDATE ag_usage SET"
+        " user_id = (SELECT c.user_id FROM ag_conversation c WHERE c.id = ag_usage.conversation_id),"
+        " bot_id = (SELECT c.bot_id FROM ag_conversation c WHERE c.id = ag_usage.conversation_id)"
+        " WHERE user_id IS NULL AND conversation_id IN (SELECT id FROM ag_conversation)",
+    ),
+)
+
+
+def own_earlier_rows(engine):
+    """Give each audit and usage row written before rows kept their owner the user and bot of
+    its chat, when the chat is still there. A row whose chat is gone stays unowned.
+
+    Args:
+        engine: An engine bound to the target database.
+
+    Returns:
+        True when every row that could be given its owner has it.
+    """
+    for table, statement in OWNER_BACKFILLS:
+        try:
+            with engine.begin() as connection:
+                stamped = connection.exec_driver_sql(statement).rowcount
+        except Exception as exc:
+            print(f"  [FAIL] Could not give the earlier {table} rows their bot: {exc}")
+            return False
+        if stamped:
+            print(f"  [OK] Gave {stamped} earlier {table} rows their bot")
+    return True
+
+
 def status(engine, db_url):
     """Report what would change, without changing anything.
 
@@ -542,9 +582,10 @@ def apply(engine):
 
     if not absent and not columns and not indexes:
         print("  All agent tables already present and current. Nothing to do.")
-        return True
+    elif not apply_drift(engine, columns, indexes):
+        return False
 
-    return apply_drift(engine, columns, indexes)
+    return own_earlier_rows(engine)
 
 
 def main():
