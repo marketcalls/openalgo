@@ -2665,10 +2665,23 @@ What a bot changes about a run:
   rules and the order constants stay in every bot's prompt.
 - **A bot renames itself when asked.** `profile_update` (in the `memory`
   toolkit, `services/agent/bot_profile.py`) changes its own name or
-  description, never its instructions, model, tools or trading. A bot's change
-  is journalled with actor `bot`, and the History says "by the bot"; the
-  built-in bot has a name only. The memory rules tell the bot to call it only
-  when the trader asks in the chat.
+  description, never its model, tools or trading. A bot's change is journalled
+  with actor `bot`, and the History says "by the bot"; the built-in bot has a
+  name only. The memory rules tell the bot to call it only when the trader asks
+  in the chat. It writes its own instructions only while setting itself up.
+- **A new bot sets itself up** (`services/agent/bot_setup.py`). A bot of the
+  trader's with no description and no instructions, that keeps the `memory`
+  toolkit, opens its first chat on a card: "What should I help you with
+  first?", five trading jobs and Something else. A pick is sent as the chat's
+  first message with `"setup": true`; Something else makes the next typed
+  message the job. The chat is stored with `setting_up`, and each of its turns
+  is setup until the bot has instructions: the turn gets the SETTING YOURSELF UP
+  section, never the quick model, and a context whose `bot_setup` lets
+  `profile_update` take `instructions`. The bot asks at most three questions,
+  then writes its description and standing instructions; its model, tools,
+  trading and paper switches stay the trader's. `setup` on an open chat that was
+  not opened that way, on another surface, for the built-in bot or for a bot
+  already set up is refused (409, or 400 when it is not a boolean).
 - **Model and effort.** A turn runs on the request's `model_id` when it names
   one, else the chat's own, else the bot's, else the default; its effort is the
   request's, else the bot's, else the model row's. A chat moves with `PUT

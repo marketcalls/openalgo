@@ -388,6 +388,11 @@ export interface AgentTurnOptions {
    * question withheld.
    */
   webSearch?: boolean
+  /**
+   * The message is a pick on a new bot's setup card: the chat opens marked as
+   * the bot setting itself up. Sent only for a new chat.
+   */
+  setup?: boolean
 }
 
 export interface UseAgentStreamResult {
@@ -796,6 +801,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
       // backend already had, so a caller that never touches the switch sends
       // the body it always sent.
       if (turn.webSearch === false) body.web_search = false
+      if (turn.setup && conversationIdRef.current === null) body.setup = true
 
       await runTurn('/chat/stream', body, [
         createAgentMessage('user', message, { attachments: files.map(attachmentMeta) }),

@@ -51,7 +51,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertCircle, SlidersHorizontal } from 'lucide-react'
+import { AlertCircle, SlidersHorizontal, X } from 'lucide-react'
 import {
   Fragment,
   useCallback,
@@ -96,6 +96,7 @@ import { MemoryPanel } from '@/components/agent/MemoryPanel'
 import { Message } from '@/components/agent/Message'
 import { ModelPicker } from '@/components/agent/ModelPicker'
 import { QueuedMessages } from '@/components/agent/QueuedMessages'
+import { SetupCard } from '@/components/agent/SetupCard'
 import { ConversationUsageBadge, sumUsage } from '@/components/agent/UsageBadge'
 import { VoiceButton } from '@/components/agent/VoiceButton'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -103,6 +104,7 @@ import { Button } from '@/components/ui/button'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { freshName } from '@/lib/agent/botNames'
 import { prefillComposer } from '@/lib/agent/composer'
+import { offersSetup } from '@/lib/agent/setup'
 import { useComposerCommands } from '@/lib/agent/composerCommands'
 import { contextReading, showsContext } from '@/lib/agent/context'
 import { conversationPin } from '@/lib/agent/engines'
@@ -403,6 +405,10 @@ export default function AgentChat() {
    * conversation the operator had turned it off for.
    */
   const lastWebSearch = useRef(true)
+  // The bot whose job the next message describes, after Something else on its setup card.
+  const [describingFor, setDescribingFor] = useState<number | null>(null)
+  const setupOffered = conversationId === null && messages.length === 0 && offersSetup(bot)
+  const describing = setupOffered && describingFor === botId
 
   const commands = useComposerCommands({
     conversationId,
@@ -417,10 +423,24 @@ export default function AgentChat() {
     (text: string, turn: ComposerTurn) => {
       lastWebSearch.current = turn.webSearch
       setCompactError(null)
-      void send(text, turn)
+      setDescribingFor(null)
+      void send(text, describing ? { ...turn, setup: true } : turn)
+    },
+    [describing, send]
+  )
+
+  const handleSetupPick = useCallback(
+    (job: string) => {
+      setCompactError(null)
+      void send(job, { setup: true, webSearch: lastWebSearch.current })
     },
     [send]
   )
+
+  const handleSetupOther = useCallback(() => {
+    setDescribingFor(botId)
+    prefillComposer('')
+  }, [botId])
 
   const handleStop = useCallback(() => {
     void stop()
@@ -891,7 +911,20 @@ export default function AgentChat() {
                 shape={bot?.shape}
                 size={64}
               />
-              {conversationId === null ? (
+              {setupOffered ? (
+                describing ? (
+                  <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
+                    Describe the job below, and {botName} sets itself up for it.
+                  </p>
+                ) : (
+                  <SetupCard
+                    botName={botName}
+                    disabled={running}
+                    onPick={handleSetupPick}
+                    onOther={handleSetupOther}
+                  />
+                )
+              ) : conversationId === null ? (
                 <>
                   <p className="text-sm font-medium">Ask {botName}</p>
                   <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
@@ -993,6 +1026,19 @@ export default function AgentChat() {
               onEdit={handleEditQueued}
               onSendNow={waiting.sendNow}
             />
+            {describing ? (
+              <div className="flex items-center gap-2 self-start rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">
+                <span>Your next message is the job {botName} sets itself up for</span>
+                <button
+                  type="button"
+                  onClick={() => setDescribingFor(null)}
+                  aria-label="Back to the starting points"
+                  className="rounded-full p-0.5 hover:bg-foreground/[0.08] hover:text-foreground"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden />
+                </button>
+              </div>
+            ) : null}
             <Composer
               onSend={handleSend}
               onStop={handleStop}

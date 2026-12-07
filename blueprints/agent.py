@@ -64,6 +64,7 @@ from services.agent import (
     backup_model,
     bot_file,
     bot_history,
+    bot_setup,
     bots,
     builder,
     catalog,
@@ -4921,7 +4922,7 @@ def _start_chat_turn(ticket: stream_registry.StreamTicket, username: str, api_ke
 
     runtime_lines = _runtime_lines(body.get("chart_context"))
     viz_sink = viz_sink_module.new_sink()
-    context = bots.scoped(
+    context = turn_bot.scoped(
         _build_context(
             username,
             api_key,
@@ -4932,10 +4933,13 @@ def _start_chat_turn(ticket: stream_registry.StreamTicket, username: str, api_ke
             viz_sink=viz_sink,
             web_search=web_search,
         ),
-        turn_bot.bot,
     )
-    quick = _api_quick(
-        body.get("model_id"), message, len(files), None if opened_here else conversation_id
+    quick = (
+        None
+        if turn_bot.setup
+        else _api_quick(
+            body.get("model_id"), message, len(files), None if opened_here else conversation_id
+        )
     )
     if quick is not None:
         context = replace(context, trading_enabled=False)
@@ -5152,6 +5156,12 @@ class _TurnBot:
     own_model: int | None = None
     #: Whose memory of the bot the turn reads; None on a surface with no bots.
     username: str | None = None
+    #: The turn is the bot setting itself up (:mod:`services.agent.bot_setup`).
+    setup: bool = False
+
+    def scoped(self, context: ToolContext) -> ToolContext:
+        """``context`` narrowed to the bot, and marked when the bot is setting itself up."""
+        return replace(bots.scoped(context, self.bot), bot_setup=self.setup)
 
     def sections(self, conversation_id: int | None) -> tuple[prompts.PromptSection, ...]:
         """The bot's sections of this turn's prompt, held steady while the chat is active."""
@@ -5169,6 +5179,8 @@ class _TurnBot:
             )
         )
         found = [bots.section(replace(self.bot, name=context.name))]
+        if self.setup:
+            found.append(bot_setup.SECTION)
         if bots.may_use(self.bot, memory.TOOLKIT):
             found.extend((memory.RULES, context.skills, context.notes))
         return tuple(section for section in found if section is not None)
@@ -5215,6 +5227,11 @@ def _turn_bot(username: str, body: dict, surface: str):
         except (TypeError, ValueError):
             return None, _error("conversation_id must be a whole number", 400)
         conversation = agent_db.conversation_to_dict(row) if row is not None else None
+    asked_setup = body.get("setup", False)
+    if not isinstance(asked_setup, bool):
+        return None, _error("setup must be true or false", 400)
+    if asked_setup and surface != "chat":
+        return None, _error("setup is asked for from the chat", 400)
     if conversation is not None or surface != "chat":
         bot = bots.of_conversation(conversation, username)
     else:
@@ -5226,11 +5243,34 @@ def _turn_bot(username: str, body: dict, surface: str):
         return None, _archived(bot)
     if surface != "chat":
         return _TurnBot(bot, body.get("model_id")), None
+    setup, error = _setup_of(bot, conversation, asked_setup)
+    if error:
+        return None, error
     asked = body.get("model_id")
     if asked in (None, ""):
-        return _TurnBot(bot, bots.model_for(bot, conversation), username=username), None
+        model = bots.model_for(bot, conversation)
+        return _TurnBot(bot, model, username=username, setup=setup), None
     own = _whole(asked) if conversation is None else None
-    return _TurnBot(bot, asked, own if own != bot.model_id else None, username=username), None
+    own_model = own if own != bot.model_id else None
+    return _TurnBot(bot, asked, own_model, username=username, setup=setup), None
+
+
+def _setup_of(bot: bots.Bot, conversation: dict | None, asked: bool):
+    """``(setup, error_response)``: whether this chat turn is the bot setting itself up.
+
+    A new chat is setup when its first message asks for it and the bot may set
+    itself up; an open chat is setup while it was opened that way and the bot
+    still has no instructions.
+    """
+    if conversation is None:
+        refusal = bot_setup.refusal(bot) if asked else None
+        if refusal is not None:
+            return False, _error(refusal, 409, {"kind": "config"})
+        return asked, None
+    opened_for_setup = bool(conversation.get("setting_up"))
+    if asked and not opened_for_setup:
+        return False, _error(bot_setup.NEW_CHAT_ONLY, 409, {"kind": "config"})
+    return opened_for_setup and bot_setup.unfinished(bot), None
 
 
 def _whole(value: Any) -> int | None:
@@ -5257,6 +5297,7 @@ def _open_conversation(
             surface=surface,
             bot_id=turn_bot.bot.id if turn_bot is not None else None,
             model_id=turn_bot.own_model if turn_bot is not None else None,
+            setting_up=turn_bot.setup if turn_bot is not None else False,
         )
         if created is None:
             return None, True, _error(store_message or "Could not create the conversation", 500)
@@ -5423,7 +5464,7 @@ def _backup_run(
     if _spend_verdict(backup.row_id).refusal is not None:
         raise builder.AgentBuildError("The monthly spend limit is reached")
     viz_sink = viz_sink_module.new_sink()
-    context = bots.scoped(
+    context = ask.turn_bot.scoped(
         _build_context(
             username,
             api_key,
@@ -5434,7 +5475,6 @@ def _backup_run(
             viz_sink=viz_sink,
             web_search=ask.web_search,
         ),
-        ask.turn_bot.bot,
     )
     history = backup_model.history_section(conversation_id, before=before)
     session_id = f"backup-{uuid.uuid4().hex}"
@@ -5607,7 +5647,7 @@ def _engine_chat_turn(
     if not conversation.title:
         agent_db.update_conversation(conversation_id, username, title=ask.message[:80])
 
-    context = bots.scoped(
+    context = ask.turn_bot.scoped(
         _build_context(
             username,
             api_key,
@@ -5617,14 +5657,17 @@ def _engine_chat_turn(
             ask.message,
             web_search=ask.web_search,
         ),
-        ask.turn_bot.bot,
     )
-    quick = quick_model.for_engine(
-        turn.spec,
-        turn.target.model,
-        ask.message,
-        None if opened_here else conversation_id,
-        attachments=len(ask.files),
+    quick = (
+        None
+        if ask.turn_bot.setup
+        else quick_model.for_engine(
+            turn.spec,
+            turn.target.model,
+            ask.message,
+            None if opened_here else conversation_id,
+            attachments=len(ask.files),
+        )
     )
     try:
         effort = None if quick is not None else engine_chat.effort_for(turn, ask.effort, row)
@@ -5788,7 +5831,7 @@ def _chat_confirm_body(ticket: stream_registry.StreamTicket):
     if error:
         return error
     viz_sink = viz_sink_module.new_sink()
-    context = bots.scoped(
+    context = turn_bot.scoped(
         _build_context(
             username,
             api_key,
@@ -5799,7 +5842,6 @@ def _chat_confirm_body(ticket: stream_registry.StreamTicket):
             viz_sink=viz_sink,
             web_search=web_search,
         ),
-        turn_bot.bot,
     )
     context = replace(context, paper=context.paper or stored.paper)
     try:

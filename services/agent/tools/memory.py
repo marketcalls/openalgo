@@ -21,6 +21,7 @@ class MemoryToolkit(OpenAlgoToolkit):
 
     def __init__(self, context: ToolContext) -> None:
         self.bot_id = context.bot_id
+        self.setting_up = context.bot_setup
         super().__init__(
             context,
             name="memory",
@@ -150,12 +151,13 @@ class MemoryToolkit(OpenAlgoToolkit):
             return wrap_tool_result(learned_skills.TOOL, f"Not done. {refusal}")
         return wrap_tool_result(learned_skills.TOOL, reply)
 
-    def profile_update(self, name: str = "", description: str = "") -> str:
+    def profile_update(self, name: str = "", description: str = "", instructions: str = "") -> str:
         """Change your own name or description, as the trader asked.
 
         Args:
             name: Your new name, in the trader's words.
             description: Your new one-line description of what you do.
+            instructions: Your standing rules, only during setup.
 
         Returns:
             What changed.
@@ -170,6 +172,8 @@ class MemoryToolkit(OpenAlgoToolkit):
                 self.bot_id,
                 name=str(name or ""),
                 description=str(description or ""),
+                instructions=str(instructions or ""),
+                setup=self.setting_up,
             )
         except bot_profile.ProfileRefusal as refusal:
             return wrap_tool_result(bot_profile.TOOL, f"Not changed. {refusal}")
