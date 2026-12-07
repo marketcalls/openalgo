@@ -1,12 +1,13 @@
 /**
  * The bot editor: a new bot exists only once saved, starts with trading off and
- * every tool, a chosen tool list starts from everything, and a delete asks
- * first and says where the bot's chats go.
+ * every tool, a chosen tool list starts from everything, a delete asks first
+ * and says where the bot's chats go, and earlier instructions come back from
+ * the history into the editor.
  */
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Bot, BotValues } from '@/api/agent'
+import type { Bot, BotChange, BotValues } from '@/api/agent'
 import { modelRow } from '@/test/engineFixtures'
 import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import { BotPanel, type BotPanelProps } from './BotPanel'
@@ -38,6 +39,7 @@ const calls = vi.hoisted(() => ({
   created: [] as BotValues[],
   updated: [] as Array<[number, BotValues]>,
   deleted: [] as number[],
+  history: [] as BotChange[],
 }))
 
 vi.mock('@/api/agent', async (importOriginal) => ({
@@ -56,6 +58,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     calls.updated.push([id, values])
     return { ...DESK, ...values, id }
   },
+  getBotChanges: async () => calls.history,
   deleteBot: async (id: number) => {
     calls.deleted.push(id)
     return { status: 'success' }
@@ -71,6 +74,7 @@ beforeEach(() => {
   calls.created.length = 0
   calls.updated.length = 0
   calls.deleted.length = 0
+  calls.history = []
 })
 
 function renderPanel(props: Partial<BotPanelProps> = {}) {
@@ -147,6 +151,33 @@ describe('BotPanel', () => {
     expect(id).toBe(DESK.id)
     expect(values.toolkits).toEqual(['market', 'options'])
     expect(values.name).toBe('Options desk')
+  })
+
+  it('puts earlier instructions from the history back in the editor, to save', async () => {
+    calls.history = [
+      {
+        id: 3,
+        at: '2026-12-06T09:00:00Z',
+        actor: 'person',
+        field: 'instructions',
+        summary: 'Instructions: 19 to 0 characters',
+        before: 'Keep answers short.',
+        after: '',
+        restorable: true,
+      },
+    ]
+    const user = userEvent.setup()
+    renderPanel({ bot: DESK })
+
+    await user.click(await screen.findByRole('button', { name: 'Earlier version' }))
+    await user.click(screen.getByRole('button', { name: 'Put back in the editor' }))
+
+    expect(screen.getByLabelText('Instructions')).toHaveValue('Keep answers short.')
+    expect(screen.getByRole('button', { name: 'In the editor' })).toBeDisabled()
+    expect(calls.updated).toEqual([])
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(calls.updated).toHaveLength(1))
+    expect(calls.updated[0][1].instructions).toBe('Keep answers short.')
   })
 
   it('asks before deleting a bot, and says its chats stay under the built-in bot', async () => {

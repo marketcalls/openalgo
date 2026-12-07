@@ -1788,6 +1788,28 @@ export interface BotMemory {
   max_bytes: number
 }
 
+/** One field of a bot as the trader changed it. Values have secrets masked. */
+export interface BotChange {
+  id: number
+  at: string
+  actor: 'person'
+  field: string
+  summary: string
+  /** The whole earlier instructions; one line for any other field. */
+  before: string
+  after: string
+  /** Whether `before` is the exact earlier instructions, so the editor can put them back. */
+  restorable: boolean
+}
+
+/** The bot's latest 50 changes, newest edit first. */
+export async function getBotChanges(botId: number): Promise<BotChange[]> {
+  const response = await webClient.get<{ data: BotChange[] }>(
+    `${AGENT_API_BASE}/bots/${botId}/changes`
+  )
+  return response.data.data
+}
+
 /** One write to a bot's memory. Only the latest can be undone. */
 export interface BotMemoryChange {
   id: number
@@ -1937,6 +1959,7 @@ export const agentQueryKeys = {
     [...agentQueryKeys.all, 'conversations', params] as const,
   bots: () => [...agentQueryKeys.all, 'bots'] as const,
   botMemory: (owner: MemoryOwner) => [...agentQueryKeys.bots(), 'memory', owner] as const,
+  botChanges: (botId: number) => [...agentQueryKeys.bots(), 'changes', botId] as const,
   botMemoryChanges: (owner: MemoryOwner) =>
     [...agentQueryKeys.botMemory(owner), 'changes'] as const,
   search: (params: SearchMessagesParams) => [...agentQueryKeys.all, 'search', params] as const,
