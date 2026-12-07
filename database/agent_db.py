@@ -604,15 +604,17 @@ class AgCheckBack(Base):
 
 
 class AgWatch(Base):
-    """A price a bot watches for in a chat, checked by plain code with no model running.
+    """A price or an order a bot watches in a chat, with no model running.
 
     ``status`` moves watching -> fired, expired or cancelled. Firing moves the
     row to ``fired`` and adds a check-back due at once, with this row's id as
     its ``watch_id``, in one transaction, so a watch fires at most once and its
     turn starts the way a check-back's does. ``condition`` is ``above`` (the
-    price at or above ``level``) or ``below``. ``options`` holds the switches
-    of the turn that set it. ``fired_words`` say what it saw when it fired,
-    which its turn's opening puts before ``note``.
+    price at or above ``level``) or ``below``, checked on the clock; or
+    ``order`` with ``orderid`` set and ``level`` 0, fired by the order's own
+    update. ``options`` holds the switches of the turn that set it.
+    ``fired_words`` say what it saw when it fired, which its turn's opening
+    puts before ``note``.
     """
 
     __tablename__ = "ag_watch"
@@ -628,6 +630,7 @@ class AgWatch(Base):
     )
     symbol = Column(String(60), nullable=False)
     exchange = Column(String(20), nullable=False)
+    orderid = Column(String(60), nullable=True, index=True)
     condition = Column(String(8), nullable=False)
     level = Column(Float, nullable=False)
     note = Column(String(500), nullable=False)
@@ -3772,7 +3775,8 @@ def settle_check_back(
         logger.exception("Could not record how check-back %s went", check_back_id)
 
 
-WATCH_CONDITIONS = ("above", "below")
+ORDER_CONDITION = "order"
+WATCH_CONDITIONS = ("above", "below", ORDER_CONDITION)
 WATCH_STATUSES = ("watching", "fired", "expired", "cancelled")
 WATCHES_PER_CHAT = 10
 WATCHES_PER_BOT = 50
@@ -3786,6 +3790,7 @@ def watch_to_dict(row: AgWatch) -> dict:
         "conversation_id": row.conversation_id,
         "symbol": row.symbol,
         "exchange": row.exchange,
+        "orderid": row.orderid,
         "condition": row.condition,
         "level": row.level,
         "note": row.note,
@@ -3810,6 +3815,7 @@ class NewWatch:
     expires_at: datetime
     set_price: float | None
     options: dict[str, Any]
+    orderid: str | None = None
 
 
 def add_watch(
@@ -3822,6 +3828,8 @@ def add_watch(
     """
     if watch.condition not in WATCH_CONDITIONS:
         raise ValueError(f"Unknown watch condition {watch.condition!r}")
+    if (watch.condition == ORDER_CONDITION) != bool(watch.orderid):
+        raise ValueError("An order watch, and only an order watch, names an order")
     try:
         watching = db_session.query(AgWatch).filter(
             AgWatch.user_id == user_id, AgWatch.status == "watching"
@@ -3840,6 +3848,7 @@ def add_watch(
             conversation_id=conversation_id,
             symbol=watch.symbol,
             exchange=watch.exchange,
+            orderid=watch.orderid,
             condition=watch.condition,
             level=watch.level,
             note=watch.note,
@@ -3918,11 +3927,40 @@ class ActiveWatch:
 
 
 def active_watches(now: datetime) -> list[ActiveWatch]:
-    """Every watch still watching and not past its end, oldest first."""
+    """Every price watch still watching and not past its end, oldest first."""
+    return _watching(now, AgWatch.orderid.is_(None))
+
+
+def order_watches(user_id: str, orderid: str, now: datetime) -> list[ActiveWatch]:
+    """The trader's watches on one order still watching and not past their end."""
+    return _watching(now, AgWatch.user_id == user_id, AgWatch.orderid == orderid)
+
+
+def watched_orders(now: datetime) -> list[tuple[str, str]]:
+    """Each ``(user_id, orderid)`` an order watch still waits on."""
+    try:
+        rows = (
+            db_session.query(AgWatch.user_id, AgWatch.orderid)
+            .filter(
+                AgWatch.status == "watching",
+                AgWatch.expires_at > now,
+                AgWatch.orderid.is_not(None),
+            )
+            .distinct()
+            .all()
+        )
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the watched orders")
+        return []
+    return sorted((str(row.user_id), str(row.orderid)) for row in rows)
+
+
+def _watching(now: datetime, *criteria: Any) -> list[ActiveWatch]:
     try:
         rows = (
             db_session.query(AgWatch)
-            .filter(AgWatch.status == "watching", AgWatch.expires_at > now)
+            .filter(AgWatch.status == "watching", AgWatch.expires_at > now, *criteria)
             .order_by(AgWatch.id)
             .all()
         )
@@ -3984,7 +4022,9 @@ def record_watch_price(watch_id: int, price: float, now: datetime) -> None:
         logger.exception("Could not record the price of watch %s", watch_id)
 
 
-def fire_watch(watch_id: int, price: float, now: datetime, words: str) -> int | None:
+def fire_watch(
+    watch_id: int, price: float | None, now: datetime, words: str
+) -> int | None:
     """Mark a watch fired with ``words`` saying what it saw, and add its check-back due
     now, together; the check-back carries the watch's note whole.
 
