@@ -33,7 +33,7 @@ Read that section before changing the area it covers.
 **Code**
 
 12. Always `uv`. Log with `get_logger(__name__)` and `logger.exception()`; never `print` or `traceback`. [Conventions]
-13. Run `uv run python scripts/lint_changed.py` before every commit: new files are formatted and pass strict Ruff and mypy, changed lines pass the base Ruff rules. [Code quality]
+13. Run `uv run python scripts/lint_changed.py` before every commit and again before every push, follow-up and review fixes included: new files are formatted and pass strict Ruff and mypy, changed lines pass the base Ruff rules. [Code quality]
 14. Comments say why, not what. Every new function is typed. Catch the narrowest exception. A fix ships with a test that fails without it. [Code quality]
 15. A request body is a JSON object, and each field has its exact type: never coerced with `bool()`, `int()` or `str()`, and an unknown value is refused, never mapped to a default. [Code quality > Errors]
 16. A change to behaviour updates every description of it (docstrings, messages, prompts, skills, docs, changelog) in the same commit. [Code quality > Definition of done]
@@ -1099,16 +1099,18 @@ here; the rest are for the author and the reviewer.
 ### Lint what you change: scripts/lint_changed.py
 
 Run `uv run python scripts/lint_changed.py` before every commit (`--fix` formats
-and fixes new files first). CI runs it as `backend-lint-changed` on every pull
-request, and it blocks the merge.
+and fixes new files first), and again right before every push: CI runs it as
+`backend-lint-changed` on the branch as pushed, so a later edit can fail a branch
+an earlier run passed. It blocks the merge.
 
 - **A file the branch adds** is formatted, passes mypy with the `[tool.mypy]`
   settings in `pyproject.toml`, and passes `ruff-strict.toml` in full:
   no unused imports, no `print`, no `except Exception` outside a boundary, no
   function call in an argument default, no commented-out code, a type on every
   argument and on every public return, at most complexity 12, 12 branches,
-  6 arguments and 60 statements per function, and no `traceback.print_exc`,
-  `format_exc` or `print_exception`. Files under `test/` may leave arguments
+  6 arguments and 60 statements per function, no `setattr` with a constant
+  attribute name (B010: assign the attribute, or use `monkeypatch.setattr` in a
+  test), and no `traceback.print_exc`, `format_exc` or `print_exception`. Files under `test/` may leave arguments
   and returns unannotated and exceed the argument and statement limits; files
   under `scripts/` and `upgrade/` may print.
 - **A file the branch modifies** passes the base rules in `pyproject.toml` on the
