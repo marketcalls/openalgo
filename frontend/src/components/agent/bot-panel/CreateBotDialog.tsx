@@ -1,3 +1,4 @@
+import { AlertCircle } from 'lucide-react'
 import { useState } from 'react'
 import type { BotValues } from '@/api/agent'
 import { Button } from '@/components/ui/button'
@@ -25,6 +26,8 @@ interface CreateBotDialogProps {
   /** The colour it starts on: one no other bot wears. */
   suggestedColor: string
   creating: boolean
+  /** Why the last create failed, shown in the dialog so nothing picked is lost. */
+  error: string | null
   onCreate: (values: BotValues) => void
   onOpenChange: (open: boolean) => void
 }
@@ -47,6 +50,7 @@ function CreateBotForm({
   suggestedName,
   suggestedColor,
   creating,
+  error,
   onCreate,
   onCancel,
 }: Omit<CreateBotDialogProps, 'open' | 'onOpenChange'> & { onCancel: () => void }) {
@@ -114,6 +118,15 @@ function CreateBotForm({
           />
         ))}
       </fieldset>
+      {error ? (
+        <p
+          role="alert"
+          className="mt-4 flex items-start gap-1.5 text-sm leading-relaxed text-destructive"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+          <span>{error}</span>
+        </p>
+      ) : null}
       <DialogFooter className="mt-5 flex-row justify-end gap-2">
         <Button type="button" variant="ghost" onClick={onCancel}>
           Cancel

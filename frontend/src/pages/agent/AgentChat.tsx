@@ -630,7 +630,6 @@ export default function AgentChat() {
       handleNewChat(created.id)
       setPanel({ botId: created.id, page: null })
     },
-    onError: (cause) => setRouteError(agentErrorMessage(cause, 'Could not create a bot')),
   })
 
   const panelOpenFor = (id: number | null) => panel !== null && panel.botId === id
@@ -737,10 +736,14 @@ export default function AgentChat() {
       />
       <CreateBotDialog
         open={creatingBot}
-        onOpenChange={setCreatingBot}
+        onOpenChange={(open) => {
+          setCreatingBot(open)
+          if (!open) newBot.reset()
+        }}
         suggestedName={freshName(ownBots.map((item) => item.name))}
         suggestedColor={freeColor(ownBots.map((item) => item.color))}
         creating={newBot.isPending}
+        error={newBot.error ? agentErrorMessage(newBot.error, 'Could not create a bot') : null}
         onCreate={(values) => newBot.mutate(values)}
       />
       <JournalPanel
