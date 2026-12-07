@@ -428,7 +428,12 @@ export default function BrokerTOTP() {
         login(formData.userid || formData.mobile || '', broker || '')
         // No page reload follows, so load the API key, capabilities and app
         // mode now; without the key every order ticket stays disabled.
-        await syncBrokerSession()
+        if (!(await syncBrokerSession())) {
+          setError(
+            'Signed in, but OpenAlgo could not load the session, so orders stay disabled. Reload the page to finish.'
+          )
+          return
+        }
         showToast.success('Authentication successful')
         navigate('/dashboard')
       } else {
