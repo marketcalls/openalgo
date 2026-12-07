@@ -26,19 +26,26 @@ share with someone helping you triage.
 
 | Area | Checks |
 | --- | --- |
-| **Secrets** | `APP_KEY`/`API_KEY_PEPPER` present, full-entropy, and not one of the publicly-known leaked values shipped before v2.0.0.6; no credentials tracked in git; `detect-secrets` sweep |
+| **Secrets** | `APP_KEY`/`API_KEY_PEPPER` present, full-entropy, and not a placeholder or a value once published in `.sample.env` (the list in `utils/env_check.py`); `FERNET_SALT` present, not the placeholder, 32+ hex characters; no credentials tracked in git or ever committed to its history; `detect-secrets` sweep against `.secrets.baseline` |
 | **Runtime posture** | `FLASK_DEBUG` off; remote MCP never with debug; CSRF on; CSP enforcing (not report-only); CORS not wildcard-with-credentials; HTTPS; ngrok off; rate limits set |
-| **Routes** | All 461 blueprint routes checked for `@check_session_validity` / rate limiting against an allowlist of intentionally-public paths; state-changing routes reported separately; test/debug surfaces flagged |
+| **Routes** | Every blueprint route checked for an authentication decorator (`@check_session_validity`, `@check_signed_in`, `@session_or_device` or `@device_only`; a rate limit alone does not count) against an allowlist of intentionally-public paths; state-changing routes reported separately; test/debug surfaces flagged; each `csrf.exempt` in `app.py` listed for review |
+| **Auth** | Argon2 password hashing, API keys hashed with the pepper, session cleared on logout, login and reset rate limited |
+| **Headers** | X-Frame-Options, X-Content-Type-Options, Referrer-Policy and Permissions-Policy in `csp.py`; HSTS in the `install/` nginx templates |
+| **Strategy host** | `/python` strategies run in a subprocess started with `sys.executable`, no `shell=True`, no unread `PIPE`, filenames passed through `secure_filename` |
+| **WebSocket proxy** | API-key verification before streaming; unauthenticated connections timed out |
+| **Container** | Non-root `USER`, no secret `ENV`/`ARG`, `.env` never copied into the image |
+| **Logging** | Log files not world-readable; the redaction filter covers keys, tokens, secrets and passwords |
 | **Database** | File permissions; Fernet encryption of broker tokens; peppered API keys; NullPool (never StaticPool); engines created via `engine_factory`; backup presence |
-| **Cache** | Credential caches must have an explicit bounded TTL; auth-change invalidation available; the ZMQ invalidation publisher must `connect()`, never `bind()` |
+| **Cache** | Every `LockedTTLCache` or `TTLCache` whose name suggests auth material, listed with its TTL, and none without a finite one; auth-change invalidation available; every module that creates a ZMQ `PUB` socket must `connect()` it, never `bind()` |
+| **App invariants** | Session cookie flags, CSRF, security and CSP middleware, 404 tracking, session teardown and the log filter registered; one gunicorn worker and a loopback ZMQ host in `start.sh` |
 | **Backend code** | eval/exec, `shell=True`, pickle/yaml deserialization, raw-SQL f-strings, path traversal, SSRF, open redirect, weak hashes, `verify=False`, missing HTTP timeouts |
 | **Frontend** | `dangerouslySetInnerHTML`, `innerHTML`, `eval`/`new Function`, credentials in browser storage, hardcoded key literals, plain-http endpoints, source maps in `dist/`, `npm audit` |
-| **Dependencies** | `pip-audit` (Python) and `npm audit` (JS) — two separate ecosystems, both required |
+| **Dependencies** | `uv.lock` present, no alternate package index, floating constraints counted; `pip-audit` (Python) and `npm audit` (JS), two separate ecosystems, both required |
 | **Static analysis** | `bandit`, triaged rather than dumped |
 
 ## Reading the report
 
-Six sheets: **Summary**, **Findings** (colour-coded by status), **Code
+Seven sheets: **Summary**, **Findings** (colour-coded by status), **Code
 patterns**, **Frontend patterns**, **Routes (unprotected)**, **Bandit
 (triaged)**, **Manual review**.
 
@@ -53,27 +60,35 @@ Statuses mean different things and should be worked in this order:
 **Do not treat counts as scores.** Bandit produces ~930 raw findings on this
 repo and roughly 5 matter; the rest are asserts and `try/except/pass`. The
 script does that triage for you and reports all three numbers so you can see the
-ratio. Same for the route check: 461 routes, ~119 without decorators, and almost
-all of those are legitimately public — which is why the allowlist exists.
+ratio. Same for the route check: the report prints how many routes there are and
+how many have no authentication decorator. Each one not on the allowlist is
+drift until someone triages it: public by design goes on the allowlist with a
+reason, anything else gets a decorator.
 
 ## Triage guidance for the recurring REVIEW items
 
-**Raw SQL f-strings.** All current hits interpolate *table and column names*
-(SQLite cannot parameterize those) from module-level literals in migration code,
-e.g. `_migrate_mode_unique(ScalpingSLState, "scalping_sl_state")`. That is safe.
-The check exists to catch the day someone interpolates a request value. Trace
-each new hit to its source; if it is not a developer-controlled constant, it is
-a real injection.
+**Raw SQL f-strings.** Most hits interpolate *table and column names* (SQLite
+cannot parameterize those) from module-level literals in migration code, e.g.
+`_migrate_mode_unique(ScalpingSLState, "scalping_sl_state")`, or build DuckDB
+sequence statements in `database/historify_db.py`. The exception is the agent's
+MCP query tool (`services/agent/tools/mcp_query.py`), which takes column names
+from an MCP server's answer: each passes through `quoted()`, which doubles any
+embedded quote, and the values travel as parameters. The check exists to catch
+the day someone interpolates a request value. Trace each new hit to its source;
+if it is neither a developer-controlled constant nor quoted as an identifier, it
+is a real injection.
 
-**Direct `create_engine` calls.** Mostly in broker `database/master_contract_db.py`
-modules. These bypass `engine_factory` and therefore the NullPool guarantee — an
-FD-hygiene and availability issue rather than a breach. Worth converging over
-time; see the `fd-audit` skill.
+**Direct `create_engine` calls.** All in core `database/*.py` modules, which build
+their SQLite engine with `poolclass=NullPool` directly and a pooled engine for
+other databases. They bypass `engine_factory`, an FD-hygiene and availability
+issue rather than a breach. Worth converging over time; see the `fd-audit`
+skill.
 
-**Credential caches.** `database/telegram_db.py` holds
-`_user_credentials_cache` with a 30-minute TTL. Broker tokens roll over at
-~3 AM IST, so confirm no auth cache outlives that boundary and that logout or
-revoke invalidates it.
+**Credential caches.** The check lists each cache whose name suggests auth
+material with its TTL as written (a TTL computed by a call, such as
+`get_session_based_cache_ttl()` in `database/auth_db.py`, is shown as the call).
+Broker tokens roll over at ~3 AM IST, so confirm no auth cache outlives that
+boundary and that logout or revoke invalidates it.
 
 **Unprotected routes.** Genuinely public ones (React SPA shells, `/login`,
 `.well-known`, broker callbacks, token-authenticated webhooks and postbacks) are
@@ -81,14 +96,21 @@ on `PUBLIC_ROUTE_ALLOWLIST` in the script. When you add a legitimately public
 route, add it there **with a reason** — that keeps the check meaningful instead
 of noisy.
 
-**detect-secrets candidates.** High false-positive rate on this repo. Triage
-once, then commit a `.secrets.baseline` so subsequent audits only surface
-*new* candidates.
+**detect-secrets candidates.** High false-positive rate on this repo. The
+repository commits `.secrets.baseline` (the pre-commit hook reads it too), and
+the audit reports only candidates absent from it. Add a false positive with
+`detect-secrets scan --baseline .secrets.baseline`, label it with
+`detect-secrets audit .secrets.baseline`, and commit the file; a candidate
+labelled as a real secret stays reported until it is removed and rotated.
 
-**Credentials in browser storage.** The current hit is
-`localStorage.setItem('pocketful_oauth_state', ...)`, which is an OAuth CSRF
-state token — the correct use of localStorage. An auth token or API key there
-would not be.
+**Credentials in browser storage.** The check resolves a `setItem` key through
+the named constant it is usually passed as, reads the stored value too, and
+counts the credential fields of a zustand store wrapped in `persist()`, which is
+written to localStorage whole. The current hit is
+`frontend/src/stores/authStore.ts`: it persists the auth store, `apiKey`
+included, under `openalgo-auth`. Any script on the page can read localStorage,
+so an API key or auth token there is exposed to an XSS; keep it in memory or
+leave it out with `partialize`. An OAuth state value is a fine use.
 
 ## Manual checks the script cannot do
 
