@@ -3136,10 +3136,11 @@ it to another install or give it to someone. The file is JSON:
 
 ## Chat apps
 
-The trader talks to their bots from a chat app: Telegram so far
-(`services/agent/channels.py`, `services/agent/chat_bridge.py`, and
+The trader talks to their bots from a chat app: Telegram and WhatsApp so far
+(`services/agent/channels.py`, `services/agent/chat_bridge.py`,
 `services/agent/telegram_chat.py`, which `services/telegram_bot_service.py`
-hands each message and command to).
+hands each message and command to, and `services/agent/whatsapp_chat.py`,
+which `services/whatsapp_bot_service.py` does).
 
 - **Pairing**: Agent settings, Chat apps makes a one-time code of twelve
   symbols, shown in groups of four, from an alphabet with no 0, 1, I, L or O.
@@ -3178,9 +3179,42 @@ hands each message and command to).
   answer running.
 - Messages from groups, and from accounts not paired, are ignored.
 
+### WhatsApp
+
+OpenAlgo's WhatsApp bot is a device linked to the trader's own account, so it
+sees every chat they write in. Only their chat with themselves ("Message
+yourself") reaches the agent.
+
+- **Turning it on** needs no code: the OpenAlgo user who linked the device on
+  the WhatsApp page presses Turn on WhatsApp in Chat apps. The pairing's
+  `external_id` is that user and its `chat_id` is `self`, so after the device
+  is linked again by someone else their messages find no pairing. Turn off
+  ends it.
+- **The chat with oneself**: a message counts only when the linked account
+  sent it, outside a group, in a chat whose JID is the sender's own (a device
+  suffix such as `:12` aside; `is_self_chat`). The sender is the message's
+  own, never the chat put in its place, and a message with none is not read.
+  A chat with anyone else never reaches the agent, and without a pairing a
+  note to oneself is left alone; only an agent command answers, saying how
+  to turn WhatsApp on.
+- **Echoes**: what the device sends to its own account lands in that chat as
+  if the trader typed it. The service keeps the SHA-256 of each text it sent
+  for ten minutes (`SentTexts`), and a copy coming back is dropped once.
+- **Answers** are sent to the trader's own number, cut into messages of 3,500
+  characters. A linked device shows no typing.
+- **Approvals** are typed: the offer ends with "Reply approve or deny.", or
+  "Reply deny." when it lacks an argument, and the next `approve` or `deny`
+  answers the latest call offered. `approve` on one that cannot be approved
+  is refused and the call kept; with nothing offered the word goes to the
+  bot.
+- **Commands**: `/bots` lists the bots numbered, the built-in one first, and
+  `/bot N` picks one; `/new` and `/stop` work as on Telegram. Any other slash
+  command stays with OpenAlgo's WhatsApp bot.
+
 | method | path | purpose |
 | --- | --- | --- |
-| GET | `/channels` | the trader's pairings, and whether the Telegram bot runs and its username |
+| GET | `/channels` | the trader's pairings, whether the Telegram bot runs and its username, and whether WhatsApp is linked, by this trader, and its bot runs |
+| POST | `/channels/whatsapp` | turn WhatsApp on for the trader who linked it; 409 when it is not linked or someone else linked it, 404 for an app that pairs with a code |
 | POST | `/channels/<kind>/code` | a new code, when it expires, and the bot's username; 409 when the bot is not running, 404 for an unknown app |
 | PATCH | `/channels/<kind>` | `{trading: bool}`: let the pairing trade, or not; 404 when there is none |
 | DELETE | `/channels/<kind>` | end the pairing; 404 when there is none |
@@ -3452,7 +3486,7 @@ route stays the one source of truth and nothing sensitive crosses the socket.
 | `agent_check_backs` | `{conversation_id}` | a check-back there is set, cancelled, started or failed | that chat's check-backs |
 | `agent_watches` | `{conversation_id}` | a watch there is set, stopped, fired or ends unmet | that chat's watches |
 | `agent_inbox` | `{}` | a line reaches the inbox, or lines are read or cleared | the inbox |
-| `agent_channels` | `{}` | a chat app account is paired or unpaired, or its trading switch changes | the Chat apps settings |
+| `agent_channels` | `{}` | a chat app is paired, turned on or off, or its trading switch changes | the Chat apps settings |
 | `agent_routines` | `{}` | a routine is made, changed or deleted, or a run starts, fails, is missed or skipped | every bot's routines |
 
 `services/agent/events.py` publishes them with `emit_from_any_thread`, so the

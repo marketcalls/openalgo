@@ -132,6 +132,20 @@ def frames_of(chunks: Iterable[str]) -> Iterator[dict[str, Any]]:
             yield frame
 
 
+def pieces(text: str, limit: int) -> list[str]:
+    """``text`` cut into messages of at most ``limit`` characters, at line breaks where it can."""
+    rest = text.strip()
+    out: list[str] = []
+    while len(rest) > limit:
+        cut = rest.rfind("\n", 0, limit)
+        cut = cut if cut > limit // 2 else limit
+        out.append(rest[:cut].rstrip())
+        rest = rest[cut:].lstrip("\n")
+    if rest:
+        out.append(rest)
+    return out
+
+
 def question_lines(frame: dict[str, Any]) -> str:
     """The questions the bot asked, with their options numbered, to answer in a reply."""
     lines: list[str] = []
@@ -309,7 +323,8 @@ def answer(account: ChannelAccount, words: str, messenger: Messenger) -> None:
     follow(followed, messenger, turn)
 
 
-def _in_the_app(work: Any, name: str) -> None:
+def run_in_app(work: Any, name: str) -> None:
+    """Run ``work`` off the caller's thread, inside the web app; nothing runs before it connects."""
     app = _connection.app
 
     def run() -> None:
@@ -326,7 +341,7 @@ def take(account: ChannelAccount, words: str, messenger: Messenger) -> None:
     if _connection.app is None:
         messenger.say(NOT_CONNECTED)
         return
-    _in_the_app(lambda: answer(account, words, messenger), f"AgentChat-{account.kind}")
+    run_in_app(lambda: answer(account, words, messenger), f"AgentChat-{account.kind}")
 
 
 def decide(link: dict[str, Any], token: str, approve: bool, messenger: Messenger) -> str:
@@ -363,7 +378,7 @@ def _resume(waiting: Waiting, approve: bool, messenger: Messenger) -> str:
         )
     if followed.frames is None:
         return followed.start.reason or FAILED
-    _in_the_app(lambda: follow(followed, messenger, turn), "AgentChatResume")
+    run_in_app(lambda: follow(followed, messenger, turn), "AgentChatResume")
     return APPROVED if approve else DENIED
 
 

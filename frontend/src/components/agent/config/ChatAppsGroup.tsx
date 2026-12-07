@@ -4,11 +4,13 @@ import { Link } from 'react-router'
 import {
   agentErrorMessage,
   agentQueryKeys,
+  type ChannelListing,
   type ChatChannel,
   listChannels,
   makePairingCode,
   type PairingCode,
   setChannelTrading,
+  turnOnChannel,
   unpairChannel,
 } from '@/api/agent'
 import { Button } from '@/components/ui/button'
@@ -16,31 +18,71 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { CopyButton } from './CopyButton'
 import { SettingsGroup, SettingsItem } from './SettingsList'
-import { telegramStatus } from './settingsStatus'
+import { telegramStatus, whatsappStatus } from './settingsStatus'
 import { useSecondsLeft } from './useSecondsLeft'
 
-/** The chat apps the trader talks to their bots from: Telegram, paired with a one-time code. */
+type Kind = ChatChannel['kind']
+
+export const TRADING_LABEL: Record<Kind, string> = {
+  telegram: 'Trade from Telegram',
+  whatsapp: 'Trade from WhatsApp',
+}
+
+const APP_NAME: Record<Kind, string> = { telegram: 'Telegram', whatsapp: 'WhatsApp' }
+
+const HOW_TO_APPROVE: Record<Kind, string> = {
+  telegram: 'press Approve, in Telegram or here',
+  whatsapp: 'reply approve, in WhatsApp or here',
+}
+
+function useRefreshChannels() {
+  const queryClient = useQueryClient()
+  return () =>
+    void queryClient.invalidateQueries({ queryKey: agentQueryKeys.channels(), exact: true })
+}
+
+/**
+ * The chat apps the trader talks to their bots from: Telegram, paired with a
+ * one-time code, and WhatsApp, turned on by the trader who linked it.
+ */
 export function ChatAppsGroup() {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState<Kind | null>(null)
   const listing = useQuery({ queryKey: agentQueryKeys.channels(), queryFn: listChannels })
-  const paired = listing.data?.channels.find((channel) => channel.kind === 'telegram') ?? null
+  const pairedOf = (kind: Kind) =>
+    listing.data?.channels.find((channel) => channel.kind === kind) ?? null
+  const telegram = pairedOf('telegram')
+  const whatsapp = listing.data?.whatsapp.yours ? pairedOf('whatsapp') : null
+  const toggle = (kind: Kind) => setOpen((was) => (was === kind ? null : kind))
 
   return (
     <SettingsGroup
       label="Chat apps"
-      footnote="Only the account you pair reaches your bots; messages from anyone else are ignored."
+      footnote="Only the account you pair reaches your bots, and on WhatsApp only your chat with yourself; messages from anyone else are ignored."
     >
       <SettingsItem
         title="Telegram"
         status={telegramStatus(listing.data, listing.isError)}
-        action={paired ? 'Manage' : 'Pair'}
-        open={open}
-        onToggle={() => setOpen((was) => !was)}
+        action={telegram ? 'Manage' : 'Pair'}
+        open={open === 'telegram'}
+        onToggle={() => toggle('telegram')}
       >
-        {paired ? (
-          <PairedTelegram channel={paired} />
+        {telegram ? (
+          <PairedTelegram channel={telegram} />
         ) : (
           <PairTelegram running={listing.data?.telegram.running ?? false} />
+        )}
+      </SettingsItem>
+      <SettingsItem
+        title="WhatsApp"
+        status={whatsappStatus(listing.data, listing.isError)}
+        action={whatsapp ? 'Manage' : 'Turn on'}
+        open={open === 'whatsapp'}
+        onToggle={() => toggle('whatsapp')}
+      >
+        {whatsapp ? (
+          <WhatsAppOn channel={whatsapp} running={listing.data?.whatsapp.running ?? false} />
+        ) : (
+          <TurnOnWhatsApp device={listing.data?.whatsapp ?? null} />
         )}
       </SettingsItem>
     </SettingsGroup>
@@ -104,43 +146,110 @@ function PairTelegram({ running }: { running: boolean }) {
   )
 }
 
-export const TELEGRAM_TRADING_LABEL = 'Trade from Telegram'
-
 function PairedTelegram({ channel }: { channel: ChatChannel }) {
-  const queryClient = useQueryClient()
-  const refresh = () =>
-    void queryClient.invalidateQueries({ queryKey: agentQueryKeys.channels(), exact: true })
-  const unpair = useMutation({ mutationFn: () => unpairChannel('telegram'), onSuccess: refresh })
   return (
     <div className="space-y-3">
       <p className="text-sm text-muted-foreground">
         {channel.label} talks to your bots from its private chat with OpenAlgo's Telegram bot. Send
         /unpair there, or unpair here.
       </p>
-      <TradingSwitch trading={channel.trading} onSaved={refresh} />
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        onClick={() => unpair.mutate()}
-        disabled={unpair.isPending}
-      >
-        Unpair
+      <TradingSwitch kind="telegram" trading={channel.trading} />
+      <EndButton kind="telegram" label="Unpair" />
+    </div>
+  )
+}
+
+function TurnOnWhatsApp({ device }: { device: ChannelListing['whatsapp'] | null }) {
+  const refresh = useRefreshChannels()
+  const turnOn = useMutation({ mutationFn: () => turnOnChannel('whatsapp'), onSuccess: refresh })
+
+  if (!device?.linked) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        Link your WhatsApp on the{' '}
+        <Link to="/whatsapp" className="underline underline-offset-2">
+          WhatsApp page
+        </Link>{' '}
+        first. Your bots then answer in your chat with yourself.
+      </p>
+    )
+  }
+  if (!device.yours) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        WhatsApp is linked to OpenAlgo by another user. Only the user who linked it can turn it on.
+      </p>
+    )
+  }
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-muted-foreground">
+        Every message you send yourself in WhatsApp (Message yourself) goes to your bot, and its
+        answer comes back there. Your chats with anyone else never reach your bots.
+      </p>
+      <Button type="button" size="sm" onClick={() => turnOn.mutate()} disabled={turnOn.isPending}>
+        Turn on WhatsApp
       </Button>
-      {unpair.isError ? (
+      {turnOn.isError ? (
         <p role="alert" className="text-sm text-destructive">
-          {agentErrorMessage(unpair.error, 'Could not unpair Telegram')}
+          {agentErrorMessage(turnOn.error, 'Could not turn on WhatsApp')}
         </p>
       ) : null}
     </div>
   )
 }
 
-function TradingSwitch({ trading, onSaved }: { trading: boolean; onSaved: () => void }) {
+function WhatsAppOn({ channel, running }: { channel: ChatChannel; running: boolean }) {
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-muted-foreground">
+        Messages {channel.label} sends itself go to your bots, and their answers come back there.
+        Send /bots there to pick a bot, /new for a new chat and /stop to stop an answer.
+      </p>
+      {running ? null : (
+        <p className="text-sm text-muted-foreground">
+          OpenAlgo's WhatsApp bot is stopped, so nothing arrives. Start it on the{' '}
+          <Link to="/whatsapp" className="underline underline-offset-2">
+            WhatsApp page
+          </Link>
+          .
+        </p>
+      )}
+      <TradingSwitch kind="whatsapp" trading={channel.trading} />
+      <EndButton kind="whatsapp" label="Turn off" />
+    </div>
+  )
+}
+
+function EndButton({ kind, label }: { kind: Kind; label: string }) {
+  const refresh = useRefreshChannels()
+  const end = useMutation({ mutationFn: () => unpairChannel(kind), onSuccess: refresh })
+  return (
+    <>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        onClick={() => end.mutate()}
+        disabled={end.isPending}
+      >
+        {label}
+      </Button>
+      {end.isError ? (
+        <p role="alert" className="text-sm text-destructive">
+          {agentErrorMessage(end.error, `Could not ${label.toLowerCase()} ${APP_NAME[kind]}`)}
+        </p>
+      ) : null}
+    </>
+  )
+}
+
+function TradingSwitch({ kind, trading }: { kind: Kind; trading: boolean }) {
   const id = useId()
+  const refresh = useRefreshChannels()
   const save = useMutation({
-    mutationFn: (next: boolean) => setChannelTrading('telegram', next),
-    onSuccess: onSaved,
+    mutationFn: (next: boolean) => setChannelTrading(kind, next),
+    onSuccess: refresh,
   })
   return (
     <div className="space-y-1">
@@ -151,15 +260,15 @@ function TradingSwitch({ trading, onSaved }: { trading: boolean; onSaved: () => 
           disabled={save.isPending}
           onCheckedChange={(next) => save.mutate(next)}
         />
-        <Label htmlFor={id}>{TELEGRAM_TRADING_LABEL}</Label>
+        <Label htmlFor={id}>{TRADING_LABEL[kind]}</Label>
       </div>
       <p className="text-xs text-muted-foreground">
-        Your bots may then propose orders from Telegram, when trading is also on in Trading above.
-        Each order still waits for you to press Approve, in Telegram or here.
+        Your bots may then propose orders from {APP_NAME[kind]}, when trading is also on in Trading
+        above. Each order still waits for you to {HOW_TO_APPROVE[kind]}.
       </p>
       {save.isError ? (
         <p role="alert" className="text-sm text-destructive">
-          {agentErrorMessage(save.error, 'Could not change trading from Telegram')}
+          {agentErrorMessage(save.error, `Could not change trading from ${APP_NAME[kind]}`)}
         </p>
       ) : null}
     </div>
