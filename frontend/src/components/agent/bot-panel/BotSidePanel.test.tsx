@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { fireEvent } from '@testing-library/react'
+import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   type AgentModel,
@@ -9,6 +10,7 @@ import {
   type BotValues,
   listBots,
 } from '@/api/agent'
+import type { PanelTab } from '@/lib/agent/panelPages'
 import {
   claudeSnapshot,
   codexSnapshot,
@@ -81,6 +83,16 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     return server.bot
   },
   getBotChanges: async () => server.history,
+  getBotJournal: async () => ({
+    day: '2026-12-04',
+    previous: '2026-12-03',
+    next: null,
+    calls: [],
+    more_calls: false,
+    replies: [],
+    more_replies: false,
+    spend: [],
+  }),
   deleteBot: async (id: number) => {
     server.deleted.push(id)
     return { status: 'success' }
@@ -111,6 +123,7 @@ type Handlers = Pick<
 /** The panel as the chat page mounts it: the bot comes from the shared listing. */
 function Mounted({ botId, ...props }: Partial<BotSidePanelProps> & { botId: number | null }) {
   const listing = useQuery({ queryKey: agentQueryKeys.bots(), queryFn: listBots })
+  const [tab, setTab] = useState<PanelTab>('details')
   if (!listing.data) return null
   const bot = listing.data.bots.find((item) => item.id === botId) ?? null
   const handlers: Handlers = {
@@ -129,6 +142,8 @@ function Mounted({ botId, ...props }: Partial<BotSidePanelProps> & { botId: numb
       activeId={null}
       running={false}
       state="idle"
+      tab={tab}
+      onTabChange={setTab}
       {...handlers}
       {...props}
     />
@@ -153,6 +168,24 @@ function renderPanel(props: Partial<BotSidePanelProps> & { botId?: number | null
 }
 
 describe('BotSidePanel', () => {
+  it('shows the journal on its tab, and the arrow keys move between the tabs', async () => {
+    const user = userEvent.setup()
+    renderPanel()
+
+    const details = await screen.findByRole('tab', { name: 'Details' })
+    expect(details).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel')).toHaveAccessibleName('Details')
+
+    await user.click(screen.getByRole('tab', { name: 'Journal' }))
+    expect(await screen.findByText('No orders or other changes.')).toBeInTheDocument()
+    expect(screen.getByRole('tabpanel')).toHaveAccessibleName('Journal')
+    expect(screen.queryByRole('button', { name: 'Name: Options desk. Edit' })).toBeInTheDocument()
+
+    await user.keyboard('{ArrowLeft}')
+    expect(screen.getByRole('tab', { name: 'Details' })).toHaveFocus()
+    expect(screen.getByRole('tab', { name: 'Details' })).toHaveAttribute('aria-selected', 'true')
+  })
+
   it('renames the bot in place: Enter saves, Escape keeps the old name', async () => {
     const user = userEvent.setup()
     renderPanel()

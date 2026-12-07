@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BotJournal, JournalCall } from '@/api/agent'
 import { render, screen, userEvent, within } from '@/test/test-utils'
-import { JournalPanel } from './JournalPanel'
+import { JournalTab } from './JournalTab'
 
 const ORDER: JournalCall = {
   id: 1,
@@ -44,18 +44,13 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   },
 }))
 
-function renderJournal(onOpenChange = vi.fn()) {
+function renderJournal() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
-      <JournalPanel
-        open
-        bot={{ id: 7, name: 'Options desk', color: null }}
-        onOpenChange={onOpenChange}
-      />
+      <JournalTab bot={{ id: 7, name: 'Options desk', color: null }} />
     </QueryClientProvider>
   )
-  return onOpenChange
 }
 
 function section(name: string): HTMLElement {
@@ -128,7 +123,7 @@ describe('the journal', () => {
     expect(await screen.findByText('Today')).toBeInTheDocument()
   })
 
-  it('names a deleted chat and closes when a chat is opened', async () => {
+  it('names a deleted chat and links the others', async () => {
     state.days.today = journal({
       next: null,
       calls: [
@@ -143,13 +138,14 @@ describe('the journal', () => {
         },
       ],
     })
-    const user = userEvent.setup()
-    const onOpenChange = renderJournal()
+    renderJournal()
 
     expect(await screen.findByText('a deleted chat')).toBeInTheDocument()
     expect(screen.getByText('Blocked by a risk limit')).toBeInTheDocument()
-    await user.click(screen.getByRole('link', { name: 'Morning plan' }))
-    expect(onOpenChange).toHaveBeenCalledWith(false)
+    expect(screen.getByRole('link', { name: 'Morning plan' })).toHaveAttribute(
+      'href',
+      '/agent/c/12'
+    )
   })
 
   it('says when a day is empty', async () => {

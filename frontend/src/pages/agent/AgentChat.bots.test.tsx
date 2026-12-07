@@ -138,6 +138,25 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     if (!row) throw new Error('Conversation not found')
     return { conversation: row, messages: turns(id) }
   },
+  getBotJournal: async () => ({
+    day: '2026-12-04',
+    previous: '2026-12-03',
+    next: null,
+    calls: [],
+    more_calls: false,
+    replies: [
+      {
+        id: 1,
+        at: '2026-12-04T04:00:00+00:00',
+        conversation_id: deskChat.id,
+        chat: deskChat.title,
+        text: 'The straddle is up 4 percent.',
+        tools: [],
+      },
+    ],
+    more_replies: false,
+    spend: [],
+  }),
   setConversationModel: async (id: number, modelId: number | null) => {
     api.moved.push([id, modelId])
     return { ...stored[id], model_id: modelId }
@@ -383,6 +402,25 @@ describe('AgentChat with bots', () => {
 
     expect(screen.queryByRole('dialog', { name: 'Create a new bot' })).toBeNull()
     expect(api.created).toEqual([])
+  })
+
+  it("opens a bot's journal on its panel's Journal tab, and a chat named there opens beside it", async () => {
+    const user = userEvent.setup()
+    renderAt('/agent')
+
+    await user.click(await screen.findByRole('button', { name: 'Actions for Options desk' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Journal' }))
+
+    const panel = await screen.findByRole('complementary', { name: 'Options desk' })
+    expect(within(panel).getByRole('tab', { name: 'Journal' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    await user.click(await within(panel).findByRole('link', { name: 'Weekly straddle' }))
+
+    await waitFor(() => expect(address()).toHaveTextContent('/agent/c/42'))
+    await waitFor(() => expect(api.opened).toContain(42))
+    expect(screen.getByRole('complementary', { name: 'Options desk' })).toBeInTheDocument()
   })
 
   it('deletes a bot from its sidebar menu after asking, and its open chat goes to the built-in bot', async () => {

@@ -2725,7 +2725,8 @@ on screen is always open. Six chats show, the rest behind "Show all", and the
 open chat stays in view past the first six. A row's "+" starts a new chat with
 that bot; nothing is stored until its first message, which carries `bot_id`.
 A row's "..." button, or a right-click on the row, opens the bot's actions
-(`BotRowMenu.tsx`): Edit profile (its panel), Memory, Journal and Delete. Delete
+(`BotRowMenu.tsx`): Edit profile (its panel), Memory, Journal (its panel on the
+Journal tab) and Delete. Delete
 asks first in the same dialog as the panel's (`DeleteBotDialog.tsx`), and the
 server moves the bot's chats to the built-in bot. The built-in bot's menu has
 Memory and Journal only.
@@ -2736,10 +2737,12 @@ and back out on close. Its top shows the mascot, the name and the job line;
 the name and the job edit in place (Enter or leaving saves, Escape keeps the
 old), and the mascot opens a card with the thirteen shapes (`shape`), the
 twelve colours, a custom colour and the face ink: cut out, white or black
-(`face_color`). Below are the model and
+(`face_color`). Under it two tabs, Details and Journal, switch with a click or
+the arrow keys. Details has the model and
 reasoning, what the bot keeps (memory, instructions), what it may do (tools,
 connectors, the order and paper switches, which wear the bot's colour) and its
-latest chats. The gear opens Settings: instructions, history and delete.
+latest chats. Journal is the bot's journal, today first. The gear opens
+Settings: instructions, history and delete.
 Tools, connectors and the instructions each open a page with a back link, and
 Escape walks back a page.
 
@@ -2944,8 +2947,8 @@ switches it off like any other tool.
 
 ### The journal
 
-What a bot did on one IST day, from Journal in its sidebar menu
-(`services/agent/journal.py`, `JournalPanel.tsx`). It is read from what is
+What a bot did on one IST day, on the Journal tab of its panel
+(`services/agent/journal.py`, `bot-panel/JournalTab.tsx`). It is read from what is
 already kept and never written, and it is never in a prompt:
 
 - **Changes it made**: the day's `result` and `decision` rows of `ag_audit` for

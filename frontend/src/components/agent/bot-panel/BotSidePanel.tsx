@@ -1,5 +1,5 @@
 import { Settings, X } from 'lucide-react'
-import { type AnimationEvent, type KeyboardEvent, useRef, useState } from 'react'
+import { type AnimationEvent, type KeyboardEvent, useId, useRef, useState } from 'react'
 import {
   type AgentSurface,
   agentErrorMessage,
@@ -9,10 +9,11 @@ import {
 } from '@/api/agent'
 import type { MascotBeatCue, MascotState } from '@/lib/agent/mascot/motion'
 import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
-import type { MemoryBot } from '@/lib/agent/memory'
-import { PAGE_TITLES, type PanelPage } from '@/lib/agent/panelPages'
+import { type MemoryBot, memoryOwner } from '@/lib/agent/memory'
+import { PAGE_TITLES, PANEL_TABS, type PanelPage, type PanelTab } from '@/lib/agent/panelPages'
 import { useBotPatch } from '@/lib/agent/useBotPatch'
 import { DetailsTab } from './DetailsTab'
+import { JournalTab } from './JournalTab'
 import { type PanelBot, PanelHero } from './PanelHero'
 import { ConnectorsPage, HistoryPage, InstructionsPage, SettingsPage, ToolsPage } from './pages'
 import { PageHeader, ROUND_BUTTON } from './rows'
@@ -28,6 +29,9 @@ export interface BotSidePanelProps {
   running: boolean
   state: MascotState
   initialPage?: PanelPage | null
+  /** The tab shown under the hero. */
+  tab: PanelTab
+  onTabChange: (tab: PanelTab) => void
   onClose: () => void
   onOpenMemory: (bot: MemoryBot) => void
   onSelectChat: (id: number) => void
@@ -44,6 +48,8 @@ export function BotSidePanel({
   running,
   state,
   initialPage = null,
+  tab,
+  onTabChange,
   onClose,
   onOpenMemory,
   onSelectChat,
@@ -56,6 +62,7 @@ export function BotSidePanel({
   const [beat, setBeat] = useState<MascotBeatCue | null>(null)
   const [restored, setRestored] = useState<string | null>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
+  const tabsId = useId()
   const patch = useBotPatch(bot?.id ?? null)
   const page = stack.at(-1) ?? null
   const name = bot?.name ?? builtinName
@@ -66,6 +73,13 @@ export function BotSidePanel({
     color: BUILTIN_COLOR,
     face_color: null,
     shape: null,
+  }
+  const self: MemoryBot = {
+    id: bot?.id ?? null,
+    name,
+    color: shown.color,
+    face_color: shown.face_color,
+    shape: shown.shape,
   }
 
   const save = (values: BotValues) => {
@@ -150,25 +164,24 @@ export function BotSidePanel({
               error={patch.error}
               className="mx-3.5 mt-3 text-center text-[12px] text-destructive"
             />
-            <DetailsTab
-              bot={bot}
-              surface={surface}
-              activeId={activeId}
-              locked={running}
-              onPatch={save}
-              onOpen={open}
-              onOpenMemory={() =>
-                onOpenMemory({
-                  id: bot?.id ?? null,
-                  name,
-                  color: shown.color,
-                  face_color: shown.face_color,
-                  shape: shown.shape,
-                })
-              }
-              onSelectChat={onSelectChat}
-              onNewChat={() => onNewChat(bot?.id ?? null)}
-            />
+            <PanelTabs id={tabsId} tab={tab} onChange={onTabChange} />
+            <div role="tabpanel" id={`${tabsId}-${tab}`} aria-labelledby={`${tabsId}-tab-${tab}`}>
+              {tab === 'journal' ? (
+                <JournalTab key={memoryOwner(self)} bot={self} />
+              ) : (
+                <DetailsTab
+                  bot={bot}
+                  surface={surface}
+                  activeId={activeId}
+                  locked={running}
+                  onPatch={save}
+                  onOpen={open}
+                  onOpenMemory={() => onOpenMemory(self)}
+                  onSelectChat={onSelectChat}
+                  onNewChat={() => onNewChat(bot?.id ?? null)}
+                />
+              )}
+            </div>
           </>
         ) : (
           <div data-panel-page={page}>
@@ -189,6 +202,50 @@ export function BotSidePanel({
         )}
       </div>
     </aside>
+  )
+}
+
+interface PanelTabsProps {
+  id: string
+  tab: PanelTab
+  onChange: (tab: PanelTab) => void
+}
+
+function PanelTabs({ id, tab, onChange }: PanelTabsProps) {
+  const step = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+    const at = PANEL_TABS.findIndex((entry) => entry.tab === tab)
+    const next =
+      PANEL_TABS[
+        (at + (event.key === 'ArrowRight' ? 1 : -1) + PANEL_TABS.length) % PANEL_TABS.length
+      ]
+    event.preventDefault()
+    onChange(next.tab)
+    document.getElementById(`${id}-tab-${next.tab}`)?.focus()
+  }
+  return (
+    <div
+      role="tablist"
+      aria-label="Bot"
+      onKeyDown={step}
+      className="mx-0.5 mt-4 flex gap-1 rounded-lg bg-foreground/[0.04] p-0.5"
+    >
+      {PANEL_TABS.map((entry) => (
+        <button
+          key={entry.tab}
+          id={`${id}-tab-${entry.tab}`}
+          type="button"
+          role="tab"
+          aria-selected={entry.tab === tab}
+          aria-controls={`${id}-${entry.tab}`}
+          tabIndex={entry.tab === tab ? 0 : -1}
+          onClick={() => onChange(entry.tab)}
+          className="h-7 flex-1 rounded-md text-[13px] font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-selected:bg-background aria-selected:text-foreground aria-selected:shadow-[0_1px_2px_rgb(0_0_0/0.08)]"
+        >
+          {entry.label}
+        </button>
+      ))}
+    </div>
   )
 }
 

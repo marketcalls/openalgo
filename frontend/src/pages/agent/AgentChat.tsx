@@ -89,7 +89,6 @@ import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { ContextReadingPill } from '@/components/agent/ContextReading'
 import { ConversationSidebar } from '@/components/agent/ConversationSidebar'
 import { DeleteBotDialog } from '@/components/agent/DeleteBotDialog'
-import { JournalPanel } from '@/components/agent/JournalPanel'
 import { MemoryPanel } from '@/components/agent/MemoryPanel'
 import { Message } from '@/components/agent/Message'
 import { ModelPicker } from '@/components/agent/ModelPicker'
@@ -107,7 +106,7 @@ import { hydrateCompaction, hydrateMessages } from '@/lib/agent/hydrate'
 import { BUILTIN_COLOR, freeColor } from '@/lib/agent/mascot/palette'
 import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
 import type { MemoryBot } from '@/lib/agent/memory'
-import type { PanelPage } from '@/lib/agent/panelPages'
+import type { PanelTab } from '@/lib/agent/panelPages'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
 import { useChatQueue } from '@/lib/agent/useChatQueue'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
@@ -153,11 +152,10 @@ export default function AgentChat() {
   const [botId, setBotId] = useState<number | null>(routeBot)
   /** The chat's own model, or the one picked for a new chat; null follows its bot. */
   const [chatModel, setChatModel] = useState<number | null>(null)
-  const [panel, setPanel] = useState<{ botId: number | null; page: PanelPage | null } | null>(null)
+  const [panel, setPanel] = useState<{ botId: number | null; tab: PanelTab } | null>(null)
   const [memoryOf, setMemoryOf] = useState<MemoryBot | null>(null)
   const [creatingBot, setCreatingBot] = useState(false)
   const [deletingBot, setDeletingBot] = useState<Bot | null>(null)
-  const [journalOf, setJournalOf] = useState<MemoryBot | null>(null)
   const [modelError, setModelError] = useState<string | null>(null)
   const [routeError, setRouteError] = useState<string | null>(null)
   // Per turn, not persisted: effort belongs to the question being asked. The
@@ -631,7 +629,7 @@ export default function AgentChat() {
       )
       void queryClient.invalidateQueries({ queryKey: agentQueryKeys.bots(), exact: true })
       handleNewChat(created.id)
-      setPanel({ botId: created.id, page: null })
+      setPanel({ botId: created.id, tab: 'details' })
     },
   })
 
@@ -642,7 +640,7 @@ export default function AgentChat() {
 
   const panelOpenFor = (id: number | null) => panel !== null && panel.botId === id
   const togglePanel = (id: number | null) =>
-    setPanel((current) => (current?.botId === id ? null : { botId: id, page: null }))
+    setPanel((current) => (current?.botId === id ? null : { botId: id, tab: 'details' }))
 
   // A token per open, so an address the operator has already left cannot land.
   const routeToken = useRef(0)
@@ -729,11 +727,11 @@ export default function AgentChat() {
         onSelect={handleSelectConversation}
         onFocusMessage={setFoundMessage}
         onEditBot={(edited) => {
-          if (edited) setPanel({ botId: edited.id, page: null })
+          if (edited) setPanel({ botId: edited.id, tab: 'details' })
           else setCreatingBot(true)
         }}
         onOpenMemory={setMemoryOf}
-        onOpenJournal={setJournalOf}
+        onOpenJournal={(journalBot) => setPanel({ botId: journalBot.id, tab: 'journal' })}
         onDeleteBot={setDeletingBot}
       />
       <MemoryPanel
@@ -760,13 +758,6 @@ export default function AgentChat() {
         builtinName={botListing.data?.builtin.name ?? 'OpenAlgo'}
         onClose={() => setDeletingBot(null)}
         onDeleted={handleBotDeleted}
-      />
-      <JournalPanel
-        open={journalOf !== null}
-        bot={journalOf}
-        onOpenChange={(open) => {
-          if (!open) setJournalOf(null)
-        }}
       />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* Chrome spans the surface. Only the reading column is capped. */}
@@ -1002,7 +993,8 @@ export default function AgentChat() {
           activeId={conversationId}
           running={running && panel.botId === botId}
           state={panel.botId === botId ? mascotState : 'idle'}
-          initialPage={panel.page}
+          tab={panel.tab}
+          onTabChange={(tab) => setPanel((current) => current && { ...current, tab })}
           onClose={() => setPanel(null)}
           onOpenMemory={setMemoryOf}
           onSelectChat={(id) => navigate(`/agent/c/${id}`)}
