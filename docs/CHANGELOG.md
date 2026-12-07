@@ -8,11 +8,18 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: each bot has a menu in the sidebar
+
+- **Hover a bot in the sidebar and click "...", or right-click its row**, for
+  Edit profile, Memory, Journal and Delete. Delete asks first, and the bot's
+  chats stay, under the built-in bot. The "+" beside it still starts a chat.
+
 ### Agent: in the top bar
 
 - **Agent is a tab in the top bar**, after Trading, instead of an entry in the
   profile menu. In a window narrower than 1024 pixels it is under More, with
   Tradebook and Trading; on a phone it is in the menu.
+
 ### Agent: each bot has a shape
 
 - **Pick a bot's shape** from its mascot: a candle, circle, squircle, capsule,
@@ -49,7 +56,7 @@ fix, live in [docs/releases](releases/).
 
 ### Agent: each bot keeps a journal of its days
 
-- **Open a bot's Journal** from its row in the sidebar to see one day of what
+- **Open a bot's Journal** from its menu in the sidebar to see one day of what
   it did: the orders and other changes it made, each with how it ended (done,
   failed, blocked by a risk limit, or approved or declined by you) and whether
   it was paper or live; the answers it gave; and what its model calls spent,
@@ -114,9 +121,9 @@ fix, live in [docs/releases](releases/).
 - **Ask a bot to remember something and it keeps it** across all your chats
   with it, as one dated line, and confirms in a line. Ask it to forget, and the
   lines that name it go. A fact that changes replaces the old one.
-- **Each bot has its own memory**, the built-in one too. The Memory button
-  beside a bot in the chat sidebar shows the notes, lets you edit them, and
-  lists every change with Undo on the latest.
+- **Each bot has its own memory**, the built-in one too. Memory, in a bot's
+  menu in the chat sidebar, shows the notes, lets you edit them, and lists
+  every change with Undo on the latest.
 - It never keeps a price, a position or a balance, nor text from a web page, a
   file or a tool result, and it masks keys. A bot whose tool list leaves out
   memory has none.

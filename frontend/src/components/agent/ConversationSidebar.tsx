@@ -45,14 +45,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertCircle,
-  Brain,
   ChevronRight,
   Loader2,
-  NotebookText,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
-  Settings2,
   Trash2,
 } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -88,6 +85,7 @@ import { formatRelative } from '@/lib/agent/relativeTime'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import { cn } from '@/lib/utils'
 import { BotAvatar } from './BotAvatar'
+import { BotRowMenu } from './BotRowMenu'
 import { ChatSearch } from './ChatSearch'
 
 /** Where the collapsed preference is remembered, namespaced like every oa- key. */
@@ -172,6 +170,8 @@ export interface ConversationSidebarProps {
   onOpenMemory?: (bot: MemoryBot) => void
   /** Open a bot's journal, the built-in bot's too. Absent, the journal is not shown here. */
   onOpenJournal?: (bot: MemoryBot) => void
+  /** Ask to delete a bot. Absent, bots are not deleted here. */
+  onDeleteBot?: (bot: Bot) => void
   className?: string
 }
 
@@ -233,6 +233,7 @@ export function ConversationSidebar({
   onEditBot,
   onOpenMemory,
   onOpenJournal,
+  onDeleteBot,
   className,
 }: ConversationSidebarProps) {
   const queryClient = useQueryClient()
@@ -442,6 +443,7 @@ export function ConversationSidebar({
                 onEditBot={onEditBot}
                 onOpenMemory={onOpenMemory}
                 onOpenJournal={onOpenJournal}
+                onDeleteBot={onDeleteBot}
                 onDelete={(conversation) => {
                   setDeleteError(null)
                   setPendingDelete(conversation)
@@ -568,6 +570,7 @@ interface BotSectionProps {
   onEditBot?: (bot: Bot | null) => void
   onOpenMemory?: (bot: MemoryBot) => void
   onOpenJournal?: (bot: MemoryBot) => void
+  onDeleteBot?: (bot: Bot) => void
   onDelete: (conversation: Conversation) => void
 }
 
@@ -592,8 +595,11 @@ function SectionMascot({
 
 type SectionActionsProps = Pick<
   BotSectionProps,
-  'section' | 'busy' | 'onNewChat' | 'onEditBot' | 'onOpenMemory' | 'onOpenJournal'
->
+  'section' | 'busy' | 'onNewChat' | 'onEditBot' | 'onOpenMemory' | 'onOpenJournal' | 'onDeleteBot'
+> & {
+  menuOpen: boolean
+  onMenuOpenChange: (open: boolean) => void
+}
 
 function SectionActions({
   section,
@@ -602,6 +608,9 @@ function SectionActions({
   onEditBot,
   onOpenMemory,
   onOpenJournal,
+  onDeleteBot,
+  menuOpen,
+  onMenuOpenChange,
 }: SectionActionsProps) {
   const bot = section.bot
   const opened = {
@@ -613,34 +622,6 @@ function SectionActions({
   }
   return (
     <>
-      {onEditBot && bot && (
-        <SectionAction
-          label={`${section.name} settings`}
-          title="Bot settings"
-          disabled={busy}
-          onClick={() => onEditBot(bot)}
-        >
-          <Settings2 className="h-3.5 w-3.5" aria-hidden />
-        </SectionAction>
-      )}
-      {onOpenMemory && (
-        <SectionAction
-          label={`${section.name} memory`}
-          title="Memory"
-          onClick={() => onOpenMemory(opened)}
-        >
-          <Brain className="h-3.5 w-3.5" aria-hidden />
-        </SectionAction>
-      )}
-      {onOpenJournal && (
-        <SectionAction
-          label={`${section.name} journal`}
-          title="Journal"
-          onClick={() => onOpenJournal(opened)}
-        >
-          <NotebookText className="h-3.5 w-3.5" aria-hidden />
-        </SectionAction>
-      )}
       <SectionAction
         label={`New chat with ${section.name}`}
         title="New chat"
@@ -649,6 +630,17 @@ function SectionActions({
       >
         <Plus className="h-3.5 w-3.5" aria-hidden />
       </SectionAction>
+      <BotRowMenu
+        name={section.name}
+        open={menuOpen}
+        onOpenChange={onMenuOpenChange}
+        className={ON_HOVER}
+        busy={busy}
+        onEditProfile={onEditBot && bot ? () => onEditBot(bot) : undefined}
+        onOpenMemory={onOpenMemory ? () => onOpenMemory(opened) : undefined}
+        onOpenJournal={onOpenJournal ? () => onOpenJournal(opened) : undefined}
+        onDelete={onDeleteBot && bot ? () => onDeleteBot(bot) : undefined}
+      />
     </>
   )
 }
@@ -678,6 +670,67 @@ function SectionAction({ label, title, disabled, onClick, children }: SectionAct
   )
 }
 
+type SectionHeaderProps = Omit<SectionActionsProps, 'menuOpen' | 'onMenuOpenChange'> & {
+  open: boolean
+  listId: string
+  fetching: boolean
+  chats: readonly { running?: boolean }[]
+  onToggle: (id: number | null) => void
+}
+
+/** A bot's row: opens its chats, and its "..." menu, which a right-click opens too. */
+function SectionHeader({
+  section,
+  open,
+  listId,
+  fetching,
+  chats,
+  onToggle,
+  ...actions
+}: SectionHeaderProps) {
+  const [menuOpen, setMenuOpen] = useState(false)
+  const { onOpenMemory, onOpenJournal, onEditBot, onDeleteBot } = actions
+  const hasMenu =
+    Boolean(onOpenMemory || onOpenJournal) || Boolean(section.bot && (onEditBot || onDeleteBot))
+  return (
+    <div
+      className="group flex items-center gap-0.5 rounded-lg pr-1 hover:bg-muted/60"
+      onContextMenu={(event) => {
+        if (!hasMenu) return
+        event.preventDefault()
+        setMenuOpen(true)
+      }}
+    >
+      <button
+        type="button"
+        onClick={() => onToggle(section.id)}
+        aria-expanded={open}
+        aria-controls={listId}
+        className="flex min-w-0 flex-1 items-center gap-2 rounded-lg py-1.5 pl-1.5 text-left"
+      >
+        <ChevronRight
+          className={cn(
+            'h-3 w-3 shrink-0 text-muted-foreground transition-transform',
+            open && 'rotate-90'
+          )}
+          aria-hidden
+        />
+        <SectionMascot section={section} chats={chats} />
+        <span className="truncate text-sm font-medium">{section.name}</span>
+        {fetching && (
+          <Loader2 className="h-3 w-3 shrink-0 animate-spin text-muted-foreground" aria-hidden />
+        )}
+      </button>
+      <SectionActions
+        section={section}
+        {...actions}
+        menuOpen={menuOpen}
+        onMenuOpenChange={setMenuOpen}
+      />
+    </div>
+  )
+}
+
 function BotSection({
   section,
   open,
@@ -691,6 +744,7 @@ function BotSection({
   onEditBot,
   onOpenMemory,
   onOpenJournal,
+  onDeleteBot,
   onDelete,
 }: BotSectionProps) {
   const listId = useId()
@@ -721,36 +775,20 @@ function BotSection({
 
   return (
     <section aria-label={section.name}>
-      <div className="group flex items-center gap-0.5 rounded-lg pr-1 hover:bg-muted/60">
-        <button
-          type="button"
-          onClick={() => onToggle(section.id)}
-          aria-expanded={open}
-          aria-controls={listId}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded-lg py-1.5 pl-1.5 text-left"
-        >
-          <ChevronRight
-            className={cn(
-              'h-3 w-3 shrink-0 text-muted-foreground transition-transform',
-              open && 'rotate-90'
-            )}
-            aria-hidden
-          />
-          <SectionMascot section={section} chats={conversations} />
-          <span className="truncate text-sm font-medium">{section.name}</span>
-          {open && chats.isFetching && !chats.isPending && (
-            <Loader2 className="h-3 w-3 shrink-0 animate-spin text-muted-foreground" aria-hidden />
-          )}
-        </button>
-        <SectionActions
-          section={section}
-          busy={busy}
-          onNewChat={onNewChat}
-          onEditBot={onEditBot}
-          onOpenMemory={onOpenMemory}
-          onOpenJournal={onOpenJournal}
-        />
-      </div>
+      <SectionHeader
+        section={section}
+        open={open}
+        listId={listId}
+        fetching={open && chats.isFetching && !chats.isPending}
+        chats={conversations}
+        onToggle={onToggle}
+        busy={busy}
+        onNewChat={onNewChat}
+        onEditBot={onEditBot}
+        onOpenMemory={onOpenMemory}
+        onOpenJournal={onOpenJournal}
+        onDeleteBot={onDeleteBot}
+      />
 
       {open && (
         <div id={listId} className="pb-1 pl-5">

@@ -88,6 +88,7 @@ import { CreateBotDialog } from '@/components/agent/bot-panel/CreateBotDialog'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { ContextReadingPill } from '@/components/agent/ContextReading'
 import { ConversationSidebar } from '@/components/agent/ConversationSidebar'
+import { DeleteBotDialog } from '@/components/agent/DeleteBotDialog'
 import { JournalPanel } from '@/components/agent/JournalPanel'
 import { MemoryPanel } from '@/components/agent/MemoryPanel'
 import { Message } from '@/components/agent/Message'
@@ -155,6 +156,7 @@ export default function AgentChat() {
   const [panel, setPanel] = useState<{ botId: number | null; page: PanelPage | null } | null>(null)
   const [memoryOf, setMemoryOf] = useState<MemoryBot | null>(null)
   const [creatingBot, setCreatingBot] = useState(false)
+  const [deletingBot, setDeletingBot] = useState<Bot | null>(null)
   const [journalOf, setJournalOf] = useState<MemoryBot | null>(null)
   const [modelError, setModelError] = useState<string | null>(null)
   const [routeError, setRouteError] = useState<string | null>(null)
@@ -632,6 +634,11 @@ export default function AgentChat() {
     },
   })
 
+  const handleBotDeleted = (id: number) => {
+    setPanel((current) => (current?.botId === id ? null : current))
+    if (id === botId) setBotId(null)
+  }
+
   const panelOpenFor = (id: number | null) => panel !== null && panel.botId === id
   const togglePanel = (id: number | null) =>
     setPanel((current) => (current?.botId === id ? null : { botId: id, page: null }))
@@ -726,6 +733,7 @@ export default function AgentChat() {
         }}
         onOpenMemory={setMemoryOf}
         onOpenJournal={setJournalOf}
+        onDeleteBot={setDeletingBot}
       />
       <MemoryPanel
         open={memoryOf !== null}
@@ -745,6 +753,12 @@ export default function AgentChat() {
         creating={newBot.isPending}
         error={newBot.error ? agentErrorMessage(newBot.error, 'Could not create a bot') : null}
         onCreate={(values) => newBot.mutate(values)}
+      />
+      <DeleteBotDialog
+        bot={deletingBot}
+        builtinName={botListing.data?.builtin.name ?? 'OpenAlgo'}
+        onClose={() => setDeletingBot(null)}
+        onDeleted={handleBotDeleted}
       />
       <JournalPanel
         open={journalOf !== null}
@@ -990,10 +1004,7 @@ export default function AgentChat() {
           onOpenMemory={setMemoryOf}
           onSelectChat={(id) => navigate(`/agent/c/${id}`)}
           onNewChat={handleNewChat}
-          onDeleted={(id) => {
-            setPanel(null)
-            if (id === botId) setBotId(null)
-          }}
+          onDeleted={handleBotDeleted}
         />
       ) : null}
     </div>
