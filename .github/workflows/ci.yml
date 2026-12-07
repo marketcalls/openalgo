@@ -207,6 +207,7 @@ jobs:
             test/test_alerts_routing.py \
             test/test_alerts_webhooks.py \
             test/test_migrate_agent.py \
+            test/test_agent_turn_context.py \
             -v --timeout=60
 
   # The web server launcher, booted for real. install/openalgo-gunicorn.sh is
@@ -511,6 +512,7 @@ jobs:
           test/test_alerts_routing.py
           test/test_alerts_webhooks.py
           test/test_migrate_agent.py
+          test/test_agent_turn_context.py
           -o addopts="" --timeout=120 -rs
 
   # Frontend linting
