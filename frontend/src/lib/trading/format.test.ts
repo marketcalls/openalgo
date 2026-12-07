@@ -1,0 +1,121 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import Plotly from '@/lib/plotly-2d'
+import {
+  compactIndian,
+  fmtPrice,
+  formatDateTimeIst,
+  formatIndian,
+  formatPercent,
+  formatStrike,
+  PLOTLY_INDIAN_LOCALE,
+} from './format'
+
+describe('formatIndian', () => {
+  it('groups lakhs and crores with a fixed count of decimals', () => {
+    expect(formatIndian(25752.8, 2)).toBe('25,752.80')
+    expect(formatIndian(12345678.9, 2)).toBe('1,23,45,678.90')
+    expect(formatIndian(1800, 0)).toBe('1,800')
+    expect(formatIndian(999, 0)).toBe('999')
+  })
+
+  it('keeps the minus sign in front of the grouped digits', () => {
+    expect(formatIndian(-110000, 0)).toBe('-1,10,000')
+    expect(formatIndian(-1234567.891, 2)).toBe('-12,34,567.89')
+  })
+
+  it('writes nothing for a missing value, as the page did for an absent field', () => {
+    expect(formatIndian(undefined, 2)).toBe('')
+    expect(formatIndian(null, 2)).toBe('')
+    expect(formatIndian(Number.NaN, 2)).toBe('')
+  })
+})
+
+describe('fmtPrice', () => {
+  it('still writes a terminal price to its tick, grouped', () => {
+    expect(fmtPrice(25752.8, 0.05, 25752.8)).toBe('25,752.80')
+    expect(fmtPrice(1234567.5, 0.0025, 1234567.5)).toBe('12,34,567.5000')
+  })
+})
+
+describe('formatStrike', () => {
+  it('writes a whole strike without decimals and a fractional one with its own', () => {
+    expect(formatStrike(25750)).toBe('25,750')
+    expect(formatStrike(100000)).toBe('1,00,000')
+    expect(formatStrike(292.5)).toBe('292.5')
+    expect(formatStrike(97.25)).toBe('97.25')
+  })
+})
+
+describe('formatPercent', () => {
+  it('pads to the decimals asked for, so 31.7 and 36.28 line up', () => {
+    expect(formatPercent(31.7, 2)).toBe('31.70%')
+    expect(formatPercent(36.28, 2)).toBe('36.28%')
+    expect(formatPercent(-1.5, 2)).toBe('-1.50%')
+  })
+
+  it('writes nothing for a missing value rather than a bare percent sign', () => {
+    expect(formatPercent(null, 2)).toBe('')
+  })
+})
+
+describe('compactIndian', () => {
+  it('writes large values in lakh and crore, keeping the sign', () => {
+    expect(compactIndian(444071)).toBe('4.4L')
+    expect(compactIndian(-259693)).toBe('-2.6L')
+    expect(compactIndian(15000000)).toBe('1.5Cr')
+    expect(compactIndian(-15000000)).toBe('-1.5Cr')
+  })
+
+  it('writes values below a lakh in full, grouped, instead of in thousands', () => {
+    expect(compactIndian(85000)).toBe('85,000')
+    expect(compactIndian(1500)).toBe('1,500')
+    expect(compactIndian(-500)).toBe('-500')
+  })
+
+  it('moves to the next unit when rounding reaches it', () => {
+    expect(compactIndian(99999.6)).toBe('1.0L')
+    expect(compactIndian(9997000)).toBe('1.0Cr')
+  })
+
+  it('writes a value that rounds to nothing as 0, without a sign', () => {
+    expect(compactIndian(0)).toBe('0')
+    expect(compactIndian(-0.3)).toBe('0')
+  })
+})
+
+describe('formatDateTimeIst', () => {
+  it('writes the moment day first on the Indian clock', () => {
+    expect(formatDateTimeIst(Date.UTC(2026, 11, 7, 4, 45))).toBe('07 Dec 2026, 10:15')
+    expect(formatDateTimeIst(new Date(Date.UTC(2021, 6, 12, 3, 30)))).toBe('12 Jul 2021, 09:00')
+  })
+
+  it('takes the Indian date when UTC is still on the day before', () => {
+    expect(formatDateTimeIst(Date.UTC(2026, 11, 6, 19, 0))).toBe('07 Dec 2026, 00:30')
+  })
+})
+
+describe('PLOTLY_INDIAN_LOCALE', () => {
+  const hosts: HTMLDivElement[] = []
+
+  afterEach(() => {
+    for (const host of hosts.splice(0)) {
+      Plotly.purge(host)
+      host.remove()
+    }
+  })
+
+  it('makes a grouped Plotly axis read in lakhs and crores', async () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    hosts.push(host)
+    await Plotly.newPlot(
+      host,
+      [{ type: 'bar', x: [0, 1, 2], y: [0, 6000000, 12000000] }],
+      { width: 600, height: 400, yaxis: { tickformat: ',' } },
+      PLOTLY_INDIAN_LOCALE
+    )
+    const ticks = Array.from(host.querySelectorAll('.ytick text'), (t) => t.textContent)
+    expect(ticks).toContain('20,00,000')
+    expect(ticks).toContain('1,00,00,000')
+  })
+})

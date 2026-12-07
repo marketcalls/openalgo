@@ -8,6 +8,24 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Tools: Indian number and time formats on the options pages
+
+- **OI Tracker, OI Range, GEX Dashboard, Max Pain, IV Smile, Gamma Density,
+  Option Greeks and Strike Profile group every figure the Indian way**: spot
+  25,752.80 rather than 25752.8, strike 25,750 rather than 25750, and chart
+  axes and hovers 1,50,000 rather than 150k or 150,000. Prices show two
+  decimals, strikes are written as listed, and an IV column keeps two decimals
+  throughout (31.70% beside 36.28%).
+- **Open interest and Net GEX totals stay in lakh and crore** (4.4L, -1.1L,
+  1.5Cr). A total under a lakh is now written in full (85,000) instead of in
+  thousands (85.0K).
+- **Last updated on OI Range and Gamma Density, and As of on Strike Profile,
+  show the date and the Indian time** (07 Dec 2026, 10:15 IST) on a device set
+  to any zone. OI Range and Gamma Density showed the device's own clock and
+  format before.
+- Display only: nothing is stored or sent differently, and Strike Profile's
+  Copy table still gives plain numbers for a spreadsheet.
+
 ### Agent: the journal is a tab of the bot's panel
 
 - **A bot's panel has two tabs, Details and Journal.** The journal shows the
