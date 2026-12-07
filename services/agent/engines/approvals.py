@@ -10,7 +10,8 @@ request then ends exactly once:
 - its turn ends, because the trader pressed Stop, the turn hit a cap, the page
   closed or the server is stopping.
 
-Every end but the trader's allow is a deny. The first end wins under the lock,
+Every end but the trader's allow, and an order a scheduled routine allows
+under its switch to trade on its own (:func:`allow_for_routine`), is a deny. The first end wins under the lock,
 so an answer and an expiry that land together give one outcome, and a second
 answer gets :class:`AlreadyAnswered`.
 
@@ -50,9 +51,10 @@ class RequestKind(StrEnum):
 
 
 class Source(StrEnum):
-    """Who or what ended a request. Every source but ``user`` denies."""
+    """Who or what ended a request. Every source but ``user`` and ``routine`` denies."""
 
     USER = "user"
+    ROUTINE = "routine"
     TIMEOUT = "timeout"
     DISCONNECT = "disconnect"
     TURN_END = "turn_end"
@@ -241,18 +243,45 @@ def answer(
     """
     note = (note or "").strip()[:MAX_NOTE_CHARS] or None
     with _lock:
-        request = _pending.get(request_id)
-        if request is None:
-            answered = _answered.get(request_id)
-            if answered is not None and answered[:2] == (run_id, user_id):
-                raise AlreadyAnswered(ALREADY_ANSWERED)
-            raise UnknownRequest(request_id)
-        if request.run_id != run_id or request.user_id != user_id:
-            raise UnknownRequest(request_id)
+        request = _open_locked(run_id, request_id, user_id)
         decision = Decision(request, allow, Source.USER, actor=user_id, note=note)
         _take_locked(request)
     _deliver(decision)
     return decision
+
+
+def allow_for_routine(
+    run_id: str, request_id: str, *, user_id: str, actor: str, note: str
+) -> Decision:
+    """Allow an order request in a run of a routine that trades on its own.
+
+    SECURITY: the caller holds the run's ``routine_trading.Allowance``; a
+    connector request is never allowed here.
+
+    Raises:
+        UnknownRequest: No such order request on ``run_id`` for ``user_id``.
+        AlreadyAnswered: It ended already.
+    """
+    with _lock:
+        request = _open_locked(run_id, request_id, user_id)
+        if request.kind is not RequestKind.ORDER:
+            raise UnknownRequest(request_id)
+        decision = Decision(request, True, Source.ROUTINE, actor=actor, note=note)
+        _take_locked(request)
+    _deliver(decision)
+    return decision
+
+
+def _open_locked(run_id: str, request_id: str, user_id: str) -> PendingRequest:
+    request = _pending.get(request_id)
+    if request is None:
+        answered = _answered.get(request_id)
+        if answered is not None and answered[:2] == (run_id, user_id):
+            raise AlreadyAnswered(ALREADY_ANSWERED)
+        raise UnknownRequest(request_id)
+    if request.run_id != run_id or request.user_id != user_id:
+        raise UnknownRequest(request_id)
+    return request
 
 
 def expire_due(now: float | None = None) -> list[Decision]:
