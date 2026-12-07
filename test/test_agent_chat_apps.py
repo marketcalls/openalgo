@@ -438,16 +438,19 @@ class Messages:
     def __init__(self) -> None:
         self.said: list[str] = []
         self.asked: list[tuple[str, str, bool]] = []
+        self.log: list[str] = []
         self.typing = 0
 
     def say(self, text: str) -> None:
         self.said.append(text)
+        self.log.append(f"say: {text}")
 
     def working(self) -> None:
         self.typing += 1
 
     def ask(self, text: str, token: str, can_approve: bool) -> None:
         self.asked.append((text, token, can_approve))
+        self.log.append("ask")
 
 
 class Frames:
@@ -657,6 +660,15 @@ class TestTheBridge:
         assert text == chat_bridge.ASKS.format(what="Sell 5 RELIANCE on NSE at limit 2900.")
         assert can_approve
         assert app.said == []
+
+    def test_words_before_a_pause_come_before_its_buttons(self, bridge: Any) -> None:
+        paired()
+        bridge.chunks = [data({"type": "token", "delta": "Placing it now."}), data(PAUSED_ORDER)]
+        app = Messages()
+
+        chat_bridge.answer(account(), "Sell the gap", app)
+
+        assert app.log == ["say: Placing it now.", "ask"]
 
     def test_a_call_missing_an_argument_can_only_be_denied(self, bridge: Any) -> None:
         paired()
