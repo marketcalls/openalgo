@@ -320,9 +320,15 @@ def map_portfolio_data(portfolio_data):
 
 
 def calculate_portfolio_statistics(holdings_data):
-    totalholdingvalue = sum(item["last_price"] * item["quantity"] for item in holdings_data)
-    totalinvvalue = sum(item["average_price"] * item["quantity"] for item in holdings_data)
-    totalprofitandloss = sum(item["pnl"] for item in holdings_data)
+    # Upstox sends a null average_price for shares it has no acquisition
+    # price for (IPO allotments, bonuses, transfers).
+    totalholdingvalue = sum(
+        float(item.get("last_price") or 0) * item["quantity"] for item in holdings_data
+    )
+    totalinvvalue = sum(
+        float(item.get("average_price") or 0) * item["quantity"] for item in holdings_data
+    )
+    totalprofitandloss = sum(float(item.get("pnl") or 0) for item in holdings_data)
 
     # To avoid division by zero in the case when total_investment_value is 0
     totalpnlpercentage = (totalprofitandloss / totalinvvalue * 100) if totalinvvalue else 0
