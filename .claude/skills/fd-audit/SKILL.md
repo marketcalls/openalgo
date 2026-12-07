@@ -5,10 +5,13 @@ description: Audit a change for resource leaks in OpenAlgo — file descriptors 
 
 # Resource leak audit — descriptors and memory
 
-OpenAlgo runs production as a **single long-lived Gunicorn worker**
-(`--worker-class eventlet -w 1`). It never restarts between deploys, so anything
-leaked once per request accumulates until the process dies. There is no second
-worker to absorb the failure and no natural recycling point.
+OpenAlgo runs production as a **single long-lived Gunicorn worker** (`-w 1`),
+under one of two worker classes chosen by `OPENALGO_WORKER_CLASS`: eventlet (the
+default) or gthread (opt-in, a fixed pool of 64 real threads, started through
+`install/openalgo-gunicorn.sh`). Ask `utils/runtime.py` which one is running.
+The worker never restarts between deploys, so anything leaked once per request
+accumulates until the process dies. There is no second worker to absorb the
+failure and no natural recycling point.
 
 Two failure modes, same root cause — unbounded growth in a process that never
 restarts:
@@ -26,7 +29,8 @@ If the change touches none of these, the audit is done. Say so and move on.
 
 **Descriptor-holding:** SQLAlchemy engines/sessions · DuckDB connections · HTTP
 clients · WebSockets · ZeroMQ sockets · subprocesses · files · raw sockets ·
-threads and executors · `inotify`/selectors
+threads and executors · `inotify`/selectors · long-lived responses (SSE
+streams, Socket.IO transports)
 
 **Memory-holding:** module-level dicts, lists and sets · caches · event-bus
 subscriptions · SocketIO rooms · registries keyed by symbol/user/strategy ·
@@ -45,13 +49,19 @@ directly — it does **not** go through `engine_factory` and `NullPool` does not
 apply. Each connection is an FD plus a memory arena. Use a context manager or
 guarantee `.close()`; a DuckDB connection left open also holds its buffer pool.
 
-**Sessions.** Every `scoped_session` is either registered in the `app.py`
-`teardown_appcontext` handler or used as `with db_session() as session:`. A
-`scoped_session` created in a module and never `.remove()`d holds a connection
-per green thread forever. Existing cleanup layers to match: `app.py` teardown,
-`traffic_logger.py` `logs_session.remove()` in a `finally`,
-`security_middleware.py` for the banned-IP WSGI path, and teardown handlers in
-`blueprints/traffic.py` and `blueprints/security.py`.
+**Sessions.** Every `scoped_session` is listed in `SCOPED_SESSION_MODULES` in
+`utils/db_sessions.py` (or added with `register_scoped_session()`); broker
+`master_contract_db` sessions are found by name. The `app.py`
+`teardown_appcontext` handler releases that set after each request through
+`remove_all_scoped_sessions()`. Work outside a request (threads, schedulers,
+event-bus callbacks) never reaches that handler, so it is wrapped in
+`@releases_scoped_sessions` or `with session_cleanup():` from the same module.
+A `scoped_session` that nothing removes holds a connection per green thread
+under eventlet, and under gthread stays on a pooled thread from one request to
+the next. Other cleanup layers to match: `traffic_logger.py`
+`logs_session.remove()` in a `finally`, `security_middleware.py` for the
+banned-IP WSGI path, and teardown handlers in `blueprints/traffic.py` and
+`blueprints/security.py`.
 
 **HTTP.** Use the shared `utils/httpx_client.get_httpx_client()`. A per-call
 `httpx.Client()` opens a fresh connection pool and leaks it unless closed; the
@@ -74,11 +84,27 @@ deadlocks the child once the buffer fills. Note `telegram_bot_service`'s kaleido
 renderer spawns a real OS thread *and* an image-export subprocess — both must be
 joined/reaped on every path.
 
+**Streams.** Every long-lived response (an SSE stream, a Socket.IO transport)
+is admitted through `utils/stream_registry.py`: `admit(kind, limit)` (pass
+`enforced_limit(cap)`, so the cap applies only under gthread) or
+`track_stream(kind)`. The ticket is released through both
+`response.call_on_close(ticket.release)` and the generator's `finally`, because
+a generator the client left before the first byte never runs its `finally`.
+The generator checks `should_stop()` or sleeps through `wait_stop()`, so
+shutdown ends it. A stream that skips this leaks a counted slot and, under
+gthread, one of the 64 worker threads.
+
 **Threads and executors.** Shared module-level singletons. Never a
-`ThreadPoolExecutor` per call or per request — each holds threads plus an
-internal control pipe until shut down. Under eventlet, `threading.local()` maps
-to green threads, so per-green-thread state accumulates with connection count,
-not with CPU count.
+`ThreadPoolExecutor` per call or per request; each holds threads plus an
+internal control pipe until shut down. Build a lazy singleton with
+`utils/lazy.LazyInit`, because under gthread two threads can both find it
+unbuilt and the loser's copy is orphaned with whatever it holds. A long-lived
+thread, scheduler or executor registers its stop with
+`utils.shutdown.register_shutdown_hook()`, or it keeps running through
+teardown. State a real thread and request code both touch uses
+`utils/real_threading`. Under eventlet, `threading.local()` maps to green
+threads, so per-green-thread state accumulates with connection count, not with
+CPU count; under gthread it lives on pool threads that outlive the request.
 
 **Files.** `with` blocks. Temp files cleaned up via `tempfile` context managers.
 
@@ -96,9 +122,10 @@ staleness.
 Known unbounded collections to model your review on — check whether yours looks
 like these:
 
-- `services/option_symbol_service.py:_STRIKES_CACHE` — plain dict keyed by `(symbol, exchange, expiry, type)`, no eviction. Grows with every distinct instrument queried.
-- `blueprints/python_strategy.py:RUNNING_STRATEGIES` / `STRATEGY_CONFIGS` — keyed by strategy id; correct only if entries are deleted on stop, not just on graceful stop.
-- `websocket_proxy/broker_factory.py:_POOLED_ADAPTERS` and `services/order_update_service.py:_ADAPTERS` — keyed by `{broker}_{user_id}`; bounded in practice because OpenAlgo is single-user, but verify entries are removed on disconnect.
+- `blueprints/python_strategy.py:RUNNING_STRATEGIES` / `STRATEGY_CONFIGS`: keyed by strategy id; correct only if entries are deleted on stop, not just on graceful stop.
+- `websocket_proxy/broker_factory.py:_POOLED_ADAPTERS`, keyed by `{broker}_{user_id}`, and `services/order_update_service.py:_ADAPTERS`, keyed by `user_id` and emptied by `_stop_locked()`: bounded in practice because OpenAlgo is single-user, but verify entries are removed on disconnect.
+
+The shape to copy for a keyed cache is `services/option_symbol_service.py:_STRIKES_CACHE`: a `LockedTTLCache` with a named `maxsize` and `ttl`, read through `get_or_load()`.
 
 **Registries need a matching removal.** For every `dict[key] = value`,
 `join_room`, `subscribe`, `append`, or `add` on module-level state, find the
@@ -146,6 +173,20 @@ Take a baseline, drive the suspect path in a loop (100+ iterations), sample
 again. **A flat count after N iterations is the only real proof.** A count that
 rises and plateaus is a cache filling; one that rises linearly is a leak.
 
+`soak.py` in this skill does exactly that: it samples descriptors, RSS and
+threads while it drives the path, then classifies each as LEAK, CACHE-FILL or
+CLEAN. Point it at a dev instance only (an authenticated run against an order
+endpoint places real calls). It runs on Linux and macOS; on Windows use WSL.
+
+```bash
+uv run python .claude/skills/fd-audit/soak.py --url http://127.0.0.1:5000/ -n 300
+uv run python .claude/skills/fd-audit/soak.py --cmd "uv run python myscript.py" -n 50
+uv run python .claude/skills/fd-audit/soak.py --duration 600   # passive watch
+```
+
+A change to threads, sessions or streams also passes the gthread suite before
+it is done (`CLAUDE.md`, Runtime Constraints).
+
 For memory specifically, `tracemalloc` around the suspect path gives allocation
 sites directly:
 
@@ -170,6 +211,6 @@ work.** Report:
 - Exact file and line where the resource is acquired
 - Which exit path fails to release it
 - Whether it is descriptor or memory, and what bounds the growth (nothing, a cache size, the key space)
-- Production cost: a single-worker Gunicorn/eventlet process that never restarts accumulates until it hits the OS descriptor limit or host RAM — "too many open files", refused DB connections, dropped sockets, OOM, forced restart
+- Production cost: a single Gunicorn worker (eventlet or gthread) that never restarts accumulates until it hits the OS descriptor limit, host RAM or, under gthread, its 64 threads: "too many open files", refused DB connections, dropped sockets, requests that wait for a thread, OOM, forced restart
 
 Then ask the user to approve the fix before applying it.
