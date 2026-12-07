@@ -152,6 +152,23 @@ class TestExport:
         assert [skill["name"] for skill in bot["skills"]] == ["morning-scan"]
         assert bot["memory"] == "- 2026-12-04 · trades NIFTY only"
 
+    def test_a_credential_in_its_name_or_a_skill_s_name_stays_out_of_the_file(
+        self, client: Any
+    ) -> None:
+        bot = desk(name=f"Desk {KEY}")
+        learn(bot, f"plan-{KEY}")
+        learn(bot, "option-trade-plan")
+
+        response, document = exported(client, str(bot))
+
+        assert KEY not in json.dumps(document)
+        assert "redacted" in document["bot"]["name"]
+        names = sorted(skill["name"] for skill in document["bot"]["skills"])
+        assert names[0] == "option-trade-plan" and names[1].startswith("redacted-skill-")
+        assert KEY not in response.headers["Content-Disposition"]
+        status, body = post_file(client, "/bots/import", document)
+        assert status == 201, body
+
     def test_another_traders_bot_is_not_found(self, client: Any) -> None:
         theirs = desk(OTHER)
 
@@ -208,6 +225,12 @@ class TestImport:
         assert made["model_id"] is None and made["connectors"] is None and made["position"] == 0
         assert made["toolkits"] == ["market"]
         assert KEY not in made["instructions"]
+
+    def test_a_credential_in_the_name_of_a_bot_from_a_file_is_masked(self, client: Any) -> None:
+        status, body = post_file(client, "/bots/import", bot_document(name=f"Desk {KEY}"))
+
+        assert status == 201, body
+        assert KEY not in body["data"]["name"] and "redacted" in body["data"]["name"]
 
     def test_the_check_shows_what_would_be_stored_and_stores_nothing(self, client: Any) -> None:
         status, body = post_file(

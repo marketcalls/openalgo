@@ -2993,8 +2993,10 @@ it to another install or give it to someone. The file is JSON:
   reasoning, connectors, trading and paper switches, position, chats, journal,
   memory archive, forgotten phrases and histories never go in. Its notes go in
   only when Include its memory is ticked, which the dialog offers only when it
-  has some. The built-in bot exports its name, skills and notes. Every text is
-  masked for secrets on the way out and again on the way in.
+  has some. The built-in bot exports its name, skills and notes. Every text,
+  the bot's name and the download's name included, is masked for secrets on the
+  way out and again on the way in; a skill named like a credential is renamed
+  `redacted-skill-N`, since a masked name is not one an import accepts.
 - **An import keeps only the fields it knows**, checked by the rules a bot made
   here keeps: the bot's field limits, the skill name, description and body
   rules (at most 30, no two named alike) and the memory caps. A toolkit this

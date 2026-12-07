@@ -24,7 +24,7 @@ MAX_BYTES = 1_000_000
 IMPORTED = "Imported from a file"
 
 _PROFILE = ("name", "description", "instructions", "color", "face_color", "shape")
-_MASKED = ("description", "instructions")
+_MASKED = ("name", "description", "instructions")
 
 
 class FileRefusal(ValueError):
@@ -46,6 +46,12 @@ def file_name(name: str) -> str:
     return f"{slug or 'bot'}.openalgo-bot.json"
 
 
+def _skill_name(name: str, number: int) -> str:
+    """A skill's name for the file; one shaped like a credential is replaced, since a
+    masked name is not a name an import accepts."""
+    return name if memory.mask(name) == name else f"redacted-skill-{number}"
+
+
 def exported(
     profile: Mapping[str, Any],
     skills: Sequence[agent_db.LearnedSkill],
@@ -61,11 +67,11 @@ def exported(
     bot["toolkits"] = profile.get("toolkits")
     bot["skills"] = [
         {
-            "name": skill.name,
+            "name": _skill_name(skill.name, number),
             "description": memory.mask(skill.description),
             "body": memory.mask(skill.body),
         }
-        for skill in skills
+        for number, skill in enumerate(skills, start=1)
     ]
     if notes is not None:
         bot["memory"] = memory.person_edit(notes)

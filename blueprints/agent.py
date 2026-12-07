@@ -3063,7 +3063,7 @@ def export_bot(bot_ref: str):
         json.dumps(document, ensure_ascii=False, indent=2), mimetype="application/json"
     )
     response.headers["Content-Disposition"] = (
-        f'attachment; filename="{bot_file.file_name(profile["name"])}"'
+        f'attachment; filename="{bot_file.file_name(document["bot"]["name"])}"'
     )
     response.headers["Cache-Control"] = "no-store"
     return response
