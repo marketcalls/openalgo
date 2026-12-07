@@ -101,7 +101,6 @@ export function modelsStatus(models: AgentModel[] | undefined): {
   }
 }
 
-/** `analyzeMode` is null while the platform's mode is unknown. */
 /** The Telegram chat app's line: the account it is paired with, or what pairing needs. */
 export function telegramStatus(listing: ChannelListing | undefined, failed: boolean): RowStatus {
   if (failed) return { tone: 'attention', text: 'Could not read the chat apps' }
@@ -113,6 +112,7 @@ export function telegramStatus(listing: ChannelListing | undefined, failed: bool
   return { tone: null, text: 'Not paired' }
 }
 
+/** `analyzeMode` is null while the platform's mode is unknown. */
 export function tradingStatus(enabled: boolean, analyzeMode: boolean | null): RowStatus {
   if (!enabled) return { tone: null, text: 'Off' }
   if (analyzeMode === false)
