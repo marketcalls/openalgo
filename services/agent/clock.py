@@ -3,21 +3,29 @@
 It reads its work from the database on every tick, so nothing it waits on is
 lost when OpenAlgo stops; a row it was starting when OpenAlgo stopped is failed
 at the next start, never started twice. Each tick checks the price watches
-first, so a watch met now starts its turn in the same tick. At start it also
-listens for order updates and settles the watches on orders that ended while
+first, so a watch met now starts its turn in the same tick. A webhook call or
+an event that records a routine run rings the bell, so that run starts at once
+rather than on the next tick. At start it also listens for order updates and
+the events routines wait on, and settles the watches on orders that ended while
 OpenAlgo was not running.
 """
 
 from __future__ import annotations
 
 import threading
-import time
 from datetime import datetime
 
 from flask import Flask
 
 from database import agent_db
-from services.agent import check_backs, order_watches, routines, watches
+from services.agent import (
+    check_backs,
+    clock_bell,
+    order_watches,
+    routine_calls,
+    routines,
+    watches,
+)
 from services.agent.unattended import TurnStarter
 from utils.db_sessions import session_cleanup
 from utils.logging import get_logger
@@ -41,7 +49,7 @@ def tick(
         watches.check(read_prices, now_utc)
     except Exception:
         logger.exception("The agent clock's watch check failed")
-    for work in (check_backs.run_due, routines.run_due):
+    for work in (routine_calls.start_waiting, check_backs.run_due, routines.run_due):
         try:
             work(start_turn, now_utc)
         except Exception:
@@ -62,6 +70,7 @@ def start(app: Flask, start_turn: TurnStarter) -> bool:
             if failed:
                 logger.info("Failed %s check-backs and runs a stop caught while starting", failed)
             order_watches.subscribe()
+            routine_calls.subscribe()
             try:
                 order_watches.reconcile(order_watches.read_state)
             except Exception:
@@ -69,7 +78,7 @@ def start(app: Flask, start_turn: TurnStarter) -> bool:
         while True:
             with app.app_context(), session_cleanup():
                 tick(start_turn)
-            time.sleep(TICK_SECONDS)
+            clock_bell.wait(TICK_SECONDS)
 
     spawn_background(run, "AgentClock")
     return True
