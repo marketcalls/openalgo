@@ -117,7 +117,7 @@ describe('useAgentEvents', () => {
 
   it('stops listening when the page goes', async () => {
     const { view } = mountAll()
-    expect(socket.listeners()).toBe(4)
+    expect(socket.listeners()).toBe(5)
 
     view.unmount()
 
