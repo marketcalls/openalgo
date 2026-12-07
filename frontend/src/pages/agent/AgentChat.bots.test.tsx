@@ -293,16 +293,63 @@ describe('AgentChat with bots', () => {
     expect(heading()).toHaveTextContent('Options desk')
   })
 
-  it('makes a new bot at once, on a free name and colour, and opens its chat and its panel', async () => {
+  it('creates a bot on a free name and colour in one click, and opens its chat and its panel', async () => {
     const user = userEvent.setup()
     renderAt('/agent')
 
     await user.click(await screen.findByRole('button', { name: 'New bot' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Create a new bot' })
+    expect(within(dialog).getByRole('textbox', { name: 'Name' })).toHaveAttribute(
+      'placeholder',
+      'Scout'
+    )
+    expect(within(dialog).getByRole('button', { name: 'Candle shape' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    expect(within(dialog).getByRole('button', { name: 'Use green' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    await user.click(within(dialog).getByRole('button', { name: 'Create' }))
 
     await waitFor(() => expect(address()).toHaveTextContent('/agent?bot=8'))
-    expect(api.created).toEqual([{ name: 'Scout', color: 'green' }])
+    expect(api.created).toEqual([{ name: 'Scout', color: 'green', shape: 'candle' }])
     expect(heading()).toHaveTextContent('Scout')
     expect(screen.getByRole('complementary', { name: 'Scout' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Create a new bot' })).toBeNull()
+  })
+
+  it('creates a bot with the name, shape and colour picked in the dialog', async () => {
+    const user = userEvent.setup()
+    renderAt('/agent')
+
+    await user.click(await screen.findByRole('button', { name: 'New bot' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Create a new bot' })
+    await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), '  Nifty watcher ')
+    await user.click(within(dialog).getByRole('button', { name: 'Ghost shape' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Use purple' }))
+    expect(within(dialog).getByRole('img', { name: 'Nifty watcher' })).toHaveAttribute(
+      'data-mascot-shape',
+      'ghost'
+    )
+    await user.click(within(dialog).getByRole('button', { name: 'Create' }))
+
+    await waitFor(() =>
+      expect(api.created).toEqual([{ name: 'Nifty watcher', color: 'purple', shape: 'ghost' }])
+    )
+  })
+
+  it('makes nothing when the dialog is cancelled', async () => {
+    const user = userEvent.setup()
+    renderAt('/agent')
+
+    await user.click(await screen.findByRole('button', { name: 'New bot' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Create a new bot' })
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+
+    expect(screen.queryByRole('dialog', { name: 'Create a new bot' })).toBeNull()
+    expect(api.created).toEqual([])
   })
 
   it("opens the chat's bot from the header, and closes it from there too", async () => {

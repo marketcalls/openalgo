@@ -66,6 +66,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import {
   agentErrorMessage,
   agentQueryKeys,
+  type Bot,
   type BotListing,
   type Conversation,
   type ConversationDetail,
@@ -83,6 +84,7 @@ import {
 } from '@/api/agent'
 import { BotAvatar } from '@/components/agent/BotAvatar'
 import { BotSidePanel } from '@/components/agent/bot-panel/BotSidePanel'
+import { CreateBotDialog } from '@/components/agent/bot-panel/CreateBotDialog'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { ContextReadingPill } from '@/components/agent/ContextReading'
 import { ConversationSidebar } from '@/components/agent/ConversationSidebar'
@@ -118,6 +120,7 @@ import { cn } from '@/lib/utils'
  * They must be the same width or the box you type into stops lining up with
  * the answers it produces.
  */
+
 const COLUMN = 'mx-auto w-full max-w-3xl'
 
 /**
@@ -128,6 +131,8 @@ const COLUMN = 'mx-auto w-full max-w-3xl'
  * the ones that never reached the agent at all.
  */
 const AGENT_SURFACES = ['chat', 'voice'] as const
+
+const NO_BOTS: readonly Bot[] = []
 
 /** A whole number from the address, or null for anything else. */
 function idFrom(value: string | null | undefined): number | null {
@@ -149,6 +154,7 @@ export default function AgentChat() {
   const [chatModel, setChatModel] = useState<number | null>(null)
   const [panel, setPanel] = useState<{ botId: number | null; page: PanelPage | null } | null>(null)
   const [memoryOf, setMemoryOf] = useState<MemoryBot | null>(null)
+  const [creatingBot, setCreatingBot] = useState(false)
   const [journalOf, setJournalOf] = useState<MemoryBot | null>(null)
   const [modelError, setModelError] = useState<string | null>(null)
   const [routeError, setRouteError] = useState<string | null>(null)
@@ -612,15 +618,11 @@ export default function AgentChat() {
     [navigate, startChat]
   )
 
+  const ownBots = botListing.data?.bots ?? NO_BOTS
   const newBot = useMutation({
-    mutationFn: () => {
-      const bots = botListing.data?.bots ?? []
-      return createBot({
-        name: freshName(bots.map((item) => item.name)),
-        color: freeColor(bots.map((item) => item.color)),
-      })
-    },
+    mutationFn: createBot,
     onSuccess: (created) => {
+      setCreatingBot(false)
       queryClient.setQueryData<BotListing>(agentQueryKeys.bots(), (listing) =>
         listing ? { ...listing, bots: [...listing.bots, created] } : listing
       )
@@ -721,7 +723,7 @@ export default function AgentChat() {
         onFocusMessage={setFoundMessage}
         onEditBot={(edited) => {
           if (edited) setPanel({ botId: edited.id, page: null })
-          else newBot.mutate()
+          else setCreatingBot(true)
         }}
         onOpenMemory={setMemoryOf}
         onOpenJournal={setJournalOf}
@@ -732,6 +734,14 @@ export default function AgentChat() {
         onOpenChange={(open) => {
           if (!open) setMemoryOf(null)
         }}
+      />
+      <CreateBotDialog
+        open={creatingBot}
+        onOpenChange={setCreatingBot}
+        suggestedName={freshName(ownBots.map((item) => item.name))}
+        suggestedColor={freeColor(ownBots.map((item) => item.color))}
+        creating={newBot.isPending}
+        onCreate={(values) => newBot.mutate(values)}
       />
       <JournalPanel
         open={journalOf !== null}
@@ -754,6 +764,7 @@ export default function AgentChat() {
               <BotAvatar
                 color={botColor}
                 faceColor={bot?.face_color}
+                shape={bot?.shape}
                 size={28}
                 state={mascotState}
                 beat={headerBeat}
@@ -812,7 +823,12 @@ export default function AgentChat() {
               empty state over it loses the whole exchange. */}
           {messages.length === 0 && spokenLines.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-              <BotAvatar color={botColor} faceColor={bot?.face_color} size={64} />
+              <BotAvatar
+                color={botColor}
+                faceColor={bot?.face_color}
+                shape={bot?.shape}
+                size={64}
+              />
               {conversationId === null ? (
                 <>
                   <p className="text-sm font-medium">Ask {botName}</p>
@@ -851,6 +867,8 @@ export default function AgentChat() {
                   <Message
                     message={message}
                     mascotColor={botColor}
+                    mascotFace={bot?.face_color ?? null}
+                    mascotShape={bot?.shape ?? null}
                     onConfirm={handleConfirm}
                     onEdit={message.role === 'user' ? handleEdit : undefined}
                     onRetry={

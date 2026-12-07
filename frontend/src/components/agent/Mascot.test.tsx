@@ -1,5 +1,7 @@
 import { act, render, renderHook, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { FACE_CENTRE } from '@/lib/agent/mascot/face'
+import { BODY_SHAPES, faceTransform } from '@/lib/agent/mascot/shapes'
 import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
 import { Mascot } from './Mascot'
 
@@ -67,6 +69,25 @@ describe('Mascot', () => {
     const { container } = render(<Mascot size={32} color="#12ab34" />)
     const stops = Array.from(container.querySelectorAll('[id$="-fill"] stop'))
     expect(stops[1]).toHaveAttribute('stop-color', '#12ab34')
+  })
+
+  it.each([
+    ['ghost', 'ghost'],
+    [null, 'candle'],
+    ['triangle', 'candle'],
+  ] as const)('wears the body %s names, with its face placed on it', (shape, worn) => {
+    const { container } = render(<Mascot size={64} shape={shape} />)
+
+    const svg = container.querySelector('svg')
+    expect(svg).toHaveAttribute('data-mascot-shape', worn)
+    expect(svg?.querySelector('[data-part="shapes"] path')).toHaveAttribute(
+      'd',
+      BODY_SHAPES[worn].d
+    )
+    expect(svg?.querySelector('[data-part="face"]')?.parentElement).toHaveAttribute(
+      'transform',
+      faceTransform(BODY_SHAPES[worn].face, [FACE_CENTRE.x, FACE_CENTRE.y])
+    )
   })
 
   it('moves while it works and holds still at rest', () => {

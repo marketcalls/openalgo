@@ -113,6 +113,17 @@ class TestStore:
         assert created["connectors"] is None
         assert created["model_id"] is None
 
+    def test_a_bot_keeps_its_shape(self) -> None:
+        created = new_bot(shape="ghost")
+
+        updated, failure = agent_db.update_bot(
+            created["id"], USER, bots.checked({"shape": "star"}, creating=False)
+        )
+
+        assert created["shape"] == "ghost"
+        assert failure is None and updated is not None and updated["shape"] == "star"
+        assert new_bot()["shape"] is None
+
     def test_an_update_changes_only_the_fields_it_names(self) -> None:
         created = new_bot(instructions="Watch NIFTY.")
 
@@ -238,6 +249,13 @@ class TestChecked:
         assert bots.checked({"name": "x"}, creating=True)["face_color"] is None
         with pytest.raises(ValueError, match="face_color must be one of white, black, or null"):
             bots.checked({"face_color": "red"}, creating=False)
+
+    def test_a_shape_is_one_of_the_bodies_or_the_candle(self) -> None:
+        for shape in (*bots.BODY_SHAPES, None):
+            assert bots.checked({"shape": shape}, creating=False) == {"shape": shape}
+        assert bots.checked({"name": "x"}, creating=True)["shape"] is None
+        with pytest.raises(ValueError, match="shape must be one of candle, circle"):
+            bots.checked({"shape": "triangle"}, creating=False)
 
 
 class TestScope:
