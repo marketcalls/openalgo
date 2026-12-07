@@ -7,6 +7,9 @@ import re
 import runpy
 from pathlib import Path
 
+import pytest
+import requests
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -99,3 +102,22 @@ def test_live_websocket_script_is_ignored_and_has_no_embedded_api_key(
     namespace["main"]()
 
     assert any("OPENALGO_API_KEY is required" in message for message in messages)
+
+
+def test_live_greeks_script_has_no_embedded_api_key_and_stops_without_one(
+    monkeypatch,
+) -> None:
+    script_path = ROOT / "test" / "test_greeks_live.py"
+    source = script_path.read_text(encoding="utf-8")
+    assert re.search(r"[0-9a-fA-F]{64}", source) is None
+    assert 'os.environ.get("OPENALGO_API_KEY", "")' in source
+
+    def unexpected_request(*_args, **_kwargs):
+        raise AssertionError("manual script called the API without an API key")
+
+    monkeypatch.delenv("OPENALGO_API_KEY", raising=False)
+    monkeypatch.setattr(requests, "post", unexpected_request)
+    with pytest.raises(SystemExit) as stopped:
+        runpy.run_path(str(script_path), run_name="__main__")
+
+    assert "OPENALGO_API_KEY is required" in str(stopped.value.code)
