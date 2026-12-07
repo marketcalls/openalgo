@@ -40,17 +40,27 @@ const ROW = {
   firedAt: 1_758_441_600,
 }
 
-/** A fetch that answers with one body, recording what it was asked. */
+const CSRF = 'csrf-token-value'
+
+/**
+ * A fetch that answers with one body, recording what it was asked.
+ *
+ * The CSRF token read is answered on the side and left out of the record.
+ */
 function fetchWith(answer: { ok?: boolean; body?: unknown; throws?: boolean }) {
-  const calls: { url: string; method: string; body: unknown }[] = []
+  const calls: { url: string; method: string; body: unknown; csrf: string | undefined }[] = []
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       if (answer.throws) throw new Error('offline')
+      if (url === '/auth/csrf-token') {
+        return { ok: true, json: async () => ({ csrf_token: CSRF }) } as Response
+      }
       calls.push({
         url,
         method: init?.method ?? 'GET',
         body: init?.body ? JSON.parse(String(init.body)) : undefined,
+        csrf: (init?.headers as Record<string, string> | undefined)?.['X-CSRFToken'],
       })
       return {
         ok: answer.ok ?? true,
@@ -81,6 +91,12 @@ describe('reporting a firing', () => {
       interval: '1h',
       delivered: ['sound', 'telegram'],
     })
+  })
+
+  it('carries the CSRF token, which the server requires on every write', async () => {
+    const calls = fetchWith({ body: { status: 'success', fire: ROW } })
+    await reportFire(FIRE)
+    expect(calls[0]?.csrf).toBe(CSRF)
   })
 
   it('returns the stored row so the caller need not guess its id', async () => {
@@ -132,6 +148,7 @@ describe('clearing the log', () => {
     expect(await clearLog()).toBe(true)
     expect(calls[0]?.url).toBe('/alerts/log')
     expect(calls[0]?.method).toBe('DELETE')
+    expect(calls[0]?.csrf).toBe(CSRF)
   })
 
   it('says so when it did not work', async () => {
