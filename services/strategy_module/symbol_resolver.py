@@ -65,7 +65,7 @@ STRIKE_MODES = ("atm", "strike")
 #: Offsets from the money, in strike steps. Bounded at five because a basket
 #: that reaches further than that is nearly always a typo, and an unbounded
 #: offset silently walks off the end of a thin chain.
-ATM_OFFSET_PATTERN = re.compile(r"^(ATM|ITM[1-5]|OTM[1-5])$")
+ATM_OFFSET_PATTERN = re.compile(r"^(ATM|(ITM|OTM)([1-9]|[1-4][0-9]|50))$")
 
 #: Exchanges that list derivatives under their own code. An exchange already in
 #: this set is used as given rather than being run through the underlying to
@@ -863,7 +863,7 @@ def resolve_leg(
                             and options only; default "current".
             ``option_type`` "CE" or "PE". Options only.
             ``strike_mode`` "atm" or "strike". Options only, default "atm".
-            ``atm_offset``  "ATM", "ITM1".."ITM5", "OTM1".."OTM5", default
+            ``atm_offset``  "ATM", "ITM1".."ITM50", "OTM1".."OTM50", default
                             "ATM". Used when ``strike_mode`` is "atm".
             ``strike``      An absolute strike, fractional allowed. Used when
                             ``strike_mode`` is "strike".
@@ -1139,7 +1139,7 @@ def _resolve_options_leg(
             return _fail_leg(
                 "invalid_offset",
                 f"Unknown offset {offset_raw!r} on a {base_symbol} option leg. "
-                "Supported offsets are ATM, ITM1 to ITM5 and OTM1 to OTM5.",
+                "Supported offsets are ATM, ITM1 to ITM50 and OTM1 to OTM50.",
                 exchange=exchange,
                 expiry=expiry.expiry,
                 expiry_symbol=expiry.expiry_symbol,
