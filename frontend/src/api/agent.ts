@@ -737,6 +737,8 @@ export interface Bot {
   description: string | null
   instructions: string | null
   color: string | null
+  /** The ink of the mascot's face; null cuts the face out of the body. */
+  face_color: 'white' | 'black' | null
   /** Null runs on the default model. */
   model_id: number | null
   /** Null uses the model row's own. */
@@ -762,6 +764,7 @@ export type BotValues = Partial<
     | 'description'
     | 'instructions'
     | 'color'
+    | 'face_color'
     | 'model_id'
     | 'reasoning_effort'
     | 'toolkits'

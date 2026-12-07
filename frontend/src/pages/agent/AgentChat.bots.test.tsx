@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
   AgentModel,
   Bot,
+  BotValues,
   ChatMessage,
   Conversation,
   ListConversationsParams,
@@ -90,6 +91,8 @@ const api = vi.hoisted(() => ({
   sent: [] as Record<string, unknown>[],
   paths: [] as string[],
   replies: [] as AgentFrame[],
+  bots: [] as Bot[],
+  created: [] as BotValues[],
 }))
 
 vi.mock('@/lib/agent/stream', async (importOriginal) => ({
@@ -112,7 +115,13 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   listCatalogModels: async () => ({ available: false, provider: null, data: [] }),
   getSettings: async () => ({ data: { trading_enabled: false } }),
   getVoiceConfig: async () => ({ data: {} }),
-  listBots: async () => ({ bots: [DESK], builtin: { id: null, name: 'OpenAlgo' }, toolkits: [] }),
+  listBots: async () => ({ bots: api.bots, builtin: { id: null, name: 'OpenAlgo' }, toolkits: [] }),
+  createBot: async (values: BotValues) => {
+    api.created.push(values)
+    const created = { ...DESK, ...values, id: 8, instructions: null, model_id: null }
+    api.bots = [...api.bots, created]
+    return created
+  },
   listConversations: async (params?: ListConversationsParams) =>
     params?.bot_id === DESK.id ? [deskChat] : [builtinChat],
   getConversation: async (id: number) => {
@@ -140,6 +149,8 @@ beforeEach(() => {
   api.sent.length = 0
   api.paths.length = 0
   api.replies = []
+  api.bots = [DESK]
+  api.created = []
 })
 
 function Address() {
@@ -280,6 +291,31 @@ describe('AgentChat with bots', () => {
     await waitFor(() => expect(address()).toHaveTextContent('/agent?bot=7'))
     expect(screen.queryByText('Answer in chat 41')).toBeNull()
     expect(heading()).toHaveTextContent('Options desk')
+  })
+
+  it('makes a new bot at once, on a free name and colour, and opens its chat and its panel', async () => {
+    const user = userEvent.setup()
+    renderAt('/agent')
+
+    await user.click(await screen.findByRole('button', { name: 'New bot' }))
+
+    await waitFor(() => expect(address()).toHaveTextContent('/agent?bot=8'))
+    expect(api.created).toEqual([{ name: 'Scout', color: 'green' }])
+    expect(heading()).toHaveTextContent('Scout')
+    expect(screen.getByRole('complementary', { name: 'Scout' })).toBeInTheDocument()
+  })
+
+  it("opens the chat's bot from the header, and closes it from there too", async () => {
+    const user = userEvent.setup()
+    renderAt('/agent?bot=7')
+
+    const about = await screen.findByRole('button', { name: /Options desk/, expanded: false })
+    await user.click(about)
+    expect(screen.getByRole('complementary', { name: 'Options desk' })).toBeInTheDocument()
+    expect(about).toHaveAttribute('aria-expanded', 'true')
+
+    await user.click(about)
+    expect(screen.queryByRole('complementary', { name: 'Options desk' })).toBeNull()
   })
 
   it('says so when a linked chat cannot be opened, and leaves the address on what is shown', async () => {

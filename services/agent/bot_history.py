@@ -25,6 +25,7 @@ LABELS = {
     "description": "Description",
     "instructions": "Instructions",
     "color": "Colour",
+    "face_color": "Face",
     "model_id": "Model",
     "reasoning_effort": "Reasoning",
     "toolkits": "Tools",
@@ -34,6 +35,7 @@ LABELS = {
 }
 UNSET = {
     "description": "none",
+    "face_color": "cut out",
     "model_id": "the default model",
     "reasoning_effort": "the model's own",
     "toolkits": "all",

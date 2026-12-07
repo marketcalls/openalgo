@@ -224,6 +224,16 @@ def _effort(values: Mapping[str, Any]) -> str | None:
     return effort
 
 
+FACE_COLORS = ("white", "black")
+
+
+def _face_color(values: Mapping[str, Any]) -> str | None:
+    face = values.get("face_color")
+    if face is not None and face not in FACE_COLORS:
+        raise ValueError(f"face_color must be one of {', '.join(FACE_COLORS)}, or null")
+    return face
+
+
 def _connectors(values: Mapping[str, Any]) -> list[str] | None:
     from services.agent.mcp import registry
 
@@ -252,6 +262,7 @@ _CHECKS: dict[str, Callable[[Mapping[str, Any]], Any]] = {
         values, "instructions", INSTRUCTIONS_CHARS, required=False
     ),
     "color": lambda values: _text(values, "color", COLOR_CHARS, required=False),
+    "face_color": _face_color,
     "model_id": lambda values: checked_model(values.get("model_id")),
     "reasoning_effort": _effort,
     "toolkits": lambda values: _key_list(values, "toolkits", frozenset(toolkit_choices())),

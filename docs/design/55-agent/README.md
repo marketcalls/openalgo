@@ -2668,8 +2668,8 @@ What a bot changes about a run:
   Instructions are kept whole, any other field as one readable line ("Tools:
   all to market, memory", a model by its name), every value with secrets
   masked. An earlier version of the instructions is `restorable` only when
-  masking left it whole; the editor's History puts it back in the instructions
-  field, and the trader saves it like any edit, so a restore is itself a change
+  masking left it whole; the panel's History puts it back on the Instructions
+  page, and the trader saves it like any edit, so a restore is itself a change
   in the history and nothing is written behind their back. The built-in bot has
   no row and no history.
 
@@ -2720,10 +2720,29 @@ on screen is always open. Six chats show, the rest behind "Show all", and the
 open chat stays in view past the first six. A row's "+" starts a new chat with
 that bot; nothing is stored until its first message, which carries `bot_id`.
 
-The header names the chat's bot and opens its settings, a side panel that also
-makes a new bot, which exists only once saved. "All tools" and "All
-connectors" store null, so whatever is added later is included; a chosen list
-starts from everything ticked. "May place orders" is its own switch.
+The header names the chat's bot and opens its panel, 320 pixels beside the
+chat; under 768 pixels it covers the chat instead. It slides in from the edge
+and back out on close. Its top shows the mascot, the name and the job line;
+the name and the job edit in place (Enter or leaving saves, Escape keeps the
+old), and the mascot opens a card with the twelve colours, a custom colour and
+the face ink: cut out, white or black (`face_color`). Below are the model and
+reasoning, what the bot keeps (memory, instructions), what it may do (tools,
+connectors, the order and paper switches, which wear the bot's colour) and its
+latest chats. The gear opens Settings: instructions, history and delete.
+Tools, connectors and the instructions each open a page with a back link, and
+Escape walks back a page.
+
+Every change but the instructions is saved as it is made, one `PATCH` of the
+fields it names. The bot lists show it at once and take the old value back,
+with the server's reason, if the save is refused (`lib/agent/useBotPatch.ts`).
+The instructions save from their page, since a half-typed prompt is not a
+change. The model and reasoning wait while a turn of that bot runs.
+
+New bot makes one at once: the first name from a list of 38 that no bot has
+(then the names again, numbered), the first colour no bot wears, trading off,
+every tool. Its chat and its panel open. "All tools" and "All connectors"
+store null, so whatever is added later is included; a chosen list starts from
+everything ticked.
 
 The model picker's first row is "Use {bot}'s model". A pick in a new chat goes
 with its first message, and the server keeps it on the chat when it differs
@@ -2749,7 +2768,8 @@ from its first frame. Stop still cancels the run.
 #### The mascot
 
 Each bot shows as a mascot: a soft candlestick with a face, shaded in the bot's
-colour. `color` holds one of twelve palette names or a custom `#rrggbb`; a name
+colour. Its face is cut out of the body, or drawn in white or black ink when
+`face_color` says so. `color` holds one of twelve palette names or a custom `#rrggbb`; a name
 from before the palette maps onto its nearest (`slate` to silver, `amber` to
 orange, `rose` to red, `violet` to purple), and anything else draws silver. The
 built-in bot wears steel, which a new bot never starts on: it takes the first
