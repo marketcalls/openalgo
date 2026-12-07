@@ -52,6 +52,38 @@ describe('hydrateMessages', () => {
     expect(chosen.quickModel).toBeNull()
   })
 
+  it('names the backup model that answered for the engine, and why', () => {
+    const [backup] = hydrateMessages([
+      storedMessage({
+        notices: [
+          { type: 'backup_model', model: 'GPT Test', reason: 'Claude Code is signed out.' },
+        ],
+      }),
+    ])
+    const [engine] = hydrateMessages([storedMessage({ id: 2 })])
+
+    expect(backup.backup).toEqual({ model: 'GPT Test', reason: 'Claude Code is signed out.' })
+    expect(engine.backup).toBeNull()
+  })
+
+  it('keeps the questions a stored turn asked', () => {
+    const [message] = hydrateMessages([
+      storedMessage({
+        notices: [
+          {
+            type: 'question',
+            id: 'q_1',
+            questions: [{ question: 'Which expiry?', options: [{ label: 'Weekly' }] }],
+          },
+        ],
+      }),
+    ])
+
+    expect(message.questions).toEqual([
+      { id: 'q_1', questions: [{ question: 'Which expiry?', options: [{ label: 'Weekly' }] }] },
+    ])
+  })
+
   it('carries a stored turn usage onto the message and into the total', () => {
     const [message] = hydrateMessages([storedMessage({ notices: [USAGE] })])
 
@@ -295,6 +327,7 @@ describe('hydrateMessages', () => {
             items: [
               { name: 'chart.png', kind: 'image', mime: 'image/png', size: 2584, digest: 'bd42' },
               { name: 'book.csv', kind: 'text', mime: 'text/plain', size: 30, digest: 'cb01' },
+              { name: 'q3.pdf', kind: 'pdf', mime: 'application/pdf', size: 900, digest: 'aa01' },
             ],
           },
         ],
@@ -306,6 +339,7 @@ describe('hydrateMessages', () => {
     expect(message.attachments).toEqual([
       { name: 'chart.png', kind: 'image', mime: 'image/png', size: 2584 },
       { name: 'book.csv', kind: 'text', mime: 'text/plain', size: 30 },
+      { name: 'q3.pdf', kind: 'pdf', mime: 'application/pdf', size: 900 },
     ])
     expect(message.content).toBe('What is wrong with this chart?')
   })
@@ -388,6 +422,7 @@ describe('hydrateMessages engine requests', () => {
           summary: 'Buy 1 SBIN on NSE at market (MIS).',
           missing: [],
           expires_at: 1_800_000_300,
+          paper: false,
         },
         outcome: { status: 'ended' },
         at: 'Placing it.'.length,
@@ -459,6 +494,7 @@ describe('hydrateMessages engine requests', () => {
       summary: '',
       missing: ['arguments'],
       expires_at: 0,
+      paper: false,
     })
   })
 

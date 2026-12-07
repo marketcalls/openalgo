@@ -43,11 +43,19 @@ from pathlib import Path
 from typing import Any
 
 from services.agent import stream as agent_stream
-from services.agent.engines import bridge_calls, egress, procs
+from services.agent.catalog import input_window
+from services.agent.engines import bridge_calls, egress, limits, procs
 from services.agent.engines.lines import decode_object
 from services.agent.engines.procs import write_private
 from services.agent.engines.spec import EngineSpec
-from services.agent.engines.turn import BridgeMount, Step, TurnRequest, Violation
+from services.agent.engines.turn import (
+    BridgeMount,
+    Step,
+    TurnDocument,
+    TurnImage,
+    TurnRequest,
+    Violation,
+)
 from services.agent.error_messages import trader_message
 from services.agent.frames import (
     BILLING_ENGINE,
@@ -58,7 +66,10 @@ from services.agent.frames import (
     Error,
     ErrorKind,
     Frame,
+    Notice,
+    NoticeLevel,
     Reasoning,
+    Steered,
     Token,
     ToolEnd,
     ToolStart,
@@ -111,6 +122,31 @@ MAX_NAME_CHARS = 64
 MAX_MODEL_CHARS = 128
 
 SESSION_GONE = "Claude Code no longer has this conversation. Start a new conversation."
+
+#: What a compaction run sends, as its only message. ``--disable-slash-commands``
+#: is off for that run alone, because Claude Code 2.1.337 refuses ``/compact``
+#: with it on ("/compact isn't available in this environment").
+COMPACT_COMMAND = (
+    "/compact Keep the trader's requests and questions still open, and every symbol, "
+    "order, position, level and number they may come back to."
+)
+#: The local command a compaction run's replayed message names; any other is a breach.
+COMPACT_LOCAL_COMMAND = "compact"
+
+#: How long after a ``result`` Claude Code may take to start the turn for a
+#: message sent mid-answer; 2.1.337 starts it about 20 ms later, and reports
+#: ``queued_turn_count`` 0 before it does.
+STEERED_START_GRACE_S = 2.0
+
+#: How long that turn may write nothing but its ``init`` and the replayed
+#: message before the reply is closed; its first other line ends the wait.
+STEERED_SILENCE_S = 30.0
+
+NOT_TAKEN_IN = "Claude Code finished before it read the message you sent mid-answer. Send it again."
+STEERED_SILENT = (
+    "Claude Code began on the message you sent mid-answer, then went silent, so the reply "
+    "was closed."
+)
 #: ``system/init`` ``mcp_servers[].status`` for a server Claude Code connected;
 #: a server that could not start reads ``failed``.
 CONNECTED = "connected"
@@ -198,11 +234,12 @@ def turn_args(
         "stream-json",
         "--verbose",
         "--include-partial-messages",
+        "--replay-user-messages",
         "--permission-mode",
         "default",
         "--tools",
         ",".join((*lookup_tools, *web_tools)),
-        "--disable-slash-commands",
+        *(() if request.compact else ("--disable-slash-commands",)),
         "--include-hook-events",
         "--strict-mcp-config",
         "--mcp-config",
@@ -227,14 +264,55 @@ def turn_args(
         # prompt of its first turn unless this is off (checked on 2.1.337), so
         # trading, analyzer mode and the web would stay as they were then.
         args += ["--resume", request.session_id, "--system-prompt-snapshot", "off"]
+        if request.compact:
+            # The summary goes into a new session, so a compaction that fails or is
+            # stopped leaves the one the chat resumes untouched.
+            args.append("--fork-session")
     else:
         args += ["--session-id", session_id]
     return args
 
 
-def user_message(text: str) -> bytes:
-    """One NDJSON user message for ``--input-format stream-json``."""
-    message = {"type": "user", "message": {"role": "user", "content": text}}
+def user_message(
+    text: str,
+    ident: str | None = None,
+    images: Sequence[TurnImage] = (),
+    documents: Sequence[TurnDocument] = (),
+) -> bytes:
+    """One NDJSON user message for ``--input-format stream-json``.
+
+    ``ident`` is the message's uuid, which ``--replay-user-messages`` repeats
+    when a model call takes the message in. ``images`` follow the text as
+    base64 ``image`` blocks and ``documents`` as base64 ``document`` blocks,
+    both of which Claude Code 2.1.337 reads.
+    """
+    content: str | list[dict[str, Any]] = text
+    if images or documents:
+        content = [
+            {"type": "text", "text": text},
+            *(
+                {
+                    "type": "image",
+                    "source": {"type": "base64", "media_type": image.mime, "data": image.data},
+                }
+                for image in images
+            ),
+            *(
+                {
+                    "type": "document",
+                    "source": {
+                        "type": "base64",
+                        "media_type": document.mime,
+                        "data": document.data,
+                    },
+                    "title": document.name,
+                }
+                for document in documents
+            ),
+        ]
+    message: dict[str, Any] = {"type": "user", "message": {"role": "user", "content": content}}
+    if ident is not None:
+        message["uuid"] = ident
     return (json.dumps(message, separators=(",", ":")) + "\n").encode("ascii")
 
 
@@ -289,6 +367,61 @@ def _count(value: object) -> int:
 
 def _incomplete() -> Done:
     return Done(reason=DoneReason.INCOMPLETE)
+
+
+_USAGE_COUNTS = (
+    "input_tokens",
+    "output_tokens",
+    "cache_read_input_tokens",
+    "cache_creation_input_tokens",
+)
+
+
+def _begins_continuation(message: Mapping[str, Any]) -> bool:
+    """The ``init`` and replayed message that open the turn for a message sent mid-answer."""
+    if message.get("type") == "system":
+        return message.get("subtype") == "init"
+    return message.get("type") == "user" and message.get("isReplay") is True
+
+
+def _counts(usage: object) -> dict[str, int]:
+    """The token counts a usage object names."""
+    if not isinstance(usage, dict):
+        return {}
+    return {key: _count(usage[key]) for key in _USAGE_COUNTS if key in usage}
+
+
+def _prompt_tokens(usage: Mapping[str, Any]) -> int:
+    """What a model call read: its new input and both cache counts."""
+    return (
+        _count(usage.get("input_tokens"))
+        + _count(usage.get("cache_read_input_tokens"))
+        + _count(usage.get("cache_creation_input_tokens"))
+    )
+
+
+def reported_window(message: Mapping[str, Any], model: str | None) -> int | None:
+    """The context window a ``result`` line's ``modelUsage`` gives ``model``, or its only model.
+
+    ``modelUsage`` can name a second model, such as the small one WebFetch reads a page
+    with, so the turn's own model is looked up first.
+    """
+    usage = message.get("modelUsage")
+    if not isinstance(usage, dict):
+        return None
+    entry = usage.get(model) if model else None
+    if entry is None and len(usage) == 1:
+        entry = next(iter(usage.values()))
+    if not isinstance(entry, dict):
+        return None
+    return _count(entry.get("contextWindow")) or None
+
+
+def _added(held: dict[str, int] | None, usage: object) -> dict[str, int] | None:
+    """The token counts of two ``result`` lines of one reply, added."""
+    if not isinstance(usage, dict):
+        return held
+    return {key: _count(usage.get(key)) + (held or {}).get(key, 0) for key in _USAGE_COUNTS}
 
 
 def unconfined_reason(message: Mapping[str, Any]) -> str | None:
@@ -371,14 +504,25 @@ class ClaudeStream:
         self._resuming = request.session_id is not None
         self._session_id = request.session_id or str(uuid.uuid4())
         self._reported = request.session_id
+        self._named: str | None = None
+        self._compacted = False
         self._saw_init = False
         self._explained = False
+        self._limit_resets: float | None = None
         self._ended = False
         self._refused = False
         self._streamed = False
         self._warned_malformed = False
         self._model: str | None = None
+        self._last_call: dict[str, int] = {}
+        self._window: int | None = None
         self._launched_at = time.monotonic()
+        # Messages sent mid-answer that no model call has taken in yet, by uuid.
+        self._steers: dict[str, str] = {}
+        self._held: dict[str, int] | None = None
+        self._holding = False
+        self._start_by: float | None = None
+        self._silent_by: float | None = None
         self._first_token_at: float | None = None
         #: Bridge and web calls started and not answered yet: ``tool_use`` id to
         #: shown name and start.
@@ -412,13 +556,44 @@ class ClaudeStream:
         )
 
     def opening(self) -> list[bytes]:
-        return [user_message(self._request.message)]
+        if self._request.compact:
+            return [user_message(COMPACT_COMMAND)]
+        return [
+            user_message(
+                self._request.message,
+                images=self._request.images,
+                documents=self._request.documents,
+            )
+        ]
 
-    def on_tick(self, _now: float) -> Step:
+    def on_tick(self, now: float) -> Step:
+        if self._ended or not self._holding:
+            return Step()
+        if self._start_by is not None and now >= self._start_by:
+            self._ended = True
+            return Step(self._closing(None), finished=True)
+        if self._silent_by is not None and now >= self._silent_by:
+            self._ended = True
+            self._explained = True
+            frames: list[Frame] = []
+            usage = self._usage(self._held)
+            if usage is not None:
+                frames.append(usage)
+            frames += [Error(message=STEERED_SILENT, kind=ErrorKind.PROVIDER), _incomplete()]
+            return Step(frames, finished=True)
         return Step()
 
     def interrupt(self) -> list[bytes]:
         return []
+
+    def steer(self, text: str, now: float) -> list[bytes] | None:
+        if self._ended or self._refused or not self._saw_init:
+            return None
+        ident = str(uuid.uuid4())
+        self._steers[ident] = text
+        if self._start_by is not None:
+            self._start_by = now + STEERED_START_GRACE_S
+        return [user_message(text, ident)]
 
     def on_line(self, line: bytes) -> Step:
         if self._refused:
@@ -435,6 +610,8 @@ class ClaudeStream:
             return step
         if was_ended:
             return Step()
+        if self._silent_by is not None and not _begins_continuation(message):
+            self._silent_by = None
         if was_explained:
             step.frames = [frame for frame in step.frames if isinstance(frame, Done)]
         return step
@@ -475,10 +652,28 @@ class ClaudeStream:
         if kind == "assistant":
             return self._assistant(message)
         if kind == "user":
+            ran = message.get("local_command_run")
+            if ran is not None and not self._own_compaction(ran):
+                command = ran.get("command") if isinstance(ran, dict) else None
+                return Step(violation=Violation("local_command", tool_names([command])))
+            if message.get("isReplay") is True:
+                return self._replayed(message)
             return self._tool_results(message)
         if kind == "result":
             return self._result(message)
+        if kind == "rate_limit_event":
+            resets = limits.claude_refused(message.get("rate_limit_info"))
+            if resets is not None:
+                self._limit_resets = resets
         return Step()
+
+    def _own_compaction(self, ran: object) -> bool:
+        """Whether a local command is the ``/compact`` this compaction run sent."""
+        return (
+            self._request.compact
+            and isinstance(ran, dict)
+            and ran.get("command") == COMPACT_LOCAL_COMMAND
+        )
 
     def _heartbeat(self, message: Mapping[str, Any]) -> bool:
         """Whether a line is Claude Code's heartbeat for one of this turn's bridge or web calls.
@@ -535,6 +730,7 @@ class ClaudeStream:
                 violation=Violation(reason, tool_names([subtype, message.get("hook_name")]))
             )
         if subtype == "compact_boundary":
+            self._compacted = True
             return Step([Compaction(by=COMPACTED_BY_ENGINE)])
         if subtype != "init":
             return Step()
@@ -542,18 +738,35 @@ class ClaudeStream:
         if refused is not None:
             return refused
         self._saw_init = True
+        if self._holding:
+            self._start_by = None
+            self._silent_by = time.monotonic() + STEERED_SILENCE_S
         model = message.get("model")
         if isinstance(model, str) and model.strip():
             self._model = bounded_text(model, MAX_MODEL_CHARS)
         session = message.get("session_id")
-        if (
-            isinstance(session, str)
-            and _SESSION_ID.fullmatch(session)
-            and session != self._reported
-        ):
-            self._reported = session
-            return Step(session_id=session)
-        return Step()
+        if isinstance(session, str) and _SESSION_ID.fullmatch(session):
+            self._named = session
+        return Step(session_id=self._new_session())
+
+    def _new_session(self) -> str | None:
+        """The session ``init`` named, the first time it differs from the stored one.
+
+        A compaction's fork is named before its ``compact_boundary``, and a refused
+        ``/compact`` forks too, so a compaction's is given only by its ``result``,
+        once a ``compact_boundary`` came and nothing broke confinement: the chat
+        never moves to a fork holding no summary.
+        """
+        if self._request.compact:
+            return None
+        return self._take_named()
+
+    def _take_named(self) -> str | None:
+        session = self._named
+        if session is None or session == self._reported:
+            return None
+        self._reported = session
+        return session
 
     def _web_denied(self, message: Mapping[str, Any]) -> bool:
         """Whether a ``permission_denied`` line is about one of this turn's web calls.
@@ -634,6 +847,11 @@ class ClaudeStream:
         kind = event.get("type")
         if kind == "message_start":
             self._tool_blocks.clear()
+            started = event.get("message")
+            self._last_call = _counts(started.get("usage") if isinstance(started, dict) else None)
+            return Step()
+        if kind == "message_delta":
+            self._last_call.update(_counts(event.get("usage")))
             return Step()
         if kind == "content_block_start":
             return self._block_start(event)
@@ -690,6 +908,8 @@ class ClaudeStream:
             if self._explained or not text.strip():
                 return Step()
             self._explained = True
+            if self._limited(message, text):
+                return Step([self._limit_error()])
             if auth_failure(message, text):
                 return Step([self._sign_in_error()])
             return Step([self._cli_error(text)])
@@ -777,19 +997,46 @@ class ClaudeStream:
         origin = message.get("origin")
         if isinstance(origin, dict) and origin.get("kind") == "task-notification":
             return Step(violation=Violation("task", ("task-notification",)))
-        self._ended = True
+        self._window = reported_window(message, self._model) or self._window
         if message.get("is_error") is True:
+            self._ended = True
             return Step(self._error_end(message), finished=True)
         if not self._saw_init:
+            self._ended = True
             return Step(violation=Violation("no_init"))
         if self._explained:
+            self._ended = True
             return Step([Done(reason=DoneReason.INCOMPLETE)], finished=True)
+        if self._steers or _count(message.get("queued_turn_count")) > 0:
+            # Another turn of the same reply follows for a message sent mid-answer.
+            self._held = _added(self._held, message.get("usage"))
+            self._holding = True
+            self._silent_by = None
+            self._start_by = time.monotonic() + STEERED_START_GRACE_S
+            return Step()
+        self._ended = True
+        fork = self._take_named() if self._request.compact and self._compacted else None
+        return Step(self._closing(message.get("usage")), session_id=fork, finished=True)
+
+    def _closing(self, usage: object) -> list[Frame]:
+        """The reply's usage over every turn it took, then its end."""
         frames: list[Frame] = []
-        usage = self._usage(message.get("usage"))
-        if usage is not None:
-            frames.append(usage)
+        total = self._usage(_added(self._held, usage))
+        if total is not None:
+            frames.append(total)
+        if self._steers:
+            self._steers.clear()
+            frames.append(Notice(level=NoticeLevel.WARNING, message=NOT_TAKEN_IN))
         frames.append(Done(reason=DoneReason.STOP))
-        return Step(frames, finished=True)
+        return frames
+
+    def _replayed(self, message: Mapping[str, Any]) -> Step:
+        """A model call took in a stdin message: for one sent mid-answer, say so."""
+        ident = message.get("uuid")
+        text = self._steers.pop(ident, None) if isinstance(ident, str) else None
+        if text is None:
+            return Step()
+        return Step([Steered(content=text)])
 
     def _error_end(self, message: Mapping[str, Any]) -> list[Frame]:
         done = Done(reason=DoneReason.INCOMPLETE)
@@ -799,6 +1046,8 @@ class ClaudeStream:
         if self._resuming and not self._saw_init:
             return [Error(message=SESSION_GONE, kind=ErrorKind.PROVIDER), done]
         text = result_error(message)
+        if self._limited(message, text):
+            return [self._limit_error(), done]
         if _SIGNED_OUT.search(text) or _OAUTH_EXPIRED.search(text):
             return [self._sign_in_error(), done]
         return [self._cli_error(text), done]
@@ -806,15 +1055,13 @@ class ClaudeStream:
     def _usage(self, raw: object) -> Usage | None:
         if not isinstance(raw, dict):
             return None
-        prompt = (
-            _count(raw.get("input_tokens"))
-            + _count(raw.get("cache_read_input_tokens"))
-            + _count(raw.get("cache_creation_input_tokens"))
-        )
+        prompt = _prompt_tokens(raw)
         output = _count(raw.get("output_tokens"))
         ttft = None
         if self._first_token_at is not None:
             ttft = round((self._first_token_at - self._launched_at) * 1000, 1)
+        model = self._model or self._request.model
+        last = self._last_call
         return Usage(
             input_tokens=prompt,
             output_tokens=output,
@@ -822,8 +1069,10 @@ class ClaudeStream:
             cached_tokens=_count(raw.get("cache_read_input_tokens")),
             cost_usd=None,
             billing=BILLING_ENGINE,
-            model=self._model or self._request.model,
+            model=model,
             ttft_ms=ttft,
+            context_tokens=_prompt_tokens(last) + _count(last.get("output_tokens")) or None,
+            context_window=self._window or input_window(model),
         )
 
     def _sign_in_error(self) -> Error:
@@ -836,7 +1085,20 @@ class ClaudeStream:
                 f"{title} is not signed in on the machine running OpenAlgo. Run {command} in a "
                 "terminal there, as Agent settings shows, then send your message again."
             ),
-            kind=ErrorKind.CONFIG,
+            kind=ErrorKind.SIGNED_OUT,
+        )
+
+    def _limited(self, message: Mapping[str, Any], text: str) -> bool:
+        return (
+            self._limit_resets is not None
+            or message.get("api_error") == limits.CLAUDE_LIMIT_ERROR
+            or bool(limits.USAGE_LIMIT.search(text))
+        )
+
+    def _limit_error(self) -> Error:
+        return Error(
+            message=limits.claude_sentence(self._spec.title, self._limit_resets),
+            kind=ErrorKind.LIMIT,
         )
 
     def _cli_error(self, text: str) -> Error:

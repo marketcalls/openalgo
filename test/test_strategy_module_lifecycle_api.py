@@ -25,6 +25,8 @@ from database.engine_factory import create_db_engine  # noqa: E402
 from limiter import limiter  # noqa: E402
 from services.strategy_module.engine import StartResult  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
 USER = "lifecycle-tester"
 OTHER = "somebody-else"
 

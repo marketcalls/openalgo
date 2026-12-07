@@ -6,6 +6,11 @@
  * is the page's side: the list, adding and removing, and moving the thread on
  * to the turn the server sent, by reopening the chat once
  * {@link showsNextTurn} says that turn is there.
+ *
+ * A chat on an engine can also take a question into the answer running now,
+ * as the engine's own terminal does: Enter sends it in when nothing else is
+ * waiting, and Send now does for the first. One the engine cannot take stays
+ * waiting.
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -20,6 +25,7 @@ import {
   type QueuedMessage,
   type QueueMessagePayload,
   queueMessage,
+  steerQueued,
 } from '@/api/agent'
 import { newestShownQuestion, showsNextTurn } from './nextTurn'
 import type { AgentMessage, AgentTurnOptions } from './useAgentStream'
@@ -29,6 +35,8 @@ const NEXT_TURN_READS = 40
 const NEXT_TURN_READ_MS = 500
 
 const NOTHING_WAITING: QueuedMessage[] = []
+
+export const NOT_TAKEN_NOW = 'This answer cannot take a message now. It sends when the answer ends.'
 
 function pause(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -43,6 +51,8 @@ export interface UseChatQueueOptions {
   reopen: (id: number, detail: ConversationDetail) => void
   send: (text: string, turn?: AgentTurnOptions) => Promise<void>
   stop: () => Promise<void>
+  /** The chat runs on an engine, which can take a question mid-answer. */
+  steers: boolean
 }
 
 export interface UseChatQueueResult {
@@ -51,7 +61,10 @@ export interface UseChatQueueResult {
   /** Leave a question for when the answer ends, with the switches it runs with. */
   queue: (text: string, options: Omit<QueueMessagePayload, 'message'>) => void
   remove: (item: QueuedMessage) => void
-  /** Send the first question now: stop the answer, or send it if nothing runs. */
+  /**
+   * Send the first question now: into the answer on an engine, else by
+   * stopping the answer, or as the next turn when nothing runs.
+   */
   sendNow: (item: QueuedMessage) => void
 }
 
@@ -62,6 +75,7 @@ export function useChatQueue({
   reopen,
   send,
   stop,
+  steers,
 }: UseChatQueueOptions): UseChatQueueResult {
   const queryClient = useQueryClient()
   const [error, setError] = useState<string | null>(null)
@@ -75,9 +89,9 @@ export function useChatQueue({
 
   // Read when a turn ends rather than captured when it started, so a question
   // left mid-answer counts.
-  const latest = useRef({ conversationId, items, messages, reopen })
+  const latest = useRef({ conversationId, items, messages, reopen, running, steers })
   useEffect(() => {
-    latest.current = { conversationId, items, messages, reopen }
+    latest.current = { conversationId, items, messages, reopen, running, steers }
   })
 
   const refresh = useCallback(
@@ -120,10 +134,24 @@ export function useChatQueue({
     void followNext(id, newestShownQuestion(latest.current.messages))
   }, [running, conversationId, followNext])
 
+  const { mutate: steerItem } = useMutation({
+    mutationFn: ({ id, item }: { id: number; item: QueuedMessage; asked: boolean }) =>
+      steerQueued(id, item.id),
+    onSuccess: (result, { id, asked }) => {
+      queryClient.setQueryData(agentQueryKeys.queue(id), result.data)
+      if (result.started) void followNext(id, newestShownQuestion(latest.current.messages))
+      setError(result.steered || result.started || !asked ? null : NOT_TAKEN_NOW)
+    },
+    onError: (cause, { id }) => {
+      setError(agentErrorMessage(cause, 'Could not send that message'))
+      void refresh(id)
+    },
+  })
+
   const { mutate: addQueued } = useMutation({
-    mutationFn: ({ id, payload }: { id: number; payload: QueueMessagePayload }) =>
+    mutationFn: ({ id, payload }: { id: number; payload: QueueMessagePayload; steer: boolean }) =>
       queueMessage(id, payload),
-    onSuccess: (result, { id }) => {
+    onSuccess: (result, { id, steer }) => {
       setError(null)
       queryClient.setQueryData<QueuedMessage[]>(agentQueryKeys.queue(id), (prev) => [
         ...(prev ?? []),
@@ -131,6 +159,7 @@ export function useChatQueue({
       ])
       // The answer had ended as it arrived, so the server sent it at once.
       if (result.started) void followNext(id, newestShownQuestion(latest.current.messages))
+      else if (steer && latest.current.running) steerItem({ id, item: result.data, asked: false })
     },
     onError: (cause) => setError(agentErrorMessage(cause, 'Could not keep that message')),
   })
@@ -147,7 +176,12 @@ export function useChatQueue({
   const queue = useCallback(
     (text: string, options: Omit<QueueMessagePayload, 'message'>) => {
       if (conversationId === null) return
-      addQueued({ id: conversationId, payload: { ...options, message: text } })
+      const { steers: canSteer, items: waiting } = latest.current
+      addQueued({
+        id: conversationId,
+        payload: { ...options, message: text },
+        steer: canSteer && waiting.length === 0,
+      })
     },
     [addQueued, conversationId]
   )
@@ -162,13 +196,11 @@ export function useChatQueue({
   const sendNow = useCallback(
     (item: QueuedMessage) => {
       if (conversationId === null) return
-      if (running) {
-        void stop()
-        return
-      }
-      dropQueued({ id: conversationId, item }, { onSuccess: () => void send(item.content) })
+      if (running && steers) steerItem({ id: conversationId, item, asked: true })
+      else if (running) void stop()
+      else dropQueued({ id: conversationId, item }, { onSuccess: () => void send(item.content) })
     },
-    [conversationId, dropQueued, running, send, stop]
+    [conversationId, dropQueued, running, send, steerItem, steers, stop]
   )
 
   return { items, error, queue, remove, sendNow }

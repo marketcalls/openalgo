@@ -1,7 +1,7 @@
 import type { AgentModel, ChatGptStatus, VoiceConfig, WebSearchConfig } from '@/api/agent'
 import type { EngineSnapshot } from '@/api/agentEngines'
 import type { McpConnector } from '@/api/agentMcp'
-import { CHAT_ENGINES } from '@/lib/agent/engines'
+import { CHAT_ENGINES, isEngineModel } from '@/lib/agent/engines'
 import type { ChatGptPanelState } from './chatGptSignIn'
 import { engineRowState } from './engineRowState'
 
@@ -117,6 +117,43 @@ export function voiceStatus(config: VoiceConfig | undefined): {
   return { status: { tone: 'ready', text: 'On' }, action: 'Manage' }
 }
 
+const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
+
+/**
+ * The monthly spend limit's line.
+ *
+ * @param limit - The stored limit in dollars; zero is no limit.
+ * @param spent - This month's metered spend, or undefined before it is read.
+ */
+export function spendStatus(limit: number, spent: number | undefined): RowStatus {
+  if (limit <= 0) {
+    return {
+      tone: null,
+      text: spent === undefined ? 'Off' : `Off. ${usd.format(spent)} spent this month`,
+    }
+  }
+  if (spent === undefined) return { tone: null, text: `${usd.format(limit)} a month` }
+  return {
+    tone: spent >= limit ? 'attention' : 'ready',
+    text: `${usd.format(spent)} of ${usd.format(limit)} this month`,
+  }
+}
+
+/** The models that can answer for an engine: switched on, and not an engine themselves. */
+export function backupChoices(models: AgentModel[] | undefined): AgentModel[] {
+  return (models ?? []).filter((model) => model.enabled && !isEngineModel(model))
+}
+
+/** `chosen` is the stored row id; 0 is off. */
+export function backupStatus(chosen: number, models: AgentModel[] | undefined): RowStatus {
+  if (chosen === 0) return { tone: null, text: 'Off' }
+  if (!models) return { tone: null, text: 'Checking' }
+  const model = backupChoices(models).find((row) => row.id === chosen)
+  return model
+    ? { tone: 'ready', text: model.display_name }
+    : { tone: 'attention', text: 'Its model is gone or switched off' }
+}
+
 export function webSearchStatus(config: WebSearchConfig | undefined): RowStatus {
   if (!config) return { tone: null, text: 'Checking' }
   const provider = config.providers.find((entry) => entry.id === config.provider)
@@ -151,4 +188,43 @@ export function connectorStatus(connector: McpConnector): RowStatus {
   }
   const tools = connector.tools.length === 1 ? '1 tool' : `${connector.tools.length} tools`
   return { tone: 'ready', text: `${source} · On · ${tools}` }
+}
+
+/**
+ * What the saved configuration does when the agent opens a page.
+ *
+ * With no key and the direct read off, an install is told plainly that pages
+ * cannot be read, and what to do about it. Without this the agent just reports
+ * it, and the operator learns it from a chat answer.
+ */
+export function fetchRoutingState(config: WebSearchConfig): { text: string; warn: boolean } {
+  const label = (id: string) => config.providers.find((entry) => entry.id === id)?.label ?? id
+  const keyed = config.providers.filter((entry) => entry.fetch && entry.ready)
+  if (keyed.length === 0) {
+    return config.fetch_direct
+      ? {
+          text:
+            'Pages are read from this server. A page that needs a browser to show its text ' +
+            'reads better with a Firecrawl or TinyFish key, which is then tried first.',
+          warn: false,
+        }
+      : {
+          text:
+            'The agent cannot open pages: there is no Firecrawl or TinyFish key and reading from ' +
+            'this server is off. Until one is set it can search but only read the short extracts.',
+          warn: true,
+        }
+  }
+  const chosen = config.providers.find((entry) => entry.id === config.fetch_provider)
+  const first = chosen?.ready ? chosen.id : (keyed[0]?.id ?? '')
+  const fallback = config.fetch_direct ? ', then from this server if that fails' : ''
+  if (chosen && !chosen.ready) {
+    return {
+      text:
+        `${chosen.label} is chosen for opening pages but has no key, so ` +
+        `${label(first)} is used instead${fallback}.`,
+      warn: false,
+    }
+  }
+  return { text: `Pages are opened with ${label(first)}${fallback}.`, warn: false }
 }

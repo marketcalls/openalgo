@@ -111,6 +111,9 @@ class ErrorKind(StrEnum):
         PROVIDER: The upstream model provider refused or failed the call.
         TOOL: A tool raised in a way the run could not recover from.
         INTERNAL: Anything else, including a bug in this module.
+        LIMIT: An engine's plan reached its usage limit, so it cannot answer
+            until the limit resets.
+        SIGNED_OUT: An engine is not signed in on the machine running OpenAlgo.
     """
 
     CONFIG = "config"
@@ -118,6 +121,8 @@ class ErrorKind(StrEnum):
     PROVIDER = "provider"
     TOOL = "tool"
     INTERNAL = "internal"
+    LIMIT = "limit"
+    SIGNED_OUT = "signed_out"
 
 
 @dataclass(frozen=True, slots=True)
@@ -360,6 +365,8 @@ class EngineRequest(Frame):
         summary: One plain sentence saying what approving does.
         missing: Arguments the call lacks; Approve stays disabled while any is named.
         expires_at: Epoch seconds after which the request is denied.
+        paper: The order goes to the sandbox because the chat's bot trades on
+            paper, whatever the platform's mode.
     """
 
     FRAME_TYPE: ClassVar[str] = "engine_request"
@@ -373,6 +380,7 @@ class EngineRequest(Frame):
     summary: str
     missing: list[str]
     expires_at: float
+    paper: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -483,6 +491,47 @@ class Compaction(Frame):
 
 
 @dataclass(frozen=True, slots=True)
+class Steered(Frame):
+    """The engine took in a message the trader sent while it answered.
+
+    What came before it is the answer so far; what follows answers with the
+    message in mind. The chat shows the message between the two.
+
+    Attributes:
+        content: The message as the trader wrote it.
+        message_id: Its stored ``user`` row, once the turn's recorder stored it.
+        answer_id: The stored ``assistant`` row of the answer before it, or
+            empty when there was none.
+    """
+
+    FRAME_TYPE: ClassVar[str] = "steered"
+
+    content: str
+    message_id: int | str = ""
+    answer_id: int | str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class Question(Frame):
+    """Questions the model put to the trader with ``ask_trader``; its turn ends with them.
+
+    The trader answers with their next message, so nothing on the server waits
+    for this frame to be answered.
+
+    Attributes:
+        id: Names this set of questions, for the client's keys.
+        questions: Each with ``question`` and ``options`` (a ``label`` and an
+            optional ``description``), and ``header`` and ``multiSelect`` when
+            the model gave them.
+    """
+
+    FRAME_TYPE: ClassVar[str] = "question"
+
+    id: str
+    questions: tuple[dict[str, Any], ...]
+
+
+@dataclass(frozen=True, slots=True)
 class QuickModel(Frame):
     """The provider's quick model answers this message, not the model chosen.
 
@@ -493,6 +542,22 @@ class QuickModel(Frame):
     FRAME_TYPE: ClassVar[str] = "quick_model"
 
     model: str
+
+
+@dataclass(frozen=True, slots=True)
+class BackupModel(Frame):
+    """The backup model answers this message because the chat's engine cannot.
+
+    Attributes:
+        model: The backup model's name, as the picker shows it.
+        reason: The engine's own sentence for why it cannot answer: its usage
+            limit, or that it is signed out.
+    """
+
+    FRAME_TYPE: ClassVar[str] = "backup_model"
+
+    model: str
+    reason: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -548,7 +613,9 @@ FRAME_CLASSES: Mapping[str, type[Frame]] = MappingProxyType(
         Notice.FRAME_TYPE: Notice,
         Usage.FRAME_TYPE: Usage,
         Compaction.FRAME_TYPE: Compaction,
+        Steered.FRAME_TYPE: Steered,
         QuickModel.FRAME_TYPE: QuickModel,
+        BackupModel.FRAME_TYPE: BackupModel,
         Error.FRAME_TYPE: Error,
         Done.FRAME_TYPE: Done,
     }

@@ -1,8 +1,8 @@
 /**
  * How full the model's context is, read off the newest answer.
  *
- * Every API-model turn records what its last model call read and wrote, which
- * is what the conversation fills of the model's window. A summary written
+ * Every turn, an API model's or an engine's, records what its last model call
+ * read and wrote, which is what the conversation fills of the model's window. A summary written
  * after that answer makes the reading stale, so none is offered until the next
  * answer measures again.
  */
@@ -23,8 +23,8 @@ export interface ContextReading {
 /**
  * The newest answer's context reading, or null when there is none to show.
  *
- * An answer that measured nothing (one still streaming, one that failed, an
- * engine's) is passed over for the one before it.
+ * An answer that measured nothing (one still streaming, one that failed) is
+ * passed over for the one before it.
  */
 export function contextReading(messages: readonly AgentMessage[]): ContextReading | null {
   for (let index = messages.length - 1; index >= 0; index -= 1) {

@@ -34,7 +34,7 @@ export function ContextReadingPill({
   busy: boolean
   /** Compact now was asked for and has not answered yet. */
   pending: boolean
-  /** Omitted where the chat cannot be condensed by OpenAlgo, such as an engine's. */
+  /** Omitted where the chat cannot be condensed. */
   onCompact?: () => void
   className?: string
 }) {
@@ -49,7 +49,7 @@ export function ContextReadingPill({
           : 'border-border bg-muted/40 text-muted-foreground',
         className
       )}
-      title={`The conversation fills ${reading.percent}% of the model's context. Compact now summarizes the earlier turns into a short note; the whole conversation stays here.`}
+      title={`The conversation fills ${reading.percent}% of the model's context. Compact now condenses the earlier turns into a summary; the whole conversation stays here.`}
     >
       <Gauge className="h-3.5 w-3.5 shrink-0" aria-hidden />
       <output className="tabular-nums">{contextLabel(reading)}</output>

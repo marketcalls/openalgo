@@ -38,6 +38,8 @@ from services.agent.engines import bridge_host, discovery
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import run as engine_run
 
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
 USER = "engine-pins-gthread-tests"
 API = "/agent/api"
 STREAM = f"{API}/chat/stream"

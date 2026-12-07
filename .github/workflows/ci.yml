@@ -134,7 +134,9 @@ jobs:
             test/test_agent_engines_confinement.py \
             test/test_agent_engines_approvals.py \
             test/test_agent_engines_codex.py \
+            test/test_agent_engines_steer.py \
             test/test_agent_engines_egress.py \
+            test/test_agent_backup_model.py \
             test/test_gthread_agent_engine_pins.py \
             test/test_agent_engines_eventlet.py \
             test/test_migrate_agent_engines.py \
@@ -157,9 +159,25 @@ jobs:
             test/test_agent_compaction.py \
             test/test_agent_turn_route.py \
             test/test_agent_bots.py \
+            test/test_agent_paper.py \
             test/test_agent_live_turns.py \
+            test/test_agent_duplicate_orders.py \
             test/test_agent_queue.py \
+            test/test_agent_ask_tool.py \
+            test/test_agent_search.py \
+            test/test_agent_memory.py \
+            test/test_agent_memory_search.py \
+            test/test_agent_memory_notice.py \
+            test/test_agent_bot_history.py \
+            test/test_agent_learned_skills.py \
+            test/test_agent_documents.py \
+            test/test_agent_pdf_attachments.py \
+            test/test_agent_turn_watch.py \
+            test/test_agent_usage_ledger.py \
+            test/test_agent_page_reader.py \
+            test/test_agent_spend_cap.py \
             test/test_agent_prompt_size.py \
+            test/test_agent_tool_directory.py \
             -v --timeout=60
 
   # The web server launcher, booted for real. install/openalgo-gunicorn.sh is
@@ -398,7 +416,9 @@ jobs:
           test/test_agent_engines_confinement.py
           test/test_agent_engines_approvals.py
           test/test_agent_engines_codex.py
+          test/test_agent_engines_steer.py
           test/test_agent_engines_egress.py
+          test/test_agent_backup_model.py
           test/test_agent_engines_eventlet.py
           test/test_migrate_agent_engines.py
           test/test_agent_chatgpt_models.py
@@ -416,7 +436,23 @@ jobs:
           test/test_agent_vault.py
           test/test_agent_compaction.py
           test/test_agent_turn_route.py
+          test/test_agent_tool_directory.py
           test/test_agent_bots.py
+          test/test_agent_paper.py
+          test/test_agent_ask_tool.py
+          test/test_agent_duplicate_orders.py
+          test/test_agent_search.py
+          test/test_agent_memory.py
+          test/test_agent_memory_search.py
+          test/test_agent_memory_notice.py
+          test/test_agent_bot_history.py
+          test/test_agent_learned_skills.py
+          test/test_agent_documents.py
+          test/test_agent_pdf_attachments.py
+          test/test_agent_turn_watch.py
+          test/test_agent_usage_ledger.py
+          test/test_agent_page_reader.py
+          test/test_agent_spend_cap.py
           -o addopts="" --timeout=120 -rs
 
   # Frontend linting

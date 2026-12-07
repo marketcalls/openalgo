@@ -18,14 +18,17 @@ from agent_engines_harness import agent_app, scratch_agent_db, signed_in
 import blueprints.agent as agent_routes
 from database import agent_db, agent_engines_db
 from limiter import limiter
-from services.agent import bots, prompts
+from services.agent import bots, learned_skills, memory, prompts
 from services.agent import tools as agent_tools
 from services.agent.engines import chat as engine_chat
 from services.agent.engines.chat import TurnTools
 from services.agent.mcp import prompt as mcp_prompt
 from services.agent.mcp import registry
+from services.agent.skills.prompt import skills_section
 from services.agent.tools import ToolContext
 from utils import stream_registry
+
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
 
 USER = "bots-tests"
 OTHER = "someone-else"
@@ -299,11 +302,19 @@ def tool_owners(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, st
 
 
 def every_section_a_bot_is_taught() -> list[prompts.PromptSection]:
+    index = learned_skills.index_of(
+        [agent_db.LearnedSkill("trade-plan", "Use when planning a trade", "- Size first")]
+    )
+    built_in_skills = skills_section(agent_tools.SURFACE_CHAT)
+    assert index is not None and built_in_skills is not None
     found: list[prompts.PromptSection] = []
     pending = [
         *prompts.sections_for(agent_tools.SURFACE_CHAT),
         prompts.ENGINE_SDK_SECTION,
         prompts.ENGINE_BRIDGE_SDK_SECTION,
+        memory.RULES,
+        index,
+        built_in_skills,
     ]
     while pending:
         section = pending.pop()
@@ -469,7 +480,7 @@ class TestRoutes:
         assert asked.toolkits is None
         assert asked.connectors is None
         assert kwargs["model_id"] is None
-        assert kwargs["extra_sections"] == ()
+        assert [section.key for section in kwargs["extra_sections"]] == [memory.RULES_KEY]
 
     def test_a_model_named_in_the_request_still_wins(self, routes: Any) -> None:
         bot = new_bot(model_id=model_row("bot-model"))
@@ -643,7 +654,7 @@ class TestEngineRoute:
                 spec=spec, target=types.SimpleNamespace(model=None)
             ),
         )
-        monkeypatch.setattr(agent_routes.quick_model, "for_engine", lambda *_a: None)
+        monkeypatch.setattr(agent_routes.quick_model, "for_engine", lambda *_a, **_k: None)
         monkeypatch.setattr(engine_chat, "effort_for", lambda *_a: None)
         monkeypatch.setattr(agent_routes, "_engine_sign_in_command", lambda _kind: None)
         monkeypatch.setattr(engine_chat, "open_tools", open_tools)

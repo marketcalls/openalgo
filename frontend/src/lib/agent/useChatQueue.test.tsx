@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatMessage, ConversationDetail, QueuedMessage } from '@/api/agent'
 import { act, renderHook, waitFor } from '@/test/test-utils'
 import type { AgentMessage } from './useAgentStream'
-import { type UseChatQueueOptions, useChatQueue } from './useChatQueue'
+import { NOT_TAKEN_NOW, type UseChatQueueOptions, useChatQueue } from './useChatQueue'
 
 const CHAT = 7
 
@@ -14,6 +14,8 @@ const api = vi.hoisted(() => ({
   started: false,
   queued: [] as unknown[],
   deleted: [] as number[],
+  steered: [] as number[],
+  takes: true,
 }))
 
 vi.mock('@/api/agent', async (importOriginal) => ({
@@ -29,6 +31,11 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     return api.waiting
   },
   getConversation: async () => api.details.shift() ?? api.details[0],
+  steerQueued: async (_id: number, queuedId: number) => {
+    api.steered.push(queuedId)
+    if (api.takes) api.waiting = api.waiting.filter((entry) => entry.id !== queuedId)
+    return { steered: api.takes, started: false, data: api.waiting }
+  },
 }))
 
 function item(id: number, content: string): QueuedMessage {
@@ -68,6 +75,7 @@ function renderQueue(overrides: Partial<UseChatQueueOptions> = {}) {
     reopen: vi.fn(),
     send: vi.fn(async () => undefined),
     stop: vi.fn(async () => undefined),
+    steers: false,
     ...overrides,
   }
   const view = renderHook((current: UseChatQueueOptions) => useChatQueue(current), {
@@ -83,6 +91,8 @@ beforeEach(() => {
   api.started = false
   api.queued = []
   api.deleted = []
+  api.steered = []
+  api.takes = true
 })
 
 describe('useChatQueue', () => {
@@ -150,5 +160,52 @@ describe('useChatQueue', () => {
 
     await waitFor(() => expect(idle.props.send).toHaveBeenCalledWith('And BANKNIFTY?'))
     expect(api.deleted).toEqual([1])
+  })
+
+  describe('on an engine', () => {
+    it('sends a message typed mid-answer into the answer', async () => {
+      const { result } = renderQueue({ steers: true })
+      await waitFor(() => expect(result.current.items).toEqual([]))
+
+      act(() => result.current.queue('And BANKNIFTY?', { trading_enabled: false }))
+
+      await waitFor(() => expect(api.steered).toEqual([10]))
+      expect(result.current.error).toBeNull()
+    })
+
+    it('leaves a message typed behind others waiting, in its turn', async () => {
+      api.waiting = [item(1, 'First')]
+      const { result } = renderQueue({ steers: true })
+      await waitFor(() => expect(result.current.items).toHaveLength(1))
+
+      act(() => result.current.queue('Second', { trading_enabled: false }))
+
+      await waitFor(() => expect(result.current.items).toHaveLength(2))
+      expect(api.steered).toEqual([])
+    })
+
+    it('sends the first message now without stopping the answer', async () => {
+      api.waiting = [item(1, 'And BANKNIFTY?')]
+      const { result, props } = renderQueue({ steers: true })
+      await waitFor(() => expect(result.current.items).toHaveLength(1))
+
+      act(() => result.current.sendNow(result.current.items[0]))
+
+      await waitFor(() => expect(result.current.items).toEqual([]))
+      expect(api.steered).toEqual([1])
+      expect(props.stop).not.toHaveBeenCalled()
+    })
+
+    it('says so when the answer cannot take the message, which keeps waiting', async () => {
+      api.waiting = [item(1, 'And BANKNIFTY?')]
+      api.takes = false
+      const { result } = renderQueue({ steers: true })
+      await waitFor(() => expect(result.current.items).toHaveLength(1))
+
+      act(() => result.current.sendNow(result.current.items[0]))
+
+      await waitFor(() => expect(result.current.error).toBe(NOT_TAKEN_NOW))
+      expect(result.current.items).toHaveLength(1)
+    })
   })
 })

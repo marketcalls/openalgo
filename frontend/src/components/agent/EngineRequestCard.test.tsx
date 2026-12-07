@@ -48,6 +48,7 @@ function engineRequest(
       summary: SUMMARY,
       missing: [],
       expires_at: Date.now() / 1000 + 300,
+      paper: false,
       ...overrides,
     },
     outcome,
@@ -169,6 +170,16 @@ describe('the engine request card', () => {
     renderCard(engineRequest())
 
     expect(screen.getByText(LIVE_WARNING)).toBeInTheDocument()
+  })
+
+  it('says the order of a paper bot goes to the sandbox, not the broker, on a live platform', () => {
+    theme.appMode = 'live'
+    renderCard(engineRequest({ paper: true }))
+
+    expect(screen.queryByText(LIVE_WARNING)).toBeNull()
+    expect(
+      screen.getByText('This bot trades on paper. An approved order goes to the sandbox.')
+    ).toBeInTheDocument()
   })
 
   it('does not warn in analyzer mode', () => {

@@ -12,9 +12,11 @@ PATH with a temporary HOME. No test runs the real CLI.
 from __future__ import annotations
 
 import base64
+import io
 import json
 import re
 import threading
+import zipfile
 from typing import Any
 
 import pytest
@@ -36,13 +38,15 @@ from sqlalchemy.exc import OperationalError
 import blueprints.agent as agent_routes
 from database import agent_db, agent_engines_db
 from limiter import limiter
-from services.agent import prompts
+from services.agent import memory_notice, prompts
 from services.agent import settings as agent_settings
-from services.agent.engines import bridge_host, confinement, discovery, procs
+from services.agent.engines import bridge_host, claude_stream, confinement, discovery, procs
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import run as engine_run
 from services.agent.engines.run import BUSY, breach_sentence
 from utils import stream_registry
+
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
 
 USER = "engines-chat-tests"
 API = "/agent/api"
@@ -54,7 +58,7 @@ ENV_NAMES = frozenset(sample_env_names()) | set(PROVIDER_KEYS)
 SECRET_NAMES = frozenset(
     {name for name in ENV_NAMES if re.search(r"KEY|SECRET|PEPPER|TOKEN|PASSWORD", name)}
 )
-CHAT_ONLY = "Engines answer in the Agent chat, without attachments, for now."
+CHAT_ONLY = "Engines answer in the Agent chat, for now."
 
 
 @pytest.fixture
@@ -193,6 +197,20 @@ def drain(response, chunks) -> list[dict]:
     return parse(text)
 
 
+def read_until(chunks, text: str) -> str:
+    """Read the stream until ``text`` has arrived, as a person waits for the first words."""
+    seen = ""
+    while text not in seen:
+        chunk = next(chunks)
+        seen += chunk.decode() if isinstance(chunk, bytes) else chunk
+    return seen
+
+
+def until_hanging(chunks) -> None:
+    """Read a ``hang`` turn up to its one delta, by which time the fake CLI has read its knobs."""
+    read_until(chunks, "Working")
+
+
 def turn_threads() -> list[str]:
     """The ``engine-<kind>-out`` and ``-in`` threads still alive."""
     return [
@@ -209,6 +227,24 @@ def open_streams() -> int:
 # ---------------------------------------------------------------------------
 # A conversation
 # ---------------------------------------------------------------------------
+
+
+def test_a_recorded_reply_hands_its_chat_to_noticing_with_no_model_of_its_own(
+    client, engines, ready, monkeypatch
+):
+    seen: list[memory_notice.Chat | None] = []
+    handed = threading.Event()
+
+    def after_turn(chat: memory_notice.Chat | None) -> None:
+        seen.append(chat)
+        handed.set()
+
+    monkeypatch.setattr(memory_notice, "after_turn", after_turn)
+
+    status, _response, text = send(client, ready["id"])
+
+    assert status == 200 and handed.wait(10)
+    assert seen == [memory_notice.Chat(parse(text)[0]["conversation_id"], USER, None)]
 
 
 def test_a_reply_streams_and_a_reload_shows_the_conversation(client, engines, ready):
@@ -420,6 +456,104 @@ def test_confirm_is_refused_for_an_engine_run(app, client, engines, ready):
 
 
 # ---------------------------------------------------------------------------
+# Compact now
+# ---------------------------------------------------------------------------
+
+
+def compact(client, conversation_id: int, model_id: int) -> tuple[int, Any]:
+    path = f"{API}/conversations/{conversation_id}/compact"
+    return ask(client, "post", path, {"model_id": model_id})
+
+
+def first_turn(client, ready) -> tuple[int, str]:
+    _status, _response, text = send(client, ready["id"])
+    conversation_id = parse(text)[0]["conversation_id"]
+    session_id = pin(conversation_id).session_id
+    assert session_id is not None
+    return conversation_id, session_id
+
+
+def test_compact_now_moves_the_chat_to_a_condensed_fork_of_its_session(client, engines, ready):
+    conversation_id, before = first_turn(client, ready)
+
+    status, body = compact(client, conversation_id, ready["id"])
+
+    assert status == 200, body
+    row = body["data"]
+    assert (row["role"], row["content"]) == ("compaction", "")
+    assert row["notices"] == [{"type": "compaction", "by": "engine"}]
+    dumped = turn_dumps(engines.home)[-1]
+    argv = dumped["argv"]
+    assert argv[argv.index("--resume") + 1] == before and "--fork-session" in argv
+    assert "--disable-slash-commands" not in argv
+    assert dumped["prompt"]["message"]["content"] == claude_stream.COMPACT_COMMAND
+    fork = pin(conversation_id).session_id
+    assert fork not in (None, before)
+
+    status, _response, text = send(
+        client, ready["id"], message="And BANKNIFTY?", conversation_id=conversation_id
+    )
+
+    assert status == 200 and kinds(parse(text))[-1] == "done"
+    resumed = turn_dumps(engines.home)[-1]["argv"]
+    assert resumed[resumed.index("--resume") + 1] == fork
+    assert "--disable-slash-commands" in resumed and "--fork-session" not in resumed
+    roles = [row["role"] for row in agent_db.list_messages(conversation_id)]
+    assert roles == ["user", "assistant", "compaction", "user", "assistant"]
+
+
+def test_a_compaction_that_fails_keeps_the_session_and_stores_no_divider(client, engines, ready):
+    conversation_id, before = first_turn(client, ready)
+    set_knobs(engines.home, "claude", compact="error")
+
+    status, body = compact(client, conversation_id, ready["id"])
+
+    assert status == 502 and body["kind"] == "provider"
+    assert pin(conversation_id).session_id == before
+    assert [row["role"] for row in agent_db.list_messages(conversation_id)] == [
+        "user",
+        "assistant",
+    ]
+
+
+def test_a_compaction_running_another_local_command_trips_the_wire(client, engines, ready):
+    conversation_id, before = first_turn(client, ready)
+    set_knobs(engines.home, "claude", local_command="init")
+
+    status, body = compact(client, conversation_id, ready["id"])
+
+    assert status == 502, body
+    assert pin(conversation_id).session_id == before
+    assert saved_engine()["enabled"] is False
+
+
+def test_compact_now_is_refused_while_an_answer_runs(app, client, engines, ready):
+    conversation_id, _before = first_turn(client, ready)
+    set_knobs(engines.home, "claude", turn="hang")
+    response, chunks, start = open_stream(app, ready["id"], conversation_id=conversation_id)
+
+    status, body = compact(client, conversation_id, ready["id"])
+
+    assert status == 409 and body["kind"] == "busy"
+    ask(client, "post", f"{API}/chat/{start['run_id']}/cancel")
+    drain(response, chunks)
+    assert wait_until(lambda: engine_run.running() == [], 15)
+
+
+def test_compact_now_before_the_engine_answered_is_refused(client, engines, ready):
+    conversation, _error = agent_db.create_conversation(USER, title="New")
+    assert conversation is not None
+    conversation_id = int(conversation["id"])
+    assert agent_engines_db.pin_conversation(conversation_id, "claude_code") is not None
+
+    status, body = compact(client, conversation_id, ready["id"])
+
+    assert status == 409
+    assert body["message"] == engine_chat.NOTHING_TO_COMPACT.format(title="Claude Code")
+    assert turn_dumps(engines.home) == []
+
+
+# ---------------------------------------------------------------------------
 # Pinning
 # ---------------------------------------------------------------------------
 
@@ -603,27 +737,108 @@ def test_deleting_a_conversation_removes_its_engine_session(client, engines, rea
 
 @pytest.mark.parametrize(
     "fields",
-    [
-        {"surface": "chart"},
-        {"surface": "voice"},
-        {
-            "attachments": [
-                {
-                    "name": "notes.txt",
-                    "mime": "text/plain",
-                    "data": base64.b64encode(b"levels").decode(),
-                }
-            ]
-        },
-    ],
+    [{"surface": "chart"}, {"surface": "voice"}],
 )
-def test_other_surfaces_and_attachments_are_refused(client, engines, ready, fields):
+def test_other_surfaces_are_refused(client, engines, ready, fields):
     status, _response, text = send(client, ready["id"], **fields)
 
     assert status == 400
     assert json.loads(text) == {"status": "error", "message": CHAT_ONLY, "kind": "input"}
     assert agent_db.list_conversations(USER) == []
     assert turn_dumps(engines.home) == []
+
+
+PNG = bytes.fromhex("89504e470d0a1a0a") + b"\x00\x00\x00\rIHDR" + b"0" * 40
+
+
+def test_a_question_takes_its_images_and_text_files_to_the_engine(client, engines, ready):
+    image = base64.b64encode(PNG).decode()
+    files = [
+        {"name": "chart.png", "mime": "image/png", "data": image},
+        {
+            "name": "levels.txt",
+            "mime": "text/plain",
+            "data": base64.b64encode(b"R1 24450").decode(),
+        },
+    ]
+
+    status, _response, text = send(client, ready["id"], attachments=files)
+
+    assert status == 200 and kinds(parse(text))[-1] == "done"
+    content = turn_dumps(engines.home)[-1]["prompt"]["message"]["content"]
+    assert [block["type"] for block in content] == ["text", "image"]
+    assert content[1]["source"] == {"type": "base64", "media_type": "image/png", "data": image}
+    assert "What moved NIFTY today?" in content[0]["text"]
+    assert "levels.txt" in content[0]["text"] and "R1 24450" in content[0]["text"]
+    (question,) = [
+        row
+        for row in agent_db.list_messages(parse(text)[0]["conversation_id"])
+        if row["role"] == "user"
+    ]
+    assert question["content"] == "What moved NIFTY today?"
+    (stored,) = [notice for notice in question["notices"] if notice["type"] == "attachments"]
+    assert [(item["name"], item["kind"]) for item in stored["items"]] == [
+        ("chart.png", "image"),
+        ("levels.txt", "text"),
+    ]
+
+
+def test_a_word_file_reaches_the_engine_as_its_text(client, engines, ready):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as docx:
+        docx.writestr(
+            "word/document.xml",
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            "<w:body><w:p><w:r><w:t>Net obligation 1,240.50</w:t></w:r></w:p></w:body>"
+            "</w:document>",
+        )
+    note = {"name": "contract-note.docx", "data": base64.b64encode(buffer.getvalue()).decode()}
+
+    status, _response, text = send(client, ready["id"], attachments=[note])
+
+    assert status == 200 and kinds(parse(text))[-1] == "done"
+    content = turn_dumps(engines.home)[-1]["prompt"]["message"]["content"]
+    assert isinstance(content, str)
+    assert "contract-note.docx" in content and "Net obligation 1,240.50" in content
+    (question,) = [
+        row
+        for row in agent_db.list_messages(parse(text)[0]["conversation_id"])
+        if row["role"] == "user"
+    ]
+    (stored,) = [notice for notice in question["notices"] if notice["type"] == "attachments"]
+    assert [(item["name"], item["kind"]) for item in stored["items"]] == [
+        ("contract-note.docx", "document")
+    ]
+
+
+def test_a_pdf_reaches_the_engine_as_a_document_it_reads_itself(client, engines, ready):
+    report = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n"
+    data = base64.b64encode(report).decode()
+    attached = {"name": "q3-results.pdf", "mime": "application/pdf", "data": data}
+
+    status, _response, text = send(client, ready["id"], attachments=[attached])
+
+    assert status == 200 and kinds(parse(text))[-1] == "done"
+    content = turn_dumps(engines.home)[-1]["prompt"]["message"]["content"]
+    assert [block["type"] for block in content] == ["text", "document"]
+    assert content[1] == {
+        "type": "document",
+        "source": {"type": "base64", "media_type": "application/pdf", "data": data},
+        "title": "q3-results.pdf",
+    }
+    (question,) = [
+        row
+        for row in agent_db.list_messages(parse(text)[0]["conversation_id"])
+        if row["role"] == "user"
+    ]
+    (stored,) = [notice for notice in question["notices"] if notice["type"] == "attachments"]
+    assert [(item["name"], item["kind"]) for item in stored["items"]] == [("q3-results.pdf", "pdf")]
+
+
+def test_a_question_with_no_files_sends_plain_text(client, engines, ready):
+    send(client, ready["id"])
+
+    assert isinstance(turn_dumps(engines.home)[-1]["prompt"]["message"]["content"], str)
 
 
 def _off(client, engines):
@@ -651,26 +866,27 @@ def _changed(client, engines):
 
 
 @pytest.mark.parametrize(
-    "make,expected",
+    "make,kind,expected",
     [
-        (_off, "Claude Code is switched off for chats. Turn it on in Agent settings."),
-        (_signed_out, "Claude Code is signed out on the machine running OpenAlgo."),
-        (_outdated, "Claude Code 1.0.0 is older than"),
+        (_off, "config", "Claude Code is switched off for chats. Turn it on in Agent settings."),
+        (_signed_out, "signed_out", "Claude Code is signed out on the machine running OpenAlgo."),
+        (_outdated, "config", "Claude Code 1.0.0 is older than"),
         (
             _untested,
+            "config",
             "Run the safety test for Claude Code in Agent settings, before chatting with it.",
         ),
-        (_changed, "Claude Code changed since its safety test. Run Test again"),
+        (_changed, "config", "Claude Code changed since its safety test. Run Test again"),
     ],
 )
-def test_an_engine_that_cannot_answer_is_refused(client, engines, ready, make, expected):
+def test_an_engine_that_cannot_answer_is_refused(client, engines, ready, make, kind, expected):
     make(client, engines)
 
     status, _response, text = send(client, ready["id"])
 
     assert status == 400
     body = json.loads(text)
-    assert body["kind"] == "config" and body["message"].startswith(expected)
+    assert body["kind"] == kind and body["message"].startswith(expected)
     assert agent_db.list_conversations(USER) == []
     assert turn_dumps(engines.home) == []
 
@@ -681,7 +897,7 @@ def test_a_signed_out_turn_names_the_sign_in_command(client, engines, ready):
     _status, _response, text = send(client, ready["id"])
 
     error = next(frame for frame in parse(text) if frame["type"] == "error")
-    assert error["kind"] == "config"
+    assert error["kind"] == "signed_out"
     assert "auth login" in error["message"]
 
 
@@ -1322,6 +1538,22 @@ class TestQuickModel:
         assert "place_order" in bridge_tools(dump)
         assert "Trading is enabled for this conversation" in dump["system_prompt"]
 
+    def test_a_simple_message_with_a_file_stays_on_the_chosen_model(self, client, engines, opus):
+        notes = {
+            "name": "notes.txt",
+            "mime": "text/plain",
+            "data": base64.b64encode(b"R1").decode(),
+        }
+
+        status, _response, text = send(
+            client, opus["id"], message="What is a covered call?", attachments=[notes]
+        )
+
+        assert status == 200
+        assert "quick_model" not in kinds(parse(text))
+        argv = turn_dumps(engines.home)[-1]["argv"]
+        assert argv[argv.index("--model") + 1] == "claude-opus-5-5"
+
     def test_with_the_setting_off_every_message_stays_on_the_chosen_model(
         self, client, engines, opus
     ):
@@ -1478,6 +1710,7 @@ def test_a_question_typed_while_a_reply_runs_is_sent_when_it_ends(app, client, e
     assert status == 201 and body["started"] is False
     assert waiting(client, conversation_id) == ["And BANKNIFTY?"]
 
+    until_hanging(chunks)
     set_knobs(engines.home, "claude")
     ask(client, "post", f"{API}/chat/{start['run_id']}/cancel")
     assert drain(response, chunks)[-1] == {"type": "done", "reason": "cancelled"}
@@ -1535,3 +1768,85 @@ def test_an_empty_question_is_refused(client, ready):
 
     assert queue(client, conversation_id, "   ")[0] == 400
     assert queue(client, conversation_id + 1000, "Hello")[0] == 404
+
+
+# ---------------------------------------------------------------------------
+# A question sent into the reply running now
+# ---------------------------------------------------------------------------
+
+
+def steer(client, conversation_id: int, message: str) -> dict:
+    status, body = queue(client, conversation_id, message)
+    assert status == 201, body
+    queued_id = body["data"]["id"]
+    status, body = ask(
+        client, "post", f"{API}/conversations/{conversation_id}/queue/{queued_id}/steer"
+    )
+    assert status == 200, body
+    return body
+
+
+def stored(conversation_id: int) -> list[tuple[str, str]]:
+    return [(row["role"], row["content"]) for row in agent_db.list_messages(conversation_id)]
+
+
+def test_claude_takes_a_question_in_mid_answer_and_the_answer_splits_there(
+    app, client, engines, ready
+):
+    set_knobs(engines.home, "claude", turn="steer")
+    response, chunks, start = open_stream(app, ready["id"])
+    conversation_id = start["conversation_id"]
+    seen = read_until(chunks, "Looking at NIFTY")
+
+    body = steer(client, conversation_id, "And BANKNIFTY?")
+
+    assert body["steered"] is True and body["data"] == []
+    frames = parse(seen) + drain(response, chunks)
+    steered = next(frame for frame in frames if frame["type"] == "steered")
+    after = frames[frames.index(steered) + 1 :]
+    assert steered["content"] == "And BANKNIFTY?"
+    assert "".join(f["delta"] for f in after if f["type"] == "token") == "Answering: And BANKNIFTY?"
+    assert [f["type"] for f in frames].count("usage") == 1
+    assert frames[-1] == {"type": "done", "reason": "stop"}
+
+    rows = agent_db.list_messages(conversation_id)
+    assert stored(conversation_id) == [
+        ("user", "Wait for me"),
+        ("assistant", "Looking at NIFTY. "),
+        ("user", "And BANKNIFTY?"),
+        ("assistant", "Answering: And BANKNIFTY?"),
+    ]
+    assert (steered["answer_id"], steered["message_id"]) == (rows[1]["id"], rows[2]["id"])
+    assert wait_until(lambda: engine_run.running() == [], 15)
+
+
+def test_a_question_claude_never_reads_is_reported_and_the_reply_ends(
+    app, client, engines, ready, monkeypatch
+):
+    monkeypatch.setattr(claude_stream, "STEERED_START_GRACE_S", 0.2)
+    set_knobs(engines.home, "claude", turn="steer-dropped")
+    response, chunks, start = open_stream(app, ready["id"])
+    seen = read_until(chunks, "Looking at NIFTY")
+
+    assert steer(client, start["conversation_id"], "And BANKNIFTY?")["steered"] is True
+
+    frames = parse(seen) + drain(response, chunks)
+    assert {"type": "notice", "level": "warning", "message": claude_stream.NOT_TAKEN_IN} in frames
+    assert "steered" not in kinds(frames)
+    assert frames[-1] == {"type": "done", "reason": "stop"}
+
+
+def test_a_question_steered_after_the_reply_ended_is_sent_as_the_next_turn(client, ready):
+    _status, _response, text = send(client, ready["id"])
+    conversation_id = parse(text)[0]["conversation_id"]
+    agent_db.queue_message(conversation_id, USER, "Later")
+    queued_id = agent_db.list_queued(conversation_id)[0]["id"]
+
+    status, body = ask(
+        client, "post", f"{API}/conversations/{conversation_id}/queue/{queued_id}/steer"
+    )
+
+    assert status == 200 and body["steered"] is False
+    assert body["started"] is True and body["data"] == []
+    assert wait_until(lambda: stored(conversation_id)[-1][0] == "assistant", 30)
+    assert [content for role, content in stored(conversation_id) if role == "user"][-1] == "Later"

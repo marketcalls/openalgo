@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from database import agent_db
+from services.agent import usage_ledger
 from services.agent.prompts import PromptSection
 from utils import real_threading
 from utils.db_sessions import remove_all_scoped_sessions
@@ -305,27 +306,54 @@ def _prompt(work: _Work) -> str:
     return "\n\n".join(parts)
 
 
-def _ask(model: Any, prompt: str) -> str:
-    """Have ``model`` write the summary. Runs on a real thread: it is a network call.
+def _ask(model: Any, prompt: str, conversation_id: int) -> str:
+    return ask_once(
+        model, instructions=SUMMARY_INSTRUCTIONS, prompt=prompt, conversation_id=conversation_id
+    )
 
-    Streamed, because a ChatGPT plan model answers on the streaming path only.
+
+def ask_once(
+    model: Any,
+    *,
+    instructions: str,
+    prompt: str,
+    conversation_id: int,
+    kind: str = usage_ledger.COMPACTION,
+) -> str:
+    """One model call for a chat outside its turns, its tokens booked as ``kind``.
+
+    Runs on a real thread: it is a network call. Streamed, because a ChatGPT
+    plan model answers on the streaming path only.
     """
     from agno.models.message import Message
     from agno.models.response import ModelResponse, ModelResponseEvent
 
     text: list[str] = []
-    for response in model.response_stream(
-        messages=[
-            Message(role="system", content=SUMMARY_INSTRUCTIONS),
-            Message(role="user", content=prompt),
-        ]
-    ):
-        if (
-            isinstance(response, ModelResponse)
-            and response.event == ModelResponseEvent.assistant_response.value
-            and isinstance(response.content, str)
+    spent = usage_ledger.Tokens()
+    try:
+        for response in model.response_stream(
+            messages=[
+                Message(role="system", content=instructions),
+                Message(role="user", content=prompt),
+            ]
         ):
-            text.append(response.content)
+            if not isinstance(response, ModelResponse):
+                continue
+            if response.event == ModelResponseEvent.model_request_completed.value:
+                spent.add(
+                    input_tokens=response.input_tokens,
+                    output_tokens=response.output_tokens,
+                    cached_tokens=response.cache_read_tokens,
+                    reasoning_tokens=response.reasoning_tokens,
+                )
+            elif response.event == ModelResponseEvent.assistant_response.value and isinstance(
+                response.content, str
+            ):
+                text.append(response.content)
+    finally:
+        usage_ledger.book_summary(
+            getattr(model, "id", None), spent, conversation_id=conversation_id, kind=kind
+        )
     return "".join(text).strip()
 
 
@@ -356,7 +384,7 @@ def fold(conversation_id: int, model_id: int | str | None, *, keep: int, by: str
         return None
     prompt = _prompt(work)
     try:
-        summary = _ask(_summary_model(model_id, prompt), prompt)
+        summary = _ask(_summary_model(model_id, prompt), prompt, conversation_id)
     except Exception:
         logger.exception(f"Could not summarise the earlier turns of conversation {conversation_id}")
         return None

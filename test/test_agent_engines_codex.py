@@ -48,7 +48,7 @@ from services.agent.engines.codex_stream import (
     tools_missing,
 )
 from services.agent.engines.run import TurnHooks, breach_sentence
-from services.agent.engines.turn import Step, TurnRequest
+from services.agent.engines.turn import Step, TurnImage, TurnRequest
 from utils import stream_registry
 
 MESSAGE = "What moved NIFTY today?"
@@ -466,6 +466,52 @@ class TestTurns:
         assert (usage["input_tokens"], usage["output_tokens"]) == (1200, 40)
         assert len(hooks.sessions) == 1
 
+    def test_an_image_rides_with_the_message_as_a_data_url(self, engines):
+        image = TurnImage("image/png", "iVBORw0KGgo=")
+
+        frames, _ = play(request(images=(image,)))
+
+        assert kinds(frames)[-1] == "done"
+        assert sent(engines.home, "turn/start")["input"][1:] == [
+            {"type": "image", "url": "data:image/png;base64,iVBORw0KGgo="}
+        ]
+
+    def test_a_compaction_condenses_the_thread_in_place_and_asks_nothing_else(self, engines):
+        hooks = Recorder()
+        play(request(), hooks.hooks())
+        (first,) = hooks.sessions
+
+        frames, _ = play(request(session_id=first.session_id, compact=True), hooks.hooks())
+
+        assert kinds(frames)[0] == "start" and "compaction" in kinds(frames)
+        assert kinds(frames)[-1] == "done" and "error" not in kinds(frames)
+        assert sent(engines.home, "thread/compact/start") == {"threadId": first.session_id}
+        methods = [message.get("method") for message in rpc(engines.home)]
+        assert methods.count("turn/start") == 1, "the compaction started a turn of its own"
+        assert "thread/inject_items" not in methods
+        assert len(hooks.sessions) == 1, "the thread id is the same after a compaction"
+
+    def test_a_compaction_that_fails_says_so(self, engines):
+        hooks = Recorder()
+        play(request(), hooks.hooks())
+        (first,) = hooks.sessions
+        set_knobs(engines.home, "codex", compact="error")
+
+        frames, _ = play(request(session_id=first.session_id, compact=True), hooks.hooks())
+
+        assert "compaction" not in kinds(frames)
+        assert error_of(frames) and frames[-1] == {"type": "done", "reason": "incomplete"}
+
+    def test_the_usage_holds_the_last_calls_context_and_the_models_window(self, engines):
+        hooks = Recorder()
+        play(request(), hooks.hooks())
+        (first,) = hooks.sessions
+
+        frames, _ = play(request(session_id=first.session_id), hooks.hooks())
+
+        usage = next(frame for frame in frames if frame["type"] == "usage")
+        assert (usage["context_tokens"], usage["context_window"]) == (1240, 272_000)
+
     def test_a_resumed_thread_is_given_the_instructions_only_when_they_changed(
         self, engines, monkeypatch
     ):
@@ -529,6 +575,19 @@ class TestTurns:
             "Codex is not signed in on the machine running OpenAlgo."
         )
         assert "Agent settings" in error_of(frames)
+
+    def test_a_usage_limit_is_its_own_error_with_codex_s_reset_words(self, engines):
+        set_knobs(engines.home, "codex", turn="usage-limit")
+
+        frames, _ = play(request())
+
+        error = next(frame for frame in frames if frame["type"] == "error")
+        assert error["kind"] == "limit"
+        assert error["message"] == (
+            "Codex has reached its plan's usage limit, so it cannot answer now. "
+            "It says to try again at 5:23 PM."
+        )
+        assert "Upgrade to Pro" not in json.dumps(frames)
 
     def test_a_retried_error_is_not_shown_and_the_last_error_is_shown_once(self, engines):
         set_knobs(engines.home, "codex", turn="error")
@@ -849,6 +908,59 @@ class TestStop:
             "turn-"
         )
         assert process_gone(run.pid)
+
+
+class TestSteer:
+    def started(self, engines, mode: str):
+        set_knobs(engines.home, "codex", turn=mode)
+        run = engine_run.claim_turn(request())
+        chunks: list[str] = []
+        thread = threading.Thread(
+            target=lambda: chunks.extend(agent_stream.stream_engine_turn(run)), daemon=True
+        )
+        thread.start()
+        assert wait_until(lambda: "Working" in "".join(chunks), 30)
+        return run, chunks, thread
+
+    def test_a_message_sent_mid_answer_is_steered_into_the_turn(self, engines):
+        run, chunks, thread = self.started(engines, "steer")
+
+        assert engine_run.steer_run(run.run_id, "And BANKNIFTY?") is True
+        thread.join(30)
+
+        frames = parse(chunks)
+        steered = kinds(frames).index("steered")
+        assert frames[steered]["content"] == "And BANKNIFTY?"
+        assert text(frames[:steered]) == "Working"
+        assert text(frames[steered:]) == "Answering: And BANKNIFTY?"
+        assert frames[-1] == {"type": "done", "reason": "stop"}
+        steer = sent(engines.home, "turn/steer")
+        assert steer["input"] == [{"type": "text", "text": "And BANKNIFTY?"}]
+        assert steer["threadId"].startswith("thr-fake-")
+        assert steer["expectedTurnId"].startswith("turn-")
+
+    def test_a_message_codex_refuses_is_said_so_and_the_reply_ends(self, engines):
+        run, chunks, thread = self.started(engines, "steer-refused")
+
+        assert engine_run.steer_run(run.run_id, "And BANKNIFTY?") is True
+        thread.join(30)
+
+        frames = parse(chunks)
+        assert {
+            "type": "notice",
+            "level": "warning",
+            "message": codex_stream.steer_refused("Codex"),
+        } in frames
+        assert "steered" not in kinds(frames)
+        assert frames[-1] == {"type": "done", "reason": "stop"}
+
+    def test_a_turn_being_stopped_takes_nothing(self, engines):
+        run, chunks, thread = self.started(engines, "hang")
+        run.cancel()
+
+        assert engine_run.steer_run(run.run_id, "And BANKNIFTY?") is False
+        thread.join(30)
+        assert "turn/steer" not in methods(engines.home)
 
 
 # ---------------------------------------------------------------------------

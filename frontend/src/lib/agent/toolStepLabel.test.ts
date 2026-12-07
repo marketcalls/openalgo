@@ -41,9 +41,21 @@ describe('toolStepLabel', () => {
     }
   })
 
+  it('reads a question to the trader as asking them, under any engine name', () => {
+    for (const name of ['ask_trader', 'mcp__openalgo__ask_trader']) {
+      expect(toolStepLabel({ name, args: {} })).toBe('Ask you')
+    }
+  })
+
   it('says what listing connector tools is for', () => {
     expect(toolStepLabel({ name: 'list_mcp_tools', args: { server: 's' } })).toBe(
       "Check a connector's tools"
+    )
+  })
+
+  it('says what looking up tools is for', () => {
+    expect(toolStepLabel({ name: 'describe_tools', args: { names: ['get_depth'] } })).toBe(
+      'Look up tools'
     )
   })
 

@@ -235,6 +235,40 @@ export interface QuickModelFrame {
   model: string
 }
 
+/**
+ * The backup model answers this message because the chat's engine cannot:
+ * `reason` is the engine's own sentence, its usage limit or a sign-out.
+ */
+export interface BackupModelFrame {
+  type: 'backup_model'
+  model: string
+  reason: string
+}
+
+/**
+ * An engine took in a message sent mid-answer: the answer so far ends here,
+ * and what follows answers that message.
+ *
+ * `answer_id` is the stored row of the answer so far, empty when it had
+ * nothing to keep; `message_id` is the stored row of the message.
+ */
+export interface SteeredFrame {
+  type: 'steered'
+  content: string
+  message_id: number | string
+  answer_id: number | string
+}
+
+/**
+ * Questions the model put to the trader with `ask_trader`. Its turn ends with
+ * them, and the trader's next message is the answer.
+ */
+export interface QuestionFrame {
+  type: 'question'
+  id: string
+  questions: unknown[]
+}
+
 /** The run failed. The upstream message is carried verbatim. */
 export interface ErrorFrame {
   type: 'error'
@@ -265,6 +299,9 @@ export type AgentFrame =
   | UsageFrame
   | CompactionFrame
   | QuickModelFrame
+  | BackupModelFrame
+  | SteeredFrame
+  | QuestionFrame
   | ErrorFrame
   | DoneFrame
 

@@ -56,6 +56,7 @@ import type {
 import type { AgentAttachmentMeta } from './attachments'
 import { type AgentEngineRequest, readEngineRequest, withResolution } from './engineRequests'
 import {
+  type AgentBackup,
   type AgentCompaction,
   type AgentMessage,
   type AgentNotice,
@@ -64,6 +65,7 @@ import {
   compactionMessage,
   createAgentMessage,
 } from './useAgentStream'
+import { type AgentQuestionSet, readQuestionSet } from './questions'
 import { type AgentVizItem, OPENUI_VIZ, openUiSpec } from './viz'
 
 /** The levels `Message.tsx` has a style for. Anything else is read as info. */
@@ -161,8 +163,8 @@ function toCompactedBy(value: unknown): CompactionBy {
   return COMPACTED_BY.find((by) => by === value) ?? 'auto'
 }
 
-/** A stored `compaction` row: OpenAlgo's summary of the turns before it. */
-function hydrateCompaction(row: ChatMessage): AgentMessage {
+/** A stored `compaction` row: a summary of the turns before it, OpenAlgo's or an engine's. */
+export function hydrateCompaction(row: ChatMessage): AgentMessage {
   const meta = (row.notices ?? []).find((entry) => entry?.type === 'compaction')
   return compactionMessage(row.id, toCompactedBy(meta?.by), toText(row.content))
 }
@@ -218,6 +220,8 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
   let engineRequests: AgentEngineRequest[] = []
   let compaction: AgentCompaction | null = null
   let quickModel: string | null = null
+  let backup: AgentBackup | null = null
+  const questions: AgentQuestionSet[] = []
 
   for (const entry of row.notices ?? []) {
     if (!entry) continue
@@ -232,7 +236,7 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
           if (!item) continue
           attachments.push({
             name: toText(item.name),
-            kind: item.kind === 'image' ? 'image' : 'text',
+            kind: item.kind === 'image' || item.kind === 'pdf' ? item.kind : 'text',
             mime: toText(item.mime),
             size: toCount(item.size),
           })
@@ -292,6 +296,16 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
       case 'quick_model':
         quickModel = toText(entry.model) || null
         break
+      case 'backup_model': {
+        const model = toText(entry.model)
+        backup = model ? { model, reason: toText(entry.reason) } : null
+        break
+      }
+      case 'question': {
+        const asked = readQuestionSet(entry)
+        if (asked) questions.push(asked)
+        break
+      }
     }
   }
 
@@ -320,6 +334,8 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
     engineRequests,
     compaction,
     quickModel,
+    backup,
+    questions,
     streaming: false,
     runId: pending?.runId ?? null,
     sessionId: pending?.sessionId ?? null,

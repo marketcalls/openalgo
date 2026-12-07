@@ -67,7 +67,11 @@ when none were named, and always on ``thread/resume``, as Codex does).
   writes them, then the happy answer), ``hook``,
   ``other-mcp`` (a call on a ``github`` server), ``other-thread`` (a command on
   another thread), ``hang`` (one delta, then waits for ``turn/interrupt``),
+  ``steer`` (one delta, then answers ``turn/steer`` and completes with an
+  answer quoting it), ``steer-refused`` (answers ``turn/steer`` with an error,
+  then completes),
   ``hang-deaf`` (ignores it), ``error``, ``model-refused``, ``not-logged-in``,
+  ``usage-limit`` (the plan's limit, with Codex's reset words),
   ``exit-early``, ``malformed``, and the safety Test's ``test-report``,
   ``test-foreign``, ``test-codex-tools`` (Codex's own inert tools too),
   ``test-web-tools`` (``web_search`` and ``web__run`` too),
@@ -98,6 +102,7 @@ OFF_ALLOWLIST = "https://evil.example/codex/device"
 CONFIG_SECRET = "sk-fake-config-secret-0123456789"
 CARRIED = {"inputTokens": 5000, "outputTokens": 300, "cachedInputTokens": 4000}
 TURN_USAGE = {"inputTokens": 1200, "outputTokens": 40, "cachedInputTokens": 1000}
+CONTEXT_WINDOW = 272_000
 ANSWER = ("Hello from ", "fake Codex.")
 INLINE_DISABLE = re.compile(r'"((?:[^"\\]|\\.)*)"\s*=\s*\{\s*enabled\s*=\s*false\s*\}')
 
@@ -446,6 +451,25 @@ class Session:
         )
         return self.play(mode)
 
+    def compact(self, request_id: object) -> None:
+        """``thread/compact/start`` as codex-cli 0.174.0 answers it: ``{}`` at once,
+        then a turn of its own. Knob ``compact``: ``ok`` (default) or ``error``."""
+        send({"jsonrpc": "2.0", "id": request_id, "result": {}})
+        self.turn = f"turn-{fake.count(CLI, 'turns')}"
+        started = {"id": self.turn, "items": [], "status": "inProgress"}
+        self.event("turn/started", threadId=self.thread, turn=started)
+        if self.settings.get("compact") == "error":
+            self.complete("failed", {"message": "Compaction failed."})
+            return
+        item = {"type": "contextCompaction", "id": "compact-1"}
+        self.item("item/started", item)
+        self.item("item/completed", item)
+        last = dict.fromkeys(TURN_USAGE, 0)
+        usage = {"total": CARRIED, "last": last, "modelContextWindow": CONTEXT_WINDOW}
+        self.turn_event("thread/tokenUsage/updated", tokenUsage=usage)
+        turn = {"id": self.turn, "items": [], "status": "completed", "error": None}
+        self.event("turn/completed", threadId=self.thread, turn=turn)
+
     def delta(self, item_id: str, text: str) -> None:
         self.turn_event("item/agentMessage/delta", itemId=item_id, delta=text)
 
@@ -464,9 +488,8 @@ class Session:
 
     def complete(self, status: str = "completed", error: dict | None = None) -> None:
         total = {key: TURN_USAGE[key] + (CARRIED[key] if self.resumed else 0) for key in TURN_USAGE}
-        self.turn_event(
-            "thread/tokenUsage/updated", tokenUsage={"total": total, "last": TURN_USAGE}
-        )
+        usage = {"total": total, "last": TURN_USAGE, "modelContextWindow": CONTEXT_WINDOW}
+        self.turn_event("thread/tokenUsage/updated", tokenUsage=usage)
         turn = {"id": self.turn, "items": [], "status": status, "error": error}
         self.event("turn/completed", threadId=self.thread, turn=turn)
 
@@ -565,7 +588,7 @@ class Session:
                 turnId="turn-helper",
                 item={"type": "commandExecution", "id": "cmd-h", "command": "ls"},
             )
-        elif mode in ("hang", "hang-deaf"):
+        elif mode in ("hang", "hang-deaf", "steer", "steer-refused"):
             self.item("item/started", {"type": "agentMessage", "id": "msg-1", "text": ""})
             self.delta("msg-1", "Working")
         elif mode == "error":
@@ -584,6 +607,13 @@ class Session:
             }
             self.turn_event("error", willRetry=False, error=refusal)
             self.complete("failed", refusal)
+        elif mode == "usage-limit":
+            limit = {
+                "message": "You've hit your usage limit. Upgrade to Pro, or try again at 5:23 PM.",
+                "codexErrorInfo": "usageLimitExceeded",
+            }
+            self.turn_event("error", willRetry=False, error=limit)
+            self.complete("failed", limit)
         elif mode == "not-logged-in":
             self.complete(
                 "failed",
@@ -781,6 +811,30 @@ def serve(session: Session, mode: str) -> int:
             code = session.start_turn(request_id, params)
             if code is not None:
                 return code
+        elif method == "thread/compact/start":
+            session.compact(request_id)
+        elif method == "turn/steer":
+            text = "".join(
+                str(item.get("text", ""))
+                for item in params.get("input", [])
+                if isinstance(item, dict)
+            )
+            if (
+                settings.get("turn") == "steer-refused"
+                or params.get("expectedTurnId") != session.turn
+            ):
+                refusal = {"code": -32600, "message": "no active turn to steer"}
+                send({"jsonrpc": "2.0", "id": request_id, "error": refusal})
+                session.item(
+                    "item/completed", {"type": "agentMessage", "id": "msg-1", "text": "Working"}
+                )
+                session.complete()
+            else:
+                send({"jsonrpc": "2.0", "id": request_id, "result": {"turnId": session.turn}})
+                session.item(
+                    "item/completed", {"type": "agentMessage", "id": "msg-1", "text": "Working"}
+                )
+                session.answer(("Answering: ", text), "msg-2")
         elif method == "turn/interrupt":
             send({"jsonrpc": "2.0", "id": request_id, "result": {}})
             if settings.get("turn") != "hang-deaf":

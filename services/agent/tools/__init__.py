@@ -176,6 +176,9 @@ class ToolContext:
             operator's ``mcp_enabled`` setting.
         analyzer_mode: True when the platform analyzer toggle is on. Carried for
             the risk guard and for prompt wording; it never selects toolkits.
+        paper: True when this run's bot trades on paper. Every tool then runs
+            inside ``settings_db.paper_trading``, so its orders and account
+            reads go to the sandbox whatever the platform's mode.
         session_state: The agno session state mapping this context was derived
             from. Kept so a tool can read a value the context does not model.
         extras: Free-form extras for a surface that needs more, such as the
@@ -183,6 +186,8 @@ class ToolContext:
         toolkits: The toolkit keys this run's bot may use, None for every one.
         connectors: The MCP connector keys this run's bot may reach, None for
             every enabled one.
+        bot_id: The id of the bot this run is, None for the built-in bot.
+            Whose memory a memory write changes.
     """
 
     api_key: str
@@ -195,10 +200,12 @@ class ToolContext:
     web_search_enabled: bool = True
     mcp_enabled: bool = True
     analyzer_mode: bool = False
+    paper: bool = False
     session_state: dict[str, Any] = field(default_factory=dict)
     extras: dict[str, Any] = field(default_factory=dict)
     toolkits: frozenset[str] | None = None
     connectors: frozenset[str] | None = None
+    bot_id: int | None = None
 
     def __post_init__(self) -> None:
         """Normalise the surface and reject a context with no API key."""
@@ -209,6 +216,7 @@ class ToolContext:
         self.web_search_enabled = bool(self.web_search_enabled)
         self.mcp_enabled = bool(self.mcp_enabled)
         self.analyzer_mode = bool(self.analyzer_mode)
+        self.paper = bool(self.paper)
 
     @classmethod
     def from_session_state(cls, session_state: Mapping[str, Any], **overrides: Any) -> ToolContext:
@@ -512,6 +520,17 @@ TOOLKITS: list[ToolkitSpec] = [
         ),
     ),
     ToolkitSpec(
+        key="ask",
+        module="services.agent.tools.ask",
+        attr="AskToolkit",
+        surfaces=CHAT_ONLY,
+        order=48,
+        description=(
+            "Ask the trader questions with their likely answers as buttons. The turn ends "
+            "with the questions and their answer is their next message."
+        ),
+    ),
+    ToolkitSpec(
         key="orders",
         module="services.agent.tools.orders",
         attr="OrdersToolkit",
@@ -579,6 +598,14 @@ TOOLKITS: list[ToolkitSpec] = [
         surfaces=CHAT_ONLY,
         order=70,
         description="Validate Flow workflow JSON, and import a valid one as an inactive workflow.",
+    ),
+    ToolkitSpec(
+        key="memory",
+        module="services.agent.tools.memory",
+        attr="MemoryToolkit",
+        surfaces=CHAT_ONLY,
+        order=75,
+        description="Remember what the trader asks it to keep across chats, and forget it on request.",
     ),
     ToolkitSpec(
         key="websearch",

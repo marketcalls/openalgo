@@ -26,6 +26,8 @@ from services.agent.frames import Compaction, Usage
 from services.agent.prompts import PromptSection, render_sections
 from utils import stream_registry
 
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
 USER = "compaction-tests"
 SUMMARY = "The operator watches NIFTY and asked for one lot of NIFTY25DECFUT at 24100."
 
@@ -388,8 +390,7 @@ def model_call(input_tokens: int, output_tokens: int) -> Event:
 
 class TestContextMeasure:
     def usage(self, monkeypatch, window: int | None, *events: Event) -> Usage:
-        meta = None if window is None else types.SimpleNamespace(max_input_tokens=window)
-        monkeypatch.setattr(agent_stream, "get_model_meta", lambda _model: meta)
+        monkeypatch.setattr(agent_stream, "input_window", lambda _model: window)
         translator = agent_stream.EventTranslator(1, model="openai/gpt-test")
         frames = [frame for event in events for frame in translator.translate(event)]
         return [frame for frame in frames if isinstance(frame, Usage)][-1]
@@ -499,6 +500,10 @@ def ask(routes, conversation_id: int, message: str = "and now?") -> list[dict]:
     return frames_of(response.get_data(as_text=True))
 
 
+def summaries_in(built: dict[str, Any]) -> list[PromptSection]:
+    return [s for s in built["extra_sections"] if s.key == compaction.SECTION_KEY]
+
+
 class TestChatRoute:
     def test_a_new_summary_is_announced_once_and_carried_every_turn(self, routes):
         conversation_id, _rows = chat_with(compaction.HISTORY_RUNS)
@@ -516,8 +521,7 @@ class TestChatRoute:
         }
         assert [frame["type"] for frame in second] == ["done"]
         for kwargs in routes.built:
-            (section,) = kwargs["extra_sections"]
-            assert section.key == compaction.SECTION_KEY
+            assert len(summaries_in(kwargs)) == 1
         assert routes.built[0]["num_history_runs"] == 4
         assert routes.checked == [conversation_id, conversation_id]
 
@@ -572,7 +576,7 @@ class TestChatRoute:
         frames = ask(routes, conversation_id)
 
         assert [frame["type"] for frame in frames] == ["done"]
-        assert routes.built[0]["extra_sections"] == ()
+        assert summaries_in(routes.built[0]) == []
         assert routes.built[0]["num_history_runs"] == compaction.HISTORY_RUNS
 
     def test_a_new_chat_reads_no_summary(self, routes, monkeypatch):
@@ -585,7 +589,7 @@ class TestChatRoute:
         assert response.status_code == 200
         frames = frames_of(response.get_data(as_text=True))
         assert [frame["type"] for frame in frames] == ["done"]
-        assert routes.built[0]["extra_sections"] == ()
+        assert summaries_in(routes.built[0]) == []
 
 
 class TestCompactRoute:
@@ -623,7 +627,9 @@ class TestCompactRoute:
 
         assert status == 409 and "approval" in body["message"]
 
-    def test_an_engine_chat_is_refused(self, routes, monkeypatch):
+    def test_an_engine_chat_asked_with_an_api_model_is_refused_and_not_summarised(
+        self, routes, monkeypatch
+    ):
         conversation_id, _rows = chat_with(3)
         monkeypatch.setattr(
             agent_db, "conversation_engine_kinds", lambda ids: {ids[0]: "claude_code"}
@@ -631,7 +637,8 @@ class TestCompactRoute:
 
         status, body = self.post(routes, conversation_id)
 
-        assert status == 409 and "engine" in body["message"]
+        assert status == 409
+        assert body["message"] == "This chat runs on Claude Code. Pick its model, then compact."
         assert routes.model.asked == []
 
     def test_another_users_chat_is_not_found(self, routes):
@@ -731,7 +738,7 @@ class TestQuickModel:
             "resolve_model",
             lambda model_id: quick_row if model_id == quick["id"] else current,
         )
-        monkeypatch.setattr(quick_model, "_window", lambda _model: window)
+        monkeypatch.setattr(quick_model, "input_window", lambda _model: window)
         built: list[Any] = []
 
         def build_model(resolved, **_kwargs):

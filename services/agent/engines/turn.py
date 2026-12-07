@@ -63,6 +63,34 @@ class BridgeMount(Protocol):
 
 
 @dataclass(frozen=True)
+class TurnImage:
+    """An image the trader attached, sent to the engine beside the message.
+
+    Attributes:
+        mime: The media type its bytes sniff as, such as ``image/png``.
+        data: Its bytes, base64-encoded.
+    """
+
+    mime: str
+    data: str
+
+
+@dataclass(frozen=True)
+class TurnDocument:
+    """A PDF the trader attached, sent to the engine beside the message.
+
+    Attributes:
+        name: Its filename, a label the engine is shown.
+        mime: ``application/pdf``.
+        data: Its bytes, base64-encoded.
+    """
+
+    name: str
+    mime: str
+    data: str
+
+
+@dataclass(frozen=True)
 class TurnRequest:
     """One engine turn, as the chat route asks for it.
 
@@ -70,7 +98,10 @@ class TurnRequest:
         engine_kind: The spec kind, ``claude_code``.
         conversation_id: The ``ag_conversation`` row, or the safety Test's own
             id, which names no row.
-        message: The trader's text for this turn.
+        message: The trader's text for this turn, with the blocks of any
+            text files attached to it.
+        images: The images attached to the message, in order.
+        documents: The PDFs attached to the message, in order.
         system_prompt: ``prompts.build_engine_system_prompt(...)``.
         user_message_id: The stored ``ag_message`` row of ``message``, carried
             on the ``start`` frame.
@@ -89,15 +120,21 @@ class TurnRequest:
         web: The engine's own web tools (``Confinement.web_tools``) are on
             this turn, beside the bridge. The run then starts the program
             behind its own egress guard.
+        compact: The turn only condenses the session it resumes, at the
+            trader's request: no question, no tools, and ``message`` unused.
+            The engine's own command for it is the only thing sent.
 
     Raises:
-        ValueError: A model or session id that could be read as a flag.
+        ValueError: A model or session id that could be read as a flag, or a
+            compaction with no session to resume, with tools or with images.
     """
 
     engine_kind: str
     conversation_id: int | str
     message: str
     system_prompt: str
+    images: tuple[TurnImage, ...] = ()
+    documents: tuple[TurnDocument, ...] = ()
     user_message_id: int | str = ""
     model: str | None = None
     effort: str | None = None
@@ -106,12 +143,21 @@ class TurnRequest:
     confinement: str = "untested"
     bridge: BridgeMount | None = None
     web: bool = False
+    compact: bool = False
 
     def __post_init__(self) -> None:
         if self.model is not None and not _MODEL_ID.fullmatch(self.model):
             raise ValueError("bad engine model id")
         if self.session_id is not None and not _SESSION_ID.fullmatch(self.session_id):
             raise ValueError("bad engine session id")
+        if self.compact and (
+            self.session_id is None
+            or self.bridge is not None
+            or self.web
+            or self.images
+            or self.documents
+        ):
+            raise ValueError("a compaction resumes a session and has no tools or files")
 
 
 @dataclass(frozen=True)
@@ -175,6 +221,12 @@ class TurnProtocol(Protocol):
     def interrupt(self) -> list[bytes]:
         """The stdin lines that ask the CLI to stop its turn, sent on Stop before the
         kill; empty when it has no such request."""
+        ...
+
+    def steer(self, text: str, now: float) -> list[bytes] | None:
+        """The stdin lines that give the running turn ``text`` to take in, or None
+        when it cannot take one now. A :class:`~services.agent.frames.Steered`
+        frame follows once the CLI has taken it in."""
         ...
 
     def on_exit(self, returncode: int | None) -> list[Frame]:

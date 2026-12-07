@@ -24,7 +24,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AgentModel, CatalogModel } from '@/api/agent'
+import { type AgentModel, agentQueryKeys, type CatalogModel } from '@/api/agent'
 import { prefillComposer, useComposerPrefill } from '@/lib/agent/composer'
 import { act, fireEvent, render, renderHook, screen, userEvent } from '@/test/test-utils'
 import { Composer } from './Composer'
@@ -97,8 +97,9 @@ function entry(overrides: Partial<CatalogModel> = {}): CatalogModel {
   }
 }
 
-function renderComposer(node: ReactElement) {
+function renderComposer(node: ReactElement, { modelsKnown = false } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  if (modelsKnown) client.setQueryData(agentQueryKeys.models(), models)
   return render(<QueryClientProvider client={client}>{node}</QueryClientProvider>)
 }
 
@@ -262,40 +263,127 @@ describe('attaching follows what the model can actually read', () => {
     expect(screen.queryByText(/cannot read images/)).not.toBeInTheDocument()
   })
 
-  it('is withheld with the reason when the model cannot see', async () => {
+  it('refuses an image but takes a workbook when the model cannot see', async () => {
     const user = userEvent.setup()
-    models = [model({ display_name: 'GPT-3.5 Turbo', model_name: 'gpt-3.5-turbo' })]
+    models = [
+      model({ display_name: 'GPT-3.5 Turbo', model_name: 'gpt-3.5-turbo', supports_pdf: false }),
+    ]
     catalog = [entry({ id: 'gpt-3.5-turbo', catalog_key: 'gpt-3.5-turbo', supports_vision: false })]
     renderComposer(<Composer onSend={vi.fn()} onStop={vi.fn()} running={false} />)
 
     await user.click(screen.getByRole('button', { name: 'Add to this message' }))
-
     expect(
       await screen.findByText(
-        'GPT-3.5 Turbo cannot read images. Pick a model that supports vision to attach a file.'
+        'GPT-3.5 Turbo cannot read images. Pick a model that supports vision to attach one. ' +
+          'Text, Word, Excel and zip files still attach.'
       )
     ).toBeInTheDocument()
-    expect(screen.getByRole('menuitem', { name: 'Attach files' })).toHaveAttribute(
+    expect(screen.getByRole('menuitem', { name: 'Attach files' })).not.toHaveAttribute(
       'aria-disabled',
       'true'
     )
+    await user.keyboard('{Escape}')
+
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0])
+    fireEvent.paste(box(), {
+      clipboardData: {
+        files: [new File([png], 'shot.png', { type: 'image/png' })],
+        types: ['Files'],
+      },
+    })
+    expect(
+      await screen.findByText(
+        'GPT-3.5 Turbo cannot read images. Pick a model that supports vision to attach one.'
+      )
+    ).toBeInTheDocument()
+    expect(screen.queryByText('shot.png')).not.toBeInTheDocument()
+
+    const xlsx = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0, 0, 0])
+    fireEvent.paste(box(), {
+      clipboardData: { files: [new File([xlsx], 'trades.xlsx')], types: ['Files'] },
+    })
+    expect(await screen.findByText('trades.xlsx')).toBeInTheDocument()
   })
 
-  it('is withheld while the model list has not answered, since the pick may be an engine', async () => {
+  it('takes a PDF on a model that reads one and refuses it by name on one that does not', async () => {
+    const pdf = () =>
+      new File([new TextEncoder().encode('%PDF-1.7\n%%EOF\n')], 'q3.pdf', {
+        type: 'application/pdf',
+      })
+    models = [model({ supports_pdf: true })]
+    catalog = [entry({ supports_vision: true })]
+    const { unmount } = renderComposer(
+      <Composer onSend={vi.fn()} onStop={vi.fn()} running={false} />
+    )
+    fireEvent.paste(box(), { clipboardData: { files: [pdf()], types: ['Files'] } })
+    expect(await screen.findByText('q3.pdf')).toBeInTheDocument()
+    unmount()
+
+    models = [model({ display_name: 'DeepSeek Chat', supports_pdf: false })]
+    renderComposer(<Composer onSend={vi.fn()} onStop={vi.fn()} running={false} />, {
+      modelsKnown: true,
+    })
+    fireEvent.paste(box(), { clipboardData: { files: [pdf()], types: ['Files'] } })
+    expect(
+      await screen.findByText(
+        'DeepSeek Chat cannot read PDF files. Pick a model that reads them to attach one.'
+      )
+    ).toBeInTheDocument()
+    expect(screen.queryByText('q3.pdf')).not.toBeInTheDocument()
+  })
+
+  it('takes a PDF in a Claude Code chat and refuses it in a Codex one', async () => {
+    const engineRow = (id: number, name: string, title: string) =>
+      model({
+        id,
+        provider_kind: 'engine',
+        model_name: name,
+        display_name: title,
+        is_default: false,
+        has_api_key: false,
+        api_key_source: null,
+      })
+    const pdf = new File([new TextEncoder().encode('%PDF-1.7\n')], 'q3.pdf', {
+      type: 'application/pdf',
+    })
+    models = [
+      model(),
+      engineRow(2, 'claude_code/default', 'Claude Code'),
+      engineRow(3, 'codex/default', 'Codex'),
+    ]
+    catalog = [entry({ supports_vision: true })]
+
+    const { unmount } = renderComposer(
+      <Composer modelId={2} onSend={vi.fn()} onStop={vi.fn()} running={false} />
+    )
+    fireEvent.paste(box(), { clipboardData: { files: [pdf], types: ['Files'] } })
+    expect(await screen.findByText('q3.pdf')).toBeInTheDocument()
+    unmount()
+
+    renderComposer(<Composer modelId={3} onSend={vi.fn()} onStop={vi.fn()} running={false} />, {
+      modelsKnown: true,
+    })
+    fireEvent.paste(box(), { clipboardData: { files: [pdf], types: ['Files'] } })
+    expect(
+      await screen.findByText(
+        'Codex cannot read PDF files. Pick a model that reads them to attach one.'
+      )
+    ).toBeInTheDocument()
+  })
+
+  it('is offered while the model list has not answered, since unknown is not unable', async () => {
     const user = userEvent.setup()
     modelsPending = new Promise(() => {})
     renderComposer(<Composer onSend={vi.fn()} onStop={vi.fn()} running={false} modelId={2} />)
 
     await user.click(screen.getByRole('button', { name: 'Add to this message' }))
 
-    expect(await screen.findByText('Your models are still loading.')).toBeInTheDocument()
-    expect(screen.getByRole('menuitem', { name: 'Attach files' })).toHaveAttribute(
-      'aria-disabled',
-      'true'
-    )
+    const item = await screen.findByRole('menuitem', { name: 'Attach files' })
+    expect(item).not.toHaveAttribute('aria-disabled', 'true')
+    expect(screen.queryByText(/cannot read images/)).not.toBeInTheDocument()
   })
 
-  it('is withheld on an engine row, with the chat route sentence, pasted files included', async () => {
+  it('is offered on an engine row, pasted files included', async () => {
     const user = userEvent.setup()
     models = [
       model(),
@@ -311,14 +399,10 @@ describe('attaching follows what the model can actually read', () => {
     ]
     catalog = [entry({ supports_vision: true })]
     renderComposer(<Composer modelId={2} onSend={vi.fn()} onStop={vi.fn()} running={false} />)
-    const sentence = 'Engines answer in the Agent chat, without attachments, for now.'
 
     await user.click(screen.getByRole('button', { name: 'Add to this message' }))
-    expect(await screen.findByText(sentence)).toBeInTheDocument()
-    expect(screen.getByRole('menuitem', { name: 'Attach files' })).toHaveAttribute(
-      'aria-disabled',
-      'true'
-    )
+    const item = await screen.findByRole('menuitem', { name: 'Attach files' })
+    expect(item).not.toHaveAttribute('aria-disabled', 'true')
     await user.keyboard('{Escape}')
 
     fireEvent.paste(box(), {
@@ -327,8 +411,7 @@ describe('attaching follows what the model can actually read', () => {
         types: ['Files'],
       },
     })
-    expect(await screen.findByText(sentence)).toBeInTheDocument()
-    expect(screen.queryByText('shot.png')).not.toBeInTheDocument()
+    expect(await screen.findByText('shot.png')).toBeInTheDocument()
   })
 
   it('falls back to the operator checkbox for a model the catalogue never heard of', async () => {
@@ -436,5 +519,64 @@ describe('while a turn runs', () => {
 
     expect(onSend).not.toHaveBeenCalled()
     expect(box().value).toBe('and BANKNIFTY?')
+  })
+})
+
+describe('commands', () => {
+  it('runs a bare /compact instead of sending it, and clears the box', async () => {
+    const user = userEvent.setup()
+    const onSend = vi.fn()
+    const onCommand = vi.fn(() => null)
+    renderComposer(
+      <Composer onSend={onSend} onStop={vi.fn()} onCommand={onCommand} running={false} />
+    )
+
+    await user.type(box(), '/compact{Enter}')
+
+    expect(onCommand).toHaveBeenCalledWith('compact')
+    expect(onSend).not.toHaveBeenCalled()
+    expect(box().value).toBe('')
+  })
+
+  it('keeps the text and says why when the command cannot run, until the box changes', async () => {
+    const user = userEvent.setup()
+    const onQueue = vi.fn()
+    const onCommand = vi.fn(() => 'Stop the answer first, then compact the chat.')
+    renderComposer(
+      <Composer onSend={vi.fn()} onStop={vi.fn()} onQueue={onQueue} onCommand={onCommand} running />
+    )
+
+    await user.type(box(), '/compact{Enter}')
+
+    expect(onQueue).not.toHaveBeenCalled()
+    expect(box().value).toBe('/compact')
+    expect(screen.getByText('Stop the answer first, then compact the chat.')).toBeInTheDocument()
+
+    await user.type(box(), ' now')
+    expect(screen.queryByText('Stop the answer first, then compact the chat.')).toBeNull()
+  })
+
+  it('sends a command with words after it as typed', async () => {
+    const user = userEvent.setup()
+    const onSend = vi.fn()
+    const onCommand = vi.fn(() => null)
+    renderComposer(
+      <Composer onSend={onSend} onStop={vi.fn()} onCommand={onCommand} running={false} />
+    )
+
+    await user.type(box(), '/compact keep the order ids{Enter}')
+
+    expect(onCommand).not.toHaveBeenCalled()
+    expect(onSend.mock.calls[0][0]).toBe('/compact keep the order ids')
+  })
+
+  it('sends /context as typed where nothing runs commands', async () => {
+    const user = userEvent.setup()
+    const onSend = vi.fn()
+    renderComposer(<Composer onSend={onSend} onStop={vi.fn()} running={false} />)
+
+    await user.type(box(), '/context{Enter}')
+
+    expect(onSend.mock.calls[0][0]).toBe('/context')
   })
 })

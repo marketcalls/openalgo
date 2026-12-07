@@ -78,7 +78,8 @@ from pathlib import Path
 from typing import Any
 
 from services.agent import stream as agent_stream
-from services.agent.engines import bridge_calls, procs
+from services.agent.catalog import input_window
+from services.agent.engines import bridge_calls, limits, procs
 from services.agent.engines.lines import decode_object
 from services.agent.engines.spec import EngineSpec
 from services.agent.engines.turn import Step, TurnRequest, Violation
@@ -92,7 +93,10 @@ from services.agent.frames import (
     Error,
     ErrorKind,
     Frame,
+    Notice,
+    NoticeLevel,
     Reasoning,
+    Steered,
     Token,
     ToolEnd,
     ToolStart,
@@ -330,6 +334,10 @@ def tools_missing(title: str) -> str:
     )
 
 
+def steer_refused(title: str) -> str:
+    return f"{title} did not take the message you sent mid-answer. Send it again once it is done."
+
+
 def not_confined(title: str) -> str:
     return (
         f"{title} did not switch its own tools off, so OpenAlgo did not send your message. "
@@ -502,6 +510,21 @@ def _names(names: Iterable[object]) -> tuple[str, ...]:
     return tuple(bounded_text(str(name), MAX_NAME_CHARS) for name in list(names)[:MAX_NAMES])
 
 
+def _context_of(params: Mapping[str, Any]) -> tuple[int | None, int | None]:
+    """What the newest model call held, and the model's window, from ``thread/tokenUsage/updated``.
+
+    ``last`` is that call alone; its ``inputTokens`` count the cached input too.
+    """
+    usage = params.get("tokenUsage")
+    if not isinstance(usage, dict):
+        return None, None
+    last = usage.get("last")
+    held = None
+    if isinstance(last, dict):
+        held = _count(last.get("inputTokens")) + _count(last.get("outputTokens")) or None
+    return held, _count(usage.get("modelContextWindow")) or None
+
+
 def _count(value: object) -> int:
     return value if type(value) is int and value > 0 else 0
 
@@ -615,6 +638,10 @@ class CodexStream:
         self._instructing = False
         self._turn_sent = False
         self._turn_id: str | None = None
+        # Messages sent mid-answer, by the id of the ``turn/steer`` that carries
+        # each. Kept out of the request deadlines: a slow answer leaves the
+        # message's fate open rather than stopping the reply.
+        self._steers: dict[int, str] = {}
         self._bridge_state: str | None = None
         self._bridge_until: float | None = None
         self._early: list[tuple[str, dict[str, Any]]] = []
@@ -625,9 +652,14 @@ class CodexStream:
         self._model: str | None = None
         self._baseline = (0, 0, 0)
         self._usage: tuple[int, int, int] | None = None
+        self._context: int | None = None
+        self._window: int | None = None
         self._launched_at = time.monotonic()
         self._first_token_at: float | None = None
         self._streamed_items: set[str] = set()
+        #: The message items of the answer streaming now, which starts again
+        #: when a message sent mid-answer is taken in.
+        self._answer_items: set[str] = set()
         #: Bridge calls started and not answered yet: item id to bare name and start.
         self._calls: dict[str, tuple[str, float]] = {}
         self._not_offered: set[str] = set()
@@ -718,6 +750,22 @@ class CodexStream:
             )
         ]
 
+    def steer(self, text: str, now: float) -> list[bytes] | None:
+        if self._ended or self._stopping or self._thread_id is None or self._turn_id is None:
+            return None
+        request_id = self._take_id()
+        self._steers[request_id] = text
+        params = {
+            "threadId": self._thread_id,
+            "input": [{"type": "text", "text": text}],
+            "expectedTurnId": self._turn_id,
+        }
+        return [
+            self._line(
+                {"jsonrpc": "2.0", "id": request_id, "method": "turn/steer", "params": params}
+            )
+        ]
+
     def on_exit(self, returncode: int | None) -> list[Frame]:
         if self._ended:
             return []
@@ -782,6 +830,8 @@ class CodexStream:
 
     def _reply(self, message: Mapping[str, Any]) -> Step:
         request_id = message.get("id")
+        if type(request_id) is int and request_id in self._steers:
+            return self._steer_answered(self._steers.pop(request_id), message)
         entry = self._waiting.pop(request_id, None) if type(request_id) is int else None
         if entry is None:
             return Step()
@@ -809,6 +859,15 @@ class CodexStream:
         if method == "turn/start":
             return self._turn_started(result)
         return Step()
+
+    def _steer_answered(self, text: str, message: Mapping[str, Any]) -> Step:
+        if "error" in message:
+            logger.info(f"{self._spec.title} did not take a message sent mid-answer")
+            return Step(
+                [Notice(level=NoticeLevel.WARNING, message=steer_refused(self._spec.title))]
+            )
+        self._answer_items = set()
+        return Step([Steered(content=text)])
 
     @property
     def _bridge_name(self) -> str | None:
@@ -879,6 +938,8 @@ class CodexStream:
         if thread_id != self._reported:
             self._reported = thread_id
             step.session_id = thread_id
+        if self._request.compact:
+            return merge([step, self._start_when_ready()])
         if self._resuming and _given_digest(thread_id) != self._instructions:
             self._instructing = True
             return merge([step, self._instruct(thread_id)])
@@ -917,9 +978,21 @@ class CodexStream:
             return Step()
         self._bridge_until = None
         self._turn_sent = True
+        if self._request.compact:
+            return Step(
+                send=[
+                    self._ask("thread/compact/start", {"threadId": self._thread_id}, RPC_TIMEOUT_S)
+                ]
+            )
         params: dict[str, Any] = {
             "threadId": self._thread_id,
-            "input": [{"type": "text", "text": self._request.message, "text_elements": []}],
+            "input": [
+                {"type": "text", "text": self._request.message, "text_elements": []},
+                *(
+                    {"type": "image", "url": f"data:{image.mime};base64,{image.data}"}
+                    for image in self._request.images
+                ),
+            ],
             "approvalPolicy": APPROVAL_POLICY,
             "approvalsReviewer": REVIEWER,
             "sandboxPolicy": {"type": READ_ONLY},
@@ -985,6 +1058,13 @@ class CodexStream:
         if self._turn_id is None:
             if not self._turn_sent:
                 return Step()
+            if self._request.compact and method == "turn/started":
+                # thread/compact/start answers {} (codex-cli 0.174.0): the turn it
+                # runs is named only here.
+                started = self._turn_started(params)
+                if self._turn_id is None:
+                    return started
+                return merge([started, self._turn_event(method, params)])
             if len(self._early) >= MAX_EARLY_EVENTS:
                 logger.warning(f"{self._spec.title} sent too many events before its turn started")
                 return self._refuse(
@@ -1035,6 +1115,9 @@ class CodexStream:
             return self._item_completed(params.get("item"))
         if method == "thread/tokenUsage/updated":
             self._usage = self._totals(params) or self._usage
+            context, window = _context_of(params)
+            self._context = context or self._context
+            self._window = window or self._window
             return Step()
         if method == "error":
             return self._error_event(params)
@@ -1044,13 +1127,14 @@ class CodexStream:
         return Step()
 
     def _token(self, delta: object, item_id: object) -> Step:
-        """Codex's messages are separate items; each after the first starts a paragraph."""
+        """Codex's messages are separate items; each after an answer's first starts a paragraph."""
         if not isinstance(delta, str) or not delta:
             return Step()
         if isinstance(item_id, str) and item_id not in self._streamed_items:
-            if self._streamed_items:
+            if self._answer_items:
                 delta = "\n\n" + delta
             self._streamed_items.add(item_id)
+            self._answer_items.add(item_id)
         if self._first_token_at is None:
             self._first_token_at = time.monotonic()
         return Step([Token(delta=delta)])
@@ -1218,6 +1302,7 @@ class CodexStream:
         ttft = None
         if self._first_token_at is not None:
             ttft = round((self._first_token_at - self._launched_at) * 1000, 1)
+        model = self._model or self._request.model
         return Usage(
             input_tokens=prompt,
             output_tokens=output,
@@ -1225,19 +1310,23 @@ class CodexStream:
             cached_tokens=cached,
             cost_usd=None,
             billing=BILLING_ENGINE,
-            model=self._model or self._request.model,
+            model=model,
             ttft_ms=ttft,
+            context_tokens=self._context,
+            context_window=self._window or input_window(model),
         )
 
     def _error_frame(self, text: str, info: object) -> Error:
         title = self._spec.title
+        if info == limits.CODEX_LIMIT_INFO or limits.USAGE_LIMIT.search(text):
+            return Error(message=limits.codex_sentence(title, text), kind=ErrorKind.LIMIT)
         if info == "unauthorized" or _SIGNED_OUT.search(text):
             return Error(
                 message=(
                     f"{title} is not signed in on the machine running OpenAlgo. Sign in to "
                     f"{title} in Agent settings, then send your message again."
                 ),
-                kind=ErrorKind.CONFIG,
+                kind=ErrorKind.SIGNED_OUT,
             )
         if not text.strip():
             return Error(

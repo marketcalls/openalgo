@@ -42,6 +42,7 @@ import json
 import math
 import re
 import time
+import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -60,6 +61,8 @@ from database.settings_db import get_analyze_mode
 from limiter import limiter
 from services.agent import attachments as agent_attachments
 from services.agent import (
+    backup_model,
+    bot_history,
     bots,
     builder,
     catalog,
@@ -68,10 +71,15 @@ from services.agent import (
     chatgpt_plan,
     chatgpt_transfer,
     compaction,
+    learned_skills,
     live_turns,
+    memory,
+    memory_notice,
     prompts,
     providers,
     quick_model,
+    spend_cap,
+    usage_ledger,
 )
 from services.agent import settings as agent_settings
 from services.agent import stream as agent_stream
@@ -85,8 +93,19 @@ from services.agent.engines import discovery as engine_discovery
 from services.agent.engines import run as engine_run
 from services.agent.engines.chat import ENGINE_MODEL_REFUSED, ENGINE_PROVIDER_KIND
 from services.agent.engines.spec import EngineSpec, UnknownEngine, current_platform, get_spec
-from services.agent.frames import SSE_HEADERS, Compaction, QuickModel, sse
-from services.agent.providers import litellm_model_id, reasoning_capable
+from services.agent.frames import (
+    SSE_HEADERS,
+    BackupModel,
+    Compaction,
+    ErrorKind,
+    Notice,
+    NoticeLevel,
+    Question,
+    QuickModel,
+    Steered,
+    sse,
+)
+from services.agent.providers import litellm_model_id, pdf_capable, reasoning_capable
 from services.agent.safety import audit
 from services.agent.tools import ToolContext
 from utils import stream_registry
@@ -1113,6 +1132,29 @@ def get_settings():
         return _error("Could not read the agent settings", 500)
 
 
+@agent_bp.route("/api/usage", methods=["GET"])
+@check_session_validity
+@_api_limit
+def get_usage():
+    """This IST month's agent usage: the money metered models cost, and every billing kind's tokens."""
+    month = usage_ledger.this_month()
+    if month is None:
+        return _error("Could not read the agent usage", 500)
+    return _ok({"data": month.to_dict()})
+
+
+def _backup_choice_refusal(chosen: Any) -> str | None:
+    """Why ``chosen`` cannot be the backup model, or None. 0, or no value, is off."""
+    if chosen is None or chosen == 0 or isinstance(chosen, bool) or not isinstance(chosen, int):
+        return None
+    row = agent_db.get_model(chosen)
+    if row is None or not row.enabled:
+        return "That model is not in your models, or is switched off."
+    if engine_chat.is_engine_row(row):
+        return "An engine cannot be the backup: choose an API model or a ChatGPT plan model."
+    return None
+
+
 @agent_bp.route("/api/settings", methods=["PUT"])
 @check_session_validity
 @_api_limit
@@ -1129,6 +1171,9 @@ def put_settings():
         return error
     if not body:
         return _error("Nothing to update", 400)
+    refusal = _backup_choice_refusal(body.get(agent_settings.KEY_BACKUP_MODEL_ID))
+    if refusal:
+        return _error(refusal, 400)
 
     try:
         return _ok({"data": agent_settings.update(body)})
@@ -2806,6 +2851,41 @@ def post_voice_session():
 # ---------------------------------------------------------------------------
 
 
+def _surfaces_arg():
+    """The ``surface`` query argument: ``(surfaces or None, None)``, or ``(None, error)``.
+
+    A page that serves more than one surface asks for them together. `/agent`
+    answers both typed and spoken questions into the same thread list, and
+    listing only one of them hid every spoken session an operator had had.
+    """
+    requested = [part.strip() for part in (request.args.get("surface") or "").split(",")]
+    surfaces = [part for part in requested if part]
+    unknown = [part for part in surfaces if part not in agent_db.SURFACES]
+    if unknown:
+        return None, _error(f"surface must be one of: {', '.join(agent_db.SURFACES)}", 400)
+    return surfaces or None, None
+
+
+@agent_bp.route("/api/conversations/search", methods=["GET"])
+@check_session_validity
+@_api_limit
+def search_conversations():
+    """Questions and answers in the signed-in user's chats that contain ``q``, newest first."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    surface, error = _surfaces_arg()
+    if error:
+        return error
+    try:
+        limit = int(request.args.get("limit", agent_db.SEARCH_LIMIT))
+    except (TypeError, ValueError):
+        return _error("limit must be a whole number", 400)
+    limit = min(max(limit, 1), agent_db.SEARCH_MAX_LIMIT)
+    query = request.args.get("q") or ""
+    return _ok({"data": agent_db.search_messages(username, query, surface=surface, limit=limit)})
+
+
 @agent_bp.route("/api/conversations", methods=["GET"])
 @check_session_validity
 @_api_limit
@@ -2814,16 +2894,9 @@ def list_conversations():
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
-
-    # A page that serves more than one surface asks for them together. `/agent`
-    # answers both typed and spoken questions into the same thread list, and
-    # listing only one of them hid every spoken session an operator had had.
-    requested = [part.strip() for part in (request.args.get("surface") or "").split(",")]
-    surfaces = [part for part in requested if part]
-    unknown = [part for part in surfaces if part not in agent_db.SURFACES]
-    if unknown:
-        return _error(f"surface must be one of: {', '.join(agent_db.SURFACES)}", 400)
-    surface = surfaces or None
+    surface, error = _surfaces_arg()
+    if error:
+        return error
 
     try:
         limit = min(max(int(request.args.get("limit", 100)), 1), 200)
@@ -2923,6 +2996,8 @@ def create_bot():
     created, message = agent_db.create_bot(username, values)
     if created is None:
         return _error(message or "Could not create the bot", 500)
+    if created.get("paper"):
+        bots.run_the_sandbox()
     return _ok({"data": created}, 201)
 
 
@@ -2941,12 +3016,30 @@ def update_bot(bot_id: int):
         values = bots.checked(body, creating=False)
     except ValueError as exc:
         return _error(str(exc), 400)
-    updated, message = agent_db.update_bot(bot_id, username, values)
+    updated, message = agent_db.update_bot(bot_id, username, values, journal=bot_history.changes)
     if updated is None:
         return _error(
             message or "Could not update the bot", 404 if message == agent_db.BOT_NOT_FOUND else 500
         )
+    if updated.get("paper"):
+        bots.run_the_sandbox()
     return _ok({"data": updated})
+
+
+@agent_bp.route("/api/bots/<int:bot_id>/changes", methods=["GET"])
+@check_session_validity
+@_api_limit
+def bot_changes(bot_id: int):
+    """The bot's latest changes, newest first, with earlier instructions to put back."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    if agent_db.get_bot(bot_id, username) is None:
+        return _error(agent_db.BOT_NOT_FOUND, 404)
+    changes = agent_db.bot_changes(username, bot_id)
+    if changes is None:
+        return _error("Could not read the bot's history", 500)
+    return _ok({"data": changes})
 
 
 @agent_bp.route("/api/bots/<int:bot_id>", methods=["DELETE"])
@@ -2963,6 +3056,262 @@ def delete_bot(bot_id: int):
             message or "Could not delete the bot", 404 if message == agent_db.BOT_NOT_FOUND else 500
         )
     return _ok({"message": "Bot deleted"})
+
+
+def _memory_owner(username: str, bot_ref: str):
+    """``(bot_key, error_response)`` for a bot named in a memory route: an id, or ``builtin``."""
+    if bot_ref == "builtin":
+        return memory.BUILTIN_BOT, None
+    if not bot_ref.isdigit() or bots.by_id(int(bot_ref), username) is None:
+        return None, _error(agent_db.BOT_NOT_FOUND, 404)
+    return int(bot_ref), None
+
+
+def _memory_payload(state: agent_db.MemoryState) -> dict:
+    return {
+        "notes": state.notes,
+        "revision": state.revision,
+        "lines": len([line for line in state.notes.splitlines() if line.strip()]),
+        "bytes": memory.byte_size(state.notes),
+        "archived": len([line for line in state.archive.splitlines() if line.strip()]),
+        "forgotten": memory.forgotten(state),
+        "max_lines": memory.MAX_LINES,
+        "max_bytes": memory.MAX_BYTES,
+    }
+
+
+def _expected_revision(body: dict):
+    revision = body.get("revision")
+    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
+        return None, _error("revision must be the revision the memory was read at", 400)
+    return revision, None
+
+
+def _memory_write_error(message: str | None):
+    if message in (agent_db.MEMORY_CHANGED, agent_db.MEMORY_NOT_LATEST):
+        return _error(message, 409)
+    if message == agent_db.MEMORY_CHANGE_NOT_FOUND:
+        return _error(message, 404)
+    return _error(message or "Could not save the memory", 500)
+
+
+@agent_bp.route("/api/bots/<bot_ref>/memory", methods=["GET"])
+@check_session_validity
+@_api_limit
+def get_bot_memory(bot_ref: str):
+    """A bot's memory, ``builtin`` for the built-in bot's."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_key, error = _memory_owner(username, bot_ref)
+    if error:
+        return error
+    state = agent_db.read_memory(username, bot_key)
+    if state is None:
+        return _error("Could not read the memory", 500)
+    return _ok({"data": _memory_payload(state)})
+
+
+@agent_bp.route("/api/bots/<bot_ref>/memory", methods=["PUT"])
+@check_session_validity
+@_api_limit
+def put_bot_memory(bot_ref: str):
+    """Replace a bot's notes with the trader's own text, if nothing changed them since it was read.
+
+    An optional ``forgotten`` list drops phrases the bot was told to forget, so
+    searches of past chats find them again.
+    """
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_key, error = _memory_owner(username, bot_ref)
+    if error:
+        return error
+    body, error = _json_body()
+    if error:
+        return error
+    revision, error = _expected_revision(body)
+    if error:
+        return error
+    if not isinstance(body.get("notes"), str):
+        return _error("notes must be text", 400)
+    try:
+        notes = memory.person_edit(body["notes"])
+    except memory.MemoryRefusal as refusal:
+        return _error(str(refusal), 400)
+    current = agent_db.read_memory(username, bot_key)
+    if current is None:
+        return _error("Could not read the memory", 500)
+    forgotten, dropped = current.forgotten, []
+    if "forgotten" in body:
+        try:
+            forgotten, dropped = memory.person_forgotten(current, body["forgotten"])
+        except memory.MemoryRefusal as refusal:
+            return _error(str(refusal), 400)
+    only_unforgot = dropped and notes == current.notes
+    stored, message = agent_db.write_memory(
+        username,
+        bot_key,
+        replace(current, notes=notes, forgotten=forgotten),
+        expected_revision=revision,
+        actor="person",
+        summary=(
+            "Stopped forgetting " + ", ".join(repr(phrase) for phrase in dropped)
+            if only_unforgot
+            else "Edited by you"
+        ),
+    )
+    if stored is None:
+        return _memory_write_error(message)
+    return _ok({"data": _memory_payload(stored)})
+
+
+@agent_bp.route("/api/bots/<bot_ref>/memory/changes", methods=["GET"])
+@check_session_validity
+@_api_limit
+def get_bot_memory_changes(bot_ref: str):
+    """A bot's memory writes, newest first."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_key, error = _memory_owner(username, bot_ref)
+    if error:
+        return error
+    changes = agent_db.memory_changes(username, bot_key)
+    if changes is None:
+        return _error("Could not read the memory's history", 500)
+    return _ok({"data": changes})
+
+
+@agent_bp.route("/api/bots/<bot_ref>/memory/changes/<int:change_id>/undo", methods=["POST"])
+@check_session_validity
+@_api_limit
+def undo_bot_memory_change(bot_ref: str, change_id: int):
+    """Put a bot's memory back as it was before its latest change."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_key, error = _memory_owner(username, bot_ref)
+    if error:
+        return error
+    body, error = _json_body()
+    if error:
+        return error
+    revision, error = _expected_revision(body)
+    if error:
+        return error
+    stored, message = agent_db.undo_memory_change(
+        username, bot_key, change_id, expected_revision=revision
+    )
+    if stored is None:
+        return _memory_write_error(message)
+    return _ok({"data": _memory_payload(stored)})
+
+
+def _skills_payload(username: str, bot_key: int):
+    skills = agent_db.list_learned_skills(username, bot_key)
+    if skills is None:
+        return _error("Could not read the skills", 500)
+    return _ok(
+        {
+            "data": [
+                {
+                    "name": skill.name,
+                    "description": skill.description,
+                    "body": skill.body,
+                    "revision": skill.revision,
+                }
+                for skill in skills
+            ]
+        }
+    )
+
+
+def _skill_write_error(message: str | None):
+    if message in (agent_db.SKILL_CHANGED, agent_db.SKILL_NOT_LATEST):
+        return _error(message, 409)
+    if message == agent_db.SKILL_CHANGE_NOT_FOUND:
+        return _error(message, 404)
+    return _error(message or "Could not save the skill", 500)
+
+
+@agent_bp.route("/api/bots/<bot_ref>/skills", methods=["GET"])
+@check_session_validity
+@_api_limit
+def get_bot_skills(bot_ref: str):
+    """The skills a bot learned, ``builtin`` for the built-in bot's."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_key, error = _memory_owner(username, bot_ref)
+    if error:
+        return error
+    return _skills_payload(username, bot_key)
+
+
+@agent_bp.route("/api/bots/<bot_ref>/skills/<name>", methods=["DELETE"])
+@check_session_validity
+@_api_limit
+def delete_bot_skill(bot_ref: str, name: str):
+    """Delete one of a bot's skills, at the ``revision`` the trader saw."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_key, error = _memory_owner(username, bot_ref)
+    if error:
+        return error
+    body, error = _json_body()
+    if error:
+        return error
+    revision = body.get("revision")
+    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
+        return _error("revision must be the revision the skill was read at", 400)
+    stored, message = agent_db.write_learned_skill(
+        username,
+        bot_key,
+        name,
+        None,
+        expected_revision=revision,
+        actor="person",
+        summary=f"Deleted {name}",
+    )
+    if not stored:
+        return _skill_write_error(message)
+    return _skills_payload(username, bot_key)
+
+
+@agent_bp.route("/api/bots/<bot_ref>/skills/changes", methods=["GET"])
+@check_session_validity
+@_api_limit
+def bot_skill_changes(bot_ref: str):
+    """A bot's latest 50 skill writes, newest first."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_key, error = _memory_owner(username, bot_ref)
+    if error:
+        return error
+    changes = agent_db.skill_changes(username, bot_key)
+    if changes is None:
+        return _error("Could not read the skills' history", 500)
+    return _ok({"data": changes})
+
+
+@agent_bp.route("/api/bots/<bot_ref>/skills/changes/<int:change_id>/undo", methods=["POST"])
+@check_session_validity
+@_api_limit
+def undo_bot_skill_change(bot_ref: str, change_id: int):
+    """Put back the skill a bot's latest skill write changed."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_key, error = _memory_owner(username, bot_ref)
+    if error:
+        return error
+    undone, message = agent_db.undo_skill_change(username, bot_key, change_id)
+    if not undone:
+        return _skill_write_error(message)
+    return _skills_payload(username, bot_key)
 
 
 @agent_bp.route("/api/conversations", methods=["POST"])
@@ -3004,14 +3353,24 @@ def create_conversation():
 @check_session_validity
 @_api_limit
 def get_conversation(conversation_id: int):
-    """One conversation and its messages, oldest first."""
+    """One conversation and its messages, oldest first.
+
+    ``through`` names an older message to reach back to, as a search result
+    opens the chat on it.
+    """
     username, row, error = _resolve_conversation(conversation_id)
     if error:
         return error
+    raw_through = (request.args.get("through") or "").strip()
+    if raw_through and not raw_through.isdigit():
+        return _error("through must be a message id", 400)
+    through = int(raw_through) if raw_through else None
 
     engine_kind = agent_db.conversation_engine_kinds([conversation_id]).get(conversation_id)
     messages, running = live_turns.read_settled(
-        conversation_id, username, lambda: agent_db.list_messages(conversation_id)
+        conversation_id,
+        username,
+        lambda: agent_db.list_messages(conversation_id, through=through),
     )
     return _ok(
         {
@@ -3079,6 +3438,43 @@ def delete_queued_message(conversation_id: int, queued_id: int):
     if not agent_db.delete_queued(conversation_id, queued_id):
         return _error("That message is no longer waiting", 404)
     return _ok({"data": agent_db.list_queued(conversation_id)})
+
+
+@agent_bp.route(
+    "/api/conversations/<int:conversation_id>/queue/<int:queued_id>/steer", methods=["POST"]
+)
+@check_session_validity
+@_api_limit
+def steer_queued_message(conversation_id: int, queued_id: int):
+    """Send a waiting question into the answer running now, if its engine can take one.
+
+    ``steered`` false leaves it waiting: no answer runs, it runs on an API
+    model, or its engine cannot take a message now. Once sent it no longer
+    waits; the answer's stream says when the engine took it in. ``started``
+    says the answer ended meanwhile and the oldest waiting question was sent
+    as the next turn, as it would have been at the end.
+    """
+    username, _row, error = _resolve_conversation(conversation_id)
+    if error:
+        return error
+    turn = live_turns.running(conversation_id, username)
+    run_id = turn.run_id if turn is not None and not turn.stopping else None
+    steered = False
+    if run_id and engine_run.is_engine_run(run_id):
+        item = agent_db.take_queued(conversation_id, queued_id)
+        if item is None:
+            return _error("That message is no longer waiting", 404)
+        steered = engine_run.steer_run(run_id, item["content"])
+        if not steered:
+            agent_db.restore_queued(item)
+    started = (
+        not steered
+        and not live_turns.busy(conversation_id, username)
+        and _drain_queue(conversation_id, username)
+    )
+    return _ok(
+        {"steered": steered, "started": started, "data": agent_db.list_queued(conversation_id)}
+    )
 
 
 @agent_bp.route("/api/conversations/<int:conversation_id>/live", methods=["POST"])
@@ -3185,8 +3581,9 @@ def compact_conversation(conversation_id: int):
     """Condense the conversation's earlier turns into a summary now, and answer it.
 
     The chat's model writes the summary, so this waits for one model call. The
-    latest exchange stays word for word. An engine conversation is refused: its
-    engine condenses its own session.
+    latest exchange stays word for word. An engine conversation's engine
+    condenses its own session instead (:func:`engine_chat.compact_now`), which
+    can take a minute.
     """
     username, row, error = _resolve_conversation(conversation_id)
     if error:
@@ -3198,12 +3595,9 @@ def compact_conversation(conversation_id: int):
     if model_id in (None, "") and row.surface == "chat":
         conversation = agent_db.conversation_to_dict(row)
         model_id = bots.model_for(bots.of_conversation(conversation, username), conversation)
-    if agent_db.conversation_engine_kinds([conversation_id]).get(conversation_id):
-        return _error(
-            "This chat runs on an engine, which condenses its own conversation when it needs to.",
-            409,
-            {"kind": "input"},
-        )
+    engine_kind = agent_db.conversation_engine_kinds([conversation_id]).get(conversation_id)
+    if engine_kind:
+        return _compact_engine_chat(conversation_id, engine_kind, model_id)
     try:
         builder.resolve_model(model_id)
     except builder.AgentBuildError as exc:
@@ -3233,6 +3627,29 @@ def compact_conversation(conversation_id: int):
         502,
         {"kind": "provider"},
     )
+
+
+def _compact_engine_chat(conversation_id: int, engine_kind: str, model_id: Any):
+    """Compact now for a chat on an engine: the engine condenses its own session."""
+    row = engine_chat.engine_row(model_id)
+    if row is None:
+        return _error(
+            f"This chat runs on {engine_chat.runs_on(engine_kind)}. Pick its model, then compact.",
+            409,
+            {"kind": "input"},
+        )
+    try:
+        compacted = engine_chat.compact_now(
+            row, conversation_id, sign_in_command=_engine_sign_in_command(engine_kind)
+        )
+    except engine_chat.EngineRefusal as exc:
+        return _engine_refusal(exc)
+    except Exception:
+        logger.exception("Could not compact engine conversation %s", conversation_id)
+        return _error("Could not start the engine", 500)
+    if compacted.row is not None:
+        return _ok({"data": compacted.row})
+    return _error(compacted.sentence, 502, {"kind": "provider"})
 
 
 def _forget_agno_runs(run_ids: list[str]) -> int:
@@ -3323,6 +3740,9 @@ class _TurnRecorder:
             onto the conversation so a paused confirmation can be resumed.
         paused: True when the run ended on a ``confirm`` frame, which
             deliberately carries no ``done`` after it.
+        spent: The stream's last usage frame. Unlike the stored answer's, it
+            survives a message sent mid-answer: an engine's frame counts the
+            whole stream.
     """
 
     __slots__ = (
@@ -3334,6 +3754,7 @@ class _TurnRecorder:
         "paused",
         "run_id",
         "session_id",
+        "spent",
         "text",
         "tools",
     )
@@ -3349,6 +3770,7 @@ class _TurnRecorder:
         self._open: dict[str, dict[str, Any]] = {}
         self._ui: list[str] = []
         self._usage: dict[str, Any] | None = None
+        self.spent: dict[str, Any] | None = None
 
     def observe(self, payload: dict[str, Any]) -> None:
         """Fold one decoded frame into the turn.
@@ -3391,21 +3813,32 @@ class _TurnRecorder:
             # Every usage frame carries the running total for the turn, so the
             # last one is the only one worth keeping.
             self._usage = payload
+            self.spent = payload
         elif kind in ("notice", "error"):
             self.notices.append(payload)
         elif kind == "confirm":
             self.paused = True
             self.notices.append(payload)
-        elif kind in ("engine_request", "engine_request_resolved"):
+        elif kind in ("engine_request", "engine_request_resolved", Question.FRAME_TYPE):
             self.notices.append(payload)
         elif kind == "compaction" and not payload.get("message_id"):
             self.notices.append(payload)
-        elif kind == QuickModel.FRAME_TYPE:
+        elif kind in (QuickModel.FRAME_TYPE, BackupModel.FRAME_TYPE):
             self.notices.append(payload)
 
     def content(self) -> str:
         """The assistant's prose for this turn."""
         return "".join(self.text)
+
+    def restart(self) -> None:
+        """Begin the answer again, for what follows a message sent mid-answer."""
+        self.text = []
+        self.tools = []
+        self.notices = []
+        self._viz = []
+        self._ui = []
+        self._usage = None
+        self._open = {}
 
     def sidecar(self) -> list[dict[str, Any]]:
         """Everything that belongs beside the prose, in the order it happened."""
@@ -3467,7 +3900,11 @@ def _record_stream(
         for chunk in chunks:
             if chunk.startswith("data: "):
                 try:
-                    recorder.observe(json.loads(chunk[6:]))
+                    payload = json.loads(chunk[6:])
+                    if payload.get("type") == Steered.FRAME_TYPE:
+                        chunk = _store_steer(recorder, conversation_id, payload)
+                    else:
+                        recorder.observe(payload)
                 except (ValueError, TypeError):
                     # A frame the recorder cannot read still reaches the client.
                     # The transcript is worth less than the answer.
@@ -3476,6 +3913,12 @@ def _record_stream(
     finally:
         try:
             _persist_turn(recorder, conversation_id, username)
+            usage_ledger.book(
+                recorder.spent,
+                kind=usage_ledger.TURN,
+                conversation_id=conversation_id,
+                run_id=recorder.run_id,
+            )
         finally:
             if on_recorded is not None:
                 on_recorded()
@@ -3615,6 +4058,39 @@ def _drain_queue(conversation_id: int, username: str) -> bool:
     return False
 
 
+def _store_answer(recorder: _TurnRecorder, conversation_id: int) -> dict | None:
+    """Write the answer the recorder holds, when it has anything; its row, or None."""
+    if not recorder.has_content():
+        return None
+    row, _error = agent_db.add_message(
+        conversation_id,
+        "assistant",
+        recorder.content(),
+        tools=recorder.tools or None,
+        notices=recorder.sidecar() or None,
+    )
+    return row
+
+
+def _store_steer(recorder: _TurnRecorder, conversation_id: int, payload: dict[str, Any]) -> str:
+    """Store the answer so far, then the message sent mid-answer; the frame, with both rows.
+
+    What the engine writes next is a new answer, so the chat reads the same
+    whether it was followed live or opened later.
+    """
+    content = str(payload.get("content") or "")
+    answer = _store_answer(recorder, conversation_id)
+    recorder.restart()
+    question, _error = agent_db.add_message(conversation_id, "user", content)
+    return sse(
+        Steered(
+            content=content,
+            message_id=question["id"] if question else "",
+            answer_id=answer["id"] if answer else "",
+        )
+    )
+
+
 def _persist_turn(recorder: _TurnRecorder, conversation_id: int, username: str) -> None:
     """Write the finished turn, and bind the conversation to its agno session.
 
@@ -3628,14 +4104,7 @@ def _persist_turn(recorder: _TurnRecorder, conversation_id: int, username: str) 
                 agent_db.update_conversation(
                     conversation_id, username, agno_session_id=recorder.session_id
                 )
-        if recorder.has_content():
-            agent_db.add_message(
-                conversation_id,
-                "assistant",
-                recorder.content(),
-                tools=recorder.tools or None,
-                notices=recorder.sidecar() or None,
-            )
+        _store_answer(recorder, conversation_id)
     except Exception:
         logger.exception("Could not persist the agent turn for conversation %s", conversation_id)
 
@@ -4124,7 +4593,8 @@ def _with_resolved_capabilities(payload: Any) -> Any:
         payload: One serialised model dict, or a list of them.
 
     Returns:
-        The same shape, with ``supports_reasoning`` resolved.
+        The same shape, with ``supports_reasoning`` resolved and
+        ``supports_pdf``, which has no column, added.
     """
     if isinstance(payload, list):
         return [_with_resolved_capabilities(item) for item in payload]
@@ -4137,14 +4607,14 @@ def _with_resolved_capabilities(payload: Any) -> Any:
         return payload
 
     try:
-        resolved = reasoning_capable(
-            litellm_model_id(kind, name), bool(payload.get("supports_reasoning"))
-        )
+        litellm_id = litellm_model_id(kind, name)
+        resolved = reasoning_capable(litellm_id, bool(payload.get("supports_reasoning")))
+        reads_pdf = pdf_capable(litellm_id)
     except Exception:
         logger.exception("Could not resolve reasoning support for %s/%s", kind, name)
         return payload
 
-    return {**payload, "supports_reasoning": resolved}
+    return {**payload, "supports_reasoning": resolved, "supports_pdf": reads_pdf}
 
 
 def _analyzer_mode() -> bool:
@@ -4263,7 +4733,7 @@ def _start_chat_turn(ticket: stream_registry.StreamTicket, username: str, api_ke
                 message=message,
                 surface=surface,
                 effort=effort,
-                has_files=bool(files),
+                files=files,
                 web_search=web_search,
                 turn_bot=turn_bot,
             ),
@@ -4271,6 +4741,9 @@ def _start_chat_turn(ticket: stream_registry.StreamTicket, username: str, api_ke
     gate = _api_model_gate(surface)
     if gate is not None:
         return gate
+    spend = _spend_verdict(body.get("model_id"))
+    if spend.refusal is not None:
+        return _error(spend.refusal, 409, {"kind": "config"})
 
     conversation, opened_here, error = _open_conversation(
         username, body.get("conversation_id"), message, surface, turn_bot
@@ -4322,6 +4795,7 @@ def _start_chat_turn(ticket: stream_registry.StreamTicket, username: str, api_ke
             reasoning_effort="off" if quick is not None else effort,
             extra_sections=(*history.sections(), *turn_bot.sections()),
             require_vision=agent_attachments.has_image(files),
+            require_pdf=agent_attachments.has_pdf(files),
             num_history_runs=history.runs,
         )
     except builder.AgentBuildError as exc:
@@ -4370,9 +4844,8 @@ def _start_chat_turn(ticket: stream_registry.StreamTicket, username: str, api_ke
     # A text attachment is prompt text and travels inside the message; an image
     # is a media part and travels beside it. Both are what the model sees this
     # turn and what agno replays into every later turn of the conversation.
-    text_block = agent_attachments.prompt_block(files)
     model_input = prompts.with_turn_context(
-        f"{message}\n\n{text_block}" if text_block else message,
+        agent_attachments.with_text_files(message, files),
         now=datetime.now(builder.IST),
         extra_lines=runtime_lines,
     )
@@ -4382,6 +4855,7 @@ def _start_chat_turn(ticket: stream_registry.StreamTicket, username: str, api_ke
         agent,
         model_input,
         images=agent_attachments.images_for_run(files) or None,
+        files=agent_attachments.files_for_run(files) or None,
         conversation_id=conversation_id,
         session_id=session_id,
         user_id=username,
@@ -4391,12 +4865,16 @@ def _start_chat_turn(ticket: stream_registry.StreamTicket, username: str, api_ke
     )
 
     return _stream_response(
-        _announced(history, chunks, quick),
+        _announced(history, chunks, quick, warning=spend.notice),
         recorder,
         conversation_id,
         username,
         ticket,
-        on_recorded=_fold_when_due(conversation_id, body.get("model_id")),
+        on_recorded=_after_api_turn(
+            conversation_id,
+            body.get("model_id"),
+            _noticed_chat(conversation_id, username, turn_bot, body.get("model_id")),
+        ),
         surface=surface,
     )
 
@@ -4442,20 +4920,67 @@ def _announced(
     history: compaction.History | None,
     chunks: Iterable[str],
     quick: quick_model.Quick | None = None,
+    *,
+    warning: str | None = None,
 ) -> Iterator[str]:
     """The turn's frames, after a ``compaction`` frame for a summary the chat has not
-    shown and a ``quick_model`` frame when the quick model answers."""
+    shown, a ``quick_model`` frame when the quick model answers and a warning notice."""
     if history is not None and history.unseen and history.fold_id is not None:
         yield sse(
             Compaction(by=history.by, message_id=history.fold_id, summary=history.summary or "")
         )
     if quick is not None:
         yield sse(QuickModel(model=quick.label))
+    if warning is not None:
+        yield sse(Notice(level=NoticeLevel.WARNING, message=warning))
     yield from chunks
 
 
-def _fold_when_due(conversation_id: int, model_id: Any) -> Callable[[], None]:
-    return lambda: compaction.after_turn(conversation_id, model_id)
+def _spend_verdict(model_id: Any) -> spend_cap.Verdict:
+    """What the monthly spend limit says about an API turn on ``model_id``.
+
+    A model that does not resolve is let through, to be refused by the build
+    with the reason it does not resolve.
+    """
+    if not spend_cap.limited():
+        return spend_cap.Verdict()
+    try:
+        resolved = builder.resolve_model(model_id)
+    except builder.AgentBuildError:
+        return spend_cap.Verdict()
+    return spend_cap.check(resolved.litellm_id)
+
+
+def _noticed_chat(
+    conversation_id: Any, username: str, turn_bot: _TurnBot | None, model_id: Any = None
+) -> memory_notice.Chat | None:
+    if (
+        not isinstance(conversation_id, int)
+        or turn_bot is None
+        or not bots.may_use(turn_bot.bot, memory.TOOLKIT)
+    ):
+        return None
+    return memory_notice.Chat(conversation_id, username, turn_bot.bot.id, model_id)
+
+
+def _after_api_turn(
+    conversation_id: int, model_id: Any, noticed: memory_notice.Chat | None
+) -> Callable[[], None]:
+    def after() -> None:
+        compaction.after_turn(conversation_id, model_id)
+        memory_notice.after_turn(noticed)
+
+    return after
+
+
+def _then_notice(
+    first: Callable[[], None], noticed: memory_notice.Chat | None
+) -> Callable[[], None]:
+    def after() -> None:
+        first()
+        memory_notice.after_turn(noticed)
+
+    return after
 
 
 @dataclass(frozen=True)
@@ -4469,10 +4994,21 @@ class _TurnBot:
     bot: bots.Bot
     model_id: Any
     own_model: int | None = None
+    #: Whose memory of the bot the turn reads; None on a surface with no bots.
+    username: str | None = None
 
     def sections(self) -> tuple[prompts.PromptSection, ...]:
-        section = bots.section(self.bot)
-        return (section,) if section is not None else ()
+        found = [bots.section(self.bot), *self._memory()]
+        return tuple(section for section in found if section is not None)
+
+    def _memory(self) -> tuple[prompts.PromptSection | None, ...]:
+        if self.username is None or not bots.may_use(self.bot, memory.TOOLKIT):
+            return ()
+        return (
+            memory.RULES,
+            learned_skills.index_section(self.username, self.bot.id),
+            memory.notes_section(self.username, self.bot.id),
+        )
 
 
 def _named_bot(username: str, raw: Any):
@@ -4511,9 +5047,9 @@ def _turn_bot(username: str, body: dict, surface: str):
         bot = named
     asked = body.get("model_id")
     if asked in (None, ""):
-        return _TurnBot(bot, bots.model_for(bot, conversation)), None
+        return _TurnBot(bot, bots.model_for(bot, conversation), username=username), None
     own = _whole(asked) if conversation is None else None
-    return _TurnBot(bot, asked, own if own != bot.model_id else None), None
+    return _TurnBot(bot, asked, own if own != bot.model_id else None, username=username), None
 
 
 def _whole(value: Any) -> int | None:
@@ -4564,13 +5100,253 @@ class _EngineAsk:
     message: str
     surface: str
     effort: str | None
-    has_files: bool
+    files: list[agent_attachments.Attachment]
     web_search: bool
     turn_bot: _TurnBot
 
 
 def _engine_refusal(exc: engine_chat.EngineRefusal):
     return _error(exc.sentence, exc.status, {"kind": exc.kind})
+
+
+class _TurnCancel:
+    """Stops whichever run answers an engine chat's turn: the engine's, or the backup's once
+    it has begun."""
+
+    def __init__(self, run: engine_run.EngineRun | None = None) -> None:
+        self.run = run
+        self.backup_run_id: str | None = None
+
+    def __call__(self, run_id: str | None) -> None:
+        if self.backup_run_id is not None:
+            _cancel_api_run(self.backup_run_id)
+        elif self.run is not None:
+            self.run.cancel(page_left=True)
+        else:
+            _cancel_api_run(run_id)
+
+
+_WIRE_TYPE = re.compile(r'data: \{"type": ?"([a-z_]+)"')
+#: Frames that show the engine began answering: past them a failure is the engine's to report.
+_ANSWERING = frozenset({"token", "reasoning", "tool_start", "viz", "ui", "engine_request"})
+
+
+def _wire_type(chunk: str) -> str | None:
+    found = _WIRE_TYPE.match(chunk)
+    return found.group(1) if found else None
+
+
+def _backup_failure(chunk: str) -> str | None:
+    """The engine's sentence when ``chunk`` is an error the backup answers, else None."""
+    try:
+        frame = json.loads(chunk[len("data: ") :])
+    except ValueError:
+        return None
+    if not isinstance(frame, dict) or frame.get("kind") not in backup_model.CAUSES:
+        return None
+    return str(frame.get("message") or "")
+
+
+def _engine_or_backup(
+    chunks: Iterable[str], answer_instead: Callable[[str, list[str]], Iterator[str]]
+) -> Iterator[str]:
+    """The engine's frames, until it fails with a usage limit or a sign-out before it
+    answered anything; then the backup's answer instead of that failure."""
+    answered = False
+    held: list[str] = []
+    reason: str | None = None
+    for chunk in chunks:
+        if not answered:
+            kind = _wire_type(chunk)
+            if kind in _ANSWERING:
+                answered = True
+            elif kind == "error" and reason is None:
+                reason = _backup_failure(chunk)
+                if reason is not None:
+                    held.append(chunk)
+                    continue
+            elif kind == "done" and reason is not None:
+                held.append(chunk)
+                continue
+        yield chunk
+    if reason is not None:
+        yield from answer_instead(reason, held)
+
+
+def _backup_chunks(
+    backup: backup_model.Backup,
+    reason: str,
+    held: list[str],
+    start: Callable[[], Iterator[str]],
+    cancel: _TurnCancel,
+) -> Iterator[str]:
+    """The backup's answer, under a frame saying why; the engine's own failure when the
+    backup cannot start. The backup's ``start`` frame is kept back: the turn already has one."""
+    try:
+        chunks = start()
+    except builder.AgentBuildError as exc:
+        logger.info("The backup model could not answer: %s", exc)
+        yield from held
+        return
+    except Exception:
+        logger.exception("The backup model could not start")
+        yield from held
+        return
+    yield sse(backup.frame(reason))
+    for chunk in chunks:
+        if _wire_type(chunk) == "start":
+            started = json.loads(chunk[len("data: ") :])
+            cancel.backup_run_id = str(started.get("run_id") or "") or None
+            continue
+        yield chunk
+
+
+def _backup_run(
+    username: str,
+    api_key: str,
+    body: dict,
+    ask: _EngineAsk,
+    conversation_id: int,
+    backup: backup_model.Backup,
+    *,
+    before: int | str | None,
+) -> Callable[[int | str], Iterator[str]]:
+    """Build the backup's run for this message; the result streams it for the stored question.
+
+    Args:
+        before: The stored question, when it is already stored, left out of the
+            history the backup reads.
+
+    Raises:
+        builder.AgentBuildError: The backup cannot take this message: a PDF or an
+            image it does not read, a model that no longer resolves, or the monthly
+            spend limit.
+    """
+    if _spend_verdict(backup.row_id).refusal is not None:
+        raise builder.AgentBuildError("The monthly spend limit is reached")
+    viz_sink = viz_sink_module.new_sink()
+    context = bots.scoped(
+        _build_context(
+            username,
+            api_key,
+            {**body, "model_id": backup.row_id},
+            conversation_id,
+            ask.surface,
+            ask.message,
+            viz_sink=viz_sink,
+            web_search=ask.web_search,
+        ),
+        ask.turn_bot.bot,
+    )
+    history = backup_model.history_section(conversation_id, before=before)
+    session_id = f"backup-{uuid.uuid4().hex}"
+    agent = builder.build_agent(
+        replace(context, trading_enabled=False),
+        model_id=backup.row_id,
+        session_id=session_id,
+        extra_sections=(*((history,) if history else ()), *ask.turn_bot.sections()),
+        require_vision=agent_attachments.has_image(ask.files),
+        require_pdf=agent_attachments.has_pdf(ask.files),
+    )
+    model_input = prompts.with_turn_context(
+        agent_attachments.with_text_files(ask.message, ask.files),
+        now=datetime.now(builder.IST),
+    )
+
+    def stream(user_message_id: int | str) -> Iterator[str]:
+        return agent_stream.stream_run(
+            agent,
+            model_input,
+            images=agent_attachments.images_for_run(ask.files) or None,
+            files=agent_attachments.files_for_run(ask.files) or None,
+            conversation_id=conversation_id,
+            session_id=session_id,
+            user_id=username,
+            model=_model_id_of(agent),
+            tool_frames=viz_sink_module.frame_hook(viz_sink),
+            user_message_id=user_message_id,
+        )
+
+    return stream
+
+
+def _signed_out_backup(
+    ticket: stream_registry.StreamTicket,
+    username: str,
+    api_key: str,
+    body: dict,
+    row: agent_db.AgProviderModel,
+    ask: _EngineAsk,
+    conversation: Any,
+    reason: str,
+):
+    """Answer with the backup when the engine is known to be signed out before the turn.
+
+    None when no backup is chosen or it cannot take this message: the route then
+    refuses as the engine did.
+    """
+    backup = backup_model.chosen()
+    if backup is None:
+        return None
+    opened_here = conversation is None
+    if conversation is None:
+        conversation, _opened, error = _open_conversation(
+            username, None, ask.message, "chat", ask.turn_bot
+        )
+        if error:
+            return error
+    conversation_id = conversation.id
+    if live_turns.busy(conversation_id, username):
+        return _error(engine_run.BUSY, 409, {"kind": engine_chat.ERROR_KIND_BUSY})
+    try:
+        stream = _backup_run(username, api_key, body, ask, conversation_id, backup, before=None)
+    except builder.AgentBuildError as exc:
+        logger.info("The backup model could not answer: %s", exc)
+        _discard_empty_conversation(opened_here, conversation_id, username)
+        return None
+    try:
+        stored_user, _store_error = engine_chat.admit_backup_turn(
+            row,
+            conversation_id,
+            lambda: agent_db.add_message(
+                conversation_id,
+                "user",
+                ask.message,
+                notices=_run_options_notice(
+                    ask.effort, [], ask.web_search, agent_attachments.stored_metadata(ask.files)
+                ),
+            ),
+        )
+    except engine_chat.EngineRefusal as exc:
+        _discard_empty_conversation(opened_here, conversation_id, username)
+        return _engine_refusal(exc)
+    except Exception:
+        logger.exception("Could not pin conversation %s for the backup model", conversation_id)
+        stored_user = None
+    if stored_user is None:
+        _discard_empty_conversation(opened_here, conversation_id, username)
+        return _error("OpenAlgo could not save your message. Try again.", 500)
+    if not conversation.title:
+        agent_db.update_conversation(conversation_id, username, title=ask.message[:80])
+    chunks = stream(stored_user.get("id") or "")
+    cancel = _TurnCancel()
+
+    def announced() -> Iterator[str]:
+        for chunk in chunks:
+            yield chunk
+            if _wire_type(chunk) == "start":
+                cancel.backup_run_id = json.loads(chunk[len("data: ") :]).get("run_id") or None
+                yield sse(backup.frame(reason))
+
+    return _stream_response(
+        announced(),
+        _TurnRecorder(),
+        conversation_id,
+        username,
+        ticket,
+        surface=ask.surface,
+        cancel=cancel,
+    )
 
 
 def _engine_chat_turn(
@@ -4583,8 +5359,8 @@ def _engine_chat_turn(
 ):
     """A chat turn on an engine row: every refusal, the bridge, the claim, then the stream.
 
-    Refused before the response opens: another surface or an attachment (400
-    ``input``), an engine that is off, untested, changed since its safety
+    Refused before the response opens: another surface (400 ``input``), an
+    engine that is off, untested, changed since its safety
     Test, missing, outdated or signed out (400 ``config``), a conversation
     that runs on something else (409), a turn already running in it (409) and
     full engine slots (429). The turn's bridge is opened here with the chat's
@@ -4604,10 +5380,16 @@ def _engine_chat_turn(
         turn = engine_chat.check_turn(
             row,
             surface=ask.surface,
-            has_attachments=ask.has_files,
             conversation_id=conversation.id if conversation is not None else None,
+            files=ask.files,
         )
     except engine_chat.EngineRefusal as exc:
+        if exc.kind == ErrorKind.SIGNED_OUT:
+            backed = _signed_out_backup(
+                ticket, username, api_key, body, row, ask, conversation, exc.sentence
+            )
+            if backed is not None:
+                return backed
         return _engine_refusal(exc)
     except Exception:
         logger.exception("Could not check the engine turn for model %s", row.id)
@@ -4637,21 +5419,29 @@ def _engine_chat_turn(
         ask.turn_bot.bot,
     )
     quick = quick_model.for_engine(
-        turn.spec, turn.target.model, ask.message, None if opened_here else conversation_id
+        turn.spec,
+        turn.target.model,
+        ask.message,
+        None if opened_here else conversation_id,
+        attachments=len(ask.files),
     )
     try:
         effort = None if quick is not None else engine_chat.effort_for(turn, ask.effort, row)
         sign_in_command = _engine_sign_in_command(turn.spec.kind)
         tools = engine_chat.open_tools(context, turn.spec, orders=quick is None)
         tools = replace(tools, sections=(*tools.sections, *ask.turn_bot.sections()))
+        handed_over = (
+            "" if opened_here else backup_model.carryover(conversation_id, turn.spec.title)
+        )
         run = engine_chat.claim(
             turn,
             conversation_id=conversation_id,
-            message=ask.message,
+            message=handed_over + ask.message,
             effort=effort,
             sign_in_command=sign_in_command,
             tools=tools,
             model=quick.model if quick is not None else None,
+            files=ask.files,
         )
     except engine_chat.EngineRefusal as exc:
         _discard_empty_conversation(opened_here, conversation_id, username)
@@ -4663,22 +5453,52 @@ def _engine_chat_turn(
 
     try:
         stored_user, _store_error = agent_db.add_message(
-            conversation_id, "user", ask.message, notices=_run_options_notice(ask.effort, [], True)
+            conversation_id,
+            "user",
+            ask.message,
+            notices=_run_options_notice(
+                ask.effort, [], True, agent_attachments.stored_metadata(ask.files)
+            ),
         )
         if stored_user is None:
             run.abandon()
             _discard_empty_conversation(opened_here, conversation_id, username)
             return _error("OpenAlgo could not save your message. Try again.", 500)
-        run.set_question(stored_user.get("id") or "")
+        user_message_id = stored_user.get("id") or ""
+        run.set_question(user_message_id)
+        cancel = _TurnCancel(run)
+        chunks: Iterable[str] = agent_stream.stream_engine_turn(run)
+        backup = backup_model.chosen()
+        if backup is not None:
+            chunks = _engine_or_backup(
+                chunks,
+                lambda reason, held: _backup_chunks(
+                    backup,
+                    reason,
+                    held,
+                    lambda: _backup_run(
+                        username,
+                        api_key,
+                        body,
+                        ask,
+                        conversation_id,
+                        backup,
+                        before=user_message_id,
+                    )(user_message_id),
+                    cancel,
+                ),
+            )
         response = _stream_response(
-            _announced(None, agent_stream.stream_engine_turn(run), quick),
+            _announced(None, chunks, quick),
             _TurnRecorder(),
             conversation_id,
             username,
             ticket,
-            on_recorded=run.recorded,
+            on_recorded=_then_notice(
+                run.recorded, _noticed_chat(conversation_id, username, ask.turn_bot)
+            ),
             surface=ask.surface,
-            cancel=lambda _run_id: run.cancel(page_left=True),
+            cancel=cancel,
         )
     except BaseException:
         run.abandon()
@@ -4832,7 +5652,11 @@ def _chat_confirm_body(ticket: stream_registry.StreamTicket):
         conversation_id,
         username,
         ticket,
-        on_recorded=_fold_when_due(conversation_id, turn_bot.model_id),
+        on_recorded=_after_api_turn(
+            conversation_id,
+            turn_bot.model_id,
+            _noticed_chat(conversation_id, username, turn_bot, turn_bot.model_id),
+        ),
         surface=surface,
     )
 

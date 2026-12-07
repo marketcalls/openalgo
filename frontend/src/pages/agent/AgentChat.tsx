@@ -82,6 +82,7 @@ import {
 } from '@/api/agent'
 import { BotAvatar } from '@/components/agent/BotAvatar'
 import { BotPanel } from '@/components/agent/BotPanel'
+import { MemoryPanel } from '@/components/agent/MemoryPanel'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { ContextReadingPill } from '@/components/agent/ContextReading'
 import { ConversationSidebar } from '@/components/agent/ConversationSidebar'
@@ -94,12 +95,14 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { prefillComposer } from '@/lib/agent/composer'
 import { contextReading, showsContext } from '@/lib/agent/context'
+import { useComposerCommands } from '@/lib/agent/composerCommands'
 import { conversationPin } from '@/lib/agent/engines'
-import { hydrateMessages } from '@/lib/agent/hydrate'
-import { type AgentMessage, compactionMessage, useAgentStream } from '@/lib/agent/useAgentStream'
+import { hydrateCompaction, hydrateMessages } from '@/lib/agent/hydrate'
+import type { MemoryBot } from '@/lib/agent/memory'
+import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
 import { useChatQueue } from '@/lib/agent/useChatQueue'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
-import { usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
+import { useFocusMessage, usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import type { VoiceController, VoiceTranscriptLine } from '@/lib/agent/voice'
 import { cn } from '@/lib/utils'
 
@@ -139,6 +142,7 @@ export default function AgentChat() {
   /** The chat's own model, or the one picked for a new chat; null follows its bot. */
   const [chatModel, setChatModel] = useState<number | null>(null)
   const [editing, setEditing] = useState<{ bot: Bot | null } | null>(null)
+  const [memoryOf, setMemoryOf] = useState<MemoryBot | null>(null)
   const [modelError, setModelError] = useState<string | null>(null)
   const [routeError, setRouteError] = useState<string | null>(null)
   // Per turn, not persisted: effort belongs to the question being asked. The
@@ -357,7 +361,7 @@ export default function AgentChat() {
     void compactConversation(conversationId, chatModel)
       .then((row) => {
         if (conversationIdRef.current !== conversationId) return
-        appendCompaction(compactionMessage(row.id, 'manual', row.content))
+        appendCompaction(hydrateCompaction(row))
       })
       .catch((cause) => {
         setCompactError(agentErrorMessage(cause, 'Could not summarize this chat'))
@@ -366,6 +370,9 @@ export default function AgentChat() {
   }, [appendCompaction, chatModel, compacting, conversationId, running])
 
   usePinNewestQuestion(threadRef, messages)
+  const [foundMessage, setFoundMessage] = useState<number | null>(null)
+  const clearFound = useCallback(() => setFoundMessage(null), [])
+  useFocusMessage(threadRef, messages, foundMessage, clearFound)
 
   /**
    * The web-search switch as the last sent turn had it.
@@ -375,6 +382,15 @@ export default function AgentChat() {
    * conversation the operator had turned it off for.
    */
   const lastWebSearch = useRef(true)
+
+  const commands = useComposerCommands({
+    conversationId,
+    running,
+    reading,
+    onCompact: handleCompact,
+  })
+  const shownReading =
+    reading !== null && (showsContext(reading) || commands.contextAsked) ? reading : null
 
   const handleSend = useCallback(
     (text: string, turn: ComposerTurn) => {
@@ -519,6 +535,7 @@ export default function AgentChat() {
     reopen: reopenChat,
     send,
     stop,
+    steers: threadEngine !== null,
   })
   const { queue: queueNext, remove: removeQueued } = waiting
   const tradingEnabled = settings.data?.data.trading_enabled ?? false
@@ -535,6 +552,16 @@ export default function AgentChat() {
     [effort, queueNext, tradingEnabled]
   )
 
+  const answerable = !running || conversationId !== null
+  const handleAnswer = useCallback(
+    (text: string) => {
+      const turn = { webSearch: lastWebSearch.current }
+      if (running) handleQueue(text, turn)
+      else handleSend(text, { ...turn, attachments: [] })
+    },
+    [handleQueue, handleSend, running]
+  )
+
   const handleEditQueued = useCallback(
     (item: QueuedMessage) => {
       removeQueued(item)
@@ -544,8 +571,9 @@ export default function AgentChat() {
   )
 
   const handleSelectConversation = useCallback(
-    (id: number, loaded: AgentMessage[], conversation: Conversation) => {
+    (id: number, loaded: AgentMessage[], conversation: Conversation, focus?: number) => {
       showConversation(id, loaded, conversation)
+      setFoundMessage(focus ?? null)
       navigate(`/agent/c/${id}`)
     },
     [navigate, showConversation]
@@ -652,7 +680,16 @@ export default function AgentChat() {
         answering={running}
         onNewChat={handleNewChat}
         onSelect={handleSelectConversation}
+        onFocusMessage={setFoundMessage}
         onEditBot={(edited) => setEditing({ bot: edited })}
+        onOpenMemory={setMemoryOf}
+      />
+      <MemoryPanel
+        open={memoryOf !== null}
+        bot={memoryOf}
+        onOpenChange={(open) => {
+          if (!open) setMemoryOf(null)
+        }}
       />
       <BotPanel
         open={editing !== null}
@@ -690,12 +727,12 @@ export default function AgentChat() {
             )}
           </h1>
           <div className="ml-auto flex min-w-0 items-center gap-3">
-            {showsContext(reading) && (
+            {shownReading && (
               <ContextReadingPill
-                reading={reading}
+                reading={shownReading}
                 busy={running}
                 pending={compacting}
-                onCompact={threadEngine ? undefined : handleCompact}
+                onCompact={handleCompact}
                 className="hidden sm:flex"
               />
             )}
@@ -785,6 +822,11 @@ export default function AgentChat() {
                         ? handleRetry
                         : undefined
                     }
+                    onAnswer={
+                      answerable && message.role === 'assistant' && index === messages.length - 1
+                        ? handleAnswer
+                        : undefined
+                    }
                     busy={running}
                     engineTitle={threadEngineTitle}
                   />
@@ -810,12 +852,12 @@ export default function AgentChat() {
                 </AlertDescription>
               </Alert>
             )}
-            {showsContext(reading) && (
+            {shownReading && (
               <ContextReadingPill
-                reading={reading}
+                reading={shownReading}
                 busy={running}
                 pending={compacting}
-                onCompact={threadEngine ? undefined : handleCompact}
+                onCompact={handleCompact}
                 className="w-fit sm:hidden"
               />
             )}
@@ -827,6 +869,7 @@ export default function AgentChat() {
             <QueuedMessages
               items={waiting.items}
               running={running}
+              steers={threadEngine !== null}
               error={waiting.error}
               onRemove={removeQueued}
               onEdit={handleEditQueued}
@@ -836,6 +879,8 @@ export default function AgentChat() {
               onSend={handleSend}
               onStop={handleStop}
               onQueue={conversationId === null ? undefined : handleQueue}
+              steers={threadEngine !== null}
+              onCommand={commands.handleCommand}
               running={running}
               disabled={compacting}
               // The same row the picker is showing, so the attach control and

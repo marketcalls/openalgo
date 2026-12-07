@@ -27,6 +27,7 @@ import {
   getWebSearchConfig,
   listModels,
 } from '@/api/agent'
+import { BackupModelRow } from '@/components/agent/config/BackupModelRow'
 import { ChatGptSubscriptionPanel } from '@/components/agent/config/ChatGptSubscriptionPanel'
 import { chatGptPanelState } from '@/components/agent/config/chatGptSignIn'
 import { EngineRows } from '@/components/agent/config/EnginesPanel'
@@ -40,7 +41,9 @@ import {
   voiceStatus,
   webSearchStatus,
 } from '@/components/agent/config/settingsStatus'
+import { MemoryNoticeRow } from '@/components/agent/config/MemoryNoticeRow'
 import { QuickModelRow } from '@/components/agent/config/QuickModelRow'
+import { SpendLimitRow } from '@/components/agent/config/SpendLimitRow'
 import { TradingRow } from '@/components/agent/config/TradingRow'
 import { VoicePanel } from '@/components/agent/config/VoicePanel'
 import { WebSearchPanel } from '@/components/agent/config/WebSearchPanel'
@@ -111,6 +114,9 @@ function AiGroup() {
       </SettingsItem>
       <EngineRows />
       <QuickModelRow />
+      <MemoryNoticeRow />
+      <BackupModelRow />
+      <SpendLimitRow />
     </SettingsGroup>
   )
 }

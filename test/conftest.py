@@ -89,6 +89,18 @@ def _device_settings_read_afresh():
         module._reset_for_tests()
 
 
+@pytest.fixture
+def rollover_half_a_day_away(monkeypatch):
+    """The daily session rollover twelve hours from now, so a sign-in stamped
+    with the real clock lasts the whole test."""
+    from datetime import datetime, timedelta
+
+    import pytz
+
+    later = datetime.now(pytz.timezone("Asia/Kolkata")) + timedelta(hours=12)
+    monkeypatch.setenv("SESSION_EXPIRY_TIME", later.strftime("%H:%M"))
+
+
 @pytest.fixture(autouse=True)
 def _free_the_broker_login_slot():
     """A test that stops while a login holds the broker slot must not refuse the next one's.

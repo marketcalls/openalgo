@@ -61,6 +61,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { BOT_COLORS, type BotColor, isBotColor } from '@/lib/agent/botColors'
 import { cn } from '@/lib/utils'
 import { BotAvatar } from './BotAvatar'
+import { BotHistory } from './BotHistory'
 
 /** The server's caps, so the form refuses what the route would. */
 const BOT_LIMITS = { name: 80, description: 300, instructions: 6000 } as const
@@ -116,6 +117,7 @@ interface Draft {
   toolkits: string[] | null
   connectors: string[] | null
   mayTrade: boolean
+  paper: boolean
 }
 
 function draftOf(bot: Bot | null): Draft {
@@ -129,6 +131,7 @@ function draftOf(bot: Bot | null): Draft {
     toolkits: bot?.toolkits ?? null,
     connectors: bot?.connectors ?? null,
     mayTrade: bot?.may_trade ?? false,
+    paper: bot?.paper ?? false,
   }
 }
 
@@ -143,6 +146,7 @@ function valuesOf(draft: Draft): BotValues {
     toolkits: draft.toolkits,
     connectors: draft.connectors,
     may_trade: draft.mayTrade,
+    paper: draft.paper,
   }
 }
 
@@ -218,6 +222,13 @@ function BotForm({ bot, onClose, onSaved, onDeleted }: BotFormProps) {
         <IdentityFields draft={draft} set={set} name={name} />
         <ModelFields draft={draft} set={set} />
         <ScopeFields draft={draft} set={set} toolkits={listing.data?.toolkits ?? []} />
+        {bot !== null && (
+          <BotHistory
+            botId={bot.id}
+            instructions={draft.instructions}
+            onUse={(text) => set('instructions', text)}
+          />
+        )}
         {error && (
           <p className="flex items-start gap-1.5 text-sm leading-relaxed text-destructive">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
@@ -405,6 +416,7 @@ function ScopeFields({ draft, set, toolkits }: FieldsProps & { toolkits: BotTool
   const toolsId = useId()
   const connectorsId = useId()
   const tradeId = useId()
+  const paperId = useId()
   const connectors = useQuery({ queryKey: mcpQueryKeys.list(), queryFn: getMcpConnectors })
   const connectorRows = (connectors.data?.servers ?? []).map((item) => ({
     key: item.key,
@@ -447,6 +459,21 @@ function ScopeFields({ draft, set, toolkits }: FieldsProps & { toolkits: BotTool
           id={tradeId}
           checked={draft.mayTrade}
           onCheckedChange={(checked) => set('mayTrade', checked)}
+        />
+      </div>
+
+      <div className="flex items-start justify-between gap-4">
+        <div className="space-y-0.5">
+          <Label htmlFor={paperId}>Trade on paper</Label>
+          <p className="text-[11px] leading-relaxed text-muted-foreground">
+            Its orders go to the sandbox with virtual funds, and it reads the sandbox's funds,
+            positions and orders, even while the platform trades live.
+          </p>
+        </div>
+        <Switch
+          id={paperId}
+          checked={draft.paper}
+          onCheckedChange={(checked) => set('paper', checked)}
         />
       </div>
     </>

@@ -8,6 +8,241 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: a bot learns how you want a task done
+
+- **Tell a bot how you want a kind of task done** ("when you plan an options
+  trade, size it from the stop first and end with the max loss") and it keeps
+  that as a skill, in your words, then reads it before doing that task again.
+  A later correction changes the same skill rather than adding another.
+- **The memory sheet lists each bot's skills.** Open one to read its rules,
+  delete it, or undo the bot's latest change.
+- A skill is your rules for doing a task, never an order to act: it cannot
+  place, change or cancel an order on its own.
+- **Fixed:** a bot whose tool list left out the skills tools was still taught
+  the OpenScript and Flow skills in its prompt.
+
+### Agent: a bot keeps the history of its edits
+
+- **The bot editor shows a History** of every save: what each one changed, such
+  as its name, model, tools or trading switch, newest first.
+- **Earlier instructions come back.** Each instructions change keeps the
+  earlier version whole. Open it and put it back in the editor, then save it
+  like any edit, which the history keeps too.
+- A version that held a key or password is kept masked, and is shown but
+  never put back.
+
+### Agent: a bot can notice what you tell it about yourself
+
+- **Switch on "Notice lasting facts in chats"** under AI in Agent settings and,
+  after every six messages you send in a chat, a model reads them and keeps the
+  lasting facts you stated about yourself, such as how you trade or how you
+  want answers, in that bot's memory. Each is marked noticed, and Undo on the
+  memory sheet takes it back.
+- **Only your own words count.** A fact is kept only when a message you sent
+  states it word for word, so a tool result, a web page or the bot's own answer
+  never puts anything in memory, and nothing you asked it to forget comes back.
+- **Off by default.** Each read is a model call you did not ask for, billed
+  like an answer, on the quick model when you have one, and counted in the
+  month's usage.
+
+### Agent: a bot recalls your earlier chats with it
+
+- **Ask about something from an earlier chat** ("what did we decide about the
+  BANKNIFTY strangle?") and the bot searches its other chats with you and the
+  older entries of its memory, then answers with where it found it. The search
+  step shows exactly what it recalled.
+- **Forgetting reaches old chats too.** When you ask a bot to forget
+  something, its searches leave out every passage that names it. The memory
+  sheet lists what it forgot, with a button to stop forgetting each.
+- Nothing is searched on a message that does not need it, so recall adds no
+  cost to the rest of the chat.
+
+### Agent: each bot remembers what you ask it to
+
+- **Ask a bot to remember something and it keeps it** across all your chats
+  with it, as one dated line, and confirms in a line. Ask it to forget, and the
+  lines that name it go. A fact that changes replaces the old one.
+- **Each bot has its own memory**, the built-in one too. The Memory button
+  beside a bot in the chat sidebar shows the notes, lets you edit them, and
+  lists every change with Undo on the latest.
+- It never keeps a price, a position or a balance, nor text from a web page, a
+  file or a tool result, and it masks keys. A bot whose tool list leaves out
+  memory has none.
+
+### Agent: a bot can trade on paper
+
+- **A bot can be set to trade on paper.** Its orders go to the sandbox with
+  virtual funds, and it reads the sandbox's funds, positions and orders, even
+  while the platform trades live. Every other bot keeps following the
+  platform's mode. Off by default.
+- The bot's approval cards and answers say the order is on paper.
+- The sandbox keeps filling a paper bot's orders and squaring off its positions
+  when analyzer mode is off.
+
+### Agent: the duplicate-order check spans chats
+
+- **An order identical to one another chat sent a moment ago is refused.** The
+  duplicate-order window (10 seconds by default) used to hold within one chat
+  only; now two chats, or a chat and an engine, asking for the same order
+  inside it send it once. The refusal says it came from another chat.
+- A paper order and the same order on the broker are not duplicates of each
+  other.
+
+### Agent: a backup model for engine chats
+
+- **Agent settings can name a backup model.** When Claude Code or Codex has
+  reached its plan's usage limit, or is signed out, the backup answers the
+  message in the same chat, reading the chat so far. Its answer names it and
+  says why, and it is offered no order tools. Off by default.
+- The next message tries the engine again, and the engine is told what the
+  backup answered meanwhile.
+- **A usage limit now reads as one**, with the reset time the engine gave,
+  instead of a general error.
+
+### Agent: a notice for a repeated call, and an end to a silent reply
+
+- **A reply that calls the same tool with the same input again and again now
+  says so** at the 5th, 10th and 20th time, naming the call, so you can Stop a
+  model that is stuck.
+- **A reply that sends nothing for 10 minutes is stopped** and says so, or after
+  30 minutes while one of its tools is still running. A reply waiting for you
+  to approve an order is never stopped this way.
+
+### Agent: read a link with no key
+
+- **The agent can open a page with no Firecrawl or TinyFish key.** When no
+  keyed provider reads the page, it is read from this server. As before, only a
+  page you wrote or a search returned is opened.
+- This server connects only to public internet addresses, checked after every
+  name lookup and on every redirect, so a link cannot reach your own network.
+- A switch under Web search in the agent settings turns it off. A PDF link is
+  answered with how to attach the file, so the model can read it whole.
+
+### Agent: a monthly spend limit for API models
+
+- **Agent settings has a monthly spend limit**, in US dollars, with this
+  month's spend beside it. Once the month's spend on API models billed per
+  token reaches it, a new message to one of them is refused with the figures
+  and the day the limit resets. An answer already running finishes.
+- ChatGPT plan models and engines are not counted and keep answering.
+- At 80% of the limit, the next answer opens with a warning, once a month.
+- Off by default. Months follow India time.
+
+### Agent: attach PDF files
+
+- **PDFs** can be attached in an API chat on a model that reads them (GPT-4o,
+  GPT-4.1, GPT-5, o3, Claude and Gemini models among them) and in a Claude Code
+  chat. The model reads the PDF itself, tables and charts included; OpenAlgo
+  does not turn it into text first.
+- **A PDF is sent only with the message it was attached to.** Later messages
+  in the chat say it was attached earlier, so the model asks for it again
+  rather than paying for the same pages on every turn.
+- A model that cannot read PDFs, and Codex, refuse one by name before the
+  message is sent. A password-protected PDF is refused with how to fix it.
+
+### Agent: a usage ledger that keeps what the agent spent
+
+- **Every answer and every summary of earlier turns is recorded** with its
+  tokens and cost, in a ledger that stays when a chat is deleted or edited.
+  `GET /agent/api/usage` reports this month (IST): the money metered models
+  cost, and the tokens of plan and engine turns, which cost nothing per token.
+- **An answer resumed after an order approval no longer counts the tokens
+  used before the pause again.** Its usage line now shows only what the
+  resumed part used.
+
+### Agent: save a chart or card as a PNG or PDF
+
+- **Every chart and card in an agent chat** can be saved from the download
+  button in its corner: as a PNG, or as a one-page PDF the size of the card.
+  Candle charts and 3D surfaces are saved exactly as they are drawn.
+
+### Agent: attach Word, Excel and zip files
+
+- **Word, Excel and zip files** can be attached in any chat, API or engine.
+  OpenAlgo reads their text on the server: a Word file's paragraphs and
+  tables, every sheet of a workbook as CSV with dates shown as dates, and a
+  zip's file list with its small text files. Up to 20,000 characters of each
+  file are read, and the model is told when a file was cut short.
+- **Models that cannot read images** now take text, Word, Excel and zip files;
+  only an image is refused, with the reason.
+- An old `.doc` or `.xls`, or a password-protected file, is refused with how to
+  save it so it can be read.
+
+### Agent: attach images and text files in Claude Code and Codex chats
+
+- **Engine chats take files** as API chats do: up to four images or text
+  files, 4 MB each. Claude Code and Codex see the images and read the text
+  files with your message.
+- **A message with a file stays on the model you chose**, even when the quick
+  model is on.
+
+### Agent: Compact now in engine chats
+
+- **Claude Code and Codex chats** can be compacted on demand, from the context
+  reading's Compact now or a bare `/compact`, as API chats can. The engine
+  writes the summary and keeps it in its own session; the chat shows where it
+  was condensed. It can take a minute or more, and a compaction that fails
+  leaves the chat as it was.
+
+### Agent: engine chats show how full their context is
+
+- **Claude Code and Codex chats** now show the context reading API chats have:
+  how much of the model's window the conversation fills, from half full, and a
+  warning from 80%. Claude Code reports the window per model (1,000,000 tokens
+  for the current models), so the share is the CLI's own.
+- **Type `/context`** to see the reading at any time, and **`/compact`** to
+  condense an API chat now. Only the bare word is a command; `/compact` with
+  words after it is sent to the model as you typed it.
+
+### Agent: it asks with buttons when the decision is yours
+
+- **When the choice is yours**, such as which expiry, how much or which of two
+  plans, the agent asks with a card of questions, its likely answers as buttons
+  and room for your own words.
+- **One tap answers a single question**; several questions are answered
+  together with Send. A reply typed in the box answers the card too.
+- **Your answer is your next message**, so a reloaded chat shows the card and
+  what you chose.
+
+### Agent: find anything you asked or were told in past chats
+
+- **A search box above the bots** finds a question or an answer in any of your
+  chats, newest first, with the words around it and the match marked.
+- **Choosing a result opens that chat on that message**, even one far back in
+  a long chat, and outlines it for a moment.
+- **Escape clears the search** and brings the bots back.
+
+### Agent: API chats send a third less in tool definitions
+
+An API model chat sent the definition of every tool with every model request:
+84,507 characters for 53 tools with trading and web search on, more than three
+times its system prompt. It now lists 37 and reaches the other 16 by name.
+
+- **Listed whole:** the tools most trading questions call first (quotes,
+  history, positions, holdings, funds, the order book, `place_order` and the
+  rest), every tool the prompt tells the model to call (indicators, scans,
+  streams and the charts among them), and every tool that asks you before it
+  runs.
+- **Reached by name:** the others are one line each in `describe_tools`, which
+  answers their full schemas, and `call_tool` runs one. The chat shows the
+  tool it ran, not `call_tool`.
+- **Measured:** 58,561 characters of tool definitions per request instead of
+  84,507, 31% less on every model call of a turn.
+- **Unchanged:** chart and voice chats, and engine chats. On Codex the same
+  directory saved nothing: codex-cli already keeps tool schemas out of each
+  request, and the lookups added 14% input over the benchmark.
+
+### Agent: Claude Code and Codex take your message mid-answer
+
+- **On a Claude Code or Codex chat, Enter while it answers sends your message
+  into that answer**, as their own terminals do. It reads it before its next
+  step, and the chat shows the answer so far, your message, then the answer
+  to it.
+- **Send now on a waiting message does the same**, without stopping the
+  answer. API model chats still stop the answer for it.
+- **A message the engine cannot take keeps waiting** and is sent when the
+  answer ends.
+
 ### Agent: type the next question while an answer runs
 
 - **Enter while an answer runs keeps your message** above the box, and it is

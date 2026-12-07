@@ -14,7 +14,7 @@ from typing import Any
 
 from database import agent_db
 from services.agent import settings, turn_route
-from services.agent.catalog import get_model_meta
+from services.agent.catalog import input_window
 from services.agent.engines import models as engine_models
 from services.agent.engines.spec import EngineSpec
 from utils.logging import get_logger
@@ -48,8 +48,8 @@ def _positive(value: Any) -> int | None:
 def _signals(conversation_id: int | None) -> turn_route.Signals | None:
     """What the last answer says about the next message; None when it cannot be told.
 
-    An engine's usage gives no last call, only the turn's sum over its model
-    calls, which is never less than the last call: the size is then that sum.
+    An answer whose usage names no last model call is sized by its turn's sum
+    over its model calls, which is never less than the last call.
     """
     if conversation_id is None:
         return turn_route.NO_SIGNALS
@@ -73,23 +73,19 @@ def _signals(conversation_id: int | None) -> turn_route.Signals | None:
     return turn_route.Signals(bool(tools), used) if used is not None else None
 
 
-def _window(model: str) -> int | None:
-    try:
-        meta = get_model_meta(model)
-    except Exception:
-        logger.exception("Could not read the context window of %s", model)
-        return None
-    window = meta.max_input_tokens if meta is not None else None
-    return window if isinstance(window, int) and window > 0 else None
-
-
 def for_engine(
-    spec: EngineSpec, current: str | None, message: str, conversation_id: int | None
+    spec: EngineSpec,
+    current: str | None,
+    message: str,
+    conversation_id: int | None,
+    *,
+    attachments: int = 0,
 ) -> Quick | None:
     """The engine's quick model for this message, or None to keep ``current``.
 
     None for a row on the engine's own default (``current`` empty): its next
     message names no model, so a resumed session could stay on the quick one.
+    ``attachments`` counts the files riding with the message.
     """
     if not current or not settings.is_quick_model_enabled():
         return None
@@ -101,8 +97,9 @@ def for_engine(
         message,
         current=current,
         options=[model.id for model in known],
+        attachments=attachments,
         signals=signals,
-        window_of=_window,
+        window_of=input_window,
     )
     if route.quick is None:
         return None
@@ -145,7 +142,7 @@ def for_api(
         options=list(by_name),
         attachments=attachments,
         signals=signals,
-        window_of=_window,
+        window_of=input_window,
     )
     if route.quick is None:
         return None
@@ -164,6 +161,6 @@ def for_summary(current: Any, prompt_chars: int) -> int | None:
     by_name = _rows_like(current)
     quick = turn_route.fast_model(by_name, str(current.model_name))
     tokens = math.ceil(prompt_chars / CHARS_PER_TOKEN)
-    if quick is None or not turn_route.fits(tokens, _window(quick)):
+    if quick is None or not turn_route.fits(tokens, input_window(quick)):
         return None
     return int(by_name[quick]["id"])

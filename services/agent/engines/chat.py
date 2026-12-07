@@ -20,8 +20,9 @@ title only.
 
 from __future__ import annotations
 
+import base64
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
@@ -32,12 +33,14 @@ from database import agent_db, agent_engines_db
 from database.agent_db import AgProviderModel
 from services.agent import builder, prompts
 from services.agent import settings as agent_settings
+from services.agent import stream as agent_stream
+from services.agent.attachments import Attachment, with_text_files
 from services.agent.engines import bridge_host, confinement, discovery
 from services.agent.engines import run as engine_run
 from services.agent.engines.approvals import RequestKind
 from services.agent.engines.spec import EngineSpec, UnknownEngine, get_spec
-from services.agent.engines.turn import TurnRequest
-from services.agent.frames import ErrorKind
+from services.agent.engines.turn import TurnDocument, TurnImage, TurnRequest
+from services.agent.frames import COMPACTED_BY_ENGINE, ErrorKind
 from services.agent.safety import audit
 from services.agent.tools import ToolContext
 from utils import real_threading
@@ -58,6 +61,9 @@ CLAIM_WAIT_S = 10.0
 
 #: The engines that may be switched on for chats in this release.
 CHAT_ENGINES = frozenset({"claude_code", "codex"})
+#: The engines that read a PDF sent with the message. Codex's input takes text
+#: and images only.
+PDF_ENGINES = frozenset({"claude_code"})
 
 #: The engines whose CLI takes the composer's reasoning effort.
 TAKES_EFFORT = frozenset({"claude_code", "codex"})
@@ -66,6 +72,19 @@ TRIPWIRE_TOOL_PREFIX = "engine:"
 
 CHANGED_MEANWHILE = (
     "This conversation changed while your message was on its way. Send your message again."
+)
+
+#: Seconds a compaction may take before it is stopped. Claude Code condensed a
+#: short session in 4 s (2.1.337); a long one takes about a minute.
+# Below the 300 s proxy_read_timeout install/install.sh gives nginx, so the reply
+# beats a 504.
+COMPACT_LIMIT_S = 240.0
+NOTHING_TO_COMPACT = "There is nothing to compact yet: {title} has not answered in this chat."
+COMPACT_TOO_LONG = "{title} took too long to compact this chat. Try again in a moment."
+NOT_COMPACTED = "{title} did not compact this chat. Try again, or start a new chat."
+COMPACT_NOT_SAVED = (
+    "{title} compacted this chat, but OpenAlgo could not save the divider. Your next "
+    "message continues from the summary."
 )
 
 #: Held while a turn decides what the conversation runs on and writes it: an
@@ -540,6 +559,27 @@ def admit_api_turn[Stored](
         return store_question()
 
 
+def admit_backup_turn[Stored](
+    row: AgProviderModel, conversation_id: int, store_question: Callable[[], Stored]
+) -> Stored:
+    """Pin the conversation to ``row``'s engine and store a question its backup answers.
+
+    The engine cannot take the turn, so no claim of its own pins the chat; the
+    pin keeps the chat the engine's, and its next message tries the engine again.
+
+    Raises:
+        EngineRefusal: 409 for a conversation that runs on something else.
+        SQLAlchemyError: The pin could not be read or written.
+    """
+    spec, _target = _spec_of(row)
+    with _admission.hold(conversation_id):
+        pinned = agent_engines_db.pin_conversation(conversation_id, spec.kind)
+        if pinned is None or pinned.engine_kind != spec.kind:
+            current = None if pinned is None else pinned.engine_kind
+            raise EngineRefusal(pin_sentence(current, spec.kind), status=409, kind=ErrorKind.INPUT)
+        return store_question()
+
+
 @dataclass(frozen=True)
 class EngineTurn:
     """An engine turn that passed every check that needs no claim.
@@ -560,20 +600,30 @@ class EngineTurn:
     generation: int | None = None
 
 
+def file_refusal(spec: EngineSpec, files: Sequence[Attachment]) -> str | None:
+    """Why ``spec`` cannot take the message's files, or None."""
+    if spec.kind not in PDF_ENGINES and any(item.kind == "pdf" for item in files):
+        return (
+            f"{spec.title} cannot read PDF files. Ask in a Claude Code chat, or with an "
+            "API model that reads them."
+        )
+    return None
+
+
 def check_turn(
     row: AgProviderModel,
     *,
     surface: str,
-    has_attachments: bool,
     conversation_id: int | None,
+    files: Sequence[Attachment] = (),
 ) -> EngineTurn:
     """Every refusal of an engine chat turn that comes before its claim.
 
     Args:
         row: The engine row the request resolved to.
         surface: The request's surface.
-        has_attachments: Whether the request carries any attachment.
         conversation_id: The existing conversation, or None for a new one.
+        files: The message's accepted attachments.
 
     Raises:
         EngineRefusal: 400 ``input`` for another surface or an attachment;
@@ -581,12 +631,16 @@ def check_turn(
             signed out; 409 for a conversation that runs on something else.
         SQLAlchemyError: A saved switch or pin could not be read.
     """
-    if surface != "chat" or has_attachments:
+    if surface != "chat":
         raise EngineRefusal(CHAT_ONLY, kind=ErrorKind.INPUT)
     spec, target = _spec_of(row)
     refusal = turn_refusal(spec)
     if refusal is not None:
-        raise EngineRefusal(refusal)
+        signed_out = refusal == _signed_out(spec)
+        raise EngineRefusal(refusal, kind=ErrorKind.SIGNED_OUT if signed_out else ErrorKind.CONFIG)
+    unreadable = file_refusal(spec, files)
+    if unreadable is not None:
+        raise EngineRefusal(unreadable, kind=ErrorKind.INPUT)
 
     pinned = None
     if conversation_id is not None:
@@ -665,6 +719,7 @@ def system_prompt(*, tools: TurnTools | None = None) -> str:
         read_tools=tools is not None,
         order_tools=tools is not None and tools.order_tools,
         analyzer_mode=tools is not None and tools.analyzer_mode,
+        paper=tools is not None and tools.paper,
         web=tools is not None and tools.web,
         extra_sections=tools.sections if tools is not None else (),
         toolkits=tools.toolkits if tools is not None else None,
@@ -681,6 +736,7 @@ class TurnTools:
         order_tools: The bridge offers order tools, each gated by the trader.
         analyzer_mode: The platform routed orders to the sandbox when the turn
             opened.
+        paper: The turn's bot trades on paper.
         web: The engine's own web tools are on this turn.
         toolkits: The toolkits the turn's bot may use, None for every one.
     """
@@ -689,6 +745,7 @@ class TurnTools:
     sections: tuple[prompts.PromptSection, ...]
     order_tools: bool = False
     analyzer_mode: bool = False
+    paper: bool = False
     web: bool = False
     toolkits: frozenset[str] | None = None
 
@@ -740,6 +797,7 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
         sections=sections,
         order_tools=order_tools,
         analyzer_mode=bool(context.analyzer_mode),
+        paper=context.paper,
         web=web,
         toolkits=context.toolkits,
     )
@@ -837,11 +895,13 @@ def claim(
     sign_in_command: str | None,
     tools: TurnTools | None = None,
     model: str | None = None,
+    files: Sequence[Attachment] = (),
 ) -> engine_run.EngineRun:
     """Claim the turn, then pin the conversation to its engine under the claim.
 
     ``model`` runs the turn on another model of the engine than the row's,
-    the quick one.
+    the quick one. ``files`` are the message's accepted attachments: a text
+    file's block joins the message and an image goes beside it.
 
     The run owns ``tools.bridge`` once claimed; on any refusal here the bridge
     is closed.
@@ -860,7 +920,9 @@ def claim(
     """
     bridge = tools.bridge if tools is not None else None
     try:
-        run, store = _claim(turn, conversation_id, message, effort, sign_in_command, tools, model)
+        run, store = _claim(
+            turn, conversation_id, message, effort, sign_in_command, tools, model, files=files
+        )
     except BaseException:
         if bridge is not None:
             bridge.close()
@@ -883,13 +945,22 @@ def _claim(
     sign_in_command: str | None,
     tools: TurnTools | None,
     model: str | None = None,
+    *,
+    compact: bool = False,
+    files: Sequence[Attachment] = (),
 ) -> tuple[engine_run.EngineRun, _SessionStore]:
     title = turn.spec.title
     try:
         request = TurnRequest(
             engine_kind=turn.spec.kind,
             conversation_id=conversation_id,
-            message=prompts.with_turn_context(message, now=datetime.now(builder.IST)),
+            message=""
+            if compact
+            else prompts.with_turn_context(
+                with_text_files(message, files), now=datetime.now(builder.IST)
+            ),
+            images=_images(files),
+            documents=_documents(files),
             system_prompt=system_prompt(tools=tools),
             model=model or turn.target.model,
             effort=effort,
@@ -898,6 +969,7 @@ def _claim(
             confinement=turn.confinement,
             bridge=tools.bridge if tools is not None else None,
             web=tools is not None and tools.web,
+            compact=compact,
         )
     except ValueError:
         raise EngineRefusal(
@@ -913,6 +985,102 @@ def _claim(
     except engine_run.TurnRefused as exc:
         raise EngineRefusal(exc.sentence, status=exc.status_code, kind=ERROR_KIND_BUSY) from None
     return run, store
+
+
+@dataclass(frozen=True)
+class Compacted:
+    """How a compaction the trader asked for ended.
+
+    Attributes:
+        row: The ``compaction`` row stored for the divider, or None.
+        sentence: Why there is no row, for the trader; empty with one.
+    """
+
+    row: dict | None
+    sentence: str = ""
+
+
+def compact_now(
+    row: AgProviderModel, conversation_id: int, *, sign_in_command: str | None
+) -> Compacted:
+    """Have the conversation's engine condense its session now, and store the divider.
+
+    Claude Code writes the summary into a fork of the session, which the chat
+    resumes from once the run ends cleanly after the fork's ``compact_boundary``;
+    Codex condenses its thread in place (``thread/compact/start``). The run is claimed like a
+    chat turn, so no answer runs beside it, and holds the conversation until the
+    divider is stored, so it lands before the next question.
+
+    Runs on the request's greenlet or thread for up to :data:`COMPACT_LIMIT_S`.
+
+    Raises:
+        EngineRefusal: As :func:`check_turn`; 409 for a chat the engine has not
+            answered yet, a busy one, or one edited meanwhile; 429 when every
+            engine slot is taken.
+        SQLAlchemyError: The pin could not be read or written.
+    """
+    turn = check_turn(row, surface="chat", conversation_id=conversation_id)
+    title = turn.spec.title
+    if turn.session_id is None:
+        raise EngineRefusal(
+            NOTHING_TO_COMPACT.format(title=title), status=409, kind=ErrorKind.INPUT
+        )
+    run, store = _claim(turn, conversation_id, "", None, sign_in_command, None, compact=True)
+    try:
+        store.generation = _pin(turn, conversation_id)
+    except BaseException:
+        run.abandon()
+        raise
+    _store_unsaved(conversation_id, store.generation)
+    frames, timed_out = agent_stream.drain_engine_turn(run, COMPACT_LIMIT_S)
+    try:
+        return _compacted(conversation_id, title, frames, timed_out)
+    finally:
+        run.recorded()
+        reap_wait = engine_run.REAP_LIMIT_S + engine_run.DELIVER_LIMIT_S
+        if not real_threading.wait_for(run.released, reap_wait):
+            logger.warning("The compaction %s was not reaped in time", run.run_id)
+
+
+def _compacted(
+    conversation_id: int, title: str, frames: list[dict[str, Any]], timed_out: bool
+) -> Compacted:
+    if timed_out:
+        return Compacted(None, COMPACT_TOO_LONG.format(title=title))
+    for frame in frames:
+        message = frame.get("message")
+        if frame.get("type") == "error" and isinstance(message, str) and message.strip():
+            return Compacted(None, message)
+    if not any(frame.get("type") == "compaction" for frame in frames):
+        return Compacted(None, NOT_COMPACTED.format(title=title))
+    stored, error = agent_db.add_message(
+        conversation_id,
+        "compaction",
+        "",
+        notices=[{"type": "compaction", "by": COMPACTED_BY_ENGINE}],
+    )
+    if stored is None:
+        logger.warning(
+            "Could not store the compaction of conversation %s: %s", conversation_id, error
+        )
+        return Compacted(None, COMPACT_NOT_SAVED.format(title=title))
+    return Compacted(stored)
+
+
+def _images(files: Sequence[Attachment]) -> tuple[TurnImage, ...]:
+    return tuple(
+        TurnImage(item.mime, base64.b64encode(item.data).decode("ascii"))
+        for item in files
+        if item.kind == "image"
+    )
+
+
+def _documents(files: Sequence[Attachment]) -> tuple[TurnDocument, ...]:
+    return tuple(
+        TurnDocument(item.name, item.mime, base64.b64encode(item.data).decode("ascii"))
+        for item in files
+        if item.kind == "pdf"
+    )
 
 
 def _pin(turn: EngineTurn, conversation_id: int) -> int:

@@ -57,6 +57,7 @@ ALWAYS_LOADED: frozenset[str] = frozenset(
         "get_orderbook",
         "place_order",
         "read_sdk_guide",
+        "ask_trader",
     }
 )
 TOOL_FAILED = "{name} failed inside OpenAlgo. Answer without it, or try it once more."
@@ -108,10 +109,10 @@ class BridgeTools:
     ) -> None:
         self._toolkits = tuple(toolkits)
         self._functions = dict(functions)
-        self._extras = {tool.name: tool for tool in extras if tool.name not in self._functions}
         self._gated = {
             name: kind for name, kind in (gated or {}).items() if name in self._functions
         }
+        self._extras = {tool.name: tool for tool in extras if tool.name not in self._functions}
 
     def gate(self, name: str) -> RequestKind | None:
         """The kind of request ``name`` needs before it runs, or None for a tool that just runs."""
@@ -169,10 +170,11 @@ class BridgeTools:
         function = self._functions.get(name)
         if function is None:
             return ToolOutcome(UNKNOWN_TOOL.format(name=name[:80]), is_error=True)
-        return _run_function(function, arguments)
+        return run_function(function, arguments)
 
 
-def _run_function(function: Function, arguments: dict[str, Any]) -> ToolOutcome:
+def run_function(function: Function, arguments: dict[str, Any]) -> ToolOutcome:
+    """Run one prepared agno function outside an agno run. Never raises for the tool's own failure."""
     from agno.exceptions import AgentRunException
     from agno.utils.functions import get_function_call
 
@@ -194,12 +196,15 @@ def _run_function(function: Function, arguments: dict[str, Any]) -> ToolOutcome:
     return ToolOutcome(value if isinstance(value, str) else str(value))
 
 
-def ask_for(name: str, kind: RequestKind, arguments: Mapping[str, Any]) -> Ask:
+def ask_for(
+    name: str, kind: RequestKind, arguments: Mapping[str, Any], *, paper: bool = False
+) -> Ask:
     """The card for a gated call: what is shown, what approving does, what is missing.
 
     An order's arguments are redacted and bounded as the agno confirm card's
     are. A connector action's are shown exactly as they would be sent, so the
-    trader approves what leaves the machine.
+    trader approves what leaves the machine. ``paper`` marks an order of a bot
+    that trades on paper.
     """
     from services.agent.engines.approvals import connector_summary, order_summary
     from services.agent.safety.audit import redact
@@ -226,10 +231,12 @@ def ask_for(name: str, kind: RequestKind, arguments: Mapping[str, Any]) -> Ask:
         args=safe if isinstance(safe, dict) else {},
         summary=order_summary(name, arguments),
         missing=tuple(missing_arguments(name, arguments)),
+        paper=paper,
     )
 
 
-def _asks_a_person(function: Function) -> bool:
+def asks_a_person(function: Function) -> bool:
+    """Whether agno would pause a run on ``function`` for a person before it runs."""
     return bool(
         function.requires_confirmation
         or function.requires_user_input
@@ -264,8 +271,6 @@ def prepared_functions(
         ``(functions, gated)``: every offered function by name, and the gated
         ones among them with their request kind.
     """
-    from services.agent import tool_guard
-
     kinds = gated_kinds()
     functions: dict[str, Function] = {}
     gated: dict[str, RequestKind] = {}
@@ -273,20 +278,31 @@ def prepared_functions(
         for name, function in toolkit.get_functions().items():
             if name in functions or (name in kinds and not approvals):
                 continue
-            prepared = function._per_run_copy()
-            prepared.process_entrypoint(strict=bool(prepared.strict))
+            prepared = prepare(function)
             if name in kinds:
                 gated[name] = kinds[name]
-            elif _asks_a_person(prepared):
+            elif asks_a_person(prepared):
                 logger.warning("Bridge left out %s, which asks the trader before it runs", name)
                 continue
-            prepared.tool_hooks = [tool_guard.argument_guard]
             functions[name] = prepared
     return functions, gated
 
 
+def prepare(function: Function) -> Function:
+    """A per-run copy of ``function``, prepared as agno prepares it for a model, with the argument guard."""
+    from services.agent import tool_guard
+
+    prepared = function._per_run_copy()
+    prepared.process_entrypoint(strict=bool(prepared.strict))
+    prepared.tool_hooks = [tool_guard.argument_guard]
+    return prepared
+
+
 def engine_tools(
-    context: ToolContext, extra_tools: Iterable[ExtraTool] = (), *, approvals: bool = False
+    context: ToolContext,
+    extra_tools: Iterable[ExtraTool] = (),
+    *,
+    approvals: bool = False,
 ) -> BridgeTools:
     """The tools of one engine turn, for ``context``.
 

@@ -22,6 +22,8 @@ from limiter import limiter
 from services.agent import live_turns
 from utils import stream_registry
 
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
 USER = "queue-tests"
 API = "/agent/api"
 DONE = 'data: {"type": "done", "reason": "stop"}\n\n'

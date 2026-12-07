@@ -109,17 +109,22 @@ class TestTheBytesDecideWhatAFileIs:
         parsed = attachments.parse_attachments([attach(TEXT, name="positions.csv")])
         assert (parsed[0].kind, parsed[0].mime) == ("text", attachments.MIME_TEXT)
 
-    def test_a_pdf_is_refused_on_its_signature_and_told_what_it_is(self):
-        # A PDF header is plain ASCII, so the text sniff alone would accept a
-        # short one and hand the model a version string as though it were the
-        # document. The signature check comes first and the message is useful.
-        message = refusal([attach(PDF, name="statement.pdf", mime="application/pdf")])
-        assert "is a PDF, which is not supported" in message
+    def test_a_pdf_is_known_by_its_signature_and_never_read_as_text(self):
+        parsed = attachments.parse_attachments(
+            [attach(PDF, name="statement.pdf", mime="application/pdf")]
+        )
+
+        assert (parsed[0].kind, parsed[0].mime, parsed[0].text) == (
+            "pdf",
+            attachments.MIME_PDF,
+            "",
+        )
+        assert parsed[0].data == PDF
 
     @pytest.mark.parametrize(
         ("data", "described"),
         [
-            (b"PK\x03\x04" + b"0" * 40, "a zip or Office document"),
+            (b"Rar!\x1a\x07" + b"0" * 40, "a RAR archive"),
             (b"\x1f\x8b" + b"0" * 40, "a gzip archive"),
             (b"MZ" + b"0" * 40, "an executable"),
         ],

@@ -44,10 +44,12 @@
  *   apply to one route and not another. Paste is the one that matters most: a
  *   screenshot arrives on the clipboard, not as a file on disk.
  * - **A refusal happens here when the browser can already tell**, which is
- *   count and size. What a file *is* stays the server's decision, because it
- *   reads the bytes and this can only read what the operating system guessed.
- * - **Attaching is withheld from a model that cannot see**, with the reason in
- *   the menu naming the model. See `lib/agent/useVisionCapable.ts` for why that
+ *   count, size and an image's signature. What a file *is* stays the server's
+ *   decision, because it reads the bytes and this can only read what the
+ *   operating system guessed.
+ * - **An image is refused on a model that cannot see**, with the reason in the
+ *   menu naming the model. A text, Word, Excel or zip file needs no vision and
+ *   attaches on any model. See `lib/agent/useVisionCapable.ts` for why that
  *   answer is assembled rather than read off the model row.
  */
 
@@ -82,6 +84,7 @@ import {
   rejectReason,
 } from '@/lib/agent/attachments'
 import { subscribeComposerPrefill } from '@/lib/agent/composer'
+import { type CommandHandler, composerCommand } from '@/lib/agent/composerCommands'
 import { useVisionCapable } from '@/lib/agent/useVisionCapable'
 import { cn } from '@/lib/utils'
 import { AttachmentChip } from './AttachmentChip'
@@ -108,6 +111,13 @@ export interface ComposerProps {
    * wait.
    */
   onQueue?: (text: string, turn: Omit<ComposerTurn, 'attachments'>) => void
+  /** A message kept while a turn runs goes into that turn, as an engine takes it. */
+  steers?: boolean
+  /**
+   * Runs a bare `/compact` or `/context` instead of sending it. Without it
+   * they are sent as typed.
+   */
+  onCommand?: CommandHandler
   /** True while a turn is streaming. The button becomes stop. */
   running: boolean
   /** Blocks sending entirely, for a surface that is not ready to run a turn. */
@@ -153,6 +163,8 @@ export function Composer({
   onSend,
   onStop,
   onQueue,
+  steers = false,
+  onCommand,
   running,
   controls,
   canOrder = true,
@@ -174,6 +186,7 @@ export function Composer({
   // first still counts what the first added.
   const attachmentsRef = useRef<AgentAttachment[]>(attachments)
   const [attachError, setAttachError] = useState<string | null>(null)
+  const [commandRefusal, setCommandRefusal] = useState<string | null>(null)
   const [webSearch, setWebSearch] = useState(true)
 
   // A drag entering a child fires dragleave on the parent, so the highlight is
@@ -181,12 +194,11 @@ export function Composer({
   const dragDepthRef = useRef(0)
   const [dragging, setDragging] = useState(false)
 
-  const { canSee, label, refusal } = useVisionCapable(modelId)
-  const visionRefusal =
-    refusal ??
-    (label
-      ? `${label} cannot read images. Pick a model that supports vision to attach a file.`
-      : 'This model cannot read images.')
+  const { canSee, canReadPdf, label } = useVisionCapable(modelId)
+  const pdfRefusal = `${label || 'This model'} cannot read PDF files. Pick a model that reads them to attach one.`
+  const imageRefusal = label
+    ? `${label} cannot read images. Pick a model that supports vision to attach one.`
+    : 'This model cannot read images.'
 
   const total = useMemo(() => attachmentTotal(attachments), [attachments])
 
@@ -205,6 +217,7 @@ export function Composer({
 
   const handleInput = useCallback(() => {
     resize()
+    setCommandRefusal(null)
     const filled = (textareaRef.current?.value ?? '').trim().length > 0
     if (filled !== hasTextRef.current) {
       hasTextRef.current = filled
@@ -222,10 +235,6 @@ export function Composer({
   const addFiles = useCallback(
     async (incoming: File[]) => {
       if (incoming.length === 0) return
-      if (!canSee) {
-        setAttachError(visionRefusal)
-        return
-      }
       const accepted: AgentAttachment[] = []
       let refusal: string | null = null
       for (const file of incoming) {
@@ -235,7 +244,16 @@ export function Composer({
           break
         }
         try {
-          accepted.push(await readAttachment(file))
+          const item = await readAttachment(file)
+          if (item.kind === 'image' && !canSee) {
+            refusal = imageRefusal
+            break
+          }
+          if (item.kind === 'pdf' && !canReadPdf) {
+            refusal = pdfRefusal
+            break
+          }
+          accepted.push(item)
         } catch (cause) {
           refusal = cause instanceof Error ? cause.message : 'That file could not be read.'
           break
@@ -248,7 +266,7 @@ export function Composer({
       }
       setAttachError(refusal)
     },
-    [canSee, visionRefusal]
+    [canSee, canReadPdf, imageRefusal, pdfRefusal]
   )
 
   const removeAttachment = useCallback((id: string) => {
@@ -262,6 +280,17 @@ export function Composer({
     if (!element || disabled || (running && !onQueue)) return
     const text = element.value.trim()
     if (!text) return
+    const command = attachmentsRef.current.length === 0 ? composerCommand(text) : null
+    if (onCommand && command) {
+      const refusal = onCommand(command)
+      setCommandRefusal(refusal)
+      if (refusal !== null) return
+      element.value = ''
+      hasTextRef.current = false
+      setHasText(false)
+      resize()
+      return
+    }
     if (running && attachmentsRef.current.length > 0) {
       setAttachError(FILES_DO_NOT_WAIT)
       return
@@ -277,7 +306,7 @@ export function Composer({
     resize()
     if (running) onQueue?.(text, { webSearch })
     else onSend(text, { attachments: carried, webSearch })
-  }, [disabled, onQueue, onSend, resize, running, webSearch])
+  }, [disabled, onCommand, onQueue, onSend, resize, running, webSearch])
 
   useEffect(
     () =>
@@ -453,7 +482,6 @@ export function Composer({
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="min-w-[15rem]">
                 <DropdownMenuItem
-                  disabled={!canSee}
                   onSelect={() => fileInputRef.current?.click()}
                   className="text-xs"
                 >
@@ -474,7 +502,8 @@ export function Composer({
                 )}
                 {!canSee && (
                   <p className="px-2 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
-                    {visionRefusal}
+                    {imageRefusal} {canReadPdf ? 'PDF, text' : 'Text'}, Word, Excel and zip files
+                    still attach.
                   </p>
                 )}
                 <DropdownMenuSeparator />
@@ -521,12 +550,15 @@ export function Composer({
           {attachError}
         </p>
       )}
+      {commandRefusal && (
+        <output className="block px-1 text-[11px] text-muted-foreground">{commandRefusal}</output>
+      )}
 
       <p className="px-1 text-[11px] text-muted-foreground">
         {running ? (
           <span className="inline-flex items-center gap-1.5">
             <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
-            {onQueue ? RUNNING_QUEUES : RUNNING_STOPS}
+            {runningHint(Boolean(onQueue), steers)}
           </span>
         ) : (
           idleHint(attachments.length > 0, hasText)
@@ -537,8 +569,12 @@ export function Composer({
   )
 }
 
-const RUNNING_QUEUES = 'Running. Enter keeps your message for when it ends.'
-const RUNNING_STOPS = 'Running. Stop ends the turn on the server, not just here.'
+function runningHint(queues: boolean, steers: boolean): string {
+  if (!queues) return 'Running. Stop ends the turn on the server, not just here.'
+  return steers
+    ? 'Running. Enter sends your message into this answer.'
+    : 'Running. Enter keeps your message for when it ends.'
+}
 
 function idleHint(hasFiles: boolean, hasText: boolean): string {
   return hasFiles && !hasText
