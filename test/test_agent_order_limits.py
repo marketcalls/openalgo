@@ -9,6 +9,7 @@ from __future__ import annotations
 import sys
 import types
 from dataclasses import replace
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -42,7 +43,7 @@ def limits(tmp_path: Path) -> RiskLimits:
         trading_enabled=True,
         require_analyzer_mode=False,
         max_order_quantity=100,
-        max_order_value=100_000,
+        max_order_value=Decimal(100_000),
         max_orders_per_session=1,
         duplicate_order_window_seconds=60,
         kill_switch_file=str(tmp_path / "kill-switch"),
@@ -134,14 +135,17 @@ def toolkit(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     recorder = _RecordingGuard()
     sent: list[dict[str, Any]] = []
     monkeypatch.setattr(orders_mod, "_order_services_warmed", True)
-    kit.audit_attempt = lambda tool, args: 1
-    kit.audit_result = lambda tool, **kwargs: None
-    kit._emit = lambda tool, payload, **attrs: dict(payload)
-    kit._guard = lambda: recorder
-    kit._analyzer_mode = lambda: False
-    kit._last_traded_price = lambda symbol, exchange: 800
-    kit._available_funds = lambda: None
-    kit._open_position_quantity = lambda symbol, exchange, product: 0
+    for name, stub in {
+        "audit_attempt": lambda tool, args: 1,
+        "audit_result": lambda tool, **kwargs: None,
+        "_emit": lambda tool, payload, **attrs: dict(payload),
+        "_guard": lambda: recorder,
+        "_analyzer_mode": lambda: False,
+        "_last_traded_price": lambda symbol, exchange: Decimal(800),
+        "_available_funds": lambda: None,
+        "_open_position_quantity": lambda symbol, exchange, product: 0,
+    }.items():
+        monkeypatch.setattr(kit, name, stub)
 
     def send(**kwargs: Any) -> tuple[bool, dict, int]:
         sent.append(kwargs)
@@ -159,7 +163,7 @@ def toolkit(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 
 
 def smart_order(kit: Any, held: int | None, position_size: int, quantity: int = 0) -> Any:
-    kit._open_position_quantity = lambda symbol, exchange, product: held
+    setattr(kit, "_open_position_quantity", lambda symbol, exchange, product: held)
     return kit.place_smart_order(
         symbol="SBIN",
         exchange="NSE",

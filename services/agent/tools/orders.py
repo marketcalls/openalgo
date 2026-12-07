@@ -600,11 +600,9 @@ class OrdersToolkit(OpenAlgoToolkit):
         reports that no action was needed. Use it when the operator describes a
         position they want to end up with rather than a trade they want to send.
 
-        The difference is worked out from the position read just before the
-        order is sent, checked against the risk limits, and sent as an order of
-        exactly that side and size, so a position that changes in between can
-        never make the order larger than the one checked. When the position
-        cannot be read the order is refused rather than sent unchecked.
+        The difference comes from the position read just before sending, is
+        risk-checked, and is sent as an order of exactly that side and size. An
+        unreadable position refuses the order.
 
         Args:
             symbol: OpenAlgo symbol, exactly as a lookup returned it, for
