@@ -80,6 +80,39 @@ def _trigger(values: Mapping[str, Any], stored: str | None) -> str:
     return asked
 
 
+def _schedule(raw: Any, now_utc: datetime | None) -> dict[str, Any]:
+    if not isinstance(raw, Mapping):
+        raise RoutineRefusal("A routine needs a schedule.")
+    try:
+        schedule = schedules.checked(raw)
+    except schedules.ScheduleRefusal as refusal:
+        raise RoutineRefusal(str(refusal)) from None
+    if schedule.kind == "once" and not schedules.upcoming(
+        schedule, now_utc or utcnow(), _every_day
+    ):
+        raise RoutineRefusal("That time has passed: choose one ahead.")
+    return schedule.to_dict()
+
+
+def _when(
+    values: Mapping[str, Any], creating: bool, kind: str, now_utc: datetime | None
+) -> dict[str, Any]:
+    """The trigger fields of ``values`` for a routine whose trigger is ``kind``."""
+    if kind != "event" and values.get("event") is not None:
+        raise RoutineRefusal("Only an event routine waits for an event.")
+    if kind != "schedule" and values.get("schedule") is not None:
+        raise RoutineRefusal("Only a scheduled routine has a schedule.")
+    found: dict[str, Any] = {"trigger": kind} if creating else {}
+    if kind == "event" and (creating or "event" in values):
+        try:
+            found["event"] = triggers.checked_event(values.get("event"))
+        except triggers.TriggerRefusal as refusal:
+            raise RoutineRefusal(str(refusal)) from None
+    if kind == "schedule" and (creating or "schedule" in values):
+        found["schedule"] = _schedule(values.get("schedule"), now_utc)
+    return found
+
+
 def checked(
     values: Mapping[str, Any],
     *,
@@ -104,31 +137,7 @@ def checked(
         found["name"] = " ".join(_text(values.get("name"), "name", NAME_CHARS).split())
     if creating or "task" in values:
         found["task"] = _text(values.get("task"), "task", TASK_CHARS)
-    kind = _trigger(values, None if creating else trigger)
-    if creating:
-        found["trigger"] = kind
-    if kind != "event" and values.get("event") is not None:
-        raise RoutineRefusal("Only an event routine waits for an event.")
-    if kind != "schedule" and values.get("schedule") is not None:
-        raise RoutineRefusal("Only a scheduled routine has a schedule.")
-    if kind == "event" and (creating or "event" in values):
-        try:
-            found["event"] = triggers.checked_event(values.get("event"))
-        except triggers.TriggerRefusal as refusal:
-            raise RoutineRefusal(str(refusal)) from None
-    if kind == "schedule" and (creating or "schedule" in values):
-        raw = values.get("schedule")
-        if not isinstance(raw, Mapping):
-            raise RoutineRefusal("A routine needs a schedule.")
-        try:
-            schedule = schedules.checked(raw)
-        except schedules.ScheduleRefusal as refusal:
-            raise RoutineRefusal(str(refusal)) from None
-        if schedule.kind == "once" and not schedules.upcoming(
-            schedule, now_utc or utcnow(), _every_day
-        ):
-            raise RoutineRefusal("That time has passed: choose one ahead.")
-        found["schedule"] = schedule.to_dict()
+    found.update(_when(values, creating, _trigger(values, None if creating else trigger), now_utc))
     if "enabled" in values:
         found["enabled"] = bool(values["enabled"])
     if creating or "options" in values:
