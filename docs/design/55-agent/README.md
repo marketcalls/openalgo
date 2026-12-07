@@ -3104,10 +3104,12 @@ toolkit, chat surface only).
 - **The turn** (`start_unattended_turn` in the blueprint): the chat route's own
   turn, run with no request and no page. Its message is stored with `origin`
   `check_back`: `[Check back] Check-back set for <time IST>: <note>`, with how
-  late it starts when the app was not running at the time. A chat that is
+  many minutes after its time it starts when it starts late. A chat that is
   answering, or every stream slot taken, is tried again 15 seconds later. A
-  refused turn fails with the reason; one more than 12 hours late fails as
-  missed. An order it proposes waits for the trader's approval like any other.
+  turn refused for another reason (no API key, the spend cap) is tried again
+  every minute for an hour, the reason showing on the page, then fails with
+  it; one more than 12 hours late fails as missed. An order it proposes waits
+  for the trader's approval like any other.
 - **Its words are not the trader's.** An API model's web search boundary and
   the earlier-messages history read only `user` rows with no `origin`, so a
   check-back's turn searches on the last message the trader typed.

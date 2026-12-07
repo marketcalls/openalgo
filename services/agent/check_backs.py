@@ -28,6 +28,10 @@ LATE_LIMIT = timedelta(hours=12)
 #: Later than this, its turn says how late it starts.
 ON_TIME = timedelta(minutes=2)
 RETRY = timedelta(seconds=15)
+#: A start refused for any reason but a busy chat is tried again this often,
+#: until the check-back is :data:`REFUSED_FOR` past its time.
+REFUSED_RETRY = timedelta(minutes=1)
+REFUSED_FOR = timedelta(hours=1)
 SECTION_KEY = "check_backs"
 INTERRUPTED = "OpenAlgo stopped while starting this check-back."
 
@@ -111,7 +115,7 @@ def opening(row: agent_db.DueCheckBack, now_utc: datetime) -> str:
     late = now_utc - row.due_at
     if late > ON_TIME:
         minutes = int(late.total_seconds() // 60)
-        text += f" (started {minutes} minutes late: OpenAlgo was not running then)"
+        text += f" (started {minutes} minutes after its time)"
     return text
 
 
@@ -160,6 +164,10 @@ def _start(row: agent_db.DueCheckBack, start_turn: TurnStarter, now: datetime) -
         return False
     if outcome.started:
         agent_db.settle_check_back(row.id, "started")
+    elif now - row.due_at < REFUSED_FOR:
+        agent_db.settle_check_back(
+            row.id, "pending", outcome=outcome.reason, retry_at=now + REFUSED_RETRY
+        )
     else:
         agent_db.settle_check_back(row.id, "failed", outcome=outcome.reason)
     events.check_backs_changed(row.conversation_id)
@@ -170,7 +178,8 @@ def run_due(start_turn: TurnStarter, now_utc: datetime | None = None) -> int:
     """Start every check-back that has come due; how many turns started.
 
     A chat that is answering is tried again shortly, until the check-back is
-    :data:`LATE_LIMIT` late.
+    :data:`LATE_LIMIT` late; a start refused for another reason, every
+    :data:`REFUSED_RETRY` for :data:`REFUSED_FOR`.
     """
     now = now_utc or utcnow()
     return sum(

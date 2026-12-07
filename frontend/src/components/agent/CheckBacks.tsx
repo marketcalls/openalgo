@@ -44,8 +44,10 @@ function CheckBackRow({
             : `${botName} comes back ${starting ? 'now' : `at ${checkBackTime(item.due_at)}`}: `}
         </span>
         <span className="line-clamp-2 break-words">{item.note}</span>
-        {failed && item.outcome ? (
-          <span className="block text-muted-foreground">{item.outcome}</span>
+        {item.outcome ? (
+          <span className="block text-muted-foreground">
+            {failed ? item.outcome : `Could not start yet, trying again: ${item.outcome}`}
+          </span>
         ) : null}
       </span>
       {!starting && (

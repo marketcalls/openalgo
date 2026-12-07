@@ -122,7 +122,7 @@ class TestWhen:
 
         assert "10:00 IST on Mon 7 Dec" in on_time and "NIFTY at 24000" in on_time
         assert "late" not in on_time
-        assert "40 minutes late" in late
+        assert "40 minutes after its time" in late
 
 
 @pytest.mark.usefixtures("store")
@@ -212,14 +212,31 @@ class TestClock:
         assert len(started.asked) == 1
         assert status_of(due)[0] == "started"
 
-    def test_a_refused_turn_fails_with_the_reason_the_trader_reads(self) -> None:
+    def test_a_refused_turn_is_tried_each_minute_for_an_hour_then_fails_with_why(self) -> None:
         due = stored(conversation())
+        refused = Starter(TurnStart(reason="No API key"))
 
-        check_backs.run_due(Starter(TurnStart(reason="No API key")), NOW)
+        check_backs.run_due(refused, NOW)
+        check_backs.run_due(refused, NOW + timedelta(seconds=30))
+        assert len(refused.asked) == 1
+        assert status_of(due) == ("pending", "No API key")
 
+        check_backs.run_due(refused, NOW + check_backs.REFUSED_RETRY)
+        assert len(refused.asked) == 2
+        check_backs.run_due(refused, NOW + check_backs.REFUSED_FOR)
+
+        assert len(refused.asked) == 3
         assert status_of(due) == ("failed", "No API key")
 
-    def test_a_start_that_raises_fails_that_one_and_starts_the_rest(self) -> None:
+    def test_a_refused_turn_that_starts_on_a_retry_is_started(self) -> None:
+        due = stored(conversation())
+
+        check_backs.run_due(Starter(TurnStart(reason="Spend cap reached")), NOW)
+        check_backs.run_due(Starter(), NOW + check_backs.REFUSED_RETRY)
+
+        assert status_of(due)[0] == "started"
+
+    def test_a_start_that_raises_waits_to_retry_that_one_and_starts_the_rest(self) -> None:
         chat = conversation()
         first, second = stored(chat), stored(chat, note="second")
         calls: list[str] = []
@@ -231,7 +248,7 @@ class TestClock:
             return TurnStart(started=True)
 
         assert check_backs.run_due(start, NOW) == 1
-        assert status_of(first)[0] == "failed"
+        assert status_of(first) == ("pending", "The turn could not start.")
         assert status_of(second)[0] == "started"
 
     def test_one_missed_by_more_than_twelve_hours_fails_without_a_turn(self) -> None:

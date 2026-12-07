@@ -45,6 +45,22 @@ describe('CheckBacks', () => {
     expect(onCancel).toHaveBeenCalledWith(missed)
   })
 
+  it('says why one could not start yet while it is still tried again', () => {
+    render(
+      <CheckBacks
+        items={[checkBack(4, { outcome: 'No API key' })]}
+        error={null}
+        botName="Desk"
+        onCancel={vi.fn()}
+      />
+    )
+
+    expect(screen.getByText('Could not start yet, trying again: No API key')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Cancel the check-back: Has NIFTY held 24000?' })
+    ).toBeInTheDocument()
+  })
+
   it('offers nothing to press on one starting now', () => {
     render(
       <CheckBacks
