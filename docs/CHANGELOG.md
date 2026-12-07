@@ -61,6 +61,24 @@ fix, live in [docs/releases](releases/).
 - Display only: nothing is stored or sent differently, and Strike Profile's
   Copy table still gives plain numbers for a spreadsheet.
 
+### Tools: Indian number and date formats on the portfolio tools and Strategy Builder
+
+- **Portfolio Backtester, SIP Backtester and Portfolio Analyzer write dates day
+  first**: 7 Dec 2021 rather than 2021-12-07 in the report heading, the
+  drawdown, rolling-window and crisis tables, every SIP installment and the
+  chart readout, and 10 Dec rather than Dec 10 on the weekly heatmap.
+- **Counts and amounts are grouped the Indian way** (1,261 installments,
+  ₹41,23,457, 1,234 sessions, a holding's price 2,450.50), and an amount
+  shown with paise keeps both decimals (₹1,234.50 rather than ₹1,234.5).
+- **Strategy Builder's header writes spot, futures, basis and lot size
+  grouped** (81,234.50, +1,285.50, 1,250). The payoff chart's spot label and
+  axes follow (24,600.00, and 1,50,000 rather than 150k), and so do the
+  positional Greeks.
+- Not changed: the start and end date boxes and the SIP amount box on the
+  backtester forms are the browser's own inputs, so they keep the device's
+  date format (a phone set to English (India) shows 07/12/2021) and show the
+  amount without grouping.
+
 ## [2.0.4.1] - 2026-12-07
 
 ### Agent Engines and Bots Release
