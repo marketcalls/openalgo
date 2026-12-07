@@ -8,6 +8,17 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: talk to your bots from Telegram
+
+- **Pair your Telegram account** in Agent settings, Chat apps: send the
+  one-time code to OpenAlgo's Telegram bot with /pair, in a private chat. Your
+  API key is never typed there.
+- **Then write to it**: your message goes to your bot, which shows it is
+  typing and answers in the chat. /bots picks the bot, /new starts a new chat,
+  /stop stops the answer and /unpair ends the pairing.
+- **Trading stays off from Telegram**, and a call that needs your approval
+  waits for you in the chat in OpenAlgo.
+
 ### Agent: bot reports on Telegram, WhatsApp, Slack and Discord
 
 - **"Bot reports" is a new group on the Alerts page.** What a bot found on a

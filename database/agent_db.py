@@ -5590,14 +5590,14 @@ def channels_of(user_id: str) -> list[dict] | None:
         return None
 
 
-def channel_owner(kind: str, external_id: str, chat_id: str) -> str | None:
-    """The trader an account in a chat app is paired with, in the chat it paired in.
+def channel_link(kind: str, external_id: str, chat_id: str) -> dict | None:
+    """The pairing of an account in a chat app, in the chat it paired in, with its trader.
 
     Raises:
         SQLAlchemyError: The read failed.
     """
     row = (
-        db_session.query(AgChannel.user_id)
+        db_session.query(AgChannel)
         .filter(
             AgChannel.kind == kind,
             AgChannel.external_id == external_id,
@@ -5605,7 +5605,32 @@ def channel_owner(kind: str, external_id: str, chat_id: str) -> str | None:
         )
         .first()
     )
-    return None if row is None else str(row.user_id)
+    return None if row is None else {**channel_to_dict(row), "user_id": str(row.user_id)}
+
+
+def point_channel(user_id: str, kind: str, bot_id: int | None, conversation_id: int | None) -> bool:
+    """Send the pairing's next message to ``bot_id``'s chat ``conversation_id``.
+
+    None for ``conversation_id`` opens a new chat with the next message.
+    Returns whether the trader had the pairing.
+
+    Raises:
+        SQLAlchemyError: The write failed.
+    """
+    try:
+        changed = (
+            db_session.query(AgChannel)
+            .filter(AgChannel.user_id == user_id, AgChannel.kind == kind)
+            .update(
+                {AgChannel.bot_id: bot_id, AgChannel.conversation_id: conversation_id},
+                synchronize_session=False,
+            )
+        )
+        db_session.commit()
+        return changed > 0
+    except SQLAlchemyError:
+        db_session.rollback()
+        raise
 
 
 def unpair_channel(user_id: str, kind: str) -> bool | None:
