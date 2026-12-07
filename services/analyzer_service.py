@@ -358,9 +358,17 @@ def toggle_analyzer_mode(
             return False, error_response, 403
 
         # Check if in semi-auto mode - block analyzer toggle for RA compliance
-        from database.auth_db import get_order_mode
+        # get_order_mode is keyed by user id, not by the API key: passing the
+        # key never matched a row and always read "auto", so this check never
+        # fired (#2520).
+        from database.auth_db import get_order_mode, verify_api_key
 
-        order_mode = get_order_mode(api_key)
+        user_id = verify_api_key(api_key)
+        if not user_id:
+            error_response = {"status": "error", "message": "Invalid openalgo apikey"}
+            return False, error_response, 403
+
+        order_mode = get_order_mode(user_id)
 
         if order_mode == "semi_auto":
             error_response = {
