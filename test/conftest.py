@@ -89,6 +89,21 @@ def _device_settings_read_afresh():
         module._reset_for_tests()
 
 
+@pytest.fixture(autouse=True)
+def _agent_turn_context_read_afresh():
+    """No test's chat turn uses a bot context another test's turn held.
+
+    Conversation and bot ids restart in each test's database, so a held copy
+    would answer the next test's turn. Only when a test has imported the module.
+    """
+    import sys
+
+    module = sys.modules.get("services.agent.turn_context")
+    if module is not None:
+        module._reset_for_tests()
+    yield
+
+
 @pytest.fixture
 def rollover_half_a_day_away(monkeypatch):
     """The daily session rollover twelve hours from now, so a sign-in stamped
