@@ -1023,8 +1023,8 @@ export interface ChatMessage {
   created_at: string
 }
 
-/** Who wrote a user row the trader did not type: a check-back's or a routine's opening. */
-export type MessageOrigin = 'check_back' | 'routine'
+/** Who wrote a user row the trader did not type: a check-back's, a routine's or a watch's opening. */
+export type MessageOrigin = 'check_back' | 'routine' | 'watch'
 
 export interface ConversationDetail {
   conversation: Conversation
@@ -1741,6 +1741,36 @@ export interface CheckBack {
   created_at: string
 }
 
+export interface Watch {
+  id: number
+  conversation_id: number
+  symbol: string
+  exchange: string
+  /** Met at or past `level`. */
+  condition: 'above' | 'below'
+  level: number
+  note: string
+  status: 'watching' | 'expired'
+  /** The price when it was set; null when it could not be read then. */
+  set_price: number | null
+  last_price: number | null
+  /** UTC ISO. */
+  expires_at: string
+  created_at: string
+}
+
+export async function listWatches(conversationId: number): Promise<Watch[]> {
+  const response = await webClient.get<{ data: Watch[] }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/watches`
+  )
+  return response.data.data ?? []
+}
+
+/** Stop a watch, or clear one that ended unmet. */
+export async function cancelWatch(conversationId: number, watchId: number): Promise<void> {
+  await webClient.delete(`${AGENT_API_BASE}/conversations/${conversationId}/watches/${watchId}`)
+}
+
 export async function listCheckBacks(conversationId: number): Promise<CheckBack[]> {
   const response = await webClient.get<{ data: CheckBack[] }>(
     `${AGENT_API_BASE}/conversations/${conversationId}/check-backs`
@@ -2296,6 +2326,7 @@ export const agentQueryKeys = {
   queue: (conversationId: number) => [...agentQueryKeys.all, 'queue', conversationId] as const,
   checkBacks: (conversationId: number) =>
     [...agentQueryKeys.all, 'check-backs', conversationId] as const,
+  watches: (conversationId: number) => [...agentQueryKeys.all, 'watches', conversationId] as const,
   routines: () => [...agentQueryKeys.all, 'routines'] as const,
   botRoutines: (bot: RoutineBotRef) => [...agentQueryKeys.routines(), bot] as const,
 }

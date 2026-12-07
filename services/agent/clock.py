@@ -2,7 +2,8 @@
 
 It reads its work from the database on every tick, so nothing it waits on is
 lost when OpenAlgo stops; a row it was starting when OpenAlgo stopped is failed
-at the next start, never started twice.
+at the next start, never started twice. Each tick checks the price watches
+first, so a watch met now starts its turn in the same tick.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from datetime import datetime
 from flask import Flask
 
 from database import agent_db
-from services.agent import check_backs, routines
+from services.agent import check_backs, routines, watches
 from services.agent.unattended import TurnStarter
 from utils.db_sessions import session_cleanup
 from utils.logging import get_logger
@@ -28,8 +29,16 @@ _started = threading.Event()
 _start_lock = threading.Lock()
 
 
-def tick(start_turn: TurnStarter, now_utc: datetime | None = None) -> None:
+def tick(
+    start_turn: TurnStarter,
+    now_utc: datetime | None = None,
+    read_prices: watches.PriceReader = watches.read_prices,
+) -> None:
     """Start what has come due. Never raises: a bad tick must not stop the clock."""
+    try:
+        watches.check(read_prices, now_utc)
+    except Exception:
+        logger.exception("The agent clock's watch check failed")
     for work in (check_backs.run_due, routines.run_due):
         try:
             work(start_turn, now_utc)

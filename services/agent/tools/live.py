@@ -435,34 +435,6 @@ def _epoch_ms(value: Any) -> int | None:
     return None if number is None else int(number)
 
 
-def _quote_rows(response: Any) -> dict[tuple[str, str], Mapping[str, Any]]:
-    """Index a batched quote response by the pair each row is about.
-
-    Args:
-        response: The payload ``quotes_service.get_multiquotes`` returned.
-
-    Returns:
-        The rows that carried data, keyed by ``(symbol, exchange)``. A row that
-        carried an error is left out, so the caller reports the instrument as
-        unseeded rather than as priced at zero.
-    """
-    results = response.get("results") if isinstance(response, Mapping) else None
-    rows: dict[tuple[str, str], Mapping[str, Any]] = {}
-    if not isinstance(results, list):
-        return rows
-    for row in results:
-        if not isinstance(row, Mapping):
-            continue
-        data = row.get("data")
-        if not isinstance(data, Mapping):
-            continue
-        symbol = str(row.get("symbol") or "").strip().upper()
-        exchange = str(row.get("exchange") or "").strip().upper()
-        if symbol and exchange:
-            rows[(symbol, exchange)] = data
-    return rows
-
-
 def symbols_argument(value: Any) -> Any:
     """Turn a bare ``NSE:INFY`` string into the one-entry list it stands for.
 
@@ -853,7 +825,7 @@ class LiveToolkit(OpenAlgoToolkit):
                 "starts empty and fills in on the first tick."
             )
             return {}
-        return _quote_rows(response)
+        return quotes_service.quote_rows(response)
 
     def _ladder(self, symbol: str, exchange: str) -> tuple[dict[str, Any] | None, str | None]:
         """Seed one instrument's order book.

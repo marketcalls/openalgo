@@ -52,17 +52,17 @@
  * writing in the same turn once the call is decided.
  */
 
-import { ChevronRight, Clock, Repeat2 } from 'lucide-react'
+import { ChevronRight, Clock, Eye, type LucideIcon, Repeat2 } from 'lucide-react'
 import { type ComponentProps, Fragment, memo, useCallback, useMemo, useState } from 'react'
 import Markdown, { type Components, type ExtraProps } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import type { ConfirmRequirement } from '@/api/agent'
+import type { ConfirmRequirement, MessageOrigin } from '@/api/agent'
 import { isMcpActionRequirement } from '@/api/agentMcp'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
-import { openingLine } from '@/lib/agent/openings'
 import type { AgentEngineRequest } from '@/lib/agent/engineRequests'
 import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
+import { openingLine } from '@/lib/agent/openings'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { cn } from '@/lib/utils'
@@ -100,6 +100,12 @@ function CodeRenderer({ className, children }: ComponentProps<'code'> & ExtraPro
     )
   }
   return <CodeArtifact code={text.replace(/\n$/, '')} language={language} />
+}
+
+const OPENING_ICONS: Record<MessageOrigin, LucideIcon> = {
+  check_back: Clock,
+  routine: Repeat2,
+  watch: Eye,
 }
 
 const MARKDOWN_COMPONENTS: Components = {
@@ -528,7 +534,7 @@ export const Message = memo(function Message({
   }
 
   if (message.role === 'user' && message.origin) {
-    const Icon = message.origin === 'routine' ? Repeat2 : Clock
+    const Icon = OPENING_ICONS[message.origin]
     return (
       <div
         className={cn(
