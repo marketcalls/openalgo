@@ -40,6 +40,18 @@ in again (Action needed below).
 - Broker fixes for Zerodha, Kotak, TradeSmart, HDFC Sky, AliceBlue, Delta
   Exchange, Flattrade, IIFL, Samco, Upstox and Zebu.
 
+### Agent: a bot can change its own name
+
+- **Ask a bot to change its name, and the sidebar and the chat header follow at
+  once.** It can change its one-line description the same way. Its instructions,
+  model, tools and trading stay yours to change in its panel.
+- **The built-in bot can be renamed too**, by asking it.
+- **Every bot is told its name and description in each chat**, so it answers to
+  the name you gave it.
+- **A bot's History marks the changes it made itself** with "by the bot".
+- **The sidebar and an open bot panel update when a bot changes** in another tab
+  or by the bot, without a reload.
+
 ### Agent: each bot has a menu in the sidebar
 
 - **Hover a bot in the sidebar and click "...", or right-click its row**, for

@@ -41,6 +41,7 @@ NAMED_BY_PROMPT: frozenset[str] = frozenset(
         "memory_update",
         "memory_search",
         "skill_manage",
+        "profile_update",
         "web_search",
         "web_fetch",
         "web_research",

@@ -2639,7 +2639,9 @@ A bot is a name, instructions of its own, a model and the tools it may use
 (`services/agent/bots.py`). Every chat conversation belongs to one. A
 conversation with no `bot_id` belongs to the built-in bot, which has no row: it
 runs on the default model with every tool, as every chat did before bots. A
-seeded row would need an owner and a migration that guesses one.
+seeded row would need an owner and a migration that guesses one. Its name is
+the `builtin_bot_name` setting, "OpenAlgo" until it is renamed, and `GET /bots`
+lists it under `builtin`.
 
 What a bot changes about a run:
 
@@ -2657,9 +2659,16 @@ What a bot changes about a run:
   reference itself instead of sending the model to a guide it cannot read. A
   test holds every section a chat can be taught to exactly the toolkits whose
   tools it names. The MCP section lists only the bot's connectors.
-- **Instructions are added, not substituted.** They get their own section after
-  the identity, capped at 6,000 characters, so the security rules and the order
-  constants stay in every bot's prompt.
+- **Instructions are added, not substituted.** Every chat turn gets a section
+  after the identity, "YOU ARE {name}", that gives the bot its name, its
+  description and its instructions (capped at 6,000 characters), so the security
+  rules and the order constants stay in every bot's prompt.
+- **A bot renames itself when asked.** `profile_update` (in the `memory`
+  toolkit, `services/agent/bot_profile.py`) changes its own name or
+  description, never its instructions, model, tools or trading. A bot's change
+  is journalled with actor `bot`, and the History says "by the bot"; the
+  built-in bot has a name only. The memory rules tell the bot to call it only
+  when the trader asks in the chat.
 - **Model and effort.** A turn runs on the request's `model_id` when it names
   one, else the chat's own, else the bot's, else the default; its effort is the
   request's, else the bot's, else the model row's. A chat moves with `PUT
@@ -3064,6 +3073,7 @@ route stays the one source of truth and nothing sensitive crosses the socket.
 | `agent_engines` | `{}` | an engine check ends, after any check queued behind it | `/engines` |
 | `agent_conversations` | `{conversation_id, running}` | a turn starts, and once when it ends | every chat list |
 | `agent_sign_in` | `{provider}` | a sign-in starts, moves, ends, is cancelled or imported | that provider's sign-in status |
+| `agent_bots` | `{}` | a bot is made, changed, archived or deleted, or a bot renames itself | `/bots` and each bot's history |
 
 `services/agent/events.py` publishes them with `emit_from_any_thread`, so the
 real threads that run turns, checks and sign-ins can send them, and a failed

@@ -1799,11 +1799,14 @@ export interface BotMemory {
   max_bytes: number
 }
 
-/** One field of a bot as the trader changed it. Values have secrets masked. */
+/**
+ * One field of a bot as the trader changed it, or as the bot did when the trader asked.
+ * Values have secrets masked.
+ */
 export interface BotChange {
   id: number
   at: string
-  actor: 'person'
+  actor: 'person' | 'bot'
   field: string
   summary: string
   /** The whole earlier instructions; one line for any other field. */

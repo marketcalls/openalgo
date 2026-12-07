@@ -14,6 +14,8 @@ The events, and what each payload holds:
   started or ended in that conversation.
 - ``agent_sign_in`` ``{"provider": str}``: a sign-in flow moved on;
   ``provider`` is an engine kind or ``"chatgpt"``.
+- ``agent_bots`` ``{}``: a bot was made, changed, archived or deleted, or the
+  built-in bot was renamed, by the trader or by the bot itself.
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ logger = get_logger(__name__)
 ENGINES = "agent_engines"
 CONVERSATIONS = "agent_conversations"
 SIGN_IN = "agent_sign_in"
+BOTS = "agent_bots"
 
 CHATGPT = "chatgpt"
 
@@ -60,3 +63,7 @@ def engines_checked() -> None:
 
 def sign_in_moved(provider: str) -> None:
     publish(SIGN_IN, {"provider": provider})
+
+
+def bots_changed() -> None:
+    publish(BOTS)

@@ -605,7 +605,10 @@ TOOLKITS: list[ToolkitSpec] = [
         attr="MemoryToolkit",
         surfaces=CHAT_ONLY,
         order=75,
-        description="Remember what the trader asks it to keep across chats, and forget it on request.",
+        description=(
+            "Remember what the trader asks it to keep across chats, forget it on request, "
+            "and change its own name when asked."
+        ),
     ),
     ToolkitSpec(
         key="websearch",

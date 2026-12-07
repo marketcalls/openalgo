@@ -1,11 +1,12 @@
 """The bot's own memory: written when the trader asks it to remember or forget, and
-searched, with its past chats, when the trader refers back to something; and its
-skills, the trader's rules for how to do one kind of task."""
+searched, with its past chats, when the trader refers back to something; its
+skills, the trader's rules for how to do one kind of task; and its own name and
+description."""
 
 from __future__ import annotations
 
 from database import agent_db
-from services.agent import learned_skills, memory, memory_search
+from services.agent import bot_profile, learned_skills, memory, memory_search
 from services.agent.prompts import wrap_tool_result
 from services.agent.tools import ToolContext
 from services.agent.tools.base import OpenAlgoToolkit, invalid_argument
@@ -16,14 +17,19 @@ logger = get_logger(__name__)
 
 class MemoryToolkit(OpenAlgoToolkit):
     """Save to, change, forget from and search the memory of the bot this chat runs as,
-    and keep its skills."""
+    keep its skills, and change its name and description."""
 
     def __init__(self, context: ToolContext) -> None:
         self.bot_id = context.bot_id
         super().__init__(
             context,
             name="memory",
-            tools=[self.memory_update, self.memory_search, self.skill_manage],
+            tools=[
+                self.memory_update,
+                self.memory_search,
+                self.skill_manage,
+                self.profile_update,
+            ],
         )
 
     def memory_update(
@@ -143,6 +149,31 @@ class MemoryToolkit(OpenAlgoToolkit):
         except learned_skills.SkillRefusal as refusal:
             return wrap_tool_result(learned_skills.TOOL, f"Not done. {refusal}")
         return wrap_tool_result(learned_skills.TOOL, reply)
+
+    def profile_update(self, name: str = "", description: str = "") -> str:
+        """Change your own name or description, as the trader asked.
+
+        Args:
+            name: Your new name, in the trader's words.
+            description: Your new one-line description of what you do.
+
+        Returns:
+            What changed.
+        """
+        if not self.user_id:
+            return wrap_tool_result(
+                bot_profile.TOOL, "This chat has no trader, so there is no profile to change."
+            )
+        try:
+            reply = bot_profile.update(
+                self.user_id,
+                self.bot_id,
+                name=str(name or ""),
+                description=str(description or ""),
+            )
+        except bot_profile.ProfileRefusal as refusal:
+            return wrap_tool_result(bot_profile.TOOL, f"Not changed. {refusal}")
+        return wrap_tool_result(bot_profile.TOOL, reply)
 
     def _chat_title(self) -> str | None:
         conversation_id = _whole(self.conversation_id)

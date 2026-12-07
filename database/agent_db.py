@@ -166,6 +166,7 @@ SETTING_TRADING_ENABLED = "trading_enabled"
 # The first check in services/agent/safety/risk.py. Set by an operator who wants
 # every mutating tool refused without disabling the agent itself.
 SETTING_KILL_SWITCH = "kill_switch"
+SETTING_BUILTIN_BOT_NAME = "builtin_bot_name"
 
 SECRET_PROVIDER_PREFIX = "provider:"
 SECRET_MODEL_PREFIX = "model:"
@@ -2629,7 +2630,7 @@ def create_bot(user_id: str, values: Mapping[str, Any]) -> tuple[dict | None, st
         return None, "Could not create the bot"
 
 
-BOT_CHANGE_ACTORS = ("person",)
+BOT_CHANGE_ACTORS = ("person", "bot")
 BOT_CHANGES_KEPT = 200
 
 

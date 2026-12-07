@@ -63,6 +63,18 @@ describe('the bot history', () => {
     expect(onUse).toHaveBeenCalledWith('Answer in two lines.')
   })
 
+  it('says which changes the bot made itself', async () => {
+    historyApi.getBotChanges.mockResolvedValue([
+      change({ id: 2, actor: 'bot', summary: 'Name: "Swing desk" to "bossbot"' }),
+      change({ id: 1 }),
+    ])
+    renderHistory()
+
+    const [byBot, byYou] = await screen.findAllByRole('listitem')
+    expect(byBot).toHaveTextContent(/, by the bot$/)
+    expect(byYou).not.toHaveTextContent('by the bot')
+  })
+
   it('shows a masked version but never offers it back', async () => {
     historyApi.getBotChanges.mockResolvedValue([
       change({
