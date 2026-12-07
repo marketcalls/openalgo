@@ -304,7 +304,7 @@ describe('SocketProvider', () => {
     await waitFor(() => {
       for (const event of Object.values(AGENT_EVENTS)) expect(socket.listenerCount(event)).toBe(1)
     })
-    expect(socket.io.listenerCount('reconnect')).toBe(1)
+    expect(socket.listenerCount('connect')).toBe(1)
   })
 
   it('never has two connections open at once when the trader moves between pages', async () => {
