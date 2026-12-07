@@ -16,6 +16,7 @@ from datetime import datetime, timedelta
 
 from database import agent_db
 from services.agent import check_backs, events, prompts
+from services.agent.check_backs import describe, price_text
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -59,15 +60,6 @@ def met(condition: str, level: float, price: float) -> bool:
     return price >= level if condition == "above" else price <= level
 
 
-def price_text(value: float) -> str:
-    return f"{value:,.2f}"
-
-
-def describe(condition: str, level: float) -> str:
-    """``at or above 24,450.00``."""
-    return f"at or {condition} {price_text(level)}"
-
-
 def expiry(days: int, now_utc: datetime) -> datetime:
     """When a watch set now for ``days`` days ends (0 for the default).
 
@@ -87,14 +79,6 @@ def checked_note(note: str) -> str:
     if len(text) > NOTE_CHARS:
         raise WatchRefusal(f"The note is at most {NOTE_CHARS} characters.")
     return text
-
-
-def fire_note(watch: agent_db.ActiveWatch, price: float) -> str:
-    """What the fired watch's turn opens with, after its marker."""
-    return (
-        f"{watch.symbol} ({watch.exchange}) is at {price_text(price)}, "
-        f"{describe(watch.condition, watch.level)} as you watched for: {watch.note}"
-    )
 
 
 def section(conversation_id: int | None, user_id: str | None) -> prompts.PromptSection | None:
@@ -133,7 +117,7 @@ def _line(row: Mapping[str, object]) -> str:
 
 
 def _fire(watch: agent_db.ActiveWatch, price: float, now: datetime) -> bool:
-    if agent_db.fire_watch(watch.id, price, now, fire_note(watch, price)) is None:
+    if agent_db.fire_watch(watch.id, price, now) is None:
         return False
     events.watches_changed(watch.conversation_id)
     events.check_backs_changed(watch.conversation_id)
@@ -149,6 +133,7 @@ def check(read_prices: PriceReader, now_utc: datetime | None = None) -> int:
     for watch in agent_db.active_watches(now):
         by_trader[watch.user_id].append(watch)
     fired = 0
+    moved: set[int] = set()
     for user_id, watches in by_trader.items():
         pairs = sorted({(watch.symbol, watch.exchange) for watch in watches})
         try:
@@ -164,6 +149,9 @@ def check(read_prices: PriceReader, now_utc: datetime | None = None) -> int:
                 fired += _fire(watch, price, now)
             elif price != watch.last_price:
                 agent_db.record_watch_price(watch.id, price, now)
+                moved.add(watch.conversation_id)
+    for conversation_id in moved:
+        events.watches_changed(conversation_id)
     return fired
 
 

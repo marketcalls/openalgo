@@ -3675,6 +3675,17 @@ def cancel_check_back(
 
 
 @dataclass(frozen=True, slots=True)
+class FiredWatch:
+    """What a fired watch saw, for its check-back's opening."""
+
+    symbol: str
+    exchange: str
+    price: float
+    condition: str
+    level: float
+
+
+@dataclass(frozen=True, slots=True)
 class DueCheckBack:
     id: int
     user_id: str
@@ -3683,6 +3694,7 @@ class DueCheckBack:
     due_at: datetime
     options: dict[str, Any]
     watch_id: int | None = None
+    fired: FiredWatch | None = None
 
 
 def due_check_backs(now: datetime, limit: int = 20) -> list[DueCheckBack]:
@@ -3698,6 +3710,7 @@ def due_check_backs(now: datetime, limit: int = 20) -> list[DueCheckBack]:
             .limit(limit)
             .all()
         )
+        fired = _fired_watches({row.watch_id for row in rows if row.watch_id is not None})
     except Exception:
         db_session.rollback()
         logger.exception("Could not read the due check-backs")
@@ -3711,9 +3724,24 @@ def due_check_backs(now: datetime, limit: int = 20) -> list[DueCheckBack]:
             due_at=row.due_at,
             options=dict(row.options) if isinstance(row.options, Mapping) else {},
             watch_id=row.watch_id,
+            fired=fired.get(row.watch_id) if row.watch_id is not None else None,
         )
         for row in rows
     ]
+
+
+def _fired_watches(watch_ids: set[int]) -> dict[int, FiredWatch]:
+    if not watch_ids:
+        return {}
+    rows = db_session.query(AgWatch).filter(
+        AgWatch.id.in_(watch_ids), AgWatch.fired_price.isnot(None)
+    )
+    return {
+        row.id: FiredWatch(
+            row.symbol, row.exchange, float(row.fired_price), row.condition, float(row.level)
+        )
+        for row in rows
+    }
 
 
 def claim_check_back(check_back_id: int) -> bool:
@@ -3971,8 +3999,9 @@ def record_watch_price(watch_id: int, price: float, now: datetime) -> None:
         logger.exception("Could not record the price of watch %s", watch_id)
 
 
-def fire_watch(watch_id: int, price: float, now: datetime, note: str) -> int | None:
-    """Mark a watch fired and add its check-back due now, together.
+def fire_watch(watch_id: int, price: float, now: datetime) -> int | None:
+    """Mark a watch fired and add its check-back due now, together; the check-back
+    carries the watch's note whole.
 
     Returns:
         The check-back's id; None when the watch had already ended.
@@ -4003,7 +4032,7 @@ def fire_watch(watch_id: int, price: float, now: datetime, note: str) -> int | N
             user_id=row.user_id,
             bot_id=row.bot_id,
             conversation_id=row.conversation_id,
-            note=note[:500],
+            note=row.note,
             due_at=now,
             options=row.options,
             watch_id=watch_id,
