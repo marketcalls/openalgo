@@ -74,32 +74,61 @@ def is_public(address: str) -> bool:
     An IPv4-mapped, 6to4, Teredo or NAT64 address is judged by the IPv4
     address it carries, so ``::ffff:127.0.0.1`` is not public.
     """
+    ip = _parsed(address)
+    if ip is None or ip.is_multicast or not ip.is_global:
+        return False
+    return all(is_public(str(inner)) for inner in _embedded_ipv4(ip))
+
+
+def _parsed(address: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
     try:
-        ip = ipaddress.ip_address(address.split("%", 1)[0])
+        return ipaddress.ip_address(address.split("%", 1)[0])
     except ValueError:
-        return False
-    if ip.is_multicast or not ip.is_global:
-        return False
-    if isinstance(ip, ipaddress.IPv6Address):
-        embedded = [ip.ipv4_mapped, ip.sixtofour]
-        if ip.teredo is not None:
-            embedded.extend(ip.teredo)
-        if ip in _NAT64:
-            embedded.append(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
-        return all(inner is None or is_public(str(inner)) for inner in embedded)
-    return True
+        return None
+
+
+def _embedded_ipv4(
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address,
+) -> list[ipaddress.IPv4Address]:
+    """The IPv4 addresses an IPv4-mapped, 6to4, Teredo or NAT64 address carries."""
+    if not isinstance(ip, ipaddress.IPv6Address):
+        return []
+    found = [ip.ipv4_mapped, ip.sixtofour]
+    if ip.teredo is not None:
+        found.extend(ip.teredo)
+    if ip in _NAT64:
+        found.append(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
+    return [inner for inner in found if inner is not None]
+
+
+def _every_form(
+    addresses: frozenset[str],
+) -> frozenset[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+    """Each address parsed, with every IPv4 address it carries."""
+    forms: set[ipaddress.IPv4Address | ipaddress.IPv6Address] = set()
+    for address in addresses:
+        ip = _parsed(address)
+        if ip is not None:
+            forms.add(ip)
+            forms.update(_embedded_ipv4(ip))
+    return frozenset(forms)
 
 
 def own_addresses() -> frozenset[str]:
-    """This machine's addresses: every interface's, and what its host name resolves to."""
+    """This machine's addresses: every interface's, and what its host name resolves to.
+
+    Raises:
+        OSError: The interfaces could not be listed. A guard with only some of
+            this machine's addresses could tunnel to one it missed.
+    """
     found: set[str] = set()
     try:
         for entries in psutil.net_if_addrs().values():
             for entry in entries:
                 if entry.family in (_socket.AF_INET, _socket.AF_INET6):
                     found.add(str(entry.address).split("%", 1)[0])
-    except (OSError, psutil.Error):
-        logger.warning("Could not list this machine's network interfaces")
+    except (OSError, psutil.Error) as exc:
+        raise OSError("Could not list this machine's network interfaces") from exc
     return frozenset(found | _host_name_addresses())
 
 
@@ -201,7 +230,7 @@ class Guard:
         self.label = label
         self._upstream = upstream
         self._resolve = resolve or _resolve
-        self._own = own if own is not None else own_addresses()
+        self._own = _every_form(own if own is not None else own_addresses())
         self._lock = real_threading.Lock()
         self._sockets: set[Socket] = set()
         self._tunnels = 0
@@ -353,7 +382,7 @@ class Guard:
         for address in addresses:
             if not is_public(address):
                 raise Refused(f"{host}:{port} resolves to a non-public address")
-            if address.split("%", 1)[0] in self._own:
+            if not _every_form(frozenset({address})).isdisjoint(self._own):
                 raise Refused(f"{host}:{port} resolves to this machine")
         return addresses
 

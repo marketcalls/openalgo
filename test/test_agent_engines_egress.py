@@ -188,13 +188,28 @@ def test_a_local_or_private_destination_is_refused_and_never_reached(canary, tar
     assert canary.accepts == 0
 
 
-def test_this_machines_own_public_address_is_refused():
+@pytest.mark.parametrize("spelled", [PUBLIC_V4, f"::ffff:{PUBLIC_V4}", "64:ff9b::5db8:d70e"])
+def test_this_machines_own_public_address_is_refused_however_it_is_spelled(spelled):
     with egress.Guard(
-        "Codex", None, resolve=resolver({"self.test": [PUBLIC_V4]}), own=frozenset({PUBLIC_V4})
+        "Codex", None, resolve=resolver({"self.test": [spelled]}), own=frozenset({PUBLIC_V4})
     ) as guard:
+        with pytest.raises(egress.Refused, match="resolves to this machine"):
+            guard._checked_addresses("self.test", 443)
         status, client = connect(guard, "self.test:443")
         client.close()
     assert status == b"HTTP/1.1 403 Forbidden"
+
+
+def test_a_guard_is_not_opened_when_the_interfaces_cannot_be_listed(monkeypatch):
+    def broken() -> dict:
+        raise OSError("interfaces unavailable")
+
+    monkeypatch.setattr(egress.psutil, "net_if_addrs", broken)
+
+    with pytest.raises(OSError, match="network interfaces"):
+        egress.own_addresses()
+    with pytest.raises(OSError, match="network interfaces"):
+        egress.Guard("Codex", None)
 
 
 @pytest.mark.parametrize(
