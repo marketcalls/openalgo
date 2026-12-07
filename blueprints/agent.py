@@ -5055,7 +5055,7 @@ class _TurnBot:
     username: str | None = None
 
     def sections(self) -> tuple[prompts.PromptSection, ...]:
-        if self.username is None:
+        if self.username is None and self.bot.id is None:
             return ()
         found = [bots.section(self.bot), *self._memory()]
         return tuple(section for section in found if section is not None)
