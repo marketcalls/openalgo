@@ -101,6 +101,8 @@ export interface UsageTotals {
   inputTokens: number
   outputTokens: number
   totalTokens: number
+  /** The input tokens read from the provider's prompt cache, part of `inputTokens`. */
+  cachedTokens: number
   /** Summed over the turns that had a price. Null when none of them did. */
   costUsd: number | null
   /** True when at least one turn ran on a model with no published price. */
@@ -116,6 +118,7 @@ const EMPTY_TOTALS: UsageTotals = {
   inputTokens: 0,
   outputTokens: 0,
   totalTokens: 0,
+  cachedTokens: 0,
   costUsd: null,
   hasUnpricedTurn: false,
   subscriptionTurns: 0,
@@ -143,6 +146,7 @@ export function sumUsage(usages: readonly (AgentUsage | null | undefined)[]): Us
     totals.inputTokens += usage.input_tokens ?? 0
     totals.outputTokens += usage.output_tokens ?? 0
     totals.totalTokens += usage.total_tokens ?? 0
+    totals.cachedTokens += usage.cached_tokens ?? 0
     if (isSubscriptionTurn(usage)) {
       totals.subscriptionTurns += 1
     } else if (isEngineTurn(usage)) {
@@ -253,7 +257,11 @@ export interface ConversationUsageBadgeProps {
 
 function conversationTitle(totals: UsageTotals, engineTitle?: string | null): string {
   const turnCount = `${totals.turns} turn${totals.turns === 1 ? '' : 's'}`
-  const counted = `${turnCount}, ${formatTokens(totals.totalTokens)} tokens.`
+  const cached =
+    totals.cachedTokens > 0
+      ? `, ${formatTokens(totals.cachedTokens)} of them read from the provider's cache`
+      : ''
+  const counted = `${turnCount}, ${formatTokens(totals.totalTokens)} tokens${cached}.`
   if (totals.subscriptionTurns === totals.turns) return `${counted} ${SUBSCRIPTION_COST_TITLE}`
   if (totals.engineTurns === totals.turns) return counted
 
@@ -311,6 +319,12 @@ export function ConversationUsageBadge({
       title={conversationTitle(totals, engineTitle)}
     >
       <span>{formatTokens(totals.totalTokens)} tokens</span>
+      {totals.cachedTokens > 0 && (
+        <>
+          <span aria-hidden>&middot;</span>
+          <span>{formatTokens(totals.cachedTokens)} cached</span>
+        </>
+      )}
       {totals.engineTurns === totals.turns ? null : (
         <>
           <span aria-hidden>&middot;</span>

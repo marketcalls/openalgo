@@ -8,6 +8,22 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: a chat costs fewer tokens
+
+- **A chat keeps its bot's name, skills and notes as its first turn read them**
+  while you keep talking. The provider caches the prompt, and changing it means
+  writing the cached copy again at twice the price of reading it. What the bot
+  saves, learns or renames itself to reaches the chat after an hour without a
+  turn, when that cache has expired anyway, and reaches a new chat at once. The
+  bot already knows what it saved from the tool's reply.
+- **What you change in a bot's panel applies on the next turn**: its name,
+  instructions, notes and skills.
+- **On Claude Code, a bot's memory tools are loaded with the first request**, so
+  remembering, forgetting or renaming takes one request fewer.
+- **The chat's total shows how many tokens were read from the cache**, for
+  example "164,367 tokens · 115,454 cached", so it no longer reads as full-price
+  usage.
+
 ### Agent: a bot can change its own name
 
 - **Ask a bot to change its name, and the sidebar and the chat header follow at
