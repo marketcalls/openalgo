@@ -48,6 +48,7 @@ import {
   Brain,
   ChevronRight,
   Loader2,
+  NotebookText,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
@@ -168,6 +169,8 @@ export interface ConversationSidebarProps {
   onEditBot?: (bot: Bot | null) => void
   /** Open a bot's memory, the built-in bot's too. Absent, memory is not shown here. */
   onOpenMemory?: (bot: MemoryBot) => void
+  /** Open a bot's journal, the built-in bot's too. Absent, the journal is not shown here. */
+  onOpenJournal?: (bot: MemoryBot) => void
   className?: string
 }
 
@@ -228,6 +231,7 @@ export function ConversationSidebar({
   onFocusMessage,
   onEditBot,
   onOpenMemory,
+  onOpenJournal,
   className,
 }: ConversationSidebarProps) {
   const queryClient = useQueryClient()
@@ -436,6 +440,7 @@ export function ConversationSidebar({
                 onNewChat={startFresh}
                 onEditBot={onEditBot}
                 onOpenMemory={onOpenMemory}
+                onOpenJournal={onOpenJournal}
                 onDelete={(conversation) => {
                   setDeleteError(null)
                   setPendingDelete(conversation)
@@ -561,6 +566,7 @@ interface BotSectionProps {
   onNewChat: (botId: number | null) => void
   onEditBot?: (bot: Bot | null) => void
   onOpenMemory?: (bot: MemoryBot) => void
+  onOpenJournal?: (bot: MemoryBot) => void
   onDelete: (conversation: Conversation) => void
 }
 
@@ -576,6 +582,7 @@ function BotSection({
   onNewChat,
   onEditBot,
   onOpenMemory,
+  onOpenJournal,
   onDelete,
 }: BotSectionProps) {
   const listId = useId()
@@ -654,6 +661,21 @@ function BotSection({
             title="Memory"
           >
             <Brain className="h-3.5 w-3.5" aria-hidden />
+          </Button>
+        )}
+        {onOpenJournal && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className={cn('size-7 text-muted-foreground', ON_HOVER)}
+            onClick={() =>
+              onOpenJournal({ id: section.id, name: section.name, color: section.color })
+            }
+            aria-label={`${section.name} journal`}
+            title="Journal"
+          >
+            <NotebookText className="h-3.5 w-3.5" aria-hidden />
           </Button>
         )}
         <Button
