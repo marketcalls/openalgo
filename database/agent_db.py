@@ -614,7 +614,8 @@ class AgWatch(Base):
     ``order`` with ``orderid`` set and ``level`` 0, fired by the order's own
     update. ``options`` holds the switches of the turn that set it.
     ``fired_words`` say what it saw when it fired, which its turn's opening
-    puts before ``note``.
+    puts before ``note``. ``paper`` marks an order read from the sandbox, the
+    book it is looked up in again at start.
     """
 
     __tablename__ = "ag_watch"
@@ -631,6 +632,7 @@ class AgWatch(Base):
     symbol = Column(String(60), nullable=False)
     exchange = Column(String(20), nullable=False)
     orderid = Column(String(60), nullable=True, index=True)
+    paper = Column(Boolean, nullable=True)
     condition = Column(String(8), nullable=False)
     level = Column(Float, nullable=False)
     note = Column(String(500), nullable=False)
@@ -3816,6 +3818,16 @@ class NewWatch:
     set_price: float | None
     options: dict[str, Any]
     orderid: str | None = None
+    paper: bool = False
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class WatchedOrder:
+    """An order a watch waits on; ``paper`` when it was read from the sandbox."""
+
+    user_id: str
+    orderid: str
+    paper: bool
 
 
 def add_watch(
@@ -3849,6 +3861,7 @@ def add_watch(
             symbol=watch.symbol,
             exchange=watch.exchange,
             orderid=watch.orderid,
+            paper=watch.paper,
             condition=watch.condition,
             level=watch.level,
             note=watch.note,
@@ -3936,11 +3949,11 @@ def order_watches(user_id: str, orderid: str, now: datetime) -> list[ActiveWatch
     return _watching(now, AgWatch.user_id == user_id, AgWatch.orderid == orderid)
 
 
-def watched_orders(now: datetime) -> list[tuple[str, str]]:
-    """Each ``(user_id, orderid)`` an order watch still waits on."""
+def watched_orders(now: datetime) -> list[WatchedOrder]:
+    """Each order a watch still waits on."""
     try:
         rows = (
-            db_session.query(AgWatch.user_id, AgWatch.orderid)
+            db_session.query(AgWatch.user_id, AgWatch.orderid, AgWatch.paper)
             .filter(
                 AgWatch.status == "watching",
                 AgWatch.expires_at > now,
@@ -3953,7 +3966,7 @@ def watched_orders(now: datetime) -> list[tuple[str, str]]:
         db_session.rollback()
         logger.exception("Could not read the watched orders")
         return []
-    return sorted((str(row.user_id), str(row.orderid)) for row in rows)
+    return sorted(WatchedOrder(str(row.user_id), str(row.orderid), bool(row.paper)) for row in rows)
 
 
 def _watching(now: datetime, *criteria: Any) -> list[ActiveWatch]:

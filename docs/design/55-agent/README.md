@@ -279,7 +279,8 @@ Deleting the chat or the bot deletes its rows. See **Check-backs**.
 
 One price or order a bot watches in a chat: `user_id`, `bot_id`,
 `conversation_id` (indexed), `symbol`, `exchange`, `orderid` (indexed; set
-on an order watch only), `condition` (`above` or `below`, met at the level
+on an order watch only), `paper` (the order was read from the sandbox),
+`condition` (`above` or `below`, met at the level
 itself; `order` on an order watch), `level` (0 on an order watch), `note`,
 `status` (`watching`, `fired`, `expired` or `cancelled`; indexed), `set_price` (when it was set),
 `last_price` and `checked_at`, `fired_price` and `fired_words` (what it saw,
@@ -3213,6 +3214,10 @@ bot back (`services/agent/order_watches.py`).
   set is caught by one side; firing claims the row, so never both.
 - **At start**: the clock reads each watched order once and fires the ones
   that ended while OpenAlgo was not running. Nothing else polls the broker.
+  An order is read from the book the tool found it in: a paper bot's order
+  from the sandbox whatever the platform's mode, and a live order not at all
+  while the platform is in analyze mode, where its watch waits for the
+  order's update or the next start.
 
 | method | path | purpose |
 | --- | --- | --- |
