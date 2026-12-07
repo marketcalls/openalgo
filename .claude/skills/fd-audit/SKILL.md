@@ -88,10 +88,11 @@ Descriptors have a hard OS ceiling that surfaces loudly. Memory degrades quietly
 so it needs deliberate checking.
 
 **Every cache needs a bound.** A plain `dict` used as a cache never evicts. Use
-`cachetools.TTLCache(maxsize=..., ttl=...)` — the codebase already standardises
-on it (`database/telegram_db.py`, `latency_db.py`, `token_db_backup.py`,
-`flow_db.py`). Both parameters matter: `maxsize` bounds memory, `ttl` bounds
-staleness.
+`LockedTTLCache(maxsize=..., ttl=...)` from `utils/thread_safe_cache.py`, never a
+bare `cachetools.TTLCache`, which is not safe under gthread (a test fails on a
+new one). `database/telegram_db.py`, `latency_db.py`, `token_db_backup.py` and
+`flow_db.py` use it. Both parameters matter: `maxsize` bounds memory, `ttl`
+bounds staleness.
 
 Known unbounded collections to model your review on — check whether yours looks
 like these:
@@ -120,7 +121,7 @@ the current client before acting.
 
 **Every module-level dict keyed by token, scrip, batch, conversation or
 session has an eviction path**: cleared on disconnect and on the last
-unsubscribe, or a `TTLCache`. A blocking `accept()` or `recv()` on a thread
+unsubscribe, or a `LockedTTLCache`. A blocking `accept()` or `recv()` on a thread
 waits in a timeout loop that rechecks a closed flag, because closing the socket
 from another thread does not wake it on Linux. Every executor submission is
 bounded or coalesced per key.
