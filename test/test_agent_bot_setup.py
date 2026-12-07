@@ -165,7 +165,7 @@ class TestTheTool:
         assert "standing instructions are set" in reply
         stored = agent_db.get_bot(bot["id"], USER)
         assert stored is not None
-        assert (stored.name, stored.instructions) == (
+        assert (str(stored.name), str(stored.instructions)) == (
             "NIFTY desk",
             "Report open interest changes at 3 pm.",
         )
