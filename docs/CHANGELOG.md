@@ -55,8 +55,8 @@ fix, live in [docs/releases](releases/).
   states it word for word, so a tool result, a web page or the bot's own answer
   never puts anything in memory, and nothing you asked it to forget comes back.
 - **Off by default.** Each read is a model call you did not ask for, billed
-  like an answer, on the quick model when you have one, and shown in the month's
-  usage as memory.
+  like an answer, on the quick model when you have one, and counted in the
+  month's usage.
 
 ### Agent: a bot recalls your earlier chats with it
 
