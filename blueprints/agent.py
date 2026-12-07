@@ -5072,7 +5072,13 @@ def _named_bot(username: str, raw: Any):
     found = bots.by_id(raw, username)
     if found is None:
         return bots.BUILTIN, _error(agent_db.BOT_NOT_FOUND, 404)
+    if found.archived:
+        return bots.BUILTIN, _archived(found)
     return found, None
+
+
+def _archived(bot: bots.Bot):
+    return _error(bots.archived_refusal(bot), 409, {"kind": "config"})
 
 
 def _turn_bot(username: str, body: dict, surface: str):
@@ -5100,6 +5106,8 @@ def _turn_bot(username: str, body: dict, surface: str):
         if error:
             return None, error
         bot = named
+    if bot.archived:
+        return None, _archived(bot)
     asked = body.get("model_id")
     if asked in (None, ""):
         return _TurnBot(bot, bots.model_for(bot, conversation), username=username), None

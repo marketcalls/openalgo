@@ -11,8 +11,12 @@ fix, live in [docs/releases](releases/).
 ### Agent: each bot has a menu in the sidebar
 
 - **Hover a bot in the sidebar and click "...", or right-click its row**, for
-  Edit profile, Memory, Journal and Delete. Delete asks first, and the bot's
-  chats stay, under the built-in bot. The "+" beside it still starts a chat.
+  Edit profile, Memory, Journal, Archive and Delete. Delete asks first, and the
+  bot's chats stay, under the built-in bot. The "+" beside it still starts a
+  chat.
+- **Archive a bot you are not using.** It leaves the sidebar with every chat
+  kept, and answers nothing until you restore it from "archived" at the foot of
+  the sidebar, where it can also be deleted.
 
 ### Agent: in the top bar
 

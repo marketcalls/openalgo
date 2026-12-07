@@ -52,6 +52,7 @@ class Bot:
         may_trade: Whether its runs may be offered the order tools at all.
         paper: Whether its orders and account reads go to the sandbox, whatever
             the platform's mode.
+        archived: Whether it is put away: it answers nothing until restored.
     """
 
     id: int | None
@@ -63,6 +64,7 @@ class Bot:
     connectors: frozenset[str] | None = None
     may_trade: bool = True
     paper: bool = False
+    archived: bool = False
 
 
 BUILTIN = Bot(id=None, name=BUILTIN_NAME)
@@ -88,6 +90,7 @@ def from_row(row: Mapping[str, Any]) -> Bot:
         connectors=_keys(row.get("connectors")),
         may_trade=bool(row.get("may_trade")),
         paper=bool(row.get("paper")),
+        archived=bool(row.get("archived")),
     )
 
 
@@ -124,6 +127,11 @@ def of_conversation(conversation: Mapping[str, Any] | None, user_id: str) -> Bot
     if found is None:
         raise BotUnreadable(f"Bot {bot_id} of this chat no longer exists")
     return found
+
+
+def archived_refusal(bot: Bot) -> str:
+    """Why an archived bot does not answer, and how to bring it back."""
+    return f"{bot.name} is archived. Restore it from Archived bots in the sidebar to chat with it."
 
 
 def model_for(bot: Bot, conversation: Mapping[str, Any] | None) -> int | None:
@@ -321,6 +329,7 @@ _CHECKS: dict[str, Callable[[Mapping[str, Any]], Any]] = {
     "connectors": _connectors,
     "may_trade": lambda values: _flag(values, "may_trade"),
     "paper": lambda values: _flag(values, "paper"),
+    "archived": lambda values: _flag(values, "archived"),
     "position": _position,
 }
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 import types
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,7 @@ from database import agent_db, agent_engines_db
 from sqlalchemy.exc import OperationalError
 
 from limiter import limiter
-from services.agent import bots, learned_skills, memory, prompts
+from services.agent import bot_history, bots, learned_skills, memory, prompts
 from services.agent import tools as agent_tools
 from services.agent.engines import chat as engine_chat
 from services.agent.engines.chat import TurnTools
@@ -277,6 +278,26 @@ class TestChecked:
         assert bots.checked({"name": "x"}, creating=True)["face_color"] is None
         with pytest.raises(ValueError, match="face_color must be one of white, black, or null"):
             bots.checked({"face_color": "red"}, creating=False)
+
+    def test_a_bot_is_archived_and_restored_and_its_history_says_so(self) -> None:
+        created = new_bot()
+        assert created["archived"] is False
+
+        archived, failure = agent_db.update_bot(
+            created["id"],
+            USER,
+            bots.checked({"archived": True}, creating=False),
+            journal=bot_history.changes,
+        )
+        assert failure is None and archived is not None and archived["archived"] is True
+        assert bots.by_id(created["id"], USER) == replace(bots.from_row(created), archived=True)
+        agent_db.update_bot(created["id"], USER, {"archived": False}, journal=bot_history.changes)
+
+        history = agent_db.bot_changes(USER, created["id"])
+        assert history is not None
+        assert [row["summary"] for row in history] == ["Restored", "Archived"]
+        with pytest.raises(ValueError, match="archived must be true or false"):
+            bots.checked({"archived": "yes"}, creating=False)
 
     def test_a_shape_is_one_of_the_bodies_or_the_candle(self) -> None:
         for shape in (*bots.BODY_SHAPES, None):
@@ -584,6 +605,32 @@ class TestRoutes:
 
         assert status == 200, body
         assert folded_with == [bot["model_id"]]
+
+    def test_an_archived_bot_answers_nothing_until_it_is_restored(self, routes: Any) -> None:
+        bot = new_bot(name="Desk")
+        chat(routes, bot_id=bot["id"])
+        (opened,) = agent_db.list_conversations(USER)
+        assert call(routes, "patch", f"/bots/{bot['id']}", {"archived": True})[0] == 200
+
+        old = routes.client.post(
+            f"{API}/chat/stream", json={"message": "Again", "conversation_id": opened["id"]}
+        )
+        fresh = routes.client.post(
+            f"{API}/chat/stream", json={"message": "Hi", "bot_id": bot["id"]}
+        )
+        empty, body = call(routes, "post", "/conversations", {"bot_id": bot["id"]})
+
+        assert old.status_code == fresh.status_code == empty == 409
+        assert old.get_json()["message"] == (
+            "Desk is archived. Restore it from Archived bots in the sidebar to chat with it."
+        )
+        assert body["kind"] == "config"
+        assert len(agent_db.list_conversations(USER)) == 1
+        status, listed = call(routes, "get", "/bots")
+        assert status == 200 and listed["data"][0]["archived"] is True
+
+        assert call(routes, "patch", f"/bots/{bot['id']}", {"archived": False})[0] == 200
+        chat(routes, conversation_id=opened["id"])
 
     def test_a_missing_bot_is_refused_before_a_chat_opens(self, routes: Any) -> None:
         response = routes.client.post(f"{API}/chat/stream", json={"message": "Hi", "bot_id": 999})
