@@ -580,3 +580,27 @@ describe('commands', () => {
     expect(onSend.mock.calls[0][0]).toBe('/context')
   })
 })
+
+describe('pasting words', () => {
+  function clipboard(text: string) {
+    return { clipboardData: { files: [], items: [], types: ['text/plain'], getData: () => text } }
+  }
+
+  it('drops the blank lines a copied paragraph brings, where the caret is', () => {
+    renderComposer(<Composer onSend={vi.fn()} onStop={vi.fn()} running={false} />)
+    box().value = 'Hi: '
+    box().setSelectionRange(4, 4)
+
+    const browserPasted = fireEvent.paste(box(), clipboard('Show me the NIFTY chain\r\n\r\n'))
+
+    expect(browserPasted).toBe(false)
+    expect(box().value).toBe('Hi: Show me the NIFTY chain')
+    expect(screen.getByRole('button', { name: /send/i })).toBeEnabled()
+  })
+
+  it('leaves words with nothing to trim to the browser', () => {
+    renderComposer(<Composer onSend={vi.fn()} onStop={vi.fn()} running={false} />)
+
+    expect(fireEvent.paste(box(), clipboard('plain words\r\nsecond line'))).toBe(true)
+  })
+})
