@@ -1,4 +1,8 @@
-"""The bot's routines: tasks it does on a schedule, each run in a new chat of its own."""
+"""The bot's routines: tasks it does on a schedule or on an event, each run in a new chat of its own.
+
+A webhook routine is made on the Routines page only: its address is a
+credential, and a chat never sees it.
+"""
 
 from __future__ import annotations
 
@@ -6,7 +10,6 @@ from typing import Any
 
 from database import agent_db
 from services.agent import events, routines
-from services.agent import routine_schedule as schedules
 from services.agent.prompts import wrap_tool_result
 from services.agent.tools import ToolContext
 from services.agent.tools.base import OpenAlgoToolkit
@@ -27,9 +30,8 @@ class RoutinesToolkit(OpenAlgoToolkit):
         return wrap_tool_result(TOOL, text)
 
     def _line(self, routine: dict[str, Any]) -> str:
-        schedule = schedules.checked(routine["schedule"])
         state = "on" if routine["enabled"] else "paused"
-        return f"#{routine['id']} {routine['name']} ({state}): {schedules.describe(schedule)}"
+        return f"#{routine['id']} {routine['name']} ({state}): {routines.described(routine)}"
 
     def routine_manage(
         self,
@@ -38,22 +40,30 @@ class RoutinesToolkit(OpenAlgoToolkit):
         name: str = "",
         task: str = "",
         schedule: dict[str, Any] | None = None,
+        event: dict[str, Any] | None = None,
     ) -> str:
         """Make a routine when the trader asks for a task on a schedule ("every weekday
-        at 9:20, check my positions"). Each run is a new chat of yours that starts with
-        the task. Only on the trader's own request in this chat.
+        at 9:20, check my positions") or each time something happens ("whenever an order
+        of mine is rejected, tell me why"). Each run is a new chat of yours that starts
+        with the task. Only on the trader's own request in this chat. A routine started
+        by a webhook (TradingView, Chartink and the like) is made on the Routines page
+        in your panel, never here.
 
         Args:
             action: list, create, change, pause, resume or delete.
             routine: The routine's number, for change, pause, resume and delete.
             name: A short name, for create or change.
             task: What to do each run, in the trader's words, for create or change.
-            schedule: For create, or to change it. ``kind``: once, daily or
+            schedule: For a scheduled routine. ``kind``: once, daily or
                 interval. ``at``, IST: YYYY-MM-DD HH:MM for once, HH:MM for daily,
                 the first HH:MM for interval. ``days``: weekday numbers, 1 Monday
                 to 7 Sunday, such as "12345". ``every_minutes`` (5 to 720) and
                 ``until`` (the last HH:MM) for interval. ``trading_days``: true
                 for only the days NSE trades.
+            event: For an event routine, instead of a schedule. ``on``:
+                order_placed, order_filled, order_rejected, order_cancelled or
+                position_closed. ``symbol``: only that symbol, or empty for all.
+                The orders you place yourself never start one.
 
         Returns:
             What changed, or the bot's routines.
@@ -68,8 +78,8 @@ class RoutinesToolkit(OpenAlgoToolkit):
         if action == "list":
             return self._list()
         if action == "create":
-            return self._create(name, task, schedule)
-        return self._change(action, int(routine or 0), name, task, schedule)
+            return self._create(name, task, schedule, event)
+        return self._change(action, int(routine or 0), name, task, schedule, event)
 
     def _list(self) -> str:
         found = agent_db.list_routines(str(self.user_id), self.bot_id)
@@ -79,13 +89,23 @@ class RoutinesToolkit(OpenAlgoToolkit):
             return self._reply("You have no routines.")
         return self._reply("\n".join(self._line(routine) for routine in found))
 
-    def _create(self, name: str, task: str, schedule: dict[str, Any] | None) -> str:
+    def _create(
+        self,
+        name: str,
+        task: str,
+        schedule: dict[str, Any] | None,
+        event: dict[str, Any] | None,
+    ) -> str:
+        if schedule is not None and event is not None:
+            return self._reply("Not made. Give a schedule or an event, not both.")
         try:
             values = routines.checked(
                 {
                     "name": name,
                     "task": task,
+                    "trigger": "event" if event is not None else "schedule",
                     "schedule": schedule,
+                    "event": event,
                     "options": {"web_search": self.web_search, "trading_enabled": False},
                 },
                 creating=True,
@@ -99,7 +119,13 @@ class RoutinesToolkit(OpenAlgoToolkit):
         return self._reply(f"Made {self._line(made)}. The trader can change it in your panel.")
 
     def _change(
-        self, action: str, number: int, name: str, task: str, schedule: dict[str, Any] | None
+        self,
+        action: str,
+        number: int,
+        name: str,
+        task: str,
+        schedule: dict[str, Any] | None,
+        event: dict[str, Any] | None,
     ) -> str:
         owned = agent_db.get_routine(number, str(self.user_id)) if number else None
         if owned is None or owned["bot_id"] != self.bot_id:
@@ -117,10 +143,12 @@ class RoutinesToolkit(OpenAlgoToolkit):
             asked["task"] = task
         if schedule is not None:
             asked["schedule"] = schedule
+        if event is not None:
+            asked["event"] = event
         if not asked:
-            return self._reply("Nothing to change: give a name, a task or a schedule.")
+            return self._reply("Nothing to change: give a name, a task, a schedule or an event.")
         try:
-            values = routines.checked(asked, creating=False)
+            values = routines.checked(asked, creating=False, trigger=owned["trigger"])
         except routines.RoutineRefusal as refusal:
             return self._reply(f"Not changed. {refusal}")
         changed, error = agent_db.update_routine(number, str(self.user_id), values)
