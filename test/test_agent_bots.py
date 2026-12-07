@@ -820,7 +820,11 @@ class TestRoutes:
     ) -> None:
         chat_id = conversation()
         opening, _failure = agent_db.add_message(
-            chat_id, "user", "[Routine] Open check. Task: Buy one lot", origin="routine"
+            chat_id,
+            "user",
+            "[Routine] Open check. Task: Buy one lot",
+            origin="routine",
+            notices=[{"type": agent_routes.RUN_OPTIONS_NOTICE, "search_words": "Read SBIN news"}],
         )
         assert opening is not None
         notices = [{"type": "confirm", "tool": "place_order"}, {"type": "run", "run_id": "paused"}]
@@ -843,6 +847,7 @@ class TestRoutes:
         response.get_data()
         ((asked, _kwargs),) = routes.built
         assert asked.turn_origin == "routine"
+        assert asked.extras["user_message"] == "Read SBIN news"
 
     def test_a_spoken_question_in_a_bots_chat_runs_as_that_bot(self, routes: Any) -> None:
         bot = new_bot(

@@ -86,7 +86,9 @@ def _day_and_clock(raw: str) -> datetime:
 
 def _days(raw: Any) -> str:
     text = "".join(sorted(set(str(raw or ""))))
-    if not text or any(day not in EVERY_DAY for day in text):
+    if not text:
+        raise ScheduleRefusal("Choose at least one day.")
+    if any(day not in EVERY_DAY for day in text):
         raise ScheduleRefusal("days are weekday numbers, 1 for Monday to 7 for Sunday.")
     return text
 
@@ -107,7 +109,7 @@ def checked(raw: Mapping[str, Any]) -> Schedule:
         moment = _day_and_clock(at)
         return Schedule(kind, f"{moment:%Y-%m-%d %H:%M}", days="")
     start = _clock(at, "at")
-    days = _days(raw.get("days") or WEEKDAYS)
+    days = _days(WEEKDAYS if raw.get("days") is None else raw.get("days"))
     if kind == "daily":
         return Schedule(kind, f"{start:%H:%M}", days, trading_days=trading_days)
     try:

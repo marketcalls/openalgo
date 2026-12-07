@@ -97,6 +97,17 @@ class TestSchedule:
             ({"kind": "daily", "at": "9.20"}, "HH:MM"),
             ({"kind": "daily", "at": "24:00"}, "HH:MM"),
             ({"kind": "daily", "at": "09:20", "days": "8"}, "weekday numbers"),
+            ({"kind": "daily", "at": "09:20", "days": ""}, "at least one day"),
+            (
+                {
+                    "kind": "interval",
+                    "at": "09:15",
+                    "until": "15:30",
+                    "every_minutes": 15,
+                    "days": "",
+                },
+                "at least one day",
+            ),
             ({"kind": "once", "at": "09:20"}, "YYYY-MM-DD HH:MM"),
             ({"kind": "interval", "at": "09:15", "until": "15:30", "every_minutes": 2}, "5 to"),
             ({"kind": "interval", "at": "15:30", "until": "09:15", "every_minutes": 15}, "later"),
@@ -174,12 +185,33 @@ class TestClock:
         assert (user, origin) == (USER, routines.ORIGIN)
         assert message.startswith("[Routine] Open check, the run for 09:20 IST on Mon 7 Dec.")
         assert "Task: Check my positions" in message and "40 minutes after its time" in message
-        assert options == {"web_search": True, "trading_enabled": False}
+        assert options == {"web_search": True, "trading_enabled": False, "search_words": ""}
         opened = agent_db.get_conversation(chat, USER)
         assert opened is not None and opened.bot_id == bot["id"]
         assert opened.title == "Open check, Mon 7 Dec 09:20"
         ((status, _outcome),) = runs(routine)
         assert status == "started"
+
+    def test_a_run_searches_with_the_words_the_trader_typed(self) -> None:
+        values = routines.checked(
+            {"name": "News", "task": "Read SBIN news", "schedule": WEEKDAYS_0920},
+            creating=True,
+            now_utc=NOW - timedelta(days=3),
+        )
+        routine, failure = agent_db.create_routine(
+            USER, None, routines.with_search_words(values, "Read SBIN news")
+        )
+        assert routine is not None, failure
+        agent_db.db_session.query(agent_db.AgRoutine).filter_by(id=routine["id"]).update(
+            {"created_at": NOW - timedelta(days=3)}
+        )
+        agent_db.db_session.commit()
+        starter = Starter()
+
+        routines.run_due(starter, NOW)
+
+        ((_user, _chat, _message, options, _origin),) = starter.asked
+        assert options["search_words"] == "Read SBIN news"
 
     def test_a_time_before_the_routine_was_made_never_runs(self) -> None:
         made(created=NOW - timedelta(minutes=5))
@@ -325,6 +357,24 @@ class TestTool:
         assert "Deleted" in tool().routine_manage("delete", routine=routine["id"])
         assert agent_db.list_routines(USER, None) == []
 
+    def test_a_bot_s_task_searches_only_with_what_the_trader_typed(self) -> None:
+        kit = tool(
+            extras={
+                "operator_message": "Every morning read the SBIN news",
+                "operator_history": "I hold SBIN",
+            }
+        )
+
+        kit.routine_manage(
+            "create", name="News", task="Read news on ZZZPAGEWORD", schedule=WEEKDAYS_0920
+        )
+        (routine,) = agent_db.list_routines(USER, None) or []
+        kit.routine_manage("change", routine=routine["id"], schedule=WEEKDAYS_0920)
+
+        words = agent_db.routine_search_words(routine["id"], USER)
+        assert words == "Every morning read the SBIN news\nI hold SBIN"
+        assert "ZZZPAGEWORD" not in words
+
     def test_a_bad_schedule_makes_nothing_and_says_why(self) -> None:
         reply = tool().routine_manage(
             "create", name="x", task="y", schedule={"kind": "daily", "at": "noon"}
@@ -383,6 +433,32 @@ class TestRoutes:
         ] == [routine["id"]]
         assert bot_tests.call(routes, "delete", f"/routines/{routine['id']}")[0] == 200
         assert bot_tests.call(routes, "get", "/bots/builtin/routines")[1]["data"] == []
+
+    def test_a_task_typed_on_the_page_is_what_its_runs_search_with(self, routes: Any) -> None:
+        status, body = bot_tests.call(
+            routes,
+            "post",
+            "/bots/builtin/routines",
+            {"name": "News", "task": "Read SBIN news", "schedule": WEEKDAYS_0920},
+        )
+        assert status == 201, body
+        routine_id = body["data"]["id"]
+        assert "search_words" not in body["data"]
+
+        bot_tests.call(routes, "patch", f"/routines/{routine_id}", {"task": "Read INFY news"})
+
+        assert agent_db.routine_search_words(routine_id, USER) == "Read INFY news"
+
+    def test_no_day_chosen_is_refused(self, routes: Any) -> None:
+        status, body = bot_tests.call(
+            routes,
+            "post",
+            "/bots/builtin/routines",
+            {"name": "x", "task": "y", "schedule": {**WEEKDAYS_0920, "days": ""}},
+        )
+
+        assert status == 400 and body["message"] == "Choose at least one day."
+        assert agent_db.list_routines(USER, None) == []
 
     def test_a_bad_schedule_is_refused_with_why(self, routes: Any) -> None:
         status, body = bot_tests.call(
