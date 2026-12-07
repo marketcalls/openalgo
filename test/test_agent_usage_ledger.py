@@ -23,6 +23,8 @@ from services.agent import catalog, compaction, usage_ledger
 from services.agent.frames import Usage
 from services.agent.stream import EventTranslator
 
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
 USER = "ledger-tests"
 
 

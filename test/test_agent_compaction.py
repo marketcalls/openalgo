@@ -26,6 +26,8 @@ from services.agent.frames import Compaction, Usage
 from services.agent.prompts import PromptSection, render_sections
 from utils import stream_registry
 
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
 USER = "compaction-tests"
 SUMMARY = "The operator watches NIFTY and asked for one lot of NIFTY25DECFUT at 24100."
 

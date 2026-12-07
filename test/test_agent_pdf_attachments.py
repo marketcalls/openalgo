@@ -21,6 +21,8 @@ from services.agent.engines.turn import TurnDocument, TurnRequest
 from services.agent.providers import pdf_capable
 from services.agent.tools import ToolContext
 
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
 PDF = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n"
 PNG = bytes.fromhex("89504e470d0a1a0a") + b"\x00\x00\x00\rIHDR" + b"0" * 40
 

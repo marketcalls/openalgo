@@ -49,6 +49,8 @@ from services.agent.engines import discovery
 from services.agent.engines.discovery import EngineState
 from services.agent.engines.spec import all_specs
 
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
 READERS = 16
 
 

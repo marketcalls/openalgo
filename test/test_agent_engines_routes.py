@@ -42,6 +42,8 @@ from database import agent_db
 from limiter import limiter
 from services.agent.engines import device_login, discovery
 
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
 SECRET_KEY = "agent-engines-routes-tests"
 USER = "engines-routes-tests"
 ENGINES = "/agent/api/engines"
