@@ -588,11 +588,19 @@ class TestTheSwitchSurvivesAPausedRun:
 
     def test_it_is_recovered_by_the_resume_route(self):
         row = {"notices": agent_bp._run_options_notice("high", ["NIFTY D"], False)}
-        assert agent_bp._run_options_of(row) == ("high", ["NIFTY D"], False)
+        assert agent_bp._run_options_of(row) == agent_bp._RunOptions("high", ("NIFTY D",), False)
 
     def test_a_row_written_before_the_switch_existed_still_means_on(self):
-        assert agent_bp._run_options_of({}) == (None, [], True)
-        assert agent_bp._run_options_of({"notices": [{"type": "run_options"}]}) == (None, [], True)
+        assert agent_bp._run_options_of({}) == agent_bp._RunOptions()
+        assert agent_bp._run_options_of({"notices": [{"type": "run_options"}]}) == (
+            agent_bp._RunOptions()
+        )
+
+    def test_a_paper_turn_is_recovered_as_paper_and_a_live_one_is_not_stored(self):
+        paper = agent_bp._run_options_notice(None, [], True, paper=True)
+        assert paper == [{"type": agent_bp.RUN_OPTIONS_NOTICE, "paper": True}]
+        assert agent_bp._run_options_of({"notices": paper}).paper is True
+        assert agent_bp._run_options_notice(None, [], True, paper=False) is None
 
     def test_approving_an_order_cannot_hand_back_a_tool_the_question_withheld(self):
         # The resume route takes the narrower of the stored switch and the

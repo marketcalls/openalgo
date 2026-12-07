@@ -6,6 +6,8 @@ export interface MemoryBot {
   id: number | null
   name: string
   color: string | null
+  face_color?: 'white' | 'black' | null
+  shape?: string | null
 }
 
 export function memoryOwner(bot: MemoryBot): MemoryOwner {

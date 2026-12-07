@@ -179,9 +179,9 @@ SDK sends.
 Verify "no push feed" against the broker's SDK first: Groww was polled for
 months although its SDK documents order subjects (#2474).
 
-Subclass nothing — `_order_update_service` builds a
-`PollingOrderUpdateAdapter(broker_name, user_id, poll_interval)` instead, which
-polls the REST orderbook and diffs it. Just add the broker to
+Subclass nothing: `_build_adapter` in `services/order_update_service.py`
+builds a `PollingOrderUpdateAdapter(broker_name=broker, user_id=user_id)`
+instead, which polls the REST orderbook and diffs it. Just add the broker to
 `_POLLING_BROKERS` (currently `{"fivepaisa", "samco"}`). This is the correct
 fallback when the broker has no order socket at all; do not hand-roll a polling
 loop. HDFC Sky and HDFC Securities are deliberately in neither set (see the

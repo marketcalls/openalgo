@@ -34,7 +34,7 @@ from utils.thread_safe_cache import LockedTTLCache
 REPO = Path(__file__).resolve().parents[1]
 SERVICE = REPO / "services" / "chart_sync_modules.py"
 
-KEY = "9f2c4be1d0a8e7f6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a3928170615f"
+KEY = "cd" * 32
 NEW_KEY = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809"
 BROKER_KEY = "brk-5f2e9a1c7d3b8e60"
 BROKER_TOKEN = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ0cmFkZXIifQ.c2lnbmF0dXJlLXBhcnQ"

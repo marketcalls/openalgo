@@ -8,8 +8,9 @@ Read-only. The API key is read in process and never printed.
 It samples every exchange the logged-in broker's plugin.json lists, works out
 which intervals the chart can offer and which native interval each one is
 built from, reads each native interval over the widest range the chart reads
-it, and flags what makes /trading refuse a series: a bar outside the calendar
-session, an invalid candle, a zero daily price. Then it streams LTP and Quote
+it, and flags what makes /trading refuse or misdraw a series: a bar outside
+the calendar session, an invalid candle, a zero price, an exchange with no
+market calendar. Then it streams LTP and Quote
 ticks. An exchange it could not sample is reported as untested, never as clean.
 """
 
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import sqlite3
@@ -136,8 +138,13 @@ def source_for(interval: str, native: list[str]) -> str | None:
 
 
 def read_plan(native: list[str]) -> tuple[dict[str, str], dict[str, int]]:
-    """Each offered interval's source, and how many days of each source the chart reads."""
-    sources = {iv: src for iv in PRESETS if (src := source_for(iv, native))}
+    """Each offered interval's source, and how many days of each source the chart reads.
+
+    The menu offers every interval the broker lists, even one outside the
+    presets (Fyers' 20m), as well as the presets it can build.
+    """
+    offered = dict.fromkeys([*PRESETS, *native])
+    sources = {iv: src for iv in offered if (src := source_for(iv, native))}
     days: dict[str, int] = {}
     for iv, src in sources.items():
         days[src] = max(days.get(src, 0), lookback_days(iv))
@@ -283,18 +290,34 @@ def api(client: httpx.Client, endpoint: str, payload: Json) -> Json:
     return reply if isinstance(reply, dict) else {"status": "error", "message": "not an object"}
 
 
+PRICES = ("open", "high", "low", "close")
+
+
+def _finite(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
 def candle_fault(x: Json) -> str | None:
-    """Why the chart would refuse this bar ("History contains an invalid candle"), or None."""
-    try:
-        o, h, lo, cl = (float(x[k]) for k in ("open", "high", "low", "close"))
-        vol = float(x.get("volume") or 0)
-    except (KeyError, TypeError, ValueError):
-        return "a missing price"
-    if min(o, h, lo, cl) <= 0:
-        return "a zero price"
-    if h < max(o, cl) or lo > min(o, cl):
-        return "a wick that excludes the open or close"
-    return "negative volume" if vol < 0 else None
+    """Why the chart would refuse this bar ("History contains an invalid candle"), or None.
+
+    The check openalgo-charts makes: every price a finite number, the high at or
+    above the open, close and low, the low at or below the open and close, and a
+    volume that is absent or a finite number not below zero (a null volume is
+    refused).
+    """
+    if not all(_finite(x.get(k)) for k in PRICES):
+        return "a missing or non-numeric price"
+    o, h, lo, cl = (x[k] for k in PRICES)
+    if h < max(o, cl, lo) or lo > min(o, cl):
+        return "a high below the open, close or low, or a low above the open or close"
+    if "volume" in x and not (_finite(x["volume"]) and x["volume"] >= 0):
+        return "a volume that is negative or not a number"
+    return None
+
+
+def has_zero_price(x: Json) -> bool:
+    """A bar the chart draws down to 0, which flattens the price scale (TR-06)."""
+    return any(_finite(x.get(k)) and x[k] == 0 for k in PRICES)
 
 
 @dataclass
@@ -337,9 +360,16 @@ def check_bars(ctx: Ctx, sym: str, ex: str, iv: str, rows: list[Json]) -> list[s
             f"{ex}:{sym} {iv}: {len(faults)} invalid candle(s), first {t:%d-%b-%y %H:%M} with {why} "
             f"O{x.get('open')} H{x.get('high')} L{x.get('low')} C{x.get('close')}"
         )
-    if intraday_seconds(iv) is None:
-        return found
+    zeros = [x for x in rows if not candle_fault(x) and has_zero_price(x)]
+    if zeros:
+        t = datetime.fromtimestamp(zeros[0]["timestamp"], IST)
+        found.append(
+            f"{ex}:{sym} {iv}: {len(zeros)} bar(s) with a zero price, first {t:%d-%b-%y %H:%M}; "
+            "the chart draws them down to 0, which flattens the price scale"
+        )
     cal = CALENDAR_OF.get(ex, ex)
+    if intraday_seconds(iv) is None or cal not in ctx.timings:
+        return found
     bad = []
     for x in rows:
         t = datetime.fromtimestamp(x["timestamp"], IST)
@@ -521,6 +551,16 @@ def main() -> None:
             if not picked:
                 rep.untested.append(f"{ex}: no symbol in the master contract to sample")
             samples += [(s, ex) for s in picked]
+        built = [iv for iv, src in sources.items() if iv != src]
+        for ex in exchanges:
+            cal = CALENDAR_OF.get(ex, ex)
+            if built and cal not in ctx.timings:
+                rep.warnings.append(
+                    f"{ex}: no market calendar (market_timings has no {cal} row), so every "
+                    f"interval the chart builds ({', '.join(built)}) fails with 'Unknown source "
+                    "candle boundaries'. Not a broker history fault; its bars were not "
+                    "session-checked."
+                )
         for sym, ex in samples:
             rep.rows[(sym, ex)] = check_quotes(ctx, sym, ex, rep) | check_history(ctx, sym, ex, rep)
         if samples:

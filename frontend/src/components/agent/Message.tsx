@@ -308,17 +308,29 @@ export function splitTurn(
 // Turn parts
 // ---------------------------------------------------------------------------
 
+interface MascotLook {
+  color: string | null
+  faceColor: 'white' | 'black' | null
+  shape: string | null
+}
+
 /**
  * The bot's mascot while its turn has shown nothing yet, saying it is thinking,
  * and while a tool runs, beside the tool's own step.
  */
-function TurnPresence({ color, working }: { color: string | null; working: boolean }) {
+function TurnPresence({ look, working }: { look: MascotLook; working: boolean }) {
   return (
     <div
       className="mascot-in flex items-center gap-2 py-1 text-xs text-muted-foreground"
       data-testid="turn-presence"
     >
-      <BotAvatar color={color} size={28} state={working ? 'working' : 'thinking'} />
+      <BotAvatar
+        color={look.color}
+        faceColor={look.faceColor}
+        shape={look.shape}
+        size={28}
+        state={working ? 'working' : 'thinking'}
+      />
       {working ? null : <span>Thinking</span>}
     </div>
   )
@@ -469,6 +481,9 @@ export interface MessageProps {
   engineTitle?: string | null
   /** The colour of the bot answering, for its mascot while the turn runs. */
   mascotColor?: string | null
+  /** The face ink and body of the bot answering, for the same mascot. */
+  mascotFace?: 'white' | 'black' | null
+  mascotShape?: string | null
   className?: string
 }
 
@@ -486,6 +501,8 @@ export const Message = memo(function Message({
   busy = false,
   engineTitle,
   mascotColor = BUILTIN_COLOR,
+  mascotFace = null,
+  mascotShape = null,
   className,
 }: MessageProps) {
   const [editing, setEditing] = useState(false)
@@ -587,7 +604,12 @@ export const Message = memo(function Message({
       {split?.hasOpenFence && (
         <CodeArtifact code={split.openCode} language={split.openLanguage} streaming />
       )}
-      {presence && <TurnPresence color={mascotColor} working={working} />}
+      {presence && (
+        <TurnPresence
+          look={{ color: mascotColor, faceColor: mascotFace, shape: mascotShape }}
+          working={working}
+        />
+      )}
       <Notices notices={message.notices} />
       {message.questions.map((set) => (
         <QuestionCard key={set.id} set={set} onAnswer={onAnswer} />

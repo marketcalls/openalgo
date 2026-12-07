@@ -44,9 +44,12 @@ one was visible in the code review. Budget a deliberate hardening pass.
 ## Static verification
 
 ```bash
-# Compile + lint
+# Compile + lint. A new broker is all new files: lint_changed.py formats them,
+# holds them to ruff-strict.toml in full and runs mypy, as the blocking
+# backend-lint-changed CI job does (plain `ruff check` passes code CI refuses)
 uv run python -m py_compile broker/<name>/**/*.py
-uv run ruff check broker/<name>/
+uv run python scripts/lint_changed.py --fix
+uv run python scripts/lint_changed.py
 
 # Import in NORMAL flow (websocket_proxy first to avoid the adapter
 # circular-import that trips ALL brokers on direct-first import)
@@ -161,7 +164,7 @@ Then run the **`fd-audit`** skill on the whole change.
 - [ ] credentials read at call time, never at module import (keys change when the trader switches brokers; see `auth-and-login.md`)
 - [ ] a real login completed end to end: the callback refuses an answer it cannot match to a started login
 - [ ] frontend: if form-login, a `brokerFields` entry **and** a `brokerNames` entry in `BrokerTOTP.tsx` (unconfigured brokers silently fall back to a userid/password/totp `default` that may be the wrong fields)
-- [ ] verified with one sweep: `grep -rn "<newbroker>" install/ start.sh .sample.env README.md frontend/src/pages/BrokerTOTP.tsx utils/broker_login.py utils/broker_keys.py utils/broker_setup_guide.py websocket_proxy/__init__.py`
+- [ ] verified with one sweep: `grep -rn "<newbroker>" install/ start.sh .sample.env README.md frontend/src/pages/BrokerTOTP.tsx utils/broker_login.py utils/broker_keys.py utils/broker_setup_guide.py websocket_proxy/__init__.py services/order_update_service.py`
 - [ ] no emojis or icons anywhere (repo-wide rule)
 - [ ] no log line carries a credential or any slice of one (`test/test_xts_credential_logging.py` extended)
 - [ ] the callback's credential parameter masked by `utils/url_redaction._QUERY_CREDENTIAL`
@@ -188,8 +191,10 @@ Then run the **`fd-audit`** skill on the whole change.
       like 0.02 means a binary-offset bug) and Depth including indices;
       reconnect after a forced drop
 - [ ] `/websocket/test/20`, `/30`, `/50` for every depth level your
-      `get_supported_depth_levels()` claims — an over-declared level surfaces
-      as a client-side `UNSUPPORTED_DEPTH_LEVEL` error, not a server failure
+      `get_supported_depth_levels()` claims: compare the `depth` field of the
+      subscribe reply and the number of levels actually received against the
+      claim. Nothing refuses an over-declared level; it shows as a reply whose
+      `depth` equals the request while the book carries fewer levels
 - [ ] `/websocket/order` page: place an order and confirm a live `order_update`
       event with correct OpenAlgo symbol, lowercase status, and filled/pending
       quantities; check a rejection carries `rejection_reason`. If the broker

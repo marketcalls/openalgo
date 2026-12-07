@@ -2719,13 +2719,19 @@ opened, so a long history under a closed bot costs nothing; the bot of the chat
 on screen is always open. Six chats show, the rest behind "Show all", and the
 open chat stays in view past the first six. A row's "+" starts a new chat with
 that bot; nothing is stored until its first message, which carries `bot_id`.
+A row's "..." button, or a right-click on the row, opens the bot's actions
+(`BotRowMenu.tsx`): Edit profile (its panel), Memory, Journal and Delete. Delete
+asks first in the same dialog as the panel's (`DeleteBotDialog.tsx`), and the
+server moves the bot's chats to the built-in bot. The built-in bot's menu has
+Memory and Journal only.
 
 The header names the chat's bot and opens its panel, 320 pixels beside the
 chat; under 768 pixels it covers the chat instead. It slides in from the edge
 and back out on close. Its top shows the mascot, the name and the job line;
 the name and the job edit in place (Enter or leaving saves, Escape keeps the
-old), and the mascot opens a card with the twelve colours, a custom colour and
-the face ink: cut out, white or black (`face_color`). Below are the model and
+old), and the mascot opens a card with the thirteen shapes (`shape`), the
+twelve colours, a custom colour and the face ink: cut out, white or black
+(`face_color`). Below are the model and
 reasoning, what the bot keeps (memory, instructions), what it may do (tools,
 connectors, the order and paper switches, which wear the bot's colour) and its
 latest chats. The gear opens Settings: instructions, history and delete.
@@ -2738,9 +2744,12 @@ with the server's reason, if the save is refused (`lib/agent/useBotPatch.ts`).
 The instructions save from their page, since a half-typed prompt is not a
 change. The model and reasoning wait while a turn of that bot runs.
 
-New bot makes one at once: the first name from a list of 38 that no bot has
-(then the names again, numbered), the first colour no bot wears, trading off,
-every tool. Its chat and its panel open. "All tools" and "All connectors"
+New bot opens a small dialog (`CreateBotDialog.tsx`) with a name, the shapes
+and the colours. The name field suggests the first name from a list of 38 that
+no bot has (then the names again, numbered), and the first colour no bot wears
+is picked; Create with nothing typed uses both. A new bot starts as a candle
+unless another shape is picked, with trading off and every tool. Its chat and
+its panel open. "All tools" and "All connectors"
 store null, so whatever is added later is included; a chosen list starts from
 everything ticked.
 
@@ -2762,13 +2771,19 @@ counted as a 404 toward an IP ban.
 An answer does not hold the page: another chat can be opened or started while
 one answers, and leaving does not stop it (see **Turns outlive the page**). A
 chat still answering says "Answering" in the sidebar, whose lists are read
-again every five seconds while one does, and opening it follows the answer
-from its first frame. Stop still cancels the run.
+again when a turn starts or ends (the `agent_conversations` event), and opening
+it follows the answer from its first frame. Stop still cancels the run.
 
 #### The mascot
 
-Each bot shows as a mascot: a soft candlestick with a face, shaded in the bot's
-colour. Its face is cut out of the body, or drawn in white or black ink when
+Each bot shows as a mascot: a body with a face, shaded in the bot's colour.
+The body is one of thirteen shapes (`shape`, `lib/agent/mascot/shapes.ts`):
+candle, circle, squircle, capsule, blob, egg, drop, cloud, ghost, shield,
+hexagon, diamond and star; null, or a name it does not know, draws the candle.
+Each shape names where its face sits and at what size, and a test checks that
+every expression, at every glance, stays inside every body. The server keeps
+the same list (`services/agent/bots.py` `BODY_SHAPES`) and a test holds the two
+equal. Its face is cut out of the body, or drawn in white or black ink when
 `face_color` says so. `color` holds one of twelve palette names or a custom `#rrggbb`; a name
 from before the palette maps onto its nearest (`slate` to silver, `amber` to
 orange, `rose` to red, `violet` to purple), and anything else draws silver. The
@@ -2894,7 +2909,7 @@ switches it off like any other tool.
   stale one is refused (`MEMORY_CHANGED`), and the tool reads again and retries
   up to three times. Each stored write journals the notes before and after.
   Only the latest change can be undone, which is itself a change.
-- **The memory sheet.** A Memory button on each bot in the sidebar opens the
+- **The memory sheet.** Memory in each bot's sidebar menu opens the
   notes with how full they are, an editor (409 when the bot wrote meanwhile,
   with Reload or Overwrite with mine), the forgotten phrases, each with a button
   to stop forgetting it, and the changes with Undo on the latest.
@@ -2924,7 +2939,7 @@ switches it off like any other tool.
 
 ### The journal
 
-What a bot did on one IST day, from its Journal button in the sidebar
+What a bot did on one IST day, from Journal in its sidebar menu
 (`services/agent/journal.py`, `JournalPanel.tsx`). It is read from what is
 already kept and never written, and it is never in a prompt:
 
@@ -3011,16 +3026,39 @@ mid-sign-in leaves nothing behind polling for a code nobody will enter, and it
 leaves the registered `chatgpt/` rows alone, because those are operator intent
 and only the credential was revoked.
 
-The panel polls `/chatgpt/status` every 2s, but only while `login.state` is
-`pending`, and **in the background**. That last part is not a detail: the panel
+The panel reads `/chatgpt/status` again on each `agent_sign_in` event for
+`chatgpt`, which the server pushes whenever `login.state` moves and when an
+import lands. A pushed event reaches a hidden tab, and that matters: the panel
 tells the operator to open OpenAI's page in another tab, so this one is hidden
-for the entire wait, and a poll that pauses on a hidden tab is a poll that never
-runs during the only period it is needed. Found in a browser, with the code
-sitting there approved while the panel counted down.
+for the entire wait. A timer that pauses on a hidden tab never runs during the
+only period it is needed; that was found in a browser, with the code sitting
+there approved while the panel counted down.
 
 Register the blueprint in `app.py` beside `flow_bp`. Register the React routes
 in `blueprints/react_app.py` as well, or an unauthenticated hit on `/agent`
 counts toward an IP ban through `Error404Tracker`.
+
+## Page events
+
+The agent pages never poll. The server pushes an event on the app's one
+Socket.IO connection when something a page shows has changed, and the page
+reads that route again. An event names what changed and carries no data, so a
+route stays the one source of truth and nothing sensitive crosses the socket.
+
+| Event | Payload | Pushed when | The page reads again |
+|---|---|---|---|
+| `agent_engines` | `{}` | an engine check ends, after any check queued behind it | `/engines` |
+| `agent_conversations` | `{conversation_id, running}` | a turn starts, and once when it ends | every chat list |
+| `agent_sign_in` | `{provider}` | a sign-in starts, moves, ends, is cancelled or imported | that provider's sign-in status |
+
+`services/agent/events.py` publishes them with `emit_from_any_thread`, so the
+real threads that run turns, checks and sign-ins can send them, and a failed
+emit is logged and never reaches the caller. Nothing is sent while the
+Socket.IO server is not bound to an app. The page side is one hook,
+`useAgentEvents`, mounted once in each signed-in layout. An event sent while
+the socket was still opening or was down is not sent again, so each connect,
+the first one included, reads every agent route.
+Clocks that fetch nothing, such as a sign-in countdown, are not polls and stay.
 
 ## Startup
 

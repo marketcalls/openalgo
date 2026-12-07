@@ -63,7 +63,7 @@ function JournalDays({ bot, onClose }: { bot: MemoryBot; onClose: () => void }) 
   return (
     <>
       <SheetHeader className="flex-row items-center gap-3 border-b border-border px-5 py-4">
-        <BotAvatar name={bot.name} color={bot.color} />
+        <BotAvatar name={bot.name} color={bot.color} faceColor={bot.face_color} shape={bot.shape} />
         <div className="min-w-0">
           <SheetTitle className="truncate">{bot.name}'s journal</SheetTitle>
           <SheetDescription className="text-xs">

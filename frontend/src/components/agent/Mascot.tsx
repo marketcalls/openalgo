@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef } from 'react'
 import { MascotAnimator, type MascotParts } from '@/lib/agent/mascot/animator'
-import { BANG, BODY_RECTS, PAINT, SHINE, VIEW_BOX } from '@/lib/agent/mascot/body'
-import { eyePath, FACES, MOUTH_STROKE, mouthPath } from '@/lib/agent/mascot/face'
+import { BANG, PAINT, SHINE, VIEW_BOX } from '@/lib/agent/mascot/body'
+import { eyePath, FACE_CENTRE, FACES, MOUTH_STROKE, mouthPath } from '@/lib/agent/mascot/face'
 import { type MascotBeatCue, type MascotState, STATES, seedOf } from '@/lib/agent/mascot/motion'
 import { mascotStops } from '@/lib/agent/mascot/palette'
+import { BODY_SHAPES, bodyShapeOf, faceTransform } from '@/lib/agent/mascot/shapes'
 import { cn } from '@/lib/utils'
 
 export interface MascotProps {
@@ -13,6 +14,8 @@ export interface MascotProps {
   color?: string | null
   /** Draws the face in this ink; unset cuts it out of the body. */
   faceColor?: 'white' | 'black' | null
+  /** The body's shape; unset or unknown is the candle. */
+  shape?: string | null
   state?: MascotState
   /** Overrides whether the state animates; unset animates only the busy states. */
   animated?: boolean
@@ -46,13 +49,15 @@ function partsOf(root: SVGSVGElement): MascotParts {
 }
 
 /**
- * A bot's mascot: a candlestick with a face, which breathes, blinks, looks at
- * the pointer and moves with what the bot is doing.
+ * A bot's mascot: a body with a face, a candlestick unless the bot picked
+ * another shape, which breathes, blinks, looks at the pointer and moves with
+ * what the bot is doing.
  */
 export function Mascot({
   size,
   color,
   faceColor,
+  shape,
   state = 'idle',
   animated,
   beat,
@@ -95,15 +100,18 @@ export function Mascot({
   const stops = mascotStops(color)
   const face = FACES[STATES[state].faces[0]]
   const ink = faceColor ? INK[faceColor] : '#000000'
+  const body = BODY_SHAPES[bodyShapeOf(shape)]
   const faceGroup = (
-    <g data-part="face" stroke={ink} strokeLinecap="round" fill="none">
-      <g data-part="eye">
-        <path data-part="eye-path" d={eyePath(face.left)} strokeWidth={face.left.w} />
+    <g transform={faceTransform(body.face, [FACE_CENTRE.x, FACE_CENTRE.y])}>
+      <g data-part="face" stroke={ink} strokeLinecap="round" fill="none">
+        <g data-part="eye">
+          <path data-part="eye-path" d={eyePath(face.left)} strokeWidth={face.left.w} />
+        </g>
+        <g data-part="eye">
+          <path data-part="eye-path" d={eyePath(face.right)} strokeWidth={face.right.w} />
+        </g>
+        <path data-part="mouth" d={mouthPath(face.mouth)} strokeWidth={MOUTH_STROKE} />
       </g>
-      <g data-part="eye">
-        <path data-part="eye-path" d={eyePath(face.right)} strokeWidth={face.right.w} />
-      </g>
-      <path data-part="mouth" d={mouthPath(face.mouth)} strokeWidth={MOUTH_STROKE} />
     </g>
   )
 
@@ -118,6 +126,7 @@ export function Mascot({
       aria-label={label || undefined}
       aria-hidden={label ? undefined : true}
       data-mascot-state={state}
+      data-mascot-shape={bodyShapeOf(shape)}
     >
       <defs>
         <linearGradient
@@ -152,9 +161,7 @@ export function Mascot({
         >
           <g data-part="body">
             <g data-part="shapes" fill="#ffffff">
-              {BODY_RECTS.map((rect) => (
-                <rect key={`${rect.x}-${rect.y}`} {...rect} />
-              ))}
+              <path d={body.d} />
             </g>
             <g data-part="glyph" opacity={0}>
               <line

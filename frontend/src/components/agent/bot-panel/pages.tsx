@@ -1,24 +1,15 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { FileText, History, Loader2, Trash2 } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
+import { FileText, History, Trash2 } from 'lucide-react'
 import { useState } from 'react'
-import { agentErrorMessage, agentQueryKeys, type Bot, type BotValues, deleteBot } from '@/api/agent'
+import type { Bot, BotValues } from '@/api/agent'
 import { getMcpConnectors, mcpQueryKeys } from '@/api/agentMcp'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Textarea } from '@/components/ui/textarea'
 import type { PanelPage } from '@/lib/agent/panelPages'
 import { cn } from '@/lib/utils'
 import { BotHistory } from '../BotHistory'
+import { DeleteBotDialog } from '../DeleteBotDialog'
 import { Card, NavRow, ROW } from './rows'
 
 const INSTRUCTIONS_CHARS = 6000
@@ -192,17 +183,7 @@ function DeleteBot({
   builtinName: string
   onDeleted: (id: number) => void
 }) {
-  const queryClient = useQueryClient()
   const [confirming, setConfirming] = useState(false)
-  const remove = useMutation({
-    mutationFn: () => deleteBot(bot.id),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: agentQueryKeys.bots() })
-      void queryClient.invalidateQueries({ queryKey: [...agentQueryKeys.all, 'conversations'] })
-      setConfirming(false)
-      onDeleted(bot.id)
-    },
-  })
   return (
     <>
       <Card label="Remove">
@@ -215,32 +196,12 @@ function DeleteBot({
           <span className="text-[14px] font-medium">Delete {bot.name}</span>
         </button>
       </Card>
-      {remove.error ? (
-        <p className="mx-1 mt-2 text-[12px] text-destructive">
-          {agentErrorMessage(remove.error, 'Could not delete the bot')}
-        </p>
-      ) : null}
-      <AlertDialog open={confirming} onOpenChange={setConfirming}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete {bot.name}?</AlertDialogTitle>
-            <AlertDialogDescription>Its chats stay, under {builtinName}.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={remove.isPending}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={(event) => {
-                event.preventDefault()
-                remove.mutate()
-              }}
-              disabled={remove.isPending}
-            >
-              {remove.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <DeleteBotDialog
+        bot={confirming ? bot : null}
+        builtinName={builtinName}
+        onClose={() => setConfirming(false)}
+        onDeleted={onDeleted}
+      />
     </>
   )
 }

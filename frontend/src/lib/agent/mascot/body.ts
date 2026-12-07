@@ -1,15 +1,9 @@
-/** The mascot's body: a soft candlestick, drawn in a 240-unit box with room around it. */
+/** The box every mascot body is drawn in, 240 units with room around it. */
 export const VIEW_BOX = '10 10 220 220'
 export const VIEW_SPAN = 220
 
 /** The area the shading and the cut-out cover, wider than the view so motion never clips it. */
 export const PAINT = { origin: -30, span: 300 } as const
-
-export const BODY_RECTS = [
-  { x: 54, y: 56, width: 132, height: 136, rx: 54 },
-  { x: 110, y: 18, width: 20, height: 50, rx: 10 },
-  { x: 110, y: 180, width: 20, height: 44, rx: 10 },
-] as const
 
 export const CENTRE = { x: 120, y: 124 } as const
 export const GROUND = { x: 120, y: 224 } as const

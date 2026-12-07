@@ -11,16 +11,28 @@ version 1
 // session's.
 //
 // The spec is `"HHMM-HHMM"` with an optional day list, days 1 for Monday
-// through 7 for Sunday: `"0925-1500:12345"` is weekdays only. A malformed spec
-// written as a literal is OS3008 at compile time rather than a surprise at
-// runtime. A window whose end is before its start crosses midnight, which is
-// what an overnight commodity session needs.
+// through 7 for Sunday: `"0925-1500:12345"` is weekdays only. NOTHING CHECKS
+// THE SPELLING. A malformed spec ("925-1500", "2500-1500", "0925-1500:8")
+// compiles clean and is absent on every bar, so the strategy never enters and
+// nothing reports it. Check the spec by eye, then backtest it on /trading and
+// look for entries in the trade list. A window whose end is before its start
+// crosses midnight, which is what an overnight commodity session needs.
 //
 // SQUARING OFF ON `session.isLastBar` RATHER THAN ON A CLOCK. It is true on the
 // last bar of the SCHEDULED session even when trading stopped early, and it
 // does not wait for a new bar to appear, which would arrive after the close and
 // leave the position overnight. That is the difference between an intraday
 // strategy and an intraday strategy that occasionally is not one.
+//
+// BUT NOT ON THE SERVER, YET. `session.isLastBar` works on /trading and in a
+// backtest. The server runner a deployed strategy runs in states only
+// `session.isFirstBar`, and it refuses a program that reads `session.isLastBar`
+// when it is started. To deploy this, square off on the script's own clock
+// instead, which the runner does serve, with the window ending before the
+// session does:
+//
+//     if not session.isIn("0915-1515")
+//         close()
 //
 // THE SQUARE OFF IS UNCONDITIONAL AND COMES FIRST. `close()` on a flat position
 // sends nothing, so there is no need to test `pos.isFlat` before it, and every

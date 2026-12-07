@@ -69,6 +69,22 @@ one line. In the broker-keys work, four "survivors" were each backed up by a
 second check, and only mutations restoring the old code showed the tests
 were real; one more was a genuinely missing test (the resume case).
 
+**Before trusting a new test**, check that:
+
+- its fake applies the call it receives; it never returns the end state the
+  test then asserts;
+- each positive assertion has its negative twin, so the refused case is pinned
+  too;
+- an `all()` or `every()` runs over a list already asserted non-empty;
+- the expected value is written out, never computed by the code under test;
+- it waits on a condition or an event, never a fixed sleep or an elapsed-time
+  bound;
+- a page test finds an element by its accessible name, not its position;
+- a patch goes through `monkeypatch` or is restored in `afterEach`;
+- a checker or probe reports "nothing checked" when its sample set is empty,
+  and has been run once against a seeded failure before its "no defects" line
+  is believed.
+
 ## Rule 3 - grep for the sink, not the variable name
 
 A grep that returns nothing is not evidence of absence. It is evidence about
@@ -95,14 +111,20 @@ A tool's output is meaningless without its prior value. Capture the count on
 `HEAD`, apply the change, capture it again.
 
 ```bash
+uv run python scripts/lint_changed.py        # what the blocking CI job enforces
 uv run ruff check <paths> | grep -oE "Found [0-9]+ errors"
 git stash -q && uv run ruff check <paths> | grep -oE "Found [0-9]+ errors"; git stash pop -q
 ```
 
 Two traps specific to this repo:
 
-- **`F401` is in the ruff ignore list** (`pyproject.toml`). An orphaned
-  `import logging` will not be flagged. Verify unused imports by grep.
+- **`F401` is ignored by the base rules only** (`pyproject.toml`). Plain
+  `ruff check` will not flag an orphaned `import logging` in a file you
+  modify; verify unused imports there by grep. A file the branch adds is held
+  to `ruff-strict.toml`, which re-enables `F401`, by `scripts/lint_changed.py`:
+  the `backend-lint-changed` CI job and the pre-commit check in root
+  `CLAUDE.md`. Use `lint_changed.py` for the before and after, because plain
+  `ruff check` passes new files that job refuses.
 - **Windows checkouts fail Biome on CRLF.** Every `.tsx` reports a format error,
   including files you never touched. Run the check on an untouched file first to
   establish that the error is environmental.

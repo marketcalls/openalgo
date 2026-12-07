@@ -42,7 +42,7 @@ MANIFEST = {
     "skipped": [],
 }
 DIGEST = "ab" * 32
-API_KEY = "6f1c0d3e9b8a7f6e5d4c3b2a19081726354433221100ffeeddccbbaa99887766"
+API_KEY = "ab" * 32
 
 
 @pytest.fixture
