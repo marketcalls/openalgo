@@ -17,6 +17,8 @@ from agent_engines_harness import agent_app, scratch_agent_db, signed_in
 
 import blueprints.agent as agent_routes
 from database import agent_db, agent_engines_db
+from sqlalchemy.exc import OperationalError
+
 from limiter import limiter
 from services.agent import bots, learned_skills, memory, prompts
 from services.agent import tools as agent_tools
@@ -97,6 +99,25 @@ def context(**values: Any) -> ToolContext:
 
 @pytest.mark.usefixtures("store")
 class TestStore:
+    def test_a_chat_naming_a_bot_that_is_gone_never_runs_as_the_built_in_bot(self) -> None:
+        with pytest.raises(bots.BotUnreadable):
+            bots.of_conversation({"bot_id": 999}, USER)
+
+    def test_a_bot_that_cannot_be_read_is_an_error_not_a_missing_bot(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        bot = new_bot(paper=True)
+
+        def locked(*_args: Any, **_kwargs: Any) -> Any:
+            raise OperationalError("SELECT", {}, Exception("database is locked"))
+
+        monkeypatch.setattr(agent_db.db_session, "query", locked)
+
+        with pytest.raises(OperationalError):
+            agent_db.get_bot(bot["id"], USER)
+        with pytest.raises(bots.BotUnreadable):
+            bots.of_conversation({"bot_id": bot["id"]}, USER)
+
     def test_a_bot_is_listed_only_to_its_owner_in_its_order(self) -> None:
         second = new_bot(name="Second", position=2)
         first = new_bot(name="First", position=1)
@@ -228,6 +249,13 @@ class TestChecked:
     def test_an_effort_must_be_known(self) -> None:
         with pytest.raises(ValueError, match="reasoning_effort"):
             bots.checked({"name": "x", "reasoning_effort": "max"}, creating=True)
+
+    def test_trading_and_paper_are_true_or_false_never_a_string(self) -> None:
+        for flag in ("may_trade", "paper"):
+            assert bots.checked({flag: False}, creating=False) == {flag: False}
+            for wrong in ("false", "true", 0, 1, None):
+                with pytest.raises(ValueError, match=f"{flag} must be true or false"):
+                    bots.checked({flag: wrong}, creating=False)
 
     def test_an_update_checks_only_what_it_names(self) -> None:
         assert bots.checked({"may_trade": True}, creating=False) == {"may_trade": True}
@@ -628,6 +656,67 @@ class TestRoutes:
         ((asked, kwargs),) = routes.built
         assert kwargs["model_id"] == model_id
         assert asked.toolkits == {"market", bots.ORDERS_TOOLKIT}
+
+    def test_a_spoken_question_in_a_bots_chat_runs_as_that_bot(self, routes: Any) -> None:
+        bot = new_bot(toolkits=["market"], may_trade=True, paper=True)
+        chat_id = conversation(bot_id=bot["id"])
+
+        chat(routes, conversation_id=chat_id, surface="voice", trading_enabled=True)
+
+        ((asked, _kwargs),) = routes.built
+        assert asked.bot_id == bot["id"]
+        assert asked.paper is True
+        assert asked.toolkits == {"market", bots.ORDERS_TOOLKIT}
+
+    def test_a_chat_whose_bot_cannot_be_read_is_refused(
+        self, routes: Any, monkeypatch: Any
+    ) -> None:
+        bot = new_bot(paper=True)
+        chat_id = conversation(bot_id=bot["id"])
+
+        def unreadable(*_args: Any) -> Any:
+            raise OperationalError("SELECT", {}, Exception("database is locked"))
+
+        monkeypatch.setattr(agent_db, "get_bot", unreadable)
+        response = routes.client.post(
+            f"{API}/chat/stream", json={"message": "Buy", "conversation_id": chat_id}
+        )
+
+        assert response.status_code == 503
+        assert response.get_json()["message"] == "Could not read this chat's bot. Try again."
+        assert routes.built == []
+
+    def test_an_approval_keeps_the_sandbox_its_question_was_asked_on(
+        self, routes: Any, monkeypatch: Any
+    ) -> None:
+        bot = new_bot(toolkits=["market"], may_trade=True, paper=True)
+        chat_id = conversation(bot_id=bot["id"])
+        notices = agent_routes._run_options_notice(None, [], True, paper=True)
+        question, _failure = agent_db.add_message(chat_id, "user", "Buy one lot", notices=notices)
+        assert question is not None
+        paused = [{"type": "confirm", "tool": "place_order"}, {"type": "run", "run_id": "paused"}]
+        answer, _failure = agent_db.add_message(chat_id, "assistant", "", notices=paused)
+        assert answer is not None
+        assert call(routes, "patch", f"/bots/{bot['id']}", {"paper": False})[0] == 200
+        monkeypatch.setattr(
+            agent_routes.agent_stream, "stream_continue", lambda *_a, **_k: iter([DONE])
+        )
+
+        response = routes.client.post(
+            f"{API}/chat/confirm",
+            json={
+                "conversation_id": chat_id,
+                "run_id": "paused",
+                "session_id": "session-1",
+                "decisions": {"call-1": True},
+                "trading_enabled": True,
+            },
+        )
+
+        assert response.status_code == 200, response.get_data(as_text=True)
+        response.get_data()
+        ((asked, _kwargs),) = routes.built
+        assert asked.paper is True
 
 
 class TestEngineRoute:

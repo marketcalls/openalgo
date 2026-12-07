@@ -78,7 +78,7 @@ from sqlalchemy import (
     func,
     or_,
 )
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import Mapped, mapped_column, scoped_session, sessionmaker
 
@@ -2591,12 +2591,18 @@ def any_paper_bot() -> bool:
 
 
 def get_bot(bot_id: int, user_id: str) -> AgBot | None:
-    """One bot, scoped to its owner."""
+    """One bot, scoped to its owner; None when it does not exist.
+
+    Raises:
+        SQLAlchemyError: The read failed. It is never reported as no bot: a
+            chat whose bot is unknown would run as the built-in bot, which may
+            trade live with every tool.
+    """
     try:
         return db_session.query(AgBot).filter_by(id=bot_id, user_id=user_id).first()
-    except Exception:
-        logger.exception("Could not read agent bot %s", bot_id)
-        return None
+    except SQLAlchemyError:
+        db_session.rollback()
+        raise
 
 
 def create_bot(user_id: str, values: Mapping[str, Any]) -> tuple[dict | None, str | None]:
