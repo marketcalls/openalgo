@@ -4022,9 +4022,7 @@ def record_watch_price(watch_id: int, price: float, now: datetime) -> None:
         logger.exception("Could not record the price of watch %s", watch_id)
 
 
-def fire_watch(
-    watch_id: int, price: float | None, now: datetime, words: str
-) -> int | None:
+def fire_watch(watch_id: int, price: float | None, now: datetime, words: str) -> int | None:
     """Mark a watch fired with ``words`` saying what it saw, and add its check-back due
     now, together; the check-back carries the watch's note whole.
 
