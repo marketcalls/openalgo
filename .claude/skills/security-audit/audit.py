@@ -4,9 +4,10 @@ OpenAlgo periodic security audit.
 
     uv run --with openpyxl python .claude/skills/security-audit/audit.py
 
-Writes tmp/security_audit_<UTC-date>.xlsx. Everything it writes stays inside
-tmp/, which is gitignored. The report NEVER contains secret values -- only
-pass/fail, a redacted fingerprint, and a remediation pointer.
+Writes tmp/security-audits/<YYYY-MM>/security_audit_<date>_<time>.xlsx (UTC).
+Everything it writes stays inside tmp/, which is gitignored. The report NEVER
+contains secret values -- only pass/fail, a redacted fingerprint, and a
+remediation pointer.
 
 Read-only: it does not modify config, rotate keys, or touch the database.
 
@@ -15,6 +16,7 @@ Exit: 0 = no open CRITICAL/HIGH findings, 1 = at least one.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import os
@@ -36,14 +38,16 @@ OUTDIR = REPO / "tmp" / "security-audits" / NOW.strftime("%Y-%m")
 TMP = OUTDIR
 REPORT = OUTDIR / f"security_audit_{NOW.strftime('%Y-%m-%d_%H%M')}.xlsx"
 
-# Publicly-known values that must never be live. From start.sh's preflight
-# block -- every Docker install before v2.0.0.6 shipped these.
-LEAKED = {
-    "3daa0403ce2501ee7432b75bf100048e3cf510d63d2754f952729a991d8e2417",
-    "a25d94718479b170c16278e321ea6c989358bf499a658fd20c90033cef8ce772",
-    "OPENALGO_PLACEHOLDER_APP_KEY_REGENERATE_BEFORE_USE",
-    "OPENALGO_PLACEHOLDER_API_KEY_PEPPER_REGENERATE_BEFORE_USE",
-}
+sys.path.insert(0, str(REPO))
+from utils.env_check import (  # noqa: E402
+    COMPROMISED_APP_KEYS,
+    COMPROMISED_PEPPERS,
+    PLACEHOLDER_FERNET_SALT,
+)
+
+# Publicly-known values that must never be live: the app's own list of the
+# placeholders and of the literals once published in .sample.env.
+LEAKED = COMPROMISED_APP_KEYS | COMPROMISED_PEPPERS | {PLACEHOLDER_FERNET_SALT}
 
 # Routes that are public BY DESIGN. Anything unprotected and not matching one
 # of these is reported as drift -- that is the point of the check.
@@ -61,6 +65,12 @@ PUBLIC_ROUTE_ALLOWLIST = [
     # spent code is a 403 and the route is rate limited.
     r"^/api/chatgpt/import$",
 ]
+
+# Decorators that authenticate a request. check_signed_in wraps
+# check_session_validity; session_or_device and device_only take a device token.
+AUTH_DECORATORS = (
+    r"@(?:\w+\.)?(check_session_validity|check_signed_in|session_or_device|device_only)\b"
+)
 
 findings: list[dict] = []
 
@@ -118,6 +128,17 @@ def pyfiles(*dirs):
 # ==========================================================================
 # 1. Secrets and key hygiene
 # ==========================================================================
+def fernet_salt_decodes(salt):
+    """The test database/auth_db.py::_resolve_fernet_salt applies before using a salt."""
+    if len(salt) < 32:
+        return False
+    try:
+        bytes.fromhex(salt)
+    except ValueError:
+        return False
+    return True
+
+
 def check_keys(env):
     if not env:
         add("Secrets: .env present", "HIGH", "WARN", ".env not found; key checks skipped",
@@ -141,6 +162,28 @@ def check_keys(env):
         else:
             add(f"Secrets: {key} strength", "CRITICAL", "PASS",
                 f"{key} unique and full length", "", fingerprint(val))
+
+    # The app provisions FERNET_SALT itself and re-encrypts stored credentials
+    # when it does, so a hand-made value on a populated database breaks them.
+    salt = env.get("FERNET_SALT", "")
+    remedy = ("Start the app once with a writable .env: utils/env_check.py provisions "
+              "the salt and re-encrypts stored credentials. Never hand-edit it on a "
+              "populated database.")
+    if not salt:
+        add("Secrets: FERNET_SALT set", "HIGH", "FAIL",
+            "FERNET_SALT missing from .env; stored credentials fall back to the "
+            "public legacy salt", remedy)
+    elif salt in LEAKED:
+        add("Secrets: FERNET_SALT not publicly known", "HIGH", "FAIL",
+            "FERNET_SALT is a publicly-known placeholder or leaked value", remedy,
+            fingerprint(salt))
+    elif not fernet_salt_decodes(salt):
+        add("Secrets: FERNET_SALT strength", "HIGH", "FAIL",
+            "FERNET_SALT is not 32 or more characters of whole hex bytes; the app "
+            "ignores it and uses the public legacy salt", remedy, fingerprint(salt))
+    else:
+        add("Secrets: FERNET_SALT strength", "HIGH", "PASS",
+            "FERNET_SALT unique and full length", "", fingerprint(salt))
 
 
 def check_secrets_not_committed():
@@ -172,15 +215,41 @@ def check_detect_secrets():
     except json.JSONDecodeError:
         add("Secrets: detect-secrets scan", "HIGH", "ERROR", "unparseable output")
         return
+    triaged = baseline_secrets()
+    results = {
+        f: new for f, found in results.items()
+        if (new := [s for s in found
+                    if (f.replace("\\", "/"), s.get("hashed_secret")) not in triaged])
+    }
     total = sum(len(v) for v in results.values())
     if total:
         add("Secrets: no plaintext secrets in tree", "HIGH", "REVIEW",
-            f"{total} candidates across {len(results)} files",
+            f"{total} candidates across {len(results)} files not in .secrets.baseline",
             "Triage each. Real leak -> rotate AND purge from git history; "
-            "false positive -> add to .secrets.baseline",
+            "false positive -> add it to .secrets.baseline with "
+            "detect-secrets scan --baseline .secrets.baseline, then audit it",
             "; ".join(f"{f} ({len(v)})" for f, v in list(results.items())[:6]))
     else:
-        add("Secrets: no plaintext secrets in tree", "HIGH", "PASS", "no candidates")
+        add("Secrets: no plaintext secrets in tree", "HIGH", "PASS",
+            "no candidates beyond those triaged in .secrets.baseline")
+
+
+def baseline_secrets() -> set[tuple[str, str]]:
+    """(file, hashed secret) of every candidate .secrets.baseline holds as triaged.
+
+    A candidate audited as a real secret stays reported until it is removed.
+    """
+    path = REPO / ".secrets.baseline"
+    if not path.exists():
+        return set()
+    try:
+        results = json.loads(path.read_text(encoding="utf-8")).get("results", {})
+    except (json.JSONDecodeError, OSError):
+        return set()
+    return {
+        (f.replace("\\", "/"), s.get("hashed_secret"))
+        for f, found in results.items() for s in found if s.get("is_secret") is not True
+    }
 
 
 # ==========================================================================
@@ -270,7 +339,7 @@ def check_route_protection():
             blob = "\n".join(decs)
             # Authentication only. A rate limit throttles an attacker; it does
             # not authenticate them, so limiter.limit alone is NOT protection.
-            if re.search(r"check_session_validity", blob):
+            if re.search(AUTH_DECORATORS, blob):
                 continue
             if any(re.search(p, path) for p in PUBLIC_ROUTE_ALLOWLIST):
                 continue
@@ -284,8 +353,8 @@ def check_route_protection():
     state_changing = [r for r in rows if any(m in r["methods"] for m in ("POST", "PUT", "DELETE", "PATCH"))]
     if state_changing:
         add("Routes: no unprotected state-changing endpoints", "CRITICAL", "REVIEW",
-            f"{len(state_changing)} of {total} routes accept writes without "
-            "@check_session_validity or a rate limit, and are not on the public allowlist",
+            f"{len(state_changing)} of {total} routes accept writes without an "
+            "authentication decorator, and are not on the public allowlist",
             "Add @check_session_validity, or add to PUBLIC_ROUTE_ALLOWLIST with a reason",
             "; ".join(f"{r['file']}:{r['line']} {r['path']}" for r in state_changing[:6]))
     else:
@@ -654,6 +723,43 @@ def check_dependency_integrity():
 # ==========================================================================
 # 4b. Cache security
 # ==========================================================================
+CACHE_CLASSES = {"TTLCache", "LockedTTLCache"}
+
+
+def ttl_caches(source: str) -> list[tuple[int, str, str | None]]:
+    """(line, assigned name, ttl as written) for every TTL cache the source builds."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    names: dict[int, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target, value = node.targets[0], node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            target, value = node.target, node.value
+        else:
+            continue
+        if isinstance(target, ast.Name):
+            names[id(value)] = target.id
+        elif isinstance(target, ast.Attribute):
+            names[id(value)] = target.attr
+    out = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        called = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
+        if called not in CACHE_CLASSES:
+            continue
+        ttl = next((k.value for k in node.keywords if k.arg == "ttl"), None)
+        if ttl is None and len(node.args) > 1:
+            ttl = node.args[1]
+        out.append((node.lineno, names.get(id(node), "(unnamed)"),
+                    ast.unparse(ttl) if ttl is not None else None))
+    return sorted(out)
+
+
 def check_cache():
     """Caches hold decrypted credentials in process memory -- TTL and
     invalidation are security controls, not performance tuning."""
@@ -661,33 +767,32 @@ def check_cache():
     unbounded = []
     for py in pyfiles("database", "services", "utils", "broker"):
         try:
-            lines = py.read_text(errors="replace").splitlines()
+            text = py.read_text(errors="replace")
         except OSError:
             continue
-        for i, line in enumerate(lines, 1):
-            m = re.search(r"(\w*cache\w*)\s*=\s*TTLCache\((.*)\)", line, re.I)
-            if m:
-                name, args = m.group(1), m.group(2)
-                is_sensitive = re.search(r"cred|token|auth|key|secret|password|session", name, re.I)
-                if "ttl=" not in args:
-                    unbounded.append(f"{py.relative_to(REPO)}:{i} {name} (no ttl)")
-                if is_sensitive:
-                    ttl = re.search(r"ttl\s*=\s*(\d+)", args)
-                    sensitive.append(f"{py.relative_to(REPO)}:{i} {name} "
-                                     f"ttl={ttl.group(1) + 's' if ttl else 'NONE'}")
-            # A plain dict used as a credential cache never expires.
+        if "TTLCache(" in text:
+            for i, name, ttl in ttl_caches(text):
+                if not re.search(r"cred|token|auth|key|secret|password|session", name, re.I):
+                    continue
+                where = f"{py.relative_to(REPO)}:{i} {name}"
+                if ttl is None or "inf" in ttl:
+                    unbounded.append(f"{where} (ttl={ttl or 'NONE'})")
+                shown = f"{ttl}s" if ttl and ttl.isdigit() else (ttl or "NONE")
+                sensitive.append(f"{where} ttl={shown}")
+        # A plain dict used as a credential cache never expires.
+        for i, line in enumerate(text.splitlines(), 1):
             if re.search(r"^_?\w*(cred|token|auth|secret)\w*cache\w*\s*=\s*\{\}", line, re.I):
                 unbounded.append(f"{py.relative_to(REPO)}:{i} plain-dict credential cache")
 
     if unbounded:
         add("Cache: no unbounded credential caches", "HIGH", "REVIEW",
-            f"{len(unbounded)} cache(s) without a TTL",
+            f"{len(unbounded)} credential cache(s) without a finite TTL",
             "Every cache holding auth material needs an explicit ttl= so a revoked "
             "credential cannot live forever in process memory",
             "; ".join(unbounded[:6]))
     else:
         add("Cache: no unbounded credential caches", "HIGH", "PASS",
-            "all caches have an explicit TTL")
+            "every credential cache has a finite TTL")
 
     if sensitive:
         add("Cache: sensitive caches have bounded TTL", "MEDIUM", "REVIEW",
@@ -707,22 +812,91 @@ def check_cache():
             "cache_invalidation exposes auth and all-cache publishers" if ok
             else "invalidation publishers missing",
             "" if ok else "Without invalidation, a revoked token stays live in the proxy")
-        # The ZMQ bus invariant is also a security control: a publisher that
-        # binds can silently steal the port and stop invalidations arriving.
-        binds = re.search(r"\.bind\(", t)
-        add("Cache: invalidation publisher connects (never binds)", "HIGH",
-            "FAIL" if binds else "PASS",
-            "publisher calls bind() -- races the proxy SUB and silently drops "
-            "invalidations" if binds else "publisher uses connect()",
-            "See the ZeroMQ bus invariant in CLAUDE.md" if binds else "")
     else:
         add("Cache: auth-change invalidation available", "HIGH", "SKIP",
             "database/cache_invalidation.py not present")
+
+    # The ZMQ bus invariant is also a security control: a publisher that
+    # binds can silently steal the port and stop invalidations arriving.
+    publishers, binds = [], []
+    for py in pyfiles("websocket_proxy", "database", "services", "utils", "broker"):
+        try:
+            text = py.read_text(errors="replace")
+        except OSError:
+            continue
+        if not re.search(r"zmq\.X?PUB\b", text):
+            continue
+        publishers.append(str(py.relative_to(REPO)))
+        binds += [f"{py.relative_to(REPO)}:{i}" for i in publisher_binds(text)]
+    if not publishers:
+        add("Cache: ZMQ publishers connect (never bind)", "HIGH", "ERROR",
+            "no zmq.PUB socket found, so the check had nothing to read",
+            "Point check_cache at the modules that now own the publisher sockets")
+    else:
+        add("Cache: ZMQ publishers connect (never bind)", "HIGH",
+            "FAIL" if binds else "PASS",
+            "a publisher calls bind() -- races the proxy SUB and silently drops "
+            "invalidations and ticks" if binds
+            else f"{len(publishers)} module(s) with a publisher, none binds it",
+            "See the ZeroMQ bus invariant in CLAUDE.md" if binds else "",
+            "; ".join(binds[:6]) if binds else ", ".join(publishers[:6]))
+
+
+def publisher_binds(source: str) -> list[int]:
+    """Lines that bind() while the socket most recently created is a PUB or XPUB."""
+    kind, out = None, []
+    for i, line in enumerate(source.splitlines(), 1):
+        if line.lstrip().startswith("#"):
+            continue
+        made = re.search(r"\.socket\(\s*zmq\.(\w+)\s*\)", line)
+        if made:
+            kind = made.group(1)
+        elif ".bind(" in line and kind in ("PUB", "XPUB"):
+            out.append(i)
+    return out
 
 
 # ==========================================================================
 # 4c. Frontend security
 # ==========================================================================
+STORAGE_CREDENTIAL = re.compile(r"token|secret|password|api_?key|auth", re.I)
+STORAGE_WRITE = re.compile(
+    r"(?:localStorage|sessionStorage)\.setItem\(\s*(?:([\"'`])([^\"'`]*)\1|([\w.]+))\s*,(.*)"
+)
+STRING_CONSTANT = re.compile(
+    r"^\s*(?:export\s+)?const\s+(\w+)\s*(?::[^=\n]+)?=\s*([\"'`])([^\"'`\n]*)\2", re.M
+)
+PERSISTED_SECRET_FIELD = re.compile(
+    r"^\s*(\w*(?:token|secret|password|api_?key)\w*)\??\s*:\s*string\b", re.I | re.M
+)
+
+
+def credential_storage_writes(text: str) -> list[tuple[int, str]]:
+    """(line, source) of each write that puts a credential in browser storage.
+
+    A storage key is usually a named constant, so it is resolved to its string in
+    the same file before it is matched. A zustand store wrapped in persist() is
+    written to localStorage whole, so its credential fields count as writes.
+    """
+    constants = {m.group(1): m.group(3) for m in STRING_CONSTANT.finditer(text)}
+    lines = text.splitlines()
+    out = []
+    for i, line in enumerate(lines, 1):
+        if line.lstrip().startswith(("//", "*")):
+            continue
+        m = STORAGE_WRITE.search(line)
+        if m is None:
+            continue
+        key = m.group(2) if m.group(1) else constants.get(m.group(3), "")
+        if STORAGE_CREDENTIAL.search(key) or STORAGE_CREDENTIAL.search(m.group(4)):
+            out.append((i, line.strip()))
+    if "zustand/middleware" in text and re.search(r"\bpersist\(", text):
+        for m in PERSISTED_SECRET_FIELD.finditer(text):
+            i = text.count("\n", 0, m.start()) + 1
+            out.append((i, lines[i - 1].strip()))
+    return out
+
+
 def check_frontend():
     fe = REPO / "frontend"
     if not (fe / "package.json").exists():
@@ -735,9 +909,6 @@ def check_frontend():
         ("XSS: dangerouslySetInnerHTML", r"dangerouslySetInnerHTML", "HIGH"),
         ("XSS: direct innerHTML assignment", r"\.innerHTML\s*=", "HIGH"),
         ("RCE: eval / new Function", r"\beval\s*\(|new\s+Function\s*\(", "HIGH"),
-        ("Secrets: credential in browser storage",
-         r"(localStorage|sessionStorage)\.setItem\(\s*[\"'][^\"']*"
-         r"(token|key|secret|password|apikey|api_key|auth)", "HIGH"),
         ("Secrets: hardcoded key literal",
          r"(api[_-]?key|secret|password)\s*[:=]\s*[\"'][A-Za-z0-9]{16,}[\"']", "CRITICAL"),
         ("Transport: hardcoded http:// endpoint", r"[\"']http://(?!localhost|127\.0\.0\.1)", "MEDIUM"),
@@ -762,6 +933,26 @@ def check_frontend():
                 "; ".join(hits[:5]) + (" ..." if len(hits) > 5 else ""))
         else:
             add(f"Frontend: {name}", sev, "PASS", "no occurrences")
+
+    name = "Secrets: credential in browser storage"
+    hits = []
+    for f in list(src.rglob("*.ts")) + list(src.rglob("*.tsx")):
+        try:
+            found = credential_storage_writes(f.read_text(errors="replace"))
+        except OSError:
+            continue
+        for i, line in found:
+            hits.append(f"{f.relative_to(REPO)}:{i}")
+            rows.append(["HIGH", name, str(f.relative_to(REPO)), i, line[:150]])
+    if hits:
+        add(f"Frontend: {name}", "HIGH", "REVIEW", f"{len(hits)} occurrence(s)",
+            "localStorage and sessionStorage are readable by any script on the page, so "
+            "an XSS anywhere takes what is stored there. Keep keys and tokens in memory "
+            "or in an HttpOnly cookie; for a zustand store, leave them out with partialize.",
+            "; ".join(hits[:5]) + (" ..." if len(hits) > 5 else ""))
+    else:
+        add(f"Frontend: {name}", "HIGH", "PASS",
+            "no setItem key, stored value or persisted store field names a credential")
 
     # Source maps in a shipped build leak original sources.
     dist = fe / "dist"
@@ -805,7 +996,7 @@ CODE_PATTERNS = [
      ("blueprints", "services", "database", "utils")),
     ("Deserialization: yaml.load", r"yaml\.load\((?![^)]*SafeLoader)", "HIGH",
      ("blueprints", "services", "utils")),
-    ("SQLi: raw SQL f-string", r"(text|execute)\(\s*f[\"']", "HIGH",
+    ("SQLi: raw SQL f-string", r"\b(text|execute)\(\s*f[\"']", "HIGH",
      ("database", "services", "blueprints")),
     ("Path traversal: unvalidated join", r"os\.path\.join\([^)]*request\.", "HIGH",
      ("blueprints", "services")),
