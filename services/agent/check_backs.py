@@ -33,6 +33,7 @@ RETRY = timedelta(seconds=15)
 REFUSED_RETRY = timedelta(minutes=1)
 REFUSED_FOR = timedelta(hours=1)
 SECTION_KEY = "check_backs"
+ORIGIN = "check_back"
 INTERRUPTED = "OpenAlgo stopped while starting this check-back."
 
 _CLOCK = re.compile(r"^(\d{1,2}):(\d{2})$")
@@ -155,7 +156,9 @@ def _start(row: agent_db.DueCheckBack, start_turn: TurnStarter, now: datetime) -
         events.check_backs_changed(row.conversation_id)
         return False
     try:
-        outcome = start_turn(row.user_id, row.conversation_id, opening(row, now), row.options)
+        outcome = start_turn(
+            row.user_id, row.conversation_id, opening(row, now), row.options, ORIGIN
+        )
     except Exception:
         logger.exception("Could not start check-back %s", row.id)
         outcome = TurnStart(reason="The turn could not start.")

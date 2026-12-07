@@ -14,7 +14,7 @@ from datetime import datetime
 from flask import Flask
 
 from database import agent_db
-from services.agent import check_backs
+from services.agent import check_backs, routines
 from services.agent.unattended import TurnStarter
 from utils.db_sessions import session_cleanup
 from utils.logging import get_logger
@@ -30,10 +30,11 @@ _start_lock = threading.Lock()
 
 def tick(start_turn: TurnStarter, now_utc: datetime | None = None) -> None:
     """Start what has come due. Never raises: a bad tick must not stop the clock."""
-    try:
-        check_backs.run_due(start_turn, now_utc)
-    except Exception:
-        logger.exception("The agent clock's tick failed")
+    for work in (check_backs.run_due, routines.run_due):
+        try:
+            work(start_turn, now_utc)
+        except Exception:
+            logger.exception("The agent clock's tick failed")
 
 
 def start(app: Flask, start_turn: TurnStarter) -> bool:
@@ -46,8 +47,9 @@ def start(app: Flask, start_turn: TurnStarter) -> bool:
     def run() -> None:
         with app.app_context(), session_cleanup():
             failed = agent_db.fail_interrupted_check_backs(check_backs.INTERRUPTED)
+            failed += agent_db.fail_interrupted_routine_runs(routines.INTERRUPTED)
             if failed:
-                logger.info("Failed %s check-backs a stop caught while starting", failed)
+                logger.info("Failed %s check-backs and runs a stop caught while starting", failed)
         while True:
             with app.app_context(), session_cleanup():
                 tick(start_turn)

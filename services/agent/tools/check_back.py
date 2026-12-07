@@ -5,6 +5,7 @@ from __future__ import annotations
 from database import agent_db
 from services.agent import check_backs, events
 from services.agent.prompts import wrap_tool_result
+from services.agent.routines import ORIGIN as ROUTINE_ORIGIN
 from services.agent.tools import ToolContext
 from services.agent.tools.base import OpenAlgoToolkit
 
@@ -36,6 +37,10 @@ class CheckBackToolkit(OpenAlgoToolkit):
         """
         if not self.user_id or not isinstance(self.conversation_id, int):
             return self._reply("This turn has no chat to come back to.")
+        if self.context.turn_origin == ROUTINE_ORIGIN:
+            return self._reply(
+                "A routine's run sets no check-backs: the routine runs again on its schedule."
+            )
         if cancel:
             _done, error = agent_db.cancel_check_back(
                 int(cancel), self.conversation_id, self.user_id

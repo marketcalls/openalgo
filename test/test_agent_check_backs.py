@@ -75,7 +75,8 @@ class Starter:
         self.outcome = outcome
         self.asked: list[tuple[str, int, str, dict]] = []
 
-    def __call__(self, user: str, chat: int, message: str, options: dict) -> TurnStart:
+    def __call__(self, user: str, chat: int, message: str, options: dict, origin: str) -> TurnStart:
+        assert origin == check_backs.ORIGIN
         self.asked.append((user, chat, message, options))
         return self.outcome
 
@@ -241,7 +242,7 @@ class TestClock:
         first, second = stored(chat), stored(chat, note="second")
         calls: list[str] = []
 
-        def start(_user: str, _chat: int, message: str, _options: dict) -> TurnStart:
+        def start(_user: str, _chat: int, message: str, _options: dict, _origin: str) -> TurnStart:
             calls.append(message)
             if len(calls) == 1:
                 raise RuntimeError("boom")
@@ -395,7 +396,11 @@ class TestUnattendedTurn:
         chat = conversation()
 
         outcome = agent_routes.start_unattended_turn(
-            USER, chat, "[Check back] look again", {"trading_enabled": True, "web_search": False}
+            USER,
+            chat,
+            "[Check back] look again",
+            {"trading_enabled": True, "web_search": False},
+            "check_back",
         )
         unattended.release.set()
 
@@ -415,7 +420,9 @@ class TestUnattendedTurn:
         agent_db.add_message(chat, "assistant", "Will do")
         agent_db.add_message(chat, "user", "[Check back] earlier-model-words", origin="check_back")
 
-        agent_routes.start_unattended_turn(USER, chat, "[Check back] model-chosen-words", {})
+        agent_routes.start_unattended_turn(
+            USER, chat, "[Check back] model-chosen-words", {}, "check_back"
+        )
         unattended.release.set()
 
         assert wait_until(lambda: not live_turns.busy(chat, USER))
@@ -432,16 +439,16 @@ class TestUnattendedTurn:
 
     def test_a_chat_already_answering_is_busy(self, unattended: Any) -> None:
         chat = conversation()
-        first = agent_routes.start_unattended_turn(USER, chat, "first", {})
+        first = agent_routes.start_unattended_turn(USER, chat, "first", {}, "check_back")
 
-        second = agent_routes.start_unattended_turn(USER, chat, "second", {})
+        second = agent_routes.start_unattended_turn(USER, chat, "second", {}, "check_back")
 
         assert first.started is True
         assert second.busy is True and second.started is False
         unattended.release.set()
 
     def test_a_chat_that_is_gone_says_so(self, unattended: Any) -> None:
-        outcome = agent_routes.start_unattended_turn(USER, 999, "x", {})
+        outcome = agent_routes.start_unattended_turn(USER, 999, "x", {}, "check_back")
 
         assert outcome.started is False and outcome.busy is False
         assert outcome.reason == agent_routes.NOT_FOUND

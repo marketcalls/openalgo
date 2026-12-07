@@ -1023,7 +1023,8 @@ export interface ChatMessage {
   created_at: string
 }
 
-export type MessageOrigin = 'check_back'
+/** Who wrote a user row the trader did not type: a check-back's or a routine's opening. */
+export type MessageOrigin = 'check_back' | 'routine'
 
 export interface ConversationDetail {
   conversation: Conversation
@@ -1754,6 +1755,105 @@ export async function cancelCheckBack(conversationId: number, checkBackId: numbe
   )
 }
 
+export type RoutineKind = 'once' | 'daily' | 'interval'
+
+export interface RoutineSchedule {
+  kind: RoutineKind
+  /** IST: `YYYY-MM-DD HH:MM` for once, `HH:MM` otherwise. */
+  at: string
+  /** ISO weekday digits, `1` Monday to `7` Sunday. */
+  days: string
+  every_minutes: number | null
+  until: string | null
+  trading_days: boolean
+}
+
+export interface RoutineOptions {
+  web_search: boolean
+  trading_enabled: boolean
+}
+
+export type RoutineRunStatus = 'starting' | 'started' | 'failed' | 'missed' | 'skipped'
+
+export interface RoutineRun {
+  id: number
+  routine_id: number
+  /** UTC ISO. */
+  scheduled_for: string
+  status: RoutineRunStatus
+  manual: boolean
+  /** The run's chat, once it started. */
+  conversation_id: number | null
+  /** Why a run failed, was missed or was skipped. */
+  outcome: string | null
+  created_at: string
+}
+
+export interface Routine {
+  id: number
+  bot_id: number | null
+  name: string
+  task: string
+  schedule: RoutineSchedule
+  enabled: boolean
+  options: RoutineOptions
+  /** Runs in a row that could not start. */
+  failures: number
+  /** The schedule in words. */
+  described: string
+  /** UTC ISO of the next run; null when paused or finished. */
+  next_at: string | null
+  last_run: RoutineRun | null
+  created_at: string
+  updated_at: string
+}
+
+export interface RoutineValues {
+  name?: string
+  task?: string
+  schedule?: Partial<RoutineSchedule>
+  enabled?: boolean
+  options?: RoutineOptions
+}
+
+/** A bot named in a routine route: its id, or `builtin`. */
+export type RoutineBotRef = number | 'builtin'
+
+export async function listRoutines(bot: RoutineBotRef): Promise<Routine[]> {
+  const response = await webClient.get<{ data: Routine[] }>(
+    `${AGENT_API_BASE}/bots/${bot}/routines`
+  )
+  return response.data.data ?? []
+}
+
+export async function createRoutine(bot: RoutineBotRef, values: RoutineValues): Promise<Routine> {
+  const response = await webClient.post<{ data: Routine }>(
+    `${AGENT_API_BASE}/bots/${bot}/routines`,
+    values
+  )
+  return response.data.data
+}
+
+export async function updateRoutine(id: number, values: RoutineValues): Promise<Routine> {
+  const response = await webClient.patch<{ data: Routine }>(
+    `${AGENT_API_BASE}/routines/${id}`,
+    values
+  )
+  return response.data.data
+}
+
+export async function deleteRoutine(id: number): Promise<void> {
+  await webClient.delete(`${AGENT_API_BASE}/routines/${id}`)
+}
+
+/** Start a run now, outside the schedule: the run, with its chat. */
+export async function runRoutine(id: number): Promise<RoutineRun> {
+  const response = await webClient.post<{ data: RoutineRun }>(
+    `${AGENT_API_BASE}/routines/${id}/run`
+  )
+  return response.data.data
+}
+
 export async function deleteQueued(
   conversationId: number,
   queuedId: number
@@ -2196,6 +2296,8 @@ export const agentQueryKeys = {
   queue: (conversationId: number) => [...agentQueryKeys.all, 'queue', conversationId] as const,
   checkBacks: (conversationId: number) =>
     [...agentQueryKeys.all, 'check-backs', conversationId] as const,
+  routines: () => [...agentQueryKeys.all, 'routines'] as const,
+  botRoutines: (bot: RoutineBotRef) => [...agentQueryKeys.routines(), bot] as const,
 }
 
 /**

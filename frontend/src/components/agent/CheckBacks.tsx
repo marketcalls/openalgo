@@ -6,7 +6,7 @@
 import { Clock, X } from 'lucide-react'
 import type { CheckBack } from '@/api/agent'
 import { Button } from '@/components/ui/button'
-import { checkBackTime } from '@/lib/agent/checkBacks'
+import { istTime } from '@/lib/agent/istTime'
 import { cn } from '@/lib/utils'
 
 interface CheckBacksProps {
@@ -40,8 +40,8 @@ function CheckBackRow({
       <span className="min-w-0 flex-1 px-0.5 text-xs">
         <span className="text-muted-foreground">
           {failed
-            ? `Did not come back at ${checkBackTime(item.due_at)}: `
-            : `${botName} comes back ${starting ? 'now' : `at ${checkBackTime(item.due_at)}`}: `}
+            ? `Did not come back at ${istTime(item.due_at)}: `
+            : `${botName} comes back ${starting ? 'now' : `at ${istTime(item.due_at)}`}: `}
         </span>
         <span className="line-clamp-2 break-words">{item.note}</span>
         {item.outcome ? (

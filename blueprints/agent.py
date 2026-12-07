@@ -46,7 +46,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -93,6 +93,8 @@ from services.agent import (
     prompts,
     providers,
     quick_model,
+    routine_schedule,
+    routines,
     spend_cap,
     turn_context,
     usage_ledger,
@@ -3525,6 +3527,147 @@ def get_conversation(conversation_id: int):
     )
 
 
+def _routine_bot(username: str, bot_ref: str):
+    """``(bot_id, error_response)`` for a bot named in a routine route: an id, or ``builtin``."""
+    if bot_ref == "builtin":
+        return None, None
+    if not bot_ref.isdigit() or bots.by_id(int(bot_ref), username) is None:
+        return None, _error(agent_db.BOT_NOT_FOUND, 404)
+    return int(bot_ref), None
+
+
+def _routine_view(routine: dict, username: str) -> dict:
+    """A routine with its schedule in words, its next time and its newest run."""
+    schedule = routine_schedule.checked(routine["schedule"])
+    upcoming = (
+        routine_schedule.upcoming(schedule, routines.utcnow(), routines.trading_day)
+        if routine["enabled"]
+        else []
+    )
+    newest = agent_db.routine_runs(routine["id"], username, limit=1) or []
+    return {
+        **routine,
+        "described": routine_schedule.describe(schedule),
+        "next_at": upcoming[0].replace(tzinfo=UTC).isoformat() if upcoming else None,
+        "last_run": newest[0] if newest else None,
+    }
+
+
+def _routine_body() -> dict:
+    body = request.get_json(silent=True)
+    return body if isinstance(body, dict) else {}
+
+
+@agent_bp.route("/api/bots/<bot_ref>/routines", methods=["GET"])
+@check_session_validity
+@_api_limit
+def list_bot_routines(bot_ref: str):
+    """A bot's routines, ``builtin`` for the built-in bot's."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_id, error = _routine_bot(username, bot_ref)
+    if error:
+        return error
+    found = agent_db.list_routines(username, bot_id)
+    if found is None:
+        return _error("Could not read the routines", 500)
+    return _ok({"data": [_routine_view(routine, username) for routine in found]})
+
+
+@agent_bp.route("/api/bots/<bot_ref>/routines", methods=["POST"])
+@check_session_validity
+@_api_limit
+def create_bot_routine(bot_ref: str):
+    """Make a routine for a bot: ``{name, task, schedule, enabled?, options?}``."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_id, error = _routine_bot(username, bot_ref)
+    if error:
+        return error
+    try:
+        values = routines.checked(_routine_body(), creating=True)
+    except routines.RoutineRefusal as refusal:
+        return _error(str(refusal), 400)
+    made, message = agent_db.create_routine(username, bot_id, values)
+    if made is None:
+        return _error(message or "Could not store the routine", 400)
+    agent_events.routines_changed()
+    return _ok({"data": _routine_view(made, username)}, 201)
+
+
+@agent_bp.route("/api/routines/<int:routine_id>", methods=["PATCH"])
+@check_session_validity
+@_api_limit
+def change_routine(routine_id: int):
+    """Change a routine's name, task, schedule, switch or options."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    try:
+        values = routines.checked(_routine_body(), creating=False)
+    except routines.RoutineRefusal as refusal:
+        return _error(str(refusal), 400)
+    changed, message = agent_db.update_routine(routine_id, username, values)
+    if changed is None:
+        missing = message == agent_db.ROUTINE_NOT_FOUND
+        return _error(message or "Could not change the routine", 404 if missing else 500)
+    agent_events.routines_changed()
+    return _ok({"data": _routine_view(changed, username)})
+
+
+@agent_bp.route("/api/routines/<int:routine_id>", methods=["DELETE"])
+@check_session_validity
+@_api_limit
+def remove_routine(routine_id: int):
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    done, message = agent_db.delete_routine(routine_id, username)
+    if not done:
+        missing = message == agent_db.ROUTINE_NOT_FOUND
+        return _error(message or "Could not delete the routine", 404 if missing else 500)
+    agent_events.routines_changed()
+    return _ok()
+
+
+@agent_bp.route("/api/routines/<int:routine_id>/run", methods=["POST"])
+@check_session_validity
+@_stream_limit
+def run_routine_now(routine_id: int):
+    """Start a routine's run now, outside its schedule: the run, with its chat."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    outcome, message = routines.run_now(routine_id, username, start_unattended_turn)
+    if outcome is None:
+        missing = message == agent_db.ROUTINE_NOT_FOUND
+        return _error(message or "Could not start the run", 404 if missing else 409)
+    if outcome.busy:
+        return _error(STREAMS_BUSY_MESSAGE, 429, {"kind": "busy"})
+    if not outcome.started:
+        return _error(outcome.reason, 409)
+    newest = agent_db.routine_runs(routine_id, username, limit=1) or []
+    return _ok({"data": newest[0] if newest else None})
+
+
+@agent_bp.route("/api/routines/<int:routine_id>/runs", methods=["GET"])
+@check_session_validity
+@_api_limit
+def list_routine_runs(routine_id: int):
+    """A routine's newest runs, newest first."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    if agent_db.get_routine(routine_id, username) is None:
+        return _error(agent_db.ROUTINE_NOT_FOUND, 404)
+    runs = agent_db.routine_runs(routine_id, username)
+    if runs is None:
+        return _error("Could not read the runs", 500)
+    return _ok({"data": runs})
+
+
 @agent_bp.route("/api/conversations/<int:conversation_id>/check-backs", methods=["GET"])
 @check_session_validity
 @_api_limit
@@ -4262,12 +4405,17 @@ def _refused_turn(answer: Any) -> TurnStart:
 
 
 def start_unattended_turn(
-    user_id: str, conversation_id: int, message: str, options: Mapping[str, Any]
+    user_id: str,
+    conversation_id: int,
+    message: str,
+    options: Mapping[str, Any],
+    origin: str,
 ) -> TurnStart:
-    """Start a turn in ``user_id``'s chat with no page following it, as a check-back does.
+    """Start a turn in ``user_id``'s chat with no page following it, as a check-back or a
+    routine does.
 
-    ``options`` are the switches of the turn that asked for this one. Its
-    message is stored as a ``check_back`` row.
+    ``options`` are the switches the turn asks for. Its message is stored with
+    ``origin``.
     """
     body = {
         "message": message,
@@ -4281,7 +4429,7 @@ def start_unattended_turn(
         api_key, error = _preconditions_for(user_id, api_model=False)
         if error:
             return error
-        return _start_chat_turn(ticket, user_id, api_key, body, origin="check_back")
+        return _start_chat_turn(ticket, user_id, api_key, body, origin=origin)
 
     answer = _with_stream_slot(start)
     if isinstance(answer, Response) and answer.is_streamed:
@@ -5070,6 +5218,7 @@ def _start_chat_turn(
             web_search=web_search,
         ),
     )
+    context = replace(context, turn_origin=origin)
     quick = (
         None
         if turn_bot.setup
@@ -5616,6 +5765,7 @@ def _backup_run(
             web_search=ask.web_search,
         ),
     )
+    context = replace(context, turn_origin=ask.origin)
     history = backup_model.history_section(conversation_id, before=before)
     session_id = f"backup-{uuid.uuid4().hex}"
     agent = builder.build_agent(
@@ -5799,6 +5949,7 @@ def _engine_chat_turn(
             web_search=ask.web_search,
         ),
     )
+    context = replace(context, turn_origin=ask.origin)
     quick = (
         None
         if ask.turn_bot.setup
