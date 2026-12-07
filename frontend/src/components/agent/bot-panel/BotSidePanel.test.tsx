@@ -1,8 +1,21 @@
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { fireEvent } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { agentQueryKeys, type Bot, type BotChange, type BotValues, listBots } from '@/api/agent'
-import { modelRow } from '@/test/engineFixtures'
+import {
+  type AgentModel,
+  agentQueryKeys,
+  type Bot,
+  type BotChange,
+  type BotValues,
+  listBots,
+} from '@/api/agent'
+import {
+  claudeSnapshot,
+  codexSnapshot,
+  engineModelRow,
+  listing,
+  modelRow,
+} from '@/test/engineFixtures'
 import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import { BotSidePanel, type BotSidePanelProps } from './BotSidePanel'
 
@@ -35,11 +48,21 @@ const server = vi.hoisted(() => ({
   deleted: [] as number[],
   history: [] as BotChange[],
   refuse: false,
+  models: [] as AgentModel[],
+}))
+
+vi.mock('@/api/agentEngines', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/agentEngines')>()),
+  getEngines: async () =>
+    listing([
+      claudeSnapshot({ enabled: true, confinement: 'confined' }),
+      codexSnapshot({ enabled: true, confinement: 'confined' }),
+    ]),
 }))
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
-  listModels: async () => [modelRow({ id: 1, is_default: true })],
+  listModels: async () => server.models,
   listBots: async () => ({
     bots: server.bot ? [server.bot] : [],
     builtin: { id: null, name: 'OpenAlgo' },
@@ -70,6 +93,7 @@ beforeEach(() => {
   server.deleted = []
   server.history = []
   server.refuse = false
+  server.models = [modelRow({ id: 1, is_default: true })]
 })
 
 type Handlers = Pick<
@@ -147,6 +171,23 @@ describe('BotSidePanel', () => {
     await user.clear(screen.getByRole('textbox', { name: 'Name' }))
     await user.keyboard('{Enter}')
     expect(server.updated).toEqual([])
+  })
+
+  it("offers the engines for the bot's model, so a bot runs on one when only engines are set up", async () => {
+    server.models = [
+      engineModelRow('claude_code', 'Claude Code', { id: 2 }),
+      engineModelRow('codex', 'Codex', { id: 3 }),
+    ]
+    const user = userEvent.setup()
+    renderPanel()
+
+    await user.click(await screen.findByRole('button', { name: /^Model .*Change either\.$/ }))
+    const engines = await screen.findByRole('group', { name: 'Engines' })
+    expect(within(engines).getAllByRole('menuitemradio')).toHaveLength(2)
+    await user.click(within(engines).getAllByRole('menuitemradio')[1])
+
+    await waitFor(() => expect(server.updated).toEqual([[7, { model_id: 3 }]]))
+    expect(screen.queryByText('No enabled model')).toBeNull()
   })
 
   it('saves a colour and a face ink as soon as they are picked', async () => {
