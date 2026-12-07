@@ -23,6 +23,8 @@ from services.agent import settings as agent_settings
 from services.agent import spend_cap, usage_ledger
 from utils import stream_registry
 
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
 USER = "spend-cap-tests"
 METERED = "openai/gpt-4o-mini"
 PLAN = "chatgpt/gpt-5.2"

@@ -36,6 +36,8 @@ from database import strategy_module_db as store  # noqa: E402
 from database.engine_factory import create_db_engine  # noqa: E402
 from limiter import limiter  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
 USER = "tester"
 OTHER = "somebody-else"
 

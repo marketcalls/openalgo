@@ -16,6 +16,8 @@ from database import agent_db
 from database.agent_db import ELLIPSIS, SNIPPET_AFTER, SNIPPET_BEFORE, message_snippet
 from limiter import limiter
 
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
 USER = "search-tests"
 API = "/agent/api"
 

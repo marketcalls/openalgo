@@ -46,6 +46,8 @@ from services.agent.engines import run as engine_run
 from services.agent.engines.run import BUSY, breach_sentence
 from utils import stream_registry
 
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
 USER = "engines-chat-tests"
 API = "/agent/api"
 ENGINES = f"{API}/engines"

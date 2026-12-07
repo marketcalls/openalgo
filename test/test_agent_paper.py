@@ -29,6 +29,8 @@ from services.agent.tools import ToolContext
 from services.agent.tools.account import AccountToolkit
 from utils import real_threading
 
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
 USER = "paper-tests"
 API = "/agent/api"
 
