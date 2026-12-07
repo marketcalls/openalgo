@@ -429,43 +429,7 @@ function RoutineEditor({ routine, color, saving, onSave, onCancel, onDelete }: R
           information only: the task above is always yours.
         </p>
       ) : null}
-      <div className="-mx-3.5">
-        {draft.trigger !== 'schedule' || draft.kind === 'once' ? null : (
-          <SwitchRow
-            title="Only on trading days"
-            hint="Skips the days NSE is closed"
-            checked={draft.tradingDays}
-            color={color}
-            onChange={(on) => set('tradingDays', on)}
-          />
-        )}
-        <SwitchRow
-          title="May search the web"
-          checked={draft.webSearch}
-          color={color}
-          onChange={(on) => set('webSearch', on)}
-        />
-        <SwitchRow
-          title="May offer orders"
-          hint={
-            tradesAlone(draft)
-              ? 'Run now still asks you to approve each one'
-              : 'Every order still waits for you to approve it'
-          }
-          checked={draft.trading}
-          color={color}
-          onChange={(on) => set('trading', on)}
-        />
-        {draft.trigger === 'schedule' && draft.trading ? (
-          <SwitchRow
-            title="May trade on its own"
-            hint="Its scheduled runs place, change and cancel orders without asking you, up to 10 a run. Your risk limits still apply"
-            checked={draft.tradesAlone}
-            color={color}
-            onChange={(on) => set('tradesAlone', on)}
-          />
-        ) : null}
-      </div>
+      <RunSwitches draft={draft} set={set} color={color} />
       {error ? (
         <p role="alert" className="text-[13px] text-destructive">
           {error}
@@ -507,6 +471,56 @@ function RoutineEditor({ routine, color, saving, onSave, onCancel, onDelete }: R
 }
 
 type SetDraft = <K extends keyof RoutineDraft>(key: K, value: RoutineDraft[K]) => void
+
+function RunSwitches({
+  draft,
+  set,
+  color,
+}: {
+  draft: RoutineDraft
+  set: SetDraft
+  color: string | null
+}) {
+  return (
+    <div className="-mx-3.5">
+      {draft.trigger !== 'schedule' || draft.kind === 'once' ? null : (
+        <SwitchRow
+          title="Only on trading days"
+          hint="Skips the days NSE is closed"
+          checked={draft.tradingDays}
+          color={color}
+          onChange={(on) => set('tradingDays', on)}
+        />
+      )}
+      <SwitchRow
+        title="May search the web"
+        checked={draft.webSearch}
+        color={color}
+        onChange={(on) => set('webSearch', on)}
+      />
+      <SwitchRow
+        title="May offer orders"
+        hint={
+          tradesAlone(draft)
+            ? 'Run now still asks you to approve each one'
+            : 'Every order still waits for you to approve it'
+        }
+        checked={draft.trading}
+        color={color}
+        onChange={(on) => set('trading', on)}
+      />
+      {draft.trigger === 'schedule' && draft.trading ? (
+        <SwitchRow
+          title="May trade on its own"
+          hint="Its scheduled runs place, change and cancel orders without asking you, up to 10 a run. Your risk limits still apply"
+          checked={draft.tradesAlone}
+          color={color}
+          onChange={(on) => set('tradesAlone', on)}
+        />
+      ) : null}
+    </div>
+  )
+}
 
 function When({ draft, set }: { draft: RoutineDraft; set: SetDraft }) {
   return (
