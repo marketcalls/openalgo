@@ -267,6 +267,12 @@ ENGINE_ROW_REFUSED = (
 )
 
 
+@agent_bp.errorhandler(bots.BotUnreadable)
+def _bot_unreadable(_error_raised: bots.BotUnreadable):
+    """Refuse a turn or a bot route whose bot could not be read; never run it as the built-in bot."""
+    return _error("Could not read this chat's bot. Try again.", 503)
+
+
 @agent_bp.errorhandler(429)
 def _rate_limited(error):
     """Answer an over-limit caller with JSON rather than the app-wide redirect.
@@ -3037,7 +3043,7 @@ def bot_changes(bot_id: int):
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
-    if agent_db.get_bot(bot_id, username) is None:
+    if bots.by_id(bot_id, username) is None:
         return _error(agent_db.BOT_NOT_FOUND, 404)
     changes = agent_db.bot_changes(username, bot_id)
     if changes is None:
@@ -4516,6 +4522,8 @@ def _run_options_notice(
     runtime_lines: list[str],
     web_search: bool,
     files: list[dict[str, Any]] | None = None,
+    *,
+    paper: bool = False,
 ) -> list[dict[str, Any]] | None:
     """Store what a turn was built with, beside the message that opened it.
 
@@ -4531,7 +4539,9 @@ def _run_options_notice(
     agent and would have nothing telling it the switch was off. The operator
     approving an order is not asking to lift a switch they set on the question.
     It is stored as an explicit false, so a stored ``off`` and a row written
-    before this existed stay distinguishable.
+    before this existed stay distinguishable. A paper turn is stored the same
+    way: an order approved after its bot was switched to live still goes to the
+    sandbox, where the question sent it.
 
     The chart context is stored **already rendered** into the same bounded lines
     the prompt would carry, so what comes back is exactly what goes into the
@@ -4542,6 +4552,7 @@ def _run_options_notice(
         runtime_lines: The rendered chart-context lines, if any.
         web_search: Whether this turn was allowed to reach the web.
         files: Attachment metadata, if the turn carried any.
+        paper: Whether this turn's orders go to the sandbox.
 
     Returns:
         The notices list, or None when the turn carried nothing worth
@@ -4556,6 +4567,8 @@ def _run_options_notice(
         entry["runtime_lines"] = list(runtime_lines)
     if not web_search:
         entry["web_search"] = False
+    if paper:
+        entry["paper"] = True
 
     notices: list[dict[str, Any]] = [entry] if len(entry) > 1 else []
     if files:
@@ -4563,7 +4576,17 @@ def _run_options_notice(
     return notices or None
 
 
-def _run_options_of(row: dict[str, Any]) -> tuple[str | None, list[str], bool]:
+@dataclass(frozen=True)
+class _RunOptions:
+    """What a stored turn was built with; see :func:`_run_options_notice`."""
+
+    effort: str | None = None
+    runtime_lines: tuple[str, ...] = ()
+    web_search: bool = True
+    paper: bool = False
+
+
+def _run_options_of(row: dict[str, Any]) -> _RunOptions:
     """Recover the run options a stored turn was built with.
 
     Every value is re-validated on the way out. The row is our own write, but a
@@ -4574,13 +4597,12 @@ def _run_options_of(row: dict[str, Any]) -> tuple[str | None, list[str], bool]:
         row: A row from :func:`_last_user_row`.
 
     Returns:
-        ``(reasoning_effort, runtime_lines, web_search)``. The first two may be
-        absent; the third defaults to True, matching a row written before the
-        switch existed and the behaviour of a client that sends no switch.
+        The options. Web search defaults to on, matching a row written before
+        the switch existed and the behaviour of a client that sends no switch.
     """
     notices = row.get("notices")
     if not isinstance(notices, list):
-        return None, [], True
+        return _RunOptions()
 
     for entry in notices:
         if not isinstance(entry, dict) or entry.get("type") != RUN_OPTIONS_NOTICE:
@@ -4594,8 +4616,13 @@ def _run_options_of(row: dict[str, Any]) -> tuple[str | None, list[str], bool]:
             if isinstance(raw_lines, list)
             else []
         )
-        return effort or None, lines, entry.get("web_search") is not False
-    return None, [], True
+        return _RunOptions(
+            effort or None,
+            tuple(lines),
+            entry.get("web_search") is not False,
+            entry.get("paper") is True,
+        )
+    return _RunOptions()
 
 
 def _with_resolved_capabilities(payload: Any) -> Any:
@@ -4848,7 +4875,11 @@ def _start_chat_turn(ticket: stream_registry.StreamTicket, username: str, api_ke
                 "user",
                 message,
                 notices=_run_options_notice(
-                    effort, runtime_lines, web_search, agent_attachments.stored_metadata(files)
+                    effort,
+                    runtime_lines,
+                    web_search,
+                    agent_attachments.stored_metadata(files),
+                    paper=context.paper,
                 ),
             ),
         )
@@ -5049,10 +5080,9 @@ def _turn_bot(username: str, body: dict, surface: str):
 
     A ``model_id`` in the request wins, then the conversation's own model, then
     its bot's. A new conversation names its bot with ``bot_id``; only the chat
-    surface has bots.
+    surface opens one under a bot. A turn on another surface in a bot's chat,
+    such as a spoken question, still runs as that bot and within its limits.
     """
-    if surface != "chat":
-        return _TurnBot(bots.BUILTIN, body.get("model_id")), None
     conversation = None
     raw_id = body.get("conversation_id")
     if raw_id not in (None, ""):
@@ -5061,6 +5091,8 @@ def _turn_bot(username: str, body: dict, surface: str):
         except (TypeError, ValueError):
             return None, _error("conversation_id must be a whole number", 400)
         conversation = agent_db.conversation_to_dict(row) if row is not None else None
+    if surface != "chat":
+        return _TurnBot(bots.of_conversation(conversation, username), body.get("model_id")), None
     if conversation is not None:
         bot = bots.of_conversation(conversation, username)
     else:
@@ -5132,6 +5164,10 @@ def _engine_refusal(exc: engine_chat.EngineRefusal):
     return _error(exc.sentence, exc.status, {"kind": exc.kind})
 
 
+#: The backup run answering each engine run, by the engine run's id: the one the page holds.
+_backup_runs: dict[str, str] = {}
+
+
 class _TurnCancel:
     """Stops whichever run answers an engine chat's turn: the engine's, or the backup's once
     it has begun."""
@@ -5139,6 +5175,16 @@ class _TurnCancel:
     def __init__(self, run: engine_run.EngineRun | None = None) -> None:
         self.run = run
         self.backup_run_id: str | None = None
+
+    def backup_started(self, run_id: str | None) -> None:
+        """Note the backup's run, so Stop on the engine's run id reaches it."""
+        self.backup_run_id = run_id
+        if self.run is not None and run_id:
+            _backup_runs[self.run.run_id] = run_id
+
+    def backup_ended(self) -> None:
+        if self.run is not None:
+            _backup_runs.pop(self.run.run_id, None)
 
     def __call__(self, run_id: str | None) -> None:
         if self.backup_run_id is not None:
@@ -5216,12 +5262,15 @@ def _backup_chunks(
         yield from held
         return
     yield sse(backup.frame(reason))
-    for chunk in chunks:
-        if _wire_type(chunk) == "start":
-            started = json.loads(chunk[len("data: ") :])
-            cancel.backup_run_id = str(started.get("run_id") or "") or None
-            continue
-        yield chunk
+    try:
+        for chunk in chunks:
+            if _wire_type(chunk) == "start":
+                started = json.loads(chunk[len("data: ") :])
+                cancel.backup_started(str(started.get("run_id") or "") or None)
+                continue
+            yield chunk
+    finally:
+        cancel.backup_ended()
 
 
 def _backup_run(
@@ -5358,7 +5407,7 @@ def _signed_out_backup(
         for chunk in chunks:
             yield chunk
             if _wire_type(chunk) == "start":
-                cancel.backup_run_id = json.loads(chunk[len("data: ") :]).get("run_id") or None
+                cancel.backup_started(json.loads(chunk[len("data: ") :]).get("run_id") or None)
                 yield sse(backup.frame(reason))
 
     return _stream_response(
@@ -5597,13 +5646,13 @@ def _chat_confirm_body(ticket: stream_registry.StreamTicket):
     # send still wins, because it is the fresher one. The chart context needs
     # no such recovery: it rode the operator's message, which the run replays.
     last_user = _last_user_row(conversation_id)
-    stored_effort, _stored_lines, stored_web_search = _run_options_of(last_user)
-    effort = effort or stored_effort
+    stored = _run_options_of(last_user)
+    effort = effort or stored.effort
     # Both have to agree. The stored value is the switch the operator set on the
     # question; the body's is whatever this client sent. Approving a pending
     # order is not an occasion to hand the run a tool the original turn withheld,
     # so the resumed run gets the narrower of the two.
-    web_search = stored_web_search and _web_search_of(body)
+    web_search = stored.web_search and _web_search_of(body)
     history = _history_of(conversation_id, wait=False)
 
     turn_bot, error = _turn_bot(username, {**body, "conversation_id": conversation_id}, surface)
@@ -5623,6 +5672,7 @@ def _chat_confirm_body(ticket: stream_registry.StreamTicket):
         ),
         turn_bot.bot,
     )
+    context = replace(context, paper=context.paper or stored.paper)
     try:
         agent = builder.build_agent(
             context,
@@ -5796,6 +5846,14 @@ def cancel_run(run_id: str):
     if not run_id:
         return _error("A run_id is required", 400)
     live_turns.mark_stopping(run_id)
+
+    backup_run_id = _backup_runs.get(run_id)
+    if backup_run_id is not None:
+        _cancel_api_run(backup_run_id)
+        logger.info(
+            "Backup run %s of engine run %s cancelled by %s", backup_run_id, run_id, username
+        )
+        return _ok({"message": "Cancellation requested", "run_id": run_id})
 
     if engine_run.cancel_run(run_id):
         logger.info("Engine run %s cancelled by %s", run_id, username)

@@ -906,8 +906,9 @@ def build_session_state(context: ToolContext, **extra: Any) -> dict[str, Any]:
         "web_search_enabled": bool(context.web_search_enabled),
         "mcp_enabled": switches.mcp,
         "analyzer_mode": bool(context.analyzer_mode),
-        # Read back by a resumed run, so an approved order goes where its
-        # approval said even if the bot's switch changed meanwhile.
+        # Read back by this run's tool factory. agno 3.0.5 resumes a paused run
+        # with an empty state, so a resumed run takes paper from what its
+        # question stored instead.
         "paper": bool(context.paper),
         "conversation_id": context.conversation_id,
         "user_id": context.user_id,

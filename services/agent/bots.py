@@ -14,6 +14,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from database import agent_db
 from services.agent import prompts
 from services.agent import tools as agent_tools
@@ -66,6 +68,10 @@ class Bot:
 BUILTIN = Bot(id=None, name=BUILTIN_NAME)
 
 
+class BotUnreadable(RuntimeError):
+    """A chat's bot could not be read, so what it may do is unknown and its turn must not run."""
+
+
 def _keys(value: Any) -> frozenset[str] | None:
     return frozenset(str(item) for item in value) if isinstance(value, list) else None
 
@@ -86,18 +92,38 @@ def from_row(row: Mapping[str, Any]) -> Bot:
 
 
 def by_id(bot_id: int | None, user_id: str) -> Bot | None:
-    """The bot ``bot_id`` of ``user_id``; :data:`BUILTIN` for None, None for a missing row."""
+    """The bot ``bot_id`` of ``user_id``; :data:`BUILTIN` for None, None for a missing row.
+
+    Raises:
+        BotUnreadable: The read failed.
+    """
     if bot_id is None:
         return BUILTIN
-    row = agent_db.get_bot(bot_id, user_id)
+    try:
+        row = agent_db.get_bot(bot_id, user_id)
+    except SQLAlchemyError as exc:
+        logger.exception("Could not read agent bot %s", bot_id)
+        raise BotUnreadable(f"Could not read bot {bot_id}") from exc
     return from_row(agent_db.bot_to_dict(row)) if row is not None else None
 
 
 def of_conversation(conversation: Mapping[str, Any] | None, user_id: str) -> Bot:
-    """The bot a conversation belongs to; :data:`BUILTIN` when its bot is gone."""
+    """The bot a conversation belongs to.
+
+    Deleting a bot moves its chats to the built-in bot in the same write, so a
+    chat that still names a bot nobody can read is never given the built-in
+    bot's freedom to trade.
+
+    Raises:
+        BotUnreadable: The conversation names a bot that could not be read.
+    """
     if conversation is None:
         return BUILTIN
-    return by_id(conversation.get("bot_id"), user_id) or BUILTIN
+    bot_id = conversation.get("bot_id")
+    found = by_id(bot_id, user_id)
+    if found is None:
+        raise BotUnreadable(f"Bot {bot_id} of this chat no longer exists")
+    return found
 
 
 def model_for(bot: Bot, conversation: Mapping[str, Any] | None) -> int | None:
@@ -266,11 +292,11 @@ def _connectors(values: Mapping[str, Any]) -> list[str] | None:
     return _key_list(values, "connectors", known)
 
 
-def _paper(values: Mapping[str, Any]) -> bool:
-    paper = values.get("paper", False)
-    if not isinstance(paper, bool):
-        raise ValueError("paper must be true or false")
-    return paper
+def _flag(values: Mapping[str, Any], field: str) -> bool:
+    value = values.get(field, False)
+    if not isinstance(value, bool):
+        raise ValueError(f"{field} must be true or false")
+    return value
 
 
 def _position(values: Mapping[str, Any]) -> int:
@@ -293,8 +319,8 @@ _CHECKS: dict[str, Callable[[Mapping[str, Any]], Any]] = {
     "reasoning_effort": _effort,
     "toolkits": lambda values: _key_list(values, "toolkits", frozenset(toolkit_choices())),
     "connectors": _connectors,
-    "may_trade": lambda values: bool(values.get("may_trade", False)),
-    "paper": _paper,
+    "may_trade": lambda values: _flag(values, "may_trade"),
+    "paper": lambda values: _flag(values, "paper"),
     "position": _position,
 }
 
