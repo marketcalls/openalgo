@@ -170,7 +170,7 @@ class TestTheInbound:
             def send(self, *_args: Any, **_kwargs: Any) -> str:
                 return "sent-id"
 
-        inbound.service._wa = Client()
+        monkeypatch.setattr(inbound.service, "_wa", Client())
 
         report = inbound.service._send_on_bot_thread(None, "Approved. Your bot goes on.")
 
