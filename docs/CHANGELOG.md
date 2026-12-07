@@ -21,6 +21,8 @@ fix, live in [docs/releases](releases/).
 - **Click a bot's name in the chat header** and its panel slides in beside the
   chat: its mascot, name and job, model and reasoning, what it keeps, what it
   may do and its latest chats. Each change is saved as you make it.
+- **A bot can run on an engine.** Its model list shows Claude Code and Codex
+  beside the API models, so a bot works with only an engine set up.
 - **Rename a bot where its name is**, and pick its colour and face from its
   mascot: twelve colours, a custom one, and a cut-out, white or black face.
 - **New bot opens its chat** with a name and colour no other bot has, unless
