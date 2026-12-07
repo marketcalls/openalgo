@@ -71,6 +71,7 @@ from database.auth_db import get_api_key_for_tradingview
 from database.settings_db import get_analyze_mode
 from limiter import limiter
 from services.agent import attachments as agent_attachments
+from services.agent import channels as agent_channels
 from services.agent import (
     backup_model,
     bot_file,
@@ -3801,6 +3802,78 @@ def inbox_clear(line_id: int):
         missing = message == agent_db.INBOX_NOT_FOUND
         return _error(message or "Could not clear the line", 404 if missing else 500)
     agent_events.inbox_changed()
+    return _ok()
+
+
+def _telegram_bot() -> dict[str, Any]:
+    """Whether OpenAlgo's Telegram bot is running, and its @name, for pairing."""
+    from database.telegram_db import get_bot_config
+
+    config = get_bot_config() or {}
+    return {
+        "running": bool(config.get("bot_token") and config.get("is_active")),
+        "bot_username": config.get("bot_username") or None,
+    }
+
+
+@agent_bp.route("/api/channels", methods=["GET"])
+@check_session_validity
+@_api_limit
+def channels_list():
+    """The chat apps the trader paired, and whether the Telegram bot can pair one."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    paired = agent_db.channels_of(username)
+    if paired is None:
+        return _error("Could not read the chat apps", 500)
+    return _ok({"data": {"channels": paired, "telegram": _telegram_bot()}})
+
+
+@agent_bp.route("/api/channels/<kind>/code", methods=["POST"])
+@check_session_validity
+@_api_limit
+def channel_code(kind: str):
+    """A one-time code that pairs the trader's account in ``kind``, for ten minutes."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    if kind not in agent_db.CHANNEL_KINDS:
+        return _error("Unknown chat app", 404)
+    bot = _telegram_bot()
+    if not bot["running"]:
+        return _error(
+            "Start OpenAlgo's Telegram bot on the Telegram page first: the code is sent to it.",
+            409,
+            {"kind": "config"},
+        )
+    code = agent_channels.new_code(username, kind)
+    return _ok(
+        {
+            "data": {
+                "code": code.text,
+                "expires_at": code.expires_at.replace(tzinfo=UTC).isoformat(),
+                "bot_username": bot["bot_username"],
+            }
+        }
+    )
+
+
+@agent_bp.route("/api/channels/<kind>", methods=["DELETE"])
+@check_session_validity
+@_api_limit
+def channel_unpair(kind: str):
+    """Unpair the trader's account in ``kind``."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    if kind not in agent_db.CHANNEL_KINDS:
+        return _error("Unknown chat app", 404)
+    removed = agent_channels.unpair(username, kind)
+    if removed is None:
+        return _error("Could not unpair the chat app", 500)
+    if not removed:
+        return _error("That chat app is not paired", 404)
     return _ok()
 
 

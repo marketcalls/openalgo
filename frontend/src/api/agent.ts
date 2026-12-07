@@ -1804,6 +1804,47 @@ export async function clearInboxLine(id: number): Promise<void> {
   await webClient.delete(`${AGENT_API_BASE}/inbox/${id}`)
 }
 
+/** A chat app the trader talks to their bots from, once paired. */
+export interface ChatChannel {
+  kind: 'telegram'
+  /** How the app names the account, such as `@trader`. */
+  label: string
+  bot_id: number | null
+  conversation_id: number | null
+  /** Whether turns started from the app may use the order tools. Off until turned on. */
+  trading: boolean
+  created_at: string
+}
+
+export interface ChannelListing {
+  channels: ChatChannel[]
+  /** Whether OpenAlgo's Telegram bot is running, so a code can be sent to it. */
+  telegram: { running: boolean; bot_username: string | null }
+}
+
+/** A one-time code that pairs the trader's account in a chat app. */
+export interface PairingCode {
+  code: string
+  expires_at: string
+  bot_username: string | null
+}
+
+export async function listChannels(): Promise<ChannelListing> {
+  const response = await webClient.get<{ data: ChannelListing }>(`${AGENT_API_BASE}/channels`)
+  return response.data.data
+}
+
+export async function makePairingCode(kind: ChatChannel['kind']): Promise<PairingCode> {
+  const response = await webClient.post<{ data: PairingCode }>(
+    `${AGENT_API_BASE}/channels/${kind}/code`
+  )
+  return response.data.data
+}
+
+export async function unpairChannel(kind: ChatChannel['kind']): Promise<void> {
+  await webClient.delete(`${AGENT_API_BASE}/channels/${kind}`)
+}
+
 export async function listWatches(conversationId: number): Promise<Watch[]> {
   const response = await webClient.get<{ data: Watch[] }>(
     `${AGENT_API_BASE}/conversations/${conversationId}/watches`
@@ -2373,6 +2414,7 @@ export const agentQueryKeys = {
     [...agentQueryKeys.all, 'check-backs', conversationId] as const,
   watches: (conversationId: number) => [...agentQueryKeys.all, 'watches', conversationId] as const,
   inbox: () => [...agentQueryKeys.all, 'inbox'] as const,
+  channels: () => [...agentQueryKeys.all, 'channels'] as const,
   routines: () => [...agentQueryKeys.all, 'routines'] as const,
   botRoutines: (bot: RoutineBotRef) => [...agentQueryKeys.routines(), bot] as const,
 }

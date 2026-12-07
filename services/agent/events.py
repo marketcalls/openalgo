@@ -24,6 +24,7 @@ The events, and what each payload holds:
   its runs started, failed, was missed or was skipped.
 - ``agent_inbox`` ``{}``: a line reached the inbox, or lines were read or
   cleared.
+- ``agent_channels`` ``{}``: a chat app was paired or unpaired.
 """
 
 from __future__ import annotations
@@ -43,6 +44,8 @@ CHECK_BACKS = "agent_check_backs"
 ROUTINES = "agent_routines"
 WATCHES = "agent_watches"
 INBOX = "agent_inbox"
+
+CHANNELS = "agent_channels"
 
 CHATGPT = "chatgpt"
 
@@ -87,6 +90,10 @@ def watches_changed(conversation_id: int) -> None:
 
 def inbox_changed() -> None:
     publish(INBOX)
+
+
+def channels_changed() -> None:
+    publish(CHANNELS)
 
 
 def routines_changed() -> None:
