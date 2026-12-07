@@ -252,6 +252,29 @@ def test_a_memory_kept_before_forgetting_was_recorded_gains_it_and_keeps_its_not
         engine.dispose()
 
 
+def test_a_chat_from_before_noticing_gains_an_unread_mark_and_keeps_its_place(tmp_path):
+    engine = _engine(tmp_path, "notice.db")
+    try:
+        assert migration.apply(engine)
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO ag_conversation (user_id, title, surface, created_at, updated_at) "
+                "VALUES ('trader', 'Plan', 'chat', '2026-12-01 00:00:00', '2026-12-02 00:00:00')"
+            )
+            connection.exec_driver_sql("ALTER TABLE ag_conversation DROP COLUMN noticed_through")
+
+        assert migration.apply(engine)
+
+        with engine.connect() as connection:
+            kept = connection.exec_driver_sql(
+                "SELECT title, noticed_through, updated_at FROM ag_conversation"
+            ).all()
+        assert kept == [("Plan", None, "2026-12-02 00:00:00")]
+        assert migration.schema_drift(engine) == ([], [], [])
+    finally:
+        engine.dispose()
+
+
 def test_a_column_sqlite_cannot_add_is_refused_rather_than_half_applied(tmp_path, capsys):
     """A NOT NULL column with no constant default needs a rebuild, not a guess."""
     engine = _engine(tmp_path, "refused.db")

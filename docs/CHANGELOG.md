@@ -8,6 +8,20 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: a bot can notice what you tell it about yourself
+
+- **Switch on "Notice lasting facts in chats"** under AI in Agent settings and,
+  after every six messages you send in a chat, a model reads them and keeps the
+  lasting facts you stated about yourself, such as how you trade or how you
+  want answers, in that bot's memory. Each is marked noticed, and Undo on the
+  memory sheet takes it back.
+- **Only your own words count.** A fact is kept only when a message you sent
+  states it word for word, so a tool result, a web page or the bot's own answer
+  never puts anything in memory, and nothing you asked it to forget comes back.
+- **Off by default.** Each read is a model call you did not ask for, billed
+  like an answer, on the quick model when you have one, and shown in the month's
+  usage as memory.
+
 ### Agent: a bot recalls your earlier chats with it
 
 - **Ask about something from an earlier chat** ("what did we decide about the

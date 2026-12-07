@@ -41,6 +41,7 @@ import {
   voiceStatus,
   webSearchStatus,
 } from '@/components/agent/config/settingsStatus'
+import { MemoryNoticeRow } from '@/components/agent/config/MemoryNoticeRow'
 import { QuickModelRow } from '@/components/agent/config/QuickModelRow'
 import { SpendLimitRow } from '@/components/agent/config/SpendLimitRow'
 import { TradingRow } from '@/components/agent/config/TradingRow'
@@ -113,6 +114,7 @@ function AiGroup() {
       </SettingsItem>
       <EngineRows />
       <QuickModelRow />
+      <MemoryNoticeRow />
       <BackupModelRow />
       <SpendLimitRow />
     </SettingsGroup>

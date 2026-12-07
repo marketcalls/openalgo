@@ -72,6 +72,7 @@ from services.agent import (
     compaction,
     live_turns,
     memory,
+    memory_notice,
     prompts,
     providers,
     quick_model,
@@ -4745,7 +4746,11 @@ def _start_chat_turn(ticket: stream_registry.StreamTicket, username: str, api_ke
         conversation_id,
         username,
         ticket,
-        on_recorded=_fold_when_due(conversation_id, body.get("model_id")),
+        on_recorded=_after_api_turn(
+            conversation_id,
+            body.get("model_id"),
+            _noticed_chat(conversation_id, username, turn_bot, body.get("model_id")),
+        ),
         surface=surface,
     )
 
@@ -4822,8 +4827,36 @@ def _spend_verdict(model_id: Any) -> spend_cap.Verdict:
     return spend_cap.check(resolved.litellm_id)
 
 
-def _fold_when_due(conversation_id: int, model_id: Any) -> Callable[[], None]:
-    return lambda: compaction.after_turn(conversation_id, model_id)
+def _noticed_chat(
+    conversation_id: Any, username: str, turn_bot: _TurnBot | None, model_id: Any = None
+) -> memory_notice.Chat | None:
+    if (
+        not isinstance(conversation_id, int)
+        or turn_bot is None
+        or not bots.may_use(turn_bot.bot, memory.TOOLKIT)
+    ):
+        return None
+    return memory_notice.Chat(conversation_id, username, turn_bot.bot.id, model_id)
+
+
+def _after_api_turn(
+    conversation_id: int, model_id: Any, noticed: memory_notice.Chat | None
+) -> Callable[[], None]:
+    def after() -> None:
+        compaction.after_turn(conversation_id, model_id)
+        memory_notice.after_turn(noticed)
+
+    return after
+
+
+def _then_notice(
+    first: Callable[[], None], noticed: memory_notice.Chat | None
+) -> Callable[[], None]:
+    def after() -> None:
+        first()
+        memory_notice.after_turn(noticed)
+
+    return after
 
 
 @dataclass(frozen=True)
@@ -5333,7 +5366,9 @@ def _engine_chat_turn(
             conversation_id,
             username,
             ticket,
-            on_recorded=run.recorded,
+            on_recorded=_then_notice(
+                run.recorded, _noticed_chat(conversation_id, username, ask.turn_bot)
+            ),
             surface=ask.surface,
             cancel=cancel,
         )
@@ -5489,7 +5524,11 @@ def _chat_confirm_body(ticket: stream_registry.StreamTicket):
         conversation_id,
         username,
         ticket,
-        on_recorded=_fold_when_due(conversation_id, turn_bot.model_id),
+        on_recorded=_after_api_turn(
+            conversation_id,
+            turn_bot.model_id,
+            _noticed_chat(conversation_id, username, turn_bot, turn_bot.model_id),
+        ),
         surface=surface,
     )
 

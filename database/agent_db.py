@@ -396,6 +396,8 @@ class AgConversation(Base):
     bot_id = Column(Integer, nullable=True, index=True)
     #: The model this conversation was moved to; None follows its bot's.
     model_id = Column(Integer, nullable=True)
+    #: The last message a noticing pass read; None before the first.
+    noticed_through = Column(Integer, nullable=True)
 
     created_at = Column(
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
@@ -2269,6 +2271,58 @@ def search_messages(
             }
         )
     return hits
+
+
+NOTICE_ROWS = 200
+
+
+def messages_after(conversation_id: int, after_id: int | None) -> list[dict] | None:
+    """A conversation's questions and answers after message ``after_id``, oldest first.
+
+    At most :data:`NOTICE_ROWS`, the newest ones. Not owner-scoped: the caller
+    already resolved the conversation through an owner-scoped read.
+
+    Returns:
+        One dict per message: ``id``, ``role`` and ``content``; None when unreadable.
+    """
+    try:
+        rows = db_session.query(AgMessage.id, AgMessage.role, AgMessage.content).filter(
+            AgMessage.conversation_id == conversation_id,
+            AgMessage.role.in_(("user", "assistant")),
+        )
+        if after_id is not None:
+            rows = rows.filter(AgMessage.id > after_id)
+        found = rows.order_by(AgMessage.id.desc()).limit(NOTICE_ROWS).all()
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the messages of agent conversation %s", conversation_id)
+        return None
+    return [
+        {"id": message_id, "role": role, "content": content or ""}
+        for message_id, role, content in reversed(found)
+    ]
+
+
+def set_noticed_through(conversation_id: int, message_id: int) -> bool:
+    """Record the last message a noticing pass read, leaving the chat's place in the list."""
+    try:
+        updated = (
+            db_session.query(AgConversation)
+            .filter(AgConversation.id == conversation_id)
+            .update(
+                {
+                    AgConversation.noticed_through: message_id,
+                    AgConversation.updated_at: AgConversation.updated_at,
+                },
+                synchronize_session=False,
+            )
+        )
+        db_session.commit()
+        return bool(updated)
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not mark agent conversation %s as noticed", conversation_id)
+        return False
 
 
 RECALL_ROWS = 300
