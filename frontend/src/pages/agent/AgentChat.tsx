@@ -51,7 +51,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertCircle, Bot as BotIcon, SlidersHorizontal } from 'lucide-react'
+import { AlertCircle, SlidersHorizontal } from 'lucide-react'
 import {
   Fragment,
   useCallback,
@@ -82,10 +82,10 @@ import {
 } from '@/api/agent'
 import { BotAvatar } from '@/components/agent/BotAvatar'
 import { BotPanel } from '@/components/agent/BotPanel'
-import { MemoryPanel } from '@/components/agent/MemoryPanel'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { ContextReadingPill } from '@/components/agent/ContextReading'
 import { ConversationSidebar } from '@/components/agent/ConversationSidebar'
+import { MemoryPanel } from '@/components/agent/MemoryPanel'
 import { Message } from '@/components/agent/Message'
 import { ModelPicker } from '@/components/agent/ModelPicker'
 import { QueuedMessages } from '@/components/agent/QueuedMessages'
@@ -94,10 +94,12 @@ import { VoiceButton } from '@/components/agent/VoiceButton'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { prefillComposer } from '@/lib/agent/composer'
-import { contextReading, showsContext } from '@/lib/agent/context'
 import { useComposerCommands } from '@/lib/agent/composerCommands'
+import { contextReading, showsContext } from '@/lib/agent/context'
 import { conversationPin } from '@/lib/agent/engines'
 import { hydrateCompaction, hydrateMessages } from '@/lib/agent/hydrate'
+import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
+import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
 import type { MemoryBot } from '@/lib/agent/memory'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
 import { useChatQueue } from '@/lib/agent/useChatQueue'
@@ -157,6 +159,7 @@ export default function AgentChat() {
   })
   const bot = botListing.data?.bots.find((item) => item.id === botId) ?? null
   const botName = bot?.name ?? botListing.data?.builtin.name ?? 'OpenAlgo'
+  const botColor = bot ? bot.color : BUILTIN_COLOR
   /** The model the next turn runs on: null is the configured default. */
   const modelId = chatModel ?? bot?.model_id ?? null
 
@@ -553,6 +556,8 @@ export default function AgentChat() {
   )
 
   const answerable = !running || conversationId !== null
+  const mascotState = running ? 'working' : 'idle'
+  const headerBeat = useTurnBeat(running, botId == null ? 'builtin' : String(botId), error != null)
   const handleAnswer = useCallback(
     (text: string) => {
       const turn = { webSearch: lastWebSearch.current }
@@ -716,12 +721,12 @@ export default function AgentChat() {
                 className="flex min-w-0 items-center gap-2 rounded-lg px-1 py-0.5 hover:bg-muted/60"
                 title={`${bot.name} settings`}
               >
-                <BotAvatar name={bot.name} color={bot.color} size="sm" />
+                <BotAvatar color={botColor} size={28} state={mascotState} beat={headerBeat} />
                 <span className="truncate">{bot.name}</span>
               </button>
             ) : (
               <>
-                <BotAvatar name={botName} size="sm" />
+                <BotAvatar color={botColor} size={28} state={mascotState} beat={headerBeat} />
                 <span className="truncate">{botName}</span>
               </>
             )}
@@ -777,7 +782,7 @@ export default function AgentChat() {
               empty state over it loses the whole exchange. */}
           {messages.length === 0 && spokenLines.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-              <BotIcon className="h-10 w-10 text-muted-foreground/50" aria-hidden />
+              <BotAvatar color={botColor} size={64} />
               {conversationId === null ? (
                 <>
                   <p className="text-sm font-medium">Ask {botName}</p>
@@ -815,6 +820,7 @@ export default function AgentChat() {
                 <Fragment key={message.id}>
                   <Message
                     message={message}
+                    mascotColor={botColor}
                     onConfirm={handleConfirm}
                     onEdit={message.role === 'user' ? handleEdit : undefined}
                     onRetry={

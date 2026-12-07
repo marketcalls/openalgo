@@ -81,6 +81,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { hydrateMessages } from '@/lib/agent/hydrate'
+import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
 import type { MemoryBot } from '@/lib/agent/memory'
 import { formatRelative } from '@/lib/agent/relativeTime'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
@@ -263,7 +264,7 @@ export function ConversationSidebar({
   const { bots, builtin } = botListing
   const sections = useMemo<Section[]>(
     () => [
-      { id: null, name: builtin.name, color: null, bot: null },
+      { id: null, name: builtin.name, color: BUILTIN_COLOR, bot: null },
       ...bots.map((bot) => ({ id: bot.id, name: bot.name, color: bot.color, bot })),
     ],
     [bots, builtin.name]
@@ -564,6 +565,23 @@ interface BotSectionProps {
   onDelete: (conversation: Conversation) => void
 }
 
+/** A bot's mascot in its section, at work while any of its chats is answering. */
+function SectionMascot({
+  color,
+  chats,
+}: {
+  color: string | null
+  chats: readonly { running?: boolean }[]
+}) {
+  return (
+    <BotAvatar
+      color={color}
+      size={26}
+      state={chats.some((chat) => chat.running) ? 'working' : 'idle'}
+    />
+  )
+}
+
 function BotSection({
   section,
   open,
@@ -621,7 +639,7 @@ function BotSection({
             )}
             aria-hidden
           />
-          <BotAvatar name={section.name} color={section.color} size="sm" />
+          <SectionMascot color={section.color} chats={conversations} />
           <span className="truncate text-sm font-medium">{section.name}</span>
           {open && chats.isFetching && !chats.isPending && (
             <Loader2 className="h-3 w-3 shrink-0 animate-spin text-muted-foreground" aria-hidden />

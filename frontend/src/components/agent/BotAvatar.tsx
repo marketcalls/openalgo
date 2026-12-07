@@ -1,32 +1,23 @@
-import { BOT_COLORS, isBotColor } from '@/lib/agent/botColors'
-import { cn } from '@/lib/utils'
-
-const SIZES = {
-  sm: 'size-6 text-[11px]',
-  md: 'size-8 text-xs',
-} as const
+import type { MascotBeatCue, MascotState } from '@/lib/agent/mascot/motion'
+import { Mascot } from './Mascot'
 
 export interface BotAvatarProps {
-  name: string
+  /** Names the mascot for assistive tech when nothing beside it does. */
+  name?: string
+  /** A palette name or `#rrggbb`. */
   color?: string | null
-  size?: keyof typeof SIZES
+  /** Width and height in px. */
+  size?: number
+  state?: MascotState
+  animated?: boolean
+  beat?: MascotBeatCue | null
+  glance?: { x: number; y: number } | null
+  /** True when the bot's name is not written beside the avatar. */
+  labelled?: boolean
   className?: string
 }
 
-/** A bot's initial on its colour. Decorative: the name always sits beside it. */
-export function BotAvatar({ name, color, size = 'md', className }: BotAvatarProps) {
-  const initial = name.trim().charAt(0).toUpperCase() || '?'
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        'inline-flex shrink-0 items-center justify-center rounded-full font-medium',
-        SIZES[size],
-        BOT_COLORS[isBotColor(color) ? color : 'slate'],
-        className
-      )}
-    >
-      {initial}
-    </span>
-  )
+/** A bot's mascot in its colour. Decorative unless `labelled`: the name usually sits beside it. */
+export function BotAvatar({ name, color, size = 32, labelled = false, ...rest }: BotAvatarProps) {
+  return <Mascot size={size} color={color} label={labelled ? name : undefined} {...rest} />
 }
