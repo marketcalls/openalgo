@@ -1,0 +1,289 @@
+import { useQuery } from '@tanstack/react-query'
+import {
+  Brain,
+  ChevronDown,
+  FileText,
+  MessageSquare,
+  NotebookPen,
+  Server,
+  ShieldCheck,
+  Sparkles,
+  SquarePen,
+  Wrench,
+} from 'lucide-react'
+import {
+  type AgentSurface,
+  agentQueryKeys,
+  type Bot,
+  type BotValues,
+  type ListConversationsParams,
+  listConversations,
+  type ReasoningEffort,
+} from '@/api/agent'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import type { PanelPage } from '@/lib/agent/panelPages'
+import { formatRelative } from '@/lib/agent/relativeTime'
+import { cn } from '@/lib/utils'
+import { ModelPicker } from '../ModelPicker'
+import { NavRow, PANEL_ACTION, ROW, RowIcon, SectionLabel, SwitchRow } from './rows'
+
+const SHOWN_CHATS = 5
+
+const OWN = 'own'
+const EFFORTS: { value: ReasoningEffort | null; label: string; hint: string }[] = [
+  { value: null, label: "Model's own", hint: 'Whatever the model is set to' },
+  { value: 'low', label: 'Low', hint: 'Quick answers' },
+  { value: 'medium', label: 'Medium', hint: 'Thinks a little first' },
+  { value: 'high', label: 'High', hint: 'Thinks longest, for hard questions' },
+]
+
+interface DetailsTabProps {
+  bot: Bot | null
+  surface: readonly AgentSurface[]
+  activeId: number | null
+  locked: boolean
+  onPatch: (values: BotValues) => void
+  onOpen: (page: PanelPage) => void
+  onOpenMemory: () => void
+  onSelectChat: (id: number) => void
+  onNewChat: () => void
+}
+
+export function DetailsTab({
+  bot,
+  surface,
+  activeId,
+  locked,
+  onPatch,
+  onOpen,
+  onOpenMemory,
+  onSelectChat,
+  onNewChat,
+}: DetailsTabProps) {
+  return (
+    <div data-panel-tab="details">
+      {bot ? <ModelSection bot={bot} locked={locked} onPatch={onPatch} /> : null}
+
+      <SectionLabel>What it keeps</SectionLabel>
+      <NavRow
+        flat
+        icon={Brain}
+        title="Memory"
+        hint="Notes and skills every chat with it reads"
+        onClick={onOpenMemory}
+      />
+      {bot ? (
+        <NavRow
+          flat
+          icon={FileText}
+          title="Instructions"
+          hint={bot.instructions ? firstLine(bot.instructions) : 'None yet'}
+          onClick={() => onOpen('instructions')}
+        />
+      ) : null}
+
+      {bot ? (
+        <>
+          <SectionLabel>What it may do</SectionLabel>
+          <NavRow
+            flat
+            icon={Wrench}
+            title="Tools"
+            value={scopeValue(bot.toolkits)}
+            onClick={() => onOpen('tools')}
+          />
+          <NavRow
+            flat
+            icon={Server}
+            title="Connectors"
+            value={scopeValue(bot.connectors)}
+            onClick={() => onOpen('connectors')}
+          />
+          <SwitchRow
+            flat
+            icon={ShieldCheck}
+            title="May place orders"
+            hint="Every order still asks you first"
+            checked={bot.may_trade}
+            color={bot.color}
+            onChange={(may_trade) => onPatch({ may_trade })}
+          />
+          <SwitchRow
+            flat
+            icon={NotebookPen}
+            title="Trade on paper"
+            hint="Orders and account reads use the sandbox"
+            checked={bot.paper}
+            color={bot.color}
+            onChange={(paper) => onPatch({ paper })}
+          />
+        </>
+      ) : null}
+
+      <Conversations
+        botId={bot?.id ?? null}
+        surface={surface}
+        activeId={activeId}
+        onSelect={onSelectChat}
+        onNewChat={onNewChat}
+      />
+    </div>
+  )
+}
+
+function ModelSection({
+  bot,
+  locked,
+  onPatch,
+}: {
+  bot: Bot
+  locked: boolean
+  onPatch: (values: BotValues) => void
+}) {
+  const lockedHint = locked ? "Stop this bot's turn before changing its model" : undefined
+  return (
+    <section className="pt-2">
+      <div className={cn(ROW, 'rounded-lg')} title={lockedHint}>
+        <RowLabel title="Model" />
+        <ModelPicker
+          value={bot.model_id}
+          onChange={(model_id) => onPatch({ model_id })}
+          disabled={locked}
+          className="-mr-1.5 ml-auto h-7 min-w-0 border-0 bg-transparent px-1.5 text-[13px] text-muted-foreground shadow-none hover:bg-foreground/[0.05] dark:bg-transparent dark:hover:bg-foreground/[0.05]"
+        />
+      </div>
+      <div className={cn(ROW, 'rounded-lg')} title={lockedHint}>
+        <RowLabel title="Reasoning" />
+        <EffortMenu
+          value={bot.reasoning_effort}
+          disabled={locked}
+          onChange={(reasoning_effort) => onPatch({ reasoning_effort })}
+        />
+      </div>
+    </section>
+  )
+}
+
+interface EffortMenuProps {
+  value: ReasoningEffort | null
+  disabled: boolean
+  onChange: (value: ReasoningEffort | null) => void
+}
+
+function EffortMenu({ value, disabled, onChange }: EffortMenuProps) {
+  const current = EFFORTS.find((item) => item.value === value) ?? EFFORTS[0]
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        disabled={disabled}
+        aria-label={`Reasoning ${current.label}. Change`}
+        className="group -mr-1.5 ml-auto flex h-7 min-w-0 items-center gap-1 rounded-md px-1.5 text-[13px] text-muted-foreground hover:bg-foreground/[0.05] disabled:opacity-50"
+      >
+        <span className="truncate">{current.label}</span>
+        <ChevronDown
+          size={14}
+          aria-hidden
+          className="chevron-turn shrink-0 opacity-60 group-data-[state=open]:rotate-180"
+        />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-56">
+        <DropdownMenuRadioGroup
+          value={value ?? OWN}
+          onValueChange={(next) => onChange(next === OWN ? null : (next as ReasoningEffort))}
+        >
+          {EFFORTS.map((item) => (
+            <DropdownMenuRadioItem
+              key={item.label}
+              value={item.value ?? OWN}
+              className="items-start"
+            >
+              <span className="flex flex-col">
+                <span className="text-[13px]">{item.label}</span>
+                <span className="text-[12px] text-muted-foreground">{item.hint}</span>
+              </span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+/** A row's icon and title that keep their width beside a control. */
+function RowLabel({ title }: { title: string }) {
+  return (
+    <span className="flex shrink-0 items-center gap-2.5">
+      <RowIcon icon={Sparkles} />
+      <span className="text-[14px] font-medium">{title}</span>
+    </span>
+  )
+}
+
+interface ConversationsProps {
+  botId: number | null
+  surface: readonly AgentSurface[]
+  activeId: number | null
+  onSelect: (id: number) => void
+  onNewChat: () => void
+}
+
+function Conversations({ botId, surface, activeId, onSelect, onNewChat }: ConversationsProps) {
+  const params: ListConversationsParams = { surface: [...surface], bot_id: botId ?? 'builtin' }
+  const chats = useQuery({
+    queryKey: agentQueryKeys.conversations(params),
+    queryFn: () => listConversations(params),
+    staleTime: 15_000,
+  })
+  const shown = (chats.data ?? []).slice(0, SHOWN_CHATS)
+
+  return (
+    <>
+      <SectionLabel>Conversations</SectionLabel>
+      <button type="button" onClick={onNewChat} className={cn(PANEL_ACTION, 'w-full')}>
+        <SquarePen size={15} aria-hidden className="shrink-0 text-muted-foreground" />
+        <span className="truncate">New chat</span>
+      </button>
+      {shown.length > 0 ? (
+        <ul aria-label="Conversations" className="mt-2 flex flex-col gap-px">
+          {shown.map((chat) => (
+            <li key={chat.id}>
+              <button
+                type="button"
+                onClick={() => onSelect(chat.id)}
+                aria-current={chat.id === activeId ? 'page' : undefined}
+                className={cn(
+                  'flex h-9 w-full min-w-0 items-center gap-2.5 rounded-lg px-3.5 text-left transition-colors hover:bg-foreground/[0.04]',
+                  chat.id === activeId && 'bg-foreground/[0.06]'
+                )}
+              >
+                <MessageSquare size={15} aria-hidden className="shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate text-[14px]">
+                  {chat.title || 'New chat'}
+                </span>
+                <span className="shrink-0 text-[12px] text-muted-foreground">
+                  {formatRelative(chat.updated_at)}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </>
+  )
+}
+
+function scopeValue(keys: string[] | null): string {
+  if (keys === null) return 'All'
+  if (keys.length === 0) return 'None'
+  return `${keys.length} chosen`
+}
+
+function firstLine(text: string): string {
+  return text.split('\n', 1)[0] ?? ''
+}

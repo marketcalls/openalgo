@@ -66,10 +66,11 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import {
   agentErrorMessage,
   agentQueryKeys,
-  type Bot,
+  type BotListing,
   type Conversation,
   type ConversationDetail,
   compactConversation,
+  createBot,
   getConversation,
   getSettings,
   getVoiceConfig,
@@ -81,7 +82,7 @@ import {
   truncateConversation,
 } from '@/api/agent'
 import { BotAvatar } from '@/components/agent/BotAvatar'
-import { BotPanel } from '@/components/agent/BotPanel'
+import { BotSidePanel } from '@/components/agent/bot-panel/BotSidePanel'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { ContextReadingPill } from '@/components/agent/ContextReading'
 import { ConversationSidebar } from '@/components/agent/ConversationSidebar'
@@ -94,14 +95,16 @@ import { ConversationUsageBadge, sumUsage } from '@/components/agent/UsageBadge'
 import { VoiceButton } from '@/components/agent/VoiceButton'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { freshName } from '@/lib/agent/botNames'
 import { prefillComposer } from '@/lib/agent/composer'
 import { useComposerCommands } from '@/lib/agent/composerCommands'
 import { contextReading, showsContext } from '@/lib/agent/context'
 import { conversationPin } from '@/lib/agent/engines'
 import { hydrateCompaction, hydrateMessages } from '@/lib/agent/hydrate'
-import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
+import { BUILTIN_COLOR, freeColor } from '@/lib/agent/mascot/palette'
 import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
 import type { MemoryBot } from '@/lib/agent/memory'
+import type { PanelPage } from '@/lib/agent/panelPages'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
 import { useChatQueue } from '@/lib/agent/useChatQueue'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
@@ -144,7 +147,7 @@ export default function AgentChat() {
   const [botId, setBotId] = useState<number | null>(routeBot)
   /** The chat's own model, or the one picked for a new chat; null follows its bot. */
   const [chatModel, setChatModel] = useState<number | null>(null)
-  const [editing, setEditing] = useState<{ bot: Bot | null } | null>(null)
+  const [panel, setPanel] = useState<{ botId: number | null; page: PanelPage | null } | null>(null)
   const [memoryOf, setMemoryOf] = useState<MemoryBot | null>(null)
   const [journalOf, setJournalOf] = useState<MemoryBot | null>(null)
   const [modelError, setModelError] = useState<string | null>(null)
@@ -609,6 +612,29 @@ export default function AgentChat() {
     [navigate, startChat]
   )
 
+  const newBot = useMutation({
+    mutationFn: () => {
+      const bots = botListing.data?.bots ?? []
+      return createBot({
+        name: freshName(bots.map((item) => item.name)),
+        color: freeColor(bots.map((item) => item.color)),
+      })
+    },
+    onSuccess: (created) => {
+      queryClient.setQueryData<BotListing>(agentQueryKeys.bots(), (listing) =>
+        listing ? { ...listing, bots: [...listing.bots, created] } : listing
+      )
+      void queryClient.invalidateQueries({ queryKey: agentQueryKeys.bots(), exact: true })
+      handleNewChat(created.id)
+      setPanel({ botId: created.id, page: null })
+    },
+    onError: (cause) => setRouteError(agentErrorMessage(cause, 'Could not create a bot')),
+  })
+
+  const panelOpenFor = (id: number | null) => panel !== null && panel.botId === id
+  const togglePanel = (id: number | null) =>
+    setPanel((current) => (current?.botId === id ? null : { botId: id, page: null }))
+
   // A token per open, so an address the operator has already left cannot land.
   const routeToken = useRef(0)
 
@@ -674,8 +700,13 @@ export default function AgentChat() {
     [conversationId, moveModel]
   )
 
+  const panelBot =
+    panel?.botId == null
+      ? null
+      : (botListing.data?.bots.find((item) => item.id === panel.botId) ?? null)
+
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+    <div data-agent-ui className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
       {/* The sidebar owns its own width and its own right border; the column
           beside it is min-w-0 so a wide tool result shrinks the thread rather
           than pushing the page sideways. */}
@@ -688,7 +719,10 @@ export default function AgentChat() {
         onNewChat={handleNewChat}
         onSelect={handleSelectConversation}
         onFocusMessage={setFoundMessage}
-        onEditBot={(edited) => setEditing({ bot: edited })}
+        onEditBot={(edited) => {
+          if (edited) setPanel({ botId: edited.id, page: null })
+          else newBot.mutate()
+        }}
         onOpenMemory={setMemoryOf}
         onOpenJournal={setJournalOf}
       />
@@ -706,40 +740,26 @@ export default function AgentChat() {
           if (!open) setJournalOf(null)
         }}
       />
-      <BotPanel
-        open={editing !== null}
-        bot={editing?.bot ?? null}
-        onOpenChange={(open) => {
-          if (!open) setEditing(null)
-        }}
-        onSaved={(saved, created) => {
-          if (created) handleNewChat(saved.id)
-        }}
-        onDeleted={(id) => {
-          if (id === botId) setBotId(null)
-        }}
-      />
-
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* Chrome spans the surface. Only the reading column is capped. */}
         <header className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2.5">
           <h1 className="flex min-w-0 items-center gap-2 text-base font-semibold tracking-tight">
-            {bot ? (
-              <button
-                type="button"
-                onClick={() => setEditing({ bot })}
-                className="flex min-w-0 items-center gap-2 rounded-lg px-1 py-0.5 hover:bg-muted/60"
-                title={`${bot.name} settings`}
-              >
-                <BotAvatar color={botColor} size={28} state={mascotState} beat={headerBeat} />
-                <span className="truncate">{bot.name}</span>
-              </button>
-            ) : (
-              <>
-                <BotAvatar color={botColor} size={28} state={mascotState} beat={headerBeat} />
-                <span className="truncate">{botName}</span>
-              </>
-            )}
+            <button
+              type="button"
+              onClick={() => togglePanel(botId)}
+              aria-expanded={panelOpenFor(botId)}
+              className="flex min-w-0 items-center gap-2 rounded-lg px-1 py-0.5 hover:bg-muted/60"
+              title={`About ${botName}`}
+            >
+              <BotAvatar
+                color={botColor}
+                faceColor={bot?.face_color}
+                size={28}
+                state={mascotState}
+                beat={headerBeat}
+              />
+              <span className="truncate">{botName}</span>
+            </button>
           </h1>
           <div className="ml-auto flex min-w-0 items-center gap-3">
             {shownReading && (
@@ -792,7 +812,7 @@ export default function AgentChat() {
               empty state over it loses the whole exchange. */}
           {messages.length === 0 && spokenLines.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-              <BotAvatar color={botColor} size={64} />
+              <BotAvatar color={botColor} faceColor={bot?.face_color} size={64} />
               {conversationId === null ? (
                 <>
                   <p className="text-sm font-medium">Ask {botName}</p>
@@ -934,6 +954,27 @@ export default function AgentChat() {
           </div>
         </div>
       </div>
+      {panel !== null && (panel.botId === null || panelBot !== null) ? (
+        <BotSidePanel
+          key={panel.botId ?? 'builtin'}
+          bot={panelBot}
+          builtinName={botListing.data?.builtin.name ?? 'OpenAlgo'}
+          toolkits={botListing.data?.toolkits ?? []}
+          surface={AGENT_SURFACES}
+          activeId={conversationId}
+          running={running && panel.botId === botId}
+          state={panel.botId === botId ? mascotState : 'idle'}
+          initialPage={panel.page}
+          onClose={() => setPanel(null)}
+          onOpenMemory={setMemoryOf}
+          onSelectChat={(id) => navigate(`/agent/c/${id}`)}
+          onNewChat={handleNewChat}
+          onDeleted={(id) => {
+            setPanel(null)
+            if (id === botId) setBotId(null)
+          }}
+        />
+      ) : null}
     </div>
   )
 }
