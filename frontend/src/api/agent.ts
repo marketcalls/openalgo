@@ -914,10 +914,11 @@ export type EngineRequestKind = 'order' | 'connector'
 export type EngineRequestDecision = 'allow' | 'deny'
 
 /**
- * Who decided a parked engine call: the trader (`user`), the server's time limit
- * (`timeout`), the page closing (`disconnect`) or the reply ending first (`turn_end`).
+ * Who decided a parked engine call: the trader (`user`), a scheduled routine the
+ * trader lets trade on its own (`routine`), the server's time limit (`timeout`),
+ * the page closing (`disconnect`) or the reply ending first (`turn_end`).
  */
-export type EngineRequestSource = 'user' | 'timeout' | 'disconnect' | 'turn_end'
+export type EngineRequestSource = 'user' | 'routine' | 'timeout' | 'disconnect' | 'turn_end'
 
 /**
  * An engine's tool call, parked until the trader answers it, as the
@@ -1924,6 +1925,8 @@ export interface RoutineSchedule {
 export interface RoutineOptions {
   web_search: boolean
   trading_enabled: boolean
+  /** A scheduled routine's runs place, change and cancel orders without the trader's approval. */
+  may_trade?: boolean
 }
 
 /** `waiting`: a call's or an event's run the clock has yet to start. */

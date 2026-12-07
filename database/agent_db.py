@@ -733,7 +733,8 @@ class AgRoutine(Base):
     stored. ``failures`` counts the runs in a row that failed to start, and
     ``failed_at`` is when the last did, which spaces out the next. ``bot_id``
     None is the built-in bot. ``options`` holds the switches its turns ask
-    for (``web_search``, ``trading_enabled``).
+    for (``web_search``, ``trading_enabled``, and ``may_trade`` for a
+    scheduled routine that trades on its own; see ``routine_trading``).
 
     SECURITY: ``search_words`` are the only words a run's web searches are
     built from, so they hold only what the trader typed: the task typed on the

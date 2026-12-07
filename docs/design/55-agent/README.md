@@ -317,7 +317,7 @@ typed that its runs search with), `trigger` (`schedule`, `webhook` or
 `interval`, `at`, `days`, `every_minutes`, `until`, `trading_days`; empty for
 the others), `event` (JSON, for an event routine: `on`, `symbol`),
 `webhook_hash` (the SHA-256 of a webhook routine's address token; unique
-index), `enabled`, `options` (`web_search`, `trading_enabled`), `failures`
+index), `enabled`, `options` (`web_search`, `trading_enabled`, `may_trade`), `failures`
 (runs in a row that could not start) and `failed_at`, `created_at`,
 `updated_at`. Deleting the bot deletes its routines. See **Routines**.
 
@@ -3396,9 +3396,26 @@ A bot does a task on a schedule, each run in a new chat of its own
   is deleted. A run found `starting` at the next start is failed.
 - **What a run may do**: its `options` set the turn's web search and trading
   switches, and an order it proposes waits for the trader's approval like any
-  other. A run cannot set check-backs or change routines: the tools refuse when
+  other, unless the routine trades on its own (below). A run cannot set
+  check-backs or change routines: the tools refuse when
   `ToolContext.turn_origin` says the server started the turn, and an approval
   resumes the turn with the origin of the message that opened it.
+- **Trading on its own** (`services/agent/routine_trading.py`): the trader
+  turns on "May trade on its own" for a scheduled routine that may offer
+  orders, on the Routines page only; a webhook or event routine is refused it,
+  and a task or schedule changed from a chat turns it off. A run its schedule
+  started then approves its own order calls (`place_order`,
+  `place_smart_order`, `modify_order`, `cancel_order`, `cancel_all_orders`,
+  `close_position`, `close_all_positions`), each with all its arguments, at
+  most 10 in one run, and its opening says so. A paused API run is resumed by
+  the server through the confirm route's own core once its stream slot is
+  free, and an engine's order request is allowed as its frame passes; each
+  decision is an `ag_audit` row with `actor` `routine <id>`. A call that is
+  not an order (a connector action, a saved flow), one that lacks an
+  argument, the eleventh, Run now, and a webhook's or an event's run wait for
+  the trader as before, and so does a run whose resume cannot start. The risk
+  guard, the global trading switch and the order alerts apply as to any
+  approved order.
 - **What a run searches with**: web search builds every query from words the
   trader typed, and a run's chat has none, so a routine keeps its own
   `search_words`: the task typed on the Routines page, or the trader's messages

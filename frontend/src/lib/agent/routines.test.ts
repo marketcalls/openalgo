@@ -133,4 +133,19 @@ describe('routine drafts', () => {
     expect(idleLabel(stored)).toBe('Waiting for the event')
     expect(idleLabel({ ...stored, trigger: 'webhook', event: null })).toBe('Waiting for a call')
   })
+
+  it('lets only a scheduled routine that may offer orders trade on its own', () => {
+    const draft = { ...newDraft(), name: 'Open', task: 'Buy', trading: true, tradesAlone: true }
+    const may = { web_search: true, trading_enabled: true }
+
+    expect(valuesOf(draft).options).toEqual({ ...may, may_trade: true })
+    expect(valuesOf({ ...draft, trading: false }).options).toEqual({
+      ...may,
+      trading_enabled: false,
+    })
+    expect(valuesOf({ ...draft, trigger: 'event' }).options).toEqual(may)
+    expect(
+      draftOf(once('2026-12-09 15:20', { options: { ...may, may_trade: true } }))
+    ).toMatchObject({ trading: true, tradesAlone: true })
+  })
 })
