@@ -9,11 +9,16 @@ const plotCapture = vi.hoisted(() => ({
   props: null as {
     data: PlotlyTypes.Data[]
     layout: Partial<PlotlyTypes.Layout>
+    config?: Partial<PlotlyTypes.Config>
   } | null,
 }))
 
 vi.mock('@/lib/Plot2D', () => ({
-  default: (props: { data: PlotlyTypes.Data[]; layout: Partial<PlotlyTypes.Layout> }) => {
+  default: (props: {
+    data: PlotlyTypes.Data[]
+    layout: Partial<PlotlyTypes.Layout>
+    config?: Partial<PlotlyTypes.Config>
+  }) => {
     plotCapture.props = props
     return <div data-testid="payoff-plot" />
   },
@@ -54,6 +59,36 @@ function leg(
 describe('PayoffChart exact geometry', () => {
   beforeEach(() => {
     plotCapture.props = null
+  })
+
+  it('writes the spot label and both axes with Indian grouping', () => {
+    const payoff = computePayoff(
+      [leg('call', 'BUY', 'CE', 25000, 120)],
+      24600,
+      7,
+      0,
+      [23000, 26000],
+      12,
+      0,
+      20,
+      NOW
+    )
+
+    render(
+      <PayoffChart
+        title="Long Call"
+        scenario={{ ...BASE_SCENARIO, spot: 24600 }}
+        remainingYears={7 / 365}
+        payoff={payoff}
+        formatCurrency={formatCurrency}
+      />
+    )
+
+    const props = plotCapture.props
+    expect(props?.config?.locale).toBe('en-IN')
+    expect(props?.layout.xaxis?.tickformat).toBe(',')
+    expect(props?.layout.yaxis?.tickformat).toBe(',')
+    expect(props?.layout.annotations?.map((a) => a.text)).toContain('<b>24,600.00</b>')
   })
 
   it('PG-08 joins profit and loss fills at the exact breakevens', () => {
