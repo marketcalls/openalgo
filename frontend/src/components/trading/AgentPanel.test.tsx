@@ -13,7 +13,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChartContext } from '@/lib/trading/chartContract'
-import { render, screen, userEvent, waitFor } from '@/test/test-utils'
+import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import { AgentPanel } from './AgentPanel'
 
 /** Every stream the panel opens, so the request body can be inspected. */
@@ -464,9 +464,14 @@ describe('AgentPanel model choice', () => {
 
     await userEvent.click(await screen.findByRole('button', { name: /gpt-4\.1/ }))
     await screen.findByRole('menu')
-    expect(screen.getAllByRole('menuitemradio')).toHaveLength(2)
+    const rail = screen.getByRole('group', { name: 'Providers' })
+    expect(
+      within(rail)
+        .getAllByRole('menuitemradio')
+        .map((entry) => entry.getAttribute('aria-label'))
+    ).toEqual(['OpenAI', 'Anthropic'])
     expect(screen.queryByText(/Claude Code/)).toBeNull()
-    expect(screen.queryByText('Engines')).toBeNull()
+    expect(screen.queryByText('Cloud')).toBeNull()
   })
 
   it('runs on the default model, with a note, when an engine was picked on /agent', async () => {

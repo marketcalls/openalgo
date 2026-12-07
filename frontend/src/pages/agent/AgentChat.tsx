@@ -93,6 +93,7 @@ import { JournalPanel } from '@/components/agent/JournalPanel'
 import { MemoryPanel } from '@/components/agent/MemoryPanel'
 import { Message } from '@/components/agent/Message'
 import { ModelPicker } from '@/components/agent/ModelPicker'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { QueuedMessages } from '@/components/agent/QueuedMessages'
 import { ConversationUsageBadge, sumUsage } from '@/components/agent/UsageBadge'
 import { VoiceButton } from '@/components/agent/VoiceButton'
@@ -714,6 +715,20 @@ export default function AgentChat() {
       ? null
       : (botListing.data?.bots.find((item) => item.id === panel.botId) ?? null)
 
+  const phone = useIsMobile()
+  const modelPicker = (
+    <ModelPicker
+      value={chatModel}
+      onChange={handleModelChange}
+      effort={effort}
+      onEffortChange={setEffort}
+      disabled={running || moveModel.isPending}
+      pin={pin}
+      follow={{ botName, modelId: bot?.model_id ?? null }}
+      onManage={() => navigate('/agent/config')}
+    />
+  )
+
   return (
     <div data-agent-ui className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
       {/* The sidebar owns its own width and its own right border; the column
@@ -818,6 +833,7 @@ export default function AgentChat() {
                 screen a configured instance never sees again. It sits beside
                 the model picker because adding a model is what the config page
                 is most often opened to do. */}
+            {phone ? null : modelPicker}
             <Button
               asChild
               variant="ghost"
@@ -962,15 +978,7 @@ export default function AgentChat() {
               modelId={modelId}
               controls={
                 <>
-                  <ModelPicker
-                    value={chatModel}
-                    onChange={handleModelChange}
-                    effort={effort}
-                    onEffortChange={setEffort}
-                    disabled={running || moveModel.isPending}
-                    pin={pin}
-                    follow={{ botName, modelId: bot?.model_id ?? null }}
-                  />
+                  {phone ? modelPicker : null}
                   {/* Renders nothing unless voice is configured and switched
                       on. A spoken turn runs on the same model the picker beside
                       it is showing, so the answer does not change character

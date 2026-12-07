@@ -2758,7 +2758,25 @@ its panel open. "All tools" and "All connectors"
 store null, so whatever is added later is included; a chosen list starts from
 everything ticked.
 
-The model picker's first row is "Use {bot}'s model". A pick in a new chat goes
+The model picker is a pill in the chat header (in the composer below 768
+pixels), and a flat value in the bot's panel. It reads the model's name and,
+for a model that thinks, its reasoning. It opens one 380 pixel menu:
+
+- "Use {bot}'s model", when the chat follows a bot;
+- a rail of providers in three sections, Cloud, API keys and Local, each
+  marked when it is not ready;
+- the chosen provider's name, its status and why, then four suggested models
+  and the rest behind "Show all", with a search once it has more than six;
+- Reasoning: Auto, Low, Medium or High, each with a hint;
+- "Manage models", which opens the model settings.
+
+A provider shows the kind of provider it is (a sign-in, an API key, this
+computer or an engine) and never a vendor's logo. A model row is one line: its
+name, a Default tag on the default model and "(bot's model)" on the one the
+bot runs on. A row the open chat would refuse stays listed but disabled, with
+the chat route's own sentence as its tooltip.
+
+The picker's first row is "Use {bot}'s model". A pick in a new chat goes
 with its first message, and the server keeps it on the chat when it differs
 from the bot's; a pick in an open chat is saved on the chat at once with `PUT
 /conversations/<id>/model`, and that row clears it. A summary by hand runs on
