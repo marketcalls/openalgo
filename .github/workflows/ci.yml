@@ -179,6 +179,34 @@ jobs:
             test/test_agent_spend_cap.py \
             test/test_agent_prompt_size.py \
             test/test_agent_tool_directory.py \
+            test/test_agent_chart_surface.py \
+            test/test_agent_combined_premium.py \
+            test/test_agent_composer_backend.py \
+            test/test_agent_error_messages.py \
+            test/test_agent_events.py \
+            test/test_agent_litellm_mcp_gateway.py \
+            test/test_agent_litellm_tool_args.py \
+            test/test_agent_openscript_tool.py \
+            test/test_agent_openui_tool.py \
+            test/test_agent_order_limits.py \
+            test/test_agent_order_tool_arguments.py \
+            test/test_agent_prompt_cache.py \
+            test/test_agent_sdk_guide.py \
+            test/test_agent_show_usage_setting.py \
+            test/test_agent_skills.py \
+            test/test_agent_tool_arguments.py \
+            test/test_agent_tool_guard.py \
+            test/test_agent_viz_tool_arguments.py \
+            test/test_agent_voice.py \
+            test/test_agent_webfetch.py \
+            test/test_agent_websearch_settings.py \
+            test/test_agent_websearch_transport.py \
+            test/test_alerts_api.py \
+            test/test_alerts_flow_mcp.py \
+            test/test_alerts_formatting.py \
+            test/test_alerts_routing.py \
+            test/test_alerts_webhooks.py \
+            test/test_migrate_agent.py \
             -v --timeout=60
 
   # The web server launcher, booted for real. install/openalgo-gunicorn.sh is
@@ -455,6 +483,34 @@ jobs:
           test/test_agent_usage_ledger.py
           test/test_agent_page_reader.py
           test/test_agent_spend_cap.py
+          test/test_agent_chart_surface.py
+          test/test_agent_combined_premium.py
+          test/test_agent_composer_backend.py
+          test/test_agent_error_messages.py
+          test/test_agent_events.py
+          test/test_agent_litellm_mcp_gateway.py
+          test/test_agent_litellm_tool_args.py
+          test/test_agent_openscript_tool.py
+          test/test_agent_openui_tool.py
+          test/test_agent_order_limits.py
+          test/test_agent_order_tool_arguments.py
+          test/test_agent_prompt_cache.py
+          test/test_agent_sdk_guide.py
+          test/test_agent_show_usage_setting.py
+          test/test_agent_skills.py
+          test/test_agent_tool_arguments.py
+          test/test_agent_tool_guard.py
+          test/test_agent_viz_tool_arguments.py
+          test/test_agent_voice.py
+          test/test_agent_webfetch.py
+          test/test_agent_websearch_settings.py
+          test/test_agent_websearch_transport.py
+          test/test_alerts_api.py
+          test/test_alerts_flow_mcp.py
+          test/test_alerts_formatting.py
+          test/test_alerts_routing.py
+          test/test_alerts_webhooks.py
+          test/test_migrate_agent.py
           -o addopts="" --timeout=120 -rs
 
   # Frontend linting
