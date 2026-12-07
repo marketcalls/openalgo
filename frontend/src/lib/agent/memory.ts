@@ -33,6 +33,6 @@ const ACTORS: Record<BotMemoryChange['actor'], string> = {
   undo: 'Undo',
 }
 
-export function changeActor(change: BotMemoryChange): string {
+export function changeActor(change: Pick<BotMemoryChange, 'actor'>): string {
   return ACTORS[change.actor] ?? change.actor
 }

@@ -298,6 +298,30 @@ def test_a_store_from_before_bot_history_gains_it_and_keeps_its_bots(tmp_path):
         engine.dispose()
 
 
+def test_a_store_from_before_learned_skills_gains_them_and_keeps_its_memory(tmp_path):
+    engine = _engine(tmp_path, "skills.db")
+    try:
+        assert migration.apply(engine)
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO ag_memory (user_id, bot_id, notes, archive, forgotten, revision, "
+                "updated_at) VALUES ('trader', 0, 'kept', '', '', 2, '2026-12-07 00:00:00')"
+            )
+            connection.exec_driver_sql("DROP TABLE ag_skill")
+            connection.exec_driver_sql("DROP TABLE ag_skill_change")
+
+        assert migration.apply(engine)
+
+        with engine.connect() as connection:
+            kept = connection.exec_driver_sql("SELECT notes FROM ag_memory").all()
+        assert kept == [("kept",)]
+        assert {"name", "body", "revision"} <= _columns(engine, "ag_skill")
+        assert {"before", "after"} <= _columns(engine, "ag_skill_change")
+        assert migration.schema_drift(engine) == ([], [], [])
+    finally:
+        engine.dispose()
+
+
 def test_a_column_sqlite_cannot_add_is_refused_rather_than_half_applied(tmp_path, capsys):
     """A NOT NULL column with no constant default needs a rebuild, not a guess."""
     engine = _engine(tmp_path, "refused.db")

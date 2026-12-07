@@ -237,6 +237,17 @@ archive and the forgotten list before and after when the write changed them
 (null otherwise). The newest 200 are kept a bot. Deleting a bot deletes both.
 See **Memory**.
 
+### `ag_skill` and `ag_skill_change`
+
+`ag_skill`: one row a learned skill, unique on `user_id`, `bot_id` (0: the
+built-in bot) and `name`: `description`, `body`, `revision`, `created_at`,
+`updated_at`. `ag_skill_change`: one row a write, indexed on `user_id`,
+`bot_id` and `id`: `at`, `actor` (`bot`, `person` or `undo`),
+`conversation_id`, `name`, `summary`, and the skill before and after it as JSON
+of its description and body (`before` null for a skill the write created,
+`after` for one it deleted). The newest 200 are kept a bot. Deleting a bot
+deletes both. See **Memory**.
+
 ### `ag_conversation` and `ag_message`
 
 `ag_conversation`: `id`, `user_id` (indexed), `title`, `surface`
@@ -1867,6 +1878,10 @@ never truncated**: each call returns a contiguous slice with `total_chars` and
 `next_offset`, because a reference cut to fit would hand the model the first
 third of a name table and let it believe it had read all of it.
 
+The SKILLS section is tied to `skills`, `flow_gen` and `openscript_gen`, the
+toolkits whose tools it names, so a bot with none of them is not taught it.
+The skills a bot learns from its trader are another thing: see **Memory**.
+
 **Read live.** `skills/loader.py` reads the folder on every call, caching parsed
 files under a key that includes modification time and size in a
 `LockedTTLCache` (real lock, because the prompt summary is built on the request
@@ -2832,6 +2847,29 @@ switches it off like any other tool.
   notes with how full they are, an editor (409 when the bot wrote meanwhile,
   with Reload or Overwrite with mine), the forgotten phrases, each with a button
   to stop forgetting it, and the changes with Undo on the latest.
+- **A rule for how to do a task becomes a skill**
+  (`services/agent/learned_skills.py`). When the trader says how they want a
+  kind of task done (a format, the order of steps, what to include, or a
+  correction), the rules have the bot record it in the same turn with
+  `skill_manage`: `create` a skill named for the task (lowercase words joined by
+  hyphens, at most 64 characters), with a one-line "Use when ..." description of
+  at most 300 characters and the rules as a short checklist in the trader's
+  words, at most 8,000 characters; or `patch` the one that covers it, replacing
+  `old_text` found exactly once, re-checked as a whole skill, never renamed. It
+  goes in the skill, never also in memory, and noticing leaves such rules out.
+  A `create` whose name folds to an existing one's (filler words and a plural s
+  dropped) or whose description repeats one is refused toward a patch. A bot
+  keeps at most 30. Every text is masked; writes are compare-and-set on the
+  skill's revision, retried three times, and journaled.
+- **The prompt lists skills; the bot reads one before its task.** `YOUR SKILLS`
+  (order 989, `toolkits={"memory"}`, its own budget) lists each by name and
+  description, with the rule to read the skill with `skill_manage` action
+  `read` before the task and follow it exactly, and that a skill never places,
+  changes or cancels an order on its own. Bodies stay out of the prompt, which
+  changes only when a skill is written.
+- **The memory sheet lists the skills**, each shown on request and deleted with
+  one click at the revision shown, and the skill changes with Undo on the latest.
+  Undo is refused when the skill is no longer as that change left it.
 
 | method | path | purpose |
 | --- | --- | --- |
@@ -2839,6 +2877,10 @@ switches it off like any other tool.
 | PUT | `/bots/<id or builtin>/memory` | `{notes, revision, forgotten?}`; 409 when the revision is stale, 400 over a cap or for a phrase not forgotten |
 | GET | `/bots/<id or builtin>/memory/changes` | the latest 50 writes |
 | POST | `/bots/<id or builtin>/memory/changes/<change_id>/undo` | `{revision}`; 409 unless it is the latest |
+| GET | `/bots/<id or builtin>/skills` | the learned skills, with their rules and revisions |
+| DELETE | `/bots/<id or builtin>/skills/<name>` | `{revision}`; 409 when the skill changed since |
+| GET | `/bots/<id or builtin>/skills/changes` | the latest 50 skill writes |
+| POST | `/bots/<id or builtin>/skills/changes/<change_id>/undo` | 409 unless it is the latest and the skill is as it left it |
 
 ## HTTP surface
 

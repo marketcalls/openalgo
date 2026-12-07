@@ -8,6 +8,19 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: a bot learns how you want a task done
+
+- **Tell a bot how you want a kind of task done** ("when you plan an options
+  trade, size it from the stop first and end with the max loss") and it keeps
+  that as a skill, in your words, then reads it before doing that task again.
+  A later correction changes the same skill rather than adding another.
+- **The memory sheet lists each bot's skills.** Open one to read its rules,
+  delete it, or undo the bot's latest change.
+- A skill is your rules for doing a task, never an order to act: it cannot
+  place, change or cancel an order on its own.
+- **Fixed:** a bot whose tool list left out the skills tools was still taught
+  the OpenScript and Flow skills in its prompt.
+
 ### Agent: a bot keeps the history of its edits
 
 - **The bot editor shows a History** of every save: what each one changed, such

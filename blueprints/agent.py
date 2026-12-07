@@ -71,6 +71,7 @@ from services.agent import (
     chatgpt_plan,
     chatgpt_transfer,
     compaction,
+    learned_skills,
     live_turns,
     memory,
     memory_notice,
@@ -3207,6 +3208,112 @@ def undo_bot_memory_change(bot_ref: str, change_id: int):
     return _ok({"data": _memory_payload(stored)})
 
 
+def _skills_payload(username: str, bot_key: int):
+    skills = agent_db.list_learned_skills(username, bot_key)
+    if skills is None:
+        return _error("Could not read the skills", 500)
+    return _ok(
+        {
+            "data": [
+                {
+                    "name": skill.name,
+                    "description": skill.description,
+                    "body": skill.body,
+                    "revision": skill.revision,
+                }
+                for skill in skills
+            ]
+        }
+    )
+
+
+def _skill_write_error(message: str | None):
+    if message in (agent_db.SKILL_CHANGED, agent_db.SKILL_NOT_LATEST):
+        return _error(message, 409)
+    if message == agent_db.SKILL_CHANGE_NOT_FOUND:
+        return _error(message, 404)
+    return _error(message or "Could not save the skill", 500)
+
+
+@agent_bp.route("/api/bots/<bot_ref>/skills", methods=["GET"])
+@check_session_validity
+@_api_limit
+def get_bot_skills(bot_ref: str):
+    """The skills a bot learned, ``builtin`` for the built-in bot's."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_key, error = _memory_owner(username, bot_ref)
+    if error:
+        return error
+    return _skills_payload(username, bot_key)
+
+
+@agent_bp.route("/api/bots/<bot_ref>/skills/<name>", methods=["DELETE"])
+@check_session_validity
+@_api_limit
+def delete_bot_skill(bot_ref: str, name: str):
+    """Delete one of a bot's skills, at the ``revision`` the trader saw."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_key, error = _memory_owner(username, bot_ref)
+    if error:
+        return error
+    body, error = _json_body()
+    if error:
+        return error
+    revision = body.get("revision")
+    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
+        return _error("revision must be the revision the skill was read at", 400)
+    stored, message = agent_db.write_learned_skill(
+        username,
+        bot_key,
+        name,
+        None,
+        expected_revision=revision,
+        actor="person",
+        summary=f"Deleted {name}",
+    )
+    if not stored:
+        return _skill_write_error(message)
+    return _skills_payload(username, bot_key)
+
+
+@agent_bp.route("/api/bots/<bot_ref>/skills/changes", methods=["GET"])
+@check_session_validity
+@_api_limit
+def bot_skill_changes(bot_ref: str):
+    """A bot's latest 50 skill writes, newest first."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_key, error = _memory_owner(username, bot_ref)
+    if error:
+        return error
+    changes = agent_db.skill_changes(username, bot_key)
+    if changes is None:
+        return _error("Could not read the skills' history", 500)
+    return _ok({"data": changes})
+
+
+@agent_bp.route("/api/bots/<bot_ref>/skills/changes/<int:change_id>/undo", methods=["POST"])
+@check_session_validity
+@_api_limit
+def undo_bot_skill_change(bot_ref: str, change_id: int):
+    """Put back the skill a bot's latest skill write changed."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_key, error = _memory_owner(username, bot_ref)
+    if error:
+        return error
+    undone, message = agent_db.undo_skill_change(username, bot_key, change_id)
+    if not undone:
+        return _skill_write_error(message)
+    return _skills_payload(username, bot_key)
+
+
 @agent_bp.route("/api/conversations", methods=["POST"])
 @check_session_validity
 @_api_limit
@@ -4897,7 +5004,11 @@ class _TurnBot:
     def _memory(self) -> tuple[prompts.PromptSection | None, ...]:
         if self.username is None or not bots.may_use(self.bot, memory.TOOLKIT):
             return ()
-        return (memory.RULES, memory.notes_section(self.username, self.bot.id))
+        return (
+            memory.RULES,
+            learned_skills.index_section(self.username, self.bot.id),
+            memory.notes_section(self.username, self.bot.id),
+        )
 
 
 def _named_bot(username: str, raw: Any):

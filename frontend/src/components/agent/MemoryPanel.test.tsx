@@ -46,6 +46,8 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   getBotMemory: async () => state.memory,
   getBotMemoryChanges: async () => state.changes,
+  getBotSkills: async () => [],
+  getBotSkillChanges: async () => [],
   saveBotMemory: async (
     owner: MemoryOwner,
     notes: string,

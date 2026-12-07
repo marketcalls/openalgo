@@ -18,12 +18,13 @@ from agent_engines_harness import agent_app, scratch_agent_db, signed_in
 import blueprints.agent as agent_routes
 from database import agent_db, agent_engines_db
 from limiter import limiter
-from services.agent import bots, memory, prompts
+from services.agent import bots, learned_skills, memory, prompts
 from services.agent import tools as agent_tools
 from services.agent.engines import chat as engine_chat
 from services.agent.engines.chat import TurnTools
 from services.agent.mcp import prompt as mcp_prompt
 from services.agent.mcp import registry
+from services.agent.skills.prompt import skills_section
 from services.agent.tools import ToolContext
 from utils import stream_registry
 
@@ -301,12 +302,19 @@ def tool_owners(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, st
 
 
 def every_section_a_bot_is_taught() -> list[prompts.PromptSection]:
+    index = learned_skills.index_of(
+        [agent_db.LearnedSkill("trade-plan", "Use when planning a trade", "- Size first")]
+    )
+    built_in_skills = skills_section(agent_tools.SURFACE_CHAT)
+    assert index is not None and built_in_skills is not None
     found: list[prompts.PromptSection] = []
     pending = [
         *prompts.sections_for(agent_tools.SURFACE_CHAT),
         prompts.ENGINE_SDK_SECTION,
         prompts.ENGINE_BRIDGE_SDK_SECTION,
         memory.RULES,
+        index,
+        built_in_skills,
     ]
     while pending:
         section = pending.pop()
