@@ -120,6 +120,8 @@ TABLES = (
     "ag_bot_change",
     "ag_memory",
     "ag_memory_change",
+    "ag_skill",
+    "ag_skill_change",
     "ag_conversation",
     "ag_message",
     "ag_queued_message",

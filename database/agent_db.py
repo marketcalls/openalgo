@@ -13,6 +13,8 @@ want.
 - ``ag_setting``         key/value agent settings, no migration to add one
 - ``ag_bot``             one row per bot: its instructions, model and tool scope
 - ``ag_bot_change``      one row per changed field of a bot, before and after
+- ``ag_skill``           one row per skill a bot learned: how to do one kind of task
+- ``ag_skill_change``    one row per write to a bot's skills, before and after, for Undo
 - ``ag_conversation``    what the UI lists
 - ``ag_message``         what the UI renders
 - ``ag_queued_message``  a question typed while its chat answered, sent next
@@ -54,6 +56,7 @@ OS thread, which is where the audit rows are written) releases it by calling
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -139,8 +142,9 @@ MESSAGE_ROLES = ("user", "assistant", "system", "tool", "compaction")
 
 AUDIT_PHASES = ("attempt", "result", "decision")
 
-#: ``AgUsage.kind``: an answer, or a summary of a chat's earlier turns.
-USAGE_KINDS = ("turn", "compaction")
+#: ``AgUsage.kind``: an answer, a summary of a chat's earlier turns, or noticing what to
+#: remember from them.
+USAGE_KINDS = ("turn", "compaction", "memory")
 
 ENGINE_CONFINEMENTS = ("untested", "confined", "cannot_confine")
 
@@ -368,6 +372,54 @@ class AgBotChange(Base):
     before = Column(Text, nullable=False)
     after = Column(Text, nullable=False)
     restorable = Column(Boolean, nullable=False, default=False)
+
+
+class AgSkill(Base):
+    """A skill a bot learned: how this trader wants one kind of task done.
+
+    ``bot_id`` 0 is the built-in bot. ``revision`` counts the skill's writes,
+    for compare-and-set.
+    """
+
+    __tablename__ = "ag_skill"
+    __table_args__ = (UniqueConstraint("user_id", "bot_id", "name", name="uq_ag_skill_owner_name"),)
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(String(80), nullable=False)
+    bot_id = Column(Integer, nullable=False)
+    name = Column(String(64), nullable=False)
+    description = Column(String(300), nullable=False)
+    body = Column(Text, nullable=False)
+    revision = Column(Integer, nullable=False, default=1)
+    created_at = Column(
+        DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+    )
+    updated_at = Column(
+        DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+    )
+
+
+class AgSkillChange(Base):
+    """One write to a bot's learned skills, with the skill before and after it, for Undo.
+
+    ``before`` and ``after`` are JSON of the description and body: ``before``
+    is null for a skill the write created, ``after`` for one it deleted.
+    """
+
+    __tablename__ = "ag_skill_change"
+    __table_args__ = (Index("ix_ag_skill_change_owner", "user_id", "bot_id", "id"),)
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(String(80), nullable=False)
+    bot_id = Column(Integer, nullable=False)
+    at = Column(DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None))
+    #: One of SKILL_ACTORS.
+    actor = Column(String(10), nullable=False)
+    conversation_id = Column(Integer, nullable=True)
+    name = Column(String(64), nullable=False)
+    summary = Column(String(300), nullable=False)
+    before = Column(Text, nullable=True)
+    after = Column(Text, nullable=True)
 
 
 class AgMemoryChange(Base):
@@ -2682,9 +2734,10 @@ def delete_bot(bot_id: int, user_id: str) -> tuple[bool, str | None]:
         db_session.query(AgMemoryChange).filter_by(bot_id=bot_id, user_id=user_id).delete(
             synchronize_session=False
         )
-        db_session.query(AgBotChange).filter_by(bot_id=bot_id, user_id=user_id).delete(
-            synchronize_session=False
-        )
+        for owned in (AgBotChange, AgSkill, AgSkillChange):
+            db_session.query(owned).filter_by(bot_id=bot_id, user_id=user_id).delete(
+                synchronize_session=False
+            )
         db_session.delete(row)
         db_session.commit()
         return True, None
@@ -3641,3 +3694,270 @@ def set_engine_cli_path(kind: str, cli_path: str | None) -> tuple[bool, str | No
             logger.exception("Could not save the program path for engine %s", kind)
             break
     return False, "OpenAlgo could not save the program path. Try again."
+
+
+SKILL_CHANGED = "The skill changed since it was read"
+SKILLS_FULL = "This bot keeps as many skills as it may"
+SKILL_CHANGE_NOT_FOUND = "That change is not in this bot's skill history"
+SKILL_NOT_LATEST = "Only the latest change can be undone"
+SKILL_ACTORS = ("bot", "person", "undo")
+SKILL_CHANGES_KEPT = 200
+
+
+@dataclass(frozen=True)
+class LearnedSkill:
+    """A learned skill as stored. ``revision`` 0 is a skill not stored yet."""
+
+    name: str
+    description: str
+    body: str
+    revision: int = 0
+
+
+def _learned(row: AgSkill | None) -> LearnedSkill | None:
+    if row is None:
+        return None
+    return LearnedSkill(
+        name=row.name, description=row.description, body=row.body, revision=row.revision
+    )
+
+
+def _skill_json(skill: LearnedSkill | None) -> str | None:
+    if skill is None:
+        return None
+    return json.dumps({"description": skill.description, "body": skill.body}, sort_keys=True)
+
+
+def list_learned_skills(user_id: str, bot_id: int) -> list[LearnedSkill] | None:
+    """The bot's learned skills by name; None when unreadable."""
+    try:
+        rows = (
+            db_session.query(AgSkill)
+            .filter_by(user_id=user_id, bot_id=bot_id)
+            .order_by(AgSkill.name)
+            .all()
+        )
+        return [skill for skill in map(_learned, rows) if skill is not None]
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the skills of agent bot %s", bot_id)
+        return None
+
+
+def _put_skill(
+    user_id: str, bot_id: int, name: str, row: AgSkill | None, written: LearnedSkill | None
+) -> bool:
+    if written is None:
+        if row is None:
+            return False
+        db_session.delete(row)
+        return True
+    if row is None:
+        db_session.add(
+            AgSkill(
+                user_id=user_id,
+                bot_id=bot_id,
+                name=name,
+                description=written.description,
+                body=written.body,
+                revision=1,
+            )
+        )
+        return True
+    stored = (
+        db_session.query(AgSkill)
+        .filter_by(id=row.id, revision=row.revision)
+        .update(
+            {
+                AgSkill.description: written.description,
+                AgSkill.body: written.body,
+                AgSkill.revision: row.revision + 1,
+                AgSkill.updated_at: utcnow(),
+            },
+            synchronize_session=False,
+        )
+    )
+    return stored == 1
+
+
+def _journal_skill(
+    user_id: str,
+    bot_id: int,
+    name: str,
+    *,
+    actor: str,
+    summary: str,
+    before: str | None,
+    after: str | None,
+    conversation_id: int | None,
+) -> None:
+    db_session.add(
+        AgSkillChange(
+            user_id=user_id,
+            bot_id=bot_id,
+            actor=actor,
+            conversation_id=conversation_id,
+            name=name,
+            summary=summary[:300],
+            before=before,
+            after=after,
+        )
+    )
+    db_session.flush()
+    stale = [
+        change_id
+        for (change_id,) in db_session.query(AgSkillChange.id)
+        .filter_by(user_id=user_id, bot_id=bot_id)
+        .order_by(AgSkillChange.id.desc())
+        .offset(SKILL_CHANGES_KEPT)
+    ]
+    if stale:
+        db_session.query(AgSkillChange).filter(AgSkillChange.id.in_(stale)).delete(
+            synchronize_session=False
+        )
+
+
+def write_learned_skill(
+    user_id: str,
+    bot_id: int,
+    name: str,
+    written: LearnedSkill | None,
+    *,
+    expected_revision: int,
+    actor: str,
+    summary: str,
+    conversation_id: int | None = None,
+    most: int | None = None,
+) -> tuple[bool, str | None]:
+    """Store ``written`` as skill ``name``, or delete it when None, with its journal row.
+
+    Args:
+        expected_revision: The revision the write was made from; 0 for a new skill.
+        most: The most skills the bot may keep, checked when this adds one.
+
+    Returns:
+        ``(stored, error)``: :data:`SKILL_CHANGED` when another write landed
+        first, :data:`SKILLS_FULL` when a new skill would pass ``most``.
+    """
+    if actor not in SKILL_ACTORS:
+        raise ValueError(f"Unknown skill actor {actor!r}")
+    try:
+        row = db_session.query(AgSkill).filter_by(user_id=user_id, bot_id=bot_id, name=name).first()
+        if (row.revision if row is not None else 0) != expected_revision:
+            return False, SKILL_CHANGED
+        if row is None and written is not None and most is not None:
+            kept = db_session.query(AgSkill).filter_by(user_id=user_id, bot_id=bot_id).count()
+            if kept >= most:
+                return False, SKILLS_FULL
+        before = _skill_json(_learned(row))
+        if not _put_skill(user_id, bot_id, name, row, written):
+            db_session.rollback()
+            return False, SKILL_CHANGED
+        _journal_skill(
+            user_id,
+            bot_id,
+            name,
+            actor=actor,
+            summary=summary,
+            before=before,
+            after=_skill_json(written),
+            conversation_id=conversation_id,
+        )
+        db_session.commit()
+        return True, None
+    except IntegrityError:
+        db_session.rollback()
+        return False, SKILL_CHANGED
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not save a skill of agent bot %s", bot_id)
+        return False, "Could not save the skill"
+
+
+def skill_changes(user_id: str, bot_id: int, limit: int = 50) -> list[dict] | None:
+    """The bot's skill writes, newest first; None when unreadable."""
+    try:
+        rows = (
+            db_session.query(AgSkillChange)
+            .filter_by(user_id=user_id, bot_id=bot_id)
+            .order_by(AgSkillChange.id.desc())
+            .limit(limit)
+            .all()
+        )
+        return [
+            {
+                "id": row.id,
+                "at": row.at.replace(tzinfo=UTC).isoformat(),
+                "actor": row.actor,
+                "conversation_id": row.conversation_id,
+                "name": row.name,
+                "summary": row.summary,
+            }
+            for row in rows
+        ]
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the skill history of agent bot %s", bot_id)
+        return None
+
+
+def _from_json(name: str, text: str | None) -> LearnedSkill | None:
+    if text is None:
+        return None
+    value = json.loads(text)
+    return LearnedSkill(name=name, description=value["description"], body=value["body"])
+
+
+def undo_skill_change(user_id: str, bot_id: int, change_id: int) -> tuple[bool, str | None]:
+    """Put the skill ``change_id`` wrote back as it was, when it is the bot's latest change.
+
+    Returns:
+        ``(undone, error)``: :data:`SKILL_CHANGE_NOT_FOUND`,
+        :data:`SKILL_NOT_LATEST`, or :data:`SKILL_CHANGED` when the skill is
+        no longer as that change left it.
+    """
+    try:
+        latest = (
+            db_session.query(AgSkillChange)
+            .filter_by(user_id=user_id, bot_id=bot_id)
+            .order_by(AgSkillChange.id.desc())
+            .first()
+        )
+        if latest is None or latest.id != change_id:
+            known = (
+                db_session.query(AgSkillChange.id)
+                .filter_by(id=change_id, user_id=user_id, bot_id=bot_id)
+                .first()
+            )
+            return False, SKILL_NOT_LATEST if known is not None else SKILL_CHANGE_NOT_FOUND
+        row = (
+            db_session.query(AgSkill)
+            .filter_by(user_id=user_id, bot_id=bot_id, name=latest.name)
+            .first()
+        )
+        if _skill_json(_learned(row)) != latest.after:
+            return False, SKILL_CHANGED
+        if not _put_skill(
+            user_id, bot_id, latest.name, row, _from_json(latest.name, latest.before)
+        ):
+            db_session.rollback()
+            return False, SKILL_CHANGED
+        _journal_skill(
+            user_id,
+            bot_id,
+            latest.name,
+            actor="undo",
+            summary=f"Undid: {latest.summary}",
+            before=latest.after,
+            after=latest.before,
+            conversation_id=None,
+        )
+        db_session.commit()
+        return True, None
+    except IntegrityError:
+        db_session.rollback()
+        return False, SKILL_CHANGED
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not undo a skill change of agent bot %s", bot_id)
+        return False, "Could not undo the change"

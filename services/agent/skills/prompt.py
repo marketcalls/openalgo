@@ -57,5 +57,6 @@ def skills_section(surface: str, root: Path | None = None) -> PromptSection | No
         key="skills",
         title="SKILLS",
         order=SKILLS_SECTION_ORDER,
+        toolkits=frozenset({"skills", "flow_gen", "openscript_gen"}),
         body=_PREAMBLE + "\n\n" + "\n".join(entries),
     )
