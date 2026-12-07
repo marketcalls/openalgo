@@ -109,6 +109,7 @@ import json
 import os
 import re
 import socket
+import ssl
 import stat
 import subprocess
 import sys
@@ -437,7 +438,8 @@ def tool_call(
 
 def fetch_through_proxy(url: str) -> dict:
     """WebFetch as Claude Code 2.1.337 runs it: a ``CONNECT`` to the URL's host
-    through ``HTTPS_PROXY``, or straight to it when none is set, then a GET."""
+    through ``HTTPS_PROXY``, or straight to it when none is set, then TLS for an
+    https URL, then a GET."""
     parts = urlsplit(url)
     host, port = parts.hostname or "", parts.port or (443 if parts.scheme == "https" else 80)
     proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
@@ -459,6 +461,8 @@ def fetch_through_proxy(url: str) -> dict:
                 return {"content": f"Request failed with status code {status}", "isError": True}
         else:
             sock = socket.create_connection((host, port), timeout=5)
+        if parts.scheme == "https":
+            sock = ssl.create_default_context().wrap_socket(sock, server_hostname=host)
         path = parts.path or "/"
         sock.sendall(f"GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode())
         body = b""
