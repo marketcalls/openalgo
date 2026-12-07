@@ -692,6 +692,11 @@ if [ "$SERVER_MODE" = true ]; then
                 exit 1
             fi
         fi
+        # The migrations create a database that is missing (sandbox.db,
+        # historify.duckdb) with the default umask, readable by every local
+        # account, and the retry above creates it as root.
+        sudo chown -R "$WEB_USER:$WEB_GROUP" "$OPENALGO_PATH/db"
+        sudo find "$OPENALGO_PATH/db" -type f -exec chmod 600 {} +
         log_message "Database migrations completed" "$GREEN"
     else
         log_message "No migration script found (upgrade/migrate_all.py)" "$YELLOW"

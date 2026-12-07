@@ -70,11 +70,25 @@ TS=$(date +%Y%m%d_%H%M%S)
     authenticate plus one subscribe on `ws://127.0.0.1:8765` succeeds, no new
     entries in `log/errors.jsonl` if it exists, and the UI loads without
     stale-chunk errors.
-11. **Companion packages.** `cd /workspace/pyenv && uv lock --upgrade-package
-    openalgo && uv sync`, and `cd /workspace/openalgo-charts-npm && npm update
-    openalgo-charts`. Report old and new versions.
+11. **Companion packages.** Both are optional (install-and-run.md section 6), so
+    update only the ones installed, each in a subshell so the working directory
+    stays the checkout:
+    ```bash
+    if [ -f /workspace/pyenv/pyproject.toml ]; then
+      (cd /workspace/pyenv && uv lock --upgrade-package openalgo && uv sync)
+    else
+      echo "research project not installed, skipped"
+    fi
+    if [ -f /workspace/openalgo-charts-npm/package.json ]; then
+      (cd /workspace/openalgo-charts-npm && npm update openalgo-charts)
+    else
+      echo "openalgo-charts package not installed, skipped"
+    fi
+    ```
+    Report old and new versions, or that a package is not installed. The upgrade
+    is finished by now, so a failure here is reported, never rolled back.
 
-## Rollback (any failure after step 3)
+## Rollback (any failure in steps 4 to 10)
 
 ```bash
 pkill -f "script -qfec uv run app.py" || true
@@ -106,8 +120,9 @@ docs/design/30-upgrade-procedure/README.md for any change to the procedure.
 Stop and report without changing anything if the tree is dirty or not on main.
 Back up .env, keys/, db/agent-vault/, strategies/ and all six db stores before
 pulling. Never change APP_KEY, API_KEY_PEPPER, FERNET_SALT or broker
-credentials. On any failure after the
-backup, roll back to the previous commit and backup, restart, and log in again.
+credentials. On any failure after the backup and before the companion
+packages, roll back to the previous commit and backup, restart, and log in
+again. A companion package that fails is reported, not rolled back.
 After restart, reconnect the broker (daily login steps for an Indian broker,
 a single Login with <broker> for a crypto broker).
 

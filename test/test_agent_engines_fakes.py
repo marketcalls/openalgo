@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
+import socket
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 from agent_engines_harness import FIXTURES
@@ -35,3 +38,49 @@ def test_fakes_appending_to_one_log_at_once_leave_every_line_whole(tmp_path: Pat
     assert sorted((line["writer"], line["n"]) for line in lines) == sorted(
         (str(writer), n) for writer in range(WRITERS) for n in range(LINES)
     )
+
+
+FETCH = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import fake_claude
+print(fake_claude.fetch_through_proxy(sys.argv[2]))
+"""
+
+
+def test_the_claude_fake_fetches_an_https_page_over_tls_inside_the_tunnel() -> None:
+    proxy = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    proxy.bind(("127.0.0.1", 0))
+    proxy.listen(1)
+    seen: dict[str, bytes] = {}
+
+    def tunnel() -> None:
+        conn, _ = proxy.accept()
+        with conn:
+            head = b""
+            while b"\r\n\r\n" not in head:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    return
+                head += chunk
+            seen["connect"] = head
+            conn.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            seen["tunnel"] = conn.recv(5)
+
+    server = threading.Thread(target=tunnel, daemon=True)
+    server.start()
+    env = {k: v for k, v in os.environ.items() if k.lower() not in {"https_proxy", "no_proxy"}}
+    env["HTTPS_PROXY"] = f"http://127.0.0.1:{proxy.getsockname()[1]}"
+
+    subprocess.run(
+        [sys.executable, "-c", FETCH, str(FIXTURES), "https://example.invalid/page"],
+        env=env,
+        capture_output=True,
+        timeout=60,
+    )
+    server.join(timeout=30)
+    proxy.close()
+
+    assert seen["connect"].startswith(b"CONNECT example.invalid:443 ")
+    # 0x16 opens a TLS handshake record; a plaintext request would start "GET ".
+    assert seen["tunnel"][:1] == b"\x16"
