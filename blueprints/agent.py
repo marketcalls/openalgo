@@ -71,6 +71,7 @@ from services.agent import (
     chatgpt_plan,
     chatgpt_transfer,
     compaction,
+    journal,
     learned_skills,
     live_turns,
     memory,
@@ -3095,6 +3096,26 @@ def _memory_write_error(message: str | None):
     if message == agent_db.MEMORY_CHANGE_NOT_FOUND:
         return _error(message, 404)
     return _error(message or "Could not save the memory", 500)
+
+
+@agent_bp.route("/api/bots/<bot_ref>/journal", methods=["GET"])
+@check_session_validity
+@_api_limit
+def get_bot_journal(bot_ref: str):
+    """What a bot did on one IST day (``?day=YYYY-MM-DD``, today by default)."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_key, error = _memory_owner(username, bot_ref)
+    if error:
+        return error
+    day = journal.parse_day(request.args.get("day"))
+    if day is None:
+        return _error("day must be a date no later than today, as YYYY-MM-DD", 400)
+    found = journal.read(username, None if bot_key == memory.BUILTIN_BOT else bot_key, day)
+    if found is None:
+        return _error("Could not read the journal", 500)
+    return _ok({"data": journal.to_dict(found)})
 
 
 @agent_bp.route("/api/bots/<bot_ref>/memory", methods=["GET"])
