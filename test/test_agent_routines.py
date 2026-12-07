@@ -264,6 +264,20 @@ class TestClock:
         stored = agent_db.get_routine(routine, USER)
         assert stored is not None and stored["enabled"] is False
 
+    def test_a_one_time_routine_refused_for_busy_streams_stays_on_and_runs_later(self) -> None:
+        routine = made(schedule={"kind": "once", "at": "2026-12-07 09:50"})
+
+        routines.run_due(Starter(TurnStart(busy=True)), NOW)
+        waiting = agent_db.get_routine(routine, USER)
+        starter = Starter()
+        routines.run_due(starter, NOW + timedelta(seconds=15))
+
+        assert waiting is not None and waiting["enabled"] is True
+        assert len(starter.asked) == 1
+        assert [status for status, _ in runs(routine)] == ["started"]
+        stored = agent_db.get_routine(routine, USER)
+        assert stored is not None and stored["enabled"] is False
+
     def test_an_archived_bot_s_routine_waits(self) -> None:
         bot = bot_tests.new_bot()
         made(bot_id=bot["id"])

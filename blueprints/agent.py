@@ -6140,7 +6140,9 @@ def _chat_confirm_body(ticket: stream_registry.StreamTicket):
             web_search=web_search,
         ),
     )
-    context = replace(context, paper=context.paper or stored.paper)
+    context = replace(
+        context, paper=context.paper or stored.paper, turn_origin=last_user.get("origin")
+    )
     try:
         agent = builder.build_agent(
             context,
