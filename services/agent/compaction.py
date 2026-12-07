@@ -54,6 +54,7 @@ FOLD_WAIT_S = 30.0
 MAX_SOURCE_CHARS = 60_000
 MAX_MESSAGE_CHARS = 4_000
 MAX_TOOL_CHARS = 240
+MAX_TOOL_RESULT_CHARS = 600
 MAX_SUMMARY_CHARS = 6_000
 
 BY_AUTO = "auto"
@@ -243,7 +244,11 @@ def _tool_line(tool: Mapping[str, Any]) -> str:
     ok = tool.get("ok")
     outcome = "no result" if ok is None else "ok" if ok else "failed"
     parts = [name, _clip(str(args), MAX_TOOL_CHARS) if args else "", f"({outcome})"]
-    return "  - " + " ".join(part for part in parts if part)
+    line = "  - " + " ".join(part for part in parts if part)
+    result = tool.get("result")
+    if result in (None, ""):
+        return line
+    return f"{line}: {_clip(str(result), MAX_TOOL_RESULT_CHARS)}"
 
 
 def transcript(rows: Iterable[Mapping[str, Any]]) -> str:
