@@ -2732,7 +2732,8 @@ def bot_changes(user_id: str, bot_id: int, limit: int = 50) -> list[dict] | None
 
 
 def delete_bot(bot_id: int, user_id: str) -> tuple[bool, str | None]:
-    """Remove a bot. Its conversations stay, under the built-in bot.
+    """Remove a bot. Its conversations, calls and spend stay, under the built-in bot, so a
+    later bot given the same id starts with none of them.
 
     Returns:
         ``(deleted, error)``.
@@ -2741,9 +2742,10 @@ def delete_bot(bot_id: int, user_id: str) -> tuple[bool, str | None]:
         row = get_bot(bot_id, user_id)
         if row is None:
             return False, BOT_NOT_FOUND
-        db_session.query(AgConversation).filter_by(bot_id=bot_id, user_id=user_id).update(
-            {AgConversation.bot_id: None}, synchronize_session=False
-        )
+        for moved in (AgConversation, AgAudit, AgUsage):
+            db_session.query(moved).filter_by(bot_id=bot_id, user_id=user_id).update(
+                {moved.bot_id: None}, synchronize_session=False
+            )
         db_session.query(AgMemory).filter_by(bot_id=bot_id, user_id=user_id).delete(
             synchronize_session=False
         )

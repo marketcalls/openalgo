@@ -220,6 +220,18 @@ class TestTheDay:
         assert found.replies == []
         assert [row.calls for row in found.spend] == [1]
 
+    def test_a_deleted_bot_s_day_moves_to_the_built_in_bot_with_its_chats(self) -> None:
+        desk = bot_tests.new_bot()
+        chat = bot_tests.conversation(bot_id=desk["id"])
+        result(chat, ist(DAY, 11))
+        spent(chat, ist(DAY, 11))
+
+        assert agent_db.delete_bot(desk["id"], USER) == (True, None)
+
+        built_in = day_of(None)
+        assert (len(built_in.calls), [row.calls for row in built_in.spend]) == (1, [1])
+        assert (day_of(desk["id"]).calls, day_of(desk["id"]).spend) == ([], [])
+
     def test_each_ending_of_a_call_reads_as_what_happened(self) -> None:
         chat = bot_tests.conversation()
         result(chat, ist(DAY, 9))
