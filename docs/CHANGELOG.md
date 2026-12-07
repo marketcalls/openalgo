@@ -8,6 +8,14 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: each bot has a shape
+
+- **Pick a bot's shape** from its mascot: a candle, circle, squircle, capsule,
+  blob, egg, drop, cloud, ghost, shield, hexagon, diamond or star, in the bot's
+  colour, with its face and every animation.
+- **New bot asks for a name, a shape and a colour** in one small dialog. Create
+  with nothing typed uses a free name and colour.
+
 ### Agent: a bot opens in a panel beside its chat
 
 - **Click a bot's name in the chat header** and its panel slides in beside the
@@ -15,8 +23,8 @@ fix, live in [docs/releases](releases/).
   may do and its latest chats. Each change is saved as you make it.
 - **Rename a bot where its name is**, and pick its colour and face from its
   mascot: twelve colours, a custom one, and a cut-out, white or black face.
-- **New bot makes one at once**, with a name and colour no other bot has, and
-  opens its chat. Set it up from its panel.
+- **New bot opens its chat** with a name and colour no other bot has, unless
+  you pick others. Set it up from its panel.
 - Instructions, history and delete live behind the gear.
 
 ### Agent: each bot has an animated mascot
