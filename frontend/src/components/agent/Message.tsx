@@ -477,8 +477,8 @@ export interface MessageProps {
   onAnswer?: (text: string) => void
   /** True while any turn is streaming. Editing mid-run would race the answer. */
   busy?: boolean
-  /** The plain-text name of the engine the conversation runs on, for the usage line. */
-  engineTitle?: string | null
+  /** Whether the turn's tokens and cost show under it: the `show_usage` agent setting. */
+  showUsage?: boolean
   /** The colour of the bot answering, for its mascot while the turn runs. */
   mascotColor?: string | null
   /** The face ink and body of the bot answering, for the same mascot. */
@@ -499,7 +499,7 @@ export const Message = memo(function Message({
   onRetry,
   onAnswer,
   busy = false,
-  engineTitle,
+  showUsage = false,
   mascotColor = BUILTIN_COLOR,
   mascotFace = null,
   mascotShape = null,
@@ -628,7 +628,7 @@ export const Message = memo(function Message({
           cannot place orders.
         </p>
       )}
-      {message.usage && <UsageBadge usage={message.usage} engineTitle={engineTitle} />}
+      {showUsage && message.usage && <UsageBadge usage={message.usage} />}
       {/* Actions last, so they sit under the answer rather than over it. Not
           offered mid-stream: copying half an answer is rarely what was meant. */}
       {!message.streaming && (
