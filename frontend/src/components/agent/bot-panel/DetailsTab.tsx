@@ -155,7 +155,9 @@ function ModelSection({
           value={bot.model_id}
           onChange={(model_id) => onPatch({ model_id })}
           disabled={locked}
-          className="-mr-1.5 ml-auto h-7 min-w-0 border-0 bg-transparent px-1.5 text-[13px] text-muted-foreground shadow-none hover:bg-foreground/[0.05] dark:bg-transparent dark:hover:bg-foreground/[0.05]"
+          variant="row"
+          scope="bot"
+          className="-mr-1.5 ml-auto max-w-[62%]"
         />
       </div>
       <div className={cn(ROW, 'rounded-lg')} title={lockedHint}>

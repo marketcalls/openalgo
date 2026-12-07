@@ -75,6 +75,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
     func,
     or_,
 )
@@ -313,6 +314,8 @@ class AgBot(Base):
     may_trade = Column(Boolean, nullable=False, default=False)
     #: Its orders and account reads go to the sandbox, whatever the platform's mode.
     paper = Column(Boolean, nullable=False, default=False)
+    #: Out of the sidebar and unable to answer until restored; its chats are kept.
+    archived = Column(Boolean, nullable=False, default=False, server_default=false())
     position = Column(Integer, nullable=False, default=0)
 
     created_at = Column(
@@ -2554,6 +2557,7 @@ BOT_FIELDS = (
     "connectors",
     "may_trade",
     "paper",
+    "archived",
     "position",
 )
 

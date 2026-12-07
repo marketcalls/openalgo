@@ -755,6 +755,8 @@ export interface Bot {
    * mode. Off by default.
    */
   paper: boolean
+  /** Out of the sidebar and unable to answer until restored; its chats are kept. */
+  archived: boolean
   position: number
   created_at: string
   updated_at: string
@@ -776,6 +778,7 @@ export type BotValues = Partial<
     | 'connectors'
     | 'may_trade'
     | 'paper'
+    | 'archived'
     | 'position'
   >
 >

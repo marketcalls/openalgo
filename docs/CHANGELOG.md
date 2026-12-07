@@ -17,6 +17,19 @@ fix, live in [docs/releases](releases/).
   chat and go on through the day. On a phone, where the panel covers the chat,
   opening a chat closes it.
 
+### Agent: a new model picker
+
+- **The model picker sits in the chat header**, beside the bot's name. On a
+  phone it stays in the composer.
+- **One menu for the model and how hard it thinks.** A rail on its left lists
+  the providers under Cloud, API keys and Local, each with whether it is ready.
+  The chosen provider shows four suggested models and the rest behind "Show
+  all", with a search once it has more than six.
+- **Reasoning** is Auto, Low, Medium or High for the next message, each with a
+  hint of what it costs in time.
+- **"Use {bot}'s model"** stays the first row, and **Manage models** opens the
+  model settings.
+
 ## [2.0.4.1] - 2026-12-07
 
 ### Agent Engines and Bots Release
@@ -54,8 +67,12 @@ in again (Action needed below).
 ### Agent: each bot has a menu in the sidebar
 
 - **Hover a bot in the sidebar and click "...", or right-click its row**, for
-  Edit profile, Memory, Journal and Delete. Delete asks first, and the bot's
-  chats stay, under the built-in bot. The "+" beside it still starts a chat.
+  Edit profile, Memory, Journal, Archive and Delete. Delete asks first, and the
+  bot's chats stay, under the built-in bot. The "+" beside it still starts a
+  chat.
+- **Archive a bot you are not using.** It leaves the sidebar with every chat
+  kept, and answers nothing until you restore it from "archived" at the foot of
+  the sidebar, where it can also be deleted.
 
 ### Agent: in the top bar
 

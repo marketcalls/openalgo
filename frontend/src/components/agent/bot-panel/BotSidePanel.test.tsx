@@ -286,9 +286,14 @@ describe('BotSidePanel', () => {
     renderPanel()
 
     await user.click(await screen.findByRole('button', { name: /^Model .*Change either\.$/ }))
-    const engines = await screen.findByRole('group', { name: 'Engines' })
-    expect(within(engines).getAllByRole('menuitemradio')).toHaveLength(2)
-    await user.click(within(engines).getAllByRole('menuitemradio')[1])
+    const providers = await screen.findByRole('group', { name: 'Providers' })
+    expect(
+      within(providers)
+        .getAllByRole('menuitemradio')
+        .map((entry) => entry.getAttribute('aria-label'))
+    ).toEqual(['Claude Code', 'Codex'])
+    await user.click(within(providers).getByRole('menuitemradio', { name: 'Codex' }))
+    await user.click(screen.getByRole('menuitemradio', { name: 'Codex: its default model' }))
 
     await waitFor(() => expect(server.updated).toEqual([[7, { model_id: 3 }]]))
     expect(screen.queryByText('No enabled model')).toBeNull()

@@ -125,6 +125,13 @@ Two traps specific to this repo:
   the `backend-lint-changed` CI job and the pre-commit check in root
   `CLAUDE.md`. Use `lint_changed.py` for the before and after, because plain
   `ruff check` passes new files that job refuses.
+- **Lint again before every push, not only before the first commit.** The job
+  lints the branch as it is when pushed, so a follow-up edit (a review fix, a
+  test tidied after the run) can fail it after an earlier run passed. One such
+  edit replaced `kit._open_position_quantity = ...` in a new test with
+  `setattr(kit, "_open_position_quantity", ...)`, which `ruff-strict.toml`
+  refuses as B010. Assign the attribute, or use `monkeypatch.setattr`; never
+  call `setattr` with a constant name.
 - **Windows checkouts fail Biome on CRLF.** Every `.tsx` reports a format error,
   including files you never touched. Run the check on an untouched file first to
   establish that the error is environmental.

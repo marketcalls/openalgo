@@ -82,6 +82,7 @@ import {
   setConversationModel,
   truncateConversation,
 } from '@/api/agent'
+import { ArchiveBotDialog } from '@/components/agent/ArchiveBotDialog'
 import { BotAvatar } from '@/components/agent/BotAvatar'
 import { BotSidePanel } from '@/components/agent/bot-panel/BotSidePanel'
 import { CreateBotDialog } from '@/components/agent/bot-panel/CreateBotDialog'
@@ -97,6 +98,7 @@ import { ConversationUsageBadge, sumUsage } from '@/components/agent/UsageBadge'
 import { VoiceButton } from '@/components/agent/VoiceButton'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { freshName } from '@/lib/agent/botNames'
 import { prefillComposer } from '@/lib/agent/composer'
 import { useComposerCommands } from '@/lib/agent/composerCommands'
@@ -156,6 +158,7 @@ export default function AgentChat() {
   const [memoryOf, setMemoryOf] = useState<MemoryBot | null>(null)
   const [creatingBot, setCreatingBot] = useState(false)
   const [deletingBot, setDeletingBot] = useState<Bot | null>(null)
+  const [archivingBot, setArchivingBot] = useState<Bot | null>(null)
   const [modelError, setModelError] = useState<string | null>(null)
   const [routeError, setRouteError] = useState<string | null>(null)
   // Per turn, not persisted: effort belongs to the question being asked. The
@@ -638,6 +641,11 @@ export default function AgentChat() {
     if (id === botId) setBotId(null)
   }
 
+  const handleBotArchived = (id: number) => {
+    setPanel((current) => (current?.botId === id ? null : current))
+    if (id === botId) handleNewChat(null)
+  }
+
   const panelOpenFor = (id: number | null) => panel !== null && panel.botId === id
   const togglePanel = (id: number | null) =>
     setPanel((current) => (current?.botId === id ? null : { botId: id, tab: 'details', pages: [] }))
@@ -712,6 +720,20 @@ export default function AgentChat() {
       ? null
       : (botListing.data?.bots.find((item) => item.id === panel.botId) ?? null)
 
+  const phone = useIsMobile()
+  const modelPicker = (
+    <ModelPicker
+      value={chatModel}
+      onChange={handleModelChange}
+      effort={effort}
+      onEffortChange={setEffort}
+      disabled={running || moveModel.isPending}
+      pin={pin}
+      follow={{ botName, modelId: bot?.model_id ?? null }}
+      onManage={() => navigate('/agent/config')}
+    />
+  )
+
   return (
     <div data-agent-ui className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
       {/* The sidebar owns its own width and its own right border; the column
@@ -735,6 +757,7 @@ export default function AgentChat() {
           setPanel({ botId: journalBot.id, tab: 'journal', pages: [] })
         }
         onDeleteBot={setDeletingBot}
+        onArchiveBot={setArchivingBot}
       />
       <MemoryPanel
         open={memoryOf !== null}
@@ -760,6 +783,11 @@ export default function AgentChat() {
         builtinName={botListing.data?.builtin.name ?? 'OpenAlgo'}
         onClose={() => setDeletingBot(null)}
         onDeleted={handleBotDeleted}
+      />
+      <ArchiveBotDialog
+        bot={archivingBot}
+        onClose={() => setArchivingBot(null)}
+        onArchived={handleBotArchived}
       />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* Chrome spans the surface. Only the reading column is capped. */}
@@ -811,6 +839,7 @@ export default function AgentChat() {
                 screen a configured instance never sees again. It sits beside
                 the model picker because adding a model is what the config page
                 is most often opened to do. */}
+            {phone ? null : modelPicker}
             <Button
               asChild
               variant="ghost"
@@ -955,15 +984,7 @@ export default function AgentChat() {
               modelId={modelId}
               controls={
                 <>
-                  <ModelPicker
-                    value={chatModel}
-                    onChange={handleModelChange}
-                    effort={effort}
-                    onEffortChange={setEffort}
-                    disabled={running || moveModel.isPending}
-                    pin={pin}
-                    follow={{ botName, modelId: bot?.model_id ?? null }}
-                  />
+                  {phone ? modelPicker : null}
                   {/* Renders nothing unless voice is configured and switched
                       on. A spoken turn runs on the same model the picker beside
                       it is showing, so the answer does not change character

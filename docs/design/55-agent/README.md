@@ -215,9 +215,10 @@ reached existing installs already on: see **External data (MCP)**.
 ### `ag_bot`
 
 `id`, `user_id` (indexed), `name`, `description`, `instructions`, `color`,
-`model_id` (null: the default model), `reasoning_effort` (null: the model row's
+`face_color` and `shape` (null: a cut-out face, the candle), `model_id` (null:
+the default model), `reasoning_effort` (null: the model row's
 own), `toolkits` and `connectors` (JSON lists; null: every one), `may_trade`,
-`paper`, `position`, `created_at`, `updated_at`. See **Bots**.
+`paper`, `archived`, `position`, `created_at`, `updated_at`. See **Bots**.
 
 ### `ag_bot_change`
 
@@ -2726,10 +2727,17 @@ open chat stays in view past the first six. A row's "+" starts a new chat with
 that bot; nothing is stored until its first message, which carries `bot_id`.
 A row's "..." button, or a right-click on the row, opens the bot's actions
 (`BotRowMenu.tsx`): Edit profile (its panel), Memory, Journal (its panel on the
-Journal tab) and Delete. Delete
-asks first in the same dialog as the panel's (`DeleteBotDialog.tsx`), and the
-server moves the bot's chats to the built-in bot. The built-in bot's menu has
-Memory and Journal only.
+Journal tab), Archive and Delete. Delete asks first in the same dialog as the
+panel's (`DeleteBotDialog.tsx`), and the server moves the bot's chats to the
+built-in bot. The built-in bot's menu has Memory and Journal only.
+
+Archive also asks first, then sets `archived` with a `PATCH`, journalled as
+"Archived" or "Restored". An archived bot leaves the sidebar's sections and its
+chats stay with it; a turn in one of them, a new chat naming it and an empty
+chat under it are refused with 409 (kind `config`) and the way back. "N
+archived" at the foot of the sidebar lists them (`ArchivedBots.tsx`), each with
+Restore and Delete. Archiving the bot of the chat on screen starts a new chat
+with the built-in bot.
 
 The header names the chat's bot and opens its panel, 320 pixels beside the
 chat; under 768 pixels it covers the chat instead. It slides in from the edge
@@ -2761,7 +2769,25 @@ its panel open. "All tools" and "All connectors"
 store null, so whatever is added later is included; a chosen list starts from
 everything ticked.
 
-The model picker's first row is "Use {bot}'s model". A pick in a new chat goes
+The model picker is a pill in the chat header (in the composer below 768
+pixels), and a flat value in the bot's panel. It reads the model's name and,
+for a model that thinks, its reasoning. It opens one 380 pixel menu:
+
+- "Use {bot}'s model", when the chat follows a bot;
+- a rail of providers in three sections, Cloud, API keys and Local, each
+  marked when it is not ready;
+- the chosen provider's name, its status and why, then four suggested models
+  and the rest behind "Show all", with a search once it has more than six;
+- Reasoning: Auto, Low, Medium or High, each with a hint;
+- "Manage models", which opens the model settings.
+
+A provider shows the kind of provider it is (a sign-in, an API key, this
+computer or an engine) and never a vendor's logo. A model row is one line: its
+name, a Default tag on the default model and "(bot's model)" on the one the
+bot runs on. A row the open chat would refuse stays listed but disabled, with
+the chat route's own sentence as its tooltip.
+
+The picker's first row is "Use {bot}'s model". A pick in a new chat goes
 with its first message, and the server keeps it on the chat when it differs
 from the bot's; a pick in an open chat is saved on the chat at once with `PUT
 /conversations/<id>/model`, and that row clears it. A summary by hand runs on

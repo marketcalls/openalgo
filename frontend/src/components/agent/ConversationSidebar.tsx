@@ -84,6 +84,7 @@ import type { MemoryBot } from '@/lib/agent/memory'
 import { formatRelative } from '@/lib/agent/relativeTime'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import { cn } from '@/lib/utils'
+import { ArchivedBots } from './ArchivedBots'
 import { BotAvatar } from './BotAvatar'
 import { BotRowMenu } from './BotRowMenu'
 import { ChatSearch } from './ChatSearch'
@@ -172,6 +173,8 @@ export interface ConversationSidebarProps {
   onOpenJournal?: (bot: MemoryBot) => void
   /** Ask to delete a bot. Absent, bots are not deleted here. */
   onDeleteBot?: (bot: Bot) => void
+  /** Ask to archive a bot. Absent, bots are not archived here. */
+  onArchiveBot?: (bot: Bot) => void
   className?: string
 }
 
@@ -231,6 +234,7 @@ export function ConversationSidebar({
   onOpenMemory,
   onOpenJournal,
   onDeleteBot,
+  onArchiveBot,
   className,
 }: ConversationSidebarProps) {
   const queryClient = useQueryClient()
@@ -267,7 +271,9 @@ export function ConversationSidebar({
   const sections = useMemo<Section[]>(
     () => [
       { id: null, name: builtin.name, color: BUILTIN_COLOR, bot: null },
-      ...bots.map((bot) => ({ id: bot.id, name: bot.name, color: bot.color, bot })),
+      ...bots
+        .filter((bot) => !bot.archived)
+        .map((bot) => ({ id: bot.id, name: bot.name, color: bot.color, bot })),
     ],
     [bots, builtin.name]
   )
@@ -441,6 +447,7 @@ export function ConversationSidebar({
                 onOpenMemory={onOpenMemory}
                 onOpenJournal={onOpenJournal}
                 onDeleteBot={onDeleteBot}
+                onArchiveBot={onArchiveBot}
                 onDelete={(conversation) => {
                   setDeleteError(null)
                   setPendingDelete(conversation)
@@ -466,6 +473,7 @@ export function ConversationSidebar({
                 New bot
               </Button>
             )}
+            <ArchivedBots bots={bots} busy={busy} onDeleteBot={onDeleteBot} />
           </>
         )}
       </ChatSearch>
@@ -568,6 +576,7 @@ interface BotSectionProps {
   onOpenMemory?: (bot: MemoryBot) => void
   onOpenJournal?: (bot: MemoryBot) => void
   onDeleteBot?: (bot: Bot) => void
+  onArchiveBot?: (bot: Bot) => void
   onDelete: (conversation: Conversation) => void
 }
 
@@ -592,7 +601,14 @@ function SectionMascot({
 
 type SectionActionsProps = Pick<
   BotSectionProps,
-  'section' | 'busy' | 'onNewChat' | 'onEditBot' | 'onOpenMemory' | 'onOpenJournal' | 'onDeleteBot'
+  | 'section'
+  | 'busy'
+  | 'onNewChat'
+  | 'onEditBot'
+  | 'onOpenMemory'
+  | 'onOpenJournal'
+  | 'onDeleteBot'
+  | 'onArchiveBot'
 > & {
   menuOpen: boolean
   onMenuOpenChange: (open: boolean) => void
@@ -606,6 +622,7 @@ function SectionActions({
   onOpenMemory,
   onOpenJournal,
   onDeleteBot,
+  onArchiveBot,
   menuOpen,
   onMenuOpenChange,
 }: SectionActionsProps) {
@@ -636,6 +653,7 @@ function SectionActions({
         onEditProfile={onEditBot && bot ? () => onEditBot(bot) : undefined}
         onOpenMemory={onOpenMemory ? () => onOpenMemory(opened) : undefined}
         onOpenJournal={onOpenJournal ? () => onOpenJournal(opened) : undefined}
+        onArchive={onArchiveBot && bot ? () => onArchiveBot(bot) : undefined}
         onDelete={onDeleteBot && bot ? () => onDeleteBot(bot) : undefined}
       />
     </>
@@ -686,9 +704,10 @@ function SectionHeader({
   ...actions
 }: SectionHeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false)
-  const { onOpenMemory, onOpenJournal, onEditBot, onDeleteBot } = actions
+  const { onOpenMemory, onOpenJournal, onEditBot, onDeleteBot, onArchiveBot } = actions
   const hasMenu =
-    Boolean(onOpenMemory || onOpenJournal) || Boolean(section.bot && (onEditBot || onDeleteBot))
+    Boolean(onOpenMemory || onOpenJournal) ||
+    Boolean(section.bot && (onEditBot || onDeleteBot || onArchiveBot))
   return (
     <div
       className="group flex items-center gap-0.5 rounded-lg pr-1 hover:bg-muted/60"
@@ -742,6 +761,7 @@ function BotSection({
   onOpenMemory,
   onOpenJournal,
   onDeleteBot,
+  onArchiveBot,
   onDelete,
 }: BotSectionProps) {
   const listId = useId()
@@ -783,6 +803,7 @@ function BotSection({
         onOpenMemory={onOpenMemory}
         onOpenJournal={onOpenJournal}
         onDeleteBot={onDeleteBot}
+        onArchiveBot={onArchiveBot}
       />
 
       {open && (
