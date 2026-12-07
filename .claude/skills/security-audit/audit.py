@@ -90,6 +90,20 @@ def fingerprint(value: str) -> str:
     return f"sha256:{hashlib.sha256(value.encode()).hexdigest()[:12]} len={len(value)}"
 
 
+def redact_secret(pattern: str, line: str) -> str:
+    """The line with every value the pattern captures as ``secret`` replaced by its fingerprint."""
+    if "secret" not in re.compile(pattern).groupindex:
+        return line
+
+    def masked(match: re.Match[str]) -> str:
+        whole, offset = match.group(0), match.start()
+        start, end = match.span("secret")
+        redacted = f"<redacted {fingerprint(match['secret'])}>"
+        return whole[: start - offset] + redacted + whole[end - offset:]
+
+    return re.sub(pattern, masked, line, flags=re.I)
+
+
 def truthy(v):
     return str(v).strip().lower() in ("true", "1", "t", "yes")
 
@@ -739,7 +753,8 @@ def check_frontend():
          r"(localStorage|sessionStorage)\.setItem\(\s*[\"'][^\"']*"
          r"(token|key|secret|password|apikey|api_key|auth)", "HIGH"),
         ("Secrets: hardcoded key literal",
-         r"(api[_-]?key|secret|password)\s*[:=]\s*[\"'][A-Za-z0-9]{16,}[\"']", "CRITICAL"),
+         r"(api[_-]?key|secret|password)\s*[:=]\s*[\"'](?P<secret>[A-Za-z0-9]{16,})[\"']",
+         "CRITICAL"),
         ("Transport: hardcoded http:// endpoint", r"[\"']http://(?!localhost|127\.0\.0\.1)", "MEDIUM"),
     ]
     for name, pat, sev in patterns:
@@ -752,7 +767,8 @@ def check_frontend():
                     if re.search(pat, line, re.I):
                         rel = f"{f.relative_to(REPO)}:{i}"
                         hits.append(rel)
-                        rows.append([sev, name, str(f.relative_to(REPO)), i, line.strip()[:150]])
+                        source = redact_secret(pat, line.strip())[:150]
+                        rows.append([sev, name, str(f.relative_to(REPO)), i, source])
             except OSError:
                 continue
         if hits:
