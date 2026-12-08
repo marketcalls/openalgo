@@ -194,7 +194,7 @@ def test_get_intervals_passes_direct_credentials_through(monkeypatch):
 
 def test_auth_token_reaches_the_broker(stub_broker):
     """The service must hand the caller's auth token to the broker module."""
-    seen = {}
+    seen: dict[str, str] = {}
     stub_broker({"5m": "5minute"}, seen)
 
     ok, _, _ = intervals_service.get_intervals_with_auth("t", "fake")
