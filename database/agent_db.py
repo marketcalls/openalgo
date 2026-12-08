@@ -683,7 +683,7 @@ class AgInbox(Base):
     read_at = Column(DateTime, nullable=True)
 
 
-CHANNEL_KINDS = ("telegram",)
+CHANNEL_KINDS = ("telegram", "whatsapp")
 
 
 class AgChannel(Base):
@@ -692,6 +692,8 @@ class AgChannel(Base):
     A trader has at most one of each ``kind``, and an account in the app
     (``external_id``, such as a Telegram user id) belongs to one trader only.
     Messages are taken only from ``chat_id``, the private chat it paired in.
+    WhatsApp has no code: its ``external_id`` is the OpenAlgo user who linked
+    the device, and its ``chat_id`` is ``self``, their chat with themselves.
     ``bot_id`` (None for the built-in bot) and ``conversation_id`` are where
     its next message goes. ``trading`` lets its turns use the order tools;
     it is off until the trader turns it on.

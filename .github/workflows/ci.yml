@@ -217,6 +217,7 @@ jobs:
             test/test_agent_inbox.py \
             test/test_agent_bot_reports.py \
             test/test_agent_chat_apps.py \
+            test/test_agent_whatsapp_chat.py \
             -v --timeout=60
 
   # The web server launcher, booted for real. install/openalgo-gunicorn.sh is
@@ -531,6 +532,7 @@ jobs:
           test/test_agent_inbox.py
           test/test_agent_bot_reports.py
           test/test_agent_chat_apps.py
+          test/test_agent_whatsapp_chat.py
           -o addopts="" --timeout=120 -rs
 
   # Frontend linting

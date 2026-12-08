@@ -101,6 +101,7 @@ from services.agent import (
     turn_context,
     usage_ledger,
     watches,
+    whatsapp_chat,
 )
 from services.agent import events as agent_events
 from services.agent import settings as agent_settings
@@ -3825,18 +3826,75 @@ def _telegram_bot() -> dict[str, Any]:
     }
 
 
+def _whatsapp_config() -> dict[str, Any]:
+    from database.whatsapp_db import get_bot_config
+
+    return get_bot_config() or {}
+
+
+def _whatsapp_device(username: str, config: dict[str, Any]) -> dict[str, Any]:
+    """Whether WhatsApp is linked to OpenAlgo, whether by this trader, and whether its bot runs."""
+    linked = bool(config.get("is_paired"))
+    return {
+        "linked": linked,
+        "yours": linked and config.get("owner_username") == username,
+        "running": bool(config.get("is_active")),
+    }
+
+
 @agent_bp.route("/api/channels", methods=["GET"])
 @check_session_validity
 @_api_limit
 def channels_list():
-    """The chat apps the trader paired, and whether the Telegram bot can pair one."""
+    """The chat apps the trader paired, and whether each app's bot can reach them."""
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
     paired = agent_db.channels_of(username)
     if paired is None:
         return _error("Could not read the chat apps", 500)
-    return _ok({"data": {"channels": paired, "telegram": _telegram_bot()}})
+    return _ok(
+        {
+            "data": {
+                "channels": paired,
+                "telegram": _telegram_bot(),
+                "whatsapp": _whatsapp_device(username, _whatsapp_config()),
+            }
+        }
+    )
+
+
+@agent_bp.route("/api/channels/<kind>", methods=["POST"])
+@check_session_validity
+@_api_limit
+def channel_turn_on(kind: str):
+    """Turn on WhatsApp for the trader who linked it to OpenAlgo; it needs no code."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    if kind != whatsapp_chat.KIND:
+        known = kind in agent_db.CHANNEL_KINDS
+        return _error("That chat app pairs with a code" if known else "Unknown chat app", 404)
+    config = _whatsapp_config()
+    device = _whatsapp_device(username, config)
+    if not device["yours"]:
+        return _error(
+            "WhatsApp is linked to OpenAlgo by another user."
+            if device["linked"]
+            else "Link WhatsApp on the WhatsApp page first.",
+            409,
+            {"kind": "config"},
+        )
+    account = agent_db.ChannelAccount(
+        whatsapp_chat.KIND,
+        username,
+        whatsapp_chat.SELF_CHAT,
+        whatsapp_chat.label_of(config.get("own_phone")),
+    )
+    row = agent_channels.turn_on(username, account)
+    if row is None:
+        return _error("Could not turn on WhatsApp", 500)
+    return _ok({"data": row})
 
 
 @agent_bp.route("/api/channels/<kind>/code", methods=["POST"])

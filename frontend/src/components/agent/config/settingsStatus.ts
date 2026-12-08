@@ -112,6 +112,22 @@ export function telegramStatus(listing: ChannelListing | undefined, failed: bool
   return { tone: null, text: 'Not paired' }
 }
 
+/** The WhatsApp chat app's line: whether it is on, or what turning it on needs. */
+export function whatsappStatus(listing: ChannelListing | undefined, failed: boolean): RowStatus {
+  if (failed) return { tone: 'attention', text: 'Could not read the chat apps' }
+  if (!listing) return { tone: null, text: 'Checking' }
+  const { linked, yours, running } = listing.whatsapp
+  const paired = listing.channels.find((channel) => channel.kind === 'whatsapp')
+  if (paired && yours) {
+    return running
+      ? { tone: 'ready', text: `On · ${paired.label}` }
+      : { tone: 'attention', text: "On · OpenAlgo's WhatsApp bot is stopped" }
+  }
+  if (!linked) return { tone: null, text: 'Off · Link WhatsApp first' }
+  if (!yours) return { tone: null, text: 'Off · Linked by another user' }
+  return { tone: null, text: 'Off' }
+}
+
 /** `analyzeMode` is null while the platform's mode is unknown. */
 export function tradingStatus(enabled: boolean, analyzeMode: boolean | null): RowStatus {
   if (!enabled) return { tone: null, text: 'Off' }
