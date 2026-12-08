@@ -458,6 +458,16 @@ def react_agent_config():
     return serve_react_app()
 
 
+# Each section of the agent configuration, so a link to one or a reload opens
+# it. Registered for the same Error404Tracker reason as /agent above.
+@react_bp.route(
+    "/agent/config/<any(models, engines, behaviour, trading, 'chat-apps', connectors, 'web-search', voice):section>",
+    strict_slashes=False,
+)
+def react_agent_config_section(section: str):
+    return serve_react_app()
+
+
 # One agent chat, by its id: a link to it, or a reload, opens that chat.
 # Registered for the same Error404Tracker reason as /agent above.
 @react_bp.route("/agent/c/<int:conversation_id>", strict_slashes=False)

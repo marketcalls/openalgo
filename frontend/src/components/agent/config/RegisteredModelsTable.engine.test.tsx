@@ -9,7 +9,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentModel } from '@/api/agent'
-import { fireEvent, render, screen, userEvent, within } from '@/test/test-utils'
+import { fireEvent, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import { RegisteredModelsTable } from './RegisteredModelsTable'
 
 let models: AgentModel[] = []
@@ -144,7 +144,7 @@ describe('RegisteredModelsTable and engine rows', () => {
     fireEvent.keyDown(within(dialog).getByRole('combobox', { name: 'Default reasoning effort' }), {
       key: 'ArrowDown',
     })
-    fireEvent.click(await screen.findByRole('option', { name: 'high' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'High' }))
     await user.click(within(dialog).getByRole('button', { name: 'Save changes' }))
 
     expect(updateModel).toHaveBeenCalledWith(2, {
@@ -152,5 +152,22 @@ describe('RegisteredModelsTable and engine rows', () => {
       enabled: false,
       default_reasoning_effort: 'high',
     })
+  })
+
+  it("sets an engine model's reasoning from its row, in the words the chat uses", async () => {
+    models = [claudeRow({ supports_reasoning: true })]
+    updateModel.mockResolvedValue(claudeRow({ supports_reasoning: true }))
+    wrap(<RegisteredModelsTable />)
+
+    const reasoning = await screen.findByRole('combobox', {
+      name: 'Reasoning for Claude Code: its default model',
+    })
+    expect(reasoning).toHaveTextContent('Auto')
+    fireEvent.keyDown(reasoning, { key: 'ArrowDown' })
+    fireEvent.click(await screen.findByRole('option', { name: 'Medium' }))
+
+    await waitFor(() =>
+      expect(updateModel).toHaveBeenCalledWith(2, { default_reasoning_effort: 'medium' })
+    )
   })
 })
