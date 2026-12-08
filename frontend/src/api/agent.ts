@@ -1893,6 +1893,23 @@ export async function cancelCheckBack(conversationId: number, checkBackId: numbe
 
 export type RoutineKind = 'once' | 'daily' | 'interval'
 
+/** What starts a routine; set when it is made. */
+export type RoutineTrigger = 'schedule' | 'webhook' | 'event'
+
+/** The things in OpenAlgo an event routine can wait for. */
+export type RoutineEventName =
+  | 'order_placed'
+  | 'order_filled'
+  | 'order_rejected'
+  | 'order_cancelled'
+  | 'position_closed'
+
+export interface RoutineEvent {
+  on: RoutineEventName
+  /** Only this symbol; empty for every symbol. */
+  symbol: string
+}
+
 export interface RoutineSchedule {
   kind: RoutineKind
   /** IST: `YYYY-MM-DD HH:MM` for once, `HH:MM` otherwise. */
@@ -1909,15 +1926,20 @@ export interface RoutineOptions {
   trading_enabled: boolean
 }
 
-export type RoutineRunStatus = 'starting' | 'started' | 'failed' | 'missed' | 'skipped'
+/** `waiting`: a call's or an event's run the clock has yet to start. */
+export type RoutineRunStatus = 'waiting' | 'starting' | 'started' | 'failed' | 'missed' | 'skipped'
+
+/** What brought a run: its schedule, Run now, a webhook call or an event. */
+export type RoutineRunSource = 'schedule' | 'manual' | 'webhook' | 'event'
 
 export interface RoutineRun {
   id: number
   routine_id: number
-  /** UTC ISO. */
+  /** UTC ISO: the scheduled time, or when the call or event came. */
   scheduled_for: string
   status: RoutineRunStatus
   manual: boolean
+  source: RoutineRunSource
   /** The run's chat, once it started. */
   conversation_id: number | null
   /** Why a run failed, was missed or was skipped. */
@@ -1930,12 +1952,20 @@ export interface Routine {
   bot_id: number | null
   name: string
   task: string
-  schedule: RoutineSchedule
+  trigger: RoutineTrigger
+  /** Null unless the trigger is `schedule`. */
+  schedule: RoutineSchedule | null
+  /** Null unless the trigger is `event`. */
+  event: RoutineEvent | null
+  /** Whether a webhook routine has an address; the address itself is never listed. */
+  has_address: boolean
+  /** A webhook routine's address, only in the answer that made or replaced it. */
+  address?: string
   enabled: boolean
   options: RoutineOptions
   /** Runs in a row that could not start. */
   failures: number
-  /** The schedule in words. */
+  /** The trigger in words. */
   described: string
   /** UTC ISO of the next run; null when paused or finished. */
   next_at: string | null
@@ -1947,7 +1977,9 @@ export interface Routine {
 export interface RoutineValues {
   name?: string
   task?: string
+  trigger?: RoutineTrigger
   schedule?: Partial<RoutineSchedule>
+  event?: RoutineEvent
   enabled?: boolean
   options?: RoutineOptions
 }
@@ -1980,6 +2012,14 @@ export async function updateRoutine(id: number, values: RoutineValues): Promise<
 
 export async function deleteRoutine(id: number): Promise<void> {
   await webClient.delete(`${AGENT_API_BASE}/routines/${id}`)
+}
+
+/** Give a webhook routine a new address, shown this once; the old one stops at once. */
+export async function replaceRoutineAddress(id: number): Promise<string> {
+  const response = await webClient.post<{ data: { address: string } }>(
+    `${AGENT_API_BASE}/routines/${id}/address`
+  )
+  return response.data.data.address
 }
 
 /** Start a run now, outside the schedule: the run, with its chat. */

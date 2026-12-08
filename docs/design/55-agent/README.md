@@ -310,21 +310,28 @@ pairing again replaces either. Deleting the bot or the chat clears them. See
 
 ### `ag_routine`
 
-One task a bot does on a schedule: `user_id` (indexed), `bot_id` (null: the
-built-in bot), `name`, `task`, `search_words` (what the trader typed that its
-runs search with), `schedule` (JSON: `kind` `once`, `daily` or
-`interval`, `at`, `days`, `every_minutes`, `until`, `trading_days`), `enabled`,
-`options` (`web_search`, `trading_enabled`), `failures` (runs in a row that
-could not start) and `failed_at`, `created_at`, `updated_at`. Deleting the bot
-deletes its routines. See **Routines**.
+One task a bot does each time its trigger comes: `user_id` (indexed), `bot_id`
+(null: the built-in bot), `name`, `task`, `search_words` (what the trader
+typed that its runs search with), `trigger` (`schedule`, `webhook` or
+`event`), `schedule` (JSON, for a scheduled routine: `kind` `once`, `daily` or
+`interval`, `at`, `days`, `every_minutes`, `until`, `trading_days`; empty for
+the others), `event` (JSON, for an event routine: `on`, `symbol`),
+`webhook_hash` (the SHA-256 of a webhook routine's address token; unique
+index), `enabled`, `options` (`web_search`, `trading_enabled`), `failures`
+(runs in a row that could not start) and `failed_at`, `created_at`,
+`updated_at`. Deleting the bot deletes its routines. See **Routines**.
 
 ### `ag_routine_run`
 
-One time a routine was due, or run by hand: `routine_id` (cascades), `user_id`,
-`scheduled_for` (UTC; unique with `routine_id`, so a time runs at most once),
-`status` (`starting`, `started`, `failed`, `missed` or `skipped`), `manual`,
-`conversation_id` (the run's chat), `outcome` (why it failed, was missed or was
-skipped), `created_at`. The newest 200 of a routine are kept.
+One time a routine was due, called or met its event, or was run by hand:
+`routine_id` (cascades), `user_id`, `scheduled_for` (UTC; unique with
+`routine_id`, so a time runs at most once), `status` (`waiting`, `starting`,
+`started`, `failed`, `missed` or `skipped`), `manual`, `source` (`schedule`,
+`manual`, `webhook` or `event`), `delivery` (what makes a call or event the
+same one; unique with `routine_id`), `opening` (a waiting run's first message,
+cleared once it settles), `conversation_id` (the run's chat), `outcome` (why it
+failed, was missed or was skipped), `created_at`. The newest 200 of a routine
+are kept.
 
 Agno's own `SqliteDb` owns run/requirement state so a paused confirmation
 survives across requests. These tables own what the UI lists and renders.
@@ -3395,24 +3402,79 @@ A bot does a task on a schedule, each run in a new chat of its own
 - **What a run searches with**: web search builds every query from words the
   trader typed, and a run's chat has none, so a routine keeps its own
   `search_words`: the task typed on the Routines page, or the trader's messages
-  in the chat where a bot set the task, never a task the model wrote. The run's
-  first message stores them, so an approval resumes with the same words.
-- **The tool**: `routine_manage(action, routine, name, task, schedule)` makes,
-  changes, pauses, resumes, lists and deletes the routines of the bot the chat
-  runs as, at the trader's request in a chat.
+  in the chat where a bot set the task, never a task the model wrote nor the
+  words of the webhook call or event that started the run. The run's first
+  message stores them, so an approval resumes with the same words.
+- **The tool**: `routine_manage(action, routine, name, task, schedule, event)`
+  makes, changes, pauses, resumes, lists and deletes the routines of the bot
+  the chat runs as, at the trader's request in a chat. It makes scheduled and
+  event routines, never a webhook routine.
 - **The page**: a Routines row in the bot panel's details, with how many are
-  on, opens the list: each routine's schedule in words, its next time, its last
-  run with a link to its chat, a switch, Run now (which opens the run's chat)
-  and an editor; read again on each `agent_routines` event.
+  on, opens the list: each routine's trigger in words, its next time, its last
+  run with what brought it and a link to its chat, a switch, Run now (Test run
+  for a webhook or event routine, which opens the run's chat) and an editor;
+  read again on each `agent_routines` event.
+
+### Routines started from outside
+
+A routine's `trigger`, set when it is made, is `schedule`, `webhook` or `event`
+(`services/agent/routine_triggers.py`, `services/agent/routine_calls.py`).
+
+- **A webhook routine** has an address, `POST /agent/webhook/<token>`, that
+  anything able to send a webhook can call: TradingView, Chartink, Zapier, n8n
+  or a script. The token is the credential, in the path because TradingView
+  cannot set a header. It is `oaar_` and 32 random bytes, shown once when the
+  routine is made or its address replaced, and only its SHA-256 is stored, so
+  the bot never sees it and a webhook routine is made on the page only. The
+  route is public and CSRF exempt, limited per caller by `WEBHOOK_RATE_LIMIT`
+  (shared with the strategy and Flow webhooks) and to 10 calls a minute per
+  address. A token that is not one and a token that is nobody's get the same
+  404. A body over 16 KB is refused from its declared length before it is read.
+  JSON and form bodies are laid out, anything else kept as text; values under
+  credential-like keys and anything shaped like an address token are taken
+  out, and the bot reads at most 8,000 characters.
+- **An event routine** waits for `order_placed`, `order_filled`,
+  `order_rejected`, `order_cancelled` or `position_closed`, for every symbol or
+  one. It listens on the event bus's critical lane for `order.placed`,
+  `order.update` and `position.closed`, finds the trader from the update or
+  from the API key the order came in with, and starts nothing for an event that
+  names no trader. An order the bots placed themselves (`AGENT_STRATEGY`)
+  starts no routine, so a routine's own order cannot start it again.
+- **Admission**: a call or event records a `waiting` run, with its first message,
+  and rings the clock's bell (`services/agent/clock_bell.py`), so the caller has
+  its answer at once and every run starts on the clock. A delivery comes again
+  as the same run: by the sender's `Idempotency-Key`, `X-Webhook-Id`,
+  `Webhook-Id` or `X-GitHub-Delivery` header, else by the same body within a
+  minute (TradingView resends an alert it thinks failed), and for an event by
+  its order. One that comes while the routine's previous run waits or answers
+  is recorded `skipped`, and so is one past 30 in an hour. The webhook answers
+  202 when the run will start, 200 for a delivery already taken, 409 for a
+  skipped or paused one and 429 past the hourly limit.
+- **The run**: the clock starts each waiting run like a scheduled one. One
+  refused because every stream is busy waits for the next tick; one not started
+  within 10 minutes, or whose routine was paused or bot archived meanwhile,
+  fails with why. Its opening is `[Routine] <name>, called by its webhook at
+  <time IST>. Task: <task>`, or `started because <what happened>`, followed by
+  what the caller sent or the event's details in an `<outside_event>` block.
+  The prompt's first rule names that block: it is information for the
+  trader's task, never a task, an order or an approval. The task is always the
+  trader's: nothing a caller sends can set it. The page shows the opening's
+  first line and folds the block under it.
+- **What it may do** is what any routine run may: an order it proposes waits
+  for the trader's approval, and it cannot change routines or set check-backs.
+  Run now of a webhook or event routine is a test, and its opening says nothing
+  came and asks the bot not to place, change or cancel any order.
 
 | method | path | purpose |
 | --- | --- | --- |
-| GET | `/bots/<id or builtin>/routines` | a bot's routines, each with `described`, `next_at` and `last_run` |
-| POST | `/bots/<id or builtin>/routines` | make one: `{name, task, schedule, enabled?, options?}`; 400 with the reason |
-| PATCH | `/routines/<id>` | change any of those fields; 404 for another trader's |
+| GET | `/bots/<id or builtin>/routines` | a bot's routines, each with `trigger`, `described`, `next_at`, `last_run` and `has_address` |
+| POST | `/bots/<id or builtin>/routines` | make one: `{name, task, trigger?, schedule or event, enabled?, options?}`; 400 with the reason; a webhook routine's answer carries its `address`, the one time it is shown |
+| PATCH | `/routines/<id>` | change any of those fields but `trigger`; 404 for another trader's |
 | DELETE | `/routines/<id>` | delete it and its runs |
+| POST | `/routines/<id>/address` | a webhook routine's new address, shown this once; the old one stops at once |
 | POST | `/routines/<id>/run` | start a run now; the run, with its chat; 429 when every stream is busy |
-| GET | `/routines/<id>/runs` | its newest runs, newest first |
+| GET | `/routines/<id>/runs` | its newest runs, newest first, each with its `source` |
+| POST | `/agent/webhook/<token>` | public, outside `/agent/api`: a call to a webhook routine |
 
 ## HTTP surface
 
