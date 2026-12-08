@@ -68,7 +68,11 @@ class Messenger(Protocol):
         """Show the trader the bot is working, for the next few seconds."""
 
     def ask(self, text: str, token: str, can_approve: bool) -> None:
-        """Send ``text`` with Deny, and Approve when ``can_approve``, both carrying ``token``."""
+        """Send all of ``text``, in parts when it is long, then Deny, and Approve when
+        ``can_approve``, both carrying ``token``.
+
+        SECURITY: Approve approves every call ``text`` names, so no part of it is cut.
+        """
 
 
 @dataclass(frozen=True)

@@ -1141,6 +1141,23 @@ class TestTelegramMessages:
         )
         assert telegram_chat.switch_reply("9", "9", "agent:bot:builtin") == telegram_chat.NOT_PAIRED
 
+    def test_a_long_offer_is_sent_whole_with_its_buttons_on_the_last_part(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        posted: list[tuple[str, dict[str, Any]]] = []
+        monkeypatch.setattr(telegram_chat, "_bot_token", lambda: "123:abc")
+        calls = "\n".join(f"Send this to a connector: {n} " + "z" * 1361 for n in range(4))
+        offer = chat_bridge.ASKS.format(what=calls)
+
+        telegram_chat.TelegramMessenger("42", telegram_api(posted)).ask(offer, "tok", True)
+
+        texts = [payload["text"] for _url, payload in posted]
+        assert len(texts) > 1 and all(len(text) <= telegram_chat.MESSAGE_CHARS for text in texts)
+        assert "\n".join(texts) == offer
+        assert [("reply_markup" in payload) for _url, payload in posted] == [False] * (
+            len(texts) - 1
+        ) + [True]
+
     def test_the_messenger_offers_approve_and_deny(self, monkeypatch: pytest.MonkeyPatch) -> None:
         posted: list[tuple[str, dict[str, Any]]] = []
         monkeypatch.setattr(telegram_chat, "_bot_token", lambda: "123:abc")

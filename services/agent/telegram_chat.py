@@ -139,11 +139,14 @@ class TelegramMessenger:
     def ask(self, text: str, token: str, can_approve: bool) -> None:
         approve = {"text": "Approve", "callback_data": f"{APPROVE_PREFIX}{token}"}
         deny = {"text": "Deny", "callback_data": f"{DENY_PREFIX}{token}"}
+        *before, last = pieces(text) or [""]
+        for piece in before:
+            self._call("sendMessage", {"chat_id": self.chat_id, "text": piece})
         self._call(
             "sendMessage",
             {
                 "chat_id": self.chat_id,
-                "text": text[:MESSAGE_CHARS],
+                "text": last,
                 "reply_markup": {"inline_keyboard": [[approve, deny] if can_approve else [deny]]},
             },
         )
