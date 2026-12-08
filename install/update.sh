@@ -744,7 +744,7 @@ if [ "$SERVER_MODE" = true ]; then
     # Every edit is backed up and nginx -t must pass before the backup is
     # discarded; otherwise all touched files are restored.
     harden_nginx_webhook_logs() {
-        local backup_dir manifest conf temp_file backup_file changed=0 index=0
+        local backup_dir manifest conf temp_file backup_file changed=0 index=0 guarded=0
         backup_dir=$(mktemp -d /tmp/openalgo-nginx-log-guard-XXXXXX) || return 1
         manifest="$backup_dir/manifest"
         : > "$manifest"
@@ -764,7 +764,12 @@ if [ "$SERVER_MODE" = true ]; then
         for conf in /etc/nginx/sites-available/* /etc/nginx/conf.d/*.conf; do
             [ -f "$conf" ] || continue
             grep -q 'unix:.*\.sock\|openalgo\|gunicorn' "$conf" 2>/dev/null || continue
-            grep -q 'OPENALGO_WEBHOOK_LOG_GUARD' "$conf" 2>/dev/null && continue
+            guarded=0
+            if grep -q 'OPENALGO_WEBHOOK_LOG_GUARD' "$conf" 2>/dev/null; then
+                # A guard without /agent/webhook/ is widened in place.
+                grep -qF '^/(strategy|flow|chartink)/webhook/' "$conf" 2>/dev/null || continue
+                guarded=1
+            fi
 
             index=$((index + 1))
             backup_file="$backup_dir/config-$index"
@@ -776,11 +781,17 @@ if [ "$SERVER_MODE" = true ]; then
             }
             printf '%s\t%s\n' "$conf" "$backup_file" >> "$manifest"
 
-            awk '
+            if [ "$guarded" -eq 1 ]; then
+                sed 's#\^/(strategy|flow|chartink)/webhook/#^/(strategy|flow|chartink|agent)/webhook/#g' "$conf" > "$temp_file" || {
+                    restore_nginx_log_guard_backups
+                    cleanup_nginx_log_guard_temp
+                    return 1
+                }
+            elif ! awk '
                 function emit_guard(indent) {
                     print indent "# OPENALGO_WEBHOOK_LOG_GUARD: URL credentials never enter nginx access logs."
                     print indent "set $openalgo_loggable 1;"
-                    print indent "if ($uri ~ ^/(strategy|flow|chartink)/webhook/) {"
+                    print indent "if ($uri ~ ^/(strategy|flow|chartink|agent)/webhook/) {"
                     print indent "    set $openalgo_loggable 0;"
                     print indent "}"
                     print indent "access_log /var/log/nginx/openalgo_access.log combined if=$openalgo_loggable;"
@@ -804,11 +815,11 @@ if [ "$SERVER_MODE" = true ]; then
                         emit_guard(substr(line, 1, RLENGTH))
                     }
                 }
-            ' "$conf" > "$temp_file" || {
+            ' "$conf" > "$temp_file"; then
                 restore_nginx_log_guard_backups
                 cleanup_nginx_log_guard_temp
                 return 1
-            }
+            fi
             sudo cp "$temp_file" "$conf" || {
                 restore_nginx_log_guard_backups
                 cleanup_nginx_log_guard_temp

@@ -41,6 +41,7 @@ import functools
 import ipaddress
 import json
 import math
+import os
 import re
 import time
 import uuid
@@ -95,7 +96,9 @@ from services.agent import (
     prompts,
     providers,
     quick_model,
+    routine_calls,
     routine_schedule,
+    routine_triggers,
     routines,
     spend_cap,
     turn_context,
@@ -178,7 +181,26 @@ _import_limit = limiter.shared_limit(CHATGPT_IMPORT_RATE_LIMIT, scope="agent_cha
 #: Views app.py exempts from CSRF. The ChatGPT sign-in tool runs on the
 #: trader's own computer with no OpenAlgo session; the single-use import code
 #: is its credential.
-CSRF_EXEMPT_VIEWS = ("agent_bp.chatgpt_import",)
+CSRF_EXEMPT_VIEWS = ("agent_bp.chatgpt_import", "agent_bp.routine_webhook")
+
+#: Calls to routine webhooks, per caller. The same variable and default the
+#: strategy and Flow webhooks read, so one tuned budget covers all three.
+WEBHOOK_RATE_LIMIT = os.getenv("WEBHOOK_RATE_LIMIT", "100 per minute")
+#: Calls to one routine's address, whoever makes them: each one can start a
+#: model turn.
+ROUTINE_ADDRESS_RATE_LIMIT = "10 per minute"
+
+
+def _routine_address_key() -> str:
+    """Rate-limit key naming the address, hashed so the limiter never holds a token."""
+    token = (request.view_args or {}).get("token") or ""
+    return "agent-routine-webhook:" + routine_triggers.digest(str(token))
+
+
+_webhook_caller_limit = limiter.shared_limit(WEBHOOK_RATE_LIMIT, scope="agent_webhook_caller")
+_routine_address_limit = limiter.shared_limit(
+    ROUTINE_ADDRESS_RATE_LIMIT, scope="agent_routine_address", key_func=_routine_address_key
+)
 
 #: The largest ChatGPT sign-in upload. A credential record is a few kilobytes.
 MAX_CHATGPT_IMPORT_BYTES = 65_536
@@ -3550,17 +3572,15 @@ def _routine_bot(username: str, bot_ref: str):
 
 
 def _routine_view(routine: dict, username: str) -> dict:
-    """A routine with its schedule in words, its next time and its newest run."""
-    schedule = routine_schedule.checked(routine["schedule"])
-    upcoming = (
-        routine_schedule.upcoming(schedule, routines.utcnow(), routines.trading_day)
-        if routine["enabled"]
-        else []
-    )
+    """A routine with its trigger in words, its next time and its newest run."""
+    upcoming = []
+    if routine["trigger"] == "schedule" and routine["enabled"]:
+        schedule = routine_schedule.checked(routine["schedule"])
+        upcoming = routine_schedule.upcoming(schedule, routines.utcnow(), routines.trading_day)
     newest = agent_db.routine_runs(routine["id"], username, limit=1) or []
     return {
         **routine,
-        "described": routine_schedule.describe(schedule),
+        "described": routines.described(routine),
         "next_at": upcoming[0].replace(tzinfo=UTC).isoformat() if upcoming else None,
         "last_run": newest[0] if newest else None,
     }
@@ -3592,7 +3612,10 @@ def list_bot_routines(bot_ref: str):
 @check_session_validity
 @_api_limit
 def create_bot_routine(bot_ref: str):
-    """Make a routine for a bot: ``{name, task, schedule, enabled?, options?}``."""
+    """Make a routine for a bot: ``{name, task, trigger?, schedule or event, enabled?, options?}``.
+
+    A webhook routine's answer carries its ``address``, the one time it is shown.
+    """
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
@@ -3603,23 +3626,32 @@ def create_bot_routine(bot_ref: str):
         values = routines.checked(_routine_body(), creating=True)
     except routines.RoutineRefusal as refusal:
         return _error(str(refusal), 400)
+    token = routine_triggers.new_token() if values["trigger"] == "webhook" else None
+    if token is not None:
+        values["webhook_hash"] = routine_triggers.digest(token)
     made, message = agent_db.create_routine(username, bot_id, _typed_task(values))
     if made is None:
         return _error(message or "Could not store the routine", 400)
     agent_events.routines_changed()
-    return _ok({"data": _routine_view(made, username)}, 201)
+    view = _routine_view(made, username)
+    if token is not None:
+        view["address"] = routine_triggers.address(token)
+    return _ok({"data": view}, 201)
 
 
 @agent_bp.route("/api/routines/<int:routine_id>", methods=["PATCH"])
 @check_session_validity
 @_api_limit
 def change_routine(routine_id: int):
-    """Change a routine's name, task, schedule, switch or options."""
+    """Change a routine's name, task, schedule or event, switch or options."""
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
+    stored = agent_db.get_routine(routine_id, username)
+    if stored is None:
+        return _error(agent_db.ROUTINE_NOT_FOUND, 404)
     try:
-        values = routines.checked(_routine_body(), creating=False)
+        values = routines.checked(_routine_body(), creating=False, trigger=stored["trigger"])
     except routines.RoutineRefusal as refusal:
         return _error(str(refusal), 400)
     changed, message = agent_db.update_routine(routine_id, username, _typed_task(values))
@@ -3643,6 +3675,52 @@ def remove_routine(routine_id: int):
         return _error(message or "Could not delete the routine", 404 if missing else 500)
     agent_events.routines_changed()
     return _ok()
+
+
+@agent_bp.route("/api/routines/<int:routine_id>/address", methods=["POST"])
+@check_session_validity
+@_api_limit
+def replace_routine_address(routine_id: int):
+    """Give a webhook routine a new address, shown this once; the old one stops at once."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    token = routine_triggers.new_token()
+    done, message = agent_db.set_routine_webhook(
+        routine_id, username, routine_triggers.digest(token)
+    )
+    if not done:
+        missing = message == agent_db.ROUTINE_NOT_FOUND
+        return _error(message or "Could not replace the address", 404 if missing else 400)
+    agent_events.routines_changed()
+    return _ok({"data": {"address": routine_triggers.address(token)}})
+
+
+@agent_bp.route("/webhook/<token>", methods=["POST"])
+@_webhook_caller_limit
+@_routine_address_limit
+def routine_webhook(token: str):
+    """Start a webhook routine's run. Public and CSRF exempt: the token in the address is the credential.
+
+    An oversized body is refused from its declared length before it is read.
+    The answer never waits for the run: 202 when it will start, 200 for a
+    delivery already taken, 409 or 429 when it was skipped.
+    """
+    declared = request.content_length
+    if declared is not None and declared > routine_triggers.MAX_BODY_BYTES:
+        return jsonify(
+            {
+                "status": "error",
+                "message": f"The body is larger than {routine_triggers.MAX_BODY_BYTES} bytes.",
+            }
+        ), 413
+    body, status = routine_calls.handle_webhook(
+        token,
+        request.get_data(cache=False),
+        request.content_type or "",
+        request.headers,
+    )
+    return jsonify(body), status
 
 
 @agent_bp.route("/api/routines/<int:routine_id>/run", methods=["POST"])
