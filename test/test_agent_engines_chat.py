@@ -1419,9 +1419,23 @@ def test_with_only_an_engine_the_chat_opens_and_other_surfaces_say_why(client, e
     assert status == 200 and parse(text)[-1]["reason"] == "stop"
 
 
+def answer_from_a_chat_app(app, conversation_id: int) -> list[dict]:
+    with app.app_context():
+        followed = agent_routes.start_channel_turn(USER, conversation_id, "Is NIFTY up?", False)
+        assert followed.start.started is True and followed.frames is not None
+        text = "".join(c.decode() if isinstance(c, bytes) else c for c in followed.frames)
+        followed.frames.close()  # type: ignore[attr-defined]
+    return parse(text)
+
+
+def newest_chat_model() -> int | None:
+    return agent_db.list_conversations(USER)[0]["model_id"]
+
+
 def test_a_chat_with_no_model_of_its_own_runs_on_the_last_pick_and_keeps_it(
     app, client, engines, ready
 ):
+    opus = add_model(client, "claude-opus-5-5")
     assert send(client, ready["id"])[0] == 200
 
     status, _response, text = send(client, None)
@@ -1430,14 +1444,44 @@ def test_a_chat_with_no_model_of_its_own_runs_on_the_last_pick_and_keeps_it(
 
     from_app, _failure = agent_db.create_conversation(USER, title="From a chat app")
     assert from_app is not None
-    with app.app_context():
-        followed = agent_routes.start_channel_turn(USER, from_app["id"], "Is NIFTY up?", False)
-        assert followed.start.started is True and followed.frames is not None
-        text = "".join(c.decode() if isinstance(c, bytes) else c for c in followed.frames)
-        followed.frames.close()
-    assert parse(text)[-1]["reason"] == "stop"
+    assert answer_from_a_chat_app(app, from_app["id"])[-1]["reason"] == "stop"
     kept = agent_db.get_conversation(from_app["id"], USER)
     assert kept is not None and kept.model_id == ready["id"]
+
+    assert send(client, opus["id"])[0] == 200
+    assert answer_from_a_chat_app(app, from_app["id"])[-1]["reason"] == "stop"
+    assert send(client, None)[0] == 200
+    assert newest_chat_model() == opus["id"]
+    kept = agent_db.get_conversation(from_app["id"], USER)
+    assert kept is not None and kept.model_id == ready["id"]
+
+
+def test_before_any_pick_is_kept_the_newest_chat_opened_on_an_engine_decides(
+    client, engines, ready
+):
+    opus = add_model(client, "claude-opus-5-5")
+    for model in (opus, ready):
+        opened, _failure = agent_db.create_conversation(USER, title="Earlier", model_id=model["id"])
+        assert opened is not None
+    assert agent_db.get_setting(agent_db.SETTING_LAST_PICKED_MODEL) is None
+
+    assert send(client, None)[0] == 200
+    assert newest_chat_model() == ready["id"]
+
+
+def test_moving_a_chat_to_an_engine_model_is_a_pick(client, engines, ready):
+    opus = add_model(client, "claude-opus-5-5")
+    assert send(client, ready["id"])[0] == 200
+    assert send(client, ready["id"])[0] == 200
+    other, moved = (chat["id"] for chat in agent_db.list_conversations(USER))
+
+    status, body = ask(
+        client, "put", f"{API}/conversations/{moved}/model", {"model_id": opus["id"]}
+    )
+    assert status == 200, body
+    assert send(client, None, conversation_id=other)[0] == 200
+    assert send(client, None)[0] == 200
+    assert newest_chat_model() == opus["id"]
 
 
 def test_an_engine_row_that_fails_its_test_leaves_the_install_not_configured(

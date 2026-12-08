@@ -2991,6 +2991,7 @@ def set_conversation_model(conversation_id: int):
     updated, message = agent_db.set_conversation_model(conversation_id, username, model_id)
     if updated is None:
         return _error(message or "Could not change the conversation's model", 500)
+    _remember_pick(model_id)
     return _ok({"data": updated})
 
 
@@ -5873,21 +5874,32 @@ def _archived(bot: bots.Bot):
     return _error(bots.archived_refusal(bot), 409, {"kind": "config"})
 
 
+def _remember_pick(model_id: Any) -> None:
+    """Keep the engine row the trader opened a chat on or moved one to as the last pick."""
+    row = engine_chat.engine_row(model_id) if model_id not in (None, "") else None
+    if row is None:
+        return
+    if agent_db.get_setting(agent_db.SETTING_LAST_PICKED_MODEL) != str(row.id):
+        agent_db.set_setting(agent_db.SETTING_LAST_PICKED_MODEL, str(row.id))
+
+
 def _last_pick(username: str, conversation: Mapping[str, Any] | None) -> int | None:
     """The engine row a chat turn with no model of its own runs on while no API model
-    is the default: the model of the trader's newest conversation that has one.
+    is the default: the last pick in the Agent chat (:func:`_remember_pick`), and
+    before any is kept, the model of the newest conversation opened on one.
 
-    A chat app's chat and a routine's run follow the last pick in the Agent chat
-    this way, and the conversation keeps it, so a later pick of another engine
-    does not move a conversation the first engine has already answered in.
+    A chat app's chat and a routine's run follow the last pick this way, and the
+    conversation keeps it, so a later pick of another engine does not move a
+    conversation the first engine has already answered in.
     """
     if agent_db.is_configured():
         return None
+    kept = agent_db.get_setting(agent_db.SETTING_LAST_PICKED_MODEL)
     picked = next(
         (
-            model_id
-            for model_id in agent_db.chat_models_newest_first(username)
-            if engine_chat.engine_row(model_id) is not None
+            row.id
+            for model_id in [kept, *agent_db.chat_models_newest_first(username)]
+            if model_id is not None and (row := engine_chat.engine_row(model_id)) is not None
         ),
         None,
     )
@@ -5951,6 +5963,8 @@ def _turn_bot(username: str, body: dict, surface: str):
         own = picked if conversation is None else None
         return _TurnBot(bot, picked, own, username=username, setup=setup), None
     own = _whole(asked) if conversation is None else None
+    if own is not None:
+        _remember_pick(own)
     own_model = own if own != bot.model_id else None
     return _TurnBot(bot, asked, own_model, username=username, setup=setup), None
 
