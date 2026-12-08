@@ -1,13 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { builtinConnector, customConnector, moduleConnector } from '@/test/mcpFixtures'
 import {
+  cancelMcpSignIn,
   connectorLogoPath,
   createMcpConnector,
   deleteMcpConnector,
   getMcpConnectors,
+  getMcpSignInStatus,
   mcpErrorMessage,
   normalizeConnector,
   patchMcpConnector,
+  signInPageLink,
+  signOutMcpConnector,
+  startMcpSignIn,
   testMcpConnector,
   updateMcpConnector,
 } from './agentMcp'
@@ -115,6 +120,15 @@ describe('connector routes', () => {
 })
 
 describe('normalizeConnector', () => {
+  it('reads a sign-in state, and null for anything else', () => {
+    for (const state of ['none', 'needs_sign_in', 'signed_in'] as const) {
+      expect(normalizeConnector(customConnector({ oauth: { state } }))?.oauth).toEqual({ state })
+    }
+    expect(normalizeConnector({ key: 'acme', oauth: { state: 'odd' } })?.oauth).toBeNull()
+    expect(normalizeConnector({ key: 'acme', oauth: 'signed_in' })?.oauth).toBeNull()
+    expect(normalizeConnector({ key: 'acme' })?.oauth).toBeNull()
+  })
+
   it('reads a builtin flag as builtin whatever the source says', () => {
     expect(
       normalizeConnector({ key: 'nse_bhavcopy', builtin: true, source: 'module' })?.source
@@ -172,6 +186,70 @@ describe('normalizeConnector', () => {
       normalizeConnector({ ...builtinConnector(), has_logo: true, module_slug: 'nse' })?.has_logo
     ).toBe(false)
     expect(normalizeConnector(moduleConnector())?.has_logo).toBe(true)
+  })
+})
+
+describe('sign-in routes', () => {
+  const waiting = {
+    flow_id: 'f1',
+    state: 'waiting',
+    authorization_url: 'https://auth.fal.example/authorize?client_id=c1',
+    expires_at: '2026-12-08T10:05:00+00:00',
+    message: null,
+  }
+
+  it('starts, polls and cancels a sign-in by key and flow', async () => {
+    client.post.mockResolvedValue({ data: { status: 'success', data: waiting } })
+    client.get.mockResolvedValue({ data: { status: 'success', data: waiting } })
+    client.delete.mockResolvedValue({
+      data: {
+        status: 'success',
+        data: { ...waiting, state: 'cancelled', authorization_url: null },
+      },
+    })
+
+    expect(await startMcpSignIn('fal')).toEqual(waiting)
+    expect(client.post).toHaveBeenCalledWith('/agent/api/mcp/servers/fal/sign-in')
+    expect(await getMcpSignInStatus('fal', 'f1')).toEqual(waiting)
+    expect(client.get).toHaveBeenCalledWith('/agent/api/mcp/servers/fal/sign-in/f1')
+    expect((await cancelMcpSignIn('fal', 'f1')).state).toBe('cancelled')
+    expect(client.delete).toHaveBeenCalledWith('/agent/api/mcp/servers/fal/sign-in/f1')
+  })
+
+  it('signs a connector out and reads the row back', async () => {
+    const row = customConnector({ headers: [], oauth: { state: 'needs_sign_in' } })
+    client.post.mockResolvedValue({ data: { status: 'success', data: row } })
+
+    expect(await signOutMcpConnector('acme')).toEqual(row)
+    expect(client.post).toHaveBeenCalledWith('/agent/api/mcp/servers/acme/sign-out')
+  })
+
+  it('drops a sign-in page it would not open, and reads an unknown state as failed', async () => {
+    client.post.mockResolvedValue({
+      data: {
+        status: 'success',
+        data: { ...waiting, state: 'odd', authorization_url: 'javascript:alert(1)' },
+      },
+    })
+
+    const started = await startMcpSignIn('fal')
+    expect(started.state).toBe('failed')
+    expect(started.authorization_url).toBeNull()
+  })
+
+  it.each([
+    ['https://auth.fal.example/authorize?x=1', 'https://auth.fal.example/authorize?x=1'],
+    ['http://127.0.0.1:8123/authorize', 'http://127.0.0.1:8123/authorize'],
+    ['http://localhost/authorize', 'http://localhost/authorize'],
+    ['http://[::1]:9/authorize', 'http://[::1]:9/authorize'],
+    ['http://auth.fal.example/authorize', null],
+    ['https://user:pw@auth.fal.example/authorize', null],
+    ['javascript:alert(1)', null],
+    ['data:text/html,hi', null],
+    ['not a url', null],
+    ['', null],
+  ])('opens %s as %s', (value, expected) => {
+    expect(signInPageLink(value)).toBe(expected)
   })
 })
 

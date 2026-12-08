@@ -20,6 +20,38 @@ fix, live in [docs/releases](releases/).
   Run now, and any webhook or event routine. Changing the routine's task or
   schedule from a chat turns trading on its own off until you turn it back on.
 
+### Agent connectors: sign in to MCP servers that use OAuth
+
+- **A connector whose server asks you to sign in can now be added.** When
+  Test finds that the server needs a sign-in, the connector says "Needs
+  sign-in" and offers Sign in. Its sign-in page opens in a new tab; when you
+  come back, OpenAlgo tests the connector again and lists its tools.
+- **The sign-in stays on this server.** OpenAlgo registers itself with the
+  server's sign-in service, keeps the tokens encrypted like your header
+  values, renews them before they expire, and sends them with every call to
+  that connector. If the server refuses to renew, refuses a token it has just
+  renewed, or answers a renewal in a way OpenAlgo cannot read, the connector
+  says "Needs sign-in" again. Two calls refused at the same moment share one
+  renewal, and a renewal that fails because the server is busy is simply
+  tried again on the next refusal; neither ends the sign-in.
+- **A sign-in reaches only the addresses it may.** Every address a server's
+  sign-in documents name is checked by what it resolves to when OpenAlgo
+  connects, and is connected to at that checked address. A connector on the
+  internet cannot send OpenAlgo to this computer or your private network.
+  Sign-in requests do not use an HTTP proxy.
+- **Sign out** forgets the sign-in, and asks the server to withdraw it when
+  the server offers that. Deleting the connector, changing its address or
+  saving a key header for it also forgets the sign-in.
+- **Connectors that need no sign-in work as before.** OpenAlgo looks for a
+  sign-in only when the server itself refuses a request, and never for a
+  connector you saved with a key or token header such as `X-Api-Key` or
+  `Authorization`.
+- **Not yet covered:** a server that only signs in apps registered with it in
+  advance, or that identifies apps by a client ID metadata document, is
+  refused with a sentence saying so; add its token as a header instead. The
+  sign-in returns to the address in `HOST_SERVER` (or to OpenAlgo on this
+  computer), so open OpenAlgo at that address before pressing Sign in.
+
 ### Agent: WhatsApp, Telegram and routines answer on the model you last picked
 
 - **With only Claude Code or Codex as your models**, a message from WhatsApp

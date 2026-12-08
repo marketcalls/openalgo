@@ -59,6 +59,7 @@ __all__ = [
     "connectors",
     "connectors_for_surface",
     "invalidate",
+    "is_credential_header",
     "is_loopback_host",
     "registered_servers",
     "server_by_key",
@@ -90,6 +91,20 @@ CACHE_TTL_S = 30.0
 #: Seconds a caller waits for a load another caller started before loading
 #: itself. The load is a short database read, so this only guards a stuck one.
 FLIGHT_WAIT_S = 10.0
+
+
+_CREDENTIAL_HEADER = re.compile(
+    r"authorization|key|token|auth|secret|session|cookie|password|signature|credential",
+    re.IGNORECASE,
+)
+
+
+def is_credential_header(name: str) -> bool:
+    """Whether a header the trader saved is how they sign in to the server, such as ``X-Api-Key``.
+
+    A connector that sends one is never switched to an OAuth sign-in.
+    """
+    return _CREDENTIAL_HEADER.search(str(name)) is not None
 
 
 def is_loopback_host(host: str | None) -> bool:
@@ -146,6 +161,9 @@ class McpServerSpec:
         revision: The row's ``config_rev``, so a changed header value builds a
             new client.
         max_tools: Most tools offered; a longer listing is cut.
+        oauth: The connector may sign in with OAuth: a custom connector whose
+            trader saved no header that signs in (:func:`is_credential_header`).
+            It still sends nothing new until its own server answers 401.
     """
 
     key: str
@@ -172,6 +190,7 @@ class McpServerSpec:
     header_names: tuple[str, ...] = ()
     revision: int = 0
     max_tools: int = MAX_TOOLS
+    oauth: bool = False
 
     def __post_init__(self) -> None:
         """Reject a spec that would fail at call time instead of at build time.
@@ -389,6 +408,7 @@ def _custom_connectors(rows: Any, taken: set[str], modules: Any) -> list[Connect
                 loopback_http=True,
                 header_names=row.header_names,
                 revision=row.config_rev,
+                oauth=not any(is_credential_header(name) for name in row.header_names),
             )
         except ValueError as exc:
             logger.warning("MCP connector %s was not loaded: %s", row.key, exc)

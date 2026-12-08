@@ -22,7 +22,9 @@ Security invariants
 * Any change to a custom row's address or headers, or to a module row's key,
   moves ``config_rev`` and so retires the test that passed before it. A test
   result is recorded only against the revision it started on.
-* Deleting a row deletes every secret under its key.
+* Deleting a row deletes every secret under its key, its OAuth sign-in
+  included. Changing a custom row's address, or saving a header for it that
+  signs in, forgets its sign-in.
 """
 
 from __future__ import annotations
@@ -50,6 +52,7 @@ from services.agent.mcp.registry import (
     SOURCE_BUILTIN,
     SOURCE_CUSTOM,
     SOURCE_MODULE,
+    is_credential_header,
     is_loopback_host,
 )
 from utils.logging import get_logger
@@ -569,6 +572,18 @@ def _drop_all_secrets(session: Any, key: str) -> None:
     ).delete(synchronize_session=False)
 
 
+def _forget_sign_in(key: str) -> None:
+    """Stage the deletion of connector ``key``'s OAuth sign-in, cancelling one in flight first."""
+    from services.agent.mcp import oauth, oauth_store
+
+    oauth.forget(key)
+    session = agent_db.db_session
+    held = session.query(agent_db.AgSecret.name).filter(
+        agent_db.AgSecret.name.startswith(oauth_store.row_prefix(key), autoescape=True)
+    )
+    _drop_secrets(session, [name for (name,) in held.all()])
+
+
 def _commit(action: str, key: str) -> None:
     session = agent_db.db_session
     try:
@@ -750,6 +765,10 @@ def update_custom(
     clean_use_for = _line(use_for, "note on when to use it", MAX_USE_FOR_CHARS)
     saved = _strings(model.header_names)
     checked_headers = _check_headers(headers, saved=saved)
+    if checked_url != (model.url or "") or any(
+        is_credential_header(name) for name in checked_headers
+    ):
+        _forget_sign_in(model.key)
 
     session = agent_db.db_session
     kept_lower = {name.lower() for name in checked_headers}
@@ -799,6 +818,9 @@ def delete_custom(key: str) -> None:
     model = _require_custom(str(key), "deleted")
     session = agent_db.db_session
     connector_key = model.key
+    from services.agent.mcp import oauth
+
+    oauth.forget(connector_key)
     session.delete(model)
     _drop_all_secrets(session, connector_key)
     _commit("delete", connector_key)

@@ -33,6 +33,7 @@ export function builtinConnector(overrides: Partial<McpConnector> = {}): McpConn
     last_tested_at: null,
     last_test_message: null,
     test_current: false,
+    oauth: null,
     ...overrides,
   }
 }
@@ -82,6 +83,7 @@ export function moduleConnector(overrides: Partial<McpConnector> = {}): McpConne
     last_tested_at: null,
     last_test_message: null,
     test_current: false,
+    oauth: null,
     ...overrides,
   }
 }
@@ -112,6 +114,7 @@ export function customConnector(overrides: Partial<McpConnector> = {}): McpConne
     last_tested_at: null,
     last_test_message: null,
     test_current: false,
+    oauth: null,
     ...overrides,
   }
 }

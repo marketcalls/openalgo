@@ -1,0 +1,1031 @@
+"""OAuth sign-in for custom MCP connectors.
+
+A custom connector the trader saved without a header that signs in (such as
+``Authorization`` or ``X-Api-Key``) may sign in to its server: OpenAlgo finds the server's authorization server
+(:mod:`~services.agent.mcp.oauth_discovery`), registers itself there (RFC
+7591), sends the browser to sign in with PKCE S256, a ``state`` and the RFC
+8707 ``resource``, and takes the code back on
+``/agent/mcp/oauth/callback``. The tokens are kept sealed
+(:mod:`~services.agent.mcp.oauth_store`) and sent as ``Authorization: Bearer``
+on every request to that connector, renewed shortly before they expire and
+once when the server refuses one.
+
+Security invariants
+-------------------
+
+* A connector that never answers 401 is never asked anything new: no
+  discovery, no registration, no header, nothing stored.
+* A connector with a header of its own that signs in never signs in here,
+  and a bearer token never replaces a header the trader saved.
+* A sign-in belongs to the browser session that started it. Its callback is
+  accepted once, only from that session, only with the flow's ``state``
+  (compared in constant time), single-valued parameters and, when present, the
+  issuer's own ``iss``.
+* A refresh token already sent is never sent again: the mark is saved before
+  the request leaves, and cleared only when the server provably did not spend
+  it. A server that rotates refresh tokens revokes the whole grant when it
+  sees one twice.
+* Tokens, codes, verifiers and client secrets are never logged and never
+  returned to the browser.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import re
+import secrets
+import time
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
+from typing import Any
+from urllib.parse import parse_qsl, quote_plus, urlencode, urlsplit, urlunsplit
+
+from services.agent.mcp import oauth_discovery, oauth_http, oauth_store
+from services.agent.mcp.oauth_discovery import AuthMetadata
+from services.agent.mcp.oauth_http import NoAnswer, NotSent
+from services.agent.mcp.oauth_store import (
+    NEEDS_SIGN_IN,
+    SIGNED_IN,
+    Record,
+    StoreUnavailable,
+    Tokens,
+)
+from utils import real_threading
+from utils.keyed_locks import KeyedLocks, LockBusy
+from utils.logging import get_logger
+
+logger = get_logger(__name__)
+
+__all__ = [
+    "CALLBACK_PATH",
+    "STATE_NEEDS_SIGN_IN",
+    "STATE_NONE",
+    "STATE_SIGNED_IN",
+    "RenewUnavailable",
+    "SignInError",
+    "SignInNeeded",
+    "access_token",
+    "auth_state",
+    "callback",
+    "callback_origin",
+    "cancel",
+    "discover",
+    "forget",
+    "needs_sign_in_after",
+    "on_hub",
+    "renewed_token_refused",
+    "require_sign_in",
+    "reset",
+    "sign_out",
+    "start",
+    "status",
+    "token_refused",
+]
+
+CALLBACK_PATH = "/agent/mcp/oauth/callback"
+
+#: The connector's sign-in as the settings page shows it.
+STATE_NONE = "none"
+STATE_NEEDS_SIGN_IN = "needs_sign_in"
+STATE_SIGNED_IN = "signed_in"
+
+WAITING = "waiting"
+SUCCEEDED = "succeeded"
+FAILED = "failed"
+CANCELLED = "cancelled"
+EXPIRED = "expired"
+
+REFRESHED = "refreshed"
+REJECTED = "rejected"
+ENDED = "expired"
+UNREACHABLE = "unreachable"
+
+FLOW_LIFETIME_S = 300.0
+REFRESH_MARGIN_S = 120.0
+REFUSED_RENEW_S = 60.0
+LOCK_WAIT_S = 15.0
+FLIGHT_WAIT_S = 30.0
+HUB_CALL_TIMEOUT_S = 60.0
+MAX_CODE_CHARS = 4096
+MAX_CHALLENGE_CHARS = 4096
+CLIENT_NAME = "OpenAlgo"
+
+_TOKEN_CHARS = re.compile(r"[\x21-\x7e]{1,16384}")
+_CLIENT_ID_CHARS = re.compile(r"[\x21-\x7e]{1,1024}")
+_BASIC = "client_secret_basic"
+_POST = "client_secret_post"
+_NONE = "none"
+
+NOT_OAUTH = "This server does not offer an OAuth sign-in. Add its token as a header instead."
+NO_REGISTRATION = (
+    "This server only signs in apps registered with it in advance, so OpenAlgo cannot sign "
+    "in to it. Add its token as a header instead."
+)
+NO_REGISTRATION_CIMD = (
+    "This server signs in apps by a published app ID (a client ID metadata document), which "
+    "OpenAlgo does not support yet."
+)
+UNREACHABLE_START = "Could not reach the sign-in server. Try again."
+FLOW_GONE = "This sign-in is no longer available in this browser. Start again."
+INVALID_CALLBACK = "Invalid sign-in callback. Return to OpenAlgo and try again."
+INVALID_OR_EXPIRED = "Invalid or expired sign-in. Return to OpenAlgo and try again."
+NOT_COMPLETED = "OpenAlgo could not complete this sign-in. Start again."
+SIGNED_IN_PAGE = "Signed in. You can close this tab and return to OpenAlgo."
+
+
+class SignInError(Exception):
+    """A sign-in step that was refused. ``str(exc)`` is a sentence for the trader.
+
+    Attributes:
+        status: The HTTP status a route answers with.
+    """
+
+    def __init__(self, message: str, status: int = 409) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+class SignInNeeded(Exception):
+    """The connector's sign-in has ended, or it was never completed."""
+
+
+class RenewUnavailable(Exception):
+    """The token has expired and its authorization server did not renew it now."""
+
+
+@dataclass(frozen=True)
+class _Client:
+    id: str
+    method: str = _NONE
+    secret: str | None = field(default=None, repr=False)
+    registered: bool = False
+
+
+@dataclass
+class _Flow:
+    key: str
+    url: str
+    owner: str = field(repr=False)
+    flow_id: str
+    state: str = field(repr=False)
+    verifier: str = field(repr=False)
+    redirect_uri: str
+    client: _Client
+    meta: AuthMetadata
+    expires_at: float
+    authorization_url: str | None = field(default=None, repr=False)
+    phase: str = WAITING
+    message: str | None = None
+    consumed: bool = False
+
+    def status(self) -> dict[str, Any]:
+        return {
+            "flow_id": self.flow_id,
+            "state": self.phase,
+            "authorization_url": self.authorization_url if self.phase == WAITING else None,
+            "expires_at": datetime.fromtimestamp(self.expires_at, UTC).isoformat(),
+            "message": self.message,
+        }
+
+
+@dataclass
+class _Starting:
+    owner: str = field(repr=False)
+    url: str
+    cancelled: bool = False
+
+
+@dataclass
+class _Flight:
+    done: Any = field(default_factory=real_threading.Event)
+    result: tuple[str | None, str | None] = (None, None)
+
+
+@dataclass(frozen=True)
+class _Renewal:
+    """A renewal a refusal forced: a digest of the access token it issued, and when."""
+
+    issued: str
+    at: float
+
+
+_lock = real_threading.Lock()
+_flows: dict[str, _Flow] = {}
+_starting: dict[str, _Starting] = {}
+_flights: dict[tuple[str, Record], _Flight] = {}
+_renewed_after_refusal: dict[str, _Renewal] = {}
+_write_locks = KeyedLocks(name="mcp-oauth")
+
+
+def _now() -> float:
+    return time.time()
+
+
+def _same(actual: str | None, expected: str | None) -> bool:
+    if not actual or not expected:
+        return False
+    return hmac.compare_digest(actual.encode("utf-8"), expected.encode("utf-8"))
+
+
+def reset() -> None:
+    """Forget every flow in memory. For tests."""
+    with _lock:
+        _flows.clear()
+        _starting.clear()
+        _flights.clear()
+        _renewed_after_refusal.clear()
+
+
+def _qualifying_origin(value: str | None) -> str | None:
+    """``value`` when it is an origin a sign-in may return to: https, or http to this computer."""
+    if not value:
+        return None
+    origin = oauth_discovery.origin_of(value)
+    if origin is None or value.rstrip("/").lower() != origin.lower():
+        return None
+    return origin if oauth_discovery.is_allowed_auth_url(origin) else None
+
+
+def callback_origin(browser_origin: str | None, configured: str | None) -> str | None:
+    """The origin a sign-in returns to.
+
+    Security invariant: the browser's own origin wins only when it is the
+    configured one or none is configured; a ``Host`` nobody vouched for never
+    names it.
+
+    Args:
+        browser_origin: The ``Origin`` the browser sent with its request, when
+            it names the host the request reached.
+        configured: ``HOST_SERVER``.
+
+    Returns:
+        ``scheme://host[:port]``, or None when there is no usable origin.
+    """
+    known = _qualifying_origin(configured)
+    proven = _qualifying_origin(browser_origin)
+    if proven is not None and (known is None or proven == known):
+        return proven
+    return known
+
+
+def _token_auth_method(methods: tuple[str, ...] | None, secret: str | None) -> str:
+    """RFC 8414 section 2: an absent list means ``client_secret_basic``."""
+    if not secret:
+        return _NONE
+    if methods is None or _BASIC in methods or _POST not in methods:
+        return _BASIC
+    return _POST
+
+
+def _registration_auth_method(methods: tuple[str, ...] | None) -> str:
+    """RFC 7591 section 2: a server whose list leaves out ``none`` cannot sign in a public client."""
+    if methods is None or _NONE in methods:
+        return _NONE
+    return _token_auth_method(methods, "requested")
+
+
+def _post_token(
+    url: str, fields: Mapping[str, str], client: _Client, connector_url: str
+) -> oauth_http.Answer:
+    form = dict(fields)
+    authorization = None
+    if client.method == _BASIC and client.secret:
+        # RFC 6749 section 2.3.1: the id and secret are form-encoded before Basic encoding.
+        pair = f"{quote_plus(client.id, safe='*')}:{quote_plus(client.secret, safe='*')}"
+        authorization = "Basic " + base64.b64encode(pair.encode("utf-8")).decode("ascii")
+    else:
+        form["client_id"] = client.id
+        if client.method == _POST and client.secret:
+            form["client_secret"] = client.secret
+    return oauth_http.post_form(url, form, connector_url=connector_url, authorization=authorization)
+
+
+def _record_client(record: Record) -> _Client | None:
+    if not record.client_id:
+        return None
+    if not record.token_auth:
+        return _Client(id=record.client_id)
+    if record.client_secret:
+        return _Client(id=record.client_id, method=record.token_auth, secret=record.client_secret)
+    return None
+
+
+def _resource(issuer: str | None, resource: str) -> dict[str, str]:
+    """RFC 8707 audience binding, left out where the authorization server refuses it."""
+    return {} if oauth_discovery.is_microsoft_identity_issuer(issuer) else {"resource": resource}
+
+
+def _tokens_from(body: Mapping[str, Any], previous: Tokens | None = None) -> Tokens | None:
+    access = body.get("access_token")
+    if not isinstance(access, str) or not _TOKEN_CHARS.fullmatch(access):
+        return None
+    refresh = body.get("refresh_token")
+    if not isinstance(refresh, str) or not _TOKEN_CHARS.fullmatch(refresh):
+        refresh = previous.refresh if previous else None
+    expires_in = body.get("expires_in")
+    expires_at = None
+    if isinstance(expires_in, (int, float)) and not isinstance(expires_in, bool) and expires_in > 0:
+        expires_at = _now() + float(expires_in)
+    scope = body.get("scope")
+    return Tokens(
+        access=access,
+        refresh=refresh,
+        expires_at=expires_at,
+        scope=scope if isinstance(scope, str) and len(scope) <= 4096 else None,
+    )
+
+
+def _revoke(
+    endpoint: str | None, token: str | None, client: _Client | None, connector_url: str
+) -> None:
+    """RFC 7009, best effort: a sign-in that is being forgotten is forgotten whatever the answer."""
+    if not endpoint or not token or client is None:
+        return
+    try:
+        _post_token(endpoint, {"token": token}, client, connector_url)
+    except (NotSent, NoAnswer):
+        logger.info("An MCP sign-in token could not be revoked; it was forgotten here")
+
+
+def _registration_refusal(answer: oauth_http.Answer) -> str:
+    description = answer.body.get("error_description")
+    reason = " ".join(description.split())[:300] if isinstance(description, str) else ""
+    retry_after = (answer.headers.get("retry-after") or "").strip()[:40]
+    wait = ""
+    if retry_after:
+        shown = f"{retry_after} seconds" if retry_after.isdigit() else retry_after
+        wait = f" It asked to wait: Retry-After {shown}."
+    if not reason and not wait:
+        return "This server would not register OpenAlgo for sign-in. Try again later."
+    said = f": {reason}" if reason else "."
+    return (
+        f"This server would not register OpenAlgo for sign-in (HTTP {answer.status}){said}{wait} "
+        "Try again later."
+    )
+
+
+def _register(meta: AuthMetadata, redirect_uri: str) -> _Client:
+    """A fresh client for each sign-in: authorization servers prune idle clients."""
+    if not meta.registration_endpoint:
+        raise SignInError(
+            NO_REGISTRATION_CIMD if meta.client_id_metadata_document else NO_REGISTRATION
+        )
+    try:
+        answer = oauth_http.post_json(
+            meta.registration_endpoint,
+            {
+                "client_name": CLIENT_NAME,
+                "redirect_uris": [redirect_uri],
+                "grant_types": ["authorization_code", "refresh_token"],
+                "response_types": ["code"],
+                "token_endpoint_auth_method": _registration_auth_method(
+                    meta.token_endpoint_auth_methods
+                ),
+            },
+            connector_url=meta.resource,
+        )
+    except (NotSent, NoAnswer):
+        raise SignInError(UNREACHABLE_START, 502) from None
+    client_id = answer.body.get("client_id")
+    if not answer.ok or not isinstance(client_id, str) or not _CLIENT_ID_CHARS.fullmatch(client_id):
+        raise SignInError(_registration_refusal(answer))
+    secret = answer.body.get("client_secret")
+    if not isinstance(secret, str) or not _TOKEN_CHARS.fullmatch(secret):
+        return _Client(id=client_id)
+    issued = answer.body.get("token_endpoint_auth_method")
+    method = (
+        issued
+        if issued in (_BASIC, _POST)
+        else _token_auth_method(meta.token_endpoint_auth_methods, secret)
+    )
+    return _Client(id=client_id, method=str(method), secret=secret, registered=True)
+
+
+def _challenge(url: str) -> str | None:
+    """The ``WWW-Authenticate`` of a 401 to an ``initialize`` sent with no credentials."""
+    try:
+        answer = oauth_http.post_json(
+            url,
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "clientInfo": {"name": "openalgo-agent", "version": "1"},
+                },
+            },
+            connector_url=url,
+            accept="application/json, text/event-stream",
+        )
+    except (NotSent, NoAnswer):
+        return None
+    if answer.status != 401:
+        return None
+    return (answer.headers.get("www-authenticate") or "")[:MAX_CHALLENGE_CHARS] or None
+
+
+def _with_query(endpoint: str, params: Sequence[tuple[str, str]]) -> str:
+    parts = urlsplit(endpoint)
+    names = {name for name, _ in params}
+    kept = [(n, v) for n, v in parse_qsl(parts.query, keep_blank_values=True) if n not in names]
+    return urlunsplit(parts._replace(query=urlencode([*kept, *params]), fragment=""))
+
+
+def _pkce_challenge(verifier: str) -> str:
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    return base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+
+
+def _expire_locked(now: float) -> None:
+    for flow in _flows.values():
+        if flow.phase == WAITING and not flow.consumed and now >= flow.expires_at:
+            _finish_locked(flow, EXPIRED, "Sign-in expired. Start again.")
+
+
+def _finish_locked(flow: _Flow, phase: str, message: str | None = None) -> None:
+    if flow.phase != WAITING:
+        return
+    flow.phase = phase
+    flow.authorization_url = None
+    flow.message = message
+
+
+def start(key: str, url: str, *, owner: str, origin: str) -> dict[str, Any]:
+    """Start signing connector ``key`` in, for the browser session ``owner``.
+
+    Args:
+        key: The connector key.
+        url: Its saved address.
+        owner: The browser session's sign-in owner token.
+        origin: Where the browser comes back, from :func:`callback_origin`.
+
+    Returns:
+        The flow's status: ``{flow_id, state, authorization_url, expires_at, message}``.
+
+    Raises:
+        SignInError: The server cannot be signed in to, or a sign-in is
+            already running elsewhere.
+    """
+    with _lock:
+        _expire_locked(_now())
+        current = _flows.get(key)
+        if current is not None and current.phase == WAITING:
+            if not _same(current.owner, owner):
+                raise SignInError("A sign-in is already in progress in another browser.")
+            if current.url == url:
+                return current.status()
+        if key in _starting:
+            raise SignInError("A sign-in is still starting. Try again shortly.")
+        starting = _Starting(owner=owner, url=url)
+        _starting[key] = starting
+        if current is not None:
+            _finish_locked(current, CANCELLED, "Sign-in cancelled.")
+    try:
+        return _begin(key, url, starting, origin)
+    finally:
+        with _lock:
+            if _starting.get(key) is starting:
+                del _starting[key]
+
+
+def _begin(key: str, url: str, starting: _Starting, origin: str) -> dict[str, Any]:
+    meta = oauth_discovery.discover(url, _challenge(url))
+    if meta is None:
+        raise SignInError(NOT_OAUTH)
+    redirect_uri = f"{origin}{CALLBACK_PATH}"
+    client = _register(meta, redirect_uri)
+    state = secrets.token_urlsafe(32)
+    verifier = secrets.token_urlsafe(32)
+    params = [
+        ("response_type", "code"),
+        ("client_id", client.id),
+        ("redirect_uri", redirect_uri),
+        ("state", state),
+        ("code_challenge", _pkce_challenge(verifier)),
+        ("code_challenge_method", "S256"),
+        *_resource(meta.issuer, meta.resource).items(),
+        *([("scope", " ".join(meta.scopes))] if meta.scopes else []),
+    ]
+    flow = _Flow(
+        key=key,
+        url=url,
+        owner=starting.owner,
+        flow_id=secrets.token_urlsafe(16),
+        state=state,
+        verifier=verifier,
+        redirect_uri=redirect_uri,
+        client=client,
+        meta=meta,
+        expires_at=_now() + FLOW_LIFETIME_S,
+        authorization_url=_with_query(meta.authorization_endpoint, params),
+    )
+    with _lock:
+        if starting.cancelled:
+            raise SignInError("Sign-in cancelled because the connector changed.")
+        _flows[key] = flow
+        status = flow.status()
+    logger.info("MCP sign-in for %s started (%s)", key, meta.source)
+    return status
+
+
+def _owned_flow_locked(key: str, flow_id: str, owner: str) -> _Flow:
+    _expire_locked(_now())
+    flow = _flows.get(key)
+    if flow is None or not _same(flow.owner, owner) or not _same(flow.flow_id, flow_id):
+        raise SignInError(FLOW_GONE, 404)
+    return flow
+
+
+def status(key: str, flow_id: str, owner: str) -> dict[str, Any]:
+    """A flow's status, for the session that started it.
+
+    Raises:
+        SignInError: No such flow for this session (404).
+    """
+    with _lock:
+        return _owned_flow_locked(key, flow_id, owner).status()
+
+
+def cancel(key: str, flow_id: str, owner: str) -> dict[str, Any]:
+    """Cancel a flow this session started.
+
+    Raises:
+        SignInError: No such flow for this session (404).
+    """
+    with _lock:
+        flow = _owned_flow_locked(key, flow_id, owner)
+        _finish_locked(flow, CANCELLED, "Sign-in cancelled.")
+        return flow.status()
+
+
+def _cancel_key_locked(key: str) -> None:
+    pending = _starting.get(key)
+    if pending is not None:
+        pending.cancelled = True
+    flow = _flows.get(key)
+    if flow is not None:
+        _finish_locked(flow, CANCELLED, "Sign-in cancelled.")
+    _renewed_after_refusal.pop(key, None)
+
+
+def forget(key: str) -> None:
+    """Cancel connector ``key``'s sign-in in flight, for a connector edited or deleted.
+
+    The caller deletes the rows. Taking the write lock first means a sign-in
+    completing now either saved before this or is discarded after it.
+
+    Raises:
+        LockBusy: The sign-in is being saved and did not finish in time.
+    """
+    with _write_locks.hold(key, timeout=LOCK_WAIT_S), _lock:
+        _cancel_key_locked(key)
+        _flows.pop(key, None)
+
+
+def _single(args: Mapping[str, Sequence[str]], name: str) -> str | None:
+    values = args.get(name)
+    return values[0] if values else None
+
+
+def _valid_callback(flow: _Flow, args: Mapping[str, Sequence[str]]) -> bool:
+    if any(len(values) != 1 for values in args.values()):
+        return False
+    if not _same(_single(args, "state"), flow.state):
+        return False
+    if "iss" in args and _single(args, "iss") != flow.meta.issuer:
+        return False
+    code = _single(args, "code")
+    error = _single(args, "error")
+    if code and "error" not in args:
+        return len(code) <= MAX_CODE_CHARS
+    return bool(error) and "code" not in args
+
+
+def callback(owner: str | None, args: Mapping[str, Sequence[str]]) -> tuple[int, str]:
+    """Take the browser back from the authorization server.
+
+    Args:
+        owner: The sign-in owner token of the session the browser came back with.
+        args: The query parameters, every value of each.
+
+    Returns:
+        ``(status, text)`` for a plain page. Never the code, a token or the
+        server's own words.
+    """
+    with _lock:
+        state = _single(args, "state")
+        match = next(
+            (
+                flow
+                for flow in _flows.values()
+                if _same(flow.owner, owner) and _same(state, flow.state)
+            ),
+            None,
+        )
+    if match is None:
+        return 400, INVALID_CALLBACK
+    try:
+        failure = _accept(match, args)
+    except SignInError as exc:
+        return exc.status, INVALID_OR_EXPIRED
+    if failure:
+        return 400, f"{failure} You can close this tab."
+    return 200, SIGNED_IN_PAGE
+
+
+def _accept(flow: _Flow, args: Mapping[str, Sequence[str]]) -> str | None:
+    with _lock:
+        _expire_locked(_now())
+        if flow.consumed or flow.phase != WAITING or _flows.get(flow.key) is not flow:
+            raise SignInError(
+                "This sign-in has ended or is already being completed. Start again if needed."
+            )
+        if not _valid_callback(flow, args):
+            raise SignInError(
+                "This sign-in answer does not belong to the current sign-in. Start again.", 400
+            )
+        flow.consumed = True
+    failure: str | None = NOT_COMPLETED
+    discarded = False
+    try:
+        failure, discarded = _complete(flow, args)
+    finally:
+        if not discarded:
+            with _lock:
+                _finish_locked(flow, FAILED if failure else SUCCEEDED, failure)
+    if discarded:
+        raise SignInError("This sign-in was cancelled. Start again.")
+    logger.info("MCP sign-in for %s %s", flow.key, "failed" if failure else "succeeded")
+    return failure
+
+
+def _complete(flow: _Flow, args: Mapping[str, Sequence[str]]) -> tuple[str | None, bool]:
+    """Spend the code. Returns ``(failure sentence or None, discarded)``."""
+    if "error" in args:
+        return "Sign-in was not approved.", False
+    code = _single(args, "code") or ""
+    try:
+        answer = _post_token(
+            flow.meta.token_endpoint,
+            {
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": flow.redirect_uri,
+                "code_verifier": flow.verifier,
+                **_resource(flow.meta.issuer, flow.meta.resource),
+            },
+            flow.client,
+            flow.url,
+        )
+    except (NotSent, NoAnswer):
+        return "Could not reach the sign-in server. Start again.", False
+    tokens = _tokens_from(answer.body) if answer.ok else None
+    if tokens is None:
+        return "The server did not accept this sign-in. Start again.", False
+    record = Record(
+        url=flow.url,
+        state=SIGNED_IN,
+        issuer=flow.meta.issuer,
+        client_id=flow.client.id,
+        client_secret=flow.client.secret if flow.client.registered else None,
+        token_auth=None if flow.client.method == _NONE else flow.client.method,
+        redirect_uri=flow.redirect_uri,
+        token_endpoint=flow.meta.token_endpoint,
+        revocation_endpoint=flow.meta.revocation_endpoint,
+        tokens=tokens,
+    )
+    saved = False
+    try:
+        with _write_locks.hold(flow.key, timeout=LOCK_WAIT_S):
+            with _lock:
+                current = _flows.get(flow.key) is flow and flow.phase == WAITING
+            if current:
+                oauth_store.put(flow.key, record, fresh=True)
+                saved = True
+    except (StoreUnavailable, LockBusy):
+        _revoke(
+            flow.meta.revocation_endpoint, tokens.refresh or tokens.access, flow.client, flow.url
+        )
+        return "OpenAlgo could not save this sign-in. Start again.", False
+    if not saved:
+        _revoke(
+            flow.meta.revocation_endpoint, tokens.refresh or tokens.access, flow.client, flow.url
+        )
+        return None, True
+    with _lock:
+        _renewed_after_refusal.pop(flow.key, None)
+    return None, False
+
+
+def auth_state(key: str, url: str) -> str:
+    """:data:`STATE_NONE`, :data:`STATE_NEEDS_SIGN_IN` or :data:`STATE_SIGNED_IN`.
+
+    Raises:
+        StoreUnavailable: The sign-in could not be read now.
+    """
+    record = oauth_store.load(key, url)
+    if record is None:
+        return STATE_NONE
+    if record.state == SIGNED_IN and record.tokens is not None:
+        return STATE_SIGNED_IN
+    return STATE_NEEDS_SIGN_IN
+
+
+def require_sign_in(key: str, url: str) -> None:
+    """Note that the server wants a sign-in this connector does not hold. Never touches one it holds.
+
+    Raises:
+        StoreUnavailable: Nothing was saved.
+        LockBusy: The sign-in is being saved and did not finish in time.
+    """
+    with _write_locks.hold(key, timeout=LOCK_WAIT_S):
+        current = oauth_store.load(key, url)
+        if current is not None and (current.state == NEEDS_SIGN_IN or current.tokens is not None):
+            return
+        record = replace(current, state=NEEDS_SIGN_IN) if current else Record(url, NEEDS_SIGN_IN)
+        oauth_store.put(key, record)
+    logger.info("MCP connector %s needs a sign-in", key)
+
+
+def needs_sign_in_after(status: int, challenge: str) -> bool:
+    """Whether a refusal from the connector's own server may mean it wants a sign-in.
+
+    A 401, or a 403 that offers the Bearer scheme. A firewall's plain 403 does not.
+    """
+    return status == 401 or (status == 403 and oauth_discovery.is_bearer_challenge(challenge))
+
+
+def discover(url: str, challenge: str | None) -> AuthMetadata | None:
+    """The server's sign-in, found from its own refusal."""
+    return oauth_discovery.discover(url, challenge)
+
+
+def sign_out(key: str, url: str) -> None:
+    """Forget connector ``key``'s tokens, and revoke them where the server offers that.
+
+    The connector is left needing a sign-in.
+
+    Raises:
+        StoreUnavailable: Nothing was changed.
+        LockBusy: The sign-in is being saved and did not finish in time.
+    """
+    with _write_locks.hold(key, timeout=LOCK_WAIT_S):
+        with _lock:
+            _cancel_key_locked(key)
+        record = oauth_store.load(key, url)
+        oauth_store.put(key, Record(url, NEEDS_SIGN_IN), fresh=True)
+    logger.info("MCP connector %s signed out", key)
+    if record is not None and record.tokens is not None:
+        _revoke(
+            record.revocation_endpoint,
+            record.tokens.refresh or record.tokens.access,
+            _record_client(record),
+            record.url,
+        )
+
+
+def _mark_needs_sign_in_locked(key: str, record: Record) -> None:
+    oauth_store.put(key, replace(record, state=NEEDS_SIGN_IN, tokens=None))
+
+
+def _current_is(key: str, record: Record) -> bool:
+    return oauth_store.load(key, record.url) == record
+
+
+def _without_refresh(key: str, record: Record, kept: str | None) -> tuple[str | None, str | None]:
+    if kept is not None:
+        return kept, None
+    with _write_locks.hold(key, timeout=LOCK_WAIT_S):
+        if not _current_is(key, record):
+            return None, None
+        _mark_needs_sign_in_locked(key, record)
+    return None, ENDED
+
+
+def _left_unspent(answer: oauth_http.Answer) -> bool:
+    """A refusal that leaves the refresh token unspent: the server was busy (429) or failing (5xx)."""
+    return answer.status == 429 or answer.status >= 500
+
+
+def _settle_refresh_locked(
+    key: str, record: Record, sent: str, kept: str | None, answer: oauth_http.Answer
+) -> tuple[str | None, str | None]:
+    fresh = _tokens_from(answer.body, record.tokens) if answer.ok else None
+    if fresh is None:
+        if _left_unspent(answer):
+            oauth_store.clear_spent(key, sent)
+            return kept, UNREACHABLE
+        # Any other answer, a success that could not be read included, may
+        # have spent the token, so its spent mark stays.
+        _mark_needs_sign_in_locked(key, record)
+        return None, ENDED if answer.ok else REJECTED
+    # RFC 6749 section 6: a server that answers with the same refresh
+    # token has not spent it.
+    if fresh.refresh == sent:
+        oauth_store.clear_spent(key, sent)
+    oauth_store.put(key, replace(record, state=SIGNED_IN, tokens=fresh))
+    return fresh.access, REFRESHED
+
+
+def _refresh(key: str, record: Record, forced: bool) -> tuple[str | None, str | None]:
+    tokens = record.tokens
+    if tokens is None:
+        return None, None
+    still_valid = not forced and tokens.expires_at is not None and tokens.expires_at > _now()
+    kept = tokens.access if still_valid else None
+    client = _record_client(record)
+    if not tokens.refresh or not record.token_endpoint or client is None:
+        return _without_refresh(key, record, kept)
+    sent = tokens.refresh
+    with _write_locks.hold(key, timeout=LOCK_WAIT_S):
+        if not _current_is(key, record):
+            return None, None
+        if oauth_store.is_spent(key, sent):
+            _mark_needs_sign_in_locked(key, record)
+            return None, ENDED
+        # Saved before the request leaves: if the answer is lost the server
+        # may have rotated the token, and no later attempt may present it.
+        oauth_store.mark_spent(key, sent)
+    try:
+        answer = _post_token(
+            record.token_endpoint,
+            {
+                "grant_type": "refresh_token",
+                "refresh_token": sent,
+                **_resource(record.issuer, record.url),
+            },
+            client,
+            record.url,
+        )
+    except (NotSent, NoAnswer) as exc:
+        with _write_locks.hold(key, timeout=LOCK_WAIT_S):
+            if isinstance(exc, NotSent):
+                oauth_store.clear_spent(key, sent)
+            if not _current_is(key, record):
+                return None, None
+        return kept, UNREACHABLE
+    with _write_locks.hold(key, timeout=LOCK_WAIT_S):
+        if not _current_is(key, record):
+            return None, None
+        return _settle_refresh_locked(key, record, sent, kept, answer)
+
+
+def _renew(key: str, record: Record, forced: bool) -> tuple[str | None, str | None]:
+    """One refresh at a time per connector and record; later callers share its answer."""
+    flight_key = (key, record)
+    with _lock:
+        flight = _flights.get(flight_key)
+        mine = flight is None
+        if flight is None:
+            flight = _Flight()
+            _flights[flight_key] = flight
+    if not mine:
+        if not real_threading.wait_for(flight.done, FLIGHT_WAIT_S):
+            return None, UNREACHABLE
+        return flight.result
+    try:
+        flight.result = _refresh(key, record, forced)
+    except (StoreUnavailable, LockBusy):
+        logger.warning("The MCP sign-in of %s could not be renewed: its store was busy", key)
+        tokens = record.tokens
+        valid = not forced and tokens is not None and (tokens.expires_at or 0) > _now()
+        flight.result = (tokens.access if valid and tokens else None, UNREACHABLE)
+    finally:
+        with _lock:
+            _flights.pop(flight_key, None)
+        flight.done.set()
+    outcome = flight.result[1]
+    if outcome is not None:
+        logger.info("MCP sign-in of %s renewal: %s", key, outcome)
+    return flight.result
+
+
+def access_token(key: str, url: str) -> str | None:
+    """The token to send to connector ``key`` at ``url`` now, renewed when it is about to expire.
+
+    Returns:
+        The access token, or None when the connector has no sign-in at all.
+
+    Raises:
+        SignInNeeded: The sign-in has ended or was never completed.
+        RenewUnavailable: The token expired and could not be renewed now.
+        StoreUnavailable: The sign-in could not be read now.
+    """
+    for _ in range(3):
+        record = oauth_store.load(key, url)
+        if record is None:
+            return None
+        tokens = record.tokens
+        if record.state != SIGNED_IN or tokens is None:
+            raise SignInNeeded()
+        if tokens.expires_at is None or tokens.expires_at > _now() + REFRESH_MARGIN_S:
+            return tokens.access
+        token, outcome = _renew(key, record, forced=False)
+        if token:
+            return token
+        if outcome in (ENDED, REJECTED):
+            raise SignInNeeded()
+        if outcome == UNREACHABLE:
+            raise RenewUnavailable()
+    raise RenewUnavailable()
+
+
+def renewed_token_refused(key: str, url: str, sent: str) -> None:
+    """The server refused ``sent``, a token renewed moments ago: the connector needs a sign-in.
+
+    Does nothing when the saved sign-in no longer holds ``sent``.
+
+    Raises:
+        StoreUnavailable: Nothing was changed.
+        LockBusy: The sign-in is being saved and did not finish in time.
+    """
+    with _write_locks.hold(key, timeout=LOCK_WAIT_S):
+        record = oauth_store.load(key, url)
+        if (
+            record is None
+            or record.state != SIGNED_IN
+            or record.tokens is None
+            or not _same(record.tokens.access, sent)
+        ):
+            return
+        _mark_needs_sign_in_locked(key, record)
+    logger.info("MCP connector %s refused a renewed sign-in; it needs a sign-in", key)
+    _revoke(
+        record.revocation_endpoint,
+        record.tokens.refresh or record.tokens.access,
+        _record_client(record),
+        record.url,
+    )
+
+
+def _digest(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _just_issued(key: str, token: str) -> bool:
+    """Whether a renewal a refusal forced issued ``token`` within :data:`REFUSED_RENEW_S`."""
+    with _lock:
+        renewal = _renewed_after_refusal.get(key)
+    return (
+        renewal is not None
+        and _now() - renewal.at < REFUSED_RENEW_S
+        and hmac.compare_digest(renewal.issued, _digest(token))
+    )
+
+
+def token_refused(key: str, url: str, sent: str) -> str:
+    """The server refused ``sent`` on a real call (HTTP 401): renew it now.
+
+    Refusals of one token while its renewal runs share that renewal. Only a
+    refusal of the token such a renewal issued within :data:`REFUSED_RENEW_S`
+    ends the sign-in; a renewal that failed for now leaves the next refusal
+    free to renew again.
+
+    Returns:
+        ``refreshed`` (send again), ``ended`` (sign in again) or ``unknown``.
+    """
+    record = oauth_store.load(key, url)
+    if record is None or record.state != SIGNED_IN or record.tokens is None:
+        return "ended" if record is not None and record.state == NEEDS_SIGN_IN else "unknown"
+    if record.tokens.access != sent:
+        return "refreshed"
+    if _just_issued(key, sent):
+        renewed_token_refused(key, url, sent)
+        return "ended"
+    token, outcome = _renew(key, record, forced=True)
+    if outcome == REFRESHED and token:
+        with _lock:
+            _renewed_after_refusal[key] = _Renewal(issued=_digest(token), at=_now())
+        return "refreshed"
+    if outcome in (ENDED, REJECTED):
+        return "ended"
+    if outcome is None:
+        current = oauth_store.load(key, url)
+        if current is not None and current.tokens is not None and current.tokens.access != sent:
+            return "refreshed"
+    return "unknown"
+
+
+def _released[T](fn: Callable[..., T], *args: Any) -> T:
+    try:
+        return fn(*args)
+    finally:
+        from database import agent_db
+
+        agent_db.db_session.remove()
+
+
+def on_hub[T](fn: Callable[..., T], *args: Any) -> T:
+    """Run ``fn`` where its locks and the shared HTTP client may be used.
+
+    The per-connector write locks are green under eventlet, so a real OS
+    thread (the agent's) reaches this code through the hub.
+    """
+    if real_threading.on_hub_thread():
+        return fn(*args)
+    return real_threading.run_on_hub(_released, fn, *args, timeout=HUB_CALL_TIMEOUT_S)

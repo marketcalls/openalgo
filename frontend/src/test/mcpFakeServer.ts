@@ -7,6 +7,7 @@ import type {
   McpConnectorPatch,
   McpConnectorsListing,
   McpConnectorTool,
+  McpSignInStatus,
 } from '@/api/agentMcp'
 import { customConnector, listingOf, TESTED_TOOLS } from './mcpFixtures'
 
@@ -22,6 +23,11 @@ function clone<T>(value: T): T {
 
 const SAFE_FINGERPRINT = 'sha256:0123456789ab'
 
+const CREDENTIAL_HEADER =
+  /authorization|key|token|auth|secret|session|cookie|password|signature|credential/i
+
+export const SIGN_IN_PAGE = 'https://auth.fal.example/authorize?client_id=c1&state=s1'
+
 /**
  * The connector routes as the plan specifies them, in memory: custom rows are
  * saved off, an edit clears the test, enabling needs a current passing test,
@@ -32,6 +38,12 @@ export class FakeMcpServer {
   mcpEnabled = true
   testTools: McpConnectorTool[] = TESTED_TOOLS
   testOk = true
+  /** Keys whose server answers 401 with an OAuth sign-in until signed in. */
+  signsIn = new Set<string>()
+  /** Keys whose server refuses even the signed-in token, as when it refuses a renewed one. */
+  refusesSignIn = new Set<string>()
+  flows = new Map<string, McpSignInStatus>()
+  #flowCount = 0
 
   constructor(rows: McpConnector[]) {
     this.rows = clone(rows)
@@ -59,6 +71,9 @@ export class FakeMcpServer {
         set: true,
         fingerprint: SAFE_FINGERPRINT,
       })),
+      oauth: Object.keys(body.headers).some((name) => CREDENTIAL_HEADER.test(name))
+        ? null
+        : { state: 'none' },
     })
     this.rows.push(row)
     return clone(row)
@@ -111,6 +126,24 @@ export class FakeMcpServer {
 
   test(key: string): McpConnectorCheck[] {
     const row = this.find(key)
+    const refused = row.oauth?.state === 'signed_in' && this.refusesSignIn.has(key)
+    if (row.oauth && ((this.signsIn.has(key) && row.oauth.state !== 'signed_in') || refused)) {
+      row.oauth = { state: 'needs_sign_in' }
+      row.last_test_ok = false
+      row.test_current = false
+      row.last_test_message = `${row.title} asks you to sign in. Press Sign in to continue.`
+      return [
+        {
+          key,
+          title: row.title,
+          ok: false,
+          latency_ms: 40,
+          tool_count: 0,
+          message: row.last_test_message,
+          tools: [],
+        },
+      ]
+    }
     row.last_test_ok = this.testOk
     row.test_current = this.testOk
     row.last_test_message = this.testOk ? null : `${row.title} did not answer.`
@@ -129,6 +162,63 @@ export class FakeMcpServer {
       },
     ]
   }
+
+  startSignIn(key: string): McpSignInStatus {
+    const row = this.find(key)
+    if (!row.oauth) throw serverRefusal(409, `${row.title} does not sign in from here.`)
+    this.#flowCount += 1
+    const flow: McpSignInStatus = {
+      flow_id: `flow-${this.#flowCount}`,
+      state: 'waiting',
+      authorization_url: SIGN_IN_PAGE,
+      expires_at: '2026-12-08T10:05:00+00:00',
+      message: null,
+    }
+    this.flows.set(flow.flow_id, flow)
+    return clone(flow)
+  }
+
+  private flow(flowId: string): McpSignInStatus {
+    const flow = this.flows.get(flowId)
+    if (!flow) throw serverRefusal(404, 'That sign-in is not there any more.')
+    return flow
+  }
+
+  signInStatus(_key: string, flowId: string): McpSignInStatus {
+    return clone(this.flow(flowId))
+  }
+
+  /** The trader signed in on the server's page and it sent the browser back. */
+  approveSignIn(key: string, flowId: string): void {
+    const row = this.find(key)
+    const flow = this.flow(flowId)
+    flow.state = 'succeeded'
+    flow.authorization_url = null
+    row.oauth = { state: 'signed_in' }
+    this.signsIn.delete(key)
+  }
+
+  denySignIn(flowId: string, message: string): void {
+    const flow = this.flow(flowId)
+    flow.state = 'failed'
+    flow.authorization_url = null
+    flow.message = message
+  }
+
+  cancelSignIn(_key: string, flowId: string): McpSignInStatus {
+    const flow = this.flow(flowId)
+    flow.state = 'cancelled'
+    flow.authorization_url = null
+    return clone(flow)
+  }
+
+  signOut(key: string): McpConnector {
+    const row = this.find(key)
+    if (!row.oauth) throw serverRefusal(409, `${row.title} does not sign in from here.`)
+    row.oauth = { state: 'needs_sign_in' }
+    this.signsIn.add(key)
+    return clone(row)
+  }
 }
 
 export interface McpApiMocks {
@@ -138,6 +228,10 @@ export interface McpApiMocks {
   patchMcpConnector: Mock
   deleteMcpConnector: Mock
   testMcpConnector: Mock
+  startMcpSignIn?: Mock
+  getMcpSignInStatus?: Mock
+  cancelMcpSignIn?: Mock
+  signOutMcpConnector?: Mock
 }
 
 export function wireMcpApi(api: McpApiMocks, server: FakeMcpServer): void {
@@ -152,6 +246,14 @@ export function wireMcpApi(api: McpApiMocks, server: FakeMcpServer): void {
   )
   api.deleteMcpConnector.mockImplementation(async (key: string) => server.remove(key))
   api.testMcpConnector.mockImplementation(async (key: string) => server.test(key))
+  api.startMcpSignIn?.mockImplementation(async (key: string) => server.startSignIn(key))
+  api.getMcpSignInStatus?.mockImplementation(async (key: string, flowId: string) =>
+    server.signInStatus(key, flowId)
+  )
+  api.cancelMcpSignIn?.mockImplementation(async (key: string, flowId: string) =>
+    server.cancelSignIn(key, flowId)
+  )
+  api.signOutMcpConnector?.mockImplementation(async (key: string) => server.signOut(key))
 }
 
 /** Every value in both storages, joined, for a test that no secret was kept there. */

@@ -2,7 +2,13 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { FakeMcpServer, installMemoryStorage, storedText, wireMcpApi } from '@/test/mcpFakeServer'
+import {
+  FakeMcpServer,
+  installMemoryStorage,
+  SIGN_IN_PAGE,
+  storedText,
+  wireMcpApi,
+} from '@/test/mcpFakeServer'
 import {
   builtinConnector,
   customConnector,
@@ -21,6 +27,10 @@ const api = vi.hoisted(() => ({
   patchMcpConnector: vi.fn(),
   deleteMcpConnector: vi.fn(),
   testMcpConnector: vi.fn(),
+  startMcpSignIn: vi.fn(),
+  getMcpSignInStatus: vi.fn(),
+  cancelMcpSignIn: vi.fn(),
+  signOutMcpConnector: vi.fn(),
 }))
 
 const settingsApi = vi.hoisted(() => ({
@@ -355,6 +365,179 @@ describe('custom connectors', () => {
   })
 })
 
+describe('signing in to a connector', () => {
+  const POLLED = { timeout: 5000 }
+  const ASKS = 'Acme research asks you to sign in. Press Sign in to continue.'
+  const signsIn = () => customConnector({ headers: [], oauth: { state: 'none' } })
+
+  function opened() {
+    return vi.spyOn(window, 'open').mockImplementation(() => null)
+  }
+
+  it('shows nothing about signing in for a server that needs none', async () => {
+    const user = userEvent.setup()
+    serve([signsIn()])
+    renderPanel()
+
+    const acme = await row('Acme research')
+    await user.click(within(acme).getByRole('button', { name: 'Test' }))
+    expect(await within(acme).findByText(/Connected to Acme research/)).toBeInTheDocument()
+    expect(within(acme).queryByRole('button', { name: 'Sign in' })).toBeNull()
+    expect(within(acme).queryByRole('button', { name: 'Sign out' })).toBeNull()
+    expect(within(acme).queryByText(/sign-in/i)).toBeNull()
+    expect(api.startMcpSignIn).not.toHaveBeenCalled()
+  })
+
+  it('never offers a sign-in to a connector that sends its own key', async () => {
+    const user = userEvent.setup()
+    serve([customConnector()])
+    server.signsIn.add('acme')
+    renderPanel()
+
+    const acme = await row('Acme research')
+    await user.click(within(acme).getByRole('button', { name: 'Test' }))
+    expect(await within(acme).findByText(/Connected to Acme research/)).toBeInTheDocument()
+    expect(within(acme).queryByRole('button', { name: 'Sign in' })).toBeNull()
+  })
+
+  it('asks for a sign-in after the test, opens the sign-in page, and lists the tools once signed in', async () => {
+    const user = userEvent.setup()
+    const open = opened()
+    serve([signsIn()])
+    server.signsIn.add('acme')
+    renderPanel()
+
+    const acme = await row('Acme research')
+    await user.click(within(acme).getByRole('button', { name: 'Test' }))
+    expect(await within(acme).findByText(ASKS)).toBeInTheDocument()
+    expect(await within(acme).findByText('Added by you · Off · Needs sign-in')).toBeInTheDocument()
+
+    await user.click(within(acme).getByRole('button', { name: 'Sign in' }))
+    expect(api.startMcpSignIn).toHaveBeenCalledWith('acme')
+    expect(open).toHaveBeenCalledWith(SIGN_IN_PAGE, '_blank', 'noopener,noreferrer')
+    const fallback = await within(acme).findByRole('link', { name: 'open the sign-in page' })
+    expect(fallback).toHaveAttribute('href', SIGN_IN_PAGE)
+    expect(fallback).toHaveAttribute('rel', 'noopener noreferrer')
+
+    server.approveSignIn('acme', 'flow-1')
+    expect(
+      await within(acme).findByText('Connected to Acme research. It offers 2 tools.', {}, POLLED)
+    ).toBeInTheDocument()
+    expect(api.testMcpConnector).toHaveBeenCalledTimes(2)
+    expect(within(acme).getByRole('button', { name: 'Sign out' })).toBeInTheDocument()
+    expect(within(acme).getByText(/^Signed in\./)).toBeInTheDocument()
+    expect(within(acme).getByRole('switch', { name: 'Use Acme research' })).toBeEnabled()
+    open.mockRestore()
+  })
+
+  it('signs out, and then needs a sign-in again', async () => {
+    const user = userEvent.setup()
+    serve([customConnector({ headers: [], oauth: { state: 'signed_in' } })])
+    renderPanel()
+
+    const acme = await row('Acme research')
+    await user.click(within(acme).getByRole('button', { name: 'Sign out' }))
+    expect(api.signOutMcpConnector).toHaveBeenCalledWith('acme')
+    expect(await within(acme).findByRole('button', { name: 'Sign in' })).toBeInTheDocument()
+    expect(within(acme).getByText('Added by you · Off · Needs sign-in')).toBeInTheDocument()
+  })
+
+  it('offers Sign in again when a test finds the server refuses the signed-in token', async () => {
+    const user = userEvent.setup()
+    serve([customConnector({ headers: [], oauth: { state: 'signed_in' } })])
+    server.refusesSignIn.add('acme')
+    renderPanel()
+
+    const acme = await row('Acme research')
+    expect(within(acme).getByRole('button', { name: 'Sign out' })).toBeInTheDocument()
+    await user.click(within(acme).getByRole('button', { name: 'Test' }))
+    expect(await within(acme).findByText(ASKS)).toBeInTheDocument()
+    expect(await within(acme).findByRole('button', { name: 'Sign in' })).toBeInTheDocument()
+    expect(within(acme).queryByRole('button', { name: 'Sign out' })).toBeNull()
+    expect(within(acme).getByText('Added by you · Off · Needs sign-in')).toBeInTheDocument()
+  })
+
+  it('cancels a sign-in still waiting', async () => {
+    const user = userEvent.setup()
+    const open = opened()
+    serve([customConnector({ headers: [], oauth: { state: 'needs_sign_in' } })])
+    renderPanel()
+
+    const acme = await row('Acme research')
+    await user.click(within(acme).getByRole('button', { name: 'Sign in' }))
+    await user.click(await within(acme).findByRole('button', { name: 'Cancel' }))
+    expect(api.cancelMcpSignIn).toHaveBeenCalledWith('acme', 'flow-1')
+    expect(await within(acme).findByRole('button', { name: 'Sign in' })).toBeInTheDocument()
+    expect(within(acme).queryByRole('link', { name: 'open the sign-in page' })).toBeNull()
+    open.mockRestore()
+  })
+
+  it('says why a sign-in did not finish', async () => {
+    const user = userEvent.setup()
+    const open = opened()
+    serve([customConnector({ headers: [], oauth: { state: 'needs_sign_in' } })])
+    renderPanel()
+
+    const acme = await row('Acme research')
+    await user.click(within(acme).getByRole('button', { name: 'Sign in' }))
+    await within(acme).findByRole('button', { name: 'Cancel' })
+    server.denySignIn('flow-1', 'Sign-in was not approved. Press Sign in to try again.')
+    expect(
+      await within(acme).findByText(
+        'Sign-in was not approved. Press Sign in to try again.',
+        {},
+        POLLED
+      )
+    ).toBeInTheDocument()
+    expect(within(acme).getByRole('button', { name: 'Sign in' })).toBeInTheDocument()
+    expect(api.testMcpConnector).not.toHaveBeenCalled()
+    open.mockRestore()
+  })
+
+  it("shows the server's refusal to start, and opens nothing", async () => {
+    const user = userEvent.setup()
+    const open = opened()
+    serve([customConnector({ headers: [], oauth: { state: 'needs_sign_in' } })])
+    api.startMcpSignIn.mockRejectedValue({
+      response: {
+        status: 409,
+        data: { status: 'error', message: 'This server only signs in apps registered with it.' },
+      },
+    })
+    renderPanel()
+
+    const acme = await row('Acme research')
+    await user.click(within(acme).getByRole('button', { name: 'Sign in' }))
+    expect(
+      await within(acme).findByText('This server only signs in apps registered with it.')
+    ).toBeInTheDocument()
+    expect(open).not.toHaveBeenCalled()
+    open.mockRestore()
+  })
+
+  it('opens nothing when no sign-in page came back, and ends that sign-in', async () => {
+    const user = userEvent.setup()
+    const open = opened()
+    serve([customConnector({ headers: [], oauth: { state: 'needs_sign_in' } })])
+    api.startMcpSignIn.mockResolvedValue({
+      flow_id: 'flow-9',
+      state: 'waiting',
+      authorization_url: null,
+      expires_at: '',
+      message: null,
+    })
+    api.cancelMcpSignIn.mockResolvedValue({})
+    renderPanel()
+
+    const acme = await row('Acme research')
+    await user.click(within(acme).getByRole('button', { name: 'Sign in' }))
+    expect(await within(acme).findByText(/did not get a sign-in page back/)).toBeInTheDocument()
+    expect(open).not.toHaveBeenCalled()
+    expect(api.cancelMcpSignIn).toHaveBeenCalledWith('acme', 'flow-9')
+    open.mockRestore()
+  })
+})
+
 describe('module connectors', () => {
   it('shows the vendor, its own logo and notice, and the disclaimer', async () => {
     serve([builtinConnector(), moduleConnector()])
@@ -436,6 +619,7 @@ describe('what the connector code may touch', () => {
     'components/agent/config/McpPanel.tsx',
     'components/agent/config/McpConnectorDialog.tsx',
     'components/agent/config/McpConnectorRows.tsx',
+    'components/agent/config/McpSignIn.tsx',
     'components/agent/config/McpHeaderRows.tsx',
     'components/agent/config/mcpHeaders.ts',
     'components/agent/config/McpTools.tsx',

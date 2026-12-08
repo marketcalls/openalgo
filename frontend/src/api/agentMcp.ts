@@ -14,6 +14,10 @@
  * | patchMcpConnector   | PATCH  /agent/api/mcp/servers/<key>          | McpConnectorPatch   | `{data: McpConnector}`          |
  * | deleteMcpConnector  | DELETE /agent/api/mcp/servers/<key>          |                     | `{}`; 409 for builtin and module rows |
  * | testMcpConnector    | POST   /agent/api/mcp/test                   | `{server}`          | `{results: McpConnectorCheck[]}` |
+ * | startMcpSignIn      | POST   /agent/api/mcp/servers/<key>/sign-in  |                     | `{data: McpSignInStatus}`; 409 when the row cannot sign in |
+ * | getMcpSignInStatus  | GET    /agent/api/mcp/servers/<key>/sign-in/<flow_id> |           | `{data: McpSignInStatus}`; 404 for another session's sign-in |
+ * | cancelMcpSignIn     | DELETE /agent/api/mcp/servers/<key>/sign-in/<flow_id> |           | `{data: McpSignInStatus}`; 404 for another session's sign-in |
+ * | signOutMcpConnector | POST   /agent/api/mcp/servers/<key>/sign-out |                     | `{data: McpConnector}`          |
  * | connectorLogoPath   | GET    /agent/api/mcp/connectors/<slug>/logo |                     | PNG or WebP, nosniff            |
  *
  * The global switch is `mcp_enabled` on the agent settings, written through
@@ -32,6 +36,9 @@
  *   `trusted_tools`. A server's own `readOnlyHint` is a suggestion the page
  *   shows and never applies.
  * - A logo is fetched only from OpenAlgo's own logo route, for a module slug.
+ * - An OAuth sign-in's tokens, code and verifier stay on the server. The page
+ *   sees a row's sign-in state and, while a sign-in waits, the server's
+ *   sign-in page address; the sign-in returns to the session that started it.
  */
 
 import { agentQueryKeys, type ConfirmRequirement } from './agent'
@@ -78,6 +85,14 @@ export type McpConnectorAuth =
       help: string
     }
 
+/** `none` until the server asks for a sign-in, then `needs_sign_in` or `signed_in`. */
+export type McpConnectorOAuthState = 'none' | 'needs_sign_in' | 'signed_in'
+
+/** A custom connector's OAuth sign-in. Never a token. */
+export interface McpConnectorOAuth {
+  state: McpConnectorOAuthState
+}
+
 export interface McpConnector {
   /** The name the model uses for the server. Immutable. */
   key: string
@@ -118,6 +133,12 @@ export interface McpConnector {
   last_test_message: string | null
   /** The last test passed against the current URL and headers, so the row may be switched on. */
   test_current: boolean
+  /**
+   * Custom rows that may sign in with OAuth: its sign-in. Null for builtin and
+   * module rows, and for a custom row that sends a header of its own that
+   * signs in, such as `Authorization` or `X-Api-Key`.
+   */
+  oauth: McpConnectorOAuth | null
 }
 
 export interface McpConnectorsListing {
@@ -171,6 +192,20 @@ export interface McpConnectorCheck {
   message: string
   /** The tools listed, at most 100, with header values redacted from names and descriptions. */
   tools: McpConnectorTool[]
+}
+
+export type McpSignInState = 'waiting' | 'succeeded' | 'failed' | 'cancelled' | 'expired'
+
+/** A sign-in started from this browser session. */
+export interface McpSignInStatus {
+  flow_id: string
+  state: McpSignInState
+  /** The server's sign-in page while `waiting`, else null. */
+  authorization_url: string | null
+  /** ISO 8601. A waiting sign-in ends then. */
+  expires_at: string
+  /** A sentence for the trader when it failed, else null. */
+  message: string | null
 }
 
 /** The model-facing key rule, `^[a-z][a-z0-9_]{1,31}$`. */
@@ -270,6 +305,15 @@ function normalizeSource(raw: Raw): McpConnectorSource {
   return raw.source === 'module' ? 'module' : 'custom'
 }
 
+const OAUTH_STATES: ReadonlySet<string> = new Set(['none', 'needs_sign_in', 'signed_in'])
+
+function normalizeOAuth(value: unknown): McpConnectorOAuth | null {
+  const state = record(value).state
+  return typeof state === 'string' && OAUTH_STATES.has(state)
+    ? { state: state as McpConnectorOAuthState }
+    : null
+}
+
 export function normalizeConnector(value: unknown): McpConnector | null {
   const raw = record(value)
   const key = text(raw.key)
@@ -300,6 +344,7 @@ export function normalizeConnector(value: unknown): McpConnector | null {
     last_tested_at: textOrNull(raw.last_tested_at),
     last_test_message: textOrNull(raw.last_test_message),
     test_current: raw.test_current === true,
+    oauth: normalizeOAuth(raw.oauth),
   }
 }
 
@@ -382,6 +427,75 @@ export async function testMcpConnector(key?: string): Promise<McpConnectorCheck[
     .filter((check): check is McpConnectorCheck => check !== null)
 }
 
+const SIGN_IN_STATES: ReadonlySet<string> = new Set([
+  'waiting',
+  'succeeded',
+  'failed',
+  'cancelled',
+  'expired',
+])
+
+function isLoopbackHost(host: string): boolean {
+  return host === '127.0.0.1' || host === 'localhost' || host === '[::1]'
+}
+
+/**
+ * A sign-in page the browser may open: https, or http on this computer, with
+ * no user name or password in it. Anything else is null.
+ */
+export function signInPageLink(value: string | null | undefined): string | null {
+  if (!value) return null
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    return null
+  }
+  if (url.username || url.password) return null
+  const allowed =
+    url.protocol === 'https:' || (url.protocol === 'http:' && isLoopbackHost(url.hostname))
+  return allowed ? url.href : null
+}
+
+function normalizeSignIn(value: unknown): McpSignInStatus {
+  const raw = record(record(value).data)
+  const state = text(raw.state)
+  return {
+    flow_id: text(raw.flow_id),
+    state: SIGN_IN_STATES.has(state) ? (state as McpSignInState) : 'failed',
+    authorization_url: signInPageLink(textOrNull(raw.authorization_url)),
+    expires_at: text(raw.expires_at),
+    message: textOrNull(raw.message),
+  }
+}
+
+function signInUrl(key: string, flowId?: string): string {
+  const base = `${serverUrl(key)}/sign-in`
+  return flowId ? `${base}/${encodeURIComponent(flowId)}` : base
+}
+
+/** Start signing a custom connector in. Open `authorization_url` in a new tab. */
+export async function startMcpSignIn(key: string): Promise<McpSignInStatus> {
+  const response = await webClient.post(signInUrl(key))
+  return normalizeSignIn(response.data)
+}
+
+export async function getMcpSignInStatus(key: string, flowId: string): Promise<McpSignInStatus> {
+  const response = await webClient.get(signInUrl(key, flowId))
+  return normalizeSignIn(response.data)
+}
+
+export async function cancelMcpSignIn(key: string, flowId: string): Promise<McpSignInStatus> {
+  const response = await webClient.delete(signInUrl(key, flowId))
+  return normalizeSignIn(response.data)
+}
+
+/** Forget a connector's sign-in, revoking it where its server offers that. */
+export async function signOutMcpConnector(key: string): Promise<McpConnector | null> {
+  const response = await webClient.post(`${serverUrl(key)}/sign-out`)
+  return connectorFrom(response.data)
+}
+
 /** The agno tool whose confirm card sends one call to a connector. Its arguments are `{server, tool, arguments}`. */
 export const MCP_ACTION_TOOL = 'request_mcp_action'
 
@@ -398,4 +512,6 @@ export function mcpErrorMessage(error: unknown, fallback: string): string {
 
 export const mcpQueryKeys = {
   list: () => agentQueryKeys.mcp(),
+  signIn: (key: string, flowId: string) =>
+    [...agentQueryKeys.all, 'mcp-sign-in', key, flowId] as const,
 }
