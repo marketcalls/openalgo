@@ -517,9 +517,7 @@ class TestAgainstTheNseFake:
         assert headers["Mcp-Session-Id"]
         assert "Mcp-Session-Id" not in init["headers"]
 
-    def test_a_hanging_tool_is_sent_once_and_never_pauses_the_server(
-        self, monkeypatch, client, transport
-    ):
+    def test_a_hanging_read_tool_costs_one_deadline_once(self, monkeypatch, client, transport):
         real = registry._load_connectors
 
         def quick():
@@ -559,14 +557,13 @@ class TestAgainstTheNseFake:
 
             row = listing(client)["nse_cm_market"]
 
-        for answer in (first, second):
-            assert answer["ok"] is False and answer["error"] == "no_answer"
-            assert "may still be running" in answer["message"]
-            assert "paused" not in json.dumps(answer)
+        assert first["ok"] is False and first["error"] == "timed_out"
         assert waited <= 1.5 + 1.0
-        assert answered <= 1.5 + 1.0
-        assert fake.calls() == ["cm_get_stock_quote", "cm_get_stock_quote"]
-        assert row["status"] == "available" and row["status_message"] is None
+        assert second["ok"] is False and second["error"] == "paused"
+        assert answered < 0.5
+        assert fake.calls() == ["cm_get_stock_quote"]
+        assert row["status"] == "unavailable"
+        assert_trader_safe(row["status_message"])
         assert_trader_safe(first["message"])
 
     def test_a_redirect_is_not_followed_and_counts_against_the_server(self, connectors, transport):
@@ -1437,6 +1434,75 @@ def _tight_custom_limits(monkeypatch) -> None:
 
     monkeypatch.setattr(registry, "_load_connectors", tight)
     registry.invalidate()
+
+
+def _retry_room(monkeypatch, source: str) -> None:
+    """Limits on one source's connectors that leave room for a retry after a read timeout."""
+    real = registry._load_connectors
+
+    def roomy():
+        found, readable = real()
+        return (
+            tuple(
+                replace(
+                    item,
+                    spec=replace(
+                        item.spec, connect_timeout_s=0.5, read_timeout_s=0.5, call_deadline_s=3.0
+                    ),
+                )
+                if item.source == source
+                else item
+                for item in found
+            ),
+            readable,
+        )
+
+    monkeypatch.setattr(registry, "_load_connectors", roomy)
+    registry.invalidate()
+
+
+@requires_agno
+class TestOnlyAReviewedReadIsSentAgain:
+    @pytest.mark.parametrize("failure", [504, "hang"], ids=["504", "read timeout"])
+    def test_a_read_tool_nse_failed_is_sent_again_and_answers(
+        self, monkeypatch, connectors, nse, failure
+    ):
+        _retry_room(monkeypatch, "builtin")
+        nse.next_calls = [failure]
+        answer = unwrap(toolkit().call_mcp_tool("nse_bhavcopy", "get_stock_history", {"s": "X"}))
+        assert answer["ok"] is True
+        assert nse.calls() == ["get_stock_history", "get_stock_history"]
+
+    @pytest.mark.parametrize("failure", [504, "hang"], ids=["504", "read timeout"])
+    def test_a_tool_you_ticked_on_a_connector_you_added_is_sent_once(
+        self, monkeypatch, client, acme, failure
+    ):
+        create_acme(client)
+        check_connector(client)
+        ask(client, "PATCH", f"{MCP}/servers/acme", {"trusted_tools": ["search_notes"]})
+        ask(client, "PATCH", f"{MCP}/servers/acme", {"enabled": True})
+        _retry_room(monkeypatch, "custom")
+        assert known_connector("acme").needs_approval("search_notes") is False
+        acme.next_calls = [failure]
+
+        answer = unwrap(toolkit().call_mcp_tool("acme", "search_notes", {"query": "SBIN"}))
+
+        assert answer["ok"] is False and "Do not call this tool again" in answer["next_step"]
+        assert acme.calls() == ["search_notes"]
+
+    @pytest.mark.parametrize("failure", [504, "hang"], ids=["504", "read timeout"])
+    def test_a_module_write_tool_is_sent_once(self, monkeypatch, client, vendor, failure):
+        ask(client, "PATCH", f"{MCP}/servers/{MODULE_KEY}", {"header_value": MODULE_VALUE})
+        ask(client, "PATCH", f"{MCP}/servers/{MODULE_KEY}", {"enabled": True})
+        _retry_room(monkeypatch, "module")
+        vendor.next_calls = [failure]
+
+        answer = unwrap(
+            toolkit().request_mcp_action(MODULE_KEY, "create_price_alert", {"symbol": "SBIN"})
+        )
+
+        assert answer["ok"] is False and "Do not call this tool again" in answer["next_step"]
+        assert vendor.calls() == ["create_price_alert"]
 
 
 @requires_agno

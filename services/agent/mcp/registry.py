@@ -154,12 +154,13 @@ class McpServerSpec:
             session get :attr:`list_deadline_s`.
         max_retries: Extra attempts after a timeout, a transport error or a
             5xx. One at most is sensible: a gateway that failed twice is not
-            answering this minute. A tool call is sent again only when it
-            never left this computer, because the server may run it twice.
+            answering this minute. A tool call outside
+            :attr:`reviewed_read_tools` is sent again only when it never left
+            this computer, because the server may run it twice.
         breaker_threshold: Consecutive failed operations that pause the server.
-            A listing or session start that times out pauses it at once. A
-            tool call the server took and never answered does not count: a
-            slow tool is not a server that is down.
+            A listing, a session start or a reviewed read that times out
+            pauses it at once. Any other tool call the server took and never
+            answered does not count: a slow tool is not a server that is down.
         breaker_cooldown_s: Seconds a paused server is answered "unavailable"
             without being called.
         tools_cache_ttl_s: Seconds the server's tool list is cached.
@@ -167,6 +168,11 @@ class McpServerSpec:
             a model asking again straight away is answered at once.
         allow_tools: When non-empty, the only tools offered from this server.
         deny_tools: Tools never offered from this server.
+        reviewed_read_tools: Tools a reviewed module manifest marks ``read``.
+            Security invariant: only a manifest sets this, never a server's
+            own hints or a trader's choice, because a call to one of these is
+            sent again after a timeout, a lost connection or a 5xx, and reads
+            with ``read_timeout_s`` like a listing.
         surfaces: Surfaces this server is offered on.
         pinned_host: When set, the only host ``url`` may name: a module's
             reviewed host.
@@ -199,6 +205,7 @@ class McpServerSpec:
     negative_cache_ttl_s: float = 30.0
     allow_tools: frozenset[str] = frozenset()
     deny_tools: frozenset[str] = frozenset()
+    reviewed_read_tools: frozenset[str] = frozenset()
     surfaces: frozenset[str] = field(default=ALL_SURFACES)
     pinned_host: str = ""
     loopback_http: bool = False
@@ -251,6 +258,7 @@ class McpServerSpec:
             )
         object.__setattr__(self, "allow_tools", frozenset(self.allow_tools))
         object.__setattr__(self, "deny_tools", frozenset(self.deny_tools))
+        object.__setattr__(self, "reviewed_read_tools", frozenset(self.reviewed_read_tools))
         object.__setattr__(self, "surfaces", frozenset(self.surfaces))
         object.__setattr__(self, "header_names", tuple(self.header_names))
         overlap = self.allow_tools & self.deny_tools

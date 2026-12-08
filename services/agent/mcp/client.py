@@ -33,19 +33,21 @@ and were removed from the registry for it. A server can behave that way, so:
   session start read with ``read_timeout_s`` and are bounded by
   ``list_deadline_s``; a tool call waits for its answer, however long the
   server is silent, until ``call_deadline_s`` runs out;
-* a timeout, a transport error or a 5xx on a listing or a session start is
+* a timeout, a transport error or a 5xx on a listing, a session start or a
+  call to a reviewed read tool (``McpServerSpec.reviewed_read_tools``) is
   retried at most ``max_retries`` times, and only while the deadline still has
-  room for it. A tool call is not idempotent: it is sent again only when it
-  provably never left this computer (a refused connection, a failed lookup, a
-  connect timeout). One the server may have received is never sent twice, and
-  the model is told the server may have run it (:class:`McpUnanswered`);
+  room for it. Any other tool call may change something: it is sent again only
+  when it provably never left this computer (a refused connection, a failed
+  lookup, a connect timeout). One the server may have received is never sent
+  twice, and the model is told the server may have run it
+  (:class:`McpUnanswered`);
 * a per-server **circuit breaker** pauses a server after
   ``breaker_threshold`` consecutive failed operations, or at once after a
   listing or session start that timed out, answers "unavailable" at once for
   ``breaker_cooldown_s``, then lets one call through to test it. So a server
   that hangs costs one deadline, once, and every turn after it is answered
-  straight away. A tool call the server took and did not answer in time is
-  not counted: a slow tool is not a server that is down;
+  straight away. A tool call sent once that the server took and did not answer
+  in time is not counted: a slow tool is not a server that is down;
 * a redirect is never followed, and counts as a refusal;
 * the tool list is cached for ``tools_cache_ttl_s`` and a failed fetch is
   remembered for ``negative_cache_ttl_s``.
@@ -1229,7 +1231,7 @@ class McpClient:
             {"jsonrpc": _JSONRPC, "id": request_id, "method": method, "params": dict(params)},
             session_id,
             call,
-            once=method == _TOOLS_CALL,
+            once=self._sent_once(method, params),
         )
         if session_id and (
             reply.status == 404 or (reply.status == 400 and "session" in reply.text[:500].lower())
@@ -1237,6 +1239,12 @@ class McpClient:
             raise _SessionExpired()
         message = self._decode(reply, request_id, call)
         return self._result_of(message, method)
+
+    def _sent_once(self, method: str, params: Mapping[str, Any]) -> bool:
+        """Whether this request may reach the server only once: a tool call, unless a reviewed read."""
+        if method != _TOOLS_CALL:
+            return False
+        return params.get("name") not in self.spec.reviewed_read_tools
 
     def _send(
         self, payload: Mapping[str, Any], session_id: str | None, call: _Call, *, once: bool = False
@@ -1247,9 +1255,10 @@ class McpClient:
             payload: The JSON-RPC message.
             session_id: The session header to send, if any.
             call: The operation's deadline and connector headers.
-            once: The message must not reach the server twice (a tool call):
-                it is sent again only when it never left, and it waits for its
-                answer until the deadline instead of ``read_timeout_s``.
+            once: The message must not reach the server twice (a tool call
+                other than a reviewed read): it is sent again only when it
+                never left, and it waits for its answer until the deadline
+                instead of ``read_timeout_s``.
 
         Returns:
             The reply, whose status is below 300.

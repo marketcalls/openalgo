@@ -27,6 +27,9 @@ Knobs, all attributes that may be changed while the server runs:
   sends a keep-alive comment every ``drip_s`` for ``hang_s``, never the
   answer); ``late`` (``tools/call`` starts a ``text/event-stream`` reply and
   sends the answer after ``hang_s``).
+- ``next_calls``: how the next ``tools/call`` requests are answered, one
+  entry each and before ``mode`` applies: an HTTP status such as ``504``, or
+  ``"hang"`` (wait ``hang_s``, then answer). Empty by default.
 - ``hang_s``, ``delay_s`` and ``drip_s``: seconds. :meth:`close` releases
   every hang and drip at once.
 - ``sse``: answer with ``text/event-stream`` instead of a JSON body.
@@ -283,6 +286,12 @@ class _McpHandler(BaseHTTPRequestHandler):
 
     def _call(self, request_id: Any, params: Mapping[str, Any], mode: str) -> None:
         fake = self.fake
+        scripted = fake._next_call()
+        if isinstance(scripted, int):
+            self._send(scripted, fake.refusal_text.encode("utf-8"))
+            return
+        if scripted == "hang":
+            fake._wait(fake.hang_s)
         name = params.get("name")
         arguments = params.get("arguments") or {}
         known = {tool.get("name") for tool in fake.listed_tools(self.path)}
@@ -362,6 +371,7 @@ class FakeMcpServer:
         self.result_text = result_text
         self.refusal_text = refusal_text
         self.server_name = server_name
+        self.next_calls: list[int | str] = []
         self.requests: list[dict[str, Any]] = []
         self._lock = threading.Lock()
         self._sessions: set[str] = set()
@@ -448,6 +458,10 @@ class FakeMcpServer:
 
     def _wait(self, seconds: float) -> None:
         self._release.wait(seconds)
+
+    def _next_call(self) -> int | str | None:
+        with self._lock:
+            return self.next_calls.pop(0) if self.next_calls else None
 
     def _handler(self) -> type[BaseHTTPRequestHandler]:
         class Handler(_McpHandler):
