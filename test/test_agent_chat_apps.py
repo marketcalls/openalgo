@@ -1158,6 +1158,28 @@ class TestTelegramMessages:
             len(texts) - 1
         ) + [True]
 
+    def test_a_long_offer_whose_part_did_not_arrive_offers_only_deny(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        posted: list[dict[str, Any]] = []
+
+        def busy_first(request: httpx.Request) -> httpx.Response:
+            posted.append(json.loads(request.content))
+            return httpx.Response(429 if len(posted) == 1 else 200, json={"ok": len(posted) > 1})
+
+        monkeypatch.setattr(telegram_chat, "_bot_token", lambda: "123:abc")
+        sender = telegram_chat.TelegramMessenger(
+            "42", httpx.Client(transport=httpx.MockTransport(busy_first))
+        )
+
+        sender.ask("y" * 9000, "tok", True)
+
+        assert len(posted) == 2
+        assert posted[1]["text"] == telegram_chat.PART_LOST
+        assert posted[1]["reply_markup"] == {
+            "inline_keyboard": [[{"text": "Deny", "callback_data": "agent:no:tok"}]]
+        }
+
     def test_the_messenger_offers_approve_and_deny(self, monkeypatch: pytest.MonkeyPatch) -> None:
         posted: list[tuple[str, dict[str, Any]]] = []
         monkeypatch.setattr(telegram_chat, "_bot_token", lambda: "123:abc")
