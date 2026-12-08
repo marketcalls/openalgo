@@ -751,6 +751,32 @@ class TestTheBridge:
         assert opened_holding == [True]
         assert len({chat for _user, chat, _words, _trading in bridge.started}) == 1
 
+    def test_a_message_sent_while_a_turn_is_starting_is_told_the_bot_is_busy(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paired()
+        starting = threading.Event()
+        release = threading.Event()
+        begin = chat_bridge._connection.start
+
+        def slow(*args: Any) -> FollowedTurn:
+            starting.set()
+            release.wait(timeout=30)
+            return begin(*args)
+
+        monkeypatch.setattr(chat_bridge._connection, "start", slow)
+        sender = threading.Thread(target=chat_bridge.answer, args=(account(), "first", Messages()))
+        sender.start()
+        assert starting.wait(timeout=30)
+        second = Messages()
+
+        chat_bridge.answer(account(), "second", second)
+        release.set()
+        sender.join(timeout=30)
+
+        assert second.said == [chat_bridge.BUSY]
+        assert [words for _user, _chat, words, _trading in bridge.started] == ["first"]
+
     def test_an_error_is_told(self, bridge: Any) -> None:
         paired()
         bridge.chunks = [data({"type": "error", "message": "The model is unavailable."}), DONE]

@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import threading
 from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -336,6 +337,30 @@ def _turn_of(account: ChannelAccount, words: str) -> Turn | None:
         return Turn(str(link["user_id"]), chat_for(link, words), bool(link.get("trading")))
 
 
+_starting: set[int] = set()
+_starting_guard = threading.Lock()
+
+
+@contextmanager
+def _starting_in(conversation_id: int) -> Iterator[bool]:
+    """Whether this message may start the chat's turn: False while another is starting one.
+
+    The claim lasts until the turn is registered as live, so a message sent
+    while another is still starting is told the bot is busy instead of
+    starting a second turn in the same chat.
+    """
+    with _starting_guard:
+        mine = conversation_id not in _starting
+        if mine:
+            _starting.add(conversation_id)
+    try:
+        yield mine
+    finally:
+        if mine:
+            with _starting_guard:
+                _starting.discard(conversation_id)
+
+
 def answer(account: ChannelAccount, words: str, messenger: Messenger) -> None:
     """Answer one message from ``account``; a message from an account not paired is ignored.
 
@@ -349,10 +374,15 @@ def answer(account: ChannelAccount, words: str, messenger: Messenger) -> None:
         turn = _turn_of(account, words)
         if turn is None:
             return
-        if live_turns.busy(turn.conversation_id, turn.user_id):
+        with _starting_in(turn.conversation_id) as mine:
+            followed = (
+                start(turn.user_id, turn.conversation_id, words, turn.trading)
+                if mine and not live_turns.busy(turn.conversation_id, turn.user_id)
+                else None
+            )
+        if followed is None:
             messenger.say(BUSY)
             return
-        followed = start(turn.user_id, turn.conversation_id, words, turn.trading)
     except Exception:
         logger.exception("Could not start a turn from %s", account.kind)
         messenger.say(FAILED)
