@@ -254,6 +254,7 @@ class FakeOAuthServer:
         if path == "/token":
             return self._token(headers, form)
         if path == "/revoke":
+            self._client_of(headers, form)
             with self._lock:
                 self.counts["revoke"] += 1
                 self.revoked.append(form.get("token", ""))

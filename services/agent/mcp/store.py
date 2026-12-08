@@ -576,9 +576,11 @@ def _forget_sign_in(key: str) -> None:
     from services.agent.mcp import oauth, oauth_store
 
     oauth.forget(key)
-    agent_db.db_session.query(agent_db.AgSecret).filter(
+    session = agent_db.db_session
+    held = session.query(agent_db.AgSecret.name).filter(
         agent_db.AgSecret.name.startswith(oauth_store.row_prefix(key), autoescape=True)
-    ).delete(synchronize_session=False)
+    )
+    _drop_secrets(session, [name for (name,) in held.all()])
 
 
 def _commit(action: str, key: str) -> None:
