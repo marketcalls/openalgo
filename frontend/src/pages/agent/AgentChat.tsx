@@ -118,6 +118,7 @@ import type { MemoryBot } from '@/lib/agent/memory'
 import type { PanelView } from '@/lib/agent/panelPages'
 import { offersSetup } from '@/lib/agent/setup'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
+import { useLastPick } from '@/lib/agent/useModelChoice'
 import { useChatQueue } from '@/lib/agent/useChatQueue'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
 import { useFocusMessage, usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
@@ -185,8 +186,9 @@ export default function AgentChat() {
   const bot = botListing.data?.bots.find((item) => item.id === botId) ?? null
   const botName = bot?.name ?? botListing.data?.builtin.name ?? 'OpenAlgo'
   const botColor = bot ? bot.color : BUILTIN_COLOR
+  const [lastPick, rememberPick] = useLastPick(bot?.model_id ?? null)
   /** The model the next turn runs on: null is the configured default. */
-  const modelId = chatModel ?? bot?.model_id ?? null
+  const modelId = chatModel ?? bot?.model_id ?? lastPick
 
   // The trading switch lives on the config page; the chat only reads it.
   const settings = useQuery({
@@ -215,8 +217,9 @@ export default function AgentChat() {
     appendCompaction,
   } = useAgentStream({
     surface: 'chat',
-    // Null follows the chat's bot, which the server resolves.
-    modelId: chatModel,
+    // Null follows the chat's bot, which the server resolves; the last pick is
+    // sent only when neither the bot nor the default names a model.
+    modelId: chatModel ?? lastPick,
     botId,
     reasoningEffort: effort === 'off' ? null : effort,
     // Asking is not the same as getting: the backend ANDs this with the
@@ -744,10 +747,11 @@ export default function AgentChat() {
   const handleModelChange = useCallback(
     (next: number | null) => {
       setModelError(null)
+      if (next !== null) rememberPick(next)
       if (conversationId === null) setChatModel(next)
       else moveModel.mutate({ id: conversationId, next })
     },
-    [conversationId, moveModel]
+    [conversationId, moveModel, rememberPick]
   )
 
   const panelBot =
@@ -764,7 +768,7 @@ export default function AgentChat() {
       onEffortChange={setEffort}
       disabled={running || moveModel.isPending}
       pin={pin}
-      follow={{ botName, modelId: bot?.model_id ?? null }}
+      follow={{ botName, modelId: bot?.model_id ?? lastPick }}
       onManage={() => navigate('/agent/config')}
     />
   )

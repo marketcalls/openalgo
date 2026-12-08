@@ -133,7 +133,10 @@ function providerStatus(provider: ModelProvider, readiness: EngineReadiness): Pr
 /** The bot whose model a chat follows while the picker's value is null. */
 export interface FollowBot {
   botName: string
-  /** The bot's own model, null for the configured default. */
+  /**
+   * The model the chat follows: the bot's own, else, while no model is the
+   * default, the one last picked; null for the configured default.
+   */
   modelId: number | null
 }
 
