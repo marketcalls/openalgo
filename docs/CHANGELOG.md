@@ -8,6 +8,15 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Device sign-in: the code goes into boxes
+
+- **The `/device` page takes codes in boxes**, one character each, like a
+  one-time code: the code your device shows (in two groups of four) and the
+  authenticator code when the password check asks for it. You never type the
+  dash: the boxes draw it, and a code typed or pasted with or without it reads
+  the same. Pasting a whole code fills every box and replaces what they held,
+  and a phone can still fill in the authenticator code.
+
 ### Agent: bot reports on Telegram, WhatsApp, Slack and Discord
 
 - **"Bot reports" is a new group on the Alerts page.** What a bot found on a
