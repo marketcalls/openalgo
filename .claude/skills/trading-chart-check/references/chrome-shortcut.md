@@ -19,7 +19,7 @@ Setup
 - Use the origin of the current tab (for example http://127.0.0.1:5000) as <ORIGIN> everywhere below. If the tab is not on /trading, open <ORIGIN>/trading. If it redirects to /login, stop and ask me to sign in.
 - Before changing anything, record what the chart shows now: the symbol and exchange in the toolbar, and the value of localStorage key oa-trading-p0-interval (it may be absent). You put these back at the end.
 - Read the broker badge in the top-right toolbar.
-- Find the exchanges the broker supports: open the symbol search and note every exchange it offers. Every one needs at least one sample; an exchange you cannot find a tradeable symbol for is reported as untested, never as passing.
+- Find the exchanges the broker supports: open the symbol search and note the segment chips it shows (Index, Cash, F&O, Currency, Commodity, Crypto). The chips name segments, not exchanges, so take each segment's exchanges from the samples below (Cash: NSE, BSE; F&O: NFO, BFO; Currency: CDS, BCD; Commodity: MCX, NCDEX, NCO; Index: the _INDEX exchanges), or ask me for the supported_exchanges list in broker/<name>/plugin.json. Every exchange needs at least one sample; an exchange you cannot find a tradeable symbol for is reported as untested, never as passing.
 - Load each symbol directly: <ORIGIN>/trading?symbol=<SYMBOL>&exchange=<EXCHANGE>
 
 Samples (replace expiries with the nearest live ones)

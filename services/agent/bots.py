@@ -1,9 +1,9 @@
 """Bots: a name, instructions of their own, a model and the tools they may use.
 
 Every chat conversation belongs to a bot. One with no ``bot_id`` belongs to
-:data:`BUILTIN`, which has no row: it runs on the default model with every
-tool, as a chat did before bots, and its trading follows the request and the
-operator's switch. A bot's own row narrows a run and never widens it: its
+:func:`builtin`, which has no row and a name the trader can change: it runs on
+the default model with every tool, as a chat did before bots, and its trading
+follows the request and the operator's switch. A bot's own row narrows a run and never widens it: its
 toolkits and connectors are an allow-list over what the run would otherwise
 get, and ``may_trade`` can only take the order tools away.
 """
@@ -13,6 +13,8 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
+
+from sqlalchemy.exc import SQLAlchemyError
 
 from database import agent_db
 from services.agent import prompts
@@ -41,6 +43,7 @@ class Bot:
     Attributes:
         id: The ``ag_bot`` row, None for the built-in bot.
         name: What the chat calls it.
+        description: Its one-line job, empty for none.
         instructions: Its own instructions, added to the system prompt.
         model_id: Its model row, None for the default model.
         reasoning_effort: Its effort, None for the model row's own.
@@ -50,10 +53,12 @@ class Bot:
         may_trade: Whether its runs may be offered the order tools at all.
         paper: Whether its orders and account reads go to the sandbox, whatever
             the platform's mode.
+        archived: Whether it is put away: it answers nothing until restored.
     """
 
     id: int | None
     name: str
+    description: str = ""
     instructions: str = ""
     model_id: int | None = None
     reasoning_effort: str | None = None
@@ -61,9 +66,14 @@ class Bot:
     connectors: frozenset[str] | None = None
     may_trade: bool = True
     paper: bool = False
+    archived: bool = False
 
 
 BUILTIN = Bot(id=None, name=BUILTIN_NAME)
+
+
+class BotUnreadable(RuntimeError):
+    """A chat's bot could not be read, so what it may do is unknown and its turn must not run."""
 
 
 def _keys(value: Any) -> frozenset[str] | None:
@@ -75,6 +85,7 @@ def from_row(row: Mapping[str, Any]) -> Bot:
     return Bot(
         id=int(row["id"]),
         name=str(row["name"]),
+        description=str(row.get("description") or ""),
         instructions=str(row.get("instructions") or ""),
         model_id=row.get("model_id"),
         reasoning_effort=row.get("reasoning_effort"),
@@ -82,22 +93,71 @@ def from_row(row: Mapping[str, Any]) -> Bot:
         connectors=_keys(row.get("connectors")),
         may_trade=bool(row.get("may_trade")),
         paper=bool(row.get("paper")),
+        archived=bool(row.get("archived")),
     )
 
 
+def builtin_name() -> str:
+    """The built-in bot's name: the trader's, else :data:`BUILTIN_NAME`."""
+    return agent_db.get_setting(agent_db.SETTING_BUILTIN_BOT_NAME) or BUILTIN_NAME
+
+
+def builtin() -> Bot:
+    """The built-in bot, under its current name."""
+    return replace(BUILTIN, name=builtin_name())
+
+
+def rename_builtin(name: Any) -> str:
+    """Store a new name for the built-in bot.
+
+    Raises:
+        ValueError: The name is empty, too long or could not be stored.
+    """
+    checked_name = _text({"name": name}, "name", NAME_CHARS, required=True)
+    assert checked_name is not None
+    if not agent_db.set_setting(agent_db.SETTING_BUILTIN_BOT_NAME, checked_name):
+        raise ValueError("Could not rename the built-in bot")
+    return checked_name
+
+
 def by_id(bot_id: int | None, user_id: str) -> Bot | None:
-    """The bot ``bot_id`` of ``user_id``; :data:`BUILTIN` for None, None for a missing row."""
+    """The bot ``bot_id`` of ``user_id``; :data:`BUILTIN` for None, None for a missing row.
+
+    Raises:
+        BotUnreadable: The read failed.
+    """
     if bot_id is None:
-        return BUILTIN
-    row = agent_db.get_bot(bot_id, user_id)
+        return builtin()
+    try:
+        row = agent_db.get_bot(bot_id, user_id)
+    except SQLAlchemyError as exc:
+        logger.exception("Could not read agent bot %s", bot_id)
+        raise BotUnreadable(f"Could not read bot {bot_id}") from exc
     return from_row(agent_db.bot_to_dict(row)) if row is not None else None
 
 
 def of_conversation(conversation: Mapping[str, Any] | None, user_id: str) -> Bot:
-    """The bot a conversation belongs to; :data:`BUILTIN` when its bot is gone."""
+    """The bot a conversation belongs to.
+
+    Deleting a bot moves its chats to the built-in bot in the same write, so a
+    chat that still names a bot nobody can read is never given the built-in
+    bot's freedom to trade.
+
+    Raises:
+        BotUnreadable: The conversation names a bot that could not be read.
+    """
     if conversation is None:
-        return BUILTIN
-    return by_id(conversation.get("bot_id"), user_id) or BUILTIN
+        return builtin()
+    bot_id = conversation.get("bot_id")
+    found = by_id(bot_id, user_id)
+    if found is None:
+        raise BotUnreadable(f"Bot {bot_id} of this chat no longer exists")
+    return found
+
+
+def archived_refusal(bot: Bot) -> str:
+    """Why an archived bot does not answer, and how to bring it back."""
+    return f"{bot.name} is archived. Restore it from Archived bots in the sidebar to chat with it."
 
 
 def model_for(bot: Bot, conversation: Mapping[str, Any] | None) -> int | None:
@@ -154,14 +214,17 @@ def run_the_sandbox() -> None:
         logger.exception("Could not start the sandbox for a paper bot")
 
 
-def section(bot: Bot) -> prompts.PromptSection | None:
-    """The system prompt section that carries the bot's own instructions."""
-    if bot.id is None or not bot.instructions.strip():
-        return None
+def section(bot: Bot) -> prompts.PromptSection:
+    """The system prompt section that names the bot, its job and its own instructions."""
+    lines = [f"Your name is {bot.name}."]
+    if bot.description.strip():
+        lines.append(f"Your job: {bot.description.strip()}")
+    if bot.instructions.strip():
+        lines.extend(("", bot.instructions.strip()))
     return prompts.PromptSection(
         key=SECTION_KEY,
         title=f"YOU ARE {bot.name.upper()}",
-        body=bot.instructions.strip(),
+        body="\n".join(lines),
         order=12,
     )
 
@@ -224,6 +287,41 @@ def _effort(values: Mapping[str, Any]) -> str | None:
     return effort
 
 
+FACE_COLORS = ("white", "black")
+
+
+def _face_color(values: Mapping[str, Any]) -> str | None:
+    face = values.get("face_color")
+    if face is not None and face not in FACE_COLORS:
+        raise ValueError(f"face_color must be one of {', '.join(FACE_COLORS)}, or null")
+    return face
+
+
+#: The mascot bodies, in the picker's order; the frontend draws each one.
+BODY_SHAPES = (
+    "candle",
+    "circle",
+    "squircle",
+    "capsule",
+    "blob",
+    "egg",
+    "drop",
+    "cloud",
+    "ghost",
+    "shield",
+    "hexagon",
+    "diamond",
+    "star",
+)
+
+
+def _shape(values: Mapping[str, Any]) -> str | None:
+    shape = values.get("shape")
+    if shape is not None and shape not in BODY_SHAPES:
+        raise ValueError(f"shape must be one of {', '.join(BODY_SHAPES)}, or null")
+    return shape
+
+
 def _connectors(values: Mapping[str, Any]) -> list[str] | None:
     from services.agent.mcp import registry
 
@@ -231,11 +329,11 @@ def _connectors(values: Mapping[str, Any]) -> list[str] | None:
     return _key_list(values, "connectors", known)
 
 
-def _paper(values: Mapping[str, Any]) -> bool:
-    paper = values.get("paper", False)
-    if not isinstance(paper, bool):
-        raise ValueError("paper must be true or false")
-    return paper
+def _flag(values: Mapping[str, Any], field: str) -> bool:
+    value = values.get(field, False)
+    if not isinstance(value, bool):
+        raise ValueError(f"{field} must be true or false")
+    return value
 
 
 def _position(values: Mapping[str, Any]) -> int:
@@ -252,12 +350,15 @@ _CHECKS: dict[str, Callable[[Mapping[str, Any]], Any]] = {
         values, "instructions", INSTRUCTIONS_CHARS, required=False
     ),
     "color": lambda values: _text(values, "color", COLOR_CHARS, required=False),
+    "face_color": _face_color,
+    "shape": _shape,
     "model_id": lambda values: checked_model(values.get("model_id")),
     "reasoning_effort": _effort,
     "toolkits": lambda values: _key_list(values, "toolkits", frozenset(toolkit_choices())),
     "connectors": _connectors,
-    "may_trade": lambda values: bool(values.get("may_trade", False)),
-    "paper": _paper,
+    "may_trade": lambda values: _flag(values, "may_trade"),
+    "paper": lambda values: _flag(values, "paper"),
+    "archived": lambda values: _flag(values, "archived"),
     "position": _position,
 }
 

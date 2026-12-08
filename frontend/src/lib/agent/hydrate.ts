@@ -65,6 +65,7 @@ import {
   compactionMessage,
   createAgentMessage,
 } from './useAgentStream'
+import { isMessageOrigin } from './openings'
 import { type AgentQuestionSet, readQuestionSet } from './questions'
 import { type AgentVizItem, OPENUI_VIZ, openUiSpec } from './viz'
 
@@ -336,6 +337,7 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
     quickModel,
     backup,
     questions,
+    origin: isMessageOrigin(row.origin) ? row.origin : null,
     streaming: false,
     runId: pending?.runId ?? null,
     sessionId: pending?.sessionId ?? null,

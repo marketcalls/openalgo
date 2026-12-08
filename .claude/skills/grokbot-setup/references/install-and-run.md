@@ -33,8 +33,11 @@ cd openalgo
 uv sync --locked
 ```
 
-- `pyproject.toml` declares `requires-python = ">=3.12"`; the repo pins `3.13` in
-  `.python-version`, and uv fetches it if the box lacks it.
+- `pyproject.toml` declares `requires-python = ">=3.12"`, and the repo ships no
+  `.python-version` (it is git-ignored), so `uv sync` uses any installed
+  interpreter that satisfies it. For 3.13 run `uv python pin 3.13` in the
+  checkout first, or `uv sync --locked --python 3.13`; uv fetches it if the box
+  lacks it.
 - Use uv only (`CLAUDE.md`). No `pip install`, no bare `python`.
 - `frontend/dist/` is committed on `main`, so no Node.js build is needed.
 
@@ -57,7 +60,7 @@ for key, n in (("APP_KEY", 32), ("API_KEY_PEPPER", 32), ("FERNET_SALT", 16)):
     t = re.sub(rf"^{key}\s*=.*$", f"{key} = '{secrets.token_hex(n)}'", t, count=1, flags=re.M)
 p.write_text(t)
 PY
-grep -c PLACEHOLDER .env   # expect 0
+grep -c OPENALGO_PLACEHOLDER .env   # expect 0
 ```
 
 `.sample.env` explains that OpenAlgo also rotates these placeholders itself on
@@ -76,7 +79,10 @@ Rules from `.sample.env` and `upgrade/README.md`:
 - Never copy `.sample.env` over an existing `.env`; that discards the pepper and
   salt for good.
 
-Then fill the broker block from [brokers.md](brokers.md):
+Then fill the broker block from [brokers.md](brokers.md), or leave
+`BROKER_API_KEY`, `BROKER_API_SECRET` and `REDIRECT_URL` empty and enter the keys
+at Broker Configuration (`/broker/config`) after the account exists (brokers.md
+legend):
 
 ```
 BROKER_API_KEY = '...'
@@ -86,8 +92,9 @@ BROKER_API_SECRET_MARKET = '...'   # XTS brokers only
 REDIRECT_URL = 'http://127.0.0.1:5000/<broker>/callback'
 ```
 
-OpenAlgo reads the active broker from `REDIRECT_URL`, so the code must match the
-plugin folder under `broker/` exactly. `VALID_BROKERS` already lists every plugin;
+`REDIRECT_URL` names the broker whose keys are in `.env`, so the code must match
+the plugin folder under `broker/` exactly; a broker set in `.env` is always used
+first. `VALID_BROKERS` already lists every plugin;
 leave it as shipped. Edit values with a script (as above), not by echoing them.
 
 ## 3. Start headless
@@ -98,7 +105,7 @@ nohup setsid script -qfec "uv run app.py" app.log >/dev/null 2>&1 &
 ```
 
 Why: `app.py` ends in `socketio.run(...)`, and flask_socketio refuses to start
-Werkzeug when stdout is not a TTY, so a plain `nohup uv run app.py &` exits
+Werkzeug when stdin is not a TTY, so a plain `nohup uv run app.py &` exits
 immediately. `script -qfec` runs the command inside a pseudo-terminal, flushes
 output to `app.log`, and returns the command's exit code; `setsid` detaches it so
 it survives the shell.
@@ -130,7 +137,8 @@ Open `http://127.0.0.1:5000/setup` in the box browser (browser subagent). The
 page asks for username, email and password. Fill them from the user's secure form
 values. The password must pass `validate_password_strength` in
 `utils/auth_utils.py`: at least 8 characters with an uppercase letter, a
-lowercase letter, a digit and a special character. `/setup` only works while no
+lowercase letter, a digit and a special character from `!@#$%^&*` (any other
+symbol does not count as the special character). `/setup` only works while no
 account exists; afterwards it redirects to the login page. OpenAlgo is single
 user per deployment (`CLAUDE.md`).
 

@@ -215,9 +215,10 @@ reached existing installs already on: see **External data (MCP)**.
 ### `ag_bot`
 
 `id`, `user_id` (indexed), `name`, `description`, `instructions`, `color`,
-`model_id` (null: the default model), `reasoning_effort` (null: the model row's
+`face_color` and `shape` (null: a cut-out face, the candle), `model_id` (null:
+the default model), `reasoning_effort` (null: the model row's
 own), `toolkits` and `connectors` (JSON lists; null: every one), `may_trade`,
-`paper`, `position`, `created_at`, `updated_at`. See **Bots**.
+`paper`, `archived`, `position`, `created_at`, `updated_at`. See **Bots**.
 
 ### `ag_bot_change`
 
@@ -260,7 +261,59 @@ in the same transaction, because SQLite hands a deleted row's id to the next
 row.
 
 `ag_message`: `id`, `conversation_id` (indexed), `role`, `content` (Text),
-`tools` (JSON), `notices` (JSON), `created_at`.
+`tools` (JSON), `notices` (JSON), `origin` (null for the trader's words;
+`check_back`, `routine` or `watch` on a `user` row the server wrote),
+`created_at`.
+
+### `ag_check_back`
+
+One row a time a bot set to come back to a chat: `user_id`, `bot_id` (null:
+the built-in bot), `conversation_id` (indexed), `note`, `due_at` (UTC),
+`retry_at`, `status` (`pending`, `starting`, `started`, `failed` or
+`cancelled`; indexed with `due_at`), `outcome` (why one failed, or why its
+last start was refused), `options` (the switches of the turn that set it),
+`watch_id` (the watch that fired it, if one did), `created_at`, `ended_at`.
+Deleting the chat or the bot deletes its rows. See **Check-backs**.
+
+### `ag_watch`
+
+One price or order a bot watches in a chat: `user_id`, `bot_id`,
+`conversation_id` (indexed), `symbol`, `exchange`, `orderid` (indexed; set
+on an order watch only), `paper` (the order was read from the sandbox),
+`condition` (`above` or `below`, met at the level
+itself; `order` on an order watch), `level` (0 on an order watch), `note`,
+`status` (`watching`, `fired`, `expired` or `cancelled`; indexed), `set_price` (when it was set),
+`last_price` and `checked_at`, `fired_price` and `fired_words` (what it saw,
+which its turn's opening puts before the whole `note`), `expires_at` (UTC),
+`options`, `created_at`, `ended_at`. Deleting the chat or the bot deletes its
+rows. See **Watches**.
+
+### `ag_inbox`
+
+One line of the trader's inbox: `user_id` (indexed), `bot_id`,
+`conversation_id` (indexed; None for a routine run whose chat was removed when
+it could not start), `kind` (`result`, `approval` or `failed`), `origin`
+(`check_back`, `routine` or `watch`), `subject` (the turn's opening without
+its marker), `text`, `created_at`, `read_at`. A trader keeps the newest 200.
+Deleting the chat or the bot deletes its lines. See **Inbox**.
+
+### `ag_routine`
+
+One task a bot does on a schedule: `user_id` (indexed), `bot_id` (null: the
+built-in bot), `name`, `task`, `search_words` (what the trader typed that its
+runs search with), `schedule` (JSON: `kind` `once`, `daily` or
+`interval`, `at`, `days`, `every_minutes`, `until`, `trading_days`), `enabled`,
+`options` (`web_search`, `trading_enabled`), `failures` (runs in a row that
+could not start) and `failed_at`, `created_at`, `updated_at`. Deleting the bot
+deletes its routines. See **Routines**.
+
+### `ag_routine_run`
+
+One time a routine was due, or run by hand: `routine_id` (cascades), `user_id`,
+`scheduled_for` (UTC; unique with `routine_id`, so a time runs at most once),
+`status` (`starting`, `started`, `failed`, `missed` or `skipped`), `manual`,
+`conversation_id` (the run's chat), `outcome` (why it failed, was missed or was
+skipped), `created_at`. The newest 200 of a routine are kept.
 
 Agno's own `SqliteDb` owns run/requirement state so a paused confirmation
 survives across requests. These tables own what the UI lists and renders.
@@ -270,8 +323,12 @@ Point `SqliteDb` at its own file under `db/`, not at `openalgo.db`.
 
 Append-only. `id`, `ts`, `phase` (`attempt`/`result`/`decision`), `tool`,
 `conversation_id`, `run_id`, `args` (JSON), `risk_verdict`, `ok`, `response`
-(JSON), `order_ids` (JSON). Two rows per mutating call, one more per approval
-decision. A write failure here is logged and swallowed; it never blocks a trade.
+(JSON), `order_ids` (JSON), `user_id` and `bot_id` (the chat's when the row was
+written; indexed with `ts`), `paper` (whether the call ran against the sandbox;
+null on a decision). Two rows per mutating call, one more per approval
+decision. A write failure here is logged and swallowed; it never blocks a trade,
+and neither does a chat or mode that cannot be read: the row is written with
+those columns null.
 
 ## Provider model
 
@@ -595,6 +652,11 @@ renders "included in your ChatGPT plan" where a price would go. Unknown is read
 as metered everywhere, because claiming a turn was covered by a plan when nobody
 said so is the reading that costs somebody money.
 
+The usage lines, under each answer and the conversation's total in the header,
+show only while the `show_usage` agent setting is on ("Show token usage in
+chats" under AI in Agent settings). It is off by default; the ledger records
+every turn's usage either way.
+
 ### The model test streams, and is drained
 
 `blueprints/agent.py:test_model` passes `stream=True`, for the upstream reason
@@ -812,7 +874,8 @@ editing a conversation leaves the month's spend where it was. A streamed
 answer books its last `usage` frame once, when the stream ends, including a
 stream the client left. A summary of earlier turns books its own model calls,
 priced and billed as an answer on the same model would be, and so does a
-noticing pass, as `memory`. A month is the IST
+noticing pass, as `memory`. Each row keeps its chat's `user_id` and `bot_id`,
+as `ag_audit` does, for the journal. A month is the IST
 calendar month, and only `metered` usage is money spent: a plan turn and an
 engine turn are booked with their tokens and no cost. `GET /agent/api/usage`
 returns the month. Not booked yet: the browser's realtime voice session, which
@@ -2628,7 +2691,9 @@ A bot is a name, instructions of its own, a model and the tools it may use
 (`services/agent/bots.py`). Every chat conversation belongs to one. A
 conversation with no `bot_id` belongs to the built-in bot, which has no row: it
 runs on the default model with every tool, as every chat did before bots. A
-seeded row would need an owner and a migration that guesses one.
+seeded row would need an owner and a migration that guesses one. Its name is
+the `builtin_bot_name` setting, "OpenAlgo" until it is renamed, and `GET /bots`
+lists it under `builtin`.
 
 What a bot changes about a run:
 
@@ -2646,9 +2711,29 @@ What a bot changes about a run:
   reference itself instead of sending the model to a guide it cannot read. A
   test holds every section a chat can be taught to exactly the toolkits whose
   tools it names. The MCP section lists only the bot's connectors.
-- **Instructions are added, not substituted.** They get their own section after
-  the identity, capped at 6,000 characters, so the security rules and the order
-  constants stay in every bot's prompt.
+- **Instructions are added, not substituted.** Every chat turn gets a section
+  after the identity, "YOU ARE {name}", that gives the bot its name, its
+  description and its instructions (capped at 6,000 characters), so the security
+  rules and the order constants stay in every bot's prompt.
+- **A bot renames itself when asked.** `profile_update` (in the `memory`
+  toolkit, `services/agent/bot_profile.py`) changes its own name or
+  description, never its model, tools or trading. A bot's change is journalled
+  with actor `bot`, and the History says "by the bot"; the built-in bot has a
+  name only. The memory rules tell the bot to call it only when the trader asks
+  in the chat. It writes its own instructions only while setting itself up.
+- **A new bot sets itself up** (`services/agent/bot_setup.py`). A bot of the
+  trader's with no description and no instructions, that keeps the `memory`
+  toolkit, opens its first chat on a card: "What should I help you with
+  first?", five trading jobs and Something else. A pick is sent as the chat's
+  first message with `"setup": true`; Something else makes the next typed
+  message the job. The chat is stored with `setting_up`, and each of its turns
+  is setup until the bot has instructions: the turn gets the SETTING YOURSELF UP
+  section, never the quick model, and a context whose `bot_setup` lets
+  `profile_update` take `instructions`. The bot asks at most three questions,
+  then writes its description and standing instructions; its model, tools,
+  trading and paper switches stay the trader's. `setup` on an open chat that was
+  not opened that way, on another surface, for the built-in bot or for a bot
+  already set up is refused (409, or 400 when it is not a boolean).
 - **Model and effort.** A turn runs on the request's `model_id` when it names
   one, else the chat's own, else the bot's, else the default; its effort is the
   request's, else the bot's, else the model row's. A chat moves with `PUT
@@ -2663,8 +2748,8 @@ What a bot changes about a run:
   Instructions are kept whole, any other field as one readable line ("Tools:
   all to market, memory", a model by its name), every value with secrets
   masked. An earlier version of the instructions is `restorable` only when
-  masking left it whole; the editor's History puts it back in the instructions
-  field, and the trader saves it like any edit, so a restore is itself a change
+  masking left it whole; the panel's History puts it back on the Instructions
+  page, and the trader saves it like any edit, so a restore is itself a change
   in the history and nothing is written behind their back. The built-in bot has
   no row and no history.
 
@@ -2714,13 +2799,69 @@ opened, so a long history under a closed bot costs nothing; the bot of the chat
 on screen is always open. Six chats show, the rest behind "Show all", and the
 open chat stays in view past the first six. A row's "+" starts a new chat with
 that bot; nothing is stored until its first message, which carries `bot_id`.
+A row's "..." button, or a right-click on the row, opens the bot's actions
+(`BotRowMenu.tsx`): Edit profile (its panel), Memory, Journal (its panel on the
+Journal tab), Export, Archive and Delete. Delete asks first in the same dialog
+as the panel's (`DeleteBotDialog.tsx`), and the server moves the bot's chats to
+the built-in bot. The built-in bot's menu has Memory, Journal and Export only.
 
-The header names the chat's bot and opens its settings, a side panel that also
-makes a new bot, which exists only once saved. "All tools" and "All
-connectors" store null, so whatever is added later is included; a chosen list
-starts from everything ticked. "May place orders" is its own switch.
+Archive also asks first, then sets `archived` with a `PATCH`, journalled as
+"Archived" or "Restored". An archived bot leaves the sidebar's sections and its
+chats stay with it; a turn in one of them, a new chat naming it and an empty
+chat under it are refused with 409 (kind `config`) and the way back. "N
+archived" at the foot of the sidebar lists them (`ArchivedBots.tsx`), each with
+Restore and Delete. Archiving the bot of the chat on screen starts a new chat
+with the built-in bot.
 
-The model picker's first row is "Use {bot}'s model". A pick in a new chat goes
+The header names the chat's bot and opens its panel, 320 pixels beside the
+chat; under 768 pixels it covers the chat instead. It slides in from the edge
+and back out on close. Its top shows the mascot, the name and the job line;
+the name and the job edit in place (Enter or leaving saves, Escape keeps the
+old), and the mascot opens a card with the thirteen shapes (`shape`), the
+twelve colours, a custom colour and the face ink: cut out, white or black
+(`face_color`). Under it two tabs, Details and Journal, switch with a click or
+the arrow keys. Details has the model and
+reasoning, what the bot keeps (memory, instructions), what it may do (tools,
+connectors, the order and paper switches, which wear the bot's colour) and its
+latest chats. Journal is the bot's journal, today first. The gear opens
+Settings: instructions, history and delete.
+Tools, connectors and the instructions each open a page with a back link, and
+Escape walks back a page.
+
+Every change but the instructions is saved as it is made, one `PATCH` of the
+fields it names. The bot lists show it at once and take the old value back,
+with the server's reason, if the save is refused (`lib/agent/useBotPatch.ts`).
+The instructions save from their page, since a half-typed prompt is not a
+change. The model and reasoning wait while a turn of that bot runs.
+
+New bot opens a small dialog (`CreateBotDialog.tsx`) with a name, the shapes
+and the colours. The name field suggests the first name from a list of 38 that
+no bot has (then the names again, numbered), and the first colour no bot wears
+is picked; Create with nothing typed uses both. A new bot starts as a candle
+unless another shape is picked, with trading off and every tool. Its chat and
+its panel open. "All tools" and "All connectors"
+store null, so whatever is added later is included; a chosen list starts from
+everything ticked.
+
+The model picker is a pill in the chat header (in the composer below 768
+pixels), and a flat value in the bot's panel. It reads the model's name and,
+for a model that thinks, its reasoning. It opens one 380 pixel menu:
+
+- "Use {bot}'s model", when the chat follows a bot;
+- a rail of providers in three sections, Cloud, API keys and Local, each
+  marked when it is not ready;
+- the chosen provider's name, its status and why, then four suggested models
+  and the rest behind "Show all", with a search once it has more than six;
+- Reasoning: Auto, Low, Medium or High, each with a hint;
+- "Manage models", which opens the model settings.
+
+A provider shows the kind of provider it is (a sign-in, an API key, this
+computer or an engine) and never a vendor's logo. A model row is one line: its
+name, a Default tag on the default model and "(bot's model)" on the one the
+bot runs on. A row the open chat would refuse stays listed but disabled, with
+the chat route's own sentence as its tooltip.
+
+The picker's first row is "Use {bot}'s model". A pick in a new chat goes
 with its first message, and the server keeps it on the chat when it differs
 from the bot's; a pick in an open chat is saved on the chat at once with `PUT
 /conversations/<id>/model`, and that row clears it. A summary by hand runs on
@@ -2738,8 +2879,41 @@ counted as a 404 toward an IP ban.
 An answer does not hold the page: another chat can be opened or started while
 one answers, and leaving does not stop it (see **Turns outlive the page**). A
 chat still answering says "Answering" in the sidebar, whose lists are read
-again every five seconds while one does, and opening it follows the answer
-from its first frame. Stop still cancels the run.
+again when a turn starts or ends (the `agent_conversations` event), and opening
+it follows the answer from its first frame. Stop still cancels the run.
+
+#### The mascot
+
+Each bot shows as a mascot: a body with a face, shaded in the bot's colour.
+The body is one of thirteen shapes (`shape`, `lib/agent/mascot/shapes.ts`):
+candle, circle, squircle, capsule, blob, egg, drop, cloud, ghost, shield,
+hexagon, diamond and star; null, or a name it does not know, draws the candle.
+Each shape names where its face sits and at what size, and a test checks that
+every expression, at every glance, stays inside every body. The server keeps
+the same list (`services/agent/bots.py` `BODY_SHAPES`) and a test holds the two
+equal. Its face is cut out of the body, or drawn in white or black ink when
+`face_color` says so. `color` holds one of twelve palette names or a custom `#rrggbb`; a name
+from before the palette maps onto its nearest (`slate` to silver, `amber` to
+orange, `rose` to red, `violet` to purple), and anything else draws silver. The
+built-in bot wears steel, which a new bot never starts on: it takes the first
+colour no other bot wears.
+
+The mascot moves with what its bot is doing. In the sidebar it works while any
+of the bot's chats answers; in the header it works through a turn, turns its
+head when the chat changes bot, alerts when a turn fails and celebrates one
+that ends well; in the transcript it stands in for "Thinking" until anything
+arrives, and works beside a tool that is still running. At rest it holds still
+and breathes, blinks and follows the pointer only while hovered. Each state has
+its own body loop, faces and blink rate, and a change blends over a spring
+rather than cutting (`lib/agent/mascot/motion.ts`).
+
+One clock draws every mascot on the page (`lib/agent/mascot/clock.ts`). A
+mascot asks to be drawn again at a time, or never, and the clock runs only
+those due, on one animation frame; one off screen, and all of them while the
+tab is hidden, are not drawn. A small one at rest is drawn at 30 frames a
+second. The animator writes SVG attributes directly, so a frame re-renders no
+React. With reduced motion asked for, a mascot shows its state's first face and
+does not move.
 
 #### Finding a message in past chats
 
@@ -2843,7 +3017,7 @@ switches it off like any other tool.
   stale one is refused (`MEMORY_CHANGED`), and the tool reads again and retries
   up to three times. Each stored write journals the notes before and after.
   Only the latest change can be undone, which is itself a change.
-- **The memory sheet.** A Memory button on each bot in the sidebar opens the
+- **The memory sheet.** Memory in each bot's sidebar menu opens the
   notes with how full they are, an editor (409 when the bot wrote meanwhile,
   with Reload or Overwrite with mine), the forgotten phrases, each with a button
   to stop forgetting it, and the changes with Undo on the latest.
@@ -2871,6 +3045,26 @@ switches it off like any other tool.
   one click at the revision shown, and the skill changes with Undo on the latest.
   Undo is refused when the skill is no longer as that change left it.
 
+### The journal
+
+What a bot did on one IST day, on the Journal tab of its panel
+(`services/agent/journal.py`, `bot-panel/JournalTab.tsx`). It is read from what is
+already kept and never written, and it is never in a prompt:
+
+- **Changes it made**: the day's `result` and `decision` rows of `ag_audit` for
+  the bot, each with its arguments on one line (order fields first), how it
+  ended (`done`, `failed`, `blocked` by the risk guard, `approved` or `declined`
+  by the trader), paper or live, its order ids, and its chat.
+- **Answers**: each assistant message of the bot's chats that day, as one masked
+  line of 240 characters, with the tools it used.
+- **Spend**: the day's `ag_usage` rows by kind (answers, summaries, noticing)
+  and billing.
+
+Calls and spend carry their owner, so they stay after their chat is deleted
+(shown as from a deleted chat) while its answers go. Deleting a bot moves its
+calls and spend to the built-in bot with its chats, so a later bot given the
+same id starts with none. A section stops at 300 rows and says so.
+
 | method | path | purpose |
 | --- | --- | --- |
 | GET | `/bots/<id or builtin>/memory` | the notes, revision and usage |
@@ -2881,6 +3075,241 @@ switches it off like any other tool.
 | DELETE | `/bots/<id or builtin>/skills/<name>` | `{revision}`; 409 when the skill changed since |
 | GET | `/bots/<id or builtin>/skills/changes` | the latest 50 skill writes |
 | POST | `/bots/<id or builtin>/skills/changes/<change_id>/undo` | 409 unless it is the latest and the skill is as it left it |
+| GET | `/bots/<id or builtin>/journal?day=` | one IST day (`YYYY-MM-DD`, today by default; 400 after today) |
+
+### A bot as a file
+
+A bot exports to a file and imports from one (`services/agent/bot_file.py`,
+`ExportBotDialog.tsx`, `ImportBotDialog.tsx`), so a trader can keep a bot, move
+it to another install or give it to someone. The file is JSON:
+
+```json
+{"format": "openalgo.bot", "version": 1, "exported_on": "2026-12-07",
+ "bot": {"name": "...", "description": "...", "instructions": "...",
+         "color": "...", "face_color": null, "shape": "star",
+         "toolkits": ["market", "options"],
+         "skills": [{"name": "trade-plan", "description": "Use when ...", "body": "..."}],
+         "memory": "..."}}
+```
+
+- **It is the bot's definition, never its state.** Its ids, model and
+  reasoning, connectors, trading and paper switches, position, chats, journal,
+  memory archive, forgotten phrases and histories never go in. Its notes go in
+  only when Include its memory is ticked, which the dialog offers only when it
+  has some. The built-in bot exports its name, skills and notes. Every text,
+  the bot's name and the download's name included, is masked for secrets on the
+  way out and again on the way in; a skill named like a credential is renamed
+  `redacted-skill-N`, since a masked name is not one an import accepts.
+- **An import keeps only the fields it knows**, checked by the rules a bot made
+  here keeps: the bot's field limits, the skill name, description and body
+  rules (at most 30, no two named alike) and the memory caps. A toolkit this
+  install lacks is dropped, so a tool list only narrows; null stays every tool.
+  A file from a newer version, or one over 1 MB, is refused with the reason.
+- **An imported bot never trades.** Whatever the file says, it arrives with
+  trading and paper off, no model of its own and every connector, since its
+  instructions are someone else's words until the trader has read them.
+- **It lands whole or not at all**: the bot, its skills and its notes in one
+  transaction, each skill and the notes journalled as the trader's with
+  "Imported from a file", so the History and Undo see them like any edit.
+- **The page shows the file before adding it.** Import a file in the New bot
+  dialog sends the file to `/bots/import/check`, which stores nothing and
+  answers with what an import would store; the dialog shows the mascot, name,
+  job, tools, skills, how many lines of notes and the instructions in full,
+  with "It arrives with trading off". Import then opens the new bot's chat and
+  panel, as Create does.
+
+| method | path | purpose |
+| --- | --- | --- |
+| GET | `/bots/<id or builtin>/export?memory=1` | the file, as a download named after the bot; notes only with `memory=1` |
+| POST | `/bots/import/check` | the file as the body; what an import would store, stored nowhere |
+| POST | `/bots/import` | the file as the body; 201 with the new bot, 400 with the reason, 413 over 1 MB |
+
+## Check-backs
+
+A bot comes back to a chat at a time it set, to look again at something the
+trader wants checked then (`services/agent/check_backs.py`, the `check_back`
+toolkit, chat surface only).
+
+- **The tool**: `check_back(note, at | in_minutes, cancel)`. `at` is IST,
+  `HH:MM` for the next one or `YYYY-MM-DD HH:MM`; a time from a minute to 30
+  days away. A chat holds at most 10 waiting and a bot 50. `cancel` drops one
+  set in this chat by its number. The row keeps the turn's trading and web
+  search switches, and the turn it starts asks for the same.
+- **The prompt**: `CHECK-BACKS YOU SET IN THIS CHAT` (order 995, at the tail so
+  a change disturbs no cached prefix) lists the waiting ones with their
+  numbers, and says they are reminders to look again, not permission to act.
+- **The clock** (`services/agent/clock.py`): one loop, started after the
+  databases are ready, reads due rows every 15 seconds. It moves a row to
+  `starting` with a conditional update before it asks for the turn, so a row
+  starts at most once; one found `starting` at the next start is failed, never
+  started again.
+- **The turn** (`start_unattended_turn` in the blueprint): the chat route's own
+  turn, run with no request and no page. Its message is stored with `origin`
+  `check_back`: `[Check back] Check-back set for <time IST>: <note>`, with how
+  many minutes after its time it starts when it starts late. A chat that is
+  answering, or every stream slot taken, is tried again 15 seconds later. A
+  turn refused for another reason (no API key, the spend cap) is tried again
+  every minute for an hour, the reason showing on the page, then fails with
+  it; one more than 12 hours late fails as missed. An order it proposes waits
+  for the trader's approval like any other.
+- **Its words are not the trader's.** An API model's web search boundary and
+  the earlier-messages history read only `user` rows with no `origin`, so a
+  check-back's turn searches on the last message the trader typed.
+- **The page**: the waiting and failed ones sit above the composer, each with
+  Cancel (or Dismiss), read again on each `agent_check_backs` event. The
+  opening shows as a quiet line, not as the trader's words, and its answer
+  offers no Retry. A turn the server starts in the chat on screen is followed
+  live from its `agent_conversations` event.
+
+| method | path | purpose |
+| --- | --- | --- |
+| GET | `/conversations/<id>/check-backs` | the waiting ones and the failed ones, soonest first |
+| DELETE | `/conversations/<id>/check-backs/<check_back_id>` | cancel a waiting one, or clear a failed one; 404 otherwise |
+
+## Watches
+
+"Tell me when NIFTY crosses 24,450": plain code watches the price with no
+model running, and the bot comes back to the chat when it is met
+(`services/agent/watches.py`, the `watch` toolkit, chat surface only).
+
+- **The tools**: `watch_price(symbol, exchange, when, note, days, cancel)`,
+  and `watch_order` for an order (below).
+  `when` is `above <price>` or `below <price>`, met at that price or past it.
+  The pair must be listed; the tool reads the price now and refuses a level
+  already met. A watch lasts 1 to 30 days (7 when not given). A chat holds at
+  most 10, a bot 50 and a trader 100. A routine's run sets none.
+- **The prompt**: `WATCHES YOU SET IN THIS CHAT` (order 996) lists them with
+  the last price seen, and says a watch places no order.
+- **The check**: each clock tick (every 15 seconds) first ends the watches
+  past their time, then reads the prices of the rest with one
+  `get_multiquotes` call per trader, through that trader's own API key. A pair
+  the broker did not price, or a read that failed, leaves its watches
+  watching. A price that meets one fires it: the row moves to `fired` and a
+  check-back due at once, with `watch_id`, is added in the same transaction,
+  so a watch fires at most once. Its turn starts in the same tick and from
+  then on is a check-back's: retried while the chat is busy, failed with the
+  reason after an hour of refusals. Its opening is stored with `origin`
+  `watch`: `[Watch] <symbol> (<exchange>) is at <price>, at or above <level>
+  as you watched for: <note>`.
+- **The page**: the watching ones and the ones that ended unmet sit above the
+  composer with the check-backs, each with Stop (or Dismiss), read again on
+  each `agent_watches` event. The opening shows as a quiet line.
+
+### Order watches
+
+"When my limit buy fills, place the stop": the order's own update brings the
+bot back (`services/agent/order_watches.py`).
+
+- **The tool**: `watch_order(order_id, note, days)` reads the order from
+  today's book through the turn's API key. It refuses an id not in the book,
+  an order already complete, rejected or cancelled (saying which), and a live
+  order whose broker sends OpenAlgo no order updates (no update adapter runs
+  for the trader), pointing to `check_back` instead; a paper order is always
+  watched, as the sandbox sends its own updates. A watch lasts 1 to 30 days,
+  1 when not given, and shares the price watches' limits, table and prompt
+  section. `watch_price`'s `cancel` drops either kind.
+- **The update**: one subscriber on the event bus's `order.update` topic, on
+  the critical lane, so an update is never shed under load. An update that
+  ends the order (`complete`, `rejected` or `cancelled`, as the broker spells
+  it) fires every watch on that order id whose `user_id` is the update's
+  `request_data.user_id`; an update with no owner fires nothing. Firing is the
+  price watch's: a check-back due at once, so the bot is back within one
+  clock tick. Its opening: `[Watch] Order <id> (<action> <quantity> <symbol>,
+  <exchange>) is complete: <filled> filled at <average price>. You watched it
+  for: <note>`, or `is rejected: <reason>`, or `is cancelled`.
+- **The races**: the subscriber remembers the last 500 endings it saw. The
+  tool stores the watch and then looks there, and the subscriber remembers an
+  ending before it reads the watches, so an update arriving while a watch is
+  set is caught by one side; firing claims the row, so never both.
+- **At start**: the clock reads each watched order once and fires the ones
+  that ended while OpenAlgo was not running. Nothing else polls the broker.
+  An order is read from the book the tool found it in: a paper bot's order
+  from the sandbox whatever the platform's mode, and a live order not at all
+  while the platform is in analyze mode, where its watch waits for the
+  order's update or the next start.
+
+| method | path | purpose |
+| --- | --- | --- |
+| GET | `/conversations/<id>/watches` | the watching ones and the ones that ended unmet, oldest first |
+| DELETE | `/conversations/<id>/watches/<watch_id>` | stop one, or clear one that ended; 404 otherwise |
+
+## Inbox
+
+What the bots did with nobody watching (`services/agent/inbox.py`).
+
+- **A turn's line**: a turn the server started (a check-back's, a routine's
+  or a watch's) leaves one line once its answer is stored, from the stream's
+  own end, for an API model and an engine alike: `result` with the answer cut
+  to 600 characters on one line, or `approval` when the turn stopped on a call
+  waiting for the trader. A turn the trader asked for leaves none.
+- **A start that failed**: a check-back that failed (missed, or refused for an
+  hour) and a routine run that could not start leave a `failed` line with the
+  reason; the run's has no chat, as its chat was removed.
+- **The page**: an Inbox row at the top of the sidebar counts the unread lines
+  and opens the list, newest first: the bot, "Waits on you" or "Could not
+  start", the subject, the text and when. A line opens its chat; Mark all read
+  and Clear. The chat on screen has its lines marked read, the moment one
+  arrives too, by the list's `unread_chats`, which names every chat with an
+  unread line, listed or not. Each `agent_inbox` event reads the list again.
+
+| method | path | purpose |
+| --- | --- | --- |
+| GET | `/inbox` | the newest 100 lines, how many of all are unread, and `unread_chats` |
+| POST | `/inbox/read` | mark read one line (`id`), a chat's (`conversation_id`), or with neither, every line |
+| DELETE | `/inbox/<id>` | remove one line; 404 when it is not the trader's |
+
+## Routines
+
+A bot does a task on a schedule, each run in a new chat of its own
+(`services/agent/routines.py`, `services/agent/routine_schedule.py`, the
+`routines` toolkit, chat surface only). The built-in bot has routines too.
+
+- **The schedule**, all in IST: `once` at `YYYY-MM-DD HH:MM` (a time ahead);
+  `daily` at `HH:MM` on chosen weekdays; `interval` every 5 to 720 minutes from
+  `at` to `until` on chosen weekdays. Weekdays left out mean Monday to Friday;
+  an empty choice is refused. `trading_days` skips the days NSE is
+  closed, read from the market calendar (a failed read counts as open).
+- **The clock** (the check-backs' loop, every 15 seconds) finds each enabled
+  routine's newest due time after its last run and after it was made. The
+  times before that are passed over: a stopped app runs one catch-up, not a
+  burst. The run row is inserted before anything starts, and its unique time
+  makes a second claim fail, so a time runs at most once. A time more than 12
+  hours late is recorded `missed`; one behind a run still answering, `skipped`.
+  After three runs in a row that could not start, the next waits an hour, and
+  after more, four hours. A `once` routine turns off when its time is taken. A
+  routine of an archived bot waits.
+- **The run** opens a chat under the routine's bot, titled with its name and
+  time, and starts the unattended turn there with `origin` `routine`:
+  `[Routine] <name>, the run for <time IST>. Task: <task>`. A run refused
+  because every stream is busy gives its time back for the next tick; one
+  refused for another reason is `failed` with the reason, and its empty chat
+  is deleted. A run found `starting` at the next start is failed.
+- **What a run may do**: its `options` set the turn's web search and trading
+  switches, and an order it proposes waits for the trader's approval like any
+  other. A run cannot set check-backs or change routines: the tools refuse when
+  `ToolContext.turn_origin` says the server started the turn, and an approval
+  resumes the turn with the origin of the message that opened it.
+- **What a run searches with**: web search builds every query from words the
+  trader typed, and a run's chat has none, so a routine keeps its own
+  `search_words`: the task typed on the Routines page, or the trader's messages
+  in the chat where a bot set the task, never a task the model wrote. The run's
+  first message stores them, so an approval resumes with the same words.
+- **The tool**: `routine_manage(action, routine, name, task, schedule)` makes,
+  changes, pauses, resumes, lists and deletes the routines of the bot the chat
+  runs as, at the trader's request in a chat.
+- **The page**: a Routines row in the bot panel's details, with how many are
+  on, opens the list: each routine's schedule in words, its next time, its last
+  run with a link to its chat, a switch, Run now (which opens the run's chat)
+  and an editor; read again on each `agent_routines` event.
+
+| method | path | purpose |
+| --- | --- | --- |
+| GET | `/bots/<id or builtin>/routines` | a bot's routines, each with `described`, `next_at` and `last_run` |
+| POST | `/bots/<id or builtin>/routines` | make one: `{name, task, schedule, enabled?, options?}`; 400 with the reason |
+| PATCH | `/routines/<id>` | change any of those fields; 404 for another trader's |
+| DELETE | `/routines/<id>` | delete it and its runs |
+| POST | `/routines/<id>/run` | start a run now; the run, with its chat; 429 when every stream is busy |
+| GET | `/routines/<id>/runs` | its newest runs, newest first |
 
 ## HTTP surface
 
@@ -2918,8 +3347,8 @@ limit, CSRF on by default.
 | POST | `/chat/confirm` | SSE, resume a paused run |
 | POST | `/chat/<run_id>/cancel` | cancel |
 
-Thirty-six routes in all, counting each method separately, plus the eight voice
-routes documented in `docs/design/56-voice-agent/`. The shared limit is 240 per
+The eight voice routes are documented in `docs/design/56-voice-agent/`. The
+shared limit is 240 per
 minute, with 30 on the streaming routes and 12 on the ones that reach upstream.
 The external data switch has no route of its own: it is the `mcp_enabled` field
 of `/settings`, like the trading switch.
@@ -2939,27 +3368,56 @@ mid-sign-in leaves nothing behind polling for a code nobody will enter, and it
 leaves the registered `chatgpt/` rows alone, because those are operator intent
 and only the credential was revoked.
 
-The panel polls `/chatgpt/status` every 2s, but only while `login.state` is
-`pending`, and **in the background**. That last part is not a detail: the panel
+The panel reads `/chatgpt/status` again on each `agent_sign_in` event for
+`chatgpt`, which the server pushes whenever `login.state` moves and when an
+import lands. A pushed event reaches a hidden tab, and that matters: the panel
 tells the operator to open OpenAI's page in another tab, so this one is hidden
-for the entire wait, and a poll that pauses on a hidden tab is a poll that never
-runs during the only period it is needed. Found in a browser, with the code
-sitting there approved while the panel counted down.
+for the entire wait. A timer that pauses on a hidden tab never runs during the
+only period it is needed; that was found in a browser, with the code sitting
+there approved while the panel counted down.
 
 Register the blueprint in `app.py` beside `flow_bp`. Register the React routes
 in `blueprints/react_app.py` as well, or an unauthenticated hit on `/agent`
 counts toward an IP ban through `Error404Tracker`.
 
+## Page events
+
+The agent pages never poll. The server pushes an event on the app's one
+Socket.IO connection when something a page shows has changed, and the page
+reads that route again. An event names what changed and carries no data, so a
+route stays the one source of truth and nothing sensitive crosses the socket.
+
+| Event | Payload | Pushed when | The page reads again |
+|---|---|---|---|
+| `agent_engines` | `{}` | an engine check ends, after any check queued behind it | `/engines` |
+| `agent_conversations` | `{conversation_id, running}` | a turn starts, and once when it ends | every chat list |
+| `agent_sign_in` | `{provider}` | a sign-in starts, moves, ends, is cancelled or imported | that provider's sign-in status |
+| `agent_bots` | `{}` | a bot is made, changed, archived or deleted, or a bot renames itself | `/bots` and each bot's history |
+| `agent_check_backs` | `{conversation_id}` | a check-back there is set, cancelled, started or failed | that chat's check-backs |
+| `agent_watches` | `{conversation_id}` | a watch there is set, stopped, fired or ends unmet | that chat's watches |
+| `agent_inbox` | `{}` | a line reaches the inbox, lines are read or cleared, or a chat or a bot is deleted with its lines | the inbox |
+| `agent_routines` | `{}` | a routine is made, changed or deleted, or a run starts, fails, is missed or skipped | every bot's routines |
+
+`services/agent/events.py` publishes them with `emit_from_any_thread`, so the
+real threads that run turns, checks and sign-ins can send them, and a failed
+emit is logged and never reaches the caller. Nothing is sent while the
+Socket.IO server is not bound to an app. The page side is one hook,
+`useAgentEvents`, mounted once in each signed-in layout. An event sent while
+the socket was still opening or was down is not sent again, so each connect,
+the first one included, reads every agent route.
+Clocks that fetch nothing, such as a sign-in countdown, are not polls and stay.
+
 ## Startup
 
-**There is no lifecycle call and nothing starts at import.** `app.py` does
-exactly two things for this module: it registers `agent_bp`, and it adds
-`("Agent DB", ensure_agent_tables_exists)` to `db_init_functions`. That is the
-whole wiring.
+**Nothing starts at import.** `app.py` does three things for this module: it
+registers `agent_bp`, it adds `("Agent DB", ensure_agent_tables_exists)` to
+`db_init_functions`, and once the databases are ready it starts the agent clock
+(`services/agent/clock.py`, see **Check-backs** and **Routines**). A clock that
+cannot start is logged and the platform boots without it.
 
 The alternative, a `runtime.start_agent_module` mirroring
 `services/strategy_module/runtime.py`, was designed and is not built, because
-nothing here needs starting: the catalog is read on first use, the model is
+nothing else here needs starting: the catalog is read on first use, the model is
 constructed per run, and `chatgpt_oauth.ensure_ready()` is called lazily by
 `builder.resolve_model`. A platform that will not boot because the agent failed
 to start is worse than one that boots without it, and having nothing to start is
@@ -2986,6 +3444,9 @@ This applies to the first release and to every change after it.**
 - Imports `_pragmas` so it waits on the lock the way the running app does.
 - **Not** in `REQUIRED_MIGRATIONS`. The agent is optional and its absence must
   not fail an upgrade for an operator who never uses it.
+- Gives each `ag_audit` and `ag_usage` row with no owner the `user_id` and
+  `bot_id` of its chat, when the chat is still there. Only rows from before
+  they kept their owner have none, and one whose chat is gone stays unowned.
 
 ### The three orderings it must survive
 

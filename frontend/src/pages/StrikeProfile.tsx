@@ -42,6 +42,12 @@ import {
   toApiExpiry,
   visibleStrikeIndexes,
 } from '@/lib/strikeProfile'
+import {
+  formatDateTimeIst,
+  formatIndian,
+  formatStrike,
+  PLOTLY_INDIAN_LOCALE,
+} from '@/lib/trading/format'
 import { useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 
@@ -66,19 +72,14 @@ function withAlpha(hex: string, alpha: number): string {
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha.toFixed(3)})`
 }
 
-function formatPrice(value: number | null | undefined): string {
+function formatLevel(value: number | null | undefined): string {
   if (value === null || value === undefined) return 'n/a'
-  return value.toLocaleString('en-IN', { maximumFractionDigits: 0 })
+  return formatIndian(value, 0)
 }
 
 function formatTime(epochSeconds: number | undefined): string {
   if (!epochSeconds) return ''
-  return new Date(epochSeconds * 1000).toLocaleTimeString('en-IN', {
-    timeZone: 'Asia/Kolkata',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  })
+  return formatDateTimeIst(epochSeconds * 1000)
 }
 
 interface SegmentedProps<T extends string | number | null> {
@@ -238,7 +239,7 @@ function ProfilePane({
         y: ys,
         marker: { color: xs.map((v) => (v >= 0 ? colors.pos : colors.neg)) },
         customdata: breakdown,
-        hovertemplate: `Strike %{y}<br>Net ${label} %{x:,.1f} Cr<br><br>%{customdata}<extra></extra>`,
+        hovertemplate: `Strike %{y:,}<br>Net ${label} %{x:,.1f} Cr<br><br>%{customdata}<extra></extra>`,
       },
     ]
     const shapes: Partial<PlotlyTypes.Shape>[] = [
@@ -259,7 +260,7 @@ function ProfilePane({
         y: spot,
         xanchor: 'right',
         yanchor: 'bottom',
-        text: `Spot ${formatPrice(spot)}`,
+        text: `Spot ${formatIndian(spot, 2)}`,
         showarrow: false,
         font: { color: text, size: 11 },
       },
@@ -280,7 +281,7 @@ function ProfilePane({
         y: data.flip,
         xanchor: 'left',
         yanchor: 'bottom',
-        text: `Flip ${formatPrice(data.flip)}`,
+        text: `Flip ${formatLevel(data.flip)}`,
         showarrow: false,
         font: { color: text, size: 11 },
       })
@@ -298,7 +299,7 @@ function ProfilePane({
         gridcolor: grid,
         zerolinecolor: line,
       },
-      yaxis: { gridcolor: grid, tickformat: 'd' },
+      yaxis: { gridcolor: grid, tickformat: ',' },
       shapes,
       annotations,
     }
@@ -371,13 +372,13 @@ function ProfilePane({
               )}
             </span>
             <span>
-              Flip <span className="text-sm text-foreground">{formatPrice(data.flip)}</span>
+              Flip <span className="text-sm text-foreground">{formatLevel(data.flip)}</span>
             </span>
             <span>
-              C wall <span className="text-sm text-foreground">{formatPrice(data.call_wall)}</span>
+              C wall <span className="text-sm text-foreground">{formatLevel(data.call_wall)}</span>
             </span>
             <span>
-              P wall <span className="text-sm text-foreground">{formatPrice(data.put_wall)}</span>
+              P wall <span className="text-sm text-foreground">{formatLevel(data.put_wall)}</span>
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -413,7 +414,12 @@ function ProfilePane({
           <Plot
             data={chart.plotData}
             layout={chart.layout}
-            config={{ displaylogo: false, responsive: true, displayModeBar: false }}
+            config={{
+              ...PLOTLY_INDIAN_LOCALE,
+              displaylogo: false,
+              responsive: true,
+              displayModeBar: false,
+            }}
             useResizeHandler
             style={{ width: '100%', height: `${chart.height}px` }}
           />
@@ -457,7 +463,7 @@ function ProfilePane({
                           isAtm ? 'font-bold text-foreground' : 'font-normal text-muted-foreground'
                         }`}
                       >
-                        {formatPrice(strikes[i])}
+                        {formatStrike(strikes[i])}
                       </th>
                       {columns.map((c) => {
                         const cell = c.expiry.cells[i]
@@ -474,10 +480,10 @@ function ProfilePane({
                         const isPeak = c.peaks.has(i)
                         const strength = shadeStrength(v, scale === 'expiry' ? c.max : globalMax)
                         const tip = [
-                          `${formatPrice(strikes[i])} ${c.heading.dte} (${c.heading.date})`,
+                          `${formatStrike(strikes[i])} ${c.heading.dte} (${c.heading.date})`,
                           `Net ${label}: ${formatExposure(v, true)} Cr`,
-                          `Call ${label}: ${formatExposure(metric === 'gex' ? (cell?.ce_gex ?? 0) : (cell?.ce_dex ?? 0), true)} Cr, OI ${(cell?.ce_oi ?? 0).toLocaleString('en-IN')}`,
-                          `Put ${label}: ${formatExposure(metric === 'gex' ? (cell?.pe_gex ?? 0) : (cell?.pe_dex ?? 0), true)} Cr, OI ${(cell?.pe_oi ?? 0).toLocaleString('en-IN')}`,
+                          `Call ${label}: ${formatExposure(metric === 'gex' ? (cell?.ce_gex ?? 0) : (cell?.ce_dex ?? 0), true)} Cr, OI ${formatIndian(cell?.ce_oi ?? 0, 0)}`,
+                          `Put ${label}: ${formatExposure(metric === 'gex' ? (cell?.pe_gex ?? 0) : (cell?.pe_dex ?? 0), true)} Cr, OI ${formatIndian(cell?.pe_oi ?? 0, 0)}`,
                           cell?.unpriced ? 'Some open interest could not be priced' : '',
                         ]
                           .filter(Boolean)
@@ -862,9 +868,7 @@ export default function StrikeProfile() {
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
           <span>
             {data.underlying} spot{' '}
-            <span className="font-medium text-foreground">
-              {data.spot_price?.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
-            </span>
+            <span className="font-medium text-foreground">{formatIndian(data.spot_price, 2)}</span>
           </span>
           <span>As of {formatTime(data.as_of)} IST</span>
           <span>

@@ -123,6 +123,8 @@ KEY_BACKUP_MODEL_ID = "backup_model_id"
 KEY_MONTHLY_SPEND_LIMIT_USD = "monthly_spend_limit_usd"
 # Whether a model reads finished chats for lasting facts the trader stated about themselves.
 KEY_MEMORY_NOTICE = "memory_notice"
+# Whether a chat shows each answer's tokens and cost, and the conversation's total.
+KEY_SHOW_USAGE = "show_usage"
 
 
 @dataclass(frozen=True)
@@ -230,6 +232,7 @@ _SPEC: Mapping[str, _Field] = MappingProxyType(
         # Off by default: it is a model call the trader did not ask for, billed
         # like an answer.
         KEY_MEMORY_NOTICE: _Field("bool", False),
+        KEY_SHOW_USAGE: _Field("bool", False),
     }
 )
 

@@ -51,7 +51,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertCircle, Bot as BotIcon, SlidersHorizontal } from 'lucide-react'
+import { AlertCircle, SlidersHorizontal, X } from 'lucide-react'
 import {
   Fragment,
   useCallback,
@@ -67,9 +67,11 @@ import {
   agentErrorMessage,
   agentQueryKeys,
   type Bot,
+  type BotListing,
   type Conversation,
   type ConversationDetail,
   compactConversation,
+  createBot,
   getConversation,
   getSettings,
   getVoiceConfig,
@@ -80,30 +82,47 @@ import {
   setConversationModel,
   truncateConversation,
 } from '@/api/agent'
+import { ArchiveBotDialog } from '@/components/agent/ArchiveBotDialog'
 import { BotAvatar } from '@/components/agent/BotAvatar'
-import { BotPanel } from '@/components/agent/BotPanel'
-import { MemoryPanel } from '@/components/agent/MemoryPanel'
+import { BotSidePanel } from '@/components/agent/bot-panel/BotSidePanel'
+import { CreateBotDialog } from '@/components/agent/bot-panel/CreateBotDialog'
+import { CheckBacks } from '@/components/agent/CheckBacks'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { ContextReadingPill } from '@/components/agent/ContextReading'
 import { ConversationSidebar } from '@/components/agent/ConversationSidebar'
+import { DeleteBotDialog } from '@/components/agent/DeleteBotDialog'
+import { ExportBotDialog } from '@/components/agent/ExportBotDialog'
+import { ImportBotDialog } from '@/components/agent/ImportBotDialog'
+import { MemoryPanel } from '@/components/agent/MemoryPanel'
 import { Message } from '@/components/agent/Message'
 import { ModelPicker } from '@/components/agent/ModelPicker'
 import { QueuedMessages } from '@/components/agent/QueuedMessages'
+import { SetupCard } from '@/components/agent/SetupCard'
 import { ConversationUsageBadge, sumUsage } from '@/components/agent/UsageBadge'
 import { VoiceButton } from '@/components/agent/VoiceButton'
+import { Watches } from '@/components/agent/Watches'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { useIsMobile } from '@/hooks/use-mobile'
+import { freshName } from '@/lib/agent/botNames'
+import { useCheckBacks } from '@/lib/agent/checkBacks'
 import { prefillComposer } from '@/lib/agent/composer'
-import { contextReading, showsContext } from '@/lib/agent/context'
 import { useComposerCommands } from '@/lib/agent/composerCommands'
+import { contextReading, showsContext } from '@/lib/agent/context'
 import { conversationPin } from '@/lib/agent/engines'
 import { hydrateCompaction, hydrateMessages } from '@/lib/agent/hydrate'
+import { useReadOpenChat } from '@/lib/agent/inbox'
+import { BUILTIN_COLOR, freeColor } from '@/lib/agent/mascot/palette'
+import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
 import type { MemoryBot } from '@/lib/agent/memory'
+import type { PanelView } from '@/lib/agent/panelPages'
+import { offersSetup } from '@/lib/agent/setup'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
 import { useChatQueue } from '@/lib/agent/useChatQueue'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
 import { useFocusMessage, usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import type { VoiceController, VoiceTranscriptLine } from '@/lib/agent/voice'
+import { useWatches } from '@/lib/agent/watches'
 import { cn } from '@/lib/utils'
 
 /**
@@ -112,6 +131,7 @@ import { cn } from '@/lib/utils'
  * They must be the same width or the box you type into stops lining up with
  * the answers it produces.
  */
+
 const COLUMN = 'mx-auto w-full max-w-3xl'
 
 /**
@@ -122,6 +142,8 @@ const COLUMN = 'mx-auto w-full max-w-3xl'
  * the ones that never reached the agent at all.
  */
 const AGENT_SURFACES = ['chat', 'voice'] as const
+
+const NO_BOTS: readonly Bot[] = []
 
 /** A whole number from the address, or null for anything else. */
 function idFrom(value: string | null | undefined): number | null {
@@ -141,8 +163,13 @@ export default function AgentChat() {
   const [botId, setBotId] = useState<number | null>(routeBot)
   /** The chat's own model, or the one picked for a new chat; null follows its bot. */
   const [chatModel, setChatModel] = useState<number | null>(null)
-  const [editing, setEditing] = useState<{ bot: Bot | null } | null>(null)
+  const [panel, setPanel] = useState<({ botId: number | null } & PanelView) | null>(null)
   const [memoryOf, setMemoryOf] = useState<MemoryBot | null>(null)
+  const [creatingBot, setCreatingBot] = useState(false)
+  const [exportOf, setExportOf] = useState<MemoryBot | null>(null)
+  const [importing, setImporting] = useState<File | null>(null)
+  const [deletingBot, setDeletingBot] = useState<Bot | null>(null)
+  const [archivingBot, setArchivingBot] = useState<Bot | null>(null)
   const [modelError, setModelError] = useState<string | null>(null)
   const [routeError, setRouteError] = useState<string | null>(null)
   // Per turn, not persisted: effort belongs to the question being asked. The
@@ -157,6 +184,7 @@ export default function AgentChat() {
   })
   const bot = botListing.data?.bots.find((item) => item.id === botId) ?? null
   const botName = bot?.name ?? botListing.data?.builtin.name ?? 'OpenAlgo'
+  const botColor = bot ? bot.color : BUILTIN_COLOR
   /** The model the next turn runs on: null is the configured default. */
   const modelId = chatModel ?? bot?.model_id ?? null
 
@@ -382,6 +410,10 @@ export default function AgentChat() {
    * conversation the operator had turned it off for.
    */
   const lastWebSearch = useRef(true)
+  // The bot whose job the next message describes, after Something else on its setup card.
+  const [describingFor, setDescribingFor] = useState<number | null>(null)
+  const setupOffered = conversationId === null && messages.length === 0 && offersSetup(bot)
+  const describing = setupOffered && describingFor === botId
 
   const commands = useComposerCommands({
     conversationId,
@@ -396,10 +428,24 @@ export default function AgentChat() {
     (text: string, turn: ComposerTurn) => {
       lastWebSearch.current = turn.webSearch
       setCompactError(null)
-      void send(text, turn)
+      setDescribingFor(null)
+      void send(text, describing ? { ...turn, setup: true } : turn)
+    },
+    [describing, send]
+  )
+
+  const handleSetupPick = useCallback(
+    (job: string) => {
+      setCompactError(null)
+      void send(job, { setup: true, webSearch: lastWebSearch.current })
     },
     [send]
   )
+
+  const handleSetupOther = useCallback(() => {
+    setDescribingFor(botId)
+    prefillComposer('')
+  }, [botId])
 
   const handleStop = useCallback(() => {
     void stop()
@@ -538,7 +584,11 @@ export default function AgentChat() {
     steers: threadEngine !== null,
   })
   const { queue: queueNext, remove: removeQueued } = waiting
+  const checkBacks = useCheckBacks(conversationId)
+  const watches = useWatches(conversationId)
+  useReadOpenChat(conversationId)
   const tradingEnabled = settings.data?.data.trading_enabled ?? false
+  const showUsage = settings.data?.data.show_usage ?? false
 
   const handleQueue = useCallback(
     (text: string, turn: Omit<ComposerTurn, 'attachments'>) => {
@@ -553,6 +603,8 @@ export default function AgentChat() {
   )
 
   const answerable = !running || conversationId !== null
+  const mascotState = running ? 'working' : 'idle'
+  const headerBeat = useTurnBeat(running, botId == null ? 'builtin' : String(botId), error != null)
   const handleAnswer = useCallback(
     (text: string) => {
       const turn = { webSearch: lastWebSearch.current }
@@ -601,6 +653,37 @@ export default function AgentChat() {
     },
     [navigate, startChat]
   )
+
+  const ownBots = botListing.data?.bots ?? NO_BOTS
+  const welcomeBot = (created: Bot) => {
+    queryClient.setQueryData<BotListing>(agentQueryKeys.bots(), (listing) =>
+      listing ? { ...listing, bots: [...listing.bots, created] } : listing
+    )
+    handleNewChat(created.id)
+    setPanel({ botId: created.id, tab: 'details', pages: [] })
+  }
+  const newBot = useMutation({
+    mutationFn: createBot,
+    onSuccess: (created) => {
+      setCreatingBot(false)
+      welcomeBot(created)
+      void queryClient.invalidateQueries({ queryKey: agentQueryKeys.bots(), exact: true })
+    },
+  })
+
+  const handleBotDeleted = (id: number) => {
+    setPanel((current) => (current?.botId === id ? null : current))
+    if (id === botId) setBotId(null)
+  }
+
+  const handleBotArchived = (id: number) => {
+    setPanel((current) => (current?.botId === id ? null : current))
+    if (id === botId) handleNewChat(null)
+  }
+
+  const panelOpenFor = (id: number | null) => panel !== null && panel.botId === id
+  const togglePanel = (id: number | null) =>
+    setPanel((current) => (current?.botId === id ? null : { botId: id, tab: 'details', pages: [] }))
 
   // A token per open, so an address the operator has already left cannot land.
   const routeToken = useRef(0)
@@ -667,8 +750,27 @@ export default function AgentChat() {
     [conversationId, moveModel]
   )
 
+  const panelBot =
+    panel?.botId == null
+      ? null
+      : (botListing.data?.bots.find((item) => item.id === panel.botId) ?? null)
+
+  const phone = useIsMobile()
+  const modelPicker = (
+    <ModelPicker
+      value={chatModel}
+      onChange={handleModelChange}
+      effort={effort}
+      onEffortChange={setEffort}
+      disabled={running || moveModel.isPending}
+      pin={pin}
+      follow={{ botName, modelId: bot?.model_id ?? null }}
+      onManage={() => navigate('/agent/config')}
+    />
+  )
+
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+    <div data-agent-ui className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
       {/* The sidebar owns its own width and its own right border; the column
           beside it is min-w-0 so a wide tool result shrinks the thread rather
           than pushing the page sideways. */}
@@ -681,8 +783,17 @@ export default function AgentChat() {
         onNewChat={handleNewChat}
         onSelect={handleSelectConversation}
         onFocusMessage={setFoundMessage}
-        onEditBot={(edited) => setEditing({ bot: edited })}
+        onEditBot={(edited) => {
+          if (edited) setPanel({ botId: edited.id, tab: 'details', pages: [] })
+          else setCreatingBot(true)
+        }}
         onOpenMemory={setMemoryOf}
+        onOpenJournal={(journalBot) =>
+          setPanel({ botId: journalBot.id, tab: 'journal', pages: [] })
+        }
+        onExportBot={setExportOf}
+        onDeleteBot={setDeletingBot}
+        onArchiveBot={setArchivingBot}
       />
       <MemoryPanel
         open={memoryOf !== null}
@@ -691,40 +802,64 @@ export default function AgentChat() {
           if (!open) setMemoryOf(null)
         }}
       />
-      <BotPanel
-        open={editing !== null}
-        bot={editing?.bot ?? null}
+      <CreateBotDialog
+        open={creatingBot}
         onOpenChange={(open) => {
-          if (!open) setEditing(null)
+          setCreatingBot(open)
+          if (!open) newBot.reset()
         }}
-        onSaved={(saved, created) => {
-          if (created) handleNewChat(saved.id)
-        }}
-        onDeleted={(id) => {
-          if (id === botId) setBotId(null)
+        suggestedName={freshName(ownBots.map((item) => item.name))}
+        suggestedColor={freeColor(ownBots.map((item) => item.color))}
+        creating={newBot.isPending}
+        error={newBot.error ? agentErrorMessage(newBot.error, 'Could not create a bot') : null}
+        onCreate={(values) => newBot.mutate(values)}
+        onImportFile={(file) => {
+          setCreatingBot(false)
+          newBot.reset()
+          setImporting(file)
         }}
       />
-
+      <ExportBotDialog bot={exportOf} onClose={() => setExportOf(null)} />
+      <ImportBotDialog
+        file={importing}
+        onClose={() => setImporting(null)}
+        onImported={(imported) => {
+          setImporting(null)
+          welcomeBot(imported)
+        }}
+      />
+      <DeleteBotDialog
+        bot={deletingBot}
+        builtinName={botListing.data?.builtin.name ?? 'OpenAlgo'}
+        onClose={() => setDeletingBot(null)}
+        onDeleted={handleBotDeleted}
+      />
+      <ArchiveBotDialog
+        bot={archivingBot}
+        onClose={() => setArchivingBot(null)}
+        onArchived={handleBotArchived}
+      />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* Chrome spans the surface. Only the reading column is capped. */}
         <header className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2.5">
           <h1 className="flex min-w-0 items-center gap-2 text-base font-semibold tracking-tight">
-            {bot ? (
-              <button
-                type="button"
-                onClick={() => setEditing({ bot })}
-                className="flex min-w-0 items-center gap-2 rounded-lg px-1 py-0.5 hover:bg-muted/60"
-                title={`${bot.name} settings`}
-              >
-                <BotAvatar name={bot.name} color={bot.color} size="sm" />
-                <span className="truncate">{bot.name}</span>
-              </button>
-            ) : (
-              <>
-                <BotAvatar name={botName} size="sm" />
-                <span className="truncate">{botName}</span>
-              </>
-            )}
+            <button
+              type="button"
+              onClick={() => togglePanel(botId)}
+              aria-expanded={panelOpenFor(botId)}
+              className="flex min-w-0 items-center gap-2 rounded-lg px-1 py-0.5 hover:bg-muted/60"
+              title={`About ${botName}`}
+            >
+              <BotAvatar
+                color={botColor}
+                faceColor={bot?.face_color}
+                shape={bot?.shape}
+                size={28}
+                state={mascotState}
+                beat={headerBeat}
+              />
+              <span className="truncate">{botName}</span>
+            </button>
           </h1>
           <div className="ml-auto flex min-w-0 items-center gap-3">
             {shownReading && (
@@ -739,7 +874,7 @@ export default function AgentChat() {
             {/* What the whole conversation has cost, hydrated turns included.
                 New chat lives in the sidebar, which is the one place a thread
                 is started, opened or deleted. */}
-            {totals.turns > 0 && (
+            {showUsage && totals.turns > 0 && (
               <div className="hidden items-center gap-1.5 sm:flex">
                 <span className="text-[11px] leading-none tracking-wide text-muted-foreground uppercase">
                   Total
@@ -754,6 +889,7 @@ export default function AgentChat() {
                 screen a configured instance never sees again. It sits beside
                 the model picker because adding a model is what the config page
                 is most often opened to do. */}
+            {phone ? null : modelPicker}
             <Button
               asChild
               variant="ghost"
@@ -777,8 +913,26 @@ export default function AgentChat() {
               empty state over it loses the whole exchange. */}
           {messages.length === 0 && spokenLines.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-              <BotIcon className="h-10 w-10 text-muted-foreground/50" aria-hidden />
-              {conversationId === null ? (
+              <BotAvatar
+                color={botColor}
+                faceColor={bot?.face_color}
+                shape={bot?.shape}
+                size={64}
+              />
+              {setupOffered ? (
+                describing ? (
+                  <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
+                    Describe the job below, and {botName} sets itself up for it.
+                  </p>
+                ) : (
+                  <SetupCard
+                    botName={botName}
+                    disabled={running}
+                    onPick={handleSetupPick}
+                    onOther={handleSetupOther}
+                  />
+                )
+              ) : conversationId === null ? (
                 <>
                   <p className="text-sm font-medium">Ask {botName}</p>
                   <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
@@ -815,10 +969,15 @@ export default function AgentChat() {
                 <Fragment key={message.id}>
                   <Message
                     message={message}
+                    mascotColor={botColor}
+                    mascotFace={bot?.face_color ?? null}
+                    mascotShape={bot?.shape ?? null}
                     onConfirm={handleConfirm}
                     onEdit={message.role === 'user' ? handleEdit : undefined}
                     onRetry={
-                      message.role === 'assistant' && message.id === lastAssistantId
+                      message.role === 'assistant' &&
+                      message.id === lastAssistantId &&
+                      !lastUserMessage?.origin
                         ? handleRetry
                         : undefined
                     }
@@ -828,7 +987,7 @@ export default function AgentChat() {
                         : undefined
                     }
                     busy={running}
-                    engineTitle={threadEngineTitle}
+                    showUsage={showUsage}
                   />
                   {(linesByAnchor.get(index + 1) ?? []).map((line) => (
                     <SpokenLine key={line.id} line={line} agentName={voiceName} />
@@ -861,10 +1020,24 @@ export default function AgentChat() {
                 className="w-fit sm:hidden"
               />
             )}
-            <ConversationUsageBadge
-              totals={totals}
-              engineTitle={threadEngineTitle}
-              className="px-1 sm:hidden"
+            {showUsage && (
+              <ConversationUsageBadge
+                totals={totals}
+                engineTitle={threadEngineTitle}
+                className="px-1 sm:hidden"
+              />
+            )}
+            <CheckBacks
+              items={checkBacks.items}
+              error={checkBacks.error}
+              botName={botName}
+              onCancel={checkBacks.cancel}
+            />
+            <Watches
+              items={watches.items}
+              error={watches.error}
+              botName={botName}
+              onCancel={watches.cancel}
             />
             <QueuedMessages
               items={waiting.items}
@@ -875,6 +1048,19 @@ export default function AgentChat() {
               onEdit={handleEditQueued}
               onSendNow={waiting.sendNow}
             />
+            {describing ? (
+              <div className="flex items-center gap-2 self-start rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">
+                <span>Your next message is the job {botName} sets itself up for</span>
+                <button
+                  type="button"
+                  onClick={() => setDescribingFor(null)}
+                  aria-label="Back to the starting points"
+                  className="rounded-full p-0.5 hover:bg-foreground/[0.08] hover:text-foreground"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden />
+                </button>
+              </div>
+            ) : null}
             <Composer
               onSend={handleSend}
               onStop={handleStop}
@@ -888,15 +1074,7 @@ export default function AgentChat() {
               modelId={modelId}
               controls={
                 <>
-                  <ModelPicker
-                    value={chatModel}
-                    onChange={handleModelChange}
-                    effort={effort}
-                    onEffortChange={setEffort}
-                    disabled={running || moveModel.isPending}
-                    pin={pin}
-                    follow={{ botName, modelId: bot?.model_id ?? null }}
-                  />
+                  {phone ? modelPicker : null}
                   {/* Renders nothing unless voice is configured and switched
                       on. A spoken turn runs on the same model the picker beside
                       it is showing, so the answer does not change character
@@ -918,6 +1096,25 @@ export default function AgentChat() {
           </div>
         </div>
       </div>
+      {panel !== null && (panel.botId === null || panelBot !== null) ? (
+        <BotSidePanel
+          key={panel.botId ?? 'builtin'}
+          bot={panelBot}
+          builtinName={botListing.data?.builtin.name ?? 'OpenAlgo'}
+          toolkits={botListing.data?.toolkits ?? []}
+          surface={AGENT_SURFACES}
+          activeId={conversationId}
+          running={running && panel.botId === botId}
+          state={panel.botId === botId ? mascotState : 'idle'}
+          view={panel}
+          onViewChange={(view) => setPanel((current) => current && { ...current, ...view })}
+          onClose={() => setPanel(null)}
+          onOpenMemory={setMemoryOf}
+          onSelectChat={(id) => navigate(`/agent/c/${id}`)}
+          onNewChat={handleNewChat}
+          onDeleted={handleBotDeleted}
+        />
+      ) : null}
     </div>
   )
 }

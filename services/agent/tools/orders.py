@@ -94,13 +94,13 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from agno.exceptions import RetryAgentRun
 
 from services.agent import prompts
 from services.agent.safety import audit as audit_trail
-from services.agent.safety.risk import Verdict, get_guard
+from services.agent.safety.risk import RiskCode, Verdict, get_guard
 from services.agent.tools.base import OpenAlgoToolkit, extract_detail
 from services.agent.tools.order_vocab import (
     canonical_action,
@@ -301,6 +301,22 @@ def _decimal(value: Any) -> Decimal | None:
     return parsed if parsed.is_finite() else None
 
 
+def _smart_order_leg(target: int, held: int, action: str, quantity: int) -> tuple[str, int]:
+    """The side and size a smart order sends: the difference between ``target`` and ``held``.
+
+    With no position and no target it sends ``quantity`` in ``action``. A target
+    already held sends nothing, and is checked at the target's size.
+    """
+    difference = target - held
+    if difference > 0:
+        return "BUY", difference
+    if difference < 0:
+        return "SELL", -difference
+    if target == 0:
+        return action, quantity
+    return action, abs(target)
+
+
 @dataclass(frozen=True, slots=True)
 class _Plan:
     """Everything :meth:`OrdersToolkit._run_mutation` needs after the guard ran.
@@ -344,6 +360,7 @@ class _NothingToClose:
     symbol: str
     exchange: str
     product: str
+    status: ClassVar[str] = "nothing_to_close"
 
     def message(self) -> str:
         """The sentence the model reads.
@@ -359,6 +376,40 @@ class _NothingToClose:
             "and a symbol, exchange or product that differs from the position book also reads "
             "as zero. Call get_positions and check this exact symbol, exchange and product "
             "before telling the operator anything is closed."
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class _AlreadyAtTarget:
+    """What a smart order dispatch returns when the position read is the target.
+
+    Nothing was sent. Like :class:`_NothingToClose`, it is neither a success nor
+    a failure: the position read can be wrong in the same ways.
+
+    Attributes:
+        symbol: OpenAlgo symbol that was looked up.
+        exchange: Exchange code that was looked up.
+        product: Product that was looked up.
+        held: The signed quantity the position service read.
+    """
+
+    symbol: str
+    exchange: str
+    product: str
+    held: int
+    status: ClassVar[str] = "already_at_target"
+
+    def message(self) -> str:
+        """The sentence the model reads.
+
+        Returns:
+            What was read, that no order was sent, and what to check next.
+        """
+        return (
+            f"The position service reported {self.held} for {self.symbol} on {self.exchange} "
+            f"under {self.product}, which is already the size asked for, so no order was sent. "
+            "Call get_positions and check this exact symbol, exchange and product before "
+            "telling the operator the position is in place."
         )
 
 
@@ -549,10 +600,9 @@ class OrdersToolkit(OpenAlgoToolkit):
         reports that no action was needed. Use it when the operator describes a
         position they want to end up with rather than a trade they want to send.
 
-        Because the order the broker finally sends is a difference this tool
-        cannot know in advance, the risk check is sized on the larger of
-        ``quantity`` and the absolute target position, which is the closest
-        conservative figure available.
+        The difference comes from the position read just before sending, is
+        risk-checked, and is sent as an order of exactly that side and size. An
+        unreadable position refuses the order.
 
         Args:
             symbol: OpenAlgo symbol, exactly as a lookup returned it, for
@@ -598,9 +648,7 @@ class OrdersToolkit(OpenAlgoToolkit):
         }
 
         def plan() -> _Plan:
-            from services.place_smart_order_service import (
-                place_smart_order as place_smart_order_service,
-            )
+            from services.place_order_service import place_order as place_order_service
 
             target = self._whole_number("position_size", position_size, minimum=None)
             order = self._build_order(
@@ -617,8 +665,7 @@ class OrdersToolkit(OpenAlgoToolkit):
             )
             order["position_size"] = target
 
-            exposure = max(abs(target), order["quantity"])
-            if exposure <= 0:
+            if target == 0 and order["quantity"] <= 0:
                 self.invalid_argument(
                     "position_size",
                     "a smart order with both quantity and position_size at zero flattens "
@@ -628,10 +675,40 @@ class OrdersToolkit(OpenAlgoToolkit):
                     "position_size for the position you want to end up with.",
                 )
 
+            held = self._open_position_quantity(
+                order["symbol"], order["exchange"], order["product"]
+            )
+            if held is None:
+                return _Plan(
+                    verdict=Verdict(
+                        allowed=False,
+                        reason=(
+                            f"The position in {order['symbol']} ({order['product']}) could "
+                            "not be read, so the size of this order is unknown. Try again."
+                        ),
+                        code=RiskCode.POSITION_UNKNOWN,
+                    ),
+                    dispatch=lambda: None,
+                    label="place_order_service.place_order",
+                )
+            side, exposure = _smart_order_leg(target, held, order["action"], order["quantity"])
+            sent = {key: value for key, value in order.items() if key != "position_size"}
+            sent.update(action=side, quantity=exposure)
+
+            def dispatch() -> Any:
+                if target != 0 and held == target:
+                    return _AlreadyAtTarget(
+                        symbol=order["symbol"],
+                        exchange=order["exchange"],
+                        product=order["product"],
+                        held=held,
+                    )
+                return place_order_service(order_data=dict(sent), api_key=self.api_key)
+
             verdict = self._guard().check_order(
                 symbol=order["symbol"],
                 exchange=order["exchange"],
-                action=order["action"],
+                action=side,
                 quantity=exposure,
                 product=order["product"],
                 price_type=order["pricetype"],
@@ -643,11 +720,9 @@ class OrdersToolkit(OpenAlgoToolkit):
             )
             return _Plan(
                 verdict=verdict,
-                dispatch=lambda: place_smart_order_service(
-                    order_data=dict(order), api_key=self.api_key
-                ),
-                label="place_smart_order_service.place_smart_order",
-                extra={"order": order, "risk_checked_quantity": exposure},
+                dispatch=dispatch,
+                label="place_order_service.place_order",
+                extra={"order": sent, "position_held": held, "position_target": target},
             )
 
         return self._run_mutation(
@@ -670,7 +745,8 @@ class OrdersToolkit(OpenAlgoToolkit):
 
         THIS CHANGES A REAL ORDER and pauses for the operator's explicit
         approval before it runs. A risk check runs inside this tool after that
-        approval and can still refuse it.
+        approval and can still refuse it: the changed order must meet the same
+        per-order limits as a new one.
 
         The broker replaces the order wholesale, so every field below is sent
         whether or not it changed. Read the order book first and repeat the
@@ -728,13 +804,18 @@ class OrdersToolkit(OpenAlgoToolkit):
                 trigger_price=trigger_price,
             )
             order["orderid"] = identifier
-            verdict = self._guard().check_destructive(
-                "modify_order",
-                analyzer_mode=self._analyzer_mode(),
+            verdict = self._guard().check_modify(
                 orderid=identifier,
                 symbol=order["symbol"],
                 exchange=order["exchange"],
+                action=order["action"],
                 quantity=order["quantity"],
+                product=order["product"],
+                price_type=order["pricetype"],
+                price=order["price"],
+                trigger_price=order["trigger_price"],
+                ltp=self._last_traded_price(order["symbol"], order["exchange"]),
+                analyzer_mode=self._analyzer_mode(),
             )
             return _Plan(
                 verdict=verdict,
@@ -1115,15 +1196,15 @@ class OrdersToolkit(OpenAlgoToolkit):
                 **attributes,
             )
 
-        if isinstance(raw, _NothingToClose):
+        if isinstance(raw, (_NothingToClose, _AlreadyAtTarget)):
             # No order was sent, so the claim goes back, and the result is
-            # neither a success nor a failure: see _NothingToClose.
+            # neither a success nor a failure: see each class.
             guard.release(verdict)
             message = raw.message()
             self.audit_result(
                 tool,
                 ok=False,
-                response={"status": "nothing_to_close", "message": message},
+                response={"status": raw.status, "message": message},
                 order_ids=[],
                 attempt_id=attempt_id,
                 risk_verdict=str(verdict.code),
@@ -1133,7 +1214,7 @@ class OrdersToolkit(OpenAlgoToolkit):
                 {
                     "ok": False,
                     "tool": tool,
-                    "status": "nothing_to_close",
+                    "status": raw.status,
                     "message": message,
                     "symbol": raw.symbol,
                     "exchange": raw.exchange,

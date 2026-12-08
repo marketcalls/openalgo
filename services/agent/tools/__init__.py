@@ -188,6 +188,10 @@ class ToolContext:
             every enabled one.
         bot_id: The id of the bot this run is, None for the built-in bot.
             Whose memory a memory write changes.
+        bot_setup: True when this run's bot is setting itself up, the one time
+            it may write its own standing instructions.
+        turn_origin: Who started this turn when the trader did not:
+            ``check_back`` or ``routine``. None for a turn the trader asked for.
     """
 
     api_key: str
@@ -206,6 +210,8 @@ class ToolContext:
     toolkits: frozenset[str] | None = None
     connectors: frozenset[str] | None = None
     bot_id: int | None = None
+    bot_setup: bool = False
+    turn_origin: str | None = None
 
     def __post_init__(self) -> None:
         """Normalise the surface and reject a context with no API key."""
@@ -605,7 +611,34 @@ TOOLKITS: list[ToolkitSpec] = [
         attr="MemoryToolkit",
         surfaces=CHAT_ONLY,
         order=75,
-        description="Remember what the trader asks it to keep across chats, and forget it on request.",
+        description=(
+            "Remember what the trader asks it to keep across chats, forget it on request, "
+            "and change its own name when asked."
+        ),
+    ),
+    ToolkitSpec(
+        key="check_back",
+        module="services.agent.tools.check_back",
+        attr="CheckBackToolkit",
+        surfaces=CHAT_ONLY,
+        order=76,
+        description="Come back to a chat at a set time to check on something.",
+    ),
+    ToolkitSpec(
+        key="routines",
+        module="services.agent.tools.routines",
+        attr="RoutinesToolkit",
+        surfaces=CHAT_ONLY,
+        order=77,
+        description="Do a task on a schedule, each run in a new chat.",
+    ),
+    ToolkitSpec(
+        key="watch",
+        module="services.agent.tools.watch",
+        attr="WatchToolkit",
+        surfaces=CHAT_ONLY,
+        order=78,
+        description="Watch a price and come back to a chat when it gets there.",
     ),
     ToolkitSpec(
         key="websearch",

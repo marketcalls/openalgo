@@ -12,11 +12,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
   AgentModel,
   Bot,
+  BotValues,
   ChatMessage,
   Conversation,
   ListConversationsParams,
 } from '@/api/agent'
 import type { AgentFrame, AgentStreamRequest } from '@/lib/agent/stream'
+import { SETUP_JOBS } from '@/lib/agent/setup'
 import { listing, modelRow } from '@/test/engineFixtures'
 import AgentChat from './AgentChat'
 
@@ -90,6 +92,11 @@ const api = vi.hoisted(() => ({
   sent: [] as Record<string, unknown>[],
   paths: [] as string[],
   replies: [] as AgentFrame[],
+  bots: [] as Bot[],
+  created: [] as BotValues[],
+  refuseCreate: null as string | null,
+  deleted: [] as number[],
+  importedFiles: [] as string[],
 }))
 
 vi.mock('@/lib/agent/stream', async (importOriginal) => ({
@@ -112,7 +119,40 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   listCatalogModels: async () => ({ available: false, provider: null, data: [] }),
   getSettings: async () => ({ data: { trading_enabled: false } }),
   getVoiceConfig: async () => ({ data: {} }),
-  listBots: async () => ({ bots: [DESK], builtin: { id: null, name: 'OpenAlgo' }, toolkits: [] }),
+  listBots: async () => ({ bots: api.bots, builtin: { id: null, name: 'OpenAlgo' }, toolkits: [] }),
+  createBot: async (values: BotValues) => {
+    if (api.refuseCreate) throw new Error(api.refuseCreate)
+    api.created.push(values)
+    const created = { ...DESK, ...values, id: 8, instructions: null, model_id: null }
+    api.bots = [...api.bots, created]
+    return created
+  },
+  checkBotFile: async () => ({
+    name: 'Night watch',
+    description: 'Watches the close',
+    instructions: 'Flag gaps over 1 percent.',
+    color: 'teal',
+    face_color: null,
+    shape: 'star',
+    toolkits: null,
+    skills: [],
+    memory_lines: 0,
+  }),
+  importBot: async (file: File) => {
+    api.importedFiles.push(file.name)
+    const imported = { ...DESK, id: 9, name: 'Night watch', may_trade: false }
+    api.bots = [...api.bots, imported]
+    return imported
+  },
+  updateBot: async (id: number, values: BotValues) => {
+    api.bots = api.bots.map((bot) => (bot.id === id ? { ...bot, ...values } : bot))
+    return api.bots.find((bot) => bot.id === id)
+  },
+  deleteBot: async (id: number) => {
+    api.deleted.push(id)
+    api.bots = api.bots.filter((bot) => bot.id !== id)
+    return { status: 'success' }
+  },
   listConversations: async (params?: ListConversationsParams) =>
     params?.bot_id === DESK.id ? [deskChat] : [builtinChat],
   getConversation: async (id: number) => {
@@ -121,6 +161,25 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     if (!row) throw new Error('Conversation not found')
     return { conversation: row, messages: turns(id) }
   },
+  getBotJournal: async () => ({
+    day: '2026-12-04',
+    previous: '2026-12-03',
+    next: null,
+    calls: [],
+    more_calls: false,
+    replies: [
+      {
+        id: 1,
+        at: '2026-12-04T04:00:00+00:00',
+        conversation_id: deskChat.id,
+        chat: deskChat.title,
+        text: 'The straddle is up 4 percent.',
+        tools: [],
+      },
+    ],
+    more_replies: false,
+    spend: [],
+  }),
   setConversationModel: async (id: number, modelId: number | null) => {
     api.moved.push([id, modelId])
     return { ...stored[id], model_id: modelId }
@@ -140,6 +199,11 @@ beforeEach(() => {
   api.sent.length = 0
   api.paths.length = 0
   api.replies = []
+  api.bots = [DESK]
+  api.created = []
+  api.refuseCreate = null
+  api.deleted = []
+  api.importedFiles = []
 })
 
 function Address() {
@@ -164,6 +228,8 @@ function renderAt(path: string) {
 
 const address = () => screen.getByRole('status', { name: 'Address' })
 const heading = () => screen.getByRole('heading', { level: 1 })
+const headerBot = async (name: string) =>
+  within(await screen.findByRole('heading', { level: 1, name })).getByRole('button')
 
 describe('AgentChat with an answer still running', () => {
   it('follows the answer a chat opened by its address is still writing', async () => {
@@ -282,6 +348,203 @@ describe('AgentChat with bots', () => {
     expect(heading()).toHaveTextContent('Options desk')
   })
 
+  it('creates a bot on a free name and colour in one click, and opens its chat and its panel', async () => {
+    const user = userEvent.setup()
+    renderAt('/agent')
+
+    await user.click(await screen.findByRole('button', { name: 'New bot' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Create a new bot' })
+    expect(within(dialog).getByRole('textbox', { name: 'Name' })).toHaveAttribute(
+      'placeholder',
+      'Scout'
+    )
+    expect(within(dialog).getByRole('button', { name: 'Candle shape' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    expect(within(dialog).getByRole('button', { name: 'Use green' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    await user.click(within(dialog).getByRole('button', { name: 'Create' }))
+
+    await waitFor(() => expect(address()).toHaveTextContent('/agent?bot=8'))
+    expect(api.created).toEqual([{ name: 'Scout', color: 'green', shape: 'candle' }])
+    expect(heading()).toHaveTextContent('Scout')
+    expect(screen.getByRole('complementary', { name: 'Scout' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Create a new bot' })).toBeNull()
+  })
+
+  it('imports a bot from a file after showing what it holds, and opens its chat and its panel', async () => {
+    const user = userEvent.setup()
+    renderAt('/agent')
+
+    await user.click(await screen.findByRole('button', { name: 'New bot' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Create a new bot' })
+    await user.upload(
+      within(dialog).getByLabelText('Bot file'),
+      new File(['{}'], 'night-watch.openalgo-bot.json', { type: 'application/json' })
+    )
+
+    const preview = await screen.findByRole('dialog', { name: 'Import a bot' })
+    expect(await within(preview).findByText('Flag gaps over 1 percent.')).toBeInTheDocument()
+    expect(within(preview).getByText('All tools')).toBeInTheDocument()
+    await user.click(within(preview).getByRole('button', { name: 'Import' }))
+
+    await waitFor(() => expect(address()).toHaveTextContent('/agent?bot=9'))
+    expect(api.importedFiles).toEqual(['night-watch.openalgo-bot.json'])
+    expect(api.created).toEqual([])
+    expect(heading()).toHaveTextContent('Night watch')
+    expect(screen.getByRole('complementary', { name: 'Night watch' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Import a bot' })).toBeNull()
+  })
+
+  it('creates a bot with the name, shape and colour picked in the dialog', async () => {
+    const user = userEvent.setup()
+    renderAt('/agent')
+
+    await user.click(await screen.findByRole('button', { name: 'New bot' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Create a new bot' })
+    await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), '  Nifty watcher ')
+    await user.click(within(dialog).getByRole('button', { name: 'Ghost shape' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Use purple' }))
+    expect(within(dialog).getByRole('img', { name: 'Nifty watcher' })).toHaveAttribute(
+      'data-mascot-shape',
+      'ghost'
+    )
+    await user.click(within(dialog).getByRole('button', { name: 'Create' }))
+
+    await waitFor(() =>
+      expect(api.created).toEqual([{ name: 'Nifty watcher', color: 'purple', shape: 'ghost' }])
+    )
+  })
+
+  it('says inside the dialog why a bot could not be made, keeping what was picked', async () => {
+    api.refuseCreate = 'A user may have at most 50 bots'
+    const user = userEvent.setup()
+    renderAt('/agent')
+
+    await user.click(await screen.findByRole('button', { name: 'New bot' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Create a new bot' })
+    await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), 'Nifty watcher')
+    await user.click(within(dialog).getByRole('button', { name: 'Create' }))
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'A user may have at most 50 bots'
+    )
+    expect(within(dialog).getByRole('textbox', { name: 'Name' })).toHaveValue('Nifty watcher')
+    api.refuseCreate = null
+    await user.click(within(dialog).getByRole('button', { name: 'Create' }))
+    await waitFor(() =>
+      expect(api.created).toEqual([expect.objectContaining({ name: 'Nifty watcher' })])
+    )
+  })
+
+  it('makes nothing when the dialog is cancelled', async () => {
+    const user = userEvent.setup()
+    renderAt('/agent')
+
+    await user.click(await screen.findByRole('button', { name: 'New bot' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Create a new bot' })
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+
+    expect(screen.queryByRole('dialog', { name: 'Create a new bot' })).toBeNull()
+    expect(api.created).toEqual([])
+  })
+
+  it("opens a bot's journal on its panel's Journal tab, and a chat named there opens beside it", async () => {
+    const user = userEvent.setup()
+    renderAt('/agent')
+
+    await user.click(await screen.findByRole('button', { name: 'Actions for Options desk' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Journal' }))
+
+    const panel = await screen.findByRole('complementary', { name: 'Options desk' })
+    expect(within(panel).getByRole('tab', { name: 'Journal' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    await user.click(await within(panel).findByRole('link', { name: 'Weekly straddle' }))
+
+    await waitFor(() => expect(address()).toHaveTextContent('/agent/c/42'))
+    await waitFor(() => expect(api.opened).toContain(42))
+    expect(screen.getByRole('complementary', { name: 'Options desk' })).toBeInTheDocument()
+  })
+
+  it("shows the journal from the menu even when the bot's panel is on a page", async () => {
+    const user = userEvent.setup()
+    renderAt('/agent?bot=7')
+
+    await user.click(await headerBot('Options desk'))
+    const panel = screen.getByRole('complementary', { name: 'Options desk' })
+    await user.click(within(panel).getByRole('button', { name: 'Settings' }))
+    expect(within(panel).queryByRole('tab', { name: 'Journal' })).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Actions for Options desk' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Journal' }))
+
+    expect(within(panel).getByRole('tab', { name: 'Journal' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    expect(await within(panel).findByText('The straddle is up 4 percent.')).toBeInTheDocument()
+  })
+
+  it('deletes a bot from its sidebar menu after asking, and its open chat goes to the built-in bot', async () => {
+    const user = userEvent.setup()
+    renderAt('/agent?bot=7')
+
+    await user.click(await headerBot('Options desk'))
+    expect(screen.getByRole('complementary', { name: 'Options desk' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Actions for Options desk' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Delete' }))
+    const confirm = await screen.findByRole('dialog', { name: 'Delete Options desk?' })
+    expect(confirm).toHaveTextContent('Its chats stay, under OpenAlgo.')
+    expect(api.deleted).toEqual([])
+
+    await user.click(within(confirm).getByRole('button', { name: 'Delete' }))
+
+    await waitFor(() => expect(api.deleted).toEqual([7]))
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Delete Options desk?' })).toBeNull()
+    )
+    expect(screen.queryByRole('complementary', { name: 'Options desk' })).toBeNull()
+    expect(heading()).toHaveTextContent('OpenAlgo')
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Options desk' })).toBeNull())
+  })
+
+  it('archives a bot after asking, and leaves its chat for a new one with the built-in bot', async () => {
+    const user = userEvent.setup()
+    renderAt('/agent/c/42')
+
+    await user.click(await headerBot('Options desk'))
+    await user.click(screen.getByRole('button', { name: 'Actions for Options desk' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Archive' }))
+    const confirm = await screen.findByRole('dialog', { name: 'Archive Options desk?' })
+    expect(confirm).toHaveTextContent('every chat is kept')
+    await user.click(within(confirm).getByRole('button', { name: 'Archive' }))
+
+    await waitFor(() => expect(address()).toHaveTextContent(/^\/agent$/))
+    expect(api.bots[0]).toMatchObject({ id: 7, archived: true })
+    expect(screen.queryByRole('complementary', { name: 'Options desk' })).toBeNull()
+    expect(heading()).toHaveTextContent('OpenAlgo')
+    expect(await screen.findByRole('button', { name: '1 archived' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Options desk' })).toBeNull()
+  })
+
+  it("opens the chat's bot from the header, and closes it from there too", async () => {
+    const user = userEvent.setup()
+    renderAt('/agent?bot=7')
+
+    const about = await headerBot('Options desk')
+    await user.click(about)
+    expect(screen.getByRole('complementary', { name: 'Options desk' })).toBeInTheDocument()
+    expect(about).toHaveAttribute('aria-expanded', 'true')
+
+    await user.click(about)
+    expect(screen.queryByRole('complementary', { name: 'Options desk' })).toBeNull()
+  })
+
   it('says so when a linked chat cannot be opened, and leaves the address on what is shown', async () => {
     renderAt('/agent/c/99')
 
@@ -289,5 +552,60 @@ describe('AgentChat with bots', () => {
     expect(within(alert).getByText('Conversation not found')).toBeInTheDocument()
     await waitFor(() => expect(address()).toHaveTextContent(/^\/agent$/))
     expect(heading()).toHaveTextContent('OpenAlgo')
+  })
+})
+
+describe('AgentChat with a new bot', () => {
+  const SCOUT: Bot = { ...DESK, id: 9, name: 'Scout', description: null, instructions: null }
+  const card = () => screen.findByRole('region', { name: 'What should I help you with first?' })
+  const composer = () => screen.getByLabelText('Message the agent')
+
+  beforeEach(() => {
+    api.bots = [DESK, SCOUT]
+  })
+
+  it('opens its first chat on the jobs it can set itself up for, and a pick asks it to', async () => {
+    const user = userEvent.setup()
+    renderAt('/agent?bot=9')
+
+    await user.click(within(await card()).getByRole('button', { name: SETUP_JOBS[2] }))
+
+    await waitFor(() => expect(api.sent).toHaveLength(1))
+    expect(api.sent[0]).toMatchObject({ message: SETUP_JOBS[2], bot_id: SCOUT.id, setup: true })
+  })
+
+  it('takes the next message as the job after Something else', async () => {
+    const user = userEvent.setup()
+    renderAt('/agent?bot=9')
+
+    await user.click(within(await card()).getByRole('button', { name: 'Something else' }))
+    expect(
+      screen.getByText('Your next message is the job Scout sets itself up for')
+    ).toBeInTheDocument()
+    expect(composer()).toHaveFocus()
+    await user.type(composer(), 'Track my SIP holdings{Enter}')
+
+    await waitFor(() => expect(api.sent).toHaveLength(1))
+    expect(api.sent[0]).toMatchObject({ message: 'Track my SIP holdings', setup: true })
+  })
+
+  it('sends an ordinary first message once Something else is taken back', async () => {
+    const user = userEvent.setup()
+    renderAt('/agent?bot=9')
+
+    await user.click(within(await card()).getByRole('button', { name: 'Something else' }))
+    await user.click(screen.getByRole('button', { name: 'Back to the starting points' }))
+    expect(await card()).toBeInTheDocument()
+    await user.type(composer(), 'Hello{Enter}')
+
+    await waitFor(() => expect(api.sent).toHaveLength(1))
+    expect(api.sent[0]).not.toHaveProperty('setup')
+  })
+
+  it('offers no setup to a bot that already has instructions', async () => {
+    renderAt('/agent?bot=7')
+
+    expect(await screen.findByText('Ask Options desk')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'What should I help you with first?' })).toBeNull()
   })
 })

@@ -620,7 +620,8 @@ resolve the program, steps 5 and 6 probe it, and step 7 caches the result.
      lock.
    - `GET /engines` answers from it at once. When stale, it starts a
      **single-flight** refresh on the module-level real thread `engine-probe`
-     and returns `refreshing: true`; the panel polls every 2 s.
+     and returns `refreshing: true`. When the refresh ends the server pushes
+     `agent_engines`, and every page showing an engine reads `/engines` again.
    - "Check again", a sign-in or sign-out that ran the CLI at all (its status
      command included) and a path change force a refresh. Status answers are
      never cached across a sign-in or sign-out.
@@ -1605,7 +1606,7 @@ documents.
    with only `user_code` in the query; Kimi `kimi.com` and `kimi.ai`; Cursor
    `cursor.com`), and the code must match the spec's pattern. Anything else is
    a failure sentence.
-4. **The code goes only to the polling route.** Never logged, never in a chat
+4. **The code goes only to the status route.** Never logged, never in a chat
    frame. The login's output stays in its bounded in-memory buffer.
 5. **Completion.** On exit the status is asked again, discovery refreshes, and
    the row moves to signed in.
@@ -1900,7 +1901,7 @@ are module constants, as today (`blueprints/agent.py:80-102`).
 | `POST /engines/<kind>/models` | "Add as model": `{model}` (null for the engine's default); 201 with the row as `GET /models` lists it; 400 for an engine that is off or not `confined` |
 | `POST /engines/<kind>/test` | the confinement Test; 200 `{result: pass|inconclusive|fail, message}` |
 | `POST /engines/<kind>/sign-in` | specs with a started login: `{force?}` -> `{flow_id, verification_url, user_code?, expires_at}` |
-| `GET /engines/<kind>/sign-in` | flow status; polled every 2 s while pending |
+| `GET /engines/<kind>/sign-in` | flow status; read again on each `agent_sign_in` event for the engine |
 | `DELETE /engines/<kind>/sign-in` | cancel; kills the login process tree |
 | `POST /engines/<kind>/sign-out` | the spec's sign-out, then status |
 | `POST /chat/stream` | refuses an engine model on the chart or voice surface (`services/agent/tools/__init__.py:66-72`): "Engines answer in the Agent chat, for now" |
@@ -2022,7 +2023,7 @@ either.
     `engine_request_resolved` into the card. Its `usage` handler copies
     `billing`, which fixes the defect above.
   - `hydrate.ts` shows an unresolved request as expired.
-  - `UsageBadge` renders `engine` as "billed to your <title> account".
+  - `UsageBadge` shows an `engine` turn as its tokens alone, with no cost.
 - **`noLogos.test.ts`.** Reads the source of `EnginesPanel`, `DeviceCodeCard`,
   `ChatGptSubscriptionPanel`, `ModelPicker`, `EngineRequestCard` and
   `UsageBadge` as raw text and fails on an import of an `.svg`, `.png`,

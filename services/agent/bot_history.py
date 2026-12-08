@@ -25,15 +25,20 @@ LABELS = {
     "description": "Description",
     "instructions": "Instructions",
     "color": "Colour",
+    "face_color": "Face",
+    "shape": "Shape",
     "model_id": "Model",
     "reasoning_effort": "Reasoning",
     "toolkits": "Tools",
     "connectors": "External data",
     "may_trade": "Trading",
     "paper": "Paper trading",
+    "archived": "Archived",
 }
 UNSET = {
     "description": "none",
+    "face_color": "cut out",
+    "shape": "candle",
     "model_id": "the default model",
     "reasoning_effort": "the model's own",
     "toolkits": "all",
@@ -67,6 +72,13 @@ def _instructions(before: str | None, after: str | None) -> agent_db.BotChange:
     )
 
 
+def _archive(before: bool, after: bool) -> agent_db.BotChange:
+    shown = {True: "archived", False: "in the sidebar"}
+    return agent_db.BotChange(
+        "archived", "Archived" if after else "Restored", shown[before], shown[after]
+    )
+
+
 def changes(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[agent_db.BotChange]:
     """The fields that differ between two states of a bot, in the editor's order."""
     found: list[agent_db.BotChange] = []
@@ -76,6 +88,9 @@ def changes(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[agent_d
             continue
         if field == RESTORABLE:
             found.append(_instructions(old, new))
+            continue
+        if field == "archived":
+            found.append(_archive(bool(old), bool(new)))
             continue
         shown_old, shown_new = memory.mask(_value(field, old)), memory.mask(_value(field, new))
         found.append(

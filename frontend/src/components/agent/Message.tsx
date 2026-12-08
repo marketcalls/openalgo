@@ -52,27 +52,30 @@
  * writing in the same turn once the call is decided.
  */
 
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, Clock, Eye, type LucideIcon, Repeat2 } from 'lucide-react'
 import { type ComponentProps, Fragment, memo, useCallback, useMemo, useState } from 'react'
 import Markdown, { type Components, type ExtraProps } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import type { ConfirmRequirement } from '@/api/agent'
+import type { ConfirmRequirement, MessageOrigin } from '@/api/agent'
 import { isMcpActionRequirement } from '@/api/agentMcp'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import type { AgentEngineRequest } from '@/lib/agent/engineRequests'
+import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
+import { openingLine } from '@/lib/agent/openings'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { cn } from '@/lib/utils'
 import { MissingDetails, RequestedCall } from './ApprovalParts'
 import { AttachmentChip } from './AttachmentChip'
+import { BotAvatar } from './BotAvatar'
 import { CodeArtifact } from './CodeArtifact'
 import { CompactionDivider, EngineCompactionNote } from './CompactionNote'
 import { EngineRequestCard } from './EngineRequestCard'
-import { QuestionCard } from './QuestionCard'
 import { McpActionRequest } from './McpActionRequest'
 import { MessageActions } from './MessageActions'
 import { MessageEditor } from './MessageEditor'
+import { QuestionCard } from './QuestionCard'
 import { ToolTimeline } from './ToolTimeline'
 import { UsageBadge } from './UsageBadge'
 import { VizBlock } from './viz/VizBlock'
@@ -97,6 +100,12 @@ function CodeRenderer({ className, children }: ComponentProps<'code'> & ExtraPro
     )
   }
   return <CodeArtifact code={text.replace(/\n$/, '')} language={language} />
+}
+
+const OPENING_ICONS: Record<MessageOrigin, LucideIcon> = {
+  check_back: Clock,
+  routine: Repeat2,
+  watch: Eye,
 }
 
 const MARKDOWN_COMPONENTS: Components = {
@@ -306,15 +315,30 @@ export function splitTurn(
 // Turn parts
 // ---------------------------------------------------------------------------
 
-function ThinkingIndicator() {
+interface MascotLook {
+  color: string | null
+  faceColor: 'white' | 'black' | null
+  shape: string | null
+}
+
+/**
+ * The bot's mascot while its turn has shown nothing yet, saying it is thinking,
+ * and while a tool runs, beside the tool's own step.
+ */
+function TurnPresence({ look, working }: { look: MascotLook; working: boolean }) {
   return (
-    <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground">
-      <span className="flex gap-1" aria-hidden>
-        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted-foreground/70 [animation-delay:0ms]" />
-        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted-foreground/70 [animation-delay:200ms]" />
-        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted-foreground/70 [animation-delay:400ms]" />
-      </span>
-      <span>Thinking</span>
+    <div
+      className="mascot-in flex items-center gap-2 py-1 text-xs text-muted-foreground"
+      data-testid="turn-presence"
+    >
+      <BotAvatar
+        color={look.color}
+        faceColor={look.faceColor}
+        shape={look.shape}
+        size={28}
+        state={working ? 'working' : 'thinking'}
+      />
+      {working ? null : <span>Thinking</span>}
     </div>
   )
 }
@@ -460,8 +484,13 @@ export interface MessageProps {
   onAnswer?: (text: string) => void
   /** True while any turn is streaming. Editing mid-run would race the answer. */
   busy?: boolean
-  /** The plain-text name of the engine the conversation runs on, for the usage line. */
-  engineTitle?: string | null
+  /** Whether the turn's tokens and cost show under it: the `show_usage` agent setting. */
+  showUsage?: boolean
+  /** The colour of the bot answering, for its mascot while the turn runs. */
+  mascotColor?: string | null
+  /** The face ink and body of the bot answering, for the same mascot. */
+  mascotFace?: 'white' | 'black' | null
+  mascotShape?: string | null
   className?: string
 }
 
@@ -477,7 +506,10 @@ export const Message = memo(function Message({
   onRetry,
   onAnswer,
   busy = false,
-  engineTitle,
+  showUsage = false,
+  mascotColor = BUILTIN_COLOR,
+  mascotFace = null,
+  mascotShape = null,
   className,
 }: MessageProps) {
   const [editing, setEditing] = useState(false)
@@ -498,6 +530,22 @@ export const Message = memo(function Message({
         by={message.compaction?.by}
         className={className}
       />
+    )
+  }
+
+  if (message.role === 'user' && message.origin) {
+    const Icon = OPENING_ICONS[message.origin]
+    return (
+      <div
+        className={cn(
+          'flex items-start justify-center gap-1.5 px-4 text-xs text-muted-foreground',
+          className
+        )}
+        data-message-id={message.id}
+      >
+        <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+        <span className="min-w-0 break-words">{openingLine(message.origin, message.content)}</span>
+      </div>
     )
   }
 
@@ -559,6 +607,8 @@ export const Message = memo(function Message({
     message.viz.length === 0 &&
     message.engineRequests.length === 0 &&
     message.questions.length === 0
+  const working = message.tools.some((tool) => tool.ok === undefined)
+  const presence = message.streaming && (empty || working)
 
   return (
     <div className={cn('group space-y-3', className)} data-message-id={message.id}>
@@ -577,7 +627,12 @@ export const Message = memo(function Message({
       {split?.hasOpenFence && (
         <CodeArtifact code={split.openCode} language={split.openLanguage} streaming />
       )}
-      {message.streaming && empty && <ThinkingIndicator />}
+      {presence && (
+        <TurnPresence
+          look={{ color: mascotColor, faceColor: mascotFace, shape: mascotShape }}
+          working={working}
+        />
+      )}
       <Notices notices={message.notices} />
       {message.questions.map((set) => (
         <QuestionCard key={set.id} set={set} onAnswer={onAnswer} />
@@ -596,7 +651,7 @@ export const Message = memo(function Message({
           cannot place orders.
         </p>
       )}
-      {message.usage && <UsageBadge usage={message.usage} engineTitle={engineTitle} />}
+      {showUsage && message.usage && <UsageBadge usage={message.usage} />}
       {/* Actions last, so they sit under the answer rather than over it. Not
           offered mid-stream: copying half an answer is rarely what was meant. */}
       {!message.streaming && (

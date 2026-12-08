@@ -8,11 +8,12 @@ so no model is called.
 from __future__ import annotations
 
 import json
+import types
 from typing import Any
 
 import pytest
 import test_agent_engines_chat as engine_chat_tests
-from agent_engines_harness import set_knobs
+from agent_engines_harness import agent_app, set_knobs, signed_in
 from test_agent_engines_chat import (
     API,
     USER,
@@ -27,6 +28,7 @@ from test_agent_engines_chat import (
 
 import blueprints.agent as agent_routes
 from database import agent_db
+from limiter import limiter
 from services.agent import backup_model, builder
 from services.agent import settings as agent_settings
 from services.agent.frames import Done, DoneReason, Error, ErrorKind, Start, Token, sse
@@ -103,6 +105,30 @@ class TestTheHandOver:
             "reason": "Limit.",
         }
         assert cancel.backup_run_id == "backup-run"
+
+    @pytest.mark.usefixtures("store", "rollover_half_a_day_away")
+    def test_stop_on_the_engine_s_run_reaches_the_backup_answering_it(self, monkeypatch):
+        monkeypatch.setattr(limiter, "enabled", False)
+        cancelled: list[str | None] = []
+        monkeypatch.setattr(agent_routes, "_cancel_api_run", cancelled.append)
+        cancel = agent_routes._TurnCancel(types.SimpleNamespace(run_id="engine-run"))
+
+        def start():
+            yield sse(Start(run_id="backup-run", session_id="b", conversation_id=1))
+            yield sse(Token(delta="hi"))
+            yield sse(Token(delta="more"))
+
+        answer = agent_routes._backup_chunks(
+            backup_model.Backup(7, "GPT Test"), "Limit.", [], start, cancel
+        )
+        next(answer)
+        next(answer)
+        response = signed_in(agent_app(), USER).post(f"{API}/chat/engine-run/cancel")
+
+        assert response.status_code == 200
+        assert cancelled == ["backup-run"]
+        list(answer)
+        assert "engine-run" not in agent_routes._backup_runs
 
     def test_a_backup_that_cannot_start_leaves_the_engine_s_failure(self):
         held = _engine_failure()[1:]

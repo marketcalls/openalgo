@@ -75,25 +75,31 @@ Whatever the broker imposes is entirely separate from OpenAlgo's own
 `API_RATE_LIMIT` on `/api/v1/*`, which is per-IP and not your concern inside a
 broker module.
 
-## Depth capability is loosely declared
+## Depth capability is declared per plugin; the adapter enforces it
 
-`get_supported_depth_levels()` exists in the adapter design but is implemented
-by only a couple of plugins — grepping all 39 finds `[1]` and `[5]` and little
-else. The mechanism that actually runs is:
+Most plugins declare their depth levels with `get_supported_depth_levels()` in
+the capability registry of `streaming/<name>_mapping.py`, usually `[5]` (the
+XTS family declares `[5, 20]` on NSE and NFO, deltaexchange `[1]`); zerodha and
+fyers do not implement it. The proxy never consults that registry. The
+mechanism that actually runs is:
 
 ```python
 def subscribe(self, symbol, exchange, mode=2, depth_level=5): ...
 ```
 
-with the adapter returning `actual_depth` so the proxy can report what was
-really delivered. `websocket_proxy/base_adapter.py` documents `depth_level` as
-"5, 20, or 30 depending on broker support"; the client-facing protocol also
-allows 50, which `broker/fyers/` serves from a second TBT socket.
+The adapter falls back on its own to a level it serves (its registry's
+`get_fallback_depth_level`, as `broker/angel/streaming/angel_adapter.py` does)
+and returns `actual_depth`; the proxy reports that as `depth` in the subscribe
+reply (`websocket_proxy/server.py`), or the adapter's message on failure.
+`websocket_proxy/base_adapter.py` documents `depth_level` as "5, 20, or 30
+depending on broker support"; the client-facing protocol also allows 50,
+which `broker/fyers/` serves from a second TBT socket.
 
-If you support more than 5 levels, implement `get_supported_depth_levels()`
-even though most plugins don't — otherwise the proxy cannot answer a client's
-capability query and clients see `UNSUPPORTED_DEPTH_LEVEL` for a level you
-actually serve.
+If you support more than 5 levels, declare them in your registry, fall back in
+`subscribe` to a level you serve, and return the level you actually deliver
+as `actual_depth`. Nothing else refuses an over-declared level: an adapter
+that echoes 20 while streaming 5 gives the client `depth: 20` in the reply and
+five levels in the book.
 
 ## Capabilities brokers offer that OpenAlgo does not expose
 
@@ -103,8 +109,8 @@ concluding a broker "can't" do something, and before designing around a gap:
 - **Bracket / cover style orders** — Dhan documents "super orders" and several
   brokers have an equivalent. OpenAlgo has no common contract for them.
 - **GTT / OCO** — documented by Dhan (forever orders), Flattrade and others,
-  and seven plugins ship an `api/gtt_api.py` (angel, dhan, fyers, pocketful,
-  rupeezy, upstox, zerodha). The capability gate returns **501** for every
+  and angel, dhan, fyers, indmoney, pocketful, rupeezy, upstox and zerodha
+  ship an `api/gtt_api.py`. The capability gate returns **501** for every
   other broker.
 - **20-level full market depth** — Dhan documents it; OpenAlgo's common
   contract tops out per the depth mechanism above.

@@ -302,6 +302,15 @@ def test_a_deferring_session_sends_the_core_tools_whole_and_the_rest_by_name(bri
         assert not any("_meta" in tool for tool in session.listing)
 
 
+def test_every_memory_tool_is_sent_whole_so_a_save_needs_no_lookup():
+    from services.agent.engines.bridge_tools import ALWAYS_LOADED
+    from services.agent.tools.memory import MemoryToolkit
+
+    toolkit = MemoryToolkit(_context())
+
+    assert set(toolkit.functions) <= ALWAYS_LOADED
+
+
 def test_no_order_tool_is_listed_even_when_the_session_asked_for_trading(bridge, switches):
     from services.agent.tools.orders import MUTATING_TOOLS
 

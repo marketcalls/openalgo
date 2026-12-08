@@ -584,6 +584,28 @@ verify_worker_started() {
     return 2
 }
 
+# `up -d` returns once the container is created, before the healthcheck in the
+# compose file has run. Returns 0 when it reports healthy, 1 when unhealthy,
+# 2 when it was still not healthy at the limit (a container restarting in a
+# loop goes back to "starting" on every restart).
+wait_until_healthy() {
+    local instance_dir="$1" limit="${2:-300}" waited=0 id status
+    while [ "$waited" -le "$limit" ]; do
+        id=$(cd "$instance_dir" && docker compose ps -a -q openalgo 2>/dev/null)
+        status=""
+        if [ -n "$id" ]; then
+            status=$(docker inspect -f '{{.State.Health.Status}}' "$id" 2>/dev/null)
+        fi
+        case "$status" in
+            healthy) return 0 ;;
+            unhealthy) return 1 ;;
+        esac
+        sleep "${VERIFY_POLL_SECONDS:-5}"
+        waited=$((waited + ${VERIFY_POLL_SECONDS:-5}))
+    done
+    return 2
+}
+
 # Tests source this script to exercise the helpers above in isolation:
 #   OPENALGO_INSTALLER_LIB_ONLY=1 source install-docker-multi-custom-ssl.sh
 # Nothing past this point runs in that mode.
@@ -1558,6 +1580,14 @@ EOF
         continue
     fi
     discard_instance_snapshot "$INSTANCE_DIR" "$DOMAIN"
+
+    log "Waiting for $DOMAIN to pass its health check..." "$YELLOW"
+    if ! wait_until_healthy "$INSTANCE_DIR"; then
+        log "Error: $DOMAIN started but did not pass its health check." "$RED"
+        log "       Check: cd $INSTANCE_DIR && docker compose logs" "$RED"
+        FAILED_DOMAINS+=("$DOMAIN")
+        continue
+    fi
 
     # Confirm the container is on the web server .env asks for. Only when it
     # matters: gthread requested, or the web server just changed.

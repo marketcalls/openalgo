@@ -212,9 +212,11 @@ def scratch_agent_db(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(agent_db, "db_session", session)
     monkeypatch.setattr(agent_db, "engine", engine)
     agent_settings.invalidate_cache()
+    agent_db.clear_agent_cache()
 
     def cleanup() -> None:
         agent_settings.invalidate_cache()
+        agent_db.clear_agent_cache()
         session.remove()
         engine.dispose()
 
@@ -237,10 +239,14 @@ def agent_app():
 
 
 def signed_in(app, user: str):
-    """A test client whose session cookie is signed in as ``user``."""
+    """A test client whose session cookie is signed in as ``user``, stamped with the real
+    clock; only under the ``rollover_half_a_day_away`` fixture, so the daily session
+    rollover cannot end the sign-in partway through a test."""
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
+    if "SESSION_EXPIRY_TIME" not in os.environ:
+        raise RuntimeError("Sign in under the rollover_half_a_day_away fixture")
     client = app.test_client()
     with client.session_transaction() as cookie:
         cookie["logged_in"] = True

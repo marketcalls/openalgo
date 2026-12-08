@@ -21,8 +21,6 @@ import { type EngineRowState, engineRowState } from './engineRowState'
 import { SettingsFold, SettingsItem } from './SettingsList'
 import { engineStatus } from './settingsStatus'
 
-const POLL_MS = 2000
-
 function signedInText(engine: EngineSnapshot): string {
   if (engine.signed_in === true) {
     const how = engine.sign_in_method === 'api_key' ? 'Yes, with an API key' : 'Yes'
@@ -354,7 +352,6 @@ export function EngineRows() {
     queryKey: engineQueryKeys.list(),
     queryFn: getEngines,
     retry: false,
-    refetchInterval: (query) => (query.state.data?.refreshing ? POLL_MS : false),
   })
 
   const rescan = useMutation({

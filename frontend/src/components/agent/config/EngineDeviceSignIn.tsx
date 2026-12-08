@@ -25,8 +25,6 @@ import {
 import { Button } from '@/components/ui/button'
 import { DeviceCodeCard } from './DeviceCodeCard'
 
-const POLL_MS = 2000
-
 export function EngineDeviceSignIn({ engine }: { engine: EngineSnapshot }) {
   const queryClient = useQueryClient()
   const { kind, title } = engine
@@ -46,10 +44,6 @@ export function EngineDeviceSignIn({ engine }: { engine: EngineSnapshot }) {
       return next
     },
     retry: false,
-    refetchInterval: (query) => (isLiveSignIn(query.state.data?.state) ? POLL_MS : false),
-    // The vendor's page is open in another tab for the whole wait, so this one
-    // is hidden exactly when the poll matters.
-    refetchIntervalInBackground: true,
   })
 
   const start = useMutation({

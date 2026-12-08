@@ -17,19 +17,18 @@ import { MonthlyReturnsHeatmap } from '@/components/portfolio/MonthlyReturnsHeat
 import { PortfolioLineChart } from '@/components/portfolio/PortfolioLineChart'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { formatDate, formatIndian } from '@/lib/trading/format'
 import { cn } from '@/lib/utils'
 import { useSipBacktestStore } from '@/stores/sipBacktestStore'
 
 const inr = (n: number | null | undefined, dp = 0) =>
-  n === null || n === undefined
-    ? '—'
-    : `₹${new Intl.NumberFormat('en-IN', { maximumFractionDigits: dp }).format(n)}`
+  n === null || n === undefined ? '—' : `₹${formatIndian(n, dp)}`
 
 const pct = (n: number | null | undefined, dp = 2) =>
-  n === null || n === undefined ? '—' : `${(n * 100).toFixed(dp)}%`
+  n === null || n === undefined ? '—' : `${formatIndian(n * 100, dp)}%`
 
 const signedPct = (n: number | null | undefined, dp = 2) =>
-  n === null || n === undefined ? '—' : `${n >= 0 ? '+' : ''}${(n * 100).toFixed(dp)}%`
+  n === null || n === undefined ? '—' : `${n >= 0 ? '+' : ''}${formatIndian(n * 100, dp)}%`
 
 /** Sessions to a readable duration. ~21 trading sessions to a month. */
 const sessionsToText = (n: number | null | undefined) => {
@@ -123,7 +122,8 @@ export default function SipBacktesterResults() {
             {request.symbol} <span className="text-muted-foreground">{request.exchange}</span>
           </h1>
           <p className="text-sm text-muted-foreground">
-            {inr(request.amount)} {result.request.frequency} from {h.start} to {h.end}
+            {inr(request.amount)} {result.request.frequency} from {formatDate(h.start)} to{' '}
+            {formatDate(h.end)}
             {request.step_up_percent ? ` · ${request.step_up_percent}% annual step-up` : ''}
             {' · '}
             {result.request.source === 'db' ? 'Historify' : 'Broker API'}
@@ -139,7 +139,8 @@ export default function SipBacktesterResults() {
         <CardContent className="pt-6">
           <p className="text-lg leading-relaxed">
             You invested <span className="font-semibold">{inr(h.invested)}</span> across{' '}
-            <span className="font-semibold">{h.installments}</span> installments. It became{' '}
+            <span className="font-semibold">{formatIndian(h.installments, 0)}</span> installments.
+            It became{' '}
             <span
               className={cn(
                 'font-semibold',
@@ -201,7 +202,7 @@ export default function SipBacktesterResults() {
           />
           <Stat
             label="Shares held"
-            value={h.units ? h.units.toFixed(0) : '—'}
+            value={h.units ? formatIndian(h.units, 0) : '—'}
             hint={`avg ${inr(h.average_cost, 2)}`}
           />
           <Stat
@@ -371,7 +372,7 @@ export default function SipBacktesterResults() {
                           <td className="py-1">
                             <div>{c.label}</div>
                             <div className="text-[11px] text-muted-foreground">
-                              {c.crisis_start} to {c.crisis_end}
+                              {formatDate(c.crisis_start)} to {formatDate(c.crisis_end)}
                             </div>
                           </td>
                           <td
@@ -466,7 +467,7 @@ export default function SipBacktesterResults() {
                         <td className="py-1">
                           {r.years} year{r.years === 1 ? '' : 's'}
                         </td>
-                        <td className="py-1 text-right">{r.windows}</td>
+                        <td className="py-1 text-right">{formatIndian(r.windows, 0)}</td>
                         <td className="py-1 text-right text-rose-600 dark:text-rose-500">
                           {pct(r.worst)}
                         </td>
@@ -580,7 +581,7 @@ export default function SipBacktesterResults() {
                     >
                       <td className="py-1 capitalize">{f.frequency}</td>
                       <td className="py-1 text-right">{inr(f.amount_per_installment)}</td>
-                      <td className="py-1 text-right">{f.installments}</td>
+                      <td className="py-1 text-right">{formatIndian(f.installments, 0)}</td>
                       <td className="py-1 text-right">{inr(f.invested)}</td>
                       <td className="py-1 text-right">{inr(f.final_value)}</td>
                       <td className="py-1 text-right">{pct(f.xirr)}</td>
@@ -683,14 +684,14 @@ export default function SipBacktesterResults() {
                 {result.installments.map((i, n) => (
                   <tr key={`${i.executed}-${n}`} className="border-b last:border-0">
                     <td className="py-1">{n + 1}</td>
-                    <td className="py-1">{i.requested}</td>
+                    <td className="py-1">{formatDate(i.requested)}</td>
                     <td
                       className={cn(
                         'py-1',
                         i.requested !== i.executed && 'text-amber-600 dark:text-amber-500'
                       )}
                     >
-                      {i.executed}
+                      {formatDate(i.executed)}
                     </td>
                     <td className="py-1 text-right">{inr(i.amount)}</td>
                   </tr>

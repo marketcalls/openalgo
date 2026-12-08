@@ -273,6 +273,30 @@ class TestTranscript:
 
         assert "place_order (failed)" in text and "get_quote (no result)" in text
 
+    def test_a_tool_s_result_is_kept_so_an_order_id_only_it_named_survives(self):
+        text = compaction.transcript(
+            [
+                {
+                    "role": "assistant",
+                    "content": "Placed.",
+                    "tools": [
+                        {
+                            "name": "place_order",
+                            "args": {"symbol": "SBIN"},
+                            "ok": True,
+                            "result": {"order_ids": ["240307000616990"]},
+                        },
+                        {"name": "get_quote", "ok": True, "result": "x" * 5000},
+                    ],
+                }
+            ]
+        )
+
+        assert "240307000616990" in text
+        (quote,) = [line for line in text.splitlines() if "get_quote" in line]
+        assert quote.endswith("[cut]")
+        assert len(quote) < compaction.MAX_TOOL_RESULT_CHARS + 60
+
 
 class TestHistory:
     def test_a_chat_without_a_summary_replays_the_full_window(self, store):

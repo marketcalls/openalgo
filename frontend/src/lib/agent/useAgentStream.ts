@@ -40,6 +40,7 @@ import {
   type CompactionBy,
   type ConfirmRequirement,
   cancelRun,
+  type MessageOrigin,
   type ReasoningEffort,
   type ToolCall,
 } from '@/api/agent'
@@ -167,6 +168,8 @@ export interface AgentMessage {
   backup: AgentBackup | null
   /** What the model asked the trader with `ask_trader`, in the order it asked. */
   questions: AgentQuestionSet[]
+  /** Who wrote a user message the trader did not type; null for the trader's own. */
+  origin: MessageOrigin | null
   /** True while the turn is still streaming into this message. */
   streaming: boolean
   runId: string | null
@@ -209,6 +212,7 @@ export function createAgentMessage(
     quickModel: null,
     backup: null,
     questions: [],
+    origin: null,
     streaming: false,
     runId: null,
     sessionId: null,
@@ -388,6 +392,11 @@ export interface AgentTurnOptions {
    * question withheld.
    */
   webSearch?: boolean
+  /**
+   * The message is a pick on a new bot's setup card: the chat opens marked as
+   * the bot setting itself up. Sent only for a new chat.
+   */
+  setup?: boolean
 }
 
 export interface UseAgentStreamResult {
@@ -796,6 +805,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
       // backend already had, so a caller that never touches the switch sends
       // the body it always sent.
       if (turn.webSearch === false) body.web_search = false
+      if (turn.setup && conversationIdRef.current === null) body.setup = true
 
       await runTurn('/chat/stream', body, [
         createAgentMessage('user', message, { attachments: files.map(attachmentMeta) }),

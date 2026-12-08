@@ -11,6 +11,11 @@ Adds the tables backing the LLM agent, all prefixed ``ag_``:
 - ag_conversation     what the chat and chart surfaces list
 - ag_message          what those surfaces render
 - ag_queued_message   a question typed while its chat answered, sent next
+- ag_check_back       a time a bot set to come back to a chat, and what to check
+- ag_watch            a price or an order a bot watches in a chat
+- ag_inbox            one line per unattended turn that ended or could not start
+- ag_routine          a task a bot does on a schedule
+- ag_routine_run      one row a scheduled time of a routine, and how it went
 - ag_audit            append-only record of every mutating tool call
 - ag_usage            append-only record of what each answer and summary cost
 - ag_engine           per engine CLI: the program path override and its switches
@@ -125,6 +130,11 @@ TABLES = (
     "ag_conversation",
     "ag_message",
     "ag_queued_message",
+    "ag_check_back",
+    "ag_watch",
+    "ag_inbox",
+    "ag_routine",
+    "ag_routine_run",
     "ag_audit",
     "ag_usage",
     "ag_engine",
@@ -410,6 +420,46 @@ def apply_drift(engine, columns, indexes):
     return True
 
 
+OWNER_BACKFILLS = (
+    (
+        "ag_audit",
+        "UPDATE ag_audit SET"
+        " user_id = (SELECT c.user_id FROM ag_conversation c WHERE c.id = ag_audit.conversation_id),"
+        " bot_id = (SELECT c.bot_id FROM ag_conversation c WHERE c.id = ag_audit.conversation_id)"
+        " WHERE user_id IS NULL AND conversation_id IN (SELECT id FROM ag_conversation)",
+    ),
+    (
+        "ag_usage",
+        "UPDATE ag_usage SET"
+        " user_id = (SELECT c.user_id FROM ag_conversation c WHERE c.id = ag_usage.conversation_id),"
+        " bot_id = (SELECT c.bot_id FROM ag_conversation c WHERE c.id = ag_usage.conversation_id)"
+        " WHERE user_id IS NULL AND conversation_id IN (SELECT id FROM ag_conversation)",
+    ),
+)
+
+
+def own_earlier_rows(engine):
+    """Give each audit and usage row written before rows kept their owner the user and bot of
+    its chat, when the chat is still there. A row whose chat is gone stays unowned.
+
+    Args:
+        engine: An engine bound to the target database.
+
+    Returns:
+        True when every row that could be given its owner has it.
+    """
+    for table, statement in OWNER_BACKFILLS:
+        try:
+            with engine.begin() as connection:
+                stamped = connection.exec_driver_sql(statement).rowcount
+        except Exception as exc:
+            print(f"  [FAIL] Could not give the earlier {table} rows their bot: {exc}")
+            return False
+        if stamped:
+            print(f"  [OK] Gave {stamped} earlier {table} rows their bot")
+    return True
+
+
 def status(engine, db_url):
     """Report what would change, without changing anything.
 
@@ -542,9 +592,10 @@ def apply(engine):
 
     if not absent and not columns and not indexes:
         print("  All agent tables already present and current. Nothing to do.")
-        return True
+    elif not apply_drift(engine, columns, indexes):
+        return False
 
-    return apply_drift(engine, columns, indexes)
+    return own_earlier_rows(engine)
 
 
 def main():

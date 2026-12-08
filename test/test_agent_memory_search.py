@@ -186,4 +186,9 @@ class TestTheTool:
         assert "Not searched. query has no word to match" in answer
 
     def test_it_is_offered_beside_memory_update(self) -> None:
-        assert set(self.toolkit().functions) == {"memory_update", "memory_search", "skill_manage"}
+        assert set(self.toolkit().functions) == {
+            "memory_update",
+            "memory_search",
+            "skill_manage",
+            "profile_update",
+        }

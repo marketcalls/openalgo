@@ -22,10 +22,10 @@ symptom.
 
 Knowing this makes every failure readable.
 
-- The timeframe menu's presets (`TimeframeMenu.tsx`) run from 1s to Y (Q and Y are a quarter and a year), and it offers the ones the broker serves or the chart can build, so the list is broker-dependent. The broker serves the ones `/api/v1/intervals` lists (its `BrokerData.timeframe_map`). openalgo-charts builds the rest from the largest native interval that divides them. TradeSmart's natives `1m 3m 5m 10m 15m 30m 1h 2h D` give 17: those plus 2m from 1m, 45m from 15m, 3h from 1h, 4h from 2h, and W, M, Q and Y from D. The probe prints the list for the logged-in broker.
+- The timeframe menu's presets (`TimeframeMenu.tsx`) run from 1s to Y (Q and Y are a quarter and a year). It offers every interval the broker lists, even one outside the presets (Fyers' 20m), and the presets the chart can build, so the list is broker-dependent. The broker serves the ones `/api/v1/intervals` lists (its `BrokerData.timeframe_map`). openalgo-charts builds the rest from the largest native interval that divides them. TradeSmart's natives `1m 3m 5m 10m 15m 30m 1h 2h D` give 17: those plus 2m from 1m, 45m from 15m, 3h from 1h, 4h from 2h, and W, M, Q and Y from D. The probe prints the list for the logged-in broker.
 - How far back the chart loads is `lookbackDays` in `frontend/src/lib/trading/intervals.ts`: 1m 7 days, up to 5m 30, up to 15m 60, other minutes 120, hours 180, D three years, W five, M ten, Q about ten, Y thirty. A built interval fetches its source over the built interval's range, so 2m reads 30 days of 1m, 45m reads 120 days of 15m and Y reads 30 years of D.
-- **"Unknown source candle boundaries"**: a built interval refuses the whole series when one source bar lies outside the market calendar's session for its day (`market_timings`, plus `market_holidays` and `market_holiday_exchanges` for special sessions). Muhurat counts: its session is only the hours the calendar gives it (2026: 14:20 to 15:30, F&O to 15:40). The fix belongs in the broker's history (`broker/<name>/api/data.py`), keeping bars inside the calendar's session, as Flattrade did in #2482 and TradeSmart in #2568. Never relax the chart.
-- **"History contains an invalid candle"**: any interval refuses a series with one bar where the wick excludes the open or close, a price is zero or missing, or volume is negative.
+- **"Unknown source candle boundaries"**: a built interval refuses the whole series when one source bar lies outside the market calendar's session for its day (`market_timings`, plus `market_holidays` and `market_holiday_exchanges` for special sessions). Muhurat counts: its session is only the hours the calendar gives it (2026: 14:20 to 15:30, F&O to 15:40). The fix belongs in the broker's history (`broker/<name>/api/data.py`), keeping bars inside the calendar's session, as Flattrade did in #2482 and TradeSmart in #2568. Never relax the chart. It also appears on every built interval (W, M, Q and Y from D included) of an exchange the market calendar has no hours for (no `market_timings` row: GLOBAL_INDEX, NCDEX), and when the browser's calendar has not loaded: with no calendar the chart cannot place any source bar (`sourceBounds` in `frontend/src/lib/trading/timeframeFeed.ts`). That is not a broker history fault.
+- **"History contains an invalid candle"**: any interval refuses a series with one bar where a price is missing or not a number, the high is below the open, close or low, the low is above the open or close, or a volume is present but negative or not a number (`null` included). A zero price is drawn, not refused: the bar runs down to 0 and flattens the scale (TR-06).
 
 ## 1. Probe
 
@@ -43,12 +43,16 @@ to sample is listed as untested, never as clean. It reads the API key in
 process and never prints it. Never import `app` for the key: that starts a
 second websocket proxy.
 
-From `/api/v1/intervals` it works out the menu's intervals and each one's
+From `/api/v1/intervals` it works out the menu's intervals (every interval
+the broker lists, and the presets the chart can build from them) and each one's
 source, then reads every source over the widest range the chart reads it
 (TradeSmart: 1m 30 days, 15m 120, 1h 180, D thirty years). It flags bars
 outside the calendar session, candles the chart would refuse as invalid
-(zero price, wick excluding the open or close, negative volume) and failed
-quote, depth or history calls. It streams LTP and Quote ticks; no ticks is a
+(a missing or non-numeric price, a high below the open, close or low, a low
+above the open or close, a negative or non-numeric volume), bars with a zero
+price, and failed quote, depth or history calls. An exchange with no market
+calendar gets one warning instead of a per-bar session check: the chart
+cannot build any interval for it, whatever the broker sends. It streams LTP and Quote ticks; no ticks is a
 defect only while the exchange's calendar session is open, a warning
 otherwise. It ends with a `/trading?symbol=..&exchange=..` URL per sample for
 layer 3.

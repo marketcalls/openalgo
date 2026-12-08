@@ -37,6 +37,7 @@ drains a real queue. Nothing in this file may block on that thread.
 
 from __future__ import annotations
 
+import functools
 import ipaddress
 import json
 import math
@@ -45,13 +46,23 @@ import time
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from flask import Blueprint, Response, copy_current_request_context, jsonify, request, session
+from flask import (
+    Blueprint,
+    Flask,
+    Response,
+    copy_current_request_context,
+    current_app,
+    has_request_context,
+    jsonify,
+    request,
+    session,
+)
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from database import agent_db, agent_engines_db
@@ -62,7 +73,9 @@ from limiter import limiter
 from services.agent import attachments as agent_attachments
 from services.agent import (
     backup_model,
+    bot_file,
     bot_history,
+    bot_setup,
     bots,
     builder,
     catalog,
@@ -70,7 +83,10 @@ from services.agent import (
     chatgpt_oauth,
     chatgpt_plan,
     chatgpt_transfer,
+    check_backs,
     compaction,
+    inbox,
+    journal,
     learned_skills,
     live_turns,
     memory,
@@ -78,9 +94,14 @@ from services.agent import (
     prompts,
     providers,
     quick_model,
+    routine_schedule,
+    routines,
     spend_cap,
+    turn_context,
     usage_ledger,
+    watches,
 )
+from services.agent import events as agent_events
 from services.agent import settings as agent_settings
 from services.agent import stream as agent_stream
 from services.agent import tools as tools_module
@@ -108,6 +129,7 @@ from services.agent.frames import (
 from services.agent.providers import litellm_model_id, pdf_capable, reasoning_capable
 from services.agent.safety import audit
 from services.agent.tools import ToolContext
+from services.agent.unattended import TurnStart
 from utils import stream_registry
 from utils.logging import get_logger
 from utils.session import check_session_validity
@@ -263,6 +285,12 @@ ENGINE_ROW_REFUSED = (
     "An engine model can be switched on or off, renamed or given a reasoning effort here. "
     "Its engine signs in on its own, in Agent settings."
 )
+
+
+@agent_bp.errorhandler(bots.BotUnreadable)
+def _bot_unreadable(_error_raised: bots.BotUnreadable):
+    """Refuse a turn or a bot route whose bot could not be read; never run it as the built-in bot."""
+    return _error("Could not read this chat's bot. Try again.", 503)
 
 
 @agent_bp.errorhandler(429)
@@ -1816,6 +1844,7 @@ def chatgpt_import():
         logger.error("A ChatGPT sign-in upload failed: %s", type(exc).__name__)
         return _error("OpenAlgo could not store the ChatGPT sign-in. Try again.", 500)
 
+    agent_events.sign_in_moved(agent_events.CHATGPT)
     return _ok(
         {
             "message": CHATGPT_IMPORT_STORED,
@@ -2967,7 +2996,7 @@ def list_bots():
     return _ok(
         {
             "data": agent_db.list_bots(username),
-            "builtin": {"id": None, "name": bots.BUILTIN_NAME},
+            "builtin": {"id": None, "name": bots.builtin_name()},
             "toolkits": [
                 {"key": key, "description": description}
                 for key, description in bots.toolkit_choices().items()
@@ -2998,6 +3027,99 @@ def create_bot():
         return _error(message or "Could not create the bot", 500)
     if created.get("paper"):
         bots.run_the_sandbox()
+    agent_events.bots_changed()
+    return _ok({"data": created}, 201)
+
+
+def _bot_file_too_large():
+    return _error(f"A bot file is at most {bot_file.MAX_BYTES // 1_000_000} MB", 413)
+
+
+def _checked_bot_file():
+    """``(imported, error_response)`` for the bot file in the request body."""
+    declared = request.content_length
+    if declared is not None and declared > bot_file.MAX_BYTES:
+        return None, _bot_file_too_large()
+    request.max_content_length = bot_file.MAX_BYTES
+    try:
+        raw = request.get_data(cache=False)
+    except RequestEntityTooLarge:
+        return None, _bot_file_too_large()
+    try:
+        return bot_file.parsed(raw), None
+    except bot_file.FileRefusal as refusal:
+        return None, _error(str(refusal), 400)
+
+
+@agent_bp.route("/api/bots/<bot_ref>/export", methods=["GET"])
+@check_session_validity
+@_api_limit
+def export_bot(bot_ref: str):
+    """A bot's file to download; its notes go in only with ``?memory=1``."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_key, error = _memory_owner(username, bot_ref)
+    if error:
+        return error
+    if bot_key == memory.BUILTIN_BOT:
+        profile: dict[str, Any] = {"name": bots.BUILTIN_NAME}
+    else:
+        row = agent_db.get_bot(bot_key, username)
+        if row is None:
+            return _error(agent_db.BOT_NOT_FOUND, 404)
+        profile = agent_db.bot_to_dict(row)
+    skills = agent_db.list_learned_skills(username, bot_key)
+    if skills is None:
+        return _error("Could not read the bot's skills", 500)
+    notes = None
+    if request.args.get("memory") == "1":
+        state = agent_db.read_memory(username, bot_key)
+        if state is None:
+            return _error("Could not read the memory", 500)
+        notes = state.notes
+    document = bot_file.exported(profile, skills, notes, today=journal.today())
+    response = Response(
+        json.dumps(document, ensure_ascii=False, indent=2), mimetype="application/json"
+    )
+    response.headers["Content-Disposition"] = (
+        f'attachment; filename="{bot_file.file_name(document["bot"]["name"])}"'
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@agent_bp.route("/api/bots/import/check", methods=["POST"])
+@check_session_validity
+@_api_limit
+def check_bot_file():
+    """What importing the bot file in the body would store. Nothing is stored."""
+    if not _current_user():
+        return _error("Not authenticated", 401)
+    imported, error = _checked_bot_file()
+    if error:
+        return error
+    return _ok({"data": bot_file.preview(imported)})
+
+
+@agent_bp.route("/api/bots/import", methods=["POST"])
+@check_session_validity
+@_api_limit
+def import_bot():
+    """Add the bot in the file in the body, with its skills and notes. It may not trade."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    if len(agent_db.list_bots(username)) >= bots.MAX_BOTS:
+        return _error(f"A user may have at most {bots.MAX_BOTS} bots", 400)
+    imported, error = _checked_bot_file()
+    if error:
+        return error
+    created, message = agent_db.import_bot(
+        username, imported.values, imported.skills, imported.notes, summary=bot_file.IMPORTED
+    )
+    if created is None:
+        return _error(message or "Could not import the bot", 500)
     return _ok({"data": created}, 201)
 
 
@@ -3023,6 +3145,8 @@ def update_bot(bot_id: int):
         )
     if updated.get("paper"):
         bots.run_the_sandbox()
+    turn_context.release(username, memory.owner_bot(bot_id))
+    agent_events.bots_changed()
     return _ok({"data": updated})
 
 
@@ -3034,7 +3158,7 @@ def bot_changes(bot_id: int):
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
-    if agent_db.get_bot(bot_id, username) is None:
+    if bots.by_id(bot_id, username) is None:
         return _error(agent_db.BOT_NOT_FOUND, 404)
     changes = agent_db.bot_changes(username, bot_id)
     if changes is None:
@@ -3055,6 +3179,8 @@ def delete_bot(bot_id: int):
         return _error(
             message or "Could not delete the bot", 404 if message == agent_db.BOT_NOT_FOUND else 500
         )
+    agent_events.bots_changed()
+    agent_events.inbox_changed()
     return _ok({"message": "Bot deleted"})
 
 
@@ -3093,6 +3219,26 @@ def _memory_write_error(message: str | None):
     if message == agent_db.MEMORY_CHANGE_NOT_FOUND:
         return _error(message, 404)
     return _error(message or "Could not save the memory", 500)
+
+
+@agent_bp.route("/api/bots/<bot_ref>/journal", methods=["GET"])
+@check_session_validity
+@_api_limit
+def get_bot_journal(bot_ref: str):
+    """What a bot did on one IST day (``?day=YYYY-MM-DD``, today by default)."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_key, error = _memory_owner(username, bot_ref)
+    if error:
+        return error
+    day = journal.parse_day(request.args.get("day"))
+    if day is None:
+        return _error("day must be a date no later than today, as YYYY-MM-DD", 400)
+    found = journal.read(username, None if bot_key == memory.BUILTIN_BOT else bot_key, day)
+    if found is None:
+        return _error("Could not read the journal", 500)
+    return _ok({"data": journal.to_dict(found)})
 
 
 @agent_bp.route("/api/bots/<bot_ref>/memory", methods=["GET"])
@@ -3163,6 +3309,7 @@ def put_bot_memory(bot_ref: str):
     )
     if stored is None:
         return _memory_write_error(message)
+    turn_context.release(username, bot_key)
     return _ok({"data": _memory_payload(stored)})
 
 
@@ -3205,6 +3352,7 @@ def undo_bot_memory_change(bot_ref: str, change_id: int):
     )
     if stored is None:
         return _memory_write_error(message)
+    turn_context.release(username, bot_key)
     return _ok({"data": _memory_payload(stored)})
 
 
@@ -3277,6 +3425,7 @@ def delete_bot_skill(bot_ref: str, name: str):
     )
     if not stored:
         return _skill_write_error(message)
+    turn_context.release(username, bot_key)
     return _skills_payload(username, bot_key)
 
 
@@ -3311,6 +3460,7 @@ def undo_bot_skill_change(bot_ref: str, change_id: int):
     undone, message = agent_db.undo_skill_change(username, bot_key, change_id)
     if not undone:
         return _skill_write_error(message)
+    turn_context.release(username, bot_key)
     return _skills_payload(username, bot_key)
 
 
@@ -3378,6 +3528,288 @@ def get_conversation(conversation_id: int):
             "messages": messages,
         }
     )
+
+
+def _routine_bot(username: str, bot_ref: str):
+    """``(bot_id, error_response)`` for a bot named in a routine route: an id, or ``builtin``."""
+    if bot_ref == "builtin":
+        return None, None
+    if not bot_ref.isdigit() or bots.by_id(int(bot_ref), username) is None:
+        return None, _error(agent_db.BOT_NOT_FOUND, 404)
+    return int(bot_ref), None
+
+
+def _routine_view(routine: dict, username: str) -> dict:
+    """A routine with its schedule in words, its next time and its newest run."""
+    schedule = routine_schedule.checked(routine["schedule"])
+    upcoming = (
+        routine_schedule.upcoming(schedule, routines.utcnow(), routines.trading_day)
+        if routine["enabled"]
+        else []
+    )
+    newest = agent_db.routine_runs(routine["id"], username, limit=1) or []
+    return {
+        **routine,
+        "described": routine_schedule.describe(schedule),
+        "next_at": upcoming[0].replace(tzinfo=UTC).isoformat() if upcoming else None,
+        "last_run": newest[0] if newest else None,
+    }
+
+
+def _routine_body() -> dict:
+    body = request.get_json(silent=True)
+    return body if isinstance(body, dict) else {}
+
+
+@agent_bp.route("/api/bots/<bot_ref>/routines", methods=["GET"])
+@check_session_validity
+@_api_limit
+def list_bot_routines(bot_ref: str):
+    """A bot's routines, ``builtin`` for the built-in bot's."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_id, error = _routine_bot(username, bot_ref)
+    if error:
+        return error
+    found = agent_db.list_routines(username, bot_id)
+    if found is None:
+        return _error("Could not read the routines", 500)
+    return _ok({"data": [_routine_view(routine, username) for routine in found]})
+
+
+@agent_bp.route("/api/bots/<bot_ref>/routines", methods=["POST"])
+@check_session_validity
+@_api_limit
+def create_bot_routine(bot_ref: str):
+    """Make a routine for a bot: ``{name, task, schedule, enabled?, options?}``."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    bot_id, error = _routine_bot(username, bot_ref)
+    if error:
+        return error
+    try:
+        values = routines.checked(_routine_body(), creating=True)
+    except routines.RoutineRefusal as refusal:
+        return _error(str(refusal), 400)
+    made, message = agent_db.create_routine(username, bot_id, _typed_task(values))
+    if made is None:
+        return _error(message or "Could not store the routine", 400)
+    agent_events.routines_changed()
+    return _ok({"data": _routine_view(made, username)}, 201)
+
+
+@agent_bp.route("/api/routines/<int:routine_id>", methods=["PATCH"])
+@check_session_validity
+@_api_limit
+def change_routine(routine_id: int):
+    """Change a routine's name, task, schedule, switch or options."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    try:
+        values = routines.checked(_routine_body(), creating=False)
+    except routines.RoutineRefusal as refusal:
+        return _error(str(refusal), 400)
+    changed, message = agent_db.update_routine(routine_id, username, _typed_task(values))
+    if changed is None:
+        missing = message == agent_db.ROUTINE_NOT_FOUND
+        return _error(message or "Could not change the routine", 404 if missing else 500)
+    agent_events.routines_changed()
+    return _ok({"data": _routine_view(changed, username)})
+
+
+@agent_bp.route("/api/routines/<int:routine_id>", methods=["DELETE"])
+@check_session_validity
+@_api_limit
+def remove_routine(routine_id: int):
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    done, message = agent_db.delete_routine(routine_id, username)
+    if not done:
+        missing = message == agent_db.ROUTINE_NOT_FOUND
+        return _error(message or "Could not delete the routine", 404 if missing else 500)
+    agent_events.routines_changed()
+    return _ok()
+
+
+@agent_bp.route("/api/routines/<int:routine_id>/run", methods=["POST"])
+@check_session_validity
+@_stream_limit
+def run_routine_now(routine_id: int):
+    """Start a routine's run now, outside its schedule: the run, with its chat."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    outcome, message = routines.run_now(routine_id, username, start_unattended_turn)
+    if outcome is None:
+        missing = message == agent_db.ROUTINE_NOT_FOUND
+        return _error(message or "Could not start the run", 404 if missing else 409)
+    if outcome.busy:
+        return _error(STREAMS_BUSY_MESSAGE, 429, {"kind": "busy"})
+    if not outcome.started:
+        return _error(outcome.reason, 409)
+    newest = agent_db.routine_runs(routine_id, username, limit=1) or []
+    return _ok({"data": newest[0] if newest else None})
+
+
+@agent_bp.route("/api/routines/<int:routine_id>/runs", methods=["GET"])
+@check_session_validity
+@_api_limit
+def list_routine_runs(routine_id: int):
+    """A routine's newest runs, newest first."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    if agent_db.get_routine(routine_id, username) is None:
+        return _error(agent_db.ROUTINE_NOT_FOUND, 404)
+    runs = agent_db.routine_runs(routine_id, username)
+    if runs is None:
+        return _error("Could not read the runs", 500)
+    return _ok({"data": runs})
+
+
+@agent_bp.route("/api/conversations/<int:conversation_id>/check-backs", methods=["GET"])
+@check_session_validity
+@_api_limit
+def list_check_backs(conversation_id: int):
+    """The chat's check-backs still waiting, and the ones that failed."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    if agent_db.get_conversation(conversation_id, username) is None:
+        return _error(NOT_FOUND, 404)
+    rows = agent_db.check_backs_of(conversation_id, username)
+    if rows is None:
+        return _error("Could not read the check-backs", 500)
+    return _ok({"data": rows})
+
+
+@agent_bp.route(
+    "/api/conversations/<int:conversation_id>/check-backs/<int:check_back_id>",
+    methods=["DELETE"],
+)
+@check_session_validity
+@_api_limit
+def cancel_check_back(conversation_id: int, check_back_id: int):
+    """Cancel a waiting check-back, or clear a failed one."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    done, message = agent_db.cancel_check_back(check_back_id, conversation_id, username)
+    if not done:
+        missing = message == agent_db.CHECK_BACK_NOT_FOUND
+        return _error(message or "Could not cancel the check-back", 404 if missing else 500)
+    agent_events.check_backs_changed(conversation_id)
+    return _ok()
+
+
+@agent_bp.route("/api/conversations/<int:conversation_id>/watches", methods=["GET"])
+@check_session_validity
+@_api_limit
+def list_watches(conversation_id: int):
+    """The chat's watches still watching, and the ones that ended unmet."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    if agent_db.get_conversation(conversation_id, username) is None:
+        return _error(NOT_FOUND, 404)
+    rows = agent_db.watches_of(conversation_id, username)
+    if rows is None:
+        return _error("Could not read the watches", 500)
+    return _ok({"data": rows})
+
+
+@agent_bp.route(
+    "/api/conversations/<int:conversation_id>/watches/<int:watch_id>",
+    methods=["DELETE"],
+)
+@check_session_validity
+@_api_limit
+def cancel_watch(conversation_id: int, watch_id: int):
+    """Stop a watch, or clear one that ended unmet."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    done, message = agent_db.cancel_watch(watch_id, conversation_id, username)
+    if not done:
+        missing = message == agent_db.WATCH_NOT_FOUND
+        return _error(message or "Could not cancel the watch", 404 if missing else 500)
+    agent_events.watches_changed(conversation_id)
+    return _ok()
+
+
+@agent_bp.route("/api/inbox", methods=["GET"])
+@check_session_validity
+@_api_limit
+def inbox_list():
+    """The trader's newest inbox lines, how many of all are unread, and the chats they are in."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    listed = agent_db.inbox_of(username)
+    if listed is None:
+        return _error("Could not read the inbox", 500)
+    return _ok(
+        {
+            "data": {
+                "rows": listed.rows,
+                "unread": listed.unread,
+                "unread_chats": listed.unread_chats,
+            }
+        }
+    )
+
+
+def _line_ref(body: dict, key: str) -> tuple[int | None, bool]:
+    """``body[key]`` as an id; ``ok`` False when it is there and not one."""
+    value = body.get(key)
+    if value is None:
+        return None, True
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        return None, False
+    return value, True
+
+
+@agent_bp.route("/api/inbox/read", methods=["POST"])
+@check_session_validity
+@_api_limit
+def inbox_read():
+    """Mark read one line (``id``), a chat's lines (``conversation_id``), or with neither, all."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    body, error = _json_body()
+    if error:
+        return error
+    line_id, line_ok = _line_ref(body, "id")
+    conversation_id, chat_ok = _line_ref(body, "conversation_id")
+    if not (line_ok and chat_ok):
+        return _error("'id' and 'conversation_id' are ids when given", 400)
+    changed = agent_db.read_inbox(username, line_id=line_id, conversation_id=conversation_id)
+    if changed is None:
+        return _error("Could not mark the inbox read", 500)
+    if changed:
+        agent_events.inbox_changed()
+    return _ok({"data": {"read": changed}})
+
+
+@agent_bp.route("/api/inbox/<int:line_id>", methods=["DELETE"])
+@check_session_validity
+@_api_limit
+def inbox_clear(line_id: int):
+    """Remove one line of the trader's inbox."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    done, message = agent_db.clear_inbox_line(username, line_id)
+    if not done:
+        missing = message == agent_db.INBOX_NOT_FOUND
+        return _error(message or "Could not clear the line", 404 if missing else 500)
+    agent_events.inbox_changed()
+    return _ok()
 
 
 @agent_bp.route("/api/conversations/<int:conversation_id>/queue", methods=["GET", "POST"])
@@ -3710,6 +4142,7 @@ def delete_conversation(conversation_id: int):
         code = 404 if message == NOT_FOUND else 500
         return _error(message or "Could not delete the conversation", code)
     engine_chat.forget_conversation(conversation_id)
+    agent_events.inbox_changed()
     return _ok({"message": "Conversation deleted"})
 
 
@@ -3968,6 +4401,14 @@ def _cancel_api_run(run_id: str | None) -> None:
     agent_stream.request_cancel(Agent, run_id)
 
 
+@dataclass(frozen=True)
+class _Unattended:
+    """A turn the server started: where it came from and the message it opened with."""
+
+    origin: str
+    opening: str
+
+
 def _stream_response(
     chunks,
     recorder,
@@ -3978,6 +4419,7 @@ def _stream_response(
     *,
     surface: str,
     cancel: Callable[[str | None], None] = _cancel_api_run,
+    unattended: _Unattended | None = None,
 ) -> Response:
     """The SSE response for one turn, which the server drives to its end.
 
@@ -3985,7 +4427,7 @@ def _stream_response(
     follows it. A chat turn goes on when the page leaves, unless it is waiting
     on the trader to approve a call; any other surface's turn is stopped once
     nobody follows it. When it ends, the oldest question waiting in the
-    conversation is sent.
+    conversation is sent, and an ``unattended`` turn leaves its inbox line.
     """
     turn = live_turns.begin(
         conversation_id, username, keep_unwatched=surface == "chat", cancel=cancel
@@ -3995,16 +4437,42 @@ def _stream_response(
         turn.mark_answered()
         if on_recorded is not None:
             on_recorded()
+        if unattended is not None:
+            inbox.turn_ended(
+                username,
+                conversation_id,
+                unattended.origin,
+                unattended.opening,
+                paused=recorder.paused,
+                answer="".join(recorder.text),
+            )
 
     follower = turn.drive(
         _record_stream(chunks, recorder, conversation_id, username, ticket, recorded),
-        wrap=copy_current_request_context,
+        wrap=_carried,
         then=_send_next_queued,
     )
     response = Response(follower, mimetype="text/event-stream")
     for header, value in SSE_HEADERS.items():
         response.headers[header] = value
     return response
+
+
+def _carried[**P, R](work: Callable[P, R]) -> Callable[P, R]:
+    """``work`` with the request's context where there is one, else the app's.
+
+    A turn the clock starts has no request; its driver still needs the app.
+    """
+    if has_request_context():
+        return copy_current_request_context(work)
+    app: Flask = current_app._get_current_object()  # type: ignore[attr-defined]
+
+    @functools.wraps(work)
+    def in_app(*args: P.args, **kwargs: P.kwargs) -> R:
+        with app.app_context():
+            return work(*args, **kwargs)
+
+    return in_app
 
 
 def _send_next_queued(turn: live_turns.LiveTurn) -> None:
@@ -4020,9 +4488,8 @@ def _send_next_queued(turn: live_turns.LiveTurn) -> None:
 def _drain_queue(conversation_id: int, username: str) -> bool:
     """Start the oldest waiting question as the chat's next turn, with no page following it.
 
-    Runs in a request's context, which is where the session and the stream
-    slot come from. A question that cannot start goes back in its place, for
-    the trader to send or remove.
+    A question that cannot start goes back in its place, for the trader to send
+    or remove.
 
     Returns:
         Whether a turn started.
@@ -4038,12 +4505,10 @@ def _drain_queue(conversation_id: int, username: str) -> bool:
     }
 
     def start(ticket: stream_registry.StreamTicket):
-        session_user, api_key, error = _chat_preconditions(api_model=False)
+        api_key, error = _preconditions_for(username, api_model=False)
         if error:
             return error
-        if session_user != username:
-            return _error(NOT_FOUND, 404)
-        return _start_chat_turn(ticket, session_user, api_key, body)
+        return _start_chat_turn(ticket, username, api_key, body)
 
     try:
         response = _with_stream_slot(start)
@@ -4056,6 +4521,53 @@ def _drain_queue(conversation_id: int, username: str) -> bool:
     agent_db.restore_queued(item)
     logger.warning("A waiting question in conversation %s could not start", conversation_id)
     return False
+
+
+def _refused_turn(answer: Any) -> TurnStart:
+    response, status = answer if isinstance(answer, tuple) else (answer, answer.status_code)
+    payload = response.get_json(silent=True) or {}
+    return TurnStart(
+        busy=payload.get("kind") == engine_chat.ERROR_KIND_BUSY,
+        reason=str(payload.get("message") or f"The turn could not start ({status})."),
+    )
+
+
+def start_unattended_turn(
+    user_id: str,
+    conversation_id: int,
+    message: str,
+    options: Mapping[str, Any],
+    origin: str,
+) -> TurnStart:
+    """Start a turn in ``user_id``'s chat with no page following it, as a check-back or a
+    routine does.
+
+    ``options`` are the switches the turn asks for, and its ``search_words``,
+    words the trader typed that its web searches are built from. Its message is
+    stored with ``origin``.
+    """
+    search_words = str(options.get("search_words") or "")
+    body = {
+        "message": message,
+        "conversation_id": conversation_id,
+        "surface": "chat",
+        "web_search": options.get("web_search", True) is not False,
+        "trading_enabled": bool(options.get("trading_enabled", False)),
+    }
+
+    def start(ticket: stream_registry.StreamTicket):
+        api_key, error = _preconditions_for(user_id, api_model=False)
+        if error:
+            return error
+        return _start_chat_turn(
+            ticket, user_id, api_key, body, origin=origin, search_words=search_words
+        )
+
+    answer = _with_stream_slot(start)
+    if isinstance(answer, Response) and answer.is_streamed:
+        answer.close()
+        return TurnStart(started=True)
+    return _refused_turn(answer)
 
 
 def _store_answer(recorder: _TurnRecorder, conversation_id: int) -> dict | None:
@@ -4168,15 +4680,18 @@ def _chat_preconditions(*, api_model: bool = True):
     username = _current_user()
     if not username:
         return None, None, _error("Not authenticated", 401)
+    api_key, error = _preconditions_for(username, api_model=api_model)
+    return (None, None, error) if error else (username, api_key, None)
 
+
+def _preconditions_for(username: str, *, api_model: bool = True):
+    """``(api_key, error_response)`` for a turn of ``username``'s, with or without a request."""
     if api_model and not agent_db.is_configured():
-        return None, None, _not_configured()
-
+        return None, _not_configured()
     api_key = _openalgo_api_key(username)
     if not api_key:
-        return None, None, _no_api_key()
-
-    return username, api_key, None
+        return None, _no_api_key()
+    return api_key, None
 
 
 def _no_api_key():
@@ -4255,7 +4770,7 @@ def _model_id_of(agent: Any) -> str | None:
 def _operator_history(conversation_id: int) -> str:
     """The operator's own earlier messages in a conversation, newest last.
 
-    Only rows with the ``user`` role, which hold exactly what the operator typed:
+    Only ``user`` rows the operator typed, which hold exactly what they typed:
     the route stores the typed text and never the composed input, so an attached
     file's contents are not in them, and an assistant reply, which can quote a web
     page, is not either. That is what makes these words safe to treat as the
@@ -4289,11 +4804,7 @@ def _operator_history(conversation_id: int) -> str:
         logger.exception("Could not read the earlier messages of conversation %s", conversation_id)
         return ""
 
-    typed = [
-        str(row.get("content") or "")
-        for row in rows
-        if isinstance(row, dict) and row.get("role") == "user"
-    ]
+    typed = [str(row.get("content") or "") for row in rows if isinstance(row, dict) and _typed(row)]
     cleaned: list[str] = []
     for text in typed[-MAX_OPERATOR_HISTORY_MESSAGES:]:
         try:
@@ -4474,6 +4985,41 @@ def _last_user_row(conversation_id: int) -> dict[str, Any]:
     return {}
 
 
+def _typed(row: Mapping[str, Any]) -> bool:
+    """Whether a stored row holds words the operator typed.
+
+    SECURITY: a ``user`` row the server wrote, such as a check-back's opening,
+    holds words the model chose. Counting them as typed would let the model
+    put any words it read into an outbound search query.
+    """
+    return row.get("role") == "user" and not row.get("origin")
+
+
+def _last_typed_message(conversation_id: int) -> str:
+    """The newest message the operator typed in a conversation; empty when there is none."""
+    try:
+        rows = agent_db.list_messages(conversation_id)
+    except Exception:
+        logger.exception("Could not read the messages of conversation %s", conversation_id)
+        return ""
+    return next((_operator_message_of(row) for row in reversed(rows) if _typed(row)), "")
+
+
+def _operator_words(
+    message: str, origin: str | None, conversation_id: int, search_words: str = ""
+) -> str:
+    """The operator's message for a turn's web search boundary: its own, or for a turn
+    the server opened, the words it was started with, else the last one they typed."""
+    if origin is None:
+        return message
+    return search_words or _last_typed_message(conversation_id)
+
+
+def _typed_task(values: Mapping[str, Any]) -> dict[str, Any]:
+    """A routine's checked fields from the page, where the trader typed its task."""
+    return routines.with_search_words(values, str(values.get("task") or ""))
+
+
 def _operator_message_of(row: dict[str, Any]) -> str:
     """The operator's own text from a stored user row.
 
@@ -4493,6 +5039,9 @@ def _run_options_notice(
     runtime_lines: list[str],
     web_search: bool,
     files: list[dict[str, Any]] | None = None,
+    *,
+    paper: bool = False,
+    search_words: str = "",
 ) -> list[dict[str, Any]] | None:
     """Store what a turn was built with, beside the message that opened it.
 
@@ -4508,7 +5057,9 @@ def _run_options_notice(
     agent and would have nothing telling it the switch was off. The operator
     approving an order is not asking to lift a switch they set on the question.
     It is stored as an explicit false, so a stored ``off`` and a row written
-    before this existed stay distinguishable.
+    before this existed stay distinguishable. A paper turn is stored the same
+    way: an order approved after its bot was switched to live still goes to the
+    sandbox, where the question sent it.
 
     The chart context is stored **already rendered** into the same bounded lines
     the prompt would carry, so what comes back is exactly what goes into the
@@ -4519,6 +5070,8 @@ def _run_options_notice(
         runtime_lines: The rendered chart-context lines, if any.
         web_search: Whether this turn was allowed to reach the web.
         files: Attachment metadata, if the turn carried any.
+        paper: Whether this turn's orders go to the sandbox.
+        search_words: The trader's words a server-opened turn searches with.
 
     Returns:
         The notices list, or None when the turn carried nothing worth
@@ -4533,6 +5086,10 @@ def _run_options_notice(
         entry["runtime_lines"] = list(runtime_lines)
     if not web_search:
         entry["web_search"] = False
+    if paper:
+        entry["paper"] = True
+    if search_words:
+        entry["search_words"] = search_words
 
     notices: list[dict[str, Any]] = [entry] if len(entry) > 1 else []
     if files:
@@ -4540,7 +5097,18 @@ def _run_options_notice(
     return notices or None
 
 
-def _run_options_of(row: dict[str, Any]) -> tuple[str | None, list[str], bool]:
+@dataclass(frozen=True)
+class _RunOptions:
+    """What a stored turn was built with; see :func:`_run_options_notice`."""
+
+    effort: str | None = None
+    runtime_lines: tuple[str, ...] = ()
+    web_search: bool = True
+    paper: bool = False
+    search_words: str = ""
+
+
+def _run_options_of(row: dict[str, Any]) -> _RunOptions:
     """Recover the run options a stored turn was built with.
 
     Every value is re-validated on the way out. The row is our own write, but a
@@ -4551,13 +5119,12 @@ def _run_options_of(row: dict[str, Any]) -> tuple[str | None, list[str], bool]:
         row: A row from :func:`_last_user_row`.
 
     Returns:
-        ``(reasoning_effort, runtime_lines, web_search)``. The first two may be
-        absent; the third defaults to True, matching a row written before the
-        switch existed and the behaviour of a client that sends no switch.
+        The options. Web search defaults to on, matching a row written before
+        the switch existed and the behaviour of a client that sends no switch.
     """
     notices = row.get("notices")
     if not isinstance(notices, list):
-        return None, [], True
+        return _RunOptions()
 
     for entry in notices:
         if not isinstance(entry, dict) or entry.get("type") != RUN_OPTIONS_NOTICE:
@@ -4571,8 +5138,15 @@ def _run_options_of(row: dict[str, Any]) -> tuple[str | None, list[str], bool]:
             if isinstance(raw_lines, list)
             else []
         )
-        return effort or None, lines, entry.get("web_search") is not False
-    return None, [], True
+        words = entry.get("search_words")
+        return _RunOptions(
+            effort or None,
+            tuple(lines),
+            entry.get("web_search") is not False,
+            entry.get("paper") is True,
+            words[: routines.SEARCH_WORDS_CHARS] if isinstance(words, str) else "",
+        )
+    return _RunOptions()
 
 
 def _with_resolved_capabilities(payload: Any) -> Any:
@@ -4689,8 +5263,20 @@ def _chat_stream_body(ticket: stream_registry.StreamTicket):
     return _start_chat_turn(ticket, username, api_key, body)
 
 
-def _start_chat_turn(ticket: stream_registry.StreamTicket, username: str, api_key: str, body: dict):
-    """Start one turn from a ``/chat/stream`` body: its SSE response, or an error response."""
+def _start_chat_turn(
+    ticket: stream_registry.StreamTicket,
+    username: str,
+    api_key: str,
+    body: dict,
+    *,
+    origin: str | None = None,
+    search_words: str = "",
+):
+    """Start one turn from a ``/chat/stream`` body: its SSE response, or an error response.
+
+    ``origin`` marks a message the server wrote, such as a check-back's, and
+    ``search_words`` are what the trader typed that such a turn searches with.
+    """
     message = str(body.get("message") or "").strip()
     if not message:
         return _error("A message is required", 400)
@@ -4736,6 +5322,7 @@ def _start_chat_turn(ticket: stream_registry.StreamTicket, username: str, api_ke
                 files=files,
                 web_search=web_search,
                 turn_bot=turn_bot,
+                origin=origin,
             ),
         )
     gate = _api_model_gate(surface)
@@ -4769,21 +5356,25 @@ def _start_chat_turn(ticket: stream_registry.StreamTicket, username: str, api_ke
 
     runtime_lines = _runtime_lines(body.get("chart_context"))
     viz_sink = viz_sink_module.new_sink()
-    context = bots.scoped(
+    context = turn_bot.scoped(
         _build_context(
             username,
             api_key,
             body,
             conversation_id,
             surface,
-            message,
+            _operator_words(message, origin, conversation_id, search_words),
             viz_sink=viz_sink,
             web_search=web_search,
         ),
-        turn_bot.bot,
     )
-    quick = _api_quick(
-        body.get("model_id"), message, len(files), None if opened_here else conversation_id
+    context = replace(context, turn_origin=origin)
+    quick = (
+        None
+        if turn_bot.setup
+        else _api_quick(
+            body.get("model_id"), message, len(files), None if opened_here else conversation_id
+        )
     )
     if quick is not None:
         context = replace(context, trading_enabled=False)
@@ -4793,7 +5384,7 @@ def _start_chat_turn(ticket: stream_registry.StreamTicket, username: str, api_ke
             model_id=quick.row_id if quick is not None else body.get("model_id"),
             session_id=session_id,
             reasoning_effort="off" if quick is not None else effort,
-            extra_sections=(*history.sections(), *turn_bot.sections()),
+            extra_sections=(*history.sections(), *turn_bot.sections(conversation_id)),
             require_vision=agent_attachments.has_image(files),
             require_pdf=agent_attachments.has_pdf(files),
             num_history_runs=history.runs,
@@ -4824,8 +5415,14 @@ def _start_chat_turn(ticket: stream_registry.StreamTicket, username: str, api_ke
                 conversation_id,
                 "user",
                 message,
+                origin=origin,
                 notices=_run_options_notice(
-                    effort, runtime_lines, web_search, agent_attachments.stored_metadata(files)
+                    effort,
+                    runtime_lines,
+                    web_search,
+                    agent_attachments.stored_metadata(files),
+                    paper=context.paper,
+                    search_words=search_words if origin is not None else "",
                 ),
             ),
         )
@@ -4876,6 +5473,7 @@ def _start_chat_turn(ticket: stream_registry.StreamTicket, username: str, api_ke
             _noticed_chat(conversation_id, username, turn_bot, body.get("model_id")),
         ),
         surface=surface,
+        unattended=None if origin is None else _Unattended(origin, message),
     )
 
 
@@ -4996,18 +5594,46 @@ class _TurnBot:
     own_model: int | None = None
     #: Whose memory of the bot the turn reads; None on a surface with no bots.
     username: str | None = None
+    #: The turn is the bot setting itself up (:mod:`services.agent.bot_setup`).
+    setup: bool = False
 
-    def sections(self) -> tuple[prompts.PromptSection, ...]:
-        found = [bots.section(self.bot), *self._memory()]
+    def scoped(self, context: ToolContext) -> ToolContext:
+        """``context`` narrowed to the bot, and marked when the bot is setting itself up."""
+        return replace(bots.scoped(context, self.bot), bot_setup=self.setup)
+
+    def sections(self, conversation_id: int | None) -> tuple[prompts.PromptSection, ...]:
+        """The bot's sections of this turn's prompt, held steady while the chat is active."""
+        username = self.username
+        if username is None:
+            return () if self.bot.id is None else (bots.section(self.bot),)
+        context = (
+            self._context(username)
+            if conversation_id is None
+            else turn_context.held(
+                username,
+                conversation_id,
+                memory.owner_bot(self.bot.id),
+                lambda: self._context(username),
+            )
+        )
+        found = [bots.section(replace(self.bot, name=context.name))]
+        if self.setup:
+            found.append(bot_setup.SECTION)
+        if bots.may_use(self.bot, memory.TOOLKIT):
+            found.extend((memory.RULES, context.skills, context.notes))
+        if bots.may_use(self.bot, check_backs.TOOLKIT):
+            found.append(check_backs.section(conversation_id, username))
+        if bots.may_use(self.bot, watches.TOOLKIT):
+            found.append(watches.section(conversation_id, username))
         return tuple(section for section in found if section is not None)
 
-    def _memory(self) -> tuple[prompts.PromptSection | None, ...]:
-        if self.username is None or not bots.may_use(self.bot, memory.TOOLKIT):
-            return ()
-        return (
-            memory.RULES,
-            learned_skills.index_section(self.username, self.bot.id),
-            memory.notes_section(self.username, self.bot.id),
+    def _context(self, username: str) -> turn_context.BotContext:
+        if not bots.may_use(self.bot, memory.TOOLKIT):
+            return turn_context.BotContext(name=self.bot.name, skills=None, notes=None)
+        return turn_context.BotContext(
+            name=self.bot.name,
+            skills=learned_skills.index_section(username, self.bot.id),
+            notes=memory.notes_section(username, self.bot.id),
         )
 
 
@@ -5018,7 +5644,13 @@ def _named_bot(username: str, raw: Any):
     found = bots.by_id(raw, username)
     if found is None:
         return bots.BUILTIN, _error(agent_db.BOT_NOT_FOUND, 404)
+    if found.archived:
+        return bots.BUILTIN, _archived(found)
     return found, None
+
+
+def _archived(bot: bots.Bot):
+    return _error(bots.archived_refusal(bot), 409, {"kind": "config"})
 
 
 def _turn_bot(username: str, body: dict, surface: str):
@@ -5026,10 +5658,9 @@ def _turn_bot(username: str, body: dict, surface: str):
 
     A ``model_id`` in the request wins, then the conversation's own model, then
     its bot's. A new conversation names its bot with ``bot_id``; only the chat
-    surface has bots.
+    surface opens one under a bot. A turn on another surface in a bot's chat,
+    such as a spoken question, still runs as that bot and within its limits.
     """
-    if surface != "chat":
-        return _TurnBot(bots.BUILTIN, body.get("model_id")), None
     conversation = None
     raw_id = body.get("conversation_id")
     if raw_id not in (None, ""):
@@ -5038,18 +5669,50 @@ def _turn_bot(username: str, body: dict, surface: str):
         except (TypeError, ValueError):
             return None, _error("conversation_id must be a whole number", 400)
         conversation = agent_db.conversation_to_dict(row) if row is not None else None
-    if conversation is not None:
+    asked_setup = body.get("setup", False)
+    if not isinstance(asked_setup, bool):
+        return None, _error("setup must be true or false", 400)
+    if asked_setup and surface != "chat":
+        return None, _error("setup is asked for from the chat", 400)
+    if conversation is not None or surface != "chat":
         bot = bots.of_conversation(conversation, username)
     else:
         named, error = _named_bot(username, body.get("bot_id"))
         if error:
             return None, error
         bot = named
+    if bot.archived:
+        return None, _archived(bot)
+    if surface != "chat":
+        return _TurnBot(bot, body.get("model_id")), None
+    setup, error = _setup_of(bot, conversation, asked_setup)
+    if error:
+        return None, error
     asked = body.get("model_id")
     if asked in (None, ""):
-        return _TurnBot(bot, bots.model_for(bot, conversation), username=username), None
+        model = bots.model_for(bot, conversation)
+        return _TurnBot(bot, model, username=username, setup=setup), None
     own = _whole(asked) if conversation is None else None
-    return _TurnBot(bot, asked, own if own != bot.model_id else None, username=username), None
+    own_model = own if own != bot.model_id else None
+    return _TurnBot(bot, asked, own_model, username=username, setup=setup), None
+
+
+def _setup_of(bot: bots.Bot, conversation: dict | None, asked: bool):
+    """``(setup, error_response)``: whether this chat turn is the bot setting itself up.
+
+    A new chat is setup when its first message asks for it and the bot may set
+    itself up; an open chat is setup while it was opened that way and the bot
+    still has no instructions.
+    """
+    if conversation is None:
+        refusal = bot_setup.refusal(bot) if asked else None
+        if refusal is not None:
+            return False, _error(refusal, 409, {"kind": "config"})
+        return asked, None
+    opened_for_setup = bool(conversation.get("setting_up"))
+    if asked and not opened_for_setup:
+        return False, _error(bot_setup.NEW_CHAT_ONLY, 409, {"kind": "config"})
+    return opened_for_setup and bot_setup.unfinished(bot), None
 
 
 def _whole(value: Any) -> int | None:
@@ -5076,6 +5739,7 @@ def _open_conversation(
             surface=surface,
             bot_id=turn_bot.bot.id if turn_bot is not None else None,
             model_id=turn_bot.own_model if turn_bot is not None else None,
+            setting_up=turn_bot.setup if turn_bot is not None else False,
         )
         if created is None:
             return None, True, _error(store_message or "Could not create the conversation", 500)
@@ -5103,10 +5767,15 @@ class _EngineAsk:
     files: list[agent_attachments.Attachment]
     web_search: bool
     turn_bot: _TurnBot
+    origin: str | None = None
 
 
 def _engine_refusal(exc: engine_chat.EngineRefusal):
     return _error(exc.sentence, exc.status, {"kind": exc.kind})
+
+
+#: The backup run answering each engine run, by the engine run's id: the one the page holds.
+_backup_runs: dict[str, str] = {}
 
 
 class _TurnCancel:
@@ -5116,6 +5785,16 @@ class _TurnCancel:
     def __init__(self, run: engine_run.EngineRun | None = None) -> None:
         self.run = run
         self.backup_run_id: str | None = None
+
+    def backup_started(self, run_id: str | None) -> None:
+        """Note the backup's run, so Stop on the engine's run id reaches it."""
+        self.backup_run_id = run_id
+        if self.run is not None and run_id:
+            _backup_runs[self.run.run_id] = run_id
+
+    def backup_ended(self) -> None:
+        if self.run is not None:
+            _backup_runs.pop(self.run.run_id, None)
 
     def __call__(self, run_id: str | None) -> None:
         if self.backup_run_id is not None:
@@ -5193,12 +5872,15 @@ def _backup_chunks(
         yield from held
         return
     yield sse(backup.frame(reason))
-    for chunk in chunks:
-        if _wire_type(chunk) == "start":
-            started = json.loads(chunk[len("data: ") :])
-            cancel.backup_run_id = str(started.get("run_id") or "") or None
-            continue
-        yield chunk
+    try:
+        for chunk in chunks:
+            if _wire_type(chunk) == "start":
+                started = json.loads(chunk[len("data: ") :])
+                cancel.backup_started(str(started.get("run_id") or "") or None)
+                continue
+            yield chunk
+    finally:
+        cancel.backup_ended()
 
 
 def _backup_run(
@@ -5225,26 +5907,29 @@ def _backup_run(
     if _spend_verdict(backup.row_id).refusal is not None:
         raise builder.AgentBuildError("The monthly spend limit is reached")
     viz_sink = viz_sink_module.new_sink()
-    context = bots.scoped(
+    context = ask.turn_bot.scoped(
         _build_context(
             username,
             api_key,
             {**body, "model_id": backup.row_id},
             conversation_id,
             ask.surface,
-            ask.message,
+            _operator_words(ask.message, ask.origin, conversation_id),
             viz_sink=viz_sink,
             web_search=ask.web_search,
         ),
-        ask.turn_bot.bot,
     )
+    context = replace(context, turn_origin=ask.origin)
     history = backup_model.history_section(conversation_id, before=before)
     session_id = f"backup-{uuid.uuid4().hex}"
     agent = builder.build_agent(
         replace(context, trading_enabled=False),
         model_id=backup.row_id,
         session_id=session_id,
-        extra_sections=(*((history,) if history else ()), *ask.turn_bot.sections()),
+        extra_sections=(
+            *((history,) if history else ()),
+            *ask.turn_bot.sections(conversation_id),
+        ),
         require_vision=agent_attachments.has_image(ask.files),
         require_pdf=agent_attachments.has_pdf(ask.files),
     )
@@ -5312,6 +5997,7 @@ def _signed_out_backup(
                 conversation_id,
                 "user",
                 ask.message,
+                origin=ask.origin,
                 notices=_run_options_notice(
                     ask.effort, [], ask.web_search, agent_attachments.stored_metadata(ask.files)
                 ),
@@ -5335,7 +6021,7 @@ def _signed_out_backup(
         for chunk in chunks:
             yield chunk
             if _wire_type(chunk) == "start":
-                cancel.backup_run_id = json.loads(chunk[len("data: ") :]).get("run_id") or None
+                cancel.backup_started(json.loads(chunk[len("data: ") :]).get("run_id") or None)
                 yield sse(backup.frame(reason))
 
     return _stream_response(
@@ -5406,30 +6092,34 @@ def _engine_chat_turn(
     if not conversation.title:
         agent_db.update_conversation(conversation_id, username, title=ask.message[:80])
 
-    context = bots.scoped(
+    context = ask.turn_bot.scoped(
         _build_context(
             username,
             api_key,
             body,
             conversation_id,
             "chat",
-            ask.message,
+            _operator_words(ask.message, ask.origin, conversation_id),
             web_search=ask.web_search,
         ),
-        ask.turn_bot.bot,
     )
-    quick = quick_model.for_engine(
-        turn.spec,
-        turn.target.model,
-        ask.message,
-        None if opened_here else conversation_id,
-        attachments=len(ask.files),
+    context = replace(context, turn_origin=ask.origin)
+    quick = (
+        None
+        if ask.turn_bot.setup
+        else quick_model.for_engine(
+            turn.spec,
+            turn.target.model,
+            ask.message,
+            None if opened_here else conversation_id,
+            attachments=len(ask.files),
+        )
     )
     try:
         effort = None if quick is not None else engine_chat.effort_for(turn, ask.effort, row)
         sign_in_command = _engine_sign_in_command(turn.spec.kind)
         tools = engine_chat.open_tools(context, turn.spec, orders=quick is None)
-        tools = replace(tools, sections=(*tools.sections, *ask.turn_bot.sections()))
+        tools = replace(tools, sections=(*tools.sections, *ask.turn_bot.sections(conversation_id)))
         handed_over = (
             "" if opened_here else backup_model.carryover(conversation_id, turn.spec.title)
         )
@@ -5456,6 +6146,7 @@ def _engine_chat_turn(
             conversation_id,
             "user",
             ask.message,
+            origin=ask.origin,
             notices=_run_options_notice(
                 ask.effort, [], True, agent_attachments.stored_metadata(ask.files)
             ),
@@ -5499,6 +6190,7 @@ def _engine_chat_turn(
             ),
             surface=ask.surface,
             cancel=cancel,
+            unattended=None if ask.origin is None else _Unattended(ask.origin, ask.message),
         )
     except BaseException:
         run.abandon()
@@ -5574,31 +6266,37 @@ def _chat_confirm_body(ticket: stream_registry.StreamTicket):
     # send still wins, because it is the fresher one. The chart context needs
     # no such recovery: it rode the operator's message, which the run replays.
     last_user = _last_user_row(conversation_id)
-    stored_effort, _stored_lines, stored_web_search = _run_options_of(last_user)
-    effort = effort or stored_effort
+    stored = _run_options_of(last_user)
+    effort = effort or stored.effort
     # Both have to agree. The stored value is the switch the operator set on the
     # question; the body's is whatever this client sent. Approving a pending
     # order is not an occasion to hand the run a tool the original turn withheld,
     # so the resumed run gets the narrower of the two.
-    web_search = stored_web_search and _web_search_of(body)
+    web_search = stored.web_search and _web_search_of(body)
     history = _history_of(conversation_id, wait=False)
 
     turn_bot, error = _turn_bot(username, {**body, "conversation_id": conversation_id}, surface)
     if error:
         return error
     viz_sink = viz_sink_module.new_sink()
-    context = bots.scoped(
+    context = turn_bot.scoped(
         _build_context(
             username,
             api_key,
             body,
             conversation_id,
             surface,
-            _operator_message_of(last_user),
+            (
+                _operator_message_of(last_user)
+                if _typed(last_user)
+                else stored.search_words or _last_typed_message(conversation_id)
+            ),
             viz_sink=viz_sink,
             web_search=web_search,
         ),
-        turn_bot.bot,
+    )
+    context = replace(
+        context, paper=context.paper or stored.paper, turn_origin=last_user.get("origin")
     )
     try:
         agent = builder.build_agent(
@@ -5608,7 +6306,7 @@ def _chat_confirm_body(ticket: stream_registry.StreamTicket):
             reasoning_effort=effort,
             extra_sections=[
                 *history.sections(),
-                *turn_bot.sections(),
+                *turn_bot.sections(conversation_id),
                 prompts.approval_section(datetime.now(builder.IST)),
             ],
             num_history_runs=history.runs,
@@ -5773,6 +6471,14 @@ def cancel_run(run_id: str):
     if not run_id:
         return _error("A run_id is required", 400)
     live_turns.mark_stopping(run_id)
+
+    backup_run_id = _backup_runs.get(run_id)
+    if backup_run_id is not None:
+        _cancel_api_run(backup_run_id)
+        logger.info(
+            "Backup run %s of engine run %s cancelled by %s", backup_run_id, run_id, username
+        )
+        return _ok({"message": "Cancellation requested", "run_id": run_id})
 
     if engine_run.cancel_run(run_id):
         logger.info("Engine run %s cancelled by %s", run_id, username)

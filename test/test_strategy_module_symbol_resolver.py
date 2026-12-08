@@ -391,10 +391,18 @@ class TestAtmOffsets:
         assert leg.code == "offset_out_of_range"
 
     def test_an_unsupported_offset_is_named(self, market):
-        leg = resolve_leg(option_leg(atm_offset="ITM6"), "NIFTY", "NSE_INDEX")
+        leg = resolve_leg(option_leg(atm_offset="ITM51"), "NIFTY", "NSE_INDEX")
         assert not leg.ok
         assert leg.code == "invalid_offset"
-        assert "ITM6" in leg.error
+        assert "ITM51" in leg.error
+
+    def test_offsets_up_to_fifty_are_accepted_by_the_pattern(self):
+        from services.strategy_module.symbol_resolver import ATM_OFFSET_PATTERN
+
+        for offset in ("ITM6", "OTM10", "ITM49", "OTM50"):
+            assert ATM_OFFSET_PATTERN.match(offset), offset
+        for offset in ("ITM0", "OTM51", "ITM100", "OTM05"):
+            assert not ATM_OFFSET_PATTERN.match(offset), offset
 
     def test_an_unsupported_option_type_is_refused_not_treated_as_a_put(self, market):
         leg = resolve_leg(option_leg(option_type="CALL"), "NIFTY", "NSE_INDEX")

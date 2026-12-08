@@ -69,6 +69,16 @@ def _load_runner():
 runner = _load_runner()
 
 
+@pytest.fixture(autouse=True)
+def clock_before_every_stand_in_bar(monkeypatch):
+    """The stand-in bars are years old, and a bar the clock has passed is closed.
+
+    These tests are about the newest bar still forming, so the clock is put
+    before every stand-in bar. Tests of a closed newest bar set it themselves.
+    """
+    monkeypatch.setattr(runner, "wall_clock_ms", lambda: 0)
+
+
 def engine_is_last(index: int, supplied: int) -> bool:
     """``bar.isLast``, exactly as the engine computes it.
 
@@ -1001,22 +1011,37 @@ def _within(path: PurePosix, folder: PurePosix) -> bool:
 
 
 class _Answering:
-    """A platform that accepts every order and says where it sent it."""
+    """A platform that accepts every order and says where it sent it.
 
-    def __init__(self, modes):
+    ``status`` is what its analyzer setting reads before an order: by default
+    where the next order will go, or a fixed answer standing in for a setting
+    that changes between the read and the order, or one that cannot be read.
+    """
+
+    def __init__(self, modes, status=None):
         self.modes = list(modes)
         self.sent = 0
+        self.status = status
+
+    def _next_mode(self):
+        return self.modes[min(self.sent, len(self.modes) - 1)]
 
     def placeorder(self, **_ignored):
-        mode = self.modes[min(self.sent, len(self.modes) - 1)]
+        mode = self._next_mode()
         self.sent += 1
         answer = {"status": "success", "orderid": f"ORD-{self.sent}"}
         if mode == "analyzer":
             answer["mode"] = "analyze"
         return answer
 
+    def analyzerstatus(self, **_ignored):
+        if self.status is not None:
+            return self.status
+        analyze = self._next_mode() == "analyzer"
+        return {"status": "success", "data": {"analyze_mode": analyze}}
 
-def _routing_session(modes, holding=0.0):
+
+def _routing_session(modes, holding=0.0, status=None):
     """A Session with only the parts ``_route`` touches, and a stated destination.
 
     ``holding`` is this run's net position, which is what decides whether a
@@ -1024,7 +1049,7 @@ def _routing_session(modes, holding=0.0):
     the earlier destination; one holding something has its entry there.
     """
     session = object.__new__(runner.Session)
-    session.client = _Answering(modes)
+    session.client = _Answering(modes, status)
     session.options = types.SimpleNamespace(
         strategy_name="probe", symbol="AAA", exchange="XX", script="probe.oscript"
     )
@@ -1033,7 +1058,9 @@ def _routing_session(modes, holding=0.0):
     session._orders = {}
     session._open = set()
     session._destination = None
-    session.ledger = types.SimpleNamespace(size=lambda: holding)
+    session.rejected = []
+    session.ledger = types.SimpleNamespace(size=lambda: holding, deliver=session.rejected.append)
+    session.engine = types.SimpleNamespace(OrderFrame=lambda **frame: types.SimpleNamespace(**frame))
     return session
 
 
@@ -1089,6 +1116,50 @@ def test_a_run_whose_destination_changes_under_it_stops_and_says_what_is_open(ca
     assert "checked and closed by a person" in said
 
 
+def test_a_changed_setting_read_before_the_exit_stops_the_run_without_sending_it(capsys):
+    """The exit is not sent to a destination its entry never went to.
+
+    Checked only from the answer, the exit was already accepted by the sandbox
+    when the run stopped, leaving the live position open and a stray sandbox
+    order beside it.
+    """
+    session = _routing_session(["live", "analyzer"], holding=1.0)
+
+    assert session._route(_an_order(1, "buy")) is True
+    assert session._route(_an_order(2, "sell")) is False
+
+    assert session.client.sent == 1, "the exit was sent to the changed destination"
+    assert session.stopping is True
+    assert [frame.intent_id for frame in session.rejected] == [2]
+    said = capsys.readouterr().out
+    assert "was not sent" in said
+    assert "checked and closed by a person" in said
+
+
+def test_a_setting_that_changes_after_it_was_read_is_still_caught_from_the_answer(capsys):
+    """The read and the order are two calls, so the answer is checked as well."""
+    stale = {"status": "success", "data": {"analyze_mode": False, "mode": "live"}}
+    session = _routing_session(["live", "analyzer"], holding=1.0, status=stale)
+
+    assert session._route(_an_order(1, "buy")) is True
+    assert session._route(_an_order(2, "sell")) is False
+
+    assert session.client.sent == 2
+    assert session.stopping is True
+    assert "STOPPING" in capsys.readouterr().out
+
+
+def test_a_setting_that_cannot_be_read_leaves_the_check_to_the_answer(capsys):
+    unreadable = {"status": "error", "message": "Failed to connect to the server."}
+    session = _routing_session(["live", "live"], holding=1.0, status=unreadable)
+
+    assert session._route(_an_order(1, "buy")) is True
+    assert session._route(_an_order(2, "sell")) is True
+
+    assert session.client.sent == 2
+    assert session.stopping is False
+
+
 def test_a_flat_run_follows_the_platform_when_the_destination_changes(capsys):
     """THE ONE THIS GAINED, AND THE COMPLAINT BEHIND IT.
 
@@ -1127,7 +1198,7 @@ def test_a_position_this_run_cannot_measure_counts_as_one_it_holds(capsys):
         raise RuntimeError("the ledger would not answer")
 
     session = _routing_session(["live", "analyzer"])
-    session.ledger = types.SimpleNamespace(size=raises)
+    session.ledger = types.SimpleNamespace(size=raises, deliver=session.rejected.append)
 
     assert session._route(_an_order(1, "buy")) is True
     assert session._route(_an_order(2, "sell")) is False

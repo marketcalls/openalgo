@@ -355,7 +355,7 @@ Unknown settings fields are refused. There is no `mode`, destination or `force_l
 
 The platform-wide analyzer setting decides the destination of each order. Live mode can send real broker orders; Analyze uses the sandbox. The runner does not pass `force_live`. Rehearse in Analyze and reconcile positions before changing mode.
 
-The runner remembers the destination of accepted orders. If it detects a destination change while holding a position, it stops and records what must be checked manually. If it was flat, it can follow the new destination. This safeguard does not move or close the old position, and a response can already have arrived from the changed destination when the difference is detected. Check both books and the broker terminal.
+The runner remembers the destination of accepted orders. Before it sends an order while holding a position, and before Stop sends its closing order, it reads the platform's current setting. If the destination has changed while it holds a position, it sends nothing: a strategy's order stops the run and records what must be checked manually, and Stop's close is refused with the run left running. If it was flat, it can follow the new destination. This safeguard does not move or close the old position, and the setting can change between that read and the order, so a response can still arrive from the changed destination; the run then stops, and a close is not reported as done. Check both books and the broker terminal.
 
 Broker switching is refused while relevant live automation, including Live OpenScript runs, is still running. See [Broker Connection](userguide/06-broker-connection/README.md). Pausing or logging out is not an instruction to close a position.
 

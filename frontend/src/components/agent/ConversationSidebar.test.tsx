@@ -43,6 +43,8 @@ const OPTIONS_DESK: Bot = {
   description: null,
   instructions: null,
   color: 'amber',
+  face_color: 'white',
+  shape: 'star',
   model_id: null,
   reasoning_effort: null,
   toolkits: null,
@@ -61,6 +63,7 @@ const asked = vi.hoisted(() => [] as Array<ListConversationsParams | undefined>)
 const answering = vi.hoisted(() => new Set<number>())
 const searched = vi.hoisted(() => [] as SearchMessagesParams[])
 const opened = vi.hoisted(() => [] as Array<[number, number | undefined]>)
+const shelf = vi.hoisted(() => ({ bots: [] as Bot[], updated: [] as Array<[number, unknown]> }))
 
 function hit(conversationId: number, messageId: number, role: MessageHit['role']): MessageHit {
   return {
@@ -80,7 +83,7 @@ function hit(conversationId: number, messageId: number, role: MessageHit['role']
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   listBots: async () => ({
-    bots: [OPTIONS_DESK],
+    bots: [OPTIONS_DESK, ...shelf.bots],
     builtin: { id: null, name: 'OpenAlgo' },
     toolkits: [],
   }),
@@ -96,6 +99,11 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     searched.push(params)
     return [hit(2, 21, 'assistant'), hit(1, 11, 'user')]
   },
+  updateBot: async (id: number, values: { archived?: boolean }) => {
+    shelf.updated.push([id, values])
+    shelf.bots = shelf.bots.map((bot) => (bot.id === id ? { ...bot, ...values } : bot))
+    return shelf.bots.find((bot) => bot.id === id)
+  },
   getConversation: async (id: number, through?: number): Promise<ConversationDetail> => {
     opened.push([id, through])
     return { conversation: conversation(id, `Chat ${id}`), messages: [] }
@@ -107,6 +115,8 @@ beforeEach(() => {
   answering.clear()
   searched.length = 0
   opened.length = 0
+  shelf.bots = []
+  shelf.updated = []
 })
 
 const ENGINE_COPY = 'The engine keeps its own copy of this chat'
@@ -185,21 +195,142 @@ describe('ConversationSidebar bots', () => {
     await user.click(screen.getByRole('button', { name: 'New chat with OpenAlgo' }))
     expect(handlers.onNewChat).toHaveBeenLastCalledWith(null)
 
-    await user.click(screen.getByRole('button', { name: 'Options desk settings' }))
+    await user.click(screen.getByRole('button', { name: 'Actions for Options desk' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Edit profile' }))
     expect(handlers.onEditBot).toHaveBeenLastCalledWith(OPTIONS_DESK)
 
     await user.click(screen.getByRole('button', { name: 'New bot' }))
     expect(handlers.onEditBot).toHaveBeenLastCalledWith(null)
 
-    expect(screen.queryByRole('button', { name: 'OpenAlgo settings' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Actions for OpenAlgo' })).toBeNull()
+  })
+
+  it("opens a bot's actions from its row with a right-click, and asks to delete it", async () => {
+    const user = userEvent.setup()
+    const onDeleteBot = vi.fn()
+    const onOpenMemory = vi.fn()
+    renderSidebar({ onDeleteBot, onOpenMemory })
+
+    const desk = await screen.findByRole('region', { name: 'Options desk' })
+    await user.pointer({
+      keys: '[MouseRight]',
+      target: within(desk).getByRole('button', { name: 'Options desk' }),
+    })
+    const menu = await screen.findByRole('menu')
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent)
+    ).toEqual(['Edit profile', 'Memory', 'Delete'])
+    await user.click(within(menu).getByRole('menuitem', { name: 'Delete' }))
+    expect(onDeleteBot).toHaveBeenCalledWith(OPTIONS_DESK)
+
+    const builtin = screen.getByRole('region', { name: 'OpenAlgo' })
+    await user.click(within(builtin).getByRole('button', { name: 'Actions for OpenAlgo' }))
+    expect(
+      within(await screen.findByRole('menu'))
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent)
+    ).toEqual(['Memory'])
+  })
+
+  it('draws each bot in its own shape, and the built-in bot as the candle', async () => {
+    renderSidebar()
+
+    const desk = await screen.findByRole('button', { name: 'Options desk' })
+    expect(desk.querySelector('[data-mascot-shape]')).toHaveAttribute('data-mascot-shape', 'star')
+    const builtin = screen.getByRole('button', { name: 'OpenAlgo' })
+    expect(builtin.querySelector('[data-mascot-shape]')).toHaveAttribute(
+      'data-mascot-shape',
+      'candle'
+    )
+  })
+
+  it("opens a bot's memory and journal, the built-in bot's too", async () => {
+    const user = userEvent.setup()
+    const onOpenMemory = vi.fn()
+    const onOpenJournal = vi.fn()
+    renderSidebar({ onOpenMemory, onOpenJournal })
+
+    await user.click(await screen.findByRole('button', { name: 'Actions for Options desk' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Journal' }))
+    expect(onOpenJournal).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        id: OPTIONS_DESK.id,
+        name: 'Options desk',
+        face_color: 'white',
+        shape: 'star',
+      })
+    )
+    await user.click(screen.getByRole('button', { name: 'Actions for OpenAlgo' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Journal' }))
+    expect(onOpenJournal).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: null, name: 'OpenAlgo' })
+    )
+    await user.click(screen.getByRole('button', { name: 'Actions for Options desk' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Memory' }))
+    expect(onOpenMemory).toHaveBeenLastCalledWith(expect.objectContaining({ id: OPTIONS_DESK.id }))
+  })
+
+  it('exports a bot from its menu, the built-in bot too', async () => {
+    const user = userEvent.setup()
+    const onExportBot = vi.fn()
+    renderSidebar({ onExportBot })
+
+    await user.click(await screen.findByRole('button', { name: 'Actions for Options desk' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Export' }))
+    expect(onExportBot).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: OPTIONS_DESK.id, name: 'Options desk' })
+    )
+    await user.click(screen.getByRole('button', { name: 'Actions for OpenAlgo' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Export' }))
+    expect(onExportBot).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: null, name: 'OpenAlgo' })
+    )
+  })
+
+  it('keeps an archived bot out of the list, and restores it or asks to delete it from Archived bots', async () => {
+    shelf.bots = [{ ...OPTIONS_DESK, id: 9, name: 'Old desk', archived: true }]
+    const user = userEvent.setup()
+    const onDeleteBot = vi.fn()
+    const onArchiveBot = vi.fn()
+    renderSidebar({ onDeleteBot, onArchiveBot })
+
+    await user.click(await screen.findByRole('button', { name: 'Actions for Options desk' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Archive' }))
+    expect(onArchiveBot).toHaveBeenCalledWith(OPTIONS_DESK)
+
+    expect(screen.queryByRole('region', { name: 'Old desk' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: '1 archived' }))
+    let archived = screen.getByRole('dialog', { name: 'Archived bots' })
+    await user.click(within(archived).getByRole('button', { name: 'Delete Old desk' }))
+    expect(onDeleteBot).toHaveBeenCalledWith(expect.objectContaining({ id: 9 }))
+    expect(screen.queryByRole('dialog', { name: 'Archived bots' })).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: '1 archived' }))
+    archived = screen.getByRole('dialog', { name: 'Archived bots' })
+    await user.click(within(archived).getByRole('button', { name: 'Restore Old desk' }))
+
+    await waitFor(() => expect(shelf.updated).toEqual([[9, { archived: false }]]))
+    expect(await screen.findByRole('region', { name: 'Old desk' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '1 archived' })).toBeNull()
   })
 
   it('disables every bot action while work runs that leaving would lose', async () => {
-    renderSidebar({ busy: true })
+    const user = userEvent.setup()
+    renderSidebar({ busy: true, onDeleteBot: vi.fn() })
 
     expect(await screen.findByRole('button', { name: 'New chat with Options desk' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Options desk settings' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'New bot' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Actions for Options desk' }))
+    expect(screen.getByRole('menuitem', { name: 'Edit profile' })).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    )
+    expect(screen.getByRole('menuitem', { name: 'Delete' })).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    )
   })
 })
 
