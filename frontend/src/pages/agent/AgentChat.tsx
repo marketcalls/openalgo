@@ -188,7 +188,9 @@ export default function AgentChat() {
   const bot = botListing.data?.bots.find((item) => item.id === botId) ?? null
   const botName = bot?.name ?? botListing.data?.builtin.name ?? 'OpenAlgo'
   const botColor = bot ? bot.color : BUILTIN_COLOR
-  const [lastPick, rememberPick] = useLastPick(bot?.model_id ?? null)
+  const [lastPick, rememberPick] = useLastPick(
+    botListing.data === undefined ? undefined : (bot?.model_id ?? null)
+  )
   const pick = followsLastPick ? lastPick : null
   /** The model the next turn runs on: null is the configured default. */
   const modelId = chatModel ?? bot?.model_id ?? pick

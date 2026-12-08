@@ -7,11 +7,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AgentModel } from '@/api/agent'
+import type { AgentModel, listBots } from '@/api/agent'
 import type { AgentFrame, AgentStreamRequest } from '@/lib/agent/stream'
 import { MODEL_CHOICE_KEY } from '@/lib/agent/useModelChoice'
 import { claudeSnapshot, engineModelRow, listing, modelRow } from '@/test/engineFixtures'
-import { act, render, screen, userEvent, within } from '@/test/test-utils'
+import { act, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import AgentChat from './AgentChat'
 
 const sonnet = engineModelRow('claude_code', 'Claude Code', {
@@ -27,6 +27,13 @@ const opus = engineModelRow('claude_code', 'Claude Code', {
 const apiDefault = modelRow({ id: 1, is_default: true })
 
 let models: AgentModel[] = []
+type BotListing = Awaited<ReturnType<typeof listBots>>
+const builtinOnly: BotListing = {
+  bots: [],
+  builtin: { id: null, name: 'OpenAlgo' },
+  toolkits: [],
+}
+let botListing: () => Promise<BotListing> = async () => builtinOnly
 const sent: Record<string, unknown>[] = []
 const replies: AgentFrame[] = [
   { type: 'start', run_id: 'run-1', session_id: 'session-1', conversation_id: 50 },
@@ -54,7 +61,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   getSettings: async () => ({ data: { trading_enabled: false } }),
   getVoiceConfig: async () => ({ data: {} }),
   listConversations: async () => [],
-  listBots: async () => ({ bots: [], builtin: { id: null, name: 'OpenAlgo' }, toolkits: [] }),
+  listBots: () => botListing(),
 }))
 
 vi.mock('@/api/agentEngines', async (importOriginal) => ({
@@ -83,8 +90,10 @@ async function ask(words: string) {
 
 beforeEach(() => {
   models = [sonnet, opus]
+  botListing = async () => builtinOnly
   sent.length = 0
   localStorage.clear()
+  window.history.pushState({}, '', '/')
 })
 
 describe('AgentChat with no default model', () => {
@@ -142,6 +151,17 @@ describe('AgentChat with no default model', () => {
     )
     const follow = await screen.findByRole('menuitemradio', { name: /^Use OpenAlgo's model/ })
     expect(follow).not.toHaveTextContent('Claude Opus')
+  })
+
+  it("sends no model while the chat's bot is still loading", async () => {
+    localStorage.setItem(MODEL_CHOICE_KEY, String(opus.id))
+    botListing = () => new Promise<BotListing>(() => {})
+    window.history.pushState({}, '', '/agent?bot=7')
+    wrap(<AgentChat />)
+    await userEvent.type(await screen.findByLabelText('Message the agent'), 'hello{Enter}')
+
+    await waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0].model_id ?? null).toBeNull()
   })
 
   it('follows the default model while there is one, whatever was picked last', async () => {
