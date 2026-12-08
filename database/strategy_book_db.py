@@ -207,26 +207,24 @@ def _migrate_add_columns():
 
     create_all() only creates missing *tables*, so an install that already has
     strategy_order_tags would otherwise never gain applied_notional and every
-    query against the model would fail.
+    query against the model would fail. A failure therefore propagates, so the
+    book stays uninitialized and startup retries it.
     """
-    try:
-        from sqlalchemy import inspect, text
+    from sqlalchemy import inspect, text
 
-        inspector = inspect(engine)
-        if "strategy_order_tags" not in inspector.get_table_names():
-            return
-        existing = {c["name"] for c in inspector.get_columns("strategy_order_tags")}
-        with engine.begin() as conn:
-            if "applied_notional" not in existing:
-                conn.execute(
-                    text(
-                        "ALTER TABLE strategy_order_tags "
-                        "ADD COLUMN applied_notional FLOAT NOT NULL DEFAULT 0.0"
-                    )
+    inspector = inspect(engine)
+    if "strategy_order_tags" not in inspector.get_table_names():
+        return
+    existing = {c["name"] for c in inspector.get_columns("strategy_order_tags")}
+    with engine.begin() as conn:
+        if "applied_notional" not in existing:
+            conn.execute(
+                text(
+                    "ALTER TABLE strategy_order_tags "
+                    "ADD COLUMN applied_notional FLOAT NOT NULL DEFAULT 0.0"
                 )
-                logger.info("Strategy book DB: added applied_notional column")
-    except Exception:
-        logger.exception("Strategy book DB: column migration failed")
+            )
+            logger.info("Strategy book DB: added applied_notional column")
 
 
 def _session_date() -> str:

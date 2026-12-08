@@ -13,6 +13,15 @@ a helper in the blueprint:
   into the message inside an ``<attachment>`` block, because a text file is
   data somebody wrote and every other piece of text that entered the system as
   data goes through the same wrapper.
+* **A Word, Excel or zip file** is a document: :mod:`services.agent.documents`
+  reads its text in memory, cut at :data:`MAX_TEXT_CHARS`, and it then travels
+  exactly as a text file does. Its bytes are not kept.
+* **A PDF** goes to the provider whole, as agno's ``File``, which agno's
+  LiteLLM model sends as a ``file`` part with the bytes in a ``data:`` URL. The
+  provider reads the pages itself, scans and charts included, so nothing here
+  parses a PDF. A model that cannot read one refuses the turn by name, as an
+  image does, and a PDF is sent only on the turn it was attached to
+  (:mod:`services.agent.litellm_model`).
 
 Three rules this module exists to keep
 --------------------------------------
@@ -69,11 +78,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from services.agent import documents
 from services.agent.prompts import wrap_attachment
 from utils.logging import get_logger
 
 if TYPE_CHECKING:  # pragma: no cover - typing only, never imported at runtime
-    from agno.media import Image
+    from agno.media import File, Image
 
 logger = get_logger(__name__)
 
@@ -91,6 +101,7 @@ __all__ = [
     "parse_attachments",
     "prompt_block",
     "stored_metadata",
+    "with_text_files",
 ]
 
 # ---------------------------------------------------------------------------
@@ -153,16 +164,9 @@ _IMAGE_SIGNATURES: tuple[tuple[bytes, str], ...] = (
 _WEBP_HEAD = b"RIFF"
 _WEBP_TAG = b"WEBP"
 
-#: Formats that are definitely not text and are definitely not an image this
-#: module accepts, named so the refusal says something useful. A PDF is the one
-#: that needs this: its first bytes are plain ASCII, so without it a PDF would
-#: be refused only once the reader reached the binary further in, and a short
-#: one would be accepted as a text file whose entire content is ``%PDF-1.7``.
-#: An operator will try a PDF, and "attach a text file instead" is a better
-#: answer than the model summarising a version header.
+#: Formats that are definitely not text and are definitely not a file this
+#: module accepts, named so the refusal says something useful.
 _REJECTED_SIGNATURES: tuple[tuple[bytes, str], ...] = (
-    (b"%PDF-", "a PDF"),
-    (b"PK\x03\x04", "a zip or Office document"),
     (b"\x1f\x8b", "a gzip archive"),
     (b"Rar!\x1a\x07", "a RAR archive"),
     (b"7z\xbc\xaf\x27\x1c", "a 7-Zip archive"),
@@ -171,7 +175,19 @@ _REJECTED_SIGNATURES: tuple[tuple[bytes, str], ...] = (
     (b"%!PS", "a PostScript file"),
 )
 
+#: The container of a .doc, a .xls and every password-protected Office file.
+_OLE_SIGNATURE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+
 MIME_TEXT = "text/plain"
+MIME_PDF = "application/pdf"
+
+_PDF_SIGNATURE = b"%PDF-"
+#: The trailer key of an encrypted PDF. Providers refuse one, so it is refused
+#: here with what to do about it.
+_PDF_ENCRYPTED = b"/Encrypt"
+
+#: The kinds whose bytes travel to the model as a media part, not as text.
+MEDIA_KINDS = frozenset({"image", "pdf"})
 
 #: What "the client does not know what this is" looks like. An operating system
 #: that cannot name a file says ``application/octet-stream``, which is not a
@@ -181,10 +197,12 @@ _UNDECLARED: frozenset[str] = frozenset({"", "application/octet-stream"})
 #: Media types a client may declare for a file whose bytes sniff as text. A CSV,
 #: a JSON export and a Markdown note are all text, and refusing them for their
 #: label when their bytes are plainly text would be pedantry rather than safety.
+#: Windows labels a .csv ``application/vnd.ms-excel``.
 _TEXT_DECLARATIONS: frozenset[str] = frozenset(
     {
         "text/plain",
         "text/csv",
+        "application/vnd.ms-excel",
         "text/markdown",
         "text/x-markdown",
         "text/tab-separated-values",
@@ -198,10 +216,30 @@ _TEXT_DECLARATIONS: frozenset[str] = frozenset(
     }
 )
 
+#: Media types a client may declare for any zip-based file. Windows names a zip
+#: ``application/x-zip-compressed``, and a Word or Excel file is a zip.
+_ZIP_DECLARATIONS: frozenset[str] = frozenset(
+    {documents.MIME_ZIP, "application/x-zip-compressed", "application/x-zip"}
+)
+
+#: A macro-enabled document or workbook reads exactly like a plain one.
+_DOCUMENT_ALIASES: dict[str, frozenset[str]] = {
+    documents.MIME_DOCX: frozenset({"application/vnd.ms-word.document.macroenabled.12"}),
+    documents.MIME_XLSX: frozenset({"application/vnd.ms-excel.sheet.macroenabled.12"}),
+}
+
+_SUPPORTED = (
+    "Attach a PNG, JPEG, GIF or WebP image, a PDF, a text file, or a Word, Excel or zip file."
+)
+
 #: ``image/jpg`` is not a registered type but browsers and operating systems
 #: emit it, and refusing a JPEG for spelling its own name the common way would
 #: be a bug report rather than a defence.
-_MIME_ALIASES: dict[str, str] = {"image/jpg": "image/jpeg", "image/pjpeg": "image/jpeg"}
+_MIME_ALIASES: dict[str, str] = {
+    "image/jpg": "image/jpeg",
+    "image/pjpeg": "image/jpeg",
+    "application/x-pdf": MIME_PDF,
+}
 
 #: Control characters that mean a file is not text. Tab, newline and carriage
 #: return are excluded because a text file has them; everything else in C0, and
@@ -239,7 +277,8 @@ class Attachment:
         name: The filename as the client sent it, trimmed to
             :data:`MAX_NAME_CHARS` and stripped of anything path-like. A label,
             never a path: nothing in this module opens a file.
-        kind: ``image`` or ``text``, decided by the bytes.
+        kind: ``image``, ``pdf``, ``text`` or ``document``, decided by the
+            bytes.
         mime: The media type the bytes sniff as.
         declared: The media type the client declared, kept for the record and
             for the refusal message. It decides nothing.
@@ -247,8 +286,12 @@ class Attachment:
         digest: First 12 hex characters of the SHA-256 of the bytes. Enough to
             recognise the same file attached twice, and to match a stored chip
             against a file on disk, without keeping the file.
-        data: The image bytes. Empty for a text attachment.
-        text: The decoded text. Empty for an image.
+        data: The bytes of an image or a PDF. Empty for a text file or a
+            document.
+        text: The decoded text, or the text a document read to. Empty for an
+            image or a PDF.
+        truncated: A document's text stops at :data:`MAX_TEXT_CHARS`, before
+            the end of the file.
     """
 
     name: str
@@ -259,6 +302,7 @@ class Attachment:
     digest: str
     data: bytes = b""
     text: str = ""
+    truncated: bool = False
 
 
 def _clean_name(value: Any, index: int) -> str:
@@ -302,34 +346,43 @@ def _sniff(data: bytes) -> tuple[str, str]:
         data: The decoded file.
 
     Returns:
-        ``(kind, mime)`` where kind is ``image`` or ``text``.
+        ``(kind, mime)`` where kind is ``image``, ``pdf``, ``text`` or
+        ``document``. A document's media type is empty until
+        :func:`documents.read` names it.
 
     Raises:
-        AttachmentError: The bytes are neither an allowed image nor text.
+        AttachmentError: The bytes are neither an allowed image, a PDF, text nor
+            a zip-based file, or they are an encrypted PDF.
     """
     for signature, mime in _IMAGE_SIGNATURES:
         if data.startswith(signature):
             return "image", mime
     if len(data) >= 12 and data[:4] == _WEBP_HEAD and data[8:12] == _WEBP_TAG:
         return "image", "image/webp"
+    if data.startswith(_PDF_SIGNATURE):
+        if _PDF_ENCRYPTED in data:
+            raise AttachmentError(
+                "is a password-protected PDF. Save a copy without the password, then attach it."
+            )
+        return "pdf", MIME_PDF
+    if data.startswith(documents.ZIP_SIGNATURE):
+        return "document", ""
+    if data.startswith(_OLE_SIGNATURE):
+        raise AttachmentError(
+            "is an older or password-protected Office file. Save it as .docx or .xlsx "
+            "with no password, then attach it."
+        )
 
     for signature, description in _REJECTED_SIGNATURES:
         if data.startswith(signature):
-            raise AttachmentError(
-                f"is {description}, which is not supported. Attach a PNG, JPEG, GIF or "
-                "WebP image, or a text file."
-            )
+            raise AttachmentError(f"is {description}, which is not supported. {_SUPPORTED}")
 
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
-        raise AttachmentError(
-            "is not a supported file. Attach a PNG, JPEG, GIF or WebP image, or a text file."
-        ) from None
+        raise AttachmentError(f"is not a supported file. {_SUPPORTED}") from None
     if _NOT_TEXT.search(text):
-        raise AttachmentError(
-            "is not a supported file. Attach a PNG, JPEG, GIF or WebP image, or a text file."
-        )
+        raise AttachmentError(f"is not a supported file. {_SUPPORTED}")
     return "text", MIME_TEXT
 
 
@@ -343,7 +396,7 @@ def _check_declaration(kind: str, sniffed: str, declared: str) -> None:
     was wrong about something that mattered.
 
     Args:
-        kind: ``image`` or ``text``, from :func:`_sniff`.
+        kind: ``image``, ``pdf``, ``text`` or ``document``, from :func:`_sniff`.
         sniffed: The media type the bytes are.
         declared: The media type the client said, already normalised.
 
@@ -352,7 +405,18 @@ def _check_declaration(kind: str, sniffed: str, declared: str) -> None:
     """
     if declared in _UNDECLARED:
         return
-    if kind == "image":
+    if kind == "document":
+        if (
+            declared != sniffed
+            and declared not in _ZIP_DECLARATIONS
+            and declared not in _DOCUMENT_ALIASES.get(sniffed, frozenset())
+        ):
+            raise AttachmentError(
+                f"was sent as {declared} but its bytes are {sniffed}. "
+                "Send the file with its real type."
+            )
+        return
+    if kind in MEDIA_KINDS:
         if declared != sniffed:
             raise AttachmentError(
                 f"was sent as {declared} but its bytes are {sniffed}. "
@@ -449,9 +513,12 @@ def parse_attachments(raw: Any) -> list[Attachment]:
                     f"{MAX_ATTACHMENT_BYTES // 1000} kB limit for one file."
                 )
             kind, mime = _sniff(data)
+            document = documents.read(data, MAX_TEXT_CHARS) if kind == "document" else None
+            if document is not None:
+                mime = document.mime
             declared = _clean_mime(item.get("mime")) or inline_mime
             _check_declaration(kind, mime, declared)
-        except AttachmentError as exc:
+        except (AttachmentError, documents.DocumentError) as exc:
             # The file's own label is prefixed here rather than at every raise,
             # so each check states one fact and this states which file it is
             # about.
@@ -464,7 +531,7 @@ def parse_attachments(raw: Any) -> list[Attachment]:
                 "limit for one turn."
             )
 
-        text = ""
+        text = document.text if document is not None else ""
         if kind == "text":
             text = data.decode("utf-8")
             if len(text) > MAX_TEXT_CHARS:
@@ -481,8 +548,9 @@ def parse_attachments(raw: Any) -> list[Attachment]:
                 declared=declared,
                 size=len(data),
                 digest=hashlib.sha256(data).hexdigest()[:12],
-                data=data if kind == "image" else b"",
+                data=data if kind in MEDIA_KINDS else b"",
                 text=text,
+                truncated=document is not None and document.truncated,
             )
         )
 
@@ -504,6 +572,27 @@ def has_image(attachments: Sequence[Attachment]) -> bool:
         True when a vision-capable model is required for this turn.
     """
     return any(item.kind == "image" for item in attachments)
+
+
+def has_pdf(attachments: Sequence[Attachment]) -> bool:
+    """Whether the turn carries a PDF, which needs a model that reads PDFs."""
+    return any(item.kind == "pdf" for item in attachments)
+
+
+def files_for_run(attachments: Sequence[Attachment]) -> list[File]:
+    """Build agno's file objects for ``agent.run(files=...)``: one per PDF.
+
+    ``content`` rather than ``filepath``, for the reason :func:`images_for_run`
+    gives. ``name`` is set beside ``filename`` because Bedrock refuses a document
+    without one.
+    """
+    from agno.media import File as AgnoFile
+
+    return [
+        AgnoFile(content=item.data, mime_type=item.mime, filename=item.name, name=item.name)
+        for item in attachments
+        if item.kind == "pdf"
+    ]
 
 
 def images_for_run(attachments: Sequence[Attachment]) -> list[Image]:
@@ -535,19 +624,37 @@ def prompt_block(attachments: Sequence[Attachment]) -> str:
     """Render the text attachments as untrusted blocks for the model.
 
     Args:
-        attachments: The accepted attachments. Image ones are skipped, because
-            an image travels as a media part rather than as prompt text.
+        attachments: The accepted attachments. Images and PDFs are skipped,
+            because they travel as media parts rather than as prompt text.
 
     Returns:
         The blocks joined by blank lines, or an empty string when the turn
-        carries no text file.
+        carries no text file or document. A cut document's block says how
+        much of it was read.
     """
     blocks = [
-        wrap_attachment(item.name, item.text, media_type=item.mime, bytes=item.size)
+        wrap_attachment(
+            item.name,
+            item.text,
+            media_type=item.mime,
+            bytes=item.size,
+            **({"read": f"the first {len(item.text)} characters"} if item.truncated else {}),
+        )
         for item in attachments
-        if item.kind == "text"
+        if item.kind not in MEDIA_KINDS
     ]
     return "\n\n".join(blocks)
+
+
+def with_text_files(message: str, attachments: Sequence[Attachment]) -> str:
+    """``message`` followed by its text attachments' blocks, as every model reads it.
+
+    Args:
+        message: What the trader typed.
+        attachments: The accepted attachments. Images and PDFs are skipped.
+    """
+    block = prompt_block(attachments)
+    return f"{message}\n\n{block}" if block else message
 
 
 def stored_metadata(attachments: Sequence[Attachment]) -> list[dict[str, Any]]:
@@ -567,6 +674,7 @@ def stored_metadata(attachments: Sequence[Attachment]) -> list[dict[str, Any]]:
             "mime": item.mime,
             "size": item.size,
             "digest": item.digest,
+            **({"truncated": True} if item.truncated else {}),
         }
         for item in attachments
     ]

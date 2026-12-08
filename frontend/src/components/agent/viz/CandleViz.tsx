@@ -40,6 +40,7 @@
 
 import type { Bar, Chart, SeriesStyle, SeriesType } from 'openalgo-charts'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { useCardSnapshots } from '@/lib/agent/cardImage'
 import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
 import { asNumber, asRecord, asText, parseBars } from './spec'
@@ -246,6 +247,7 @@ export function CandleViz({ spec, title, source, variant = 'figure', className }
   const appMode = useThemeStore((state) => state.appMode)
   const hostRef = useRef<HTMLDivElement | null>(null)
   const [failed, setFailed] = useState(false)
+  const snapshots = useCardSnapshots()
 
   const parsed = useMemo(() => parseCandleSpec(spec), [spec])
   const chartSpec = parsed.ok ? parsed.spec : null
@@ -257,6 +259,10 @@ export function CandleViz({ spec, title, source, variant = 'figure', className }
 
     let instance: Chart | null = null
     let disposed = false
+    const release = snapshots?.register(
+      host,
+      async () => instance?.takeScreenshot().toDataURL('image/png') ?? null
+    )
 
     const build = async () => {
       // Every one of these is dynamic so a chat with no chart never loads the
@@ -316,7 +322,6 @@ export function CandleViz({ spec, title, source, variant = 'figure', className }
         instance = null
         return
       }
-
 
       const definition = types.CHART_TYPES[chartSpec.chartType] ?? types.CHART_TYPES.candlestick
       // Only Heikin Ashi is reachable from the backend's list and it ignores
@@ -406,6 +411,7 @@ export function CandleViz({ spec, title, source, variant = 'figure', className }
 
     return () => {
       disposed = true
+      release?.()
       try {
         instance?.destroy()
       } catch {
@@ -417,7 +423,7 @@ export function CandleViz({ spec, title, source, variant = 'figure', className }
       // rather than stacking a second canvas on the first.
       host.innerHTML = ''
     }
-  }, [chartSpec, label, mode, appMode, inline])
+  }, [chartSpec, label, mode, appMode, inline, snapshots])
 
   const heading = chartSpec?.symbol ?? asText(title) ?? 'Price chart'
   const overlayText = chartSpec?.overlays.map(overlayLabel).join(', ') ?? ''

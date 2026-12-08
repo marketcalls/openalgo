@@ -1,63 +1,272 @@
-"""Models the ChatGPT subscription serves that LiteLLM does not yet list.
+# Partly ported from OpenMausBot (server/drivers/chatgpt-plan-auth.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
+"""The models a ChatGPT plan offers: OpenAI's live list first, ours as the fallback.
 
-LiteLLM 1.106.6's bundled registry carries nineteen `chatgpt/*` entries, the
-newest `gpt-6.1-sol`, `gpt-6-sol`, `gpt-6-luna` and `gpt-6-astra`, and every
-model this module used to supply is among them. The Codex backend behind a
-ChatGPT plan has repeatedly served models before LiteLLM listed them, and the
-omission is not cosmetic: a model absent from the registry has no `mode`, so LiteLLM routes
-it through the chat-completions bridge instead of `/v1/responses`. That request
-never reaches the API at all. It lands on a Cloudflare interstitial and comes
-back as `403 Enable JavaScript and cookies to continue`, which reads like an
-account or network problem and is neither.
+**The live list is the source.** ``GET https://api.openai.com/v1/models`` with
+the plan's access token answers ``{"models": [{"slug", "display_name",
+"visibility", ...}]}``. The entries whose ``visibility`` is ``list`` are the
+ones to offer, in the server's order
+(https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference,
+read 4 Dec 2026). :func:`live_models` reads it with the signed-in token and
+keeps it for five minutes; a new sign-in brings a new token and so a new list.
 
-Registering the entry is the whole fix. With `mode: responses` present the same
-model answers normally.
+**The fallback is ours to maintain.** With no sign-in, or when the live list
+does not answer or has another shape, :func:`plan_models` offers LiteLLM's
+``chatgpt/*`` registry entries plus :data:`SUPPLEMENTAL`, and says so with
+``source: "fallback"``. It stays until a real account has proved the live
+list; :data:`SUPPLEMENTAL` gains a name only after a real plan answered with
+it, never because it appears upstream.
 
-**Measured, not assumed.** Every name here was run against a real subscription
-and returned content; every name rejected was rejected by the backend in its own
-words, `The '<model>' model is not supported when using Codex with a ChatGPT
-account`:
-
-    available    gpt-5.5, gpt-5.6-sol, gpt-5.6-luna, gpt-5.6-terra, gpt-6-astra
-    refused      gpt-5.6, gpt-5.6-cyber, gpt-5.5-pro, gpt-5.5-codex, gpt-5.6-codex,
-                 gpt-6, gpt-6-pro, gpt-6-astra-codex
-
-`gpt-5.6` being refused while three of its variants work, and `gpt-6` refused
-while `gpt-6-astra` answers, is genuinely how the backend behaves, so the list is
-enumerated rather than derived from a pattern.
-
-**A plan is not an entitlement.** These are the models the *provider* serves;
-which of them a given plan may use is between the operator and OpenAI, and a
-Plus plan need not match a Pro one. That is why nothing here promises
-availability: the catalogue is advisory, and the model test on the config page
-is what answers for a particular account.
+**Registry entries still matter for a live model.** The capability lookups
+(``supports_reasoning``, ``supports_vision``) and the context window come from
+LiteLLM's ``chatgpt/<slug>`` entry. A live slug without one is offered with
+unknown capabilities rather than borrowing the priced ``openai/`` entry of the
+same name.
 
 **No prices, deliberately.** The entries carry capability and context metadata
-and no cost keys, so `catalog.estimate_cost` keeps returning None and a plan
+and no cost keys, so ``catalog.estimate_cost`` keeps returning None and a plan
 turn is reported as subscription usage rather than as costing zero. See
-`chatgpt_oauth.apply_billing`.
-
-When LiteLLM ships these names, its own entry wins and this one is skipped, so
-the only cost of the overlap is this file. LiteLLM 1.104.0 shipped four of the
-five and 1.106.6 shipped the last, `gpt-6-astra`, so `SUPPLEMENTAL` is empty and
-`register` adds nothing. The module stays because the lag recurs: on 2026-10-30
-the model map LiteLLM fetches from GitHub at import already listed
-`chatgpt/gpt-6.1-terra`, which the 1.106.6 bundle does not, so an install whose
-fetch fails would not see it. A name goes back in only once a real subscription
-has answered with it, as above, never because it appears upstream.
+``chatgpt_oauth.apply_billing``.
 """
 
+import hashlib
+import json
+import re
 import warnings
+from dataclasses import dataclass
 from typing import Any
 
+import httpx
+
+from services.agent import chatgpt_oauth
 from utils.logging import get_logger
+from utils.thread_safe_cache import LockedTTLCache
 
 logger = get_logger(__name__)
 
 PROVIDER = "chatgpt"
+SOURCE_LIVE = "live"
+SOURCE_FALLBACK = "fallback"
+LIVE_TTL_SECONDS = 300
+HTTP_TIMEOUT_SECONDS = 15.0
+MAX_RESPONSE_BYTES = 1_048_576
+MAX_MODELS = 200
 
-#: Shared by every entry. `mode` is the load-bearing one: without it the model
-#: is routed to chat completions and never reaches the responses endpoint.
+_SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
+_UNREACHABLE = "OpenAlgo could not fetch the models of your ChatGPT plan, so it shows its own list."
+_REFUSED = (
+    "ChatGPT did not allow OpenAlgo to list your plan's models, so it shows its own list. "
+    "Check plan usage in ChatGPT Settings."
+)
+_UNEXPECTED = (
+    "ChatGPT answered the model list in an unexpected form, so OpenAlgo shows its own list."
+)
+
+_live: LockedTTLCache = LockedTTLCache(maxsize=4, ttl=LIVE_TTL_SECONDS)
+
+
+class LiveListUnavailable(RuntimeError):
+    """The live model list did not answer; ``str()`` is the trader's sentence."""
+
+
+@dataclass(frozen=True, slots=True)
+class PlanModel:
+    """One model a ChatGPT plan offers.
+
+    Attributes:
+        slug: OpenAI's name for it, such as ``gpt-5.4``.
+        display_name: The name OpenAI shows, or the slug when there is none.
+    """
+
+    slug: str
+    display_name: str
+
+    @property
+    def model_id(self) -> str:
+        """The id a plan row stores, ``chatgpt/<slug>``."""
+        return f"{PROVIDER}/{self.slug}"
+
+    def as_dict(self) -> dict[str, str]:
+        """``{id, slug, display_name}``."""
+        return {"id": self.model_id, "slug": self.slug, "display_name": self.display_name}
+
+
+@dataclass(frozen=True, slots=True)
+class PlanModels:
+    """The models to offer, and where they came from.
+
+    Attributes:
+        source: :data:`SOURCE_LIVE` or :data:`SOURCE_FALLBACK`.
+        models: In the order to show them.
+        message: Why the fallback is shown, when the live list failed; else empty.
+    """
+
+    source: str
+    models: tuple[PlanModel, ...]
+    message: str = ""
+
+
+def _text(value: Any, limit: int) -> bool:
+    return isinstance(value, str) and 0 < len(value) <= limit and value.isprintable()
+
+
+def parse_live_models(body: Any) -> list[PlanModel]:
+    """The listed models from a ``/v1/models`` answer, in the server's order.
+
+    Args:
+        body: The parsed JSON answer.
+
+    Returns:
+        The entries with ``visibility`` ``list`` and a usable slug, without
+        duplicates and at most :data:`MAX_MODELS`.
+
+    Raises:
+        LiveListUnavailable: When the answer has no ``models`` list.
+    """
+    rows = body.get("models") if isinstance(body, dict) else None
+    if not isinstance(rows, list):
+        raise LiveListUnavailable(_UNEXPECTED)
+    seen: set[str] = set()
+    models: list[PlanModel] = []
+    for row in rows:
+        if not isinstance(row, dict) or row.get("visibility") != "list":
+            continue
+        slug = row.get("slug")
+        if not isinstance(slug, str) or not _SLUG.fullmatch(slug) or slug in seen:
+            continue
+        name = row.get("display_name")
+        models.append(PlanModel(slug=slug, display_name=name if _text(name, 128) else slug))
+        seen.add(slug)
+        if len(models) >= MAX_MODELS:
+            break
+    return models
+
+
+def _fetch(token: str) -> Any:
+    url = f"{chatgpt_oauth.inference_base()}/models"
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/json",
+        "User-Agent": "OpenAlgo",
+    }
+    chunks: list[bytes] = []
+    try:
+        with (
+            httpx.Client(timeout=HTTP_TIMEOUT_SECONDS, follow_redirects=False) as client,
+            client.stream("GET", url, headers=headers) as response,
+        ):
+            declared = response.headers.get("content-length", "")
+            if declared.isdigit() and int(declared) > MAX_RESPONSE_BYTES:
+                raise ValueError("oversized response")
+            size = 0
+            for chunk in response.iter_bytes():
+                size += len(chunk)
+                if size > MAX_RESPONSE_BYTES:
+                    raise ValueError("oversized response")
+                chunks.append(chunk)
+            status = response.status_code
+    except Exception as exc:
+        logger.error("The ChatGPT model list could not be fetched: %s", type(exc).__name__)
+        raise LiveListUnavailable(_UNREACHABLE) from None
+    if status in (401, 403):
+        logger.warning("ChatGPT refused the model list with HTTP %s", status)
+        raise LiveListUnavailable(_REFUSED)
+    if status != 200:
+        logger.warning("ChatGPT answered the model list with HTTP %s", status)
+        raise LiveListUnavailable(_UNREACHABLE)
+    try:
+        return json.loads(b"".join(chunks).decode("utf-8"))
+    except ValueError:
+        raise LiveListUnavailable(_UNEXPECTED) from None
+
+
+def live_models() -> list[PlanModel]:
+    """The signed-in plan's models from OpenAI, cached for five minutes.
+
+    Returns:
+        The listed models, in the server's order.
+
+    Raises:
+        ChatGptOAuthError: With the trader's sentence when there is no usable
+            sign-in.
+        LiveListUnavailable: When the list did not answer.
+    """
+    token = chatgpt_oauth.access_token()
+    key = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    cached = _live.get(key)
+    if cached is not None:
+        return list(cached)
+    models = parse_live_models(_fetch(token))
+    _live[key] = tuple(models)
+    logger.info("ChatGPT listed %d models for this plan", len(models))
+    return models
+
+
+def fallback_models() -> list[PlanModel]:
+    """OpenAlgo's own list: LiteLLM's ``chatgpt/*`` entries and the supplement.
+
+    Returns:
+        The models, in LiteLLM's order.
+    """
+    from services.agent import catalog
+
+    prefix = f"{PROVIDER}/"
+    models: list[PlanModel] = []
+    for info in catalog.list_models(PROVIDER):
+        slug = info.id.removeprefix(prefix)
+        if _SLUG.fullmatch(slug):
+            models.append(PlanModel(slug=slug, display_name=slug))
+    return models
+
+
+def plan_models() -> PlanModels:
+    """The models to offer for a ChatGPT plan: live when it answers, else the fallback.
+
+    Returns:
+        The list and its source. Never raises.
+    """
+    if not chatgpt_oauth.is_authorised():
+        return PlanModels(SOURCE_FALLBACK, tuple(fallback_models()))
+    try:
+        return PlanModels(SOURCE_LIVE, tuple(live_models()))
+    except (chatgpt_oauth.ChatGptOAuthError, LiveListUnavailable) as exc:
+        return PlanModels(SOURCE_FALLBACK, tuple(fallback_models()), str(exc))
+
+
+def catalog_rows() -> tuple[PlanModels, list[dict[str, Any]]]:
+    """The plan's models as provider catalogue rows, for the model picker.
+
+    A model with a LiteLLM ``chatgpt/`` entry carries its capabilities and
+    context window; one without carries None for each.
+
+    Returns:
+        The listing and one ``ModelInfo.as_dict()`` row per model, with a
+        ``display_name`` added.
+    """
+    from services.agent import catalog
+
+    listing = plan_models()
+    known = {info.id: info for info in catalog.list_models(PROVIDER, chat_only=False)}
+    rows = []
+    for model in listing.models:
+        info = known.get(model.model_id) or catalog.ModelInfo(
+            id=model.model_id,
+            provider=PROVIDER,
+            qualified_id=model.model_id,
+            catalog_key=None,
+            mode=None,
+            max_input_tokens=None,
+            max_output_tokens=None,
+            input_price_per_million=None,
+            output_price_per_million=None,
+            supports_function_calling=None,
+            supports_vision=None,
+            supports_reasoning=None,
+        )
+        rows.append({**info.as_dict(), "display_name": model.display_name})
+    return listing, rows
+
+
+#: Shared by every supplemental registry entry.
 _BASE: dict[str, Any] = {
     "litellm_provider": PROVIDER,
     "mode": "responses",
@@ -70,11 +279,9 @@ _BASE: dict[str, Any] = {
     "max_output_tokens": 128000,
 }
 
-#: Bare model name -> the fields that differ from `_BASE`. Context windows are
-#: the ones LiteLLM records for the same model on the API path, because it is
-#: the same model reached by a different route. `gpt-5.5` and the three
-#: `gpt-5.6` variants left this map when LiteLLM 1.104.0 shipped them, and
-#: `gpt-6-astra` when 1.106.6 did.
+#: Bare model name -> the fields that differ from `_BASE`, for a model a real
+#: plan answered with that LiteLLM's registry does not list. Context windows
+#: are the ones LiteLLM records for the same model on the API path.
 SUPPLEMENTAL: dict[str, dict[str, Any]] = {}
 
 

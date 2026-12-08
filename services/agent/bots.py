@@ -1,0 +1,373 @@
+"""Bots: a name, instructions of their own, a model and the tools they may use.
+
+Every chat conversation belongs to a bot. One with no ``bot_id`` belongs to
+:func:`builtin`, which has no row and a name the trader can change: it runs on
+the default model with every tool, as a chat did before bots, and its trading
+follows the request and the operator's switch. A bot's own row narrows a run and never widens it: its
+toolkits and connectors are an allow-list over what the run would otherwise
+get, and ``may_trade`` can only take the order tools away.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
+from typing import Any
+
+from sqlalchemy.exc import SQLAlchemyError
+
+from database import agent_db
+from services.agent import prompts
+from services.agent import tools as agent_tools
+from services.agent.tools import ToolContext
+from utils.logging import get_logger
+
+logger = get_logger(__name__)
+
+NAME_CHARS = 80
+DESCRIPTION_CHARS = 300
+INSTRUCTIONS_CHARS = 6000
+COLOR_CHARS = 20
+MAX_BOTS = 50
+BUILTIN_NAME = "OpenAlgo"
+SECTION_KEY = "bot"
+WEB_TOOLKIT = "websearch"
+MCP_TOOLKIT = "mcp"
+ORDERS_TOOLKIT = "orders"
+
+
+@dataclass(frozen=True)
+class Bot:
+    """One bot, as a run reads it.
+
+    Attributes:
+        id: The ``ag_bot`` row, None for the built-in bot.
+        name: What the chat calls it.
+        description: Its one-line job, empty for none.
+        instructions: Its own instructions, added to the system prompt.
+        model_id: Its model row, None for the default model.
+        reasoning_effort: Its effort, None for the model row's own.
+        toolkits: The toolkit keys it may use, None for every one. The order
+            toolkit is never listed: ``may_trade`` alone decides it.
+        connectors: The connector keys it may reach, None for every enabled one.
+        may_trade: Whether its runs may be offered the order tools at all.
+        paper: Whether its orders and account reads go to the sandbox, whatever
+            the platform's mode.
+        archived: Whether it is put away: it answers nothing until restored.
+    """
+
+    id: int | None
+    name: str
+    description: str = ""
+    instructions: str = ""
+    model_id: int | None = None
+    reasoning_effort: str | None = None
+    toolkits: frozenset[str] | None = None
+    connectors: frozenset[str] | None = None
+    may_trade: bool = True
+    paper: bool = False
+    archived: bool = False
+
+
+BUILTIN = Bot(id=None, name=BUILTIN_NAME)
+
+
+class BotUnreadable(RuntimeError):
+    """A chat's bot could not be read, so what it may do is unknown and its turn must not run."""
+
+
+def _keys(value: Any) -> frozenset[str] | None:
+    return frozenset(str(item) for item in value) if isinstance(value, list) else None
+
+
+def from_row(row: Mapping[str, Any]) -> Bot:
+    """A bot from its :func:`agent_db.bot_to_dict` payload."""
+    return Bot(
+        id=int(row["id"]),
+        name=str(row["name"]),
+        description=str(row.get("description") or ""),
+        instructions=str(row.get("instructions") or ""),
+        model_id=row.get("model_id"),
+        reasoning_effort=row.get("reasoning_effort"),
+        toolkits=_keys(row.get("toolkits")),
+        connectors=_keys(row.get("connectors")),
+        may_trade=bool(row.get("may_trade")),
+        paper=bool(row.get("paper")),
+        archived=bool(row.get("archived")),
+    )
+
+
+def builtin_name() -> str:
+    """The built-in bot's name: the trader's, else :data:`BUILTIN_NAME`."""
+    return agent_db.get_setting(agent_db.SETTING_BUILTIN_BOT_NAME) or BUILTIN_NAME
+
+
+def builtin() -> Bot:
+    """The built-in bot, under its current name."""
+    return replace(BUILTIN, name=builtin_name())
+
+
+def rename_builtin(name: Any) -> str:
+    """Store a new name for the built-in bot.
+
+    Raises:
+        ValueError: The name is empty, too long or could not be stored.
+    """
+    checked_name = _text({"name": name}, "name", NAME_CHARS, required=True)
+    assert checked_name is not None
+    if not agent_db.set_setting(agent_db.SETTING_BUILTIN_BOT_NAME, checked_name):
+        raise ValueError("Could not rename the built-in bot")
+    return checked_name
+
+
+def by_id(bot_id: int | None, user_id: str) -> Bot | None:
+    """The bot ``bot_id`` of ``user_id``; :data:`BUILTIN` for None, None for a missing row.
+
+    Raises:
+        BotUnreadable: The read failed.
+    """
+    if bot_id is None:
+        return builtin()
+    try:
+        row = agent_db.get_bot(bot_id, user_id)
+    except SQLAlchemyError as exc:
+        logger.exception("Could not read agent bot %s", bot_id)
+        raise BotUnreadable(f"Could not read bot {bot_id}") from exc
+    return from_row(agent_db.bot_to_dict(row)) if row is not None else None
+
+
+def of_conversation(conversation: Mapping[str, Any] | None, user_id: str) -> Bot:
+    """The bot a conversation belongs to.
+
+    Deleting a bot moves its chats to the built-in bot in the same write, so a
+    chat that still names a bot nobody can read is never given the built-in
+    bot's freedom to trade.
+
+    Raises:
+        BotUnreadable: The conversation names a bot that could not be read.
+    """
+    if conversation is None:
+        return builtin()
+    bot_id = conversation.get("bot_id")
+    found = by_id(bot_id, user_id)
+    if found is None:
+        raise BotUnreadable(f"Bot {bot_id} of this chat no longer exists")
+    return found
+
+
+def archived_refusal(bot: Bot) -> str:
+    """Why an archived bot does not answer, and how to bring it back."""
+    return f"{bot.name} is archived. Restore it from Archived bots in the sidebar to chat with it."
+
+
+def model_for(bot: Bot, conversation: Mapping[str, Any] | None) -> int | None:
+    """The model row a turn runs on: the conversation's own, else its bot's, else None.
+
+    None is the default model.
+    """
+    moved = conversation.get("model_id") if conversation is not None else None
+    return moved if moved is not None else bot.model_id
+
+
+def may_use(bot: Bot, toolkit: str) -> bool:
+    """Whether ``bot`` may use the toolkit keyed ``toolkit``."""
+    return bot.toolkits is None or toolkit in bot.toolkits
+
+
+def scoped(context: ToolContext, bot: Bot) -> ToolContext:
+    """``context`` narrowed to what ``bot`` may use.
+
+    The web and connector switches go off with their toolkits, which also keeps
+    their prompt sections and an engine's own web tools out of the run. A paper
+    bot's run is a paper run, and never the other way round.
+    """
+    return replace(
+        context,
+        paper=context.paper or bot.paper,
+        trading_enabled=context.trading_enabled and bot.may_trade,
+        web_search_enabled=context.web_search_enabled and may_use(bot, WEB_TOOLKIT),
+        mcp_enabled=context.mcp_enabled and may_use(bot, MCP_TOOLKIT),
+        toolkits=bot.toolkits | {ORDERS_TOOLKIT} if bot.toolkits is not None else None,
+        connectors=bot.connectors,
+        bot_id=bot.id,
+    )
+
+
+def run_the_sandbox() -> None:
+    """Start the sandbox's execution engine and square-off scheduler for a paper bot.
+
+    The platform starts them with analyzer mode, and a paper bot on a live
+    platform needs them as much: they fill its pending orders and square off
+    its positions. Both starts do nothing when already running.
+    """
+    from sandbox.execution_thread import start_execution_engine
+    from sandbox.squareoff_thread import start_squareoff_scheduler
+
+    try:
+        started, message = start_execution_engine()
+        if not started:
+            logger.warning(
+                "The sandbox execution engine did not start for a paper bot: %s", message
+            )
+        start_squareoff_scheduler()
+    except Exception:
+        logger.exception("Could not start the sandbox for a paper bot")
+
+
+def section(bot: Bot) -> prompts.PromptSection:
+    """The system prompt section that names the bot, its job and its own instructions."""
+    lines = [f"Your name is {bot.name}."]
+    if bot.description.strip():
+        lines.append(f"Your job: {bot.description.strip()}")
+    if bot.instructions.strip():
+        lines.extend(("", bot.instructions.strip()))
+    return prompts.PromptSection(
+        key=SECTION_KEY,
+        title=f"YOU ARE {bot.name.upper()}",
+        body="\n".join(lines),
+        order=12,
+    )
+
+
+def toolkit_choices() -> dict[str, str]:
+    """The toolkits a chat bot can be given, key to description, in registry order."""
+    return {
+        spec.key: spec.description
+        for spec in agent_tools.registered_specs()
+        if agent_tools.SURFACE_CHAT in spec.surfaces and spec.key != ORDERS_TOOLKIT
+    }
+
+
+def _text(values: Mapping[str, Any], field: str, limit: int, *, required: bool) -> str | None:
+    raw = values.get(field)
+    text = str(raw).strip() if raw is not None else ""
+    if not text:
+        if required:
+            raise ValueError(f"{field} is required")
+        return None
+    if len(text) > limit:
+        raise ValueError(f"{field} is longer than {limit} characters")
+    return text
+
+
+def _key_list(values: Mapping[str, Any], field: str, known: frozenset[str]) -> list[str] | None:
+    raw = values.get(field)
+    if raw is None:
+        return None
+    if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+        raise ValueError(f"{field} must be a list of names, or null for all of them")
+    unknown = sorted(set(raw) - known)
+    if unknown:
+        raise ValueError(f"{field} names what does not exist: {', '.join(unknown)}")
+    return sorted(set(raw))
+
+
+def checked_model(raw: Any) -> int | None:
+    """``raw`` as an enabled model's id; None stays None, the default model.
+
+    Raises:
+        ValueError: ``raw`` is not a whole number or names no enabled model.
+    """
+    if raw is None:
+        return None
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise ValueError("model_id must be a model's id, or null for the default model")
+    row = agent_db.get_model(raw)
+    if row is None or not row.enabled:
+        raise ValueError("model_id names no enabled model")
+    return raw
+
+
+def _effort(values: Mapping[str, Any]) -> str | None:
+    effort = values.get("reasoning_effort")
+    if effort is not None and effort not in agent_db.REASONING_EFFORTS:
+        raise ValueError(
+            f"reasoning_effort must be one of {', '.join(agent_db.REASONING_EFFORTS)}, or null"
+        )
+    return effort
+
+
+FACE_COLORS = ("white", "black")
+
+
+def _face_color(values: Mapping[str, Any]) -> str | None:
+    face = values.get("face_color")
+    if face is not None and face not in FACE_COLORS:
+        raise ValueError(f"face_color must be one of {', '.join(FACE_COLORS)}, or null")
+    return face
+
+
+#: The mascot bodies, in the picker's order; the frontend draws each one.
+BODY_SHAPES = (
+    "candle",
+    "circle",
+    "squircle",
+    "capsule",
+    "blob",
+    "egg",
+    "drop",
+    "cloud",
+    "ghost",
+    "shield",
+    "hexagon",
+    "diamond",
+    "star",
+)
+
+
+def _shape(values: Mapping[str, Any]) -> str | None:
+    shape = values.get("shape")
+    if shape is not None and shape not in BODY_SHAPES:
+        raise ValueError(f"shape must be one of {', '.join(BODY_SHAPES)}, or null")
+    return shape
+
+
+def _connectors(values: Mapping[str, Any]) -> list[str] | None:
+    from services.agent.mcp import registry
+
+    known = frozenset(item.spec.key for item in registry.connectors())
+    return _key_list(values, "connectors", known)
+
+
+def _flag(values: Mapping[str, Any], field: str) -> bool:
+    value = values.get(field, False)
+    if not isinstance(value, bool):
+        raise ValueError(f"{field} must be true or false")
+    return value
+
+
+def _position(values: Mapping[str, Any]) -> int:
+    position = values.get("position", 0)
+    if isinstance(position, bool) or not isinstance(position, int):
+        raise ValueError("position must be a whole number")
+    return position
+
+
+_CHECKS: dict[str, Callable[[Mapping[str, Any]], Any]] = {
+    "name": lambda values: _text(values, "name", NAME_CHARS, required=True),
+    "description": lambda values: _text(values, "description", DESCRIPTION_CHARS, required=False),
+    "instructions": lambda values: _text(
+        values, "instructions", INSTRUCTIONS_CHARS, required=False
+    ),
+    "color": lambda values: _text(values, "color", COLOR_CHARS, required=False),
+    "face_color": _face_color,
+    "shape": _shape,
+    "model_id": lambda values: checked_model(values.get("model_id")),
+    "reasoning_effort": _effort,
+    "toolkits": lambda values: _key_list(values, "toolkits", frozenset(toolkit_choices())),
+    "connectors": _connectors,
+    "may_trade": lambda values: _flag(values, "may_trade"),
+    "paper": lambda values: _flag(values, "paper"),
+    "archived": lambda values: _flag(values, "archived"),
+    "position": _position,
+}
+
+
+def checked(values: Mapping[str, Any], *, creating: bool) -> dict[str, Any]:
+    """The bot fields in ``values``, checked; every field when ``creating``.
+
+    Raises:
+        ValueError: A field is missing, too long, of the wrong type, or names a
+            model, toolkit or connector that does not exist. The message says which.
+    """
+    return {field: check(values) for field, check in _CHECKS.items() if creating or field in values}

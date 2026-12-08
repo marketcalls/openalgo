@@ -542,7 +542,7 @@ describe('StrategyBuilder live request orchestration', () => {
     await waitFor(() => expect(mocks.getOptionChain).toHaveBeenCalledTimes(1))
 
     await chooseExpiry('18AUG26')
-    await screen.findByText('24650.00')
+    await screen.findByText('24,650.00')
 
     const staleResponse = chainFixture('NIFTY', '18AUG26')
     if (staleResponse.chain[0].ce) {
@@ -921,7 +921,7 @@ describe('StrategyBuilder live request orchestration', () => {
     ltp = 175
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
     await waitFor(() => expect(requests('/api/v1/optionchain')).toHaveLength(2))
-    await screen.findByText('24700.00')
+    await screen.findByText('24,700.00')
     await screen.findByTitle('Current mark ₹175.00')
 
     expect(screen.getAllByText('₹125.00').length).toBeGreaterThan(0)
@@ -956,7 +956,7 @@ describe('StrategyBuilder live request orchestration', () => {
     await waitFor(() => expect(requests('/api/v1/optionchain')).toHaveLength(1))
     await chooseExchange('BFO')
     await waitFor(() => expect(requests('/api/v1/optionchain')).toHaveLength(2))
-    await screen.findByText('24600.00')
+    await screen.findByText('24,600.00')
 
     await act(async () => {
       oldExchangeChain.resolve(chainFixture('NIFTY', '13AUG26', 11_111))
@@ -964,8 +964,8 @@ describe('StrategyBuilder live request orchestration', () => {
     })
 
     await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(screen.getByText('24600.00')).toBeInTheDocument()
-    expect(screen.queryByText('11111.00')).not.toBeInTheDocument()
+    expect(screen.getByText('24,600.00')).toBeInTheDocument()
+    expect(screen.queryByText('11,111.00')).not.toBeInTheDocument()
   })
 
   it('hydrates calendar legs from each expiry response with Greeks requested', async () => {

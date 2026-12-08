@@ -2,10 +2,11 @@
 
 No test here touches the network. The client takes its transport as an
 argument, so every test drives a scripted server through it; the toolkit tests
-install such a client into the module registry. Production ships with no
-server registered, so every test here runs against two stand-in servers the
-``_registered`` fixture puts in the registry. The opt-in live check against
-whatever is registered is ``scripts/mcp_live_check.py``.
+install such a client into the module registry. Every test here runs against
+two stand-in servers the ``_registered`` fixture puts in the registry in place
+of the connector modules and rows (``test/test_agent_mcp_connectors.py`` covers
+those). The opt-in live check against whatever is enabled is
+``scripts/mcp_live_check.py``.
 
 What is pinned, and why:
 
@@ -44,7 +45,12 @@ from services.agent.mcp.client import (
     parse_sse,
 )
 from services.agent.mcp.prompt import MCP_SECTION_KEY, mcp_prompt_section
-from services.agent.mcp.registry import McpServerSpec, registered_servers, server_by_key
+from services.agent.mcp.registry import (
+    Connector,
+    McpServerSpec,
+    registered_servers,
+    server_by_key,
+)
 from services.agent.tools import (
     CAPABILITY_MCP,
     SURFACE_CHART,
@@ -122,12 +128,19 @@ class FakeServer:
         }
         self.sse = False
 
-    # The transport: post(url, headers, body, timeout) -> _Reply
     def __call__(
-        self, url: str, headers: Mapping[str, str], body: bytes, timeout: httpx.Timeout
+        self,
+        url: str,
+        headers: Mapping[str, str],
+        body: bytes,
+        timeout: httpx.Timeout,
+        *,
+        budget_s: float | None = None,
     ) -> _Reply:
         payload = json.loads(body.decode("utf-8"))
-        self.requests.append({"url": url, "headers": dict(headers), "payload": payload})
+        self.requests.append(
+            {"url": url, "headers": dict(headers), "payload": payload, "budget_s": budget_s}
+        )
         method = payload.get("method")
         handler = self.handlers.get(method)
         if handler is not None:
@@ -192,8 +205,7 @@ def make_spec(**overrides: Any) -> McpServerSpec:
     return McpServerSpec(**values)
 
 
-#: Two stand-in servers. Production registers none (the NSE servers were removed
-#: because they kept timing out), so the framework is exercised against these.
+#: Two stand-in servers, so the framework is exercised without the network.
 DEMO_SERVERS: tuple[McpServerSpec, ...] = (
     McpServerSpec(
         key="demo_eod",
@@ -214,10 +226,30 @@ DEMO_SERVERS: tuple[McpServerSpec, ...] = (
 )
 
 
+#: Every stand-in tool runs without approval, as a module's ``read`` tools do.
+DEMO_READ_TOOLS = frozenset(tool["name"] for tool in TOOLS)
+
+REAL_LOAD = registry_module._load_connectors
+
+
+def demo_connectors() -> tuple[Connector, ...]:
+    return tuple(
+        Connector(spec=spec, source="builtin", read_tools=DEMO_READ_TOOLS) for spec in DEMO_SERVERS
+    )
+
+
+def register(monkeypatch, connectors: tuple[Connector, ...]) -> None:
+    """Make the registry answer with ``connectors`` until the test ends."""
+    monkeypatch.setattr(registry_module, "_load_connectors", lambda: (connectors, True))
+    registry_module.invalidate()
+
+
 @pytest.fixture(autouse=True)
 def _registered(monkeypatch):
     """Register the stand-in servers for the length of one test."""
-    monkeypatch.setattr(registry_module, "MCP_SERVERS", DEMO_SERVERS)
+    register(monkeypatch, demo_connectors())
+    yield
+    registry_module.invalidate()
 
 
 @pytest.fixture(autouse=True)
@@ -460,7 +492,7 @@ class TestTheHubWait:
         sent: list[int] = []
 
         class StillWaiting:
-            def post(self, *_args, **_kwargs):
+            def stream(self, *_args, **_kwargs):
                 sent.append(1)
                 raise _StopBeforeNetwork()
 
@@ -722,6 +754,24 @@ class TestRegistry:
 # ---------------------------------------------------------------------------
 
 
+def stocks(count: int) -> list[dict[str, Any]]:
+    """Records shaped like NSE's cm_get_equity_stocks answer, every third at its high."""
+    return [
+        {
+            "type": "CM",
+            "symbol": f"SYM{index:04d}",
+            "series": "EQ",
+            "lastTradedPrice": 100.0 + index,
+            "fiftyTwoWeekHigh": 100.0 + index + (0 if index % 3 == 0 else 7.5),
+            "fiftyTwoWeekLow": 50.0,
+            "perChange": round((index % 11) - 5.5, 2),
+            "volume": 1000 + index,
+            "latestTimestamp": "2026-12-04 16:00:28",
+        }
+        for index in range(count)
+    ]
+
+
 def install(server: FakeServer, key: str = "demo_eod") -> McpClient:
     """Put a client on a fake server into the shared registry for ``key``."""
     spec = server_by_key(key)
@@ -879,19 +929,20 @@ class TestToolkit:
             kit.call_mcp_tool("demo_eod", "get_market_mood", None, 99)
 
     def test_a_long_json_answer_is_paged_by_rows_and_each_page_stays_parsed(self):
-        """Three months of candles must not arrive as one escaped string cut mid-row."""
+        """Two years of candles must not arrive as one escaped string cut mid-row."""
         from services.agent.tools.base import MAX_JSON_CHARS
 
         candles = [
             {
-                "date": f"2026-{m:02d}-{d:02d}",
+                "date": f"{y}-{m:02d}-{d:02d}",
                 "open": 900.5,
                 "high": 912.0,
                 "low": 895.25,
                 "close": 908.75,
                 "volume": 12345678,
             }
-            for m in range(4, 10)
+            for y in (2025, 2026)
+            for m in range(1, 13)
             for d in range(1, 29)
         ]
         answer = {"symbol": "SBIN", "next_end_date": "2026-06-30", "data": candles}
@@ -906,14 +957,117 @@ class TestToolkit:
         assert first["content"]["next_end_date"] == "2026-06-30"
         assert first["rows"].startswith("rows 1-") and first["rows"].endswith("in data")
 
-        seen = list(first["content"]["data"])
+        def records(body: dict[str, Any]) -> list[dict[str, Any]]:
+            table = body["content"]["data"]
+            return [dict(zip(table["columns"], row, strict=True)) for row in table["rows"]]
+
+        seen = records(first)
         for page in range(2, first["pages"] + 1):
             text = kit.call_mcp_tool("demo_eod", "get_stock_history", {"symbol": "SBIN"}, page)
             assert len(text) < MAX_JSON_CHARS + 300
             body = unwrap(text)
             assert "truncated" not in body
-            seen.extend(body["content"]["data"])
+            seen.extend(records(body))
         assert seen == candles
+
+    def test_a_list_of_records_goes_as_a_table_in_fewer_pages(self):
+        """NSE's 500-stock list was 20 pages as records; a table names each key once."""
+        answer = {"segment": "CM", "stocks": stocks(500)}
+        server = FakeServer()
+        server.call_result = {"content": [{"type": "text", "text": json.dumps(answer)}]}
+        install(server)
+
+        body = unwrap(toolkit().call_mcp_tool("demo_eod", "get_market_mood"))
+
+        table = body["content"]["stocks"]
+        assert table["columns"] == list(answer["stocks"][0])
+        assert len(table["rows"][0]) == len(table["columns"])
+        as_records = -(-len(json.dumps(answer, separators=(",", ":"))) // 9000)
+        assert body["pages"] * 2 < as_records
+        assert "columns and rows" in body["note"]
+        assert "sql" in body["note"] and 'SELECT "symbol", "lastTradedPrice"' in body["note"]
+
+    def test_records_that_share_few_keys_stay_records(self):
+        mixed = [{f"key_{index}": index, "symbol": "SBIN" * 40} for index in range(400)]
+        server = FakeServer()
+        server.call_result = {"content": [{"type": "text", "text": json.dumps({"data": mixed})}]}
+        install(server)
+
+        body = unwrap(toolkit().call_mcp_tool("demo_eod", "get_market_mood"))
+
+        assert isinstance(body["content"]["data"], list)
+        assert "sql" not in body["note"]
+
+    def test_a_query_reads_every_row_and_reuses_the_answer(self):
+        answer = {"segment": "CM", "stocks": stocks(500)}
+        server = FakeServer()
+        server.call_result = {"content": [{"type": "text", "text": json.dumps(answer)}]}
+        install(server)
+        kit = toolkit()
+
+        kit.call_mcp_tool("demo_eod", "get_market_mood")
+        calls = server.methods().count("tools/call")
+        text = kit.call_mcp_tool(
+            "demo_eod",
+            "get_market_mood",
+            None,
+            1,
+            "SELECT symbol FROM result WHERE lastTradedPrice >= fiftyTwoWeekHigh ORDER BY symbol",
+        )
+
+        assert server.methods().count("tools/call") == calls
+        assert 'trust="third-party"' in text
+        body = unwrap(text)
+        expected = sorted(
+            row["symbol"]
+            for row in answer["stocks"]
+            if row["lastTradedPrice"] >= row["fiftyTwoWeekHigh"]
+        )
+        assert body["columns"] == ["symbol"]
+        assert [row[0] for row in body["rows"]] == expected
+        assert body["query"] == "over 500 rows of stocks"
+
+    def test_a_first_query_calls_the_server_once(self):
+        server = FakeServer()
+        server.call_result = {
+            "content": [{"type": "text", "text": json.dumps({"stocks": stocks(40)})}]
+        }
+        install(server)
+
+        body = unwrap(
+            toolkit().call_mcp_tool(
+                "demo_eod", "get_market_mood", None, 1, "SELECT count(*) AS n FROM result"
+            )
+        )
+
+        assert server.methods().count("tools/call") == 1
+        assert body["rows"] == [[40]]
+
+    def test_a_query_that_cannot_run_is_a_correction_naming_the_columns(self):
+        from agno.exceptions import RetryAgentRun
+
+        server = FakeServer()
+        server.call_result = {
+            "content": [{"type": "text", "text": json.dumps({"stocks": stocks(10)})}]
+        }
+        install(server)
+        kit = toolkit()
+
+        with pytest.raises(RetryAgentRun) as caught:
+            kit.call_mcp_tool("demo_eod", "get_market_mood", None, 1, "SELECT price FROM result")
+        assert "symbol VARCHAR" in str(caught.value)
+        with pytest.raises(RetryAgentRun):
+            kit.call_mcp_tool("demo_eod", "get_market_mood", None, 1, "DELETE FROM result")
+        with pytest.raises(RetryAgentRun):
+            kit.call_mcp_tool("demo_eod", "get_market_mood", None, 2, "SELECT 1")
+
+    def test_a_query_over_text_is_a_correction(self):
+        from agno.exceptions import RetryAgentRun
+
+        install(FakeServer())
+        with pytest.raises(RetryAgentRun) as caught:
+            toolkit().call_mcp_tool("demo_eod", "get_market_mood", None, 1, "SELECT 1")
+        assert "not a list of records" in str(caught.value)
 
     def test_an_outage_is_reported_in_plain_words_not_raised(self):
         server = FakeServer()
@@ -1085,6 +1239,39 @@ class TestThePrompt:
             f"{builder.DEFAULT_MAX_PROMPT_CHARS} budget"
         )
 
+    @pytest.mark.parametrize("approvals", [True, False])
+    def test_a_run_that_cannot_ask_for_approval_is_told_not_to_call_such_tools(
+        self, monkeypatch, approvals
+    ):
+        from types import SimpleNamespace
+
+        from services.agent.mcp import prompt
+
+        spec = SimpleNamespace(
+            key="custom_desk",
+            title="Desk",
+            use_for="desk data",
+            description="",
+            caveats="",
+            provider="",
+        )
+        monkeypatch.setattr(
+            prompt,
+            "connectors_for_surface",
+            lambda _surface, _allowed=None: (SimpleNamespace(spec=spec, asks_approval=True),),
+        )
+
+        body = mcp_prompt_section(SURFACE_CHAT, approvals=approvals).body
+
+        assert ("request_mcp_action" in body) is approvals
+        assert ("cannot be asked for in this conversation" in body) is (not approvals)
+
+    def test_a_server_is_called_only_for_what_its_line_names(self):
+        body = mcp_prompt_section(SURFACE_CHAT).body
+
+        assert "A server holds only what its line names" in body
+        assert "do not call it or list its tools to look" in body
+
     def test_the_prompt_text_has_no_dashes_a_trader_would_not_type(self):
         body = mcp_prompt_section(SURFACE_CHAT).render()
         assert "—" not in body and "–" not in body
@@ -1229,16 +1416,30 @@ class TestTheBuiltAgentOffersTheToolkit:
         assert "mcp" not in self._kits(monkeypatch, mcp_on=True, asked=False)
 
 
-class TestNothingRegistered:
-    """What ships today: no server, so nothing reaches the model or the trader."""
+class TestNothingEnabled:
+    """With no connector enabled, nothing reaches the model or the prompt."""
 
-    def test_production_registers_no_server(self, monkeypatch):
-        monkeypatch.undo()
-        assert registry_module.MCP_SERVERS == ()
-        assert registered_servers() == ()
+    def test_nse_ships_built_in_and_on_before_any_row_is_written(self, monkeypatch):
+        from services.agent.mcp import store
+
+        monkeypatch.setattr(store, "read_rows", lambda: [])
+        found, readable = REAL_LOAD()
+        assert readable is True
+        nse = {item.key: item for item in found if item.source == "builtin"}
+        assert set(nse) == {"nse_bhavcopy", "nse_cm_market"}
+        assert all(item.enabled for item in nse.values())
+        assert all(item.source != "module" or not item.enabled for item in found)
 
     def test_no_prompt_section_without_a_server(self, monkeypatch):
-        monkeypatch.setattr(registry_module, "MCP_SERVERS", ())
+        register(monkeypatch, ())
+        assert mcp_prompt_section(SURFACE_CHAT) is None
+
+    def test_a_disabled_connector_is_not_registered(self, monkeypatch):
+        register(
+            monkeypatch,
+            tuple(Connector(spec=spec, source="builtin", enabled=False) for spec in DEMO_SERVERS),
+        )
+        assert registered_servers() == ()
         assert mcp_prompt_section(SURFACE_CHAT) is None
 
     @requires_agno
@@ -1248,7 +1449,7 @@ class TestNothingRegistered:
         from services.agent import builder
 
         captured = _stub_build(monkeypatch, mcp_on=True)
-        monkeypatch.setattr(registry_module, "MCP_SERVERS", ())
+        register(monkeypatch, ())
         builder.build_agent(ToolContext(api_key="k", surface="chat", mcp_enabled=True), model_id=1)
         kits = captured["tools"](run_context=SimpleNamespace(session_state={}))
         assert "mcp" not in [kit.name for kit in kits]

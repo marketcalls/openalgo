@@ -10,11 +10,13 @@ misbehaves at runtime: a ref written during render, an effect that leaves a
 socket or timer behind, a failed reply read as a success, a list keyed so that
 rows swap their state. The typecheck, Biome and vitest do not see these.
 
-The `frontend-react-doctor` CI job fails on **any error and any warning in the
-Bugs or Security categories**. Performance, Accessibility and Maintainability
-findings are advisory (`frontend/doctor.config.json`). In December 2026 the
-project was brought to zero Bugs, Security and error findings, so any new one is
-yours.
+The `frontend-react-doctor` CI job fails on **any Bugs or Security finding,
+error or warning**. Performance, Accessibility and Maintainability findings,
+errors included, are advisory: `surfaces.ciFailure.excludeCategories` in
+`frontend/doctor.config.json` takes them out of the CI gate before severity is
+counted. In December 2026 the project was brought to zero Bugs, Security and
+error findings, so any new one is yours, and the local check below keeps
+errors at zero in every category, which is stricter than CI.
 
 ## Commands
 
@@ -135,10 +137,33 @@ with that reason, because keying by price remounts every row on each tick.
 listener): `useEffectEvent` (React 19.2), so the listener does not re-attach
 when the parent passes a new function.
 
+## Server state, saves and stale replies
+
+React Doctor does not see these; the review bots do, often.
+
+- **Server state is loading, error or a value.** Never collapse `null` or
+  `undefined` into `true` or `false` to enable a control, gate a step or
+  choose a message.
+- **Derive from server data rather than copying it into `useState` once.** A
+  selection is reset only when it is empty or no longer valid.
+- **Drop a stale reply.** Tag async work with what it started for (the symbol,
+  the conversation, a request id) and ignore its result when that has changed.
+- **One object's saves run in order.** Settings that autosave, or a save that
+  sends a whole replacement, share a TanStack Query mutation `scope: { id }`
+  per object, so an older request can never land after a newer one.
+- **A failure shows where it happened.** A save on a sub-page shows its error
+  on that page; a dialog shows its own failure inside the dialog, because Radix
+  hides the rest of the page from screen readers. Results and errors clear
+  when the inputs that produced them change.
+- **Socket handlers read toggles through a ref**, and a page that relies on
+  pushed events reads its queries again on every socket `connect` (the first
+  one included), not only on the manager's `reconnect`.
+
 ## Before you call it done
 
 1. `npm run doctor -- --verbose <your files>`: no error and no Bugs or Security
-   finding.
+   finding (stricter than CI, which ignores a Performance, Accessibility or
+   Maintainability error).
 2. `npm run lint` and `npx tsc -b`: nothing new.
 3. The tests next to or importing what you changed. A `fetch` mock without
    `ok` is not a real `Response`: add `ok: true` and a `status` rather than

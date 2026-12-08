@@ -9,6 +9,7 @@ does not know it can be refused.
 """
 
 import datetime as dt
+import inspect
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -110,51 +111,46 @@ def test_a_model_without_caching_is_built_without_the_field():
 IST = ZoneInfo("Asia/Kolkata")
 
 
-def _prompt(minute, lines=("Chart symbol: NIFTY, interval 5m",)):
-    return prompts.build_system_prompt(
-        surface="chat",
-        now=dt.datetime(2026, 11, 19, 15, minute, tzinfo=IST),
-        extra_runtime_lines=lines,
+def test_the_prompt_takes_nothing_that_changes_from_one_message_to_the_next():
+    # A cache matches a prefix, so a prompt that changed every minute lost the
+    # cached conversation behind it on every turn.
+    for build in (prompts.build_system_prompt, prompts.build_engine_system_prompt):
+        assert not {"now", "extra_runtime_lines"} & set(inspect.signature(build).parameters)
+    for surface in ("chat", "chart", "voice"):
+        text_ = prompts.build_system_prompt(surface=surface)
+        assert "RIGHT NOW" not in text_ and "Current date and time" not in text_, surface
+
+
+def test_an_approved_run_states_when_the_approval_was_given():
+    section = prompts.approval_section(dt.datetime(2026, 11, 19, 15, 42, tzinfo=IST))
+
+    assert section.render().endswith(
+        "- Current date and time when the operator answered the approval: "
+        "Thursday, 2026-11-19 15:42 IST."
     )
 
 
-def test_a_new_minute_changes_only_the_very_end_of_the_prompt():
-    # A cache matches a prefix, so a changing character early in the prompt
-    # throws away everything after it. This used to be 9 percent stable.
-    first, second = _prompt(30), _prompt(31)
+def test_the_clock_and_the_chart_lines_ride_the_message():
+    sent = prompts.with_turn_context(
+        "Where is NIFTY?",
+        now=dt.datetime(2026, 11, 19, 15, 30, tzinfo=IST),
+        extra_lines=["Chart symbol: NIFTY, interval 5m"],
+    )
 
-    differs_at = next(i for i, (a, b) in enumerate(zip(first, second, strict=False)) if a != b)
-
-    assert differs_at / len(first) > 0.98
-    assert first[:differs_at] == second[:differs_at]
-
-
-def test_the_clock_and_the_chart_lines_are_still_in_the_prompt_and_come_last():
-    prompt = _prompt(30)
-
-    assert "Current date and time: Thursday, 2026-11-19 15:30 IST" in prompt
-    assert "Chart symbol: NIFTY, interval 5m" in prompt
-    assert prompt.rindex("RIGHT NOW") > prompt.rindex("THIS SESSION")
-    assert prompt.index("RIGHT NOW") > prompt.index("HOW TO ANSWER"), "after every static section"
+    assert sent == (
+        "Where is NIFTY?\n\nRIGHT NOW\n"
+        "- Current date and time when this message was sent: Thursday, 2026-11-19 15:30 IST.\n"
+        "- Chart symbol: NIFTY, interval 5m"
+    )
 
 
-def test_what_changes_rarely_stays_in_the_static_part():
+def test_what_changes_rarely_stays_in_the_prompt():
     on = prompts.build_system_prompt(surface="chat", trading_enabled=True)
     off = prompts.build_system_prompt(surface="chat", trading_enabled=False)
 
     assert "Trading is enabled" in on and "Trading is disabled" in off
-    assert "Current date and time" not in on, "no clock was given, so none is invented"
 
 
-def test_a_prompt_trimmed_to_its_budget_keeps_the_clock():
-    # The highest-order sections are dropped first, and the clock is the last one.
-    trimmed = prompts.build_system_prompt(
-        surface="chat", now=dt.datetime(2026, 11, 19, 15, 30, tzinfo=IST), max_chars=6000
-    )
-
-    assert "Current date and time" in trimmed
-
-
-def test_a_surface_with_no_clock_and_no_lines_adds_no_empty_section():
-    assert prompts.volatile_section() is None
-    assert prompts.volatile_section(extra_lines=["", "  "]) is None
+def test_a_message_with_no_clock_and_no_lines_is_sent_as_typed():
+    assert prompts.with_turn_context("Hi") == "Hi"
+    assert prompts.with_turn_context("Hi", extra_lines=["", "  "]) == "Hi"

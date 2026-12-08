@@ -226,6 +226,102 @@ def test_table_that_predates_a_column_is_repaired_and_keeps_its_rows(tmp_path):
         engine.dispose()
 
 
+def test_a_memory_kept_before_forgetting_was_recorded_gains_it_and_keeps_its_notes(tmp_path):
+    engine = _engine(tmp_path, "memory.db")
+    try:
+        assert migration.apply(engine)
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO ag_memory (user_id, bot_id, notes, archive, forgotten, revision, "
+                "updated_at) VALUES ('trader', 0, 'kept', '', '', 4, '2026-12-07 00:00:00')"
+            )
+            connection.exec_driver_sql("ALTER TABLE ag_memory DROP COLUMN forgotten")
+            connection.exec_driver_sql("ALTER TABLE ag_memory_change DROP COLUMN forgotten_before")
+            connection.exec_driver_sql("ALTER TABLE ag_memory_change DROP COLUMN forgotten_after")
+
+        assert migration.apply(engine)
+
+        with engine.connect() as connection:
+            kept = connection.exec_driver_sql(
+                "SELECT notes, forgotten, revision FROM ag_memory"
+            ).all()
+        assert kept == [("kept", "", 4)]
+        assert {"forgotten_before", "forgotten_after"} <= _columns(engine, "ag_memory_change")
+        assert migration.schema_drift(engine) == ([], [], [])
+    finally:
+        engine.dispose()
+
+
+def test_a_chat_from_before_noticing_gains_an_unread_mark_and_keeps_its_place(tmp_path):
+    engine = _engine(tmp_path, "notice.db")
+    try:
+        assert migration.apply(engine)
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO ag_conversation (user_id, title, surface, created_at, updated_at) "
+                "VALUES ('trader', 'Plan', 'chat', '2026-12-01 00:00:00', '2026-12-02 00:00:00')"
+            )
+            connection.exec_driver_sql("ALTER TABLE ag_conversation DROP COLUMN noticed_through")
+
+        assert migration.apply(engine)
+
+        with engine.connect() as connection:
+            kept = connection.exec_driver_sql(
+                "SELECT title, noticed_through, updated_at FROM ag_conversation"
+            ).all()
+        assert kept == [("Plan", None, "2026-12-02 00:00:00")]
+        assert migration.schema_drift(engine) == ([], [], [])
+    finally:
+        engine.dispose()
+
+
+def test_a_store_from_before_bot_history_gains_it_and_keeps_its_bots(tmp_path):
+    engine = _engine(tmp_path, "history.db")
+    try:
+        assert migration.apply(engine)
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO ag_bot (user_id, name, may_trade, paper, position, created_at, "
+                "updated_at) VALUES ('trader', 'Options desk', 0, 0, 0, '2026-12-01 00:00:00', "
+                "'2026-12-01 00:00:00')"
+            )
+            connection.exec_driver_sql("DROP TABLE ag_bot_change")
+
+        assert migration.apply(engine)
+
+        with engine.connect() as connection:
+            kept = connection.exec_driver_sql("SELECT name FROM ag_bot").all()
+        assert kept == [("Options desk",)]
+        assert "restorable" in _columns(engine, "ag_bot_change")
+        assert migration.schema_drift(engine) == ([], [], [])
+    finally:
+        engine.dispose()
+
+
+def test_a_store_from_before_learned_skills_gains_them_and_keeps_its_memory(tmp_path):
+    engine = _engine(tmp_path, "skills.db")
+    try:
+        assert migration.apply(engine)
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO ag_memory (user_id, bot_id, notes, archive, forgotten, revision, "
+                "updated_at) VALUES ('trader', 0, 'kept', '', '', 2, '2026-12-07 00:00:00')"
+            )
+            connection.exec_driver_sql("DROP TABLE ag_skill")
+            connection.exec_driver_sql("DROP TABLE ag_skill_change")
+
+        assert migration.apply(engine)
+
+        with engine.connect() as connection:
+            kept = connection.exec_driver_sql("SELECT notes FROM ag_memory").all()
+        assert kept == [("kept",)]
+        assert {"name", "body", "revision"} <= _columns(engine, "ag_skill")
+        assert {"before", "after"} <= _columns(engine, "ag_skill_change")
+        assert migration.schema_drift(engine) == ([], [], [])
+    finally:
+        engine.dispose()
+
+
 def test_a_column_sqlite_cannot_add_is_refused_rather_than_half_applied(tmp_path, capsys):
     """A NOT NULL column with no constant default needs a rebuild, not a guess."""
     engine = _engine(tmp_path, "refused.db")
@@ -351,3 +447,49 @@ def test_migration_is_registered_in_the_master_runner_exactly_once():
 
     assert names.count("migrate_agent.py") == 1
     assert names.index("migrate_agent.py") > names.index("migrate_strategy_module.py")
+
+
+def test_calls_and_spend_from_before_the_journal_gain_the_bot_of_their_chat(tmp_path):
+    engine = _engine(tmp_path, "journal.db")
+    try:
+        assert migration.apply(engine)
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO ag_conversation (id, user_id, title, surface, bot_id, created_at, "
+                "updated_at) VALUES (1, 'trader', 'Plan', 'chat', 7, '2026-12-01 00:00:00', "
+                "'2026-12-01 00:00:00')"
+            )
+            for chat in (1, 999):
+                connection.exec_driver_sql(
+                    "INSERT INTO ag_audit (ts, phase, tool, conversation_id, ok) "
+                    f"VALUES ('2026-12-01 04:00:00', 'result', 'place_order', {chat}, 1)"
+                )
+            connection.exec_driver_sql(
+                "INSERT INTO ag_usage (ts, kind, billing, conversation_id, input_tokens, "
+                "output_tokens, cached_tokens, reasoning_tokens) "
+                "VALUES ('2026-12-01 04:00:00', 'turn', 'metered', 1, 10, 5, 0, 0)"
+            )
+            connection.exec_driver_sql("DROP INDEX ix_ag_audit_owner_ts")
+            connection.exec_driver_sql("DROP INDEX ix_ag_usage_owner_ts")
+            for table, column in (
+                ("ag_audit", "user_id"),
+                ("ag_audit", "bot_id"),
+                ("ag_audit", "paper"),
+                ("ag_usage", "user_id"),
+                ("ag_usage", "bot_id"),
+            ):
+                connection.exec_driver_sql(f"ALTER TABLE {table} DROP COLUMN {column}")
+
+        assert migration.apply(engine)
+        assert migration.apply(engine)
+
+        with engine.connect() as connection:
+            calls = connection.exec_driver_sql(
+                "SELECT conversation_id, user_id, bot_id, paper FROM ag_audit ORDER BY id"
+            ).all()
+            spend = connection.exec_driver_sql("SELECT user_id, bot_id FROM ag_usage").all()
+        assert calls == [(1, "trader", 7, None), (999, None, None, None)]
+        assert spend == [("trader", 7)]
+        assert migration.schema_drift(engine) == ([], [], [])
+    finally:
+        engine.dispose()

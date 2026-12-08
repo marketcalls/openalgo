@@ -27,8 +27,30 @@ import { pathToFileURL } from 'node:url'
 
 const SKILL = import.meta.dirname
 const REPO = resolve(SKILL, '..', '..', '..')
-const COMPILER = join(REPO, 'frontend', 'node_modules', 'openalgo-script')
-const ENTRY = join(COMPILER, 'dist', 'core', 'index.js')
+const DEV_ROOT = join(REPO, 'frontend', 'node_modules', 'openalgo-script')
+const CACHE_ROOT = join(SKILL, '.cache')
+
+function entryPoint(root) {
+  return join(root, 'dist', 'core', 'index.js')
+}
+
+function pinnedVersion() {
+  try {
+    const pkg = JSON.parse(readFileSync(join(REPO, 'frontend', 'package.json'), 'utf8'))
+    const spec = pkg.dependencies?.['openalgo-script'] ?? pkg.devDependencies?.['openalgo-script']
+    return typeof spec === 'string' ? spec.replace(/^[\^~]/, '') : null
+  } catch {
+    return null
+  }
+}
+
+/** The compiler validate.mjs uses: the frontend's copy, else the skill's cache. */
+function findCompiler() {
+  if (existsSync(entryPoint(DEV_ROOT))) return DEV_ROOT
+  const cached = join(CACHE_ROOT, `v${pinnedVersion() ?? 'latest'}`, 'node_modules', 'openalgo-script')
+  if (existsSync(entryPoint(cached))) return cached
+  return null
+}
 
 const args = process.argv.slice(2)
 const flag = (name, fallback) => {
@@ -40,11 +62,12 @@ if (!draftPath || !barsPath) {
   console.error('usage: node run.mjs <draft.oscript> <bars.json> [--interval 5m] [--timezone Asia/Kolkata] [--session 09:15-15:30]')
   process.exit(2)
 }
-if (!existsSync(ENTRY)) {
-  console.error('openalgo-script is not installed under frontend/node_modules. Run npm install in frontend first.')
+const compiler = findCompiler()
+if (!compiler) {
+  console.error('openalgo-script is not in frontend/node_modules or the skill cache. Run validate.mjs once, which fetches it.')
   process.exit(2)
 }
-const engine = await import(pathToFileURL(ENTRY).href)
+const engine = await import(pathToFileURL(entryPoint(compiler)).href)
 
 const timezone = flag('timezone', 'Asia/Kolkata')
 const session = flag('session', '09:15-15:30')

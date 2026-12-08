@@ -321,9 +321,9 @@ describe('a leg naming a strike the picker does not list', () => {
     const offered = (await screen.findAllByRole('option')).map((o) => o.textContent)
 
     expect(offered).toContain('OTM12')
-    expect(offered).toContain('OTM25')
+    expect(offered).toContain('OTM50')
     expect(offered).toContain('ITM8')
-    expect(offered).not.toContain('OTM26')
+    expect(offered).not.toContain('OTM51')
   })
 
   it('keeps an offset outside the contract visible rather than dropping it', async () => {

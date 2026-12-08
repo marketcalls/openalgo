@@ -44,14 +44,16 @@
  *   apply to one route and not another. Paste is the one that matters most: a
  *   screenshot arrives on the clipboard, not as a file on disk.
  * - **A refusal happens here when the browser can already tell**, which is
- *   count and size. What a file *is* stays the server's decision, because it
- *   reads the bytes and this can only read what the operating system guessed.
- * - **Attaching is withheld from a model that cannot see**, with the reason in
- *   the menu naming the model. See `lib/agent/useVisionCapable.ts` for why that
+ *   count, size and an image's signature. What a file *is* stays the server's
+ *   decision, because it reads the bytes and this can only read what the
+ *   operating system guessed.
+ * - **An image is refused on a model that cannot see**, with the reason in the
+ *   menu naming the model. A text, Word, Excel or zip file needs no vision and
+ *   attaches on any model. See `lib/agent/useVisionCapable.ts` for why that
  *   answer is assembled rather than read off the model row.
  */
 
-import { Camera, Globe, Loader2, Paperclip, Plus, Send, Square } from 'lucide-react'
+import { Camera, Globe, ListPlus, Loader2, Paperclip, Plus, Send, Square } from 'lucide-react'
 import type { ChangeEvent, ClipboardEvent, DragEvent, ReactNode } from 'react'
 import {
   type KeyboardEvent,
@@ -82,6 +84,8 @@ import {
   rejectReason,
 } from '@/lib/agent/attachments'
 import { subscribeComposerPrefill } from '@/lib/agent/composer'
+import { type CommandHandler, composerCommand } from '@/lib/agent/composerCommands'
+import { asTyped, insertIntoBox, pastedText } from '@/lib/agent/pastedText'
 import { useVisionCapable } from '@/lib/agent/useVisionCapable'
 import { cn } from '@/lib/utils'
 import { AttachmentChip } from './AttachmentChip'
@@ -102,6 +106,19 @@ export interface ComposerProps {
   onSend: (text: string, turn: ComposerTurn) => void
   /** Called when the operator stops a running turn. */
   onStop: () => void
+  /**
+   * Called instead of `onSend` while a turn runs, with a message to send once
+   * it ends. Without it nothing can be sent until the turn ends. Files do not
+   * wait.
+   */
+  onQueue?: (text: string, turn: Omit<ComposerTurn, 'attachments'>) => void
+  /** A message kept while a turn runs goes into that turn, as an engine takes it. */
+  steers?: boolean
+  /**
+   * Runs a bare `/compact` or `/context` instead of sending it. Without it
+   * they are sent as typed.
+   */
+  onCommand?: CommandHandler
   /** True while a turn is streaming. The button becomes stop. */
   running: boolean
   /** Blocks sending entirely, for a surface that is not ready to run a turn. */
@@ -141,9 +158,14 @@ export interface ComposerProps {
   onCaptureChart?: () => Promise<File | null>
 }
 
+const FILES_DO_NOT_WAIT = 'Files cannot wait for the answer. Send them once it ends.'
+
 export function Composer({
   onSend,
   onStop,
+  onQueue,
+  steers = false,
+  onCommand,
   running,
   controls,
   canOrder = true,
@@ -165,6 +187,7 @@ export function Composer({
   // first still counts what the first added.
   const attachmentsRef = useRef<AgentAttachment[]>(attachments)
   const [attachError, setAttachError] = useState<string | null>(null)
+  const [commandRefusal, setCommandRefusal] = useState<string | null>(null)
   const [webSearch, setWebSearch] = useState(true)
 
   // A drag entering a child fires dragleave on the parent, so the highlight is
@@ -172,9 +195,10 @@ export function Composer({
   const dragDepthRef = useRef(0)
   const [dragging, setDragging] = useState(false)
 
-  const { canSee, label } = useVisionCapable(modelId)
-  const visionRefusal = label
-    ? `${label} cannot read images. Pick a model that supports vision to attach a file.`
+  const { canSee, canReadPdf, label } = useVisionCapable(modelId)
+  const pdfRefusal = `${label || 'This model'} cannot read PDF files. Pick a model that reads them to attach one.`
+  const imageRefusal = label
+    ? `${label} cannot read images. Pick a model that supports vision to attach one.`
     : 'This model cannot read images.'
 
   const total = useMemo(() => attachmentTotal(attachments), [attachments])
@@ -194,6 +218,7 @@ export function Composer({
 
   const handleInput = useCallback(() => {
     resize()
+    setCommandRefusal(null)
     const filled = (textareaRef.current?.value ?? '').trim().length > 0
     if (filled !== hasTextRef.current) {
       hasTextRef.current = filled
@@ -211,10 +236,6 @@ export function Composer({
   const addFiles = useCallback(
     async (incoming: File[]) => {
       if (incoming.length === 0) return
-      if (!canSee) {
-        setAttachError(visionRefusal)
-        return
-      }
       const accepted: AgentAttachment[] = []
       let refusal: string | null = null
       for (const file of incoming) {
@@ -224,7 +245,16 @@ export function Composer({
           break
         }
         try {
-          accepted.push(await readAttachment(file))
+          const item = await readAttachment(file)
+          if (item.kind === 'image' && !canSee) {
+            refusal = imageRefusal
+            break
+          }
+          if (item.kind === 'pdf' && !canReadPdf) {
+            refusal = pdfRefusal
+            break
+          }
+          accepted.push(item)
         } catch (cause) {
           refusal = cause instanceof Error ? cause.message : 'That file could not be read.'
           break
@@ -237,7 +267,7 @@ export function Composer({
       }
       setAttachError(refusal)
     },
-    [canSee, visionRefusal]
+    [canSee, canReadPdf, imageRefusal, pdfRefusal]
   )
 
   const removeAttachment = useCallback((id: string) => {
@@ -248,9 +278,24 @@ export function Composer({
 
   const submit = useCallback(() => {
     const element = textareaRef.current
-    if (!element || running || disabled) return
+    if (!element || disabled || (running && !onQueue)) return
     const text = element.value.trim()
     if (!text) return
+    const command = attachmentsRef.current.length === 0 ? composerCommand(text) : null
+    if (onCommand && command) {
+      const refusal = onCommand(command)
+      setCommandRefusal(refusal)
+      if (refusal !== null) return
+      element.value = ''
+      hasTextRef.current = false
+      setHasText(false)
+      resize()
+      return
+    }
+    if (running && attachmentsRef.current.length > 0) {
+      setAttachError(FILES_DO_NOT_WAIT)
+      return
+    }
 
     const carried = attachmentsRef.current
     element.value = ''
@@ -260,8 +305,9 @@ export function Composer({
     setAttachments([])
     setAttachError(null)
     resize()
-    onSend(text, { attachments: carried, webSearch })
-  }, [disabled, onSend, resize, running, webSearch])
+    if (running) onQueue?.(text, { webSearch })
+    else onSend(text, { attachments: carried, webSearch })
+  }, [disabled, onCommand, onQueue, onSend, resize, running, webSearch])
 
   useEffect(
     () =>
@@ -294,21 +340,29 @@ export function Composer({
   )
 
   /**
-   * A pasted file becomes an attachment rather than text.
+   * A pasted file becomes an attachment rather than text, and pasted words come
+   * in without the blank lines a browser adds around a copied block.
    *
-   * The default is prevented only when there is a file, so pasting words still
-   * pastes words. A screenshot on the clipboard often carries a filename
-   * alongside it, and letting the default run would drop that name into the
-   * message as well as attaching the image.
+   * A screenshot on the clipboard often carries a filename alongside it, and
+   * letting the default run would drop that name into the message as well as
+   * attaching the image. Words with nothing to trim paste as the browser would.
    */
   const handlePaste = useCallback(
     (event: ClipboardEvent<HTMLTextAreaElement>) => {
       const files = filesFrom(event.clipboardData)
-      if (files.length === 0) return
+      if (files.length > 0) {
+        event.preventDefault()
+        void addFiles(files)
+        return
+      }
+      const raw = event.clipboardData?.getData('text/plain') ?? ''
+      const words = pastedText(raw)
+      if (words === asTyped(raw)) return
       event.preventDefault()
-      void addFiles(files)
+      insertIntoBox(event.currentTarget, words)
+      handleInput()
     },
-    [addFiles]
+    [addFiles, handleInput]
   )
 
   const handleDragEnter = useCallback((event: DragEvent<HTMLDivElement>) => {
@@ -437,7 +491,6 @@ export function Composer({
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="min-w-[15rem]">
                 <DropdownMenuItem
-                  disabled={!canSee}
                   onSelect={() => fileInputRef.current?.click()}
                   className="text-xs"
                 >
@@ -458,7 +511,8 @@ export function Composer({
                 )}
                 {!canSee && (
                   <p className="px-2 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
-                    {visionRefusal}
+                    {imageRefusal} {canReadPdf ? 'PDF, text' : 'Text'}, Word, Excel and zip files
+                    still attach.
                   </p>
                 )}
                 <DropdownMenuSeparator />
@@ -477,29 +531,13 @@ export function Composer({
             </DropdownMenu>
             {controls}
           </div>
-          {running ? (
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="outline"
-              onClick={onStop}
-              aria-label="Stop the running turn"
-              title="Stop"
-            >
-              <Square className="h-3.5 w-3.5 fill-current" aria-hidden />
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              size="icon-sm"
-              onClick={submit}
-              disabled={disabled || !hasText}
-              aria-label="Send the message"
-              title="Send"
-            >
-              <Send className="h-3.5 w-3.5" aria-hidden />
-            </Button>
-          )}
+          <SendControls
+            running={running}
+            canQueue={Boolean(onQueue) && hasText}
+            canSend={!disabled && hasText}
+            onSubmit={submit}
+            onStop={onStop}
+          />
         </div>
       </div>
 
@@ -521,20 +559,87 @@ export function Composer({
           {attachError}
         </p>
       )}
+      {commandRefusal && (
+        <output className="block px-1 text-[11px] text-muted-foreground">{commandRefusal}</output>
+      )}
 
       <p className="px-1 text-[11px] text-muted-foreground">
         {running ? (
           <span className="inline-flex items-center gap-1.5">
             <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
-            Running. Stop ends the turn on the server, not just here.
+            {runningHint(Boolean(onQueue), steers)}
           </span>
-        ) : attachments.length > 0 && !hasText ? (
-          'A file is not a question. Say what you want done with it.'
         ) : (
-          'Enter to send, Shift and Enter for a new line.'
+          idleHint(attachments.length > 0, hasText)
         )}
         {!webSearch && <span className="ml-2">Web search is off for this conversation.</span>}
       </p>
+    </div>
+  )
+}
+
+function runningHint(queues: boolean, steers: boolean): string {
+  if (!queues) return 'Running. Stop ends the turn on the server, not just here.'
+  return steers
+    ? 'Running. Enter sends your message into this answer.'
+    : 'Running. Enter keeps your message for when it ends.'
+}
+
+function idleHint(hasFiles: boolean, hasText: boolean): string {
+  return hasFiles && !hasText
+    ? 'A file is not a question. Say what you want done with it.'
+    : 'Enter to send, Shift and Enter for a new line.'
+}
+
+interface SendControlsProps {
+  running: boolean
+  /** A running turn with text in the box that can wait for it. */
+  canQueue: boolean
+  canSend: boolean
+  onSubmit: () => void
+  onStop: () => void
+}
+
+/** Send when idle; Stop, and keep for later when there is text, while a turn runs. */
+function SendControls({ running, canQueue, canSend, onSubmit, onStop }: SendControlsProps) {
+  if (!running) {
+    return (
+      <Button
+        type="button"
+        size="icon-sm"
+        onClick={onSubmit}
+        disabled={!canSend}
+        aria-label="Send the message"
+        title="Send"
+      >
+        <Send className="h-3.5 w-3.5" aria-hidden />
+      </Button>
+    )
+  }
+  return (
+    <div className="flex shrink-0 items-center gap-1">
+      {canQueue && (
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="secondary"
+          onClick={onSubmit}
+          aria-label="Send after this answer"
+          title="Send after this answer"
+        >
+          <ListPlus className="h-3.5 w-3.5" aria-hidden />
+        </Button>
+      )}
+      <Button
+        type="button"
+        size="icon-sm"
+        variant="outline"
+        onClick={onStop}
+        aria-label="Stop the running turn"
+        title="Stop"
+      >
+        <Square className="h-3.5 w-3.5 fill-current" aria-hidden />
+      </Button>
     </div>
   )
 }
