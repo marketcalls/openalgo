@@ -1,7 +1,7 @@
 """OAuth sign-in for custom MCP connectors.
 
-A custom connector the trader saved without an ``Authorization`` header may
-sign in to its server: OpenAlgo finds the server's authorization server
+A custom connector the trader saved without a header that signs in (such as
+``Authorization`` or ``X-Api-Key``) may sign in to its server: OpenAlgo finds the server's authorization server
 (:mod:`~services.agent.mcp.oauth_discovery`), registers itself there (RFC
 7591), sends the browser to sign in with PKCE S256, a ``state`` and the RFC
 8707 ``resource``, and takes the code back on
@@ -15,8 +15,8 @@ Security invariants
 
 * A connector that never answers 401 is never asked anything new: no
   discovery, no registration, no header, nothing stored.
-* A connector with its own ``Authorization`` header never signs in, and a
-  bearer token never replaces a header the trader saved.
+* A connector with a header of its own that signs in never signs in here,
+  and a bearer token never replaces a header the trader saved.
 * A sign-in belongs to the browser session that started it. Its callback is
   accepted once, only from that session, only with the flow's ``state``
   (compared in constant time), single-valued parameters and, when present, the

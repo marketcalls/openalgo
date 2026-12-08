@@ -23,8 +23,8 @@ Security invariants
   moves ``config_rev`` and so retires the test that passed before it. A test
   result is recorded only against the revision it started on.
 * Deleting a row deletes every secret under its key, its OAuth sign-in
-  included. Changing a custom row's address, or saving an ``Authorization``
-  header for it, forgets its sign-in.
+  included. Changing a custom row's address, or saving a header for it that
+  signs in, forgets its sign-in.
 """
 
 from __future__ import annotations
@@ -52,6 +52,7 @@ from services.agent.mcp.registry import (
     SOURCE_BUILTIN,
     SOURCE_CUSTOM,
     SOURCE_MODULE,
+    is_credential_header,
     is_loopback_host,
 )
 from utils.logging import get_logger
@@ -765,7 +766,7 @@ def update_custom(
     saved = _strings(model.header_names)
     checked_headers = _check_headers(headers, saved=saved)
     if checked_url != (model.url or "") or any(
-        name.lower() == "authorization" for name in checked_headers
+        is_credential_header(name) for name in checked_headers
     ):
         _forget_sign_in(model.key)
 

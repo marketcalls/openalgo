@@ -16,8 +16,9 @@ Security invariants
   only while its last test passed against the address and headers saved now.
 * A connection test looks for an OAuth sign-in only after the connector's own
   server refused it with a 401 (or a 403 offering Bearer), and only for a
-  custom connector whose trader saved no ``Authorization`` header. A server
-  that answers is asked nothing more.
+  custom connector whose trader saved no header that signs in, such as
+  ``Authorization`` or ``X-Api-Key``. A server that answers is asked nothing
+  more.
 """
 
 from __future__ import annotations
@@ -416,7 +417,7 @@ def _signing_in(key: str) -> Connector:
     if not _signs_in(connector):
         raise StoreError(
             f"{connector.title} does not sign in from here. A connector you added signs in "
-            "when it has no Authorization header of your own.",
+            "only when none of its saved headers is a key or token.",
             409,
         )
     return connector

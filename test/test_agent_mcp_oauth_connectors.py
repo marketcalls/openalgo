@@ -1,0 +1,483 @@
+"""Connectors with and without an OAuth sign-in, through the settings routes and the client.
+
+Offline: every server is :class:`FakeOAuthServer` on 127.0.0.1, reached over
+real HTTP through the shared client. ``ag_mcp_server`` and ``ag_secret`` live
+in a scratch SQLite file per test.
+
+What is pinned, and why:
+
+* **A server that needs no sign-in works exactly as before.** It is never
+  asked for metadata, never sent an ``Authorization`` header, nothing is
+  registered and nothing new is stored; its test lists its tools.
+* **A server with a fixed key keeps it.** A connector whose saved header
+  signs in is never switched to OAuth: no discovery even when its server
+  answers 401 with OAuth metadata, and no bearer token over its own header.
+* **Only the server's own 401 starts a sign-in**, and the sign-in returns to
+  the browser session that started it.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from collections.abc import Iterator
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+import pytz
+from flask import Blueprint, Flask
+
+import blueprints.agent as agent_routes
+from limiter import limiter
+from services.agent.mcp import client as mcp_client
+from services.agent.mcp import modules as mcp_modules
+from services.agent.mcp import oauth, oauth_store, registry
+from utils.logging import redact_text
+
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load(name: str, path: Path) -> Any:
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+fakes = _load("fake_oauth_server", ROOT / "test" / "fixtures" / "mcp" / "fake_oauth_server.py")
+harness = _load("oauth_harness", ROOT / "test" / "fixtures" / "mcp" / "oauth_harness.py")
+
+KEY = harness.KEY
+ORIGIN = harness.ORIGIN
+MCP = "/agent/api/mcp"
+API_KEY = "k-Trader-Api-Key-Value-4417"
+OWN_TOKEN = "trader-Own-Bearer-Token-9982"
+SIGN_IN_ASKED = "Fal asks you to sign in. Press Sign in to continue."
+
+
+@pytest.fixture
+def db(monkeypatch, tmp_path) -> Iterator[Any]:
+    monkeypatch.setattr(mcp_modules, "loaded_modules", lambda: ())
+    monkeypatch.setenv("HOST_SERVER", ORIGIN)
+    with harness.scratch_db(monkeypatch, tmp_path) as engine:
+        yield engine
+
+
+def _app() -> Flask:
+    app = Flask(__name__)
+    app.config.update(TESTING=True, SECRET_KEY="mcp-oauth-tests", PROPAGATE_EXCEPTIONS=True)
+    app.register_blueprint(agent_routes.agent_bp)
+    auth_stub = Blueprint("auth", __name__)
+    auth_stub.add_url_rule("/login", "login", lambda: "login")
+    app.register_blueprint(auth_stub)
+    return app
+
+
+def _browser(app: Flask) -> Any:
+    browser = app.test_client()
+    with browser.session_transaction() as cookie:
+        cookie["logged_in"] = True
+        cookie["user"] = "mcp-oauth-tests"
+        cookie["login_time"] = datetime.now(pytz.timezone("Asia/Kolkata")).isoformat()
+    return browser
+
+
+@pytest.fixture
+def app(monkeypatch, db) -> Flask:
+    monkeypatch.setattr(limiter, "enabled", False)
+    return _app()
+
+
+@pytest.fixture
+def browser(app) -> Any:
+    return _browser(app)
+
+
+def ask(browser: Any, method: str, path: str, body: Any = None) -> tuple[int, dict[str, Any]]:
+    response = browser.open(path, method=method, json=body, headers={"Origin": ORIGIN})
+    text = response.get_data(as_text=True)
+    return response.status_code, (json.loads(text) if text else {})
+
+
+def add(browser: Any, url: str, headers: dict[str, str] | None = None) -> dict[str, Any]:
+    status, body = ask(
+        browser,
+        "POST",
+        f"{MCP}/servers",
+        {"key": KEY, "title": "Fal", "url": url, "headers": headers or {}},
+    )
+    assert status == 201, body
+    return body["data"]
+
+
+def run_check(browser: Any) -> dict[str, Any]:
+    status, body = ask(browser, "POST", f"{MCP}/test", {"server": KEY})
+    assert status == 200, body
+    return body["results"][0]
+
+
+def row(browser: Any) -> dict[str, Any]:
+    status, body = ask(browser, "GET", MCP)
+    assert status == 200
+    return next(server for server in body["servers"] if server["key"] == KEY)
+
+
+def sign_in(browser: Any, fake: Any) -> tuple[dict[str, Any], str]:
+    status, body = ask(browser, "POST", f"{MCP}/servers/{KEY}/sign-in")
+    assert status == 200, body
+    started = body["data"]
+    location = fake.authorize(started["authorization_url"])
+    assert location.startswith(f"{ORIGIN}{oauth.CALLBACK_PATH}?")
+    return started, location[len(ORIGIN) :]
+
+
+# ---------------------------------------------------------------------------
+# Without OAuth
+# ---------------------------------------------------------------------------
+
+
+def test_a_server_that_needs_no_sign_in_works_exactly_as_before(browser) -> None:
+    with fakes.FakeOAuthServer(oauth=False, metadata=True) as fake:
+        add(browser, fake.url)
+        result = run_check(browser)
+        assert result["ok"] is True
+        assert result["tool_count"] == 2
+        assert result["message"] == "Connected to Fal. It offers 2 tools."
+        client = mcp_client.get_client(KEY)
+        assert client is not None
+        assert client.call_tool("list_models", {}).text == "done"
+
+        assert fake.well_known_requests() == []
+        assert fake.authorization_headers() == []
+        assert set(fake.paths()) == {"/mcp"}
+        assert fake.counts["register"] == 0
+        assert harness.sign_in_rows() == []
+        assert row(browser)["oauth"] == {"state": "none"}
+
+
+def test_a_firewalls_403_starts_no_discovery(browser) -> None:
+    with fakes.FakeOAuthServer(oauth=False, metadata=True, refuse_status=403) as fake:
+        fake.api_key = "a-key-nobody-sends"
+        fake.metadata = False
+        add(browser, fake.url)
+        result = run_check(browser)
+        assert result["ok"] is False
+        assert result["message"] != SIGN_IN_ASKED
+        assert fake.well_known_requests() == []
+        assert harness.sign_in_rows() == []
+
+
+def test_a_server_with_an_api_key_header_works_as_before(browser) -> None:
+    with fakes.FakeOAuthServer(oauth=False, metadata=True, api_key=API_KEY) as fake:
+        add(browser, fake.url, {"X-Api-Key": API_KEY})
+        result = run_check(browser)
+        assert result["ok"] is True and result["tool_count"] == 2
+        assert fake.well_known_requests() == []
+        assert fake.authorization_headers() == []
+        assert harness.sign_in_rows() == []
+        assert row(browser)["oauth"] is None
+
+
+def test_a_refused_api_key_is_never_turned_into_a_sign_in(browser) -> None:
+    with fakes.FakeOAuthServer(oauth=False, metadata=True, api_key=API_KEY) as fake:
+        add(browser, fake.url, {"X-Api-Key": "k-Wrong-Value-0000"})
+        result = run_check(browser)
+        assert result["ok"] is False
+        assert result["message"] != SIGN_IN_ASKED
+        assert "refused the request" in result["message"]
+        assert fake.well_known_requests() == []
+        assert harness.sign_in_rows() == []
+        assert row(browser)["oauth"] is None
+        status, body = ask(browser, "POST", f"{MCP}/servers/{KEY}/sign-in")
+        assert status == 409
+        assert fake.counts["register"] == 0
+
+
+def test_a_bearer_token_never_replaces_the_traders_own_authorization_header(browser) -> None:
+    with fakes.FakeOAuthServer() as fake:
+        add(browser, fake.url, {"Authorization": f"Bearer {OWN_TOKEN}"})
+        result = run_check(browser)
+        assert result["ok"] is False
+        assert result["message"] != SIGN_IN_ASKED
+        assert fake.well_known_requests() == []
+        assert fake.authorization_headers() == [f"Bearer {OWN_TOKEN}"]
+        assert harness.sign_in_rows() == []
+        assert row(browser)["oauth"] is None
+
+
+def test_the_client_never_adds_a_bearer_over_a_saved_authorization_header(db) -> None:
+    sent: list[dict[str, str]] = []
+
+    def post(url, headers, body, timeout, *, budget_s=None):
+        sent.append(dict(headers))
+        raise mcp_client.httpx.ConnectError("offline")
+
+    spec = registry.McpServerSpec(
+        key=KEY, title="Fal", url="https://mcp.example.com/mcp", description="", use_for=""
+    )
+    client = mcp_client.McpClient(
+        spec,
+        post=post,
+        headers=lambda: {"Authorization": f"Bearer {OWN_TOKEN}"},
+        sign_in=mcp_client.SignIn(token=lambda: "at-oauth-token", refused=lambda sent: "unknown"),
+    )
+    client.check()
+    assert sent and all(h["Authorization"] == f"Bearer {OWN_TOKEN}" for h in sent)
+
+
+# ---------------------------------------------------------------------------
+# With OAuth
+# ---------------------------------------------------------------------------
+
+
+def test_signs_in_from_the_settings_page_and_the_test_then_lists_the_tools(browser) -> None:
+    with fakes.FakeOAuthServer() as fake:
+        add(browser, fake.url)
+        asked = run_check(browser)
+        assert asked["ok"] is False
+        assert asked["message"] == SIGN_IN_ASKED
+        assert fake.well_known_requests()
+        assert row(browser)["oauth"] == {"state": "needs_sign_in"}
+
+        started, callback = sign_in(browser, fake)
+        assert started["state"] == "waiting"
+        page = browser.get(callback)
+        assert page.status_code == 200
+        assert page.get_data(as_text=True) == oauth.SIGNED_IN_PAGE
+        assert page.headers["Cache-Control"] == "no-store"
+        assert page.headers["Referrer-Policy"] == "no-referrer"
+        assert page.mimetype == "text/plain"
+
+        status, body = ask(browser, "GET", f"{MCP}/servers/{KEY}/sign-in/{started['flow_id']}")
+        assert status == 200 and body["data"]["state"] == "succeeded"
+        assert body["data"]["authorization_url"] is None
+        assert row(browser)["oauth"] == {"state": "signed_in"}
+
+        result = run_check(browser)
+        assert result["ok"] is True and result["tool_count"] == 2
+        assert fake.bearers_seen[-1] in fake.live_access_tokens()
+        listing = json.dumps(ask(browser, "GET", MCP)[1])
+        record = oauth_store.load(KEY, fake.url)
+        assert record is not None and record.tokens is not None
+        assert record.tokens.access not in listing
+        assert str(record.tokens.refresh) not in listing
+
+
+def test_signs_out_revokes_and_needs_a_sign_in_again(browser) -> None:
+    with fakes.FakeOAuthServer() as fake:
+        add(browser, fake.url)
+        run_check(browser)
+        _, callback = sign_in(browser, fake)
+        assert browser.get(callback).status_code == 200
+        status, body = ask(browser, "POST", f"{MCP}/servers/{KEY}/sign-out")
+        assert status == 200
+        assert body["data"]["oauth"] == {"state": "needs_sign_in"}
+        assert fake.counts["revoke"] == 1
+        client = mcp_client.get_client(KEY)
+        assert client is not None
+        failures = client.breaker_snapshot()["failures"]
+        calls = len(fake.paths("POST"))
+        with pytest.raises(mcp_client.McpSignInNeeded):
+            client.call_tool("list_models", {})
+        assert client.breaker_snapshot()["failures"] == failures
+        assert len(fake.paths("POST")) == calls
+
+
+def test_the_callback_needs_the_session_that_started_the_sign_in(app, browser) -> None:
+    with fakes.FakeOAuthServer() as fake:
+        add(browser, fake.url)
+        run_check(browser)
+        _, callback = sign_in(browser, fake)
+        stranger = _browser(app)
+        page = stranger.get(callback)
+        assert page.status_code == 400
+        assert page.get_data(as_text=True) == oauth.INVALID_CALLBACK
+        logged_out = app.test_client()
+        assert logged_out.get(callback).status_code == 302
+        assert fake.counts["token"] == 0
+        assert browser.get(callback).status_code == 200
+
+
+def test_the_callback_page_never_shows_the_code_or_the_servers_words(browser) -> None:
+    with fakes.FakeOAuthServer(deny=True) as fake:
+        add(browser, fake.url)
+        run_check(browser)
+        _, callback = sign_in(browser, fake)
+        page = browser.get(f"{callback}&error_description=secret%20words")
+        text = page.get_data(as_text=True)
+        assert page.status_code == 400
+        assert text == "Sign-in was not approved. You can close this tab."
+
+
+def test_a_browser_at_another_address_is_told_where_to_open_openalgo(monkeypatch, browser) -> None:
+    monkeypatch.setenv("HOST_SERVER", "https://openalgo.example")
+    with fakes.FakeOAuthServer() as fake:
+        add(browser, fake.url)
+        run_check(browser)
+        status, body = ask(browser, "POST", f"{MCP}/servers/{KEY}/sign-in")
+        assert status == 409
+        assert "https://openalgo.example" in body["message"]
+        assert fake.counts["register"] == 0
+
+
+def test_a_sign_in_cannot_return_over_plain_http_off_this_computer(monkeypatch, browser) -> None:
+    monkeypatch.setenv("HOST_SERVER", "http://192.168.1.20:5000")
+    with fakes.FakeOAuthServer() as fake:
+        add(browser, fake.url)
+        run_check(browser)
+        response = browser.post(f"{MCP}/servers/{KEY}/sign-in")
+        assert response.status_code == 409
+        assert "HOST_SERVER" in response.get_json()["message"]
+        assert fake.counts["register"] == 0
+
+
+def test_a_refused_token_is_renewed_once_and_the_call_sent_again(browser) -> None:
+    with fakes.FakeOAuthServer() as fake:
+        add(browser, fake.url)
+        run_check(browser)
+        _, callback = sign_in(browser, fake)
+        assert browser.get(callback).status_code == 200
+        client = mcp_client.get_client(KEY)
+        assert client is not None
+        fake.expire_access_tokens()
+        assert client.call_tool("list_models", {}).text == "done"
+        assert fake.counts["refresh"] == 1
+        assert client.breaker_snapshot()["failures"] == 0
+
+        fake.expire_access_tokens()
+        fake.refresh_status = 400
+        fake.refresh_error = "invalid_grant"
+        oauth.reset()
+        with pytest.raises(mcp_client.McpSignInNeeded):
+            client.call_tool("list_models", {})
+        assert row(browser)["oauth"] == {"state": "needs_sign_in"}
+
+
+def test_a_token_refused_right_after_renewal_asks_for_a_sign_in(browser) -> None:
+    with fakes.FakeOAuthServer() as fake:
+        add(browser, fake.url)
+        run_check(browser)
+        _, callback = sign_in(browser, fake)
+        assert browser.get(callback).status_code == 200
+        client = mcp_client.get_client(KEY)
+        assert client is not None
+        fake.expire_access_tokens()
+        real_issue = fake._issue
+
+        def issue_dead(client_id: str) -> dict[str, Any]:
+            answer = real_issue(client_id)
+            fake.expire_access_tokens()
+            return answer
+
+        fake._issue = issue_dead
+        with pytest.raises(mcp_client.McpSignInNeeded):
+            client.call_tool("list_models", {})
+        assert fake.counts["refresh"] == 1
+
+
+def test_editing_the_address_forgets_the_sign_in(browser) -> None:
+    with fakes.FakeOAuthServer() as fake:
+        add(browser, fake.url)
+        run_check(browser)
+        _, callback = sign_in(browser, fake)
+        assert browser.get(callback).status_code == 200
+        status, _ = ask(
+            browser,
+            "PUT",
+            f"{MCP}/servers/{KEY}",
+            {"title": "Fal", "url": fake.url.replace("/mcp", "/v2/mcp"), "headers": {}},
+        )
+        assert status == 200
+        assert harness.sign_in_rows() == []
+
+
+def test_saving_a_key_header_forgets_the_sign_in(browser) -> None:
+    with fakes.FakeOAuthServer() as fake:
+        add(browser, fake.url)
+        run_check(browser)
+        _, callback = sign_in(browser, fake)
+        assert browser.get(callback).status_code == 200
+        status, body = ask(
+            browser,
+            "PUT",
+            f"{MCP}/servers/{KEY}",
+            {"title": "Fal", "url": fake.url, "headers": {"X-Api-Key": API_KEY}},
+        )
+        assert status == 200 and body["data"]["oauth"] is None
+        assert harness.sign_in_rows() == []
+
+
+def test_deleting_the_connector_deletes_its_sign_in(browser) -> None:
+    with fakes.FakeOAuthServer() as fake:
+        add(browser, fake.url)
+        run_check(browser)
+        _, callback = sign_in(browser, fake)
+        assert browser.get(callback).status_code == 200
+        assert ask(browser, "DELETE", f"{MCP}/servers/{KEY}")[0] == 200
+        assert harness.sign_in_rows() == []
+
+
+def test_a_server_with_a_plain_header_may_still_sign_in(browser) -> None:
+    with fakes.FakeOAuthServer() as fake:
+        add(browser, fake.url, {"X-Client-Version": "7"})
+        assert run_check(browser)["message"] == SIGN_IN_ASKED
+        _, callback = sign_in(browser, fake)
+        assert browser.get(callback).status_code == 200
+        assert run_check(browser)["ok"] is True
+
+
+def test_a_403_offering_bearer_starts_discovery(browser) -> None:
+    with fakes.FakeOAuthServer(refuse_status=403, challenge=False) as fake:
+        add(browser, fake.url)
+        result = run_check(browser)
+        assert result["ok"] is False
+        assert result["message"] == SIGN_IN_ASKED
+        assert fake.well_known_requests()
+
+
+def test_the_log_masks_the_callbacks_code_and_state() -> None:
+    line = f"GET {oauth.CALLBACK_PATH}?state=st-Value-123&code=cd-Value-456&iss=https%3A%2F%2Fa"
+    masked = redact_text(line)
+    assert "st-Value-123" not in masked
+    assert "cd-Value-456" not in masked
+
+
+def test_entra_is_signed_in_without_the_resource_parameter_it_refuses(db, monkeypatch) -> None:
+    tenant = "https://login.microsoftonline.com/tid/v2.0"
+    meta = oauth.AuthMetadata(
+        issuer=tenant,
+        authorization_endpoint="https://login.microsoftonline.com/tid/oauth2/v2.0/authorize",
+        token_endpoint="https://login.microsoftonline.com/tid/oauth2/v2.0/token",
+        registration_endpoint="https://login.microsoftonline.com/tid/register",
+        resource="https://mcp.example.com/mcp",
+        source="protected-resource",
+        scopes=("api://corp-mcp/access_as_user",),
+    )
+    forms: list[dict[str, str]] = []
+    monkeypatch.setattr(oauth, "_challenge", lambda url: None)
+    monkeypatch.setattr(oauth.oauth_discovery, "discover", lambda url, challenge: meta)
+    monkeypatch.setattr(
+        oauth.oauth_http,
+        "post_json",
+        lambda url, body, **_: oauth.oauth_http.Answer(201, {"client_id": "entra-client"}),
+    )
+
+    def post_form(url, fields, *, authorization=None):
+        forms.append(dict(fields))
+        return oauth.oauth_http.Answer(200, {"access_token": "at-entra", "expires_in": 3600})
+
+    monkeypatch.setattr(oauth.oauth_http, "post_form", post_form)
+    started = oauth.start(KEY, meta.resource, owner="o", origin=ORIGIN)
+    assert "resource=" not in started["authorization_url"]
+    state = started["authorization_url"].split("state=")[1].split("&")[0]
+    assert oauth.callback("o", {"state": [state], "code": ["c"]})[0] == 200
+    assert "resource" not in forms[0]
