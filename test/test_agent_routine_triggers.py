@@ -553,6 +553,25 @@ class TestWaitingRuns:
         assert statuses.count("started") == 2
         assert "waiting" not in statuses
 
+    def test_skipped_deliveries_never_trim_away_the_run_still_answering(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(agent_db, "ROUTINE_RUNS_KEPT", 2)
+        routine, _ = made("event", event={"on": "order_rejected"})
+        tried = agent_db.claim_routine_run(
+            routine, USER, routines.utcnow(), "waiting", source="manual"
+        )
+        assert tried is not None
+        chat = bot_tests.conversation()
+        agent_db.settle_routine_run(tried, routine, "started", conversation_id=chat)
+        monkeypatch.setattr(live_turns, "busy", lambda *_args: True)
+
+        for n in range(3):
+            assert routine_calls.on_event(rejected(orderid=f"B{n}")) == 0
+
+        assert agent_db.routine_last_chat(routine) == chat
+        assert [run["status"] for run in runs(routine)].count("started") == 1
+
     def test_a_delivery_read_before_the_last_run_started_finds_it_answering(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -4684,9 +4684,15 @@ def _trim_runs(routine_id: int) -> None:
         if kept is None:
             return
         counted_since = datetime.now(UTC).replace(tzinfo=None) - CALL_LIMIT_WINDOW
+        last_started = (
+            db_session.query(func.max(AgRoutineRun.id))
+            .filter(AgRoutineRun.routine_id == routine_id, AgRoutineRun.status == "started")
+            .scalar()
+        )
         db_session.query(AgRoutineRun).filter(
             AgRoutineRun.routine_id == routine_id,
             AgRoutineRun.id <= kept,
+            AgRoutineRun.id != (last_started or 0),
             AgRoutineRun.status.notin_(OPEN_RUN_STATUSES),
             or_(
                 AgRoutineRun.status == "skipped",
