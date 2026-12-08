@@ -516,7 +516,9 @@ class TestAgainstTheNseFake:
         assert headers["Mcp-Session-Id"]
         assert "Mcp-Session-Id" not in init["headers"]
 
-    def test_a_hanging_server_costs_one_deadline_once(self, monkeypatch, client, transport):
+    def test_a_hanging_tool_is_sent_once_and_never_pauses_the_server(
+        self, monkeypatch, client, transport
+    ):
         real = registry._load_connectors
 
         def quick():
@@ -556,12 +558,14 @@ class TestAgainstTheNseFake:
 
             row = listing(client)["nse_cm_market"]
 
-        assert first["ok"] is False and first["error"] == "timed_out"
+        for answer in (first, second):
+            assert answer["ok"] is False and answer["error"] == "no_answer"
+            assert "may still be running" in answer["message"]
+            assert "paused" not in json.dumps(answer)
         assert waited <= 1.5 + 1.0
-        assert second["ok"] is False and second["error"] == "paused"
-        assert answered < 0.5
-        assert fake.calls() == ["cm_get_stock_quote"]
-        assert row["status"] == "unavailable"
+        assert answered <= 1.5 + 1.0
+        assert fake.calls() == ["cm_get_stock_quote", "cm_get_stock_quote"]
+        assert row["status"] == "available"
         assert_trader_safe(row["status_message"])
         assert_trader_safe(first["message"])
 
@@ -1448,7 +1452,7 @@ class TestTheRealTransport:
             yield fake
 
     @pytest.mark.parametrize("mode", ["hang", "drip"])
-    def test_a_server_that_never_finishes_costs_one_deadline_once(self, local, mode):
+    def test_a_tool_that_never_finishes_costs_its_deadline_and_is_sent_once(self, local, mode):
         local.mode = mode
         kit = toolkit()
         kit.list_mcp_tools("acme")
@@ -1461,11 +1465,12 @@ class TestTheRealTransport:
         second = unwrap(kit.call_mcp_tool("acme", "search_notes", {"query": "SBIN"}))
         answered = time.monotonic() - started
 
-        assert first["ok"] is False and first["error"] == "timed_out"
-        assert waited <= TIGHT["call_deadline_s"] + 1.0
-        assert second["ok"] is False and second["error"] == "paused"
-        assert answered < 0.5
-        assert local.calls() == ["search_notes"]
+        for answer in (first, second):
+            assert answer["ok"] is False and answer["error"] == "no_answer"
+            assert "Do not call this tool again" in answer["next_step"]
+        assert TIGHT["call_deadline_s"] - 0.5 <= waited <= TIGHT["call_deadline_s"] + 1.0
+        assert answered <= TIGHT["call_deadline_s"] + 1.0
+        assert local.calls() == ["search_notes", "search_notes"]
 
     def test_a_reply_too_large_is_refused_while_it_arrives(self, monkeypatch, local):
         monkeypatch.setattr(mcp_client, "MAX_RESPONSE_BYTES", 300)
@@ -1489,7 +1494,7 @@ from utils import real_threading
 
 real_threading.start_hub_worker()
 
-from services.agent.mcp.client import McpCircuitOpen, McpClient, McpTimedOut
+from services.agent.mcp.client import McpClient, McpUnanswered
 from services.agent.mcp.registry import McpServerSpec
 
 spec = McpServerSpec(
@@ -1539,16 +1544,16 @@ green.kill()
 inside = [start] + [t for t in ticks if start <= t <= end] + [end]
 gap = max(b - a for a, b in zip(inside, inside[1:]))
 assert not thread.is_alive(), "the agent thread is still waiting"
-assert box["first"][0] == McpTimedOut.__name__, box
-assert box["first"][1] <= 1.5 + 1.5, box
-assert box["second"][0] == McpCircuitOpen.__name__ and box["second"][1] < 0.5, box
+for label in ("first", "second"):
+    assert box[label][0] == McpUnanswered.__name__, box
+    assert box[label][1] <= 1.5 + 1.5, box
 assert gap < 0.5, f"the hub stalled for {gap:.2f}s"
 print("OK")
 """
 
 
 @requires_eventlet
-def test_under_eventlet_a_dripping_server_holds_the_agent_one_deadline(tmp_path):
+def test_under_eventlet_a_dripping_server_holds_the_agent_one_deadline_a_call(tmp_path):
     import os
     import subprocess
 

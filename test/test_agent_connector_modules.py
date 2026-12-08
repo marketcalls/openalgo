@@ -39,7 +39,7 @@ from typing import Any
 import pytest
 
 from services.agent.mcp import modules
-from services.agent.mcp.client import McpClient, McpTimedOut, McpToolError
+from services.agent.mcp.client import McpClient, McpToolError, McpUnanswered
 from services.agent.mcp.modules import ModuleInvalid, validate_module
 from services.agent.mcp.registry import McpServerSpec
 
@@ -1435,7 +1435,7 @@ class TestCheckScript:
             ok, report = run_check(root, fake)
             elapsed = time.monotonic() - started
         assert not ok
-        assert "FAIL  get_fundamentals" in report and "took too long" in report
+        assert "FAIL  get_fundamentals" in report and "did not answer within" in report
         assert elapsed < 2 * limits["call_deadline_s"] + 3
 
     def test_a_redirect_is_not_followed(self, vendor_root):
@@ -1601,7 +1601,7 @@ def test_the_fake_server_closes_its_threads():
                 nse.servers[0].spec_kwargs(), read_timeout_s=0.5, call_deadline_s=1, max_retries=0
             )
         )
-        with pytest.raises(McpTimedOut):
+        with pytest.raises(McpUnanswered):
             McpClient(spec, post=fake.post).call_tool("get_52_week_high_low", {"symbol": "INFY"})
     left = [
         t for t in threading.enumerate() if t.ident not in before and t.name == "fake-mcp-server"

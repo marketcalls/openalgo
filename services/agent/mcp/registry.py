@@ -49,6 +49,8 @@ logger = get_logger(__name__)
 
 __all__ = [
     "CACHE_TTL_S",
+    "CUSTOM_CALL_DEADLINE_S",
+    "LIST_DEADLINE_S",
     "SOURCE_BUILTIN",
     "SOURCE_CUSTOM",
     "SOURCE_MODULE",
@@ -91,6 +93,14 @@ CACHE_TTL_S = 30.0
 #: Seconds a caller waits for a load another caller started before loading
 #: itself. The load is a short database read, so this only guards a stuck one.
 FLIGHT_WAIT_S = 10.0
+
+#: Seconds one tool call on a connector the trader added may take, its session
+#: start included. A tool that renders an image or a video can take minutes.
+CUSTOM_CALL_DEADLINE_S = 120.0
+
+#: Most seconds a tool listing, a session start or a connection test may take,
+#: however long a tool call may.
+LIST_DEADLINE_S = 25.0
 
 
 _CREDENTIAL_HEADER = re.compile(
@@ -138,13 +148,18 @@ class McpServerSpec:
         transport: Only :data:`TRANSPORT_STREAMABLE_HTTP` today.
         connect_timeout_s: Seconds to wait for a connection.
         read_timeout_s: Seconds to wait for each read once connected.
-        call_deadline_s: Wall-clock budget for one tool call, including a
-            session re-initialisation and the retry. A retry is not attempted
-            when it could not finish inside this.
-        max_retries: Extra attempts after a timeout or a 5xx. One at most is
-            sensible: a gateway that failed twice is not answering this minute.
-        breaker_threshold: Consecutive failed calls that pause the server. A
-            call that runs out its whole deadline pauses it at once.
+        call_deadline_s: Wall-clock budget for one tool call, its session
+            start included. The call waits for its answer until this runs out,
+            however long the server is silent. Listing tools and starting a
+            session get :attr:`list_deadline_s`.
+        max_retries: Extra attempts after a timeout, a transport error or a
+            5xx. One at most is sensible: a gateway that failed twice is not
+            answering this minute. A tool call is sent again only when it
+            never left this computer, because the server may run it twice.
+        breaker_threshold: Consecutive failed operations that pause the server.
+            A listing or session start that times out pauses it at once. A
+            tool call the server took and never answered does not count: a
+            slow tool is not a server that is down.
         breaker_cooldown_s: Seconds a paused server is answered "unavailable"
             without being called.
         tools_cache_ttl_s: Seconds the server's tool list is cached.
@@ -245,6 +260,11 @@ class McpServerSpec:
             )
         if not self.surfaces:
             raise ValueError(f"MCP server {self.key!r} names no surface")
+
+    @property
+    def list_deadline_s(self) -> float:
+        """Seconds a tool listing, a session start or a connection test may take."""
+        return min(LIST_DEADLINE_S, self.call_deadline_s)
 
     def offers(self, tool: str) -> bool:
         """Whether this server's allowlist and denylist let a tool through.
@@ -405,6 +425,7 @@ def _custom_connectors(rows: Any, taken: set[str], modules: Any) -> list[Connect
                 description=row.description,
                 use_for=row.use_for,
                 deny_tools=_hidden_at(modules, row.url),
+                call_deadline_s=CUSTOM_CALL_DEADLINE_S,
                 loopback_http=True,
                 header_names=row.header_names,
                 revision=row.config_rev,

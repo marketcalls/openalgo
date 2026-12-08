@@ -29,17 +29,23 @@ The NSE gateways this was first built against answered the same request in 0.3
 seconds, with a 504 after 10, or not at all for 40, from one minute to the next,
 and were removed from the registry for it. A server can behave that way, so:
 
-* every request carries the spec's own connect and read timeouts, and one tool
-  call is bounded by ``call_deadline_s`` across its retry and any session
-  re-initialisation;
-* a timeout, a transport error or a 5xx is retried at most ``max_retries``
-  times, and only while the deadline still has room for it;
+* every request carries the spec's own connect timeout. A tool listing and a
+  session start read with ``read_timeout_s`` and are bounded by
+  ``list_deadline_s``; a tool call waits for its answer, however long the
+  server is silent, until ``call_deadline_s`` runs out;
+* a timeout, a transport error or a 5xx on a listing or a session start is
+  retried at most ``max_retries`` times, and only while the deadline still has
+  room for it. A tool call is not idempotent: it is sent again only when it
+  provably never left this computer (a refused connection, a failed lookup, a
+  connect timeout). One the server may have received is never sent twice, and
+  the model is told the server may have run it (:class:`McpUnanswered`);
 * a per-server **circuit breaker** pauses a server after
-  ``breaker_threshold`` consecutive failed operations, or at once after one
-  that ran out its whole deadline, answers "unavailable" at once for
+  ``breaker_threshold`` consecutive failed operations, or at once after a
+  listing or session start that timed out, answers "unavailable" at once for
   ``breaker_cooldown_s``, then lets one call through to test it. So a server
-  that hangs costs one call deadline, once, and every turn after it is
-  answered straight away;
+  that hangs costs one deadline, once, and every turn after it is answered
+  straight away. A tool call the server took and did not answer in time is
+  not counted: a slow tool is not a server that is down;
 * a redirect is never followed, and counts as a refusal;
 * the tool list is cached for ``tools_cache_ttl_s`` and a failed fetch is
   remembered for ``negative_cache_ttl_s``.
@@ -90,6 +96,7 @@ from services.agent.mcp.registry import (
     registered_servers,
 )
 from utils import real_threading
+from utils.httpx_client import request_may_have_been_sent
 from utils.logging import get_logger
 from utils.thread_safe_cache import LockedTTLCache
 
@@ -106,6 +113,7 @@ __all__ = [
     "McpSignInNeeded",
     "McpTimedOut",
     "McpToolError",
+    "McpUnanswered",
     "McpUnreachable",
     "ServerCheck",
     "SignIn",
@@ -123,6 +131,8 @@ __all__ = [
 PROTOCOL_VERSION = "2025-06-18"
 
 _JSONRPC = "2.0"
+
+_TOOLS_CALL = "tools/call"
 
 #: Seconds the agent's thread waits for the hub past an attempt's own budget:
 #: room for the hub to schedule the request, never for the server.
@@ -242,14 +252,19 @@ class McpError(Exception):
         code: Stable short code the toolkit puts in its result.
         server: Key of the server the failure belongs to.
         detail: Technical detail for the log.
+        may_have_run: A tool call failed after the server may have received
+            it, so it may have run, and must not simply be sent again.
     """
 
     code = "mcp_error"
 
-    def __init__(self, message: str, *, server: str = "", detail: str = "") -> None:
+    def __init__(
+        self, message: str, *, server: str = "", detail: str = "", may_have_run: bool = False
+    ) -> None:
         super().__init__(message)
         self.server = server
         self.detail = detail
+        self.may_have_run = may_have_run
 
 
 class McpUnreachable(McpError):
@@ -276,6 +291,19 @@ class McpTimedOut(McpError):
     """The server accepted the connection but did not answer in time."""
 
     code = "timed_out"
+
+
+class McpUnanswered(McpError):
+    """A tool call reached the server and its answer did not come in time.
+
+    The server may still be running it, so it is never sent again. A slow tool
+    says nothing about whether the server is up, so the breaker is left alone.
+    """
+
+    code = "no_answer"
+
+    def __init__(self, message: str, *, server: str = "", detail: str = "") -> None:
+        super().__init__(message, server=server, detail=detail, may_have_run=True)
 
 
 class McpBusy(McpError):
@@ -370,7 +398,7 @@ class _ReplyTooLarge(Exception):
 
 
 class _Retryable(Exception):
-    """Internal: a failure worth one more attempt (timeout, transport, 5xx)."""
+    """Internal: a failure worth one more attempt, which a tool call never gets once sent."""
 
     def __init__(self, error: McpError) -> None:
         super().__init__(str(error))
@@ -804,7 +832,7 @@ class McpClient:
                 f"The tool {name} is not offered from {self.spec.title}.", server=self.spec.key
             )
         started = self._clock()
-        result = self._operation("tools/call", {"name": name, "arguments": dict(arguments)})
+        result = self._operation(_TOOLS_CALL, {"name": name, "arguments": dict(arguments)})
         if not isinstance(result, Mapping):
             raise self._protocol_error("answered a tool call in a shape this platform cannot read")
 
@@ -969,6 +997,12 @@ class McpClient:
                 self.spec.breaker_threshold,
             )
 
+    def _free_trial(self, trial: bool) -> None:
+        """Let the next operation be the half-open trial, the count left alone."""
+        if trial:
+            with self._lock:
+                self._breaker.probing = False
+
     # -- operations -------------------------------------------------------------
 
     def _operation(self, method: str, params: Mapping[str, Any], *, force: bool = False) -> Any:
@@ -993,9 +1027,17 @@ class McpClient:
             # This platform's hub could not send the request, so the server was
             # never asked. Neither an answer nor an outage: free the trial slot
             # and leave the count alone.
-            if trial:
-                with self._lock:
-                    self._breaker.probing = False
+            self._free_trial(trial)
+            raise
+        except McpUnanswered as exc:
+            self._free_trial(trial)
+            logger.warning(
+                "MCP %s %s was sent and not answered after %d ms, so it was not sent again: %s",
+                self.spec.key,
+                method,
+                int((self._clock() - started) * 1000),
+                exc.detail or exc.code,
+            )
             raise
         except McpError as exc:
             # A tool error or an unreadable answer still means the server is up,
@@ -1016,9 +1058,7 @@ class McpClient:
                 )
             raise
         except BaseException:
-            if trial:
-                with self._lock:
-                    self._breaker.probing = False
+            self._free_trial(trial)
             raise
         self._settle(True, trial)
         self._note_outage(None, answered=True)
@@ -1039,7 +1079,7 @@ class McpClient:
             McpError: Any other subclass.
         """
         sign_in = self._sign_in
-        call = self._new_call()
+        call = self._new_call(method)
         try:
             return self._in_session(method, params, call)
         except McpProtocolError as exc:
@@ -1052,7 +1092,7 @@ class McpClient:
                 raise
         with self._lock:
             self._session = _Session()
-        retry = self._new_call()
+        retry = self._new_call(method)
         try:
             return self._in_session(method, params, replace(retry, deadline=call.deadline))
         except McpProtocolError as exc:
@@ -1061,7 +1101,7 @@ class McpClient:
                 raise _sign_in_needed(self.spec) from None
             raise
 
-    def _new_call(self) -> _Call:
+    def _new_call(self, method: str) -> _Call:
         """Start an operation: its deadline, the header values read now, and the sign-in's token.
 
         Security invariant: a token is sent only when the trader saved no
@@ -1101,8 +1141,9 @@ class McpClient:
         for value in values.values():
             forms.update(_secret_forms(value))
         secrets = tuple(sorted(forms, key=len, reverse=True))
+        budget = self.spec.call_deadline_s if method == _TOOLS_CALL else self.spec.list_deadline_s
         return _Call(
-            deadline=self._clock() + self.spec.call_deadline_s,
+            deadline=self._clock() + budget,
             headers=values,
             secrets=secrets,
             bearer=bearer,
@@ -1136,6 +1177,7 @@ class McpClient:
         with self._lock:
             if self._session.initialized:
                 return self._session.session_id
+        call = replace(call, deadline=min(call.deadline, self._clock() + self.spec.list_deadline_s))
 
         request_id = next(self._ids)
         reply = self._send(
@@ -1187,6 +1229,7 @@ class McpClient:
             {"jsonrpc": _JSONRPC, "id": request_id, "method": method, "params": dict(params)},
             session_id,
             call,
+            once=method == _TOOLS_CALL,
         )
         if session_id and (
             reply.status == 404 or (reply.status == 400 and "session" in reply.text[:500].lower())
@@ -1195,13 +1238,18 @@ class McpClient:
         message = self._decode(reply, request_id, call)
         return self._result_of(message, method)
 
-    def _send(self, payload: Mapping[str, Any], session_id: str | None, call: _Call) -> _Reply:
+    def _send(
+        self, payload: Mapping[str, Any], session_id: str | None, call: _Call, *, once: bool = False
+    ) -> _Reply:
         """POST one message, retrying a timeout, transport error or 5xx once.
 
         Args:
             payload: The JSON-RPC message.
             session_id: The session header to send, if any.
             call: The operation's deadline and connector headers.
+            once: The message must not reach the server twice (a tool call):
+                it is sent again only when it never left, and it waits for its
+                answer until the deadline instead of ``read_timeout_s``.
 
         Returns:
             The reply, whose status is below 300.
@@ -1231,12 +1279,14 @@ class McpClient:
                 break
             if remaining <= 0:
                 break
+            short = min(self.spec.read_timeout_s, remaining)
             timeout = httpx.Timeout(
-                min(self.spec.read_timeout_s, remaining),
+                short,
                 connect=min(self.spec.connect_timeout_s, remaining),
+                read=remaining if once else short,
             )
             try:
-                return self._attempt(body, headers, timeout, remaining)
+                return self._attempt(body, headers, timeout, remaining, once=once)
             except _Retryable as retry:
                 last = retry.error
                 if attempt + 1 < attempts:
@@ -1249,7 +1299,13 @@ class McpClient:
         raise last or self._timed_out("deadline reached before the request was sent")
 
     def _attempt(
-        self, body: bytes, headers: Mapping[str, str], timeout: httpx.Timeout, budget_s: float
+        self,
+        body: bytes,
+        headers: Mapping[str, str],
+        timeout: httpx.Timeout,
+        budget_s: float,
+        *,
+        once: bool,
     ) -> _Reply:
         """One HTTP attempt, with every failure translated.
 
@@ -1258,9 +1314,15 @@ class McpClient:
             headers: Request headers.
             timeout: httpx timeouts for the attempt.
             budget_s: Seconds left before the operation's deadline.
+            once: See :meth:`_send`.
 
         Raises:
-            _Retryable: Timeout, transport error or 5xx.
+            _Retryable: Timeout, transport error or 5xx, when the message may
+                be sent again.
+            McpUnanswered: A ``once`` message reached the server and its answer
+                did not come in time.
+            McpUnreachable: A ``once`` message failed after it may have reached
+                the server (``may_have_run``), or a 429. Neither is retried.
             McpTimedOut: The hub wait ran out with the request in flight. Not
                 retried, because that request may still be running on the hub.
             McpBusy: This platform's web server could not take the request.
@@ -1274,18 +1336,26 @@ class McpClient:
             raise self._protocol_error(
                 "sent a reply too large to use", detail=f"over {MAX_RESPONSE_BYTES} bytes"
             ) from None
-        except httpx.TimeoutException as exc:
-            raise _Retryable(self._timed_out(type(exc).__name__)) from None
         except httpx.TransportError as exc:
-            raise _Retryable(self._unreachable(type(exc).__name__)) from None
+            detail = type(exc).__name__
+            if once and request_may_have_been_sent(exc):
+                if isinstance(exc, httpx.ReadTimeout):
+                    raise self._unanswered(detail) from None
+                raise self._lost(detail) from None
+            if isinstance(exc, httpx.TimeoutException):
+                raise _Retryable(self._timed_out(detail)) from None
+            raise _Retryable(self._unreachable(detail)) from None
         except real_threading.HubQueueFull:
             raise self._busy("hub queue full") from None
         except _InFlightTimeout:
-            raise self._timed_out("hub wait ran out with the request in flight") from None
+            detail = "hub wait ran out with the request in flight"
+            raise (self._unanswered(detail) if once else self._timed_out(detail)) from None
         except TimeoutError:
             raise self._busy("hub never started the request") from None
 
         if reply.status >= 500:
+            if once:
+                raise self._lost(f"HTTP {reply.status}")
             raise _Retryable(self._unreachable(f"HTTP {reply.status}"))
         if 300 <= reply.status < 400:
             raise McpProtocolError(
@@ -1352,7 +1422,7 @@ class McpClient:
             return message.get("result")
         code = error.get("code") if isinstance(error, Mapping) else None
         text = str(error.get("message") if isinstance(error, Mapping) else error or "")[:1000]
-        if method == "tools/call" and code in _ARGUMENT_ERROR_CODES:
+        if method == _TOOLS_CALL and code in _ARGUMENT_ERROR_CODES:
             raise McpToolError(
                 f"{self.spec.title} refused that tool name or its arguments.",
                 server=self.spec.key,
@@ -1383,6 +1453,24 @@ class McpClient:
             "minute or two.",
             server=self.spec.key,
             detail=detail,
+        )
+
+    def _unanswered(self, detail: str) -> McpUnanswered:
+        return McpUnanswered(
+            f"{self.spec.title} took the request and did not answer within "
+            f"{int(self.spec.call_deadline_s)} seconds. It may still be running it, so OpenAlgo "
+            "did not send it again.",
+            server=self.spec.key,
+            detail=detail,
+        )
+
+    def _lost(self, detail: str) -> McpUnreachable:
+        return McpUnreachable(
+            f"{self.spec.title} failed after it received the request, so it may have run it "
+            f"anyway. OpenAlgo did not send it again. {self._side()}",
+            server=self.spec.key,
+            detail=detail,
+            may_have_run=True,
         )
 
     def _busy(self, detail: str) -> McpBusy:
