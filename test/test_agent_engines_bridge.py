@@ -344,7 +344,13 @@ def test_the_connectors_are_listed_without_the_action_that_asks_the_trader(
 def _write_connector(monkeypatch, switches) -> None:
     connector = SimpleNamespace(
         spec=SimpleNamespace(
-            key="acme", title="Acme", use_for="data", description="data", caveats="", provider=""
+            key="acme",
+            title="Acme",
+            use_for="data",
+            description="data",
+            caveats="",
+            provider="",
+            oauth=False,
         ),
         asks_approval=True,
     )

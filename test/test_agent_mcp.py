@@ -1496,6 +1496,7 @@ class TestThePrompt:
             description="",
             caveats="",
             provider="",
+            oauth=False,
         )
         monkeypatch.setattr(
             prompt,

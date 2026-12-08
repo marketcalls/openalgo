@@ -663,7 +663,8 @@ class AgInbox(Base):
     (``kind`` ``result``, or ``approval`` when it waits on the trader), and a
     start that failed leaves one too (``failed``). ``conversation_id`` is None
     for a routine run whose chat was removed when it could not start.
-    ``read_at`` is when the trader read it.
+    ``read_at`` is when the trader read it. ``link`` is an OpenAlgo page the
+    line points to, such as a connector that needs a sign-in; null for most.
     """
 
     __tablename__ = "ag_inbox"
@@ -685,6 +686,7 @@ class AgInbox(Base):
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
     )
     read_at = Column(DateTime, nullable=True)
+    link = Column(String(200), nullable=True)
 
 
 CHANNEL_KINDS = ("telegram", "whatsapp")
@@ -4235,6 +4237,7 @@ class NewInboxLine:
     origin: str
     subject: str
     text: str
+    link: str | None = None
 
 
 def inbox_line_to_dict(row: AgInbox) -> dict:
@@ -4248,6 +4251,7 @@ def inbox_line_to_dict(row: AgInbox) -> dict:
         "text": row.text,
         "created_at": _iso(row.created_at),
         "read_at": _iso(row.read_at),
+        "link": row.link,
     }
 
 
@@ -4266,6 +4270,7 @@ def add_inbox_line(
             origin=line.origin,
             subject=line.subject[:200],
             text=line.text,
+            link=line.link[:200] if line.link else None,
         )
         db_session.add(row)
         db_session.flush()

@@ -321,9 +321,17 @@ class McpSignInNeeded(McpBusy):
 
     Nothing was sent, or the server refused the sign-in; either way the server
     is up, so the breaker is left alone.
+
+    Attributes:
+        expired: A sign-in OpenAlgo held stopped working: the trader
+            reconnects. False when the connector was never signed in.
     """
 
     code = "sign_in"
+
+    def __init__(self, message: str, *, expired: bool = False, **kwargs: Any) -> None:
+        super().__init__(message, **kwargs)
+        self.expired = expired
 
 
 class McpConnectorChanged(McpBusy):
@@ -1115,7 +1123,7 @@ class McpClient:
                 raise
             outcome = sign_in.refused(call.bearer)
             if outcome == "ended":
-                raise _sign_in_needed(self.spec) from None
+                raise _sign_in_needed(self.spec, expired=True) from None
             if outcome != "refreshed":
                 raise
         with self._lock:
@@ -1126,7 +1134,7 @@ class McpClient:
         except McpProtocolError as exc:
             if retry.bearer and exc.status == 401:
                 sign_in.renewed_refused(retry.bearer)
-                raise _sign_in_needed(self.spec) from None
+                raise _sign_in_needed(self.spec, expired=True) from None
             raise
 
     def _new_call(self, method: str) -> _Call:
@@ -1586,13 +1594,18 @@ def _stored_headers(spec: McpServerSpec) -> HeadersFn:
     return read
 
 
-def _sign_in_needed(spec: McpServerSpec) -> McpSignInNeeded:
-    return McpSignInNeeded(
-        f"{spec.title} needs you to sign in. In Agent settings, open Connectors and press "
-        f"Sign in on {spec.title}.",
-        server=spec.key,
-        detail="sign-in needed",
-    )
+def _sign_in_needed(spec: McpServerSpec, *, expired: bool = False) -> McpSignInNeeded:
+    if expired:
+        message = (
+            f"OpenAlgo lost access to {spec.title}: its sign-in stopped working, so nothing "
+            f"was sent. Reconnect {spec.title} on its page in Agent settings, Connectors."
+        )
+    else:
+        message = (
+            f"{spec.title} needs a sign-in before the agent can use it, so nothing was sent. "
+            f"Sign in to {spec.title} on its page in Agent settings, Connectors."
+        )
+    return McpSignInNeeded(message, expired=expired, server=spec.key, detail="sign-in needed")
 
 
 def _oauth_sign_in(spec: McpServerSpec) -> SignIn:
@@ -1602,8 +1615,8 @@ def _oauth_sign_in(spec: McpServerSpec) -> SignIn:
     def token() -> str | None:
         try:
             return oauth.on_hub(oauth.access_token, spec.key, spec.url)
-        except oauth.SignInNeeded:
-            raise _sign_in_needed(spec) from None
+        except oauth.SignInNeeded as exc:
+            raise _sign_in_needed(spec, expired=exc.expired) from None
         except oauth.RenewUnavailable:
             raise McpBusy(
                 f"The sign-in for {spec.title} has expired and its sign-in server did not renew "
@@ -1684,6 +1697,21 @@ def _shared_client(spec: McpServerSpec) -> McpClient:
             )
             _clients[spec.key] = client
         return client
+
+
+def trial_client(spec: McpServerSpec, headers: Mapping[str, str] | None = None) -> McpClient:
+    """A client nobody keeps, for a connector not saved yet or about to be saved differently.
+
+    Args:
+        spec: The connector as it would be saved.
+        headers: The header values to send, as the trader typed them.
+    """
+    values = dict(headers or {})
+    return McpClient(
+        spec,
+        headers=(lambda: values) if values else None,
+        sign_in=_oauth_sign_in(spec) if spec.oauth else None,
+    )
 
 
 def client_for(connector: Connector) -> McpClient:

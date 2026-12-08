@@ -83,6 +83,7 @@ from services.agent.mcp.registry import Connector, McpServerSpec, connectors_for
 from services.agent.prompts import wrap_tool_result
 from services.agent.tools import mcp_query
 from services.agent.tools.base import OpenAlgoToolkit, strip_code_fence
+from services.agent.viz_sink import emit, sink_of
 from utils.logging import get_logger
 from utils.thread_safe_cache import LockedTTLCache
 
@@ -157,6 +158,20 @@ _UNAVAILABLE = (
     "Tell the operator this source is unavailable right now and answer from the broker tools "
     "where you can. Do not call this server again this turn."
 )
+_SIGN_IN = (
+    "Tell the operator {title} needs them to sign in: the chat shows a card for it, and the "
+    "connector's page in Agent settings has the button. Once they have, they can ask again. "
+    "Do not call this server again this turn, and answer from the broker tools where you can."
+)
+_RECONNECT = (
+    "Tell the operator OpenAlgo lost access to {title} and they need to reconnect it on the "
+    "connector's page in Agent settings, which the chat links to. Do not call this server "
+    "again this turn, and answer from the broker tools where you can."
+)
+
+#: The ``Viz`` kind of the card that asks the trader to sign in to a connector.
+CONNECTOR_CARD = "connector_sign_in"
+
 _MAY_HAVE_RUN = (
     "Do not call this tool again: the server may still be running it, or may have run it, and a "
     "second call could do it twice. Tell the operator the request was sent and no answer came "
@@ -343,6 +358,11 @@ def _compact_schema(schema: Any) -> dict[str, Any]:
     if isinstance(required, list) and required:
         out["required"] = [str(name) for name in required]
     return out
+
+
+def connector_page(key: str) -> str:
+    """The address of a connector the trader added, on the Agent settings page."""
+    return f"/agent/config/connectors/custom/{key}"
 
 
 def _result_key(spec: McpServerSpec, tool: str, arguments: Mapping[str, Any]) -> str:
@@ -653,6 +673,8 @@ class McpToolkit(OpenAlgoToolkit):
             context.surface, context.connectors
         )
         self.servers: tuple[McpServerSpec, ...] = tuple(item.spec for item in self.connectors)
+        self._sink = sink_of(context)
+        self._carded: set[str] = set()
         tools = [self.list_mcp_tools, self.call_mcp_tool]
         confirmed: list[str] = []
         if any(item.asks_approval for item in self.connectors):
@@ -1169,9 +1191,33 @@ class McpToolkit(OpenAlgoToolkit):
             "message": str(exc),
             "next_step": _MAY_HAVE_RUN if exc.may_have_run else _UNAVAILABLE,
         }
+        if isinstance(exc, mcp_client.McpSignInNeeded):
+            payload["next_step"] = (_RECONNECT if exc.expired else _SIGN_IN).format(
+                title=spec.title
+            )
+            self._sign_in_card(spec, expired=exc.expired)
         if isinstance(exc, mcp_client.McpCircuitOpen):
             payload["retry_after_seconds"] = int(exc.retry_after_s) + 1
         return wrap_tool_result(tool, self.to_json(payload), server=spec.key, **labels)
+
+    def _sign_in_card(self, spec: McpServerSpec, *, expired: bool) -> None:
+        """Show the trader, once a turn per connector, the card that signs it in or links to it."""
+        if spec.key in self._carded:
+            return
+        self._carded.add(spec.key)
+        emit(
+            self._sink,
+            tool="mcp",
+            kind=CONNECTOR_CARD,
+            spec={
+                "key": spec.key,
+                "title": spec.title,
+                "state": "expired" if expired else "needs_sign_in",
+                "page": connector_page(spec.key),
+            },
+            title=spec.title,
+            source="connectors",
+        )
 
     def _tool_error(
         self, spec: McpServerSpec, name: str, exc: mcp_client.McpToolError, label: str

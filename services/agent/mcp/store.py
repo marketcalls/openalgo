@@ -307,8 +307,9 @@ def _secret_prefix(key: str) -> str:
 def header_values(key: str, names: Sequence[str], *, revision: int | None = None) -> dict[str, str]:
     """The decrypted values to send, for the headers that have one.
 
-    Only the MCP client calls this, once per operation. The values are never
-    cached here.
+    Only the MCP client calls this, once per operation, and a test of a
+    connector's new sign-in method that keeps a saved value. The values are
+    never cached here and never returned to the browser.
 
     Args:
         key: The connector key.

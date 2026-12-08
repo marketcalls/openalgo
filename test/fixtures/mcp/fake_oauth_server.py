@@ -338,6 +338,14 @@ class FakeOAuthServer:
             200, {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32601, "message": "no"}}
         )
 
+    def add_client(self, client_id: str, redirect_uri: str, secret: str | None = None) -> None:
+        """A client the trader created at the service, as its console does."""
+        client: dict[str, Any] = {"client_id": client_id, "redirect_uris": [redirect_uri]}
+        if secret is not None:
+            client["client_secret"] = secret
+        with self._lock:
+            self._clients[client_id] = client
+
     def _register(self, body: dict[str, Any]) -> Reply:
         with self._lock:
             self.counts["register"] += 1

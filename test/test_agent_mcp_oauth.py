@@ -25,6 +25,14 @@ from services.agent.mcp.oauth import CALLBACK_PATH, SignInError, SignInNeeded
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def finish(owner: str | None, args: Any) -> tuple[int, str]:
+    """Come back with ``args``, and confirm on the check page when it is shown."""
+    returned = oauth.callback(owner, args)
+    if returned.flow_id:
+        return oauth.confirm(owner, returned.flow_id)
+    return returned.status, returned.text
+
+
 def _load(name: str, path: Path) -> Any:
     if name in sys.modules:
         return sys.modules[name]
@@ -89,7 +97,7 @@ def approve(server: Any, started: dict[str, Any]) -> dict[str, list[str]]:
 
 def signed_in(server: Any, owner: str = ALICE) -> dict[str, Any]:
     started = start(server, owner)
-    status, text = oauth.callback(owner, approve(server, started))
+    status, text = finish(owner, approve(server, started))
     assert (status, text) == (200, oauth.SIGNED_IN_PAGE)
     return started
 
@@ -117,7 +125,7 @@ def test_signs_in_through_the_browser_and_returns_a_working_token(fake) -> None:
     assert fake.registrations[0]["redirect_uris"] == [f"{ORIGIN}{CALLBACK_PATH}"]
     assert fake.registrations[0]["token_endpoint_auth_method"] == "none"
 
-    assert oauth.callback(ALICE, approve(fake, started)) == (200, oauth.SIGNED_IN_PAGE)
+    assert finish(ALICE, approve(fake, started)) == (200, oauth.SIGNED_IN_PAGE)
     assert flow_state(started) == "succeeded"
     assert oauth.auth_state(KEY, fake.url) == oauth.STATE_SIGNED_IN
     token = oauth.access_token(KEY, fake.url)
@@ -148,16 +156,16 @@ def test_isolates_start_status_cancel_and_callback_by_browser_session(fake) -> N
     assert hidden.value.status == 404
     with pytest.raises(SignInError):
         oauth.cancel(KEY, started["flow_id"], BOB)
-    assert oauth.callback(BOB, args) == (400, oauth.INVALID_CALLBACK)
-    assert oauth.callback(None, args) == (400, oauth.INVALID_CALLBACK)
+    assert finish(BOB, args) == (400, oauth.INVALID_CALLBACK)
+    assert finish(None, args) == (400, oauth.INVALID_CALLBACK)
     assert fake.counts["token"] == 0
-    assert oauth.callback(ALICE, args)[0] == 200
+    assert finish(ALICE, args)[0] == 200
 
 
 def test_a_wrong_state_keeps_the_sign_in_waiting(fake) -> None:
     started = start(fake)
     args = approve(fake, started)
-    assert oauth.callback(ALICE, {**args, "state": ["wrong"]}) == (400, oauth.INVALID_CALLBACK)
+    assert finish(ALICE, {**args, "state": ["wrong"]}) == (400, oauth.INVALID_CALLBACK)
     assert flow_state(started) == "waiting"
     assert fake.counts["token"] == 0
 
@@ -167,7 +175,7 @@ def test_expires_a_sign_in_nobody_finishes(fake, clock) -> None:
     args = approve(fake, started)
     clock.now += oauth.FLOW_LIFETIME_S + 1
     assert flow_state(started) == "expired"
-    assert oauth.callback(ALICE, args)[0] in (400, 409)
+    assert finish(ALICE, args)[0] in (400, 409)
     assert fake.counts["token"] == 0
     assert oauth.auth_state(KEY, fake.url) == oauth.STATE_NONE
 
@@ -179,7 +187,7 @@ def test_does_not_expire_a_sign_in_whose_code_is_being_spent(db, clock) -> None:
         started = start(server)
         args = approve(server, started)
         answer: list[tuple[int, str]] = []
-        worker = threading.Thread(target=lambda: answer.append(oauth.callback(ALICE, args)))
+        worker = threading.Thread(target=lambda: answer.append(finish(ALICE, args)))
         worker.start()
         _wait_for(lambda: server.token_forms)
         clock.now += oauth.FLOW_LIFETIME_S + 1
@@ -195,7 +203,7 @@ def test_reports_a_denied_sign_in_without_the_servers_words(db) -> None:
         started = start(server)
         args = approve(server, started)
         args["error_description"] = ["private reason"]
-        status, text = oauth.callback(ALICE, args)
+        status, text = finish(ALICE, args)
         assert status == 400
         assert text == "Sign-in was not approved. You can close this tab."
         assert "private" not in str(oauth.status(KEY, started["flow_id"], ALICE))
@@ -268,7 +276,7 @@ def test_refuses_an_iss_that_names_another_issuer(db) -> None:
     with serve(claim_issuer="https://attacker.example") as server:
         harness.add_connector(server.url)
         started = start(server)
-        status, text = oauth.callback(ALICE, approve(server, started))
+        status, text = finish(ALICE, approve(server, started))
         assert (status, text) == (400, oauth.INVALID_OR_EXPIRED)
         assert flow_state(started) == "waiting"
         assert server.counts["token"] == 0
@@ -286,12 +294,12 @@ def test_rejects_malformed_callbacks_without_spending_the_flow(fake) -> None:
         {"state": args["state"]},
     ]
     for invalid in variants:
-        status, text = oauth.callback(ALICE, invalid)
+        status, text = finish(ALICE, invalid)
         assert status == 400, invalid.keys()
         assert text == oauth.INVALID_OR_EXPIRED
         assert flow_state(started) == "waiting"
     assert fake.counts["token"] == 0
-    assert oauth.callback(ALICE, args) == (200, oauth.SIGNED_IN_PAGE)
+    assert finish(ALICE, args) == (200, oauth.SIGNED_IN_PAGE)
 
 
 @pytest.mark.parametrize("action", ["cancel", "forget", "replace"])
@@ -304,7 +312,7 @@ def test_rejects_a_callback_after_the_sign_in_ended(fake, action: str) -> None:
         oauth.forget(KEY)
     else:
         oauth.sign_out(KEY, fake.url)
-    assert oauth.callback(ALICE, args)[0] in (400, 409)
+    assert finish(ALICE, args)[0] in (400, 409)
     assert fake.counts["token"] == 0
     assert oauth.auth_state(KEY, fake.url) != oauth.STATE_SIGNED_IN
 
@@ -319,7 +327,7 @@ def test_an_unexpected_failure_while_completing_ends_the_sign_in(fake, monkeypat
 
     monkeypatch.setattr(oauth, "_complete", broken)
     with pytest.raises(RuntimeError):
-        oauth.callback(ALICE, args)
+        finish(ALICE, args)
     assert oauth.status(KEY, started["flow_id"], ALICE) | {"expires_at": ""} == {
         "flow_id": started["flow_id"],
         "state": "failed",
@@ -336,8 +344,8 @@ def test_an_unexpected_failure_while_completing_ends_the_sign_in(fake, monkeypat
 def test_spends_one_code_once(fake) -> None:
     started = start(fake)
     args = approve(fake, started)
-    assert oauth.callback(ALICE, args)[0] == 200
-    assert oauth.callback(ALICE, args) == (409, oauth.INVALID_OR_EXPIRED)
+    assert finish(ALICE, args)[0] == 200
+    assert finish(ALICE, args) == (409, oauth.INVALID_OR_EXPIRED)
     assert fake.counts["token"] == 1
 
 
@@ -349,7 +357,7 @@ def test_keeps_no_tokens_when_the_sign_in_ends_while_its_code_is_spent(db, endin
         started = start(server)
         args = approve(server, started)
         answer: list[tuple[int, str]] = []
-        worker = threading.Thread(target=lambda: answer.append(oauth.callback(ALICE, args)))
+        worker = threading.Thread(target=lambda: answer.append(finish(ALICE, args)))
         worker.start()
         _wait_for(lambda: server.token_forms)
         if ending == "forget":

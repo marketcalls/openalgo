@@ -291,6 +291,11 @@ class Viz(Frame):
       the operator's own position in that instrument. Every section beyond the
       quote is optional, and one that could not be read is absent from the spec
       and named in its `unavailable` mapping instead.
+    * `connector_sign_in` is not a chart: it is the card that asks the trader
+      to sign in to a connector a call found without a working sign-in, sent
+      once a turn per connector by `services/agent/tools/mcp.py`. Its `spec`
+      is `{key, title, state, page}`: `state` is `needs_sign_in` or `expired`,
+      and `page` is the connector's page in Agent settings.
 
     Attributes:
         kind: Which renderer draws this. See above.
