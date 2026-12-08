@@ -423,6 +423,7 @@ class TestBuiltIn:
                 12,
             )
             assert spec.breaker_threshold == 2
+            assert spec.list_deadline_s == 12
             with pytest.raises(ValueError):
                 replace(spec, url="https://msc.nseindia.in/bhavcopy/cm/mcp")
 
@@ -565,8 +566,7 @@ class TestAgainstTheNseFake:
         assert waited <= 1.5 + 1.0
         assert answered <= 1.5 + 1.0
         assert fake.calls() == ["cm_get_stock_quote", "cm_get_stock_quote"]
-        assert row["status"] == "available"
-        assert_trader_safe(row["status_message"])
+        assert row["status"] == "available" and row["status_message"] is None
         assert_trader_safe(first["message"])
 
     def test_a_redirect_is_not_followed_and_counts_against_the_server(self, connectors, transport):
@@ -1440,6 +1440,40 @@ def _tight_custom_limits(monkeypatch) -> None:
 
 
 @requires_agno
+def test_a_connector_you_add_waits_two_minutes_for_a_tool_and_lists_in_seconds(client):
+    create_acme(client)
+    spec = known_connector("acme").spec
+    assert spec.call_deadline_s == registry.CUSTOM_CALL_DEADLINE_S == 120
+    assert spec.list_deadline_s == registry.LIST_DEADLINE_S == 25
+    assert spec.read_timeout_s == 10
+
+
+@pytest.mark.parametrize(("mode", "sse"), [("hang", False), ("hang", True), ("late", True)])
+def test_a_tool_answer_slower_than_the_read_timeout_is_waited_for(mode, sse):
+    with fakes.FakeMcpServer({"/mcp": CUSTOM_TOOLS}, mode=mode, hang_s=0.6, sse=sse) as fake:
+        spec = registry.McpServerSpec(
+            key="slow",
+            title="Slow",
+            url=fake.url("/mcp"),
+            description="",
+            use_for="",
+            loopback_http=True,
+            connect_timeout_s=0.5,
+            read_timeout_s=0.2,
+            call_deadline_s=3.0,
+            max_retries=0,
+        )
+        client = mcp_client.McpClient(spec)
+        result = client.call_tool("search_notes", {"query": "SBIN"})
+        fake.mode = "slow"
+        fake.delay_s = 0.6
+        with pytest.raises(mcp_client.McpTimedOut):
+            client.list_tools(refresh=True)
+
+    assert json.loads(result.text)["tool"] == "search_notes"
+    assert fake.calls() == ["search_notes"]
+
+
 class TestTheRealTransport:
     @pytest.fixture
     def local(self, monkeypatch, client):
