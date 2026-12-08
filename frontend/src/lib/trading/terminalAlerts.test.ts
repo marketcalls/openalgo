@@ -427,6 +427,35 @@ describe('terminal alert integration', () => {
     expect(onToast.mock.calls.map((call) => call[0])).toEqual([`volume ${under}`])
   })
 
+  it('fills {{volume}} on a transformed chart with the live bar that fired it', async () => {
+    const { terminal, state, onToast } = await mount()
+    state.ctype = 'kagi'
+    state.rawBars = [100, 101, 102, 103].map((close, i) => ({
+      ...bar(60 * (i + 1), close),
+      volume: [10, 20, 30, 60][i],
+    }))
+    state.buildChart()
+    await state.chartToolsReady
+    const before = state.volume.getData().at(-1)?.close
+    state.alerts.add({
+      id: 'live',
+      title: 'Live',
+      message: 'volume {{volume}}',
+      source: { kind: 'price', price: 105 },
+      condition: 'crossingUp',
+      policy: 'onTouch',
+    })
+    onToast.mockClear()
+
+    const tick = { ...bar(300, 106), volume: 40 }
+    state.rawBars.push(tick)
+    ;(terminal as unknown as { updateLiveBar(bar: Bar): boolean }).updateLiveBar(tick)
+
+    const under = state.volume.getData().at(-1)?.close
+    expect(under).not.toBe(before)
+    expect(onToast.mock.calls.map((call) => call[0])).toEqual([`volume ${under}`])
+  })
+
   it('preserves a study anchor through rebuild and reload without evaluating history', async () => {
     const a = await mount()
     const study = a.state.chart.addIndicator('ema', { length: 1 })

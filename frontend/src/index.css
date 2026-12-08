@@ -1219,3 +1219,164 @@
      be invalid under half of them. The editor already sets its own colour. */
   color: inherit;
 }
+
+/* The bot's mascot arriving in the transcript while a turn runs. */
+@keyframes mascot-in {
+  from {
+    opacity: 0;
+    transform: scale(0.82);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.mascot-in {
+  animation: mascot-in 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  transform-origin: 14px 14px;
+}
+
+/* Lucide strokes at 2px, heavy beside the agent pages' 13 to 14px type. A
+   strokeWidth prop is left alone. */
+[data-agent-ui] :where(svg.lucide[stroke-width='2']) {
+  stroke-width: 1.9;
+}
+
+@keyframes icon-swap-in {
+  from {
+    opacity: 0;
+    transform: scale(0.84);
+  }
+}
+
+.icon-swap-in {
+  animation: icon-swap-in 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.chevron-turn {
+  transition: rotate 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes check-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes check-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.check-pop {
+  animation: check-pop 420ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+.check-pop path {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+  animation: check-draw 300ms 140ms cubic-bezier(0.23, 1, 0.32, 1) forwards;
+}
+
+@keyframes menu-in {
+  from {
+    opacity: 0.4;
+    transform: scale(0.96);
+  }
+}
+
+.menu-in {
+  animation: menu-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes panel-beside-in {
+  from {
+    margin-inline-end: calc(-1 * var(--side-panel-w));
+    opacity: 0;
+  }
+}
+
+@keyframes panel-beside-out {
+  to {
+    margin-inline-end: calc(-1 * var(--side-panel-w));
+    opacity: 0;
+  }
+}
+
+@keyframes panel-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(32px);
+  }
+}
+
+@keyframes panel-sink-out {
+  to {
+    opacity: 0;
+    transform: translateY(32px);
+  }
+}
+
+.side-panel {
+  --side-panel-w: 320px;
+  animation: panel-rise-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.side-panel[data-leaving] {
+  animation: panel-sink-out 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (min-width: 768px) {
+  .side-panel {
+    animation-name: panel-beside-in;
+  }
+
+  .side-panel[data-leaving] {
+    animation-name: panel-beside-out;
+  }
+}
+
+@keyframes dot-bob {
+  0%,
+  60%,
+  100% {
+    opacity: 0.5;
+    transform: none;
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mascot-in,
+  .icon-swap-in,
+  .check-pop,
+  .check-pop path,
+  .menu-in,
+  .side-panel,
+  .side-panel[data-leaving] {
+    animation: none;
+  }
+
+  .check-pop path {
+    stroke-dashoffset: 0;
+  }
+
+  .chevron-turn {
+    transition: none;
+  }
+}

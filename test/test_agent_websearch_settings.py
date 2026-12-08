@@ -241,9 +241,29 @@ def test_config_reports_the_fetch_provider_and_whether_fetch_can_run(stored_keys
 def test_fetch_is_not_ready_when_only_a_non_fetching_provider_has_a_key(monkeypatch):
     only_tavily = {"websearch:tavily": {"fingerprint": "f", "has_value": True}}
     monkeypatch.setattr(agent_settings, "_websearch_secret_index", lambda: only_tavily)
+    monkeypatch.setattr(
+        agent_settings, "_load_all", lambda fresh=False: {"webfetch_direct": "false"}
+    )
+
+    config = agent_settings.get_websearch_config()
+
+    assert (config["fetch_direct"], config["fetch_ready"]) == (False, False)
+
+
+def test_reading_pages_from_this_server_is_on_until_switched_off(monkeypatch):
+    monkeypatch.setattr(agent_settings, "_websearch_secret_index", lambda: {})
     monkeypatch.setattr(agent_settings, "_load_all", lambda fresh=False: {})
 
-    assert agent_settings.get_websearch_config()["fetch_ready"] is False
+    config = agent_settings.get_websearch_config()
+
+    assert (config["fetch_direct"], config["fetch_ready"]) == (True, True)
+    assert agent_settings.get_websearch_defaults()["fetch_direct"] is True
+
+
+@pytest.mark.parametrize("value", ["false", 0, None, "off"])
+def test_the_direct_read_switch_takes_only_true_or_false(value):
+    with pytest.raises(ValueError, match="fetch_direct must be true or false"):
+        agent_settings.update_websearch({"fetch_direct": value})
 
 
 @pytest.mark.parametrize("provider", ["tavily", "perplexity", "duckduckgo", "bing", ""])

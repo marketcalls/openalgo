@@ -8,7 +8,7 @@ status, the model list, a model test).
 
 Two first imports running together deadlock inside Python's import system. One
 thread runs ``import litellm``, whose ``__init__`` reaches ``litellm.llms``;
-the other runs ``from litellm.llms.chatgpt.authenticator import ...``, which
+the other runs ``from litellm.llms.openai.openai import ...``, which
 holds ``litellm.llms`` and waits for ``litellm``. Python detects the cycle and
 raises ``_DeadlockError`` in one thread, the other fails with
 ``KeyError: 'litellm'``, and the half-built package left in ``sys.modules`` has
@@ -69,7 +69,7 @@ def load(name: str = "litellm") -> ModuleType:
 
     Args:
         name: The dotted module name, ``litellm`` itself or a submodule such as
-            ``litellm.llms.chatgpt.authenticator``.
+            ``litellm.llms.openai.openai``.
 
     Returns:
         The imported module.
@@ -111,8 +111,9 @@ def _install_compat() -> None:
     global _compat_installed
     if _compat_installed:
         return
-    from services.agent import litellm_mcp_gateway
+    from services.agent import litellm_mcp_gateway, litellm_tokenizers
 
+    litellm_tokenizers.install(importlib.import_module("litellm"))
     try:
         litellm_mcp_gateway.install(importlib.import_module(litellm_mcp_gateway.RESPONSES_MODULE))
     except Exception:

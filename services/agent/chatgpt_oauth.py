@@ -1,136 +1,133 @@
-"""ChatGPT subscription OAuth: run the agent on a plan instead of an API key.
+# Partly ported from OpenMausBot (server/drivers/chatgpt-plan-auth.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
+"""Sign in with ChatGPT: run the agent on a ChatGPT plan through OpenAI's documented flow.
 
-LiteLLM 1.99.0 ships a real `chatgpt` provider that talks to the Codex backend
-with an OAuth access token obtained from a device-code login, so an operator who
-already pays for ChatGPT can drive this agent without an OpenAI API key. Ten
-models are addressable that way, and eight of them share a bare name with an
-`openai` model, `gpt-5.4` included. The same model name therefore reaches two
-different billing systems depending on the prefix, and everything an operator
-sees has to make the path unambiguous.
+The protocol is OpenAI's "ChatGPT plan usage" for open-source and self-hosted
+tools (https://developers.openai.com/siwc/token-sharing-open-source/, read
+4 Dec 2026): a browser authorization with PKCE and a loopback callback on
+``127.0.0.1``, an issued per-install client id, a verified ID token, and access
+tokens used as the bearer for ``https://api.openai.com/v1/responses``.
 
-Three problems come with that provider, and this module exists for them.
+Custody: one ``ag_secret`` row, ``oauth:chatgpt_plan``, encrypted like every
+other agent secret, holding::
 
-**Custody.** `litellm.llms.chatgpt.authenticator.Authenticator` writes the
-access token, the refresh token and the id token as **plain JSON** to
-`CHATGPT_TOKEN_DIR`, defaulting to `os.path.expanduser("~/.config/litellm/chatgpt")`.
-On Windows, where HOME is often unset, that expansion has already produced a
-literal `~` directory inside this repository holding live credentials, one
-`git add -A` from being committed. Here the file is moved under `db/`, the
-directory this project already uses for its own state and the directory Docker
-mounts as a volume, and `ag_secret` becomes the system of record: the encrypted
-copy in the database is authoritative and the file is a cache this module
-restores. A database restored into a fresh container is already authorised.
+    {
+      "client_id": "<issued client id>",
+      "subject": "<verified ID token sub>",
+      "email": "<verified email, optional>",
+      "host_id": "urn:uuid:<this server's ext_agent_host_id>",
+      "transferred": true,            # only for a record imported from another computer
+      "tokens": {                     # absent after a disconnect or a terminal refresh error
+        "access": "...", "refresh": "...", "id": "...",
+        "scopes": ["openid", ...],
+        "expires_at": <unix seconds>,
+        "earliest_refresh_at": <unix seconds, optional>
+      }
+    }
 
-**The eventlet crossing.** The device flow polls every five seconds for up to
-fifteen minutes. Production is `gunicorn --worker-class eventlet -w 1`, so a
-poll loop inside a request, or on a green thread, stops the entire worker for as
-long as it runs: one operator authorising their subscription would freeze the
-platform, orders included. So `start_login` does exactly one bounded HTTP
-request on the caller's side, returns the verification URL and the user code
-immediately, and hands the poll to a **real OS thread** from
-`utils.real_threading`. The green side never waits on it: `login_status` reads a
-snapshot under a real lock held only across a dict copy, and `cancel_login`
-joins with `real_threading.join`, which polls and yields rather than blocking.
+Threads, all from ``utils.real_threading``:
 
-**Cost.** `litellm.model_cost` prices `gpt-5.4` and has an entry for
-`chatgpt/gpt-5.4` with no price keys at all, which is deliberate and correct: a
-subscription turn has no per-token price. `catalog.estimate_cost` therefore
-already answers None for it, and this module supplies the missing half, which is
-the *reason* it is None. A subscription turn must be reported as **tokens and no
-cost, labelled as subscription usage**. Reporting 0.00 implies the turn was free
-when it consumed plan quota; falling back to the bare `gpt-5.4` price would show
-the API price for usage that was never billed that way. Both are lies and the
-second is worse. This is the same principle as the absent fundamentals on the
-instrument card: say what is not known rather than substitute a number.
+* ``chatgpt-sign-in``: one per sign-in, at most one at a time. It owns the
+  loopback listener, a real socket from ``runtime.original("socket")``, for at
+  most 15 minutes and one valid callback, then exchanges the code.
+* ``chatgpt-refresh``: one for the process. Every change to the stored record
+  (refresh, sign-in commit, disconnect, import) runs here, one at a time, so a
+  rotating refresh token is never presented twice. It writes the database
+  through ``run_on_hub``.
 
-Nothing here reads `.env`. The token directory is computed from the project
-layout and the credential lives in the database, exactly as every other agent
-secret does.
-
-Typical use
------------
-
-    from services.agent import chatgpt_oauth
-
-    ok, reason = chatgpt_oauth.ensure_ready()      # no network, no blocking
-    if not ok:
-        raise MissingCredential(reason)
-
-    status = chatgpt_oauth.start_login()           # returns immediately
-    status.verification_url, status.user_code      # show these to the operator
-    chatgpt_oauth.login_status()                   # cheap, poll this
-    chatgpt_oauth.cancel_login()                   # stops the real thread
+Request code never waits on a real lock across I/O: it reads an in-memory copy
+of the record under ``_lock`` and waits for the refresh thread with
+``real_threading.wait_for``.
 """
 
 from __future__ import annotations
 
+import base64
+import collections
+import copy
+import hashlib
+import hmac
+import ipaddress
 import json
-import os
+import math
+import re
+import secrets
 import time
-from dataclasses import dataclass, replace
-from pathlib import Path
-from typing import Any, Protocol
+import uuid
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, replace
+from datetime import datetime
+from html import escape
+from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import httpx
+import jwt
 
-from services.agent import litellm_loader
+from services.agent import events
 from utils.logging import get_logger
-from utils.real_threading import Event, Lock, Thread, join
+from utils.real_threading import (
+    Event,
+    Lock,
+    Queue,
+    Thread,
+    join,
+    on_hub_thread,
+    run_on_hub,
+    wait_for,
+)
 from utils.runtime import original as _original_module
 
 logger = get_logger(__name__)
 
 __all__ = [
-    "AUTH_FILE_NAME",
     "BILLING_METERED",
     "BILLING_SUBSCRIPTION",
+    "CALLBACK_HOST",
+    "CALLBACK_PATH",
+    "CALLBACK_PORT",
+    "DIRECT_SCOPE",
     "LOGIN_AUTHORISED",
     "LOGIN_CANCELLED",
     "LOGIN_EXPIRED",
     "LOGIN_FAILED",
     "LOGIN_IDLE",
     "LOGIN_PENDING",
+    "LOOPBACK_ONLY_SENTENCE",
     "MODEL_PREFIX",
     "PROVIDER_ID",
     "SECRET_NAME",
     "ChatGptOAuthError",
-    "ChatGptOAuthUnavailable",
-    "DeviceCodeExpired",
     "LoginStatus",
+    "SignOut",
+    "access_token",
     "apply_billing",
-    "auth_file",
     "billing_mode",
     "cancel_login",
-    "configure_token_dir",
+    "direct_sign_in_refusal",
     "ensure_ready",
     "forget",
+    "inference_base",
     "is_authorised",
     "is_subscription_model",
     "is_subscription_turn",
     "login_status",
-    "refresh_access_token",
-    "restore_tokens",
     "start_login",
     "status",
-    "store_tokens",
-    "token_dir",
+    "use_test_issuer",
+    "verify_and_store_record",
 ]
 
-#: LiteLLM's provider id, and the prefix every one of its model ids carries.
 PROVIDER_ID = "chatgpt"
 MODEL_PREFIX = f"{PROVIDER_ID}/"
 
-#: The `ag_secret` row that owns the credential. Its own namespace, alongside
-#: `provider:{kind}`, `model:{id}` and `websearch:{provider}`: this is not a
-#: pasteable API key for a provider kind, and `provider:litellm` already means
-#: something else, so reusing either name would collide.
-SECRET_NAME = "oauth:chatgpt"
+SECRET_NAME = "oauth:chatgpt_plan"
+LEGACY_SECRET_NAME = "oauth:chatgpt"
+SETTING_HOST_ID = "chatgpt_host_id"
+SETTING_RECONNECT_REQUIRED = "chatgpt_reconnect_required"
 
-#: The two billing paths a model id can resolve to.
 BILLING_SUBSCRIPTION = "subscription"
 BILLING_METERED = "metered"
 
-#: Login states. `pending` is the only non-terminal one.
 LOGIN_IDLE = "idle"
 LOGIN_PENDING = "pending"
 LOGIN_AUTHORISED = "authorised"
@@ -140,688 +137,1392 @@ LOGIN_CANCELLED = "cancelled"
 
 TERMINAL_LOGIN_STATES = frozenset({LOGIN_AUTHORISED, LOGIN_EXPIRED, LOGIN_FAILED, LOGIN_CANCELLED})
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+ISSUER = "https://auth.openai.com"
+RESOURCE = "https://api.openai.com/v1"
+DYNAMIC_CLIENT_ID = "dynamic_agent_client"
+AGENT_NAME_HINT = "openalgo"
+DIRECT_SCOPE = "chatgpt.tokens.use.direct"
+SCOPES = ("openid", "profile", "email", "offline_access", "resource.invoke", DIRECT_SCOPE)
 
-#: Where the token file goes. `db/` is where this project already keeps its own
-#: state, it is the directory Docker mounts as a volume, and it is emphatically
-#: not a tilde folder in the source tree.
-DEFAULT_TOKEN_DIR = PROJECT_ROOT / "db" / "chatgpt_oauth"
+# OpenAI (developers.openai.com/siwc/token-sharing-open-source/sign-in, read
+# 4 Dec 2026): the callback is http on 127.0.0.1 with this exact path, only the
+# port may vary between sign-ins, and localhost is not accepted.
+CALLBACK_HOST = "127.0.0.1"
+CALLBACK_PORT = 1455
+CALLBACK_PATH = "/auth/callback"
 
-#: Pinned rather than left to LiteLLM's default, so the name this module reads
-#: and the name LiteLLM writes cannot drift apart through an environment
-#: variable neither of us set.
-AUTH_FILE_NAME = "auth.json"
-
-#: Written into the token directory the moment it is created. The directory is
-#: not covered by any rule in the repository's own `.gitignore`, and it holds a
-#: live refresh token. A nested ignore file needs no edit to a tracked file and
-#: travels with the directory.
-_TOKEN_DIR_GITIGNORE = """\
-# Written by services/agent/chatgpt_oauth.py.
-#
-# This directory holds a live OpenAI OAuth refresh token as plain JSON, cached
-# from the encrypted copy in ag_secret. It must never be committed. The rule
-# below ignores this file too, which is intended: nothing here is tracked.
-*
-"""
-
-#: Every outbound request in this module carries one. CLAUDE.md's FD hygiene
-#: rule is explicit that an HTTP call without a timeout is a leak waiting for a
-#: slow peer, and the auth host is not ours.
+LOGIN_LIFETIME_SECONDS = 15 * 60
+ACCESS_TOKEN_MARGIN_SECONDS = 60
 HTTP_TIMEOUT_SECONDS = 15.0
+MAX_RESPONSE_BYTES = 1_048_576
+ID_TOKEN_ALGORITHMS = ("RS256", "ES256")
+ID_TOKEN_LEEWAY_SECONDS = 30
+MAX_TOKEN_LIFETIME_SECONDS = 86_400
+# OpenAI (developers.openai.com/siwc/token-sharing-open-source/, read 4 Dec
+# 2026): a refresh token lasts 30 days and rotates on each use.
+REFRESH_TOKEN_LIFETIME_SECONDS = 30 * 86_400
 
-#: How long the poll thread sleeps between checks of the cancel event. The
-#: device endpoint wants five seconds between polls; sleeping five seconds in
-#: one go would make a cancel take up to five seconds to be noticed, and a join
-#: after it just as long.
-_CANCEL_SLICE_SECONDS = 0.25
+REFRESH_WAIT_SECONDS = 50.0
+COMMIT_WAIT_SECONDS = 30.0
+FORGET_WAIT_SECONDS = 60.0
+IMPORT_WAIT_SECONDS = 40.0
+HUB_CALL_TIMEOUT_SECONDS = 20.0
 
-#: How long `cancel_login` waits for the thread, cooperatively. Long enough to
-#: cover an in-flight request against a slow peer, short enough that a route
-#: answers.
-_CANCEL_JOIN_SECONDS = 20.0
+# OpenAI (developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery,
+# read 4 Dec 2026): these mean the refresh token is unusable.
+TERMINAL_REFRESH_ERRORS = frozenset(
+    {
+        "invalid_grant",
+        "invalid_refresh_token",
+        "token_expired",
+        "refresh_token_expired",
+        "refresh_token_invalidated",
+        "refresh_token_reused",
+    }
+)
 
-#: The floor under every poll interval, however small a caller or the device
-#: endpoint asks for. A wait of zero is a hot loop against someone else's auth
-#: host on a real OS thread for a quarter of an hour, which burns a core and
-#: earns a rate limit. Small enough that the tests, which pass their own tiny
-#: interval to stay quick, are unaffected.
-_MIN_POLL_SECONDS = 0.01
+# Security invariant: a proxy (nginx, Docker, a tunnel) makes every request look
+# like it comes from loopback, so any of these headers means the browser is not
+# on this machine and its 127.0.0.1 callback would never reach this listener.
+FORWARDING_HEADERS = (
+    "Forwarded",
+    "X-Forwarded-For",
+    "X-Forwarded-Host",
+    "X-Real-IP",
+    "CF-Connecting-IP",
+    "True-Client-IP",
+    "X-Client-IP",
+)
 
-# The unpatched sleep, resolved exactly as `utils/real_threading` resolves its
-# primitives. The poll thread is a real OS thread and has no business waking the
-# hub's timers; under eventlet `time.sleep` is the hub's, and using it here
-# would hand the poll loop's cadence to a scheduler it does not belong to.
+_ACCEPT_SLICE_SECONDS = 0.25
+_CALLBACK_READ_SECONDS = 5.0
+_MAX_REQUEST_HEAD_BYTES = 8192
+_CANCEL_JOIN_SECONDS = 3.0
+_REVOKE_RETRY_SECONDS = 0.25
+_MAX_CODE_CHARS = 4096
+
+_HOST_ID_PATTERN = re.compile(
+    r"urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+)
+_CLIENT_ID_PATTERN = re.compile(r"[A-Za-z0-9_.~:-]{1,256}")
+
+SIGN_IN_SENTENCE = "Sign in with ChatGPT in agent settings to use your ChatGPT plan."
+CONSENT_SENTENCE = (
+    "ChatGPT plan usage is not allowed for OpenAlgo. Sign in with ChatGPT again in agent "
+    "settings and allow plan usage."
+)
+SIGN_IN_AGAIN_SENTENCE = "ChatGPT ended this sign-in. Sign in with ChatGPT again in agent settings."
+UNREADABLE_SENTENCE = (
+    "The saved ChatGPT sign-in could not be read. Sign in with ChatGPT again in agent settings."
+)
+LOOPBACK_ONLY_SENTENCE = (
+    "Sign in with ChatGPT can only start from a browser on the computer running OpenAlgo. "
+    "For a remote server or a Docker install, sign in on your own computer with the OpenAlgo "
+    "sign-in tool, then transfer the sign-in to this server."
+)
+
+_PREPARING = "Preparing the ChatGPT sign-in..."
+_START_FAILED = "The ChatGPT sign-in could not start. Try again."
+_LISTENER_FAILED = (
+    "OpenAlgo could not open a local port for the ChatGPT sign-in. Close other programs that "
+    "are signing in to ChatGPT and try again."
+)
+_EXPIRED = "The ChatGPT sign-in expired before it finished. Start again."
+_CANCELLED = "Sign-in cancelled."
+_NOT_APPROVED = "ChatGPT sign-in was not approved. You can start again from agent settings."
+_REGISTRATION_INCOMPLETE = "ChatGPT did not finish registering OpenAlgo. Start the sign-in again."
+_REGISTRATION_MISMATCH = (
+    "ChatGPT answered for a different OpenAlgo registration. Start the sign-in again."
+)
+_EXCHANGE_FAILED = "ChatGPT could not finish this sign-in. Start again."
+_INCOMPLETE = "ChatGPT returned an incomplete sign-in. Start again."
+_UNVERIFIED = (
+    "ChatGPT's account details could not be verified. Nothing was changed. Start the sign-in again."
+)
+_DIFFERENT_ACCOUNT = (
+    "ChatGPT returned a different account from the one OpenAlgo is signed in to. Nothing was "
+    "changed. To switch accounts, disconnect ChatGPT and remove the saved account first."
+)
+_CHANGED_DURING = (
+    "The saved ChatGPT sign-in changed while this sign-in was in progress. Start again."
+)
+_UNREACHABLE = (
+    "OpenAlgo could not reach ChatGPT securely. Check this server's internet connection and "
+    "try again; the saved sign-in is kept."
+)
+_KEYS_UNAVAILABLE = (
+    "ChatGPT's account keys are unavailable right now. Try again later; the saved sign-in is kept."
+)
+_RENEW_LATER = (
+    "ChatGPT could not renew access right now. Try again shortly; the saved sign-in is kept."
+)
+_RENEW_NOT_YET = "ChatGPT is not ready to renew access yet. Try again in a minute."
+_RENEW_UNVERIFIED = (
+    "ChatGPT's renewed sign-in could not be verified. Sign in with ChatGPT again in agent settings."
+)
+_REGISTRATION_REFUSED = (
+    "ChatGPT no longer accepts OpenAlgo's registration for this sign-in. Disconnect ChatGPT, "
+    "remove the saved account and sign in again."
+)
+_RENEW_SLOW = "ChatGPT is taking too long to renew access. Try again shortly."
+_SLOW_ANSWER = "ChatGPT is taking too long to answer. Try again."
+_SAVE_FAILED = "OpenAlgo could not save the ChatGPT sign-in. Try again."
+_READ_FAILED = "OpenAlgo could not read the saved ChatGPT sign-in. Try again."
+_HOST_ID_FAILED = "OpenAlgo could not save this server's ChatGPT identity. Try again."
+_UNEXPECTED = "The ChatGPT sign-in failed unexpectedly. Try again."
+_IMPORT_INVALID = "This file is not a ChatGPT sign-in made by the OpenAlgo sign-in tool."
+_IMPORT_NO_PLAN = (
+    "This sign-in does not allow ChatGPT plan usage. Run the sign-in tool again and allow plan "
+    "usage."
+)
+_IMPORT_ENDED = (
+    "ChatGPT no longer accepts this sign-in, because it is too old or was ended. Nothing was "
+    "changed. Run the sign-in tool again."
+)
+_IMPORT_CHECK_LATER = (
+    "ChatGPT could not check this sign-in right now. Nothing was changed. Get a new import code "
+    "and try again shortly."
+)
+_IMPORT_SLOW = (
+    "ChatGPT is taking too long to check this sign-in. In a minute, look at ChatGPT in "
+    "OpenAlgo's agent settings: if it shows as connected, the sign-in arrived. If not, get a new "
+    "import code and try again."
+)
+
+_REVOKED_MESSAGE = "ChatGPT is disconnected and OpenAlgo's access to your plan was revoked."
+_NOT_REVOKED_MESSAGE = (
+    "ChatGPT is disconnected here, but ChatGPT did not confirm that OpenAlgo's access was "
+    "revoked. Remove OpenAlgo's access in ChatGPT Settings as well."
+)
+_TRANSFERRED_MESSAGE = (
+    "ChatGPT is disconnected here. A sign-in transferred from another computer cannot be revoked "
+    "from this server, so remove OpenAlgo's access in ChatGPT Settings as well."
+)
+_NOTHING_MESSAGE = "ChatGPT was not connected."
+_ACCOUNT_REMOVED_MESSAGE = "The saved ChatGPT account was removed from OpenAlgo."
+
+_PAGE_FINISHING = (
+    "OpenAlgo is finishing your ChatGPT sign-in. You can close this tab and return to OpenAlgo."
+)
+_PAGE_DENIED = "ChatGPT sign-in was not approved. You can close this tab and return to OpenAlgo."
+_PAGE_INVALID = (
+    "This sign-in link is not valid or has expired. Return to OpenAlgo and start the sign-in again."
+)
+
+_TRANSIENT_SENTENCES = frozenset(
+    {
+        _UNREACHABLE,
+        _KEYS_UNAVAILABLE,
+        _RENEW_LATER,
+        _RENEW_SLOW,
+        _SLOW_ANSWER,
+        _SAVE_FAILED,
+        _READ_FAILED,
+        _HOST_ID_FAILED,
+        _UNEXPECTED,
+        _IMPORT_CHECK_LATER,
+        _IMPORT_SLOW,
+    }
+)
+
 _real_sleep = _original_module("time").sleep
 
 
 class ChatGptOAuthError(RuntimeError):
-    """A ChatGPT OAuth operation failed and the operator needs the reason."""
+    """A ChatGPT sign-in operation failed; ``str()`` is the trader's sentence."""
+
+    @property
+    def transient(self) -> bool:
+        """Whether the same request may succeed later: a network, server or storage failure.
+
+        Returns:
+            True for a failure that says nothing about the sign-in itself.
+        """
+        return str(self) in _TRANSIENT_SENTENCES
 
 
-class ChatGptOAuthUnavailable(ChatGptOAuthError):
-    """LiteLLM is not installed, or is too old to carry the chatgpt provider."""
+_issuer = ISSUER
+_resource = RESOURCE
 
 
-class DeviceCodeExpired(ChatGptOAuthError):
-    """The device code was never approved and is no longer accepted.
+def use_test_issuer(origin: str | None) -> None:
+    """Point the flow at a synthetic issuer on this machine, or back at OpenAI.
 
-    Its own class because it is not a failure in the ordinary sense and the
-    operator's next step is different: nothing is broken, they simply have to
-    start again. `login_status` reports it as `expired` rather than `failed`.
+    Security invariant: only an ``http://127.0.0.1:<port>`` origin is accepted,
+    so nothing can send a token anywhere but OpenAI or this machine.
+
+    Args:
+        origin: ``http://127.0.0.1:<port>``, or None for OpenAI's endpoints.
+
+    Raises:
+        ValueError: For any other origin.
     """
+    global _issuer, _resource
+    if origin is None:
+        _issuer, _resource = ISSUER, RESOURCE
+        return
+    parts = urlsplit(origin)
+    if (
+        parts.scheme != "http"
+        or parts.hostname != CALLBACK_HOST
+        or parts.port is None
+        or parts.username
+        or parts.password
+        or parts.path not in ("", "/")
+        or parts.query
+        or parts.fragment
+    ):
+        raise ValueError("A test issuer must be an http://127.0.0.1:<port> origin")
+    base = f"http://{CALLBACK_HOST}:{parts.port}"
+    _issuer, _resource = base, f"{base}/v1"
 
 
-# ---------------------------------------------------------------------------
-# The LiteLLM contract
-# ---------------------------------------------------------------------------
+def inference_base() -> str:
+    """Where plan turns and the model list go: OpenAI's API, or the test issuer.
+
+    Returns:
+        ``https://api.openai.com/v1``, or ``http://127.0.0.1:<port>/v1`` under
+        :func:`use_test_issuer`.
+    """
+    return _resource
+
+
+def _token_url() -> str:
+    return f"{_issuer}/api/accounts/oauth/token"
+
+
+class _AgentDbStore:
+    """The record and settings in the agent database."""
+
+    def load(self) -> str | None:
+        from database import agent_db
+
+        return agent_db.get_secret(SECRET_NAME)
+
+    def save(self, text: str) -> bool:
+        from database import agent_db
+
+        ok, _error = agent_db.set_secret(SECRET_NAME, text)
+        return ok
+
+    def delete(self) -> bool:
+        from database import agent_db
+
+        return agent_db.delete_secret(SECRET_NAME)
+
+    def present(self) -> bool:
+        from database import agent_db
+
+        return agent_db.has_secret(SECRET_NAME)
+
+    def legacy_present(self) -> bool:
+        from database import agent_db
+
+        return agent_db.has_secret(LEGACY_SECRET_NAME)
+
+    def delete_legacy(self) -> bool:
+        from database import agent_db
+
+        return agent_db.delete_secret(LEGACY_SECRET_NAME)
+
+    def get_setting(self, key: str) -> str | None:
+        from database import agent_db
+
+        return agent_db.get_setting(key)
+
+    def set_setting(self, key: str, value: str) -> bool:
+        from database import agent_db
+
+        return agent_db.set_setting(key, value)
+
+    def delete_setting(self, key: str) -> bool:
+        from database import agent_db
+
+        return agent_db.delete_setting(key)
+
+    def release(self) -> None:
+        try:
+            from database import agent_db
+
+            agent_db.db_session.remove()
+        except Exception:
+            logger.debug("Could not release a ChatGPT sign-in database session")
+
+
+_store: Any = _AgentDbStore()
+
+
+def _released(fn: Callable[..., Any], *args: Any) -> Any:
+    try:
+        return fn(*args)
+    finally:
+        _store.release()
+
+
+def _on_hub(fn: Callable[..., Any], *args: Any) -> Any:
+    """Run a database call where it may run: inline on the hub or a plain thread."""
+    if on_hub_thread():
+        return fn(*args)
+    return run_on_hub(_released, fn, *args, timeout=HUB_CALL_TIMEOUT_SECONDS)
 
 
 @dataclass(frozen=True, slots=True)
-class _LiteLlmChatGpt:
-    """The pieces of LiteLLM's chatgpt provider this module is pinned to.
-
-    Held in one object so a LiteLLM upgrade that moves or renames any of them
-    fails once, loudly, at the point of use, rather than as a partially applied
-    login. `test_agent_chatgpt_oauth.py` asserts every name here still resolves.
-
-    Attributes:
-        authenticator_cls: `litellm.llms.chatgpt.authenticator.Authenticator`.
-            Used for its **pure** helpers and for reading and writing the auth
-            file, so the file's shape stays LiteLLM's rather than a copy of it
-            that can drift.
-        client_id: The OAuth client id the device flow authenticates as.
-        device_code_url: Where a device code is requested.
-        device_token_url: Where the authorization code is polled for.
-        oauth_token_url: Where a code, or a refresh token, is exchanged.
-        verify_url: The page the operator opens to enter the user code.
-        auth_base: The origin the redirect URI is built from.
-        timeout_seconds: LiteLLM's own device-code deadline.
-        poll_seconds: LiteLLM's own minimum interval between polls.
-    """
-
-    authenticator_cls: Any
-    client_id: str
-    device_code_url: str
-    device_token_url: str
-    oauth_token_url: str
-    verify_url: str
-    auth_base: str
-    timeout_seconds: int
-    poll_seconds: int
+class _Stored:
+    record: dict[str, Any] | None = field(default=None, repr=False)
+    unreadable: bool = False
 
 
-_litellm_bits: _LiteLlmChatGpt | None = None
+@dataclass(frozen=True, slots=True)
+class _Identity:
+    subject: str = field(repr=False)
+    email: str | None = field(default=None, repr=False)
+    issued_at: float = 0.0
+    expires_at: float = 0.0
 
 
-def _bits() -> _LiteLlmChatGpt:
-    """Import LiteLLM's chatgpt provider once and hold on to what we use.
+def _text(value: Any, limit: int = 65_536) -> bool:
+    return isinstance(value, str) and 0 < len(value) <= limit
 
-    Imported lazily rather than at module import for the same reason
-    `catalog.py` does it: the billing helpers below have to answer for a model
-    id on an installation that has no LiteLLM, and an import error at module
-    scope would take the whole agent module with it.
 
-    Returns:
-        The pinned contract.
+def _number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
-    Raises:
-        ChatGptOAuthUnavailable: When LiteLLM is missing or predates the
-            provider.
-    """
-    global _litellm_bits
 
-    if _litellm_bits is not None:
-        return _litellm_bits
-
-    try:
-        # Through the loader, never a bare `from litellm... import`: this runs
-        # beside the catalogue's own first import when /agent/config opens,
-        # and the two deadlock in Python's import system (see litellm_loader).
-        authenticator = litellm_loader.load("litellm.llms.chatgpt.authenticator")
-        common = litellm_loader.load("litellm.llms.chatgpt.common_utils")
-        DEVICE_CODE_POLL_SLEEP_SECONDS = authenticator.DEVICE_CODE_POLL_SLEEP_SECONDS
-        DEVICE_CODE_TIMEOUT_SECONDS = authenticator.DEVICE_CODE_TIMEOUT_SECONDS
-        Authenticator = authenticator.Authenticator
-        CHATGPT_AUTH_BASE = common.CHATGPT_AUTH_BASE
-        CHATGPT_CLIENT_ID = common.CHATGPT_CLIENT_ID
-        CHATGPT_DEVICE_CODE_URL = common.CHATGPT_DEVICE_CODE_URL
-        CHATGPT_DEVICE_TOKEN_URL = common.CHATGPT_DEVICE_TOKEN_URL
-        CHATGPT_DEVICE_VERIFY_URL = common.CHATGPT_DEVICE_VERIFY_URL
-        CHATGPT_OAUTH_TOKEN_URL = common.CHATGPT_OAUTH_TOKEN_URL
-    except Exception as exc:
-        logger.exception("LiteLLM's ChatGPT subscription provider is not available")
-        raise ChatGptOAuthUnavailable(
-            "This LiteLLM install has no ChatGPT subscription provider. "
-            f"Upgrade litellm and restart ({type(exc).__name__})."
-        ) from None
-
-    _litellm_bits = _LiteLlmChatGpt(
-        authenticator_cls=Authenticator,
-        client_id=CHATGPT_CLIENT_ID,
-        device_code_url=CHATGPT_DEVICE_CODE_URL,
-        device_token_url=CHATGPT_DEVICE_TOKEN_URL,
-        oauth_token_url=CHATGPT_OAUTH_TOKEN_URL,
-        verify_url=CHATGPT_DEVICE_VERIFY_URL,
-        auth_base=CHATGPT_AUTH_BASE,
-        timeout_seconds=int(DEVICE_CODE_TIMEOUT_SECONDS),
-        poll_seconds=int(DEVICE_CODE_POLL_SLEEP_SECONDS),
+def _valid_client_id(value: Any) -> bool:
+    return (
+        isinstance(value, str)
+        and value != DYNAMIC_CLIENT_ID
+        and _CLIENT_ID_PATTERN.fullmatch(value) is not None
     )
-    return _litellm_bits
 
 
-def _authenticator() -> Any:
-    """A LiteLLM `Authenticator` bound to this module's token directory.
-
-    Constructing one reads `CHATGPT_TOKEN_DIR` and creates the directory, so
-    the environment has to be set first. LiteLLM builds a fresh `ChatGPTConfig`,
-    and therefore a fresh `Authenticator`, on every completion, so the variable
-    is read again on every call and a change here takes effect immediately.
-
-    Only its file and JWT helpers are used. Its `_login_device_code` is not:
-    that one prints to stdout and blocks for up to fifteen minutes, which is
-    exactly the behaviour this module exists to keep out of a request.
-
-    Returns:
-        A configured `Authenticator`.
-    """
-    configure_token_dir()
-    return _bits().authenticator_cls()
-
-
-# ---------------------------------------------------------------------------
-# The token directory
-# ---------------------------------------------------------------------------
-
-_token_dir: Path | None = None
-
-
-def configure_token_dir(path: Path | str | None = None) -> Path:
-    """Point LiteLLM's token cache inside the instance data directory.
-
-    Idempotent and cheap after the first call, so every public entry point here
-    calls it without thinking, and that is the whole mechanism: there is no
-    startup hook, because the containment only has to be in place before an
-    `Authenticator` is constructed, and every path that constructs one comes
-    through this module first.
-
-    `CHATGPT_TOKEN_DIR` is **set**, not defaulted. An operator who exported one
-    is overridden deliberately: the point of this module is that the credential
-    is custodied by the database and cached in a directory we control, and a
-    stray environment variable pointing at a home directory is the failure being
-    prevented, not a configuration option being honoured. Nothing is read from
-    `.env`, here or anywhere in this module.
-
-    Args:
-        path: An explicit directory, for tests. Defaults to
-            :data:`DEFAULT_TOKEN_DIR`.
-
-    Returns:
-        The absolute token directory, which now exists.
-
-    Raises:
-        ValueError: If the path contains a literal `~` segment, which is the
-            expansion failure this module was written to stop.
-        ChatGptOAuthError: If the directory cannot be created.
-    """
-    global _token_dir
-
-    if path is None and _token_dir is not None:
-        return _token_dir
-
-    target = Path(path) if path is not None else DEFAULT_TOKEN_DIR
-    if "~" in str(target):
-        raise ValueError(
-            f"Refusing a ChatGPT token directory containing a literal tilde: {target}. "
-            "An unexpanded '~' becomes a real folder holding live credentials."
-        )
-    target = target.expanduser().resolve()
-
-    try:
-        target.mkdir(parents=True, exist_ok=True)
-        _harden(target, 0o700)
-        ignore = target / ".gitignore"
-        if not ignore.exists():
-            ignore.write_text(_TOKEN_DIR_GITIGNORE, encoding="utf-8")
-    except OSError as exc:
-        logger.exception("Could not prepare the ChatGPT token directory at %s", target)
-        raise ChatGptOAuthError(f"Could not prepare {target}: {exc}") from None
-
-    os.environ["CHATGPT_TOKEN_DIR"] = str(target)
-    os.environ["CHATGPT_AUTH_FILE"] = AUTH_FILE_NAME
-
-    if _token_dir != target:
-        logger.info("ChatGPT subscription tokens are cached at %s", target)
-    _token_dir = target
-    return target
-
-
-def token_dir() -> Path:
-    """The token directory, creating and pinning it on first use.
-
-    Returns:
-        The absolute directory holding the cached auth file.
-    """
-    return configure_token_dir()
-
-
-def auth_file() -> Path:
-    """The cached auth file LiteLLM reads and writes.
-
-    Returns:
-        The absolute path, which may not exist yet.
-    """
-    return token_dir() / AUTH_FILE_NAME
-
-
-def _harden(path: Path, mode: int) -> None:
-    """Narrow a path's permissions, best effort.
-
-    POSIX honours this; Windows largely ignores it and that is fine, because
-    the containment that matters on Windows is the location rather than the
-    mode. A failure is not worth failing a login over.
-
-    Args:
-        path: The file or directory to narrow.
-        mode: The octal mode to apply.
-    """
-    try:
-        os.chmod(path, mode)
-    except OSError:
-        logger.debug("Could not set mode %o on %s", mode, path)
-
-
-# ---------------------------------------------------------------------------
-# Custody: the file is a cache, ag_secret is the record
-# ---------------------------------------------------------------------------
-
-
-def _read_record() -> dict[str, Any] | None:
-    """The cached auth record, or None when there is not a usable one.
-
-    Args:
-        None.
-
-    Returns:
-        The parsed JSON object, or None when the file is absent, unreadable or
-        not an object.
-    """
-    path = auth_file()
-    try:
-        raw = path.read_text(encoding="utf-8")
-    except OSError:
+def _validated(raw: Any) -> dict[str, Any] | None:
+    """A normalised copy of a stored record, or None when it is not one."""
+    if not isinstance(raw, dict):
         return None
-    try:
-        record = json.loads(raw)
-    except ValueError:
-        logger.warning("The cached ChatGPT auth file is not valid JSON; ignoring it")
+    if not _valid_client_id(raw.get("client_id")):
         return None
-    return record if isinstance(record, dict) else None
-
-
-def _write_record(record: dict[str, Any]) -> bool:
-    """Replace the cached auth file, then narrow its permissions.
-
-    Written through LiteLLM's own `_write_auth_file` so the on-disk shape is
-    always the one LiteLLM will read back, rather than a copy of it here that a
-    future LiteLLM release can quietly diverge from.
-
-    **The write is read back, because LiteLLM's does not report failure.**
-    `_write_auth_file` catches its own `OSError` and logs it, so a full disk or a
-    read-only mount returns exactly like a success. Every caller here is about to
-    claim a credential was persisted: without this check a login on a full disk
-    published "ChatGPT subscription authorised", and `store_tokens` then read the
-    file back, found the *previous* record still there, and stored that. The
-    operator was told their new subscription was saved while the token that was
-    actually saved was the old one. Reporting success for a write that did not
-    happen is the failure this project treats as worse than failing loudly.
-
-    Args:
-        record: The auth record to persist.
-
-    Returns:
-        True when the record is on disk afterwards.
-    """
-    _authenticator()._write_auth_file(record)
-    _harden(auth_file(), 0o600)
-    return _read_record() == record
+    if not _text(raw.get("subject"), 512) or not _text(raw.get("host_id"), 128):
+        return None
+    email = raw.get("email")
+    if email is not None and not _text(email, 320):
+        return None
+    transferred = raw.get("transferred", False)
+    if not isinstance(transferred, bool):
+        return None
+    record: dict[str, Any] = {
+        "client_id": raw["client_id"],
+        "subject": raw["subject"],
+        "host_id": raw["host_id"],
+    }
+    if email is not None:
+        record["email"] = email
+    if transferred:
+        record["transferred"] = True
+    tokens = raw.get("tokens")
+    if tokens is None:
+        return record
+    if not isinstance(tokens, dict):
+        return None
+    scopes = tokens.get("scopes")
+    refresh = tokens.get("refresh")
+    if (
+        not _text(tokens.get("access"))
+        or not isinstance(refresh, str)
+        or len(refresh) > 65_536
+        or not _text(tokens.get("id"))
+        or not isinstance(scopes, list)
+        or not all(_text(scope, 256) for scope in scopes)
+        or not _number(tokens.get("expires_at"))
+        or (DIRECT_SCOPE in scopes and not refresh)
+    ):
+        return None
+    clean = {
+        "access": tokens["access"],
+        "refresh": refresh,
+        "id": tokens["id"],
+        "scopes": list(scopes),
+        "expires_at": float(tokens["expires_at"]),
+    }
+    earliest = tokens.get("earliest_refresh_at")
+    if earliest is not None:
+        if not _number(earliest):
+            return None
+        clean["earliest_refresh_at"] = float(earliest)
+    record["tokens"] = clean
+    return record
 
 
 def _canonical(record: dict[str, Any]) -> str:
-    """Serialise an auth record so an unchanged credential serialises identically.
-
-    `set_secret` skips the write when the **decrypted plaintext** matches what
-    is stored, which is the comparison Fernet's non-determinism forces and the
-    one whose absence produced real "database is locked" failures elsewhere in
-    this codebase. That skip only works if the same credential always produces
-    the same string, so the keys are sorted and the separators fixed.
-
-    Args:
-        record: The auth record.
-
-    Returns:
-        A stable JSON string.
-    """
     return json.dumps(record, sort_keys=True, separators=(",", ":"))
 
 
-def store_tokens() -> bool:
-    """Copy the cached auth file into `ag_secret`, encrypted, if it has changed.
-
-    The database is the system of record. LiteLLM refreshes the access token on
-    its own schedule and rotates the refresh token whenever the provider hands
-    back a new one, both of which land in the file and nowhere else, so this
-    runs before every run as well as after a login.
-
-    Returns:
-        True when a credential was written or was already current, False when
-        there is nothing worth storing or the store refused it.
-    """
-    record = _read_record()
-    if not _has_credential(record):
-        return False
-
-    from database import agent_db
-
-    ok, error = agent_db.set_secret(SECRET_NAME, _canonical(record))
-    if not ok:
-        # No traceback and no value: this frame holds the decrypted credential.
-        logger.error("Could not store the ChatGPT subscription token: %s", error)
-        return False
-    return True
-
-
-def restore_tokens(force: bool = False) -> bool:
-    """Write the cached auth file from `ag_secret` when it is missing.
-
-    This is what makes a restored database sufficient. A fresh container has an
-    empty `db/chatgpt_oauth/`, and the first call rebuilds the file from the
-    encrypted row rather than sending the operator back through a device login.
-
-    Args:
-        force: Overwrite an existing file. Off by default, because the file is
-            usually the *newer* copy: LiteLLM writes a refreshed access token
-            there and nothing tells the database until `store_tokens` runs.
-
-    Returns:
-        True when the file was written from the stored secret.
-    """
-    if not force and _has_credential(_read_record()):
-        return False
-
-    from database import agent_db
-
-    stored = agent_db.get_secret(SECRET_NAME)
-    if not stored:
-        return False
-
+def _read_stored() -> _Stored:
+    text = _store.load()
+    if not text:
+        return _Stored()
     try:
-        record = json.loads(stored)
+        raw = json.loads(text)
     except ValueError:
-        logger.error("The stored ChatGPT subscription token is not valid JSON")
-        return False
-    finally:
-        stored = None
-
-    if not isinstance(record, dict) or not _has_credential(record):
-        logger.error("The stored ChatGPT subscription token carries no usable credential")
-        return False
-
-    if not _write_record(record):
-        logger.error("Could not write the ChatGPT subscription token to %s", auth_file())
-        return False
-
-    logger.info("Restored the ChatGPT subscription token from the database")
-    return True
+        logger.error("The saved ChatGPT sign-in is not readable")
+        return _Stored(unreadable=True)
+    record = _validated(raw)
+    if record is None:
+        logger.error("The saved ChatGPT sign-in does not have the expected shape")
+        return _Stored(unreadable=True)
+    return _Stored(record=record)
 
 
-def forget() -> bool:
-    """Sign the subscription out: drop the stored secret and the cached file.
+def _identity_of(record: dict[str, Any] | None) -> tuple[str, str] | None:
+    if record is None:
+        return None
+    return record["client_id"], record["subject"]
 
-    Returns:
-        True when either copy was removed.
+
+_UNLOADED: Any = object()
+
+_lock = Lock()
+_cache: Any = _UNLOADED
+_cache_generation = 0
+_retry_client_id: str | None = None
+_spent: collections.deque[bytes] = collections.deque(maxlen=32)
+
+
+def _token_digest(token: str) -> bytes:
+    return hashlib.sha256(token.encode("utf-8")).digest()
+
+
+def _note_spent(refresh_token: str) -> None:
+    """Remember, as a digest, a refresh token this process presented or revoked."""
+    digest = _token_digest(refresh_token)
+    with _lock:
+        _spent.append(digest)
+
+
+def _was_spent(refresh_token: str) -> bool:
+    digest = _token_digest(refresh_token)
+    with _lock:
+        return digest in _spent
+
+
+def _stored() -> _Stored:
+    """A private copy of the stored record, loaded once and then kept current.
+
+    "Nothing stored" is read again on the next call rather than kept, because
+    ``agent_db.get_secret`` also answers None when the database is busy.
+
+    Raises:
+        ChatGptOAuthError: When the database could not be read.
     """
-    cancel_login()
+    global _cache
+    with _lock:
+        cached, generation = _cache, _cache_generation
+    if cached is _UNLOADED:
+        try:
+            cached = _on_hub(_read_stored)
+        except Exception as exc:
+            logger.error("Could not read the ChatGPT sign-in: %s", type(exc).__name__)
+            raise ChatGptOAuthError(_READ_FAILED) from None
+        if cached.record is not None or cached.unreadable:
+            with _lock:
+                if _cache_generation == generation:
+                    _cache = cached
+    return _Stored(record=copy.deepcopy(cached.record), unreadable=cached.unreadable)
 
-    from database import agent_db
 
-    removed = bool(agent_db.delete_secret(SECRET_NAME))
+def _publish(record: dict[str, Any] | None) -> None:
+    global _cache, _cache_generation
+    with _lock:
+        _cache = _Stored(record=copy.deepcopy(record))
+        _cache_generation += 1
 
-    path = auth_file()
+
+def _latest() -> _Stored:
+    """The record to change, read again from the database on the refresh thread.
+
+    Another process on the same database (a second worker, or a server
+    started beside this one) may have rotated the refresh token since this
+    process cached the row, and presenting the spent one would end the
+    sign-in. OpenAI
+    (developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions,
+    read 4 Dec 2026): serialize refreshes for a session so two processes do not
+    race a rotating token. The cached copy wins only when the row still holds a
+    refresh token this process already spent, which means saving its successor
+    failed here; a row that cannot be read, or reads as empty, leaves the
+    cached copy in use.
+
+    Raises:
+        ChatGptOAuthError: When the database could not be read.
+    """
+    cached = _stored()
     try:
-        path.unlink()
-        removed = True
-    except FileNotFoundError:
-        pass
-    except OSError:
-        logger.exception("Could not remove the cached ChatGPT auth file")
+        row = _on_hub(_read_stored)
+    except Exception as exc:
+        logger.error("Could not read the ChatGPT sign-in: %s", type(exc).__name__)
+        raise ChatGptOAuthError(_READ_FAILED) from None
+    if row.record is None or row.record == cached.record:
+        return cached
+    tokens = row.record.get("tokens")
+    if tokens and tokens["refresh"] and _was_spent(tokens["refresh"]):
+        return cached
+    _publish(row.record)
+    logger.info("The saved ChatGPT sign-in was changed outside this process; using the saved one")
+    return _Stored(record=copy.deepcopy(row.record))
 
-    # The snapshot is reset whether or not anything was removed. It describes a
-    # login, and after a sign-out there is no longer one to describe: leaving it
-    # said "ChatGPT subscription authorised." in `status()["login"]["message"]`
-    # right beside `"authorised": false`, which is a screen telling an operator
-    # two opposite things about the same credential.
-    _set_login(
-        state=LOGIN_IDLE,
-        user_code="",
-        verification_url="",
-        started_at=None,
-        expires_at=None,
-        message="",
+
+def _delete_record() -> bool:
+    """Delete the saved record; True only when no row is left."""
+    if _on_hub(_store.delete):
+        return True
+    return not _on_hub(_store.present)
+
+
+def _persist(record: dict[str, Any] | None) -> bool:
+    """Write the record (None deletes it) and publish it to readers on success."""
+    if record is None:
+        ok = _delete_record()
+    else:
+        ok = bool(_on_hub(_store.save, _canonical(record)))
+    if ok:
+        _publish(record)
+    return ok
+
+
+def _host_id() -> str:
+    """This server's ``ext_agent_host_id``, created once and kept in ``ag_setting``."""
+    value = _store.get_setting(SETTING_HOST_ID)
+    if isinstance(value, str) and _HOST_ID_PATTERN.fullmatch(value):
+        return value
+    _store.set_setting(SETTING_HOST_ID, f"urn:uuid:{uuid.uuid4()}")
+    value = _store.get_setting(SETTING_HOST_ID)
+    if isinstance(value, str) and _HOST_ID_PATTERN.fullmatch(value):
+        return value
+    raise ChatGptOAuthError(_HOST_ID_FAILED)
+
+
+def _after_sign_in() -> None:
+    _store.delete_setting(SETTING_RECONNECT_REQUIRED)
+    _store.delete_legacy()
+
+
+def _reconnect_required() -> bool:
+    flag = _store.get_setting(SETTING_RECONNECT_REQUIRED)
+    if isinstance(flag, str) and flag.strip().lower() == "true":
+        return True
+    return bool(_store.legacy_present())
+
+
+def _new_client() -> httpx.Client:
+    return httpx.Client(
+        timeout=HTTP_TIMEOUT_SECONDS,
+        follow_redirects=False,
+        headers={"User-Agent": "OpenAlgo", "Accept": "application/json"},
     )
 
-    if removed:
-        logger.info("ChatGPT subscription authorisation removed")
-    return removed
 
-
-def _has_credential(record: dict[str, Any] | None) -> bool:
-    """Whether a record carries something that can still authenticate a call.
-
-    A refresh token is enough on its own, because LiteLLM exchanges it for an
-    access token when it needs one. An unexpired access token is enough on its
-    own for the same reason in the other direction.
-
-    Args:
-        record: A parsed auth record, or None.
+def _request(
+    client: httpx.Client,
+    method: str,
+    url: str,
+    *,
+    data: dict[str, str] | None = None,
+) -> tuple[int, dict[str, Any]]:
+    """One bounded request; the body is read up to :data:`MAX_RESPONSE_BYTES`.
 
     Returns:
-        True when the record can still produce an access token.
+        ``(status, body)``; ``body`` is ``{}`` unless the reply is a JSON object.
+
+    Raises:
+        ChatGptOAuthError: When the request could not complete.
     """
-    if not isinstance(record, dict):
-        return False
-    if record.get("refresh_token"):
-        return True
-    access = record.get("access_token")
-    return bool(access) and not _access_token_expired(record)
-
-
-def _access_token_expired(record: dict[str, Any]) -> bool:
-    """Whether the record's access token is past its expiry.
-
-    Read from the record's own `expires_at` where LiteLLM stored one, and
-    otherwise from the token's own `exp` claim, which is a local base64 decode
-    and not a network call. An expiry that cannot be established counts as
-    expired, because the refresh token is then the thing that will be used.
-
-    Args:
-        record: A parsed auth record.
-
-    Returns:
-        True when the access token cannot be relied on.
-    """
-    expires_at = record.get("expires_at")
-    if expires_at is None:
-        expires_at = _expiry_claim(record.get("access_token"))
-    if expires_at is None:
-        return True
+    chunks: list[bytes] = []
     try:
-        return time.time() >= float(expires_at)
-    except (TypeError, ValueError):
-        return True
+        with client.stream(method, url, data=data) as response:
+            declared = response.headers.get("content-length", "")
+            if declared.isdigit() and int(declared) > MAX_RESPONSE_BYTES:
+                raise ValueError("oversized response")
+            size = 0
+            for chunk in response.iter_bytes():
+                size += len(chunk)
+                if size > MAX_RESPONSE_BYTES:
+                    raise ValueError("oversized response")
+                chunks.append(chunk)
+            status = response.status_code
+    except Exception as exc:
+        logger.error("A ChatGPT sign-in request failed: %s", type(exc).__name__)
+        raise ChatGptOAuthError(_UNREACHABLE) from None
+    try:
+        body = json.loads(b"".join(chunks).decode("utf-8")) if chunks else {}
+    except ValueError:
+        body = {}
+    return status, body if isinstance(body, dict) else {}
 
 
-def _expiry_claim(token: str | None) -> int | None:
-    """The `exp` claim of a JWT, without verifying it.
+def _error_code(body: dict[str, Any]) -> str | None:
+    error = body.get("error")
+    if isinstance(error, str):
+        return error
+    if isinstance(error, dict) and isinstance(error.get("code"), str):
+        return error["code"]
+    return None
 
-    Delegated to LiteLLM's own decoder so a malformed token is handled the same
-    way it handles one, which is by answering None rather than raising.
 
-    Args:
-        token: A JWT, or None.
-
-    Returns:
-        The expiry as a Unix timestamp, or None.
-    """
-    if not token:
+def _origin(url: str) -> tuple[str, str | None, int | None] | None:
+    try:
+        parts = urlsplit(url)
+        port = parts.port or {"https": 443, "http": 80}.get(parts.scheme)
+    except ValueError:
         return None
+    return parts.scheme.lower(), (parts.hostname or "").lower(), port
+
+
+def _split_scopes(value: Any) -> list[str] | None:
+    if not isinstance(value, str):
+        return None
+    scopes = value.split()
+    return scopes or None
+
+
+def _token_set(
+    body: dict[str, Any],
+    *,
+    previous: dict[str, Any] | None = None,
+    require_id: bool = False,
+    fallback_scopes: list[str] | None = None,
+) -> dict[str, Any]:
+    """The token part of the record, from a token endpoint reply."""
+    access = body.get("access_token")
+    token_type = body.get("token_type")
+    expires_in = body.get("expires_in")
+    scope = body.get("scope")
+    id_token = body.get("id_token")
+    if (
+        not _text(access)
+        or not isinstance(token_type, str)
+        or token_type.lower() != "bearer"
+        or not _number(expires_in)
+        or not 0 < expires_in <= MAX_TOKEN_LIFETIME_SECONDS
+        or (scope is not None and not isinstance(scope, str))
+        or (id_token is not None and not _text(id_token))
+        or (require_id and id_token is None)
+    ):
+        raise ChatGptOAuthError(_INCOMPLETE)
+    identity = id_token if id_token is not None else (previous or {}).get("id")
+    scopes = _split_scopes(scope) or fallback_scopes or (previous or {}).get("scopes")
+    if not identity or not scopes:
+        raise ChatGptOAuthError(_INCOMPLETE)
+    refresh = body.get("refresh_token")
+    refresh = refresh if _text(refresh) else ""
+    if DIRECT_SCOPE in scopes and not refresh:
+        raise ChatGptOAuthError(_INCOMPLETE)
+    tokens: dict[str, Any] = {
+        "access": access,
+        "refresh": refresh,
+        "id": identity,
+        "scopes": list(scopes),
+        "expires_at": time.time() + float(expires_in),
+    }
+    earliest = body.get("earliest_refresh_at")
+    if _number(earliest):
+        tokens["earliest_refresh_at"] = float(earliest)
+    return tokens
+
+
+def _identity_keys(client: httpx.Client) -> jwt.PyJWKSet:
+    status, body = _request(client, "GET", f"{_issuer}/.well-known/jwks.json")
+    if status != 200:
+        raise ChatGptOAuthError(_KEYS_UNAVAILABLE)
     try:
-        return _authenticator()._get_expires_at(token)
+        return jwt.PyJWKSet.from_dict(body)
     except Exception:
-        logger.debug("Could not read an expiry claim from the cached ChatGPT token")
-        return None
+        raise ChatGptOAuthError(_KEYS_UNAVAILABLE) from None
 
 
-def is_authorised() -> bool:
-    """Whether a call to a `chatgpt/` model can authenticate right now.
+def _verify_id_token(
+    keys: jwt.PyJWKSet,
+    token: str,
+    client_id: str,
+    *,
+    nonce: str | None,
+    require_unexpired: bool = True,
+) -> _Identity:
+    """Signature, issuer, audience equal to ``client_id``, expiry and nonce.
 
-    Does no network work and never triggers a device login, so it is safe from
-    a request handler and from the setup gate.
+    ``require_unexpired=False`` still requires ``exp`` and ``iat`` and checks
+    everything else; the caller decides what an expired token means.
+
+    Raises:
+        ChatGptOAuthError: On any mismatch.
+    """
+    try:
+        header = jwt.get_unverified_header(token)
+        algorithm, kid = header.get("alg"), header.get("kid")
+        if algorithm not in ID_TOKEN_ALGORITHMS or not isinstance(kid, str):
+            raise ValueError("unexpected header")
+        key = keys[kid]
+        if key.algorithm_name != algorithm:
+            raise ValueError("key and algorithm disagree")
+        claims = jwt.decode(
+            token,
+            key=key.key,
+            algorithms=[algorithm],
+            audience=client_id,
+            issuer=_issuer,
+            leeway=ID_TOKEN_LEEWAY_SECONDS,
+            options={
+                "require": ["iss", "aud", "sub", "exp", "iat"],
+                "verify_exp": require_unexpired,
+            },
+        )
+        subject = claims.get("sub")
+        if not _text(subject, 512):
+            raise ValueError("no subject")
+        issued_at, expires_at = claims.get("iat"), claims.get("exp")
+        if not _number(issued_at) or not _number(expires_at):
+            raise ValueError("no lifetime")
+        if issued_at > time.time() + ID_TOKEN_LEEWAY_SECONDS:
+            raise ValueError("issued in the future")
+        audience = claims.get("aud")
+        if isinstance(audience, list) and len(audience) > 1 and claims.get("azp") != client_id:
+            raise ValueError("ambiguous audience")
+        if nonce is not None:
+            seen = claims.get("nonce")
+            if not isinstance(seen, str) or not hmac.compare_digest(
+                seen.encode("utf-8"), nonce.encode("utf-8")
+            ):
+                raise ValueError("nonce mismatch")
+        email = claims.get("email")
+    except Exception:
+        raise ChatGptOAuthError(_UNVERIFIED) from None
+    return _Identity(
+        subject=subject,
+        email=email if _text(email, 320) else None,
+        issued_at=float(issued_at),
+        expires_at=float(expires_at),
+    )
+
+
+class _Job:
+    """One unit of work for the refresh thread. Holds tokens, so it has no repr."""
+
+    __slots__ = ("kind", "payload", "done", "result", "error")
+
+    def __init__(self, kind: str, payload: Any = None) -> None:
+        self.kind = kind
+        self.payload = payload
+        self.done = Event()
+        self.result: Any = None
+        self.error: str | None = None
+
+    def __repr__(self) -> str:
+        return f"<chatgpt job {self.kind}>"
+
+
+_jobs: Any = Queue()
+_custody: Any = None
+_refresh_job: _Job | None = None
+
+
+def _enqueue(job: _Job) -> _Job:
+    global _custody
+    with _lock:
+        thread = None
+        if _custody is None:
+            thread = _custody = Thread(target=_custody_loop, name="chatgpt-refresh", daemon=True)
+    if thread is not None:
+        try:
+            thread.start()
+        except Exception as exc:
+            with _lock:
+                if _custody is thread:
+                    _custody = None
+            logger.error("Could not start the ChatGPT refresh thread: %s", type(exc).__name__)
+            raise ChatGptOAuthError(_UNEXPECTED) from None
+    _jobs.put(job)
+    return job
+
+
+def _await(job: _Job, seconds: float, slow: str) -> Any:
+    if not wait_for(job.done, seconds):
+        raise ChatGptOAuthError(slow)
+    if job.error is not None:
+        raise ChatGptOAuthError(job.error)
+    return job.result
+
+
+def _custody_loop() -> None:
+    client: httpx.Client | None = None
+    while True:
+        job = _jobs.get()
+        try:
+            if client is None:
+                client = _new_client()
+            job.result = _HANDLERS[job.kind](client, job.payload)
+        except ChatGptOAuthError as exc:
+            job.error = str(exc)
+        except Exception as exc:
+            logger.error("ChatGPT sign-in work %s failed: %s", job.kind, type(exc).__name__)
+            job.error = _UNEXPECTED
+        finally:
+            job.payload = None
+            _store.release()
+            _finish_job(job)
+
+
+def _finish_job(job: _Job) -> None:
+    global _refresh_job
+    with _lock:
+        if _refresh_job is job:
+            _refresh_job = None
+    job.done.set()
+
+
+def _shared_refresh() -> _Job:
+    global _refresh_job
+    with _lock:
+        job = _refresh_job
+        fresh = job is None
+        if fresh:
+            job = _refresh_job = _Job("refresh")
+    if fresh:
+        try:
+            _enqueue(job)
+        except ChatGptOAuthError as exc:
+            job.error = str(exc)
+            _finish_job(job)
+            raise
+    return job
+
+
+def _keep(record: dict[str, Any]) -> None:
+    """Persist a record this process must use even if the database refuses it."""
+    try:
+        saved = _persist(record)
+    except Exception as exc:
+        logger.error("Could not save the ChatGPT sign-in: %s", type(exc).__name__)
+        saved = False
+    if not saved:
+        _publish(record)
+        logger.error("The ChatGPT sign-in was not saved; this process keeps its copy in memory")
+
+
+def _clear_tokens(record: dict[str, Any], spent: str) -> dict[str, Any] | None:
+    """Drop the tokens unless the row now holds a newer sign-in: a compare-and-clear.
 
     Returns:
-        True when a usable credential is cached or stored.
+        The newer record, published for this process, when another process
+        saved one after ``spent`` was read; None when the tokens were dropped.
     """
-    if _has_credential(_read_record()):
-        return True
-    return restore_tokens() and _has_credential(_read_record())
+    try:
+        row = _on_hub(_read_stored).record
+    except Exception as exc:
+        logger.error("Could not read the ChatGPT sign-in: %s", type(exc).__name__)
+        row = None
+    newer = (row or {}).get("tokens")
+    if (
+        newer
+        and newer["refresh"]
+        and newer["refresh"] != spent
+        and not _was_spent(newer["refresh"])
+    ):
+        _publish(row)
+        logger.info("Another process renewed the ChatGPT sign-in first; using its renewal")
+        return row
+    _keep({key: value for key, value in record.items() if key != "tokens"})
+    return None
+
+
+def _access_of(record: dict[str, Any]) -> str:
+    """The access token of a record another process renewed, while it is still valid."""
+    tokens = record["tokens"]
+    if DIRECT_SCOPE not in tokens["scopes"]:
+        raise ChatGptOAuthError(CONSENT_SENTENCE)
+    if tokens["expires_at"] > time.time():
+        return tokens["access"]
+    raise ChatGptOAuthError(_RENEW_LATER)
+
+
+def _refresh_grant(
+    client: httpx.Client, client_id: str, refresh_token: str
+) -> tuple[int, dict[str, Any]]:
+    _note_spent(refresh_token)
+    return _request(
+        client,
+        "POST",
+        _token_url(),
+        data={
+            "grant_type": "refresh_token",
+            "client_id": client_id,
+            "refresh_token": refresh_token,
+            "resource": _resource,
+        },
+    )
+
+
+def _do_refresh(client: httpx.Client, _payload: Any) -> str:
+    stored = _latest()
+    record = stored.record
+    tokens = (record or {}).get("tokens")
+    if record is None or not tokens:
+        raise ChatGptOAuthError(UNREADABLE_SENTENCE if stored.unreadable else SIGN_IN_SENTENCE)
+    if DIRECT_SCOPE not in tokens["scopes"]:
+        raise ChatGptOAuthError(CONSENT_SENTENCE)
+    now = time.time()
+    if tokens["expires_at"] > now + ACCESS_TOKEN_MARGIN_SECONDS:
+        return tokens["access"]
+    if tokens.get("earliest_refresh_at", 0.0) > now:
+        if tokens["expires_at"] > now:
+            return tokens["access"]
+        raise ChatGptOAuthError(_RENEW_NOT_YET)
+
+    # Security invariant: the keys are fetched before the rotating refresh token
+    # is spent, so a key outage cannot lose the sign-in.
+    keys = _identity_keys(client)
+    spent = tokens["refresh"]
+    status, body = _refresh_grant(client, record["client_id"], spent)
+    if status != 200:
+        code = _error_code(body)
+        if code in TERMINAL_REFRESH_ERRORS:
+            newer = _clear_tokens(record, spent)
+            if newer is not None:
+                return _access_of(newer)
+            logger.warning("ChatGPT ended the saved sign-in; its tokens were cleared")
+            raise ChatGptOAuthError(SIGN_IN_AGAIN_SENTENCE)
+        if code == "invalid_client":
+            raise ChatGptOAuthError(_REGISTRATION_REFUSED)
+        raise ChatGptOAuthError(_RENEW_LATER)
+    try:
+        renewed = _token_set(body, previous=tokens)
+        if body.get("id_token") is not None:
+            identity = _verify_id_token(keys, renewed["id"], record["client_id"], nonce=None)
+            if identity.subject != record["subject"]:
+                raise ChatGptOAuthError(_UNVERIFIED)
+    except Exception:
+        newer = _clear_tokens(record, spent)
+        if newer is not None:
+            return _access_of(newer)
+        logger.warning("ChatGPT's renewed sign-in could not be verified; its tokens were cleared")
+        raise ChatGptOAuthError(_RENEW_UNVERIFIED) from None
+    _keep({**record, "tokens": renewed})
+    logger.info("ChatGPT plan access renewed")
+    if DIRECT_SCOPE not in renewed["scopes"]:
+        raise ChatGptOAuthError(CONSENT_SENTENCE)
+    return renewed["access"]
+
+
+def _do_commit(_client: httpx.Client, payload: Any) -> bool:
+    flow, client_id, identity, tokens = payload
+    stored = _latest()
+    if _identity_of(stored.record) != flow.previous:
+        raise ChatGptOAuthError(_CHANGED_DURING)
+    if stored.record is not None and stored.record["subject"] != identity.subject:
+        raise ChatGptOAuthError(_DIFFERENT_ACCOUNT)
+    if flow.cancel.is_set():
+        raise ChatGptOAuthError(_CANCELLED)
+    record: dict[str, Any] = {
+        "client_id": client_id,
+        "subject": identity.subject,
+        "host_id": flow.host_id,
+        "tokens": tokens,
+    }
+    if identity.email:
+        record["email"] = identity.email
+    if not _persist(record):
+        raise ChatGptOAuthError(_SAVE_FAILED)
+    _on_hub(_after_sign_in)
+    return DIRECT_SCOPE in tokens["scopes"]
+
+
+def _revoke(client: httpx.Client, record: dict[str, Any]) -> bool:
+    refresh = record["tokens"]["refresh"]
+    _note_spent(refresh)
+    try:
+        status, body = _request(client, "GET", f"{_issuer}/.well-known/openid-configuration")
+    except ChatGptOAuthError:
+        return False
+    endpoint = body.get("revocation_endpoint")
+    if (
+        status != 200
+        or body.get("issuer") != _issuer
+        or not isinstance(endpoint, str)
+        or _origin(endpoint) != _origin(_issuer)
+    ):
+        return False
+    for attempt in range(2):
+        try:
+            status, _body = _request(
+                client,
+                "POST",
+                endpoint,
+                data={
+                    "token": refresh,
+                    "token_type_hint": "refresh_token",
+                    "client_id": record["client_id"],
+                },
+            )
+        except ChatGptOAuthError:
+            status = None
+        if status == 200:
+            return True
+        if status is not None and status < 500:
+            return False
+        if attempt == 0:
+            _real_sleep(_REVOKE_RETRY_SECONDS)
+    return False
+
+
+def _do_forget(client: httpx.Client, forget_account: bool) -> SignOut:
+    global _retry_client_id
+    if forget_account:
+        with _lock:
+            _retry_client_id = None
+    stored = _latest()
+    record = stored.record
+    if record is None:
+        if not (stored.unreadable or forget_account):
+            return SignOut(removed=False, revoked=True, transferred=False, message=_NOTHING_MESSAGE)
+        if not _on_hub(_store.delete):
+            if _on_hub(_store.present):
+                raise ChatGptOAuthError(_SAVE_FAILED)
+            return SignOut(removed=False, revoked=True, transferred=False, message=_NOTHING_MESSAGE)
+        _publish(None)
+        if stored.unreadable:
+            return SignOut(
+                removed=True, revoked=False, transferred=False, message=_NOT_REVOKED_MESSAGE
+            )
+        return SignOut(removed=True, revoked=True, transferred=False, message=_REVOKED_MESSAGE)
+
+    tokens = record.get("tokens")
+    transferred = bool(record.get("transferred"))
+    if tokens is None and not forget_account:
+        return SignOut(
+            removed=False, revoked=True, transferred=transferred, message=_NOTHING_MESSAGE
+        )
+    if tokens is None or (not transferred and not tokens["refresh"]):
+        revoked = True
+    elif transferred:
+        revoked = False
+    else:
+        revoked = _revoke(client, record)
+
+    if forget_account:
+        ok = _persist(None)
+    else:
+        ok = _persist({key: value for key, value in record.items() if key != "tokens"})
+    if not ok:
+        raise ChatGptOAuthError(_SAVE_FAILED)
+
+    if tokens is None:
+        message = _ACCOUNT_REMOVED_MESSAGE
+    elif transferred:
+        message = _TRANSFERRED_MESSAGE
+    else:
+        message = _REVOKED_MESSAGE if revoked else _NOT_REVOKED_MESSAGE
+    logger.info(
+        "ChatGPT disconnected; remote revocation %s", "confirmed" if revoked else "not confirmed"
+    )
+    return SignOut(removed=True, revoked=revoked, transferred=transferred, message=message)
+
+
+def _renew_transferred(
+    client: httpx.Client,
+    keys: jwt.PyJWKSet,
+    client_id: str,
+    subject: str,
+    tokens: dict[str, Any],
+) -> dict[str, Any]:
+    """Renew a transferred record whose ID token expired, and verify the successor.
+
+    A successful renewal proves the refresh token is live for this
+    registration, and the successor's fresh ID token proves the account.
+
+    Raises:
+        ChatGptOAuthError: When ChatGPT refuses, cannot answer, or the
+            successor does not verify.
+    """
+    status, body = _refresh_grant(client, client_id, tokens["refresh"])
+    if status != 200:
+        code = _error_code(body)
+        if code in TERMINAL_REFRESH_ERRORS or code == "invalid_client":
+            raise ChatGptOAuthError(_IMPORT_ENDED)
+        raise ChatGptOAuthError(_IMPORT_CHECK_LATER)
+    try:
+        renewed = _token_set(body, previous=tokens)
+        if body.get("id_token") is not None:
+            identity = _verify_id_token(keys, renewed["id"], client_id, nonce=None)
+            if identity.subject != subject:
+                raise ChatGptOAuthError(_UNVERIFIED)
+    except Exception:
+        raise ChatGptOAuthError(_UNVERIFIED) from None
+    if DIRECT_SCOPE not in renewed["scopes"]:
+        raise ChatGptOAuthError(_IMPORT_NO_PLAN)
+    return renewed
+
+
+def _do_import(client: httpx.Client, payload: dict[str, Any]) -> dict[str, Any]:
+    keys = _identity_keys(client)
+    identity = _verify_id_token(
+        keys, payload["id"], payload["client_id"], nonce=None, require_unexpired=False
+    )
+    now = time.time()
+    if identity.issued_at < now - REFRESH_TOKEN_LIFETIME_SECONDS:
+        raise ChatGptOAuthError(_IMPORT_ENDED)
+    claimed = payload.get("claimed_subject")
+    if claimed is not None and claimed != identity.subject:
+        raise ChatGptOAuthError(_UNVERIFIED)
+    stored = _latest()
+    if stored.record is not None and stored.record["subject"] != identity.subject:
+        raise ChatGptOAuthError(_DIFFERENT_ACCOUNT)
+    host_id = _on_hub(_host_id)
+    tokens: dict[str, Any] = {
+        "access": payload["access"],
+        "refresh": payload["refresh"],
+        "id": payload["id"],
+        "scopes": payload["scopes"],
+        "expires_at": payload["expires_at"],
+    }
+    if identity.expires_at + ID_TOKEN_LEEWAY_SECONDS <= now:
+        tokens = _renew_transferred(client, keys, payload["client_id"], identity.subject, tokens)
+        logger.info(
+            "A ChatGPT sign-in uploaded after its ID token expired was renewed and verified"
+        )
+    record: dict[str, Any] = {
+        "client_id": payload["client_id"],
+        "subject": identity.subject,
+        "host_id": host_id,
+        "transferred": True,
+        "tokens": tokens,
+    }
+    if identity.email:
+        record["email"] = identity.email
+    if not _persist(record):
+        raise ChatGptOAuthError(_SAVE_FAILED)
+    _on_hub(_after_sign_in)
+    logger.info("A ChatGPT sign-in transferred from another computer was imported")
+    return {"email": identity.email, "plan_usage_allowed": True}
+
+
+_HANDLERS: dict[str, Callable[[httpx.Client, Any], Any]] = {
+    "refresh": _do_refresh,
+    "commit": _do_commit,
+    "forget": _do_forget,
+    "import": _do_import,
+}
 
 
 def ensure_ready() -> tuple[bool, str | None]:
-    """Make the cached file current with the database, and say whether it works.
-
-    Call this **before** building a `chatgpt/` model. It is the gate that keeps
-    LiteLLM from starting its own device login inside the run: with no usable
-    token, `Authenticator.get_access_token` falls through to
-    `_login_device_code`, which prints to stdout and polls for fifteen minutes
-    on whatever thread the run is on. Refusing here turns that into a clean
-    error before the first stream byte.
-
-    Performs no network work of any kind, so it is safe on the green side.
+    """Whether a plan turn can authenticate, without any network work.
 
     Returns:
-        `(ok, reason)`. `reason` is None when ok, and otherwise a message the
-        operator can act on.
+        ``(ok, reason)``; ``reason`` is the trader's sentence when not ok.
     """
     try:
-        configure_token_dir()
-        restore_tokens()
-        store_tokens()
-    except ChatGptOAuthUnavailable as exc:
-        return False, str(exc)
+        stored = _stored()
     except Exception as exc:
-        # logger.error and no traceback: this is a credential-set path, and the
-        # build contract carves it out. The vector is the exception's own
-        # message, which a storage or encryption failure can build out of the
-        # material it choked on, and which utils.logging's redaction patterns
-        # do not match because they all key off a "token=" or "secret:" label.
-        # The class name is what locates the bug.
-        logger.error(
-            "Could not prepare the ChatGPT subscription credential: %s", type(exc).__name__
-        )
-        return False, "The ChatGPT subscription credential could not be prepared."
+        logger.error("Could not read the ChatGPT sign-in: %s", type(exc).__name__)
+        return False, UNREADABLE_SENTENCE
+    if stored.unreadable:
+        return False, UNREADABLE_SENTENCE
+    tokens = (stored.record or {}).get("tokens")
+    if not tokens:
+        return False, SIGN_IN_SENTENCE
+    if DIRECT_SCOPE not in tokens["scopes"]:
+        return False, CONSENT_SENTENCE
+    if not tokens["refresh"] and tokens["expires_at"] <= time.time():
+        return False, SIGN_IN_AGAIN_SENTENCE
+    return True, None
 
-    if _has_credential(_read_record()):
-        return True, None
-    return False, (
-        "This model runs on a ChatGPT subscription and no subscription is authorised. "
-        "Sign in to ChatGPT from agent settings."
-    )
+
+def is_authorised() -> bool:
+    """Whether a plan turn can authenticate right now. No network work.
+
+    Returns:
+        True when :func:`ensure_ready` would succeed.
+    """
+    return ensure_ready()[0]
 
 
 def status() -> dict[str, Any]:
-    """Everything the setup UI needs, and no token.
-
-    A fingerprint is what an operator sees, exactly as for an API key: last four
-    characters plus a truncated SHA-256, which is enough to tell two credentials
-    apart and not enough to recover either. The tokens themselves never leave
-    this module.
-
-    **This is the fingerprint to show, and the `ag_secret` row's is not.** The
-    stored value is the whole auth record as canonical JSON, so `set_secret`
-    fingerprints the JSON blob and its row reads `...ef"} sha256:...` rather
-    than anything about the credential. The one here is taken over the refresh
-    token, so it survives an access-token refresh and stays the identifier the
-    operator saw when they signed in. A settings screen that rendered
-    `list_secrets()` for this row would show a second, different fingerprint for
-    the same credential, which defeats the point of having one.
+    """What the settings panel shows. Never a token, a code or a state.
 
     Returns:
-        A JSON-safe dict describing the authorisation and any login in flight.
+        ``{provider, authorised, signed_in, account_saved, plan_usage_allowed,
+        email, fingerprint, transferred, access_token_expires_at,
+        access_token_expired, reconnect_required, message, login}``.
+        ``account_saved`` is whether a ChatGPT account and its registration
+        are saved, with or without tokens: a sign-in as another account is
+        refused until ``forget(forget_account=True)`` removes it.
     """
-    from database import agent_db
+    from database.agent_db import fingerprint
 
-    record = _read_record()
-    authorised = _has_credential(record)
-    expires_at = None
-    account_id = None
-    finger = "...????"
-
-    if record is not None:
-        raw_expiry = record.get("expires_at") or _expiry_claim(record.get("access_token"))
-        try:
-            expires_at = float(raw_expiry) if raw_expiry is not None else None
-        except (TypeError, ValueError):
-            expires_at = None
-        account_id = record.get("account_id") or None
-        # The fingerprint is taken over the durable half of the credential, so
-        # it survives an access-token refresh and stays the same identifier the
-        # operator saw when they signed in.
-        finger = agent_db.fingerprint(record.get("refresh_token") or record.get("access_token"))
-
+    stored = _stored()
+    record = stored.record or {}
+    tokens = record.get("tokens") or {}
+    signed_in = bool(tokens)
+    allowed = signed_in and DIRECT_SCOPE in tokens.get("scopes", ())
+    ready, reason = ensure_ready()
+    expires_at = tokens.get("expires_at")
+    try:
+        reconnect = bool(_reconnect_required()) and not signed_in
+    except Exception as exc:
+        logger.error("Could not read the ChatGPT reconnect flag: %s", type(exc).__name__)
+        reconnect = False
     return {
         "provider": PROVIDER_ID,
-        "authorised": authorised,
-        "fingerprint": finger,
-        "account_id": account_id,
+        "authorised": ready,
+        "signed_in": signed_in,
+        "account_saved": bool(record),
+        "plan_usage_allowed": allowed,
+        "email": record.get("email"),
+        "fingerprint": fingerprint(record["client_id"]) if record else None,
+        "transferred": bool(record.get("transferred")),
         "access_token_expires_at": expires_at,
-        # Only meaningful when there is an access token to be expired. A record
-        # holding nothing but LiteLLM's `device_code_requested_at` marker, which
-        # is exactly what an abandoned sign-in leaves behind, would otherwise
-        # report an expired token that never existed.
-        "access_token_expired": bool((record or {}).get("access_token"))
-        and _access_token_expired(record or {}),
-        "stored_in_database": agent_db.get_secret(SECRET_NAME) is not None,
-        "token_dir": str(token_dir()),
+        "access_token_expired": bool(
+            signed_in and expires_at is not None and expires_at <= time.time()
+        ),
+        "reconnect_required": reconnect,
+        "message": "" if ready else (reason or ""),
         "login": login_status().as_dict(),
     }
 
 
-# ---------------------------------------------------------------------------
-# Billing: tokens, and no cost
-# ---------------------------------------------------------------------------
+def access_token() -> str:
+    """The bearer token for one request to the Responses API.
+
+    Returns the saved token while more than a minute of it remains. Otherwise
+    one refresh runs on the ``chatgpt-refresh`` thread however many callers
+    need it, and every caller waits for that one with ``wait_for``. Safe from
+    a greenlet and from a real thread.
+
+    Returns:
+        The access token. Use it for this request only; never store or log it.
+
+    Raises:
+        ChatGptOAuthError: With the trader's sentence when there is no usable
+            sign-in or ChatGPT refused the renewal.
+    """
+    stored = _stored()
+    tokens = (stored.record or {}).get("tokens")
+    if not tokens:
+        raise ChatGptOAuthError(UNREADABLE_SENTENCE if stored.unreadable else SIGN_IN_SENTENCE)
+    if DIRECT_SCOPE not in tokens["scopes"]:
+        raise ChatGptOAuthError(CONSENT_SENTENCE)
+    if tokens["expires_at"] > time.time() + ACCESS_TOKEN_MARGIN_SECONDS:
+        return tokens["access"]
+    return _await(_shared_refresh(), REFRESH_WAIT_SECONDS, _RENEW_SLOW)
+
+
+def _expiry_of(record: Mapping[str, Any]) -> float:
+    if _number(record.get("expires_at")):
+        return float(record["expires_at"])
+    expires_in, saved_at = record.get("expires_in"), record.get("saved_at")
+    if _number(expires_in) and isinstance(saved_at, str):
+        try:
+            saved = datetime.fromisoformat(saved_at.replace("Z", "+00:00"))
+        except ValueError:
+            return 0.0
+        if saved.tzinfo is not None:
+            return saved.timestamp() + float(expires_in)
+    return 0.0
+
+
+def verify_and_store_record(record: Mapping[str, Any]) -> dict[str, Any]:
+    """Verify a ChatGPT credential record made on another computer and keep it.
+
+    The record is the credential file OpenAI's self-hosted VM page describes,
+    as the OpenAlgo sign-in tool writes it: ``client_id`` (the issued client
+    id), ``id_token``, ``access_token``, ``refresh_token``, the granted
+    ``scopes`` (a list, or ``scope`` as one space-separated string) and either
+    ``expires_at`` (Unix seconds) or ``expires_in`` with ``saved_at`` (ISO 8601
+    with a zone). ``issuer``, ``subject``, ``email``, ``token_type`` and
+    ``ext_agent_host_id`` may be present.
+
+    Checks, in order; any refusal raises and stores nothing:
+
+    1. The shape above, ``client_id`` an issued id (never
+       ``dynamic_agent_client``), ``token_type`` Bearer when present and
+       ``issuer`` OpenAI's when present.
+    2. The granted scopes include ``chatgpt.tokens.use.direct``.
+    3. The ID token: signature against the issuer's published keys (RS256 or
+       ES256), issuer, audience equal to the record's ``client_id``, and an
+       ``iat`` within a refresh token's 30-day life. No nonce: the
+       authorization happened on the other computer.
+    4. The account comes from the verified ``sub`` only. A ``subject`` in the
+       record that differs is refused, and so is any account other than the
+       one this server already holds a sign-in for (with or without tokens).
+    5. A record whose ID token has expired (one saved with the tool's
+       ``--save`` and uploaded later) is renewed once before it is stored, and
+       the renewed ID token must verify and name the same account.
+
+    The record is stored as ``oauth:chatgpt_plan`` with this server's own host
+    id and ``transferred: true``, so a later Disconnect reports
+    ``revoked: false``. The work runs on the ``chatgpt-refresh`` thread and
+    the caller waits with ``wait_for``, so this is safe from a request.
+    Nothing from the record reaches a log, an exception message or the return.
+
+    Args:
+        record: The parsed credential file.
+
+    Returns:
+        ``{"email": str | None, "plan_usage_allowed": True}``.
+
+    Raises:
+        ChatGptOAuthError: With the trader's sentence; ``transient`` when the
+            same record may be accepted later.
+    """
+    if not isinstance(record, Mapping):
+        raise ChatGptOAuthError(_IMPORT_INVALID)
+    client_id = record.get("client_id")
+    scopes = record.get("scopes")
+    if scopes is None:
+        scopes = _split_scopes(record.get("scope"))
+    token_type = record.get("token_type")
+    issuer = record.get("issuer")
+    subject = record.get("subject")
+    refresh = record.get("refresh_token")
+    if (
+        not _valid_client_id(client_id)
+        or not _text(record.get("id_token"))
+        or not _text(record.get("access_token"))
+        or not _text(refresh)
+        or not isinstance(scopes, list)
+        or not all(_text(scope, 256) for scope in scopes)
+        or (
+            token_type is not None
+            and (not isinstance(token_type, str) or token_type.lower() != "bearer")
+        )
+        or (issuer is not None and issuer != _issuer)
+        or (subject is not None and not _text(subject, 512))
+    ):
+        raise ChatGptOAuthError(_IMPORT_INVALID)
+    if DIRECT_SCOPE not in scopes:
+        raise ChatGptOAuthError(_IMPORT_NO_PLAN)
+    payload = {
+        "client_id": client_id,
+        "id": record["id_token"],
+        "access": record["access_token"],
+        "refresh": refresh,
+        "scopes": list(scopes),
+        "expires_at": _expiry_of(record),
+        "claimed_subject": subject,
+    }
+    return _await(_enqueue(_Job("import", payload)), IMPORT_WAIT_SECONDS, _IMPORT_SLOW)
 
 
 def is_subscription_model(model_id: str | None) -> bool:
     """Whether a model id is billed against a ChatGPT plan rather than per token.
 
-    The prefix decides it, which is the whole point of the prefix: `gpt-5.4` and
-    `chatgpt/gpt-5.4` name the same model on two different billing systems, and
-    eight of the ten subscription models share a bare name with an `openai` one.
-    The catalogue is consulted as a second opinion so a future model addressed
-    some other way still resolves.
-
     Args:
-        model_id: A LiteLLM model id, prefixed or bare.
+        model_id: A model id, prefixed or bare.
 
     Returns:
-        True when the call is billed to a subscription.
+        True when the call is billed to a plan.
     """
     name = (model_id or "").strip()
     if not name:
         return False
     if name.startswith(MODEL_PREFIX):
         return True
-
     try:
         from services.agent import catalog
 
@@ -833,29 +1534,13 @@ def is_subscription_model(model_id: str | None) -> bool:
 
 
 def is_subscription_turn(*model_ids: str | None) -> bool:
-    """Whether any of these names for one turn's model says "subscription".
-
-    The usage layer holds two names for the same model and they are not
-    guaranteed to stay equal. One is the id resolved from the operator's row,
-    which always carries the `chatgpt/` prefix because that is what
-    `providers.litellm_model_id` stores. The other is whatever the provider
-    reported back, which `stream.EventTranslator._usage_frame` overwrites the
-    first with as soon as it arrives.
-
-    Today those agree: agno fills `ModelRequestCompletedEvent.model` from
-    `agent.model.id`, which is the prefixed id. But the prefix is the *only*
-    thing separating a plan turn from a metered one for eight of the ten
-    models, so a reported name that ever arrived bare would silently re-price
-    the turn at the OpenAI API rate, which is the worse of the two lies this
-    module exists to prevent. One prefixed name is therefore enough: a metered
-    row can never report a `chatgpt/` model, so there is no false positive to
-    trade against.
+    """Whether any of the names known for one turn's model is a plan model.
 
     Args:
-        *model_ids: Every name known for the model this turn ran on.
+        *model_ids: The resolved and the reported model ids.
 
     Returns:
-        True when any of them is billed to a subscription.
+        True when any of them is billed to a plan.
     """
     return any(is_subscription_model(model_id) for model_id in model_ids)
 
@@ -864,7 +1549,7 @@ def billing_mode(model_id: str | None) -> str:
     """Which billing system a turn on this model lands in.
 
     Args:
-        model_id: A LiteLLM model id.
+        model_id: A model id.
 
     Returns:
         :data:`BILLING_SUBSCRIPTION` or :data:`BILLING_METERED`.
@@ -878,75 +1563,110 @@ def apply_billing(
     *,
     resolved_model_id: str | None = None,
 ) -> tuple[str, float | None]:
-    """Settle what a usage frame may claim about the price of a turn.
+    """What a usage frame may claim about the price of a turn.
 
-    The one function the usage layer needs. A subscription turn is forced to a
-    null cost whatever anybody computed or reported, because there is no
-    per-token price to report: the tokens came out of a plan.
-
-    Two specific wrong answers this exists to prevent:
-
-    * **0.00.** LiteLLM's own `completion_cost` answers zero for a model it
-      cannot price, and agno hands that through as `metrics.cost`. Zero reads as
-      "this turn was free" when it in fact consumed plan quota.
-    * **The API price.** Falling back from `chatgpt/gpt-5.4` to `gpt-5.4`
-      resolves a real, and entirely inapplicable, per-token price. That one is
-      worse, because it is a plausible number nobody will question.
-
-    A metered turn is passed through untouched, including a genuine 0.0 from a
-    free model, which is a different claim and a true one.
+    A plan turn has no per-token price, so its cost is None whatever was
+    computed; a metered turn passes through, a genuine 0.0 included.
 
     Args:
-        model_id: The model id the provider billed.
-        cost_usd: The cost anybody computed or reported, possibly None.
-        resolved_model_id: The id resolved from the operator's own row, when the
-            caller has it. Pass it: it is the authoritative name, and the
-            reported one is only as trustworthy as the provider. See
-            :func:`is_subscription_turn`.
+        model_id: The model id the provider reported.
+        cost_usd: The computed cost, possibly None.
+        resolved_model_id: The id resolved from the operator's row.
 
     Returns:
-        `(billing, cost_usd)`, where `cost_usd` is None for a subscription turn.
+        ``(billing, cost_usd)``.
     """
     if is_subscription_turn(model_id, resolved_model_id):
         return BILLING_SUBSCRIPTION, None
     return BILLING_METERED, cost_usd
 
 
-# ---------------------------------------------------------------------------
-# The device flow
-# ---------------------------------------------------------------------------
+def direct_sign_in_refusal(remote_addr: str | None, headers: Mapping[str, str]) -> str | None:
+    """Why a request may not start the direct sign-in, or None when it may.
+
+    Only a loopback peer with no forwarding header may start it, because the
+    browser has to reach this machine's 127.0.0.1 listener.
+
+    Args:
+        remote_addr: The socket peer address (``REMOTE_ADDR``).
+        headers: The request headers, a case-insensitive mapping.
+
+    Returns:
+        :data:`LOOPBACK_ONLY_SENTENCE`, or None.
+    """
+    if any(headers.get(name) is not None for name in FORWARDING_HEADERS):
+        return LOOPBACK_ONLY_SENTENCE
+    try:
+        address = ipaddress.ip_address((remote_addr or "").strip())
+    except ValueError:
+        return LOOPBACK_ONLY_SENTENCE
+    mapped = getattr(address, "ipv4_mapped", None)
+    if mapped is not None:
+        address = mapped
+    return None if address.is_loopback else LOOPBACK_ONLY_SENTENCE
 
 
 @dataclass(frozen=True, slots=True)
 class LoginStatus:
-    """A snapshot of the one login this module will run at a time.
+    """The one sign-in this module runs at a time.
 
     Attributes:
-        state: One of the `LOGIN_*` constants.
-        user_code: The code the operator types at `verification_url`. Shown to
-            the authenticated operator and **never logged**: a device code is a
-            standing phishing target, which is why LiteLLM's own prompt says so.
-        verification_url: The page to open.
-        started_at: Unix time the device code was issued.
-        expires_at: Unix time the device code stops being accepted.
-        message: Why a terminal state is what it is, empty while pending.
+        state: One of the ``LOGIN_*`` constants.
+        flow_id: Identifies this sign-in; empty when idle.
+        started_at: Unix time it started.
+        expires_at: Unix time the listener stops waiting.
+        message: The trader's sentence for a terminal state.
+        authorization_url: OpenAI's page to open, while pending. It carries
+            the state and nonce, so it is returned only by the start route and
+            is absent from :meth:`as_dict` and the repr.
     """
 
     state: str = LOGIN_IDLE
-    user_code: str = ""
-    verification_url: str = ""
+    flow_id: str = ""
     started_at: float | None = None
     expires_at: float | None = None
     message: str = ""
+    authorization_url: str = field(default="", repr=False)
 
     @property
     def pending(self) -> bool:
-        """Whether a login is still in flight.
+        """Whether the sign-in is still waiting or finishing.
 
         Returns:
-            True while the poll thread is running.
+            True while pending.
         """
         return self.state == LOGIN_PENDING
+
+    def as_dict(self) -> dict[str, Any]:
+        """The snapshot for a status poll, without the authorization URL.
+
+        Returns:
+            A dict of plain types.
+        """
+        return {
+            "state": self.state,
+            "flow_id": self.flow_id,
+            "started_at": self.started_at,
+            "expires_at": self.expires_at,
+            "message": self.message,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class SignOut:
+    """What a disconnect did.
+
+    Attributes:
+        removed: Whether there was a sign-in (or a saved account) to remove.
+        revoked: Whether ChatGPT confirmed OpenAlgo's access ended.
+        transferred: Whether the sign-in was transferred from another computer.
+        message: The trader's sentence.
+    """
+
+    removed: bool
+    revoked: bool
+    transferred: bool
+    message: str
 
     def as_dict(self) -> dict[str, Any]:
         """Render for the HTTP layer.
@@ -955,124 +1675,50 @@ class LoginStatus:
             A dict of plain types.
         """
         return {
-            "state": self.state,
-            "user_code": self.user_code,
-            "verification_url": self.verification_url,
-            "started_at": self.started_at,
-            "expires_at": self.expires_at,
+            "removed": self.removed,
+            "revoked": self.revoked,
+            "transferred": self.transferred,
             "message": self.message,
         }
 
 
-class Transport(Protocol):
-    """The two calls this module makes of an HTTP client.
+class _Flow:
+    """One sign-in in flight. Holds the state, nonce and verifier, so no repr."""
 
-    A protocol rather than an `httpx.Client` so a test drives the whole device
-    flow, the refresh and every failure path with no network at all. A test that
-    needs a real ChatGPT login is a test nobody will run.
-    """
+    __slots__ = (
+        "flow_id",
+        "state",
+        "nonce",
+        "verifier",
+        "redirect_uri",
+        "port",
+        "client_id",
+        "host_id",
+        "previous",
+        "deadline",
+        "sock",
+        "cancel",
+        "consumed",
+        "thread",
+    )
 
-    def post(self, url: str, **kwargs: Any) -> Any:
-        """Issue one POST.
+    def __init__(self, **values: Any) -> None:
+        for name in self.__slots__:
+            setattr(self, name, values.get(name))
+        self.cancel = Event()
+        self.consumed = False
 
-        Args:
-            url: The absolute URL.
-            **kwargs: `json`, `content`, `headers` and `timeout`.
-
-        Returns:
-            Anything exposing `status_code` and `json()`.
-        """
-        ...
-
-    def close(self) -> None:
-        """Release the client, if this transport owns one."""
-        ...
-
-
-class _SharedTransport:
-    """The project's pooled client, for a single request on the caller's side.
-
-    `utils.httpx_client` is the green world's client: its event hooks touch
-    Flask's `g`, and its connection pool's locks were built after eventlet
-    patched the standard library. One request from a greenlet is exactly what it
-    is for. It is emphatically not for the poll thread.
-    """
-
-    def post(self, url: str, **kwargs: Any) -> Any:
-        """Issue one POST on the shared pooled client.
-
-        Args:
-            url: The absolute URL.
-            **kwargs: Passed through to httpx.
-
-        Returns:
-            The httpx response.
-        """
-        from utils.httpx_client import get_httpx_client
-
-        return get_httpx_client().post(url, **kwargs)
-
-    def close(self) -> None:
-        """Nothing to release: the client is process-wide and shared."""
-        return None
+    def __repr__(self) -> str:
+        return f"<chatgpt sign-in {self.flow_id}>"
 
 
-class _OwnedTransport:
-    """A private client, created on and used only by the poll thread.
-
-    Sharing the pooled client with a real OS thread is the crossing CLAUDE.md
-    describes: httpx's pool locks are green under eventlet, and a real thread
-    contending on one is how a thread ends up blocked forever. A client the
-    thread creates and closes is confined to it, and there is at most one at a
-    time because there is at most one login in flight, so this is not the
-    per-call client the FD rules forbid.
-    """
-
-    def __init__(self) -> None:
-        self._client = httpx.Client(timeout=HTTP_TIMEOUT_SECONDS)
-
-    def post(self, url: str, **kwargs: Any) -> Any:
-        """Issue one POST on the private client.
-
-        Args:
-            url: The absolute URL.
-            **kwargs: Passed through to httpx.
-
-        Returns:
-            The httpx response.
-        """
-        return self._client.post(url, **kwargs)
-
-    def close(self) -> None:
-        """Close the private client. Called from the thread's `finally`."""
-        try:
-            self._client.close()
-        except Exception:
-            logger.exception("Could not close the ChatGPT OAuth HTTP client")
-
-
-# In-memory bookkeeping for the one login. The lock is real, from
-# utils.real_threading, because the poll thread and the green request handler
-# both touch this, and every critical section below is a dict copy: a greenlet
-# waiting on a real lock stops the whole worker for as long as the holder takes.
-_lock = Lock()
 _login = LoginStatus()
-_thread: Thread | None = None
-_cancel: Event | None = None
-#: Set, under _lock, by the start that is requesting a device code, and cleared
-#: once it has published the code or failed. A second start (a double click)
-#: sees it and returns the snapshot instead of requesting a second code.
+_flow: _Flow | None = None
 _claim: object | None = None
-
-#: What the login snapshot says while a start is requesting its device code.
-REQUESTING_MESSAGE = "Requesting a sign-in code from ChatGPT..."
 
 
 def login_status() -> LoginStatus:
-    """The current login snapshot. Cheap, non-blocking, safe from a greenlet.
-
-    This is what a UI polls. It reads a frozen dataclass out from under a real
-    lock held across one assignment and does nothing else.
+    """The current sign-in snapshot. Cheap and safe from a greenlet.
 
     Returns:
         The snapshot.
@@ -1082,121 +1728,51 @@ def login_status() -> LoginStatus:
 
 
 def _set_login(**changes: Any) -> LoginStatus:
-    """Replace fields on the login snapshot under the lock.
-
-    Args:
-        **changes: Fields of :class:`LoginStatus` to change.
-
-    Returns:
-        The new snapshot.
-    """
     global _login
-
     with _lock:
         _login = replace(_login, **changes)
-        return _login
+        snapshot = _login
+    events.sign_in_moved(events.CHATGPT)
+    return snapshot
 
 
-def _set_login_if_current(cancel: Event, **changes: Any) -> bool:
-    """Replace fields on the snapshot only while ``cancel`` is the live login's.
-
-    A poll worker writes through this, so one that has been replaced (by a
-    forced restart, or before the start was single flight, by a second start)
-    cannot overwrite the newer login's snapshot, for example with ``expired``
-    after the newer one was authorised. Identity on the cancel Event is the
-    same test :func:`_retire` uses.
-
-    Args:
-        cancel: The Event the writing worker was started with.
-        **changes: Fields of :class:`LoginStatus` to change.
-
-    Returns:
-        True when the snapshot was written.
-    """
+def _finish(flow: _Flow, state: str, message: str) -> bool:
     global _login
-
     with _lock:
-        if _cancel is not cancel:
+        if _flow is not flow or _login.state != LOGIN_PENDING:
             return False
-        _login = replace(_login, **changes)
-        return True
+        _login = replace(_login, state=state, message=message, authorization_url="")
+    events.sign_in_moved(events.CHATGPT)
+    return True
 
 
-def start_login(
-    *,
-    force: bool = False,
-    transport: Transport | None = None,
-    timeout_seconds: float | None = None,
-    poll_interval: float | None = None,
-) -> LoginStatus:
-    """Request a device code and start polling for it on a real OS thread.
+def start_login(*, force: bool = False) -> LoginStatus:
+    """Open the loopback listener and return OpenAI's authorization URL.
 
-    Returns as soon as the device code is issued, which is one bounded HTTP
-    request. The fifteen-minute poll runs on a real thread from
-    `utils.real_threading`, and nothing green ever waits on it.
-
-    **A second start returns the login already in flight rather than replacing
-    it.** Two reasons, both concrete. The device endpoint applies a five-minute
-    cooldown after a code is issued, recorded in the auth file as
-    `device_code_requested_at`, which LiteLLM's own client honours; asking for a
-    second code inside it gets nowhere. And the first code is already on the
-    operator's screen and may be half typed into `chat.openai.com`, so silently
-    invalidating it turns a slow login into a failed one for no reason.
-    Replacing it is a deliberate act: `force=True`, which is what a "start over"
-    control sends, cancels the running login first.
+    No network work: it reads the saved record, binds ``127.0.0.1:1455`` (or a
+    free port when that one is taken) and starts the ``chatgpt-sign-in``
+    thread. A sign-in already pending is returned as it is unless ``force``.
+    The route must refuse a request :func:`direct_sign_in_refusal` refuses.
 
     Args:
-        force: Cancel a login in flight and begin a new one.
-        transport: An HTTP client for both the device-code request and the poll.
-            Defaults to the project's pooled client for the request and a
-            private client for the thread. A supplied transport is never closed
-            by this module; the caller owns it.
-        timeout_seconds: How long the poll runs before reporting `expired`.
-            Defaults to LiteLLM's own `DEVICE_CODE_TIMEOUT_SECONDS`.
-        poll_interval: Seconds between polls, floored by whatever the device
-            endpoint asked for and by :data:`_MIN_POLL_SECONDS`. Defaults to
-            LiteLLM's own `DEVICE_CODE_POLL_SLEEP_SECONDS`.
+        force: Cancel a pending sign-in and start a new one.
 
     Returns:
-        The snapshot, carrying the verification URL and the user code.
+        The snapshot, with ``authorization_url`` set.
 
     Raises:
-        ChatGptOAuthUnavailable: When LiteLLM has no chatgpt provider.
-        ChatGptOAuthError: When the device code could not be issued. The state
-            is also set to `failed`, so a client that only polls still sees it.
+        ChatGptOAuthError: When the sign-in could not start.
     """
     global _claim, _login
-
-    bits = _bits()
-    configure_token_dir()
-
     with _lock:
-        # A login is in flight when the snapshot says `pending`, **not** merely
-        # when the thread object is alive. A worker that has already published
-        # its terminal state is still alive for as long as its `finally` takes:
-        # it closes the HTTP client, imports `database.agent_db` and removes the
-        # thread's scoped session. An operator clicking "Sign in" again the
-        # moment a failure appeared landed inside that window, and was handed
-        # back the *failed* snapshot with an empty user code while no device
-        # code was requested at all. Nothing then happened until they clicked a
-        # second time. Starting a new login there is correct and safe: `_retire`
-        # matches on the cancel Event's identity, so the departing worker leaves
-        # the new one's handles alone.
-        #
-        # A start that is still requesting its device code holds _claim, and
-        # counts as a login in flight even with force: the code it is about to
-        # publish is the fresh one a "start over" asks for.
         if _claim is not None:
             return _login
-        running = _thread is not None and _thread.is_alive() and _login.state == LOGIN_PENDING
+        running = _flow is not None and _login.state == LOGIN_PENDING
         if running and not force:
             return _login
         if not running:
-            # Claimed before any I/O, in the same hold as the check, so a
-            # second start cannot pass the check while this one is still
-            # asking for a code. The snapshot says so meanwhile.
             claim = _claim = object()
-            _login = replace(_login, state=LOGIN_PENDING, user_code="", message=REQUESTING_MESSAGE)
+            _login = LoginStatus(state=LOGIN_PENDING, message=_PREPARING)
 
     if running:
         cancel_login()
@@ -1204,557 +1780,421 @@ def start_login(
             if _claim is not None:
                 return _login
             claim = _claim = object()
-            _login = replace(_login, state=LOGIN_PENDING, user_code="", message=REQUESTING_MESSAGE)
+            _login = LoginStatus(state=LOGIN_PENDING, message=_PREPARING)
 
     try:
-        return _start_claimed_login(
-            bits,
-            transport=transport,
-            timeout_seconds=timeout_seconds,
-            poll_interval=poll_interval,
-        )
+        return _open_flow()
+    except ChatGptOAuthError as exc:
+        _set_login(state=LOGIN_FAILED, message=str(exc), authorization_url="")
+        raise
+    except Exception as exc:
+        logger.error("Sign in with ChatGPT could not start: %s", type(exc).__name__)
+        _set_login(state=LOGIN_FAILED, message=_START_FAILED, authorization_url="")
+        raise ChatGptOAuthError(_START_FAILED) from None
     finally:
         with _lock:
             if _claim is claim:
                 _claim = None
 
 
-def _start_claimed_login(
-    bits: _LiteLlmChatGpt,
-    *,
-    transport: Transport | None,
-    timeout_seconds: float | None,
-    poll_interval: float | None,
-) -> LoginStatus:
-    """Request the device code and start the poll thread. Holds the claim.
+def _bind_listener() -> tuple[Any, int]:
+    sockets = _original_module("socket")
+    for port in (CALLBACK_PORT, 0):
+        sock = sockets.socket(sockets.AF_INET, sockets.SOCK_STREAM)
+        try:
+            # On Windows SO_REUSEADDR would let another program bind the same
+            # port and take the callback, and SO_EXCLUSIVEADDRUSE stops that.
+            # On POSIX SO_REUSEADDR only skips TIME_WAIT; two listeners still
+            # cannot share the port.
+            if hasattr(sockets, "SO_EXCLUSIVEADDRUSE"):
+                sock.setsockopt(sockets.SOL_SOCKET, sockets.SO_EXCLUSIVEADDRUSE, 1)
+            else:
+                sock.setsockopt(sockets.SOL_SOCKET, sockets.SO_REUSEADDR, 1)
+            sock.bind((CALLBACK_HOST, port))
+            sock.listen(4)
+            sock.settimeout(_ACCEPT_SLICE_SECONDS)
+            return sock, sock.getsockname()[1]
+        except OSError:
+            sock.close()
+    raise ChatGptOAuthError(_LISTENER_FAILED)
 
-    Args:
-        bits: LiteLLM's chatgpt provider pieces.
-        transport: As :func:`start_login`.
-        timeout_seconds: As :func:`start_login`.
-        poll_interval: As :func:`start_login`.
 
-    Returns:
-        The snapshot, carrying the verification URL and the user code.
-    """
-    global _thread, _cancel
+def _challenge(verifier: str) -> str:
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    return base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
 
-    deadline = float(timeout_seconds if timeout_seconds is not None else bits.timeout_seconds)
-    interval = float(poll_interval if poll_interval is not None else bits.poll_seconds)
 
-    owned = transport is None
-    request_transport: Transport = transport or _SharedTransport()
-
-    try:
-        device = _request_device_code(request_transport, bits)
-    except ChatGptOAuthError as exc:
-        _set_login(
-            state=LOGIN_FAILED,
-            user_code="",
-            verification_url=bits.verify_url,
-            started_at=time.time(),
-            expires_at=None,
-            message=str(exc),
-        )
-        raise
-
-    # LiteLLM's own cooldown bookkeeping, written the same way it writes it, so
-    # a later call through LiteLLM's client sees a consistent file.
-    try:
-        _authenticator()._record_device_code_request()
-    except Exception:
-        logger.exception("Could not record the ChatGPT device-code request time")
-
-    now = time.time()
-    snapshot = _set_login(
-        state=LOGIN_PENDING,
-        user_code=device["user_code"],
-        verification_url=bits.verify_url,
-        started_at=now,
-        expires_at=now + deadline,
-        message="",
-    )
-
-    cancel = Event()
-    thread = Thread(
-        target=_poll_worker,
-        args=(device, cancel, deadline, interval, None if owned else transport),
-        name="agent-chatgpt-oauth",
-        daemon=True,
-    )
+def _open_flow() -> LoginStatus:
+    global _flow, _login
+    record = _stored().record
     with _lock:
-        _cancel = cancel
-        _thread = thread
-    thread.start()
+        retry = _retry_client_id
+    client_id = (record or {}).get("client_id") or retry
+    host_id = _host_id()
+    tokens = (record or {}).get("tokens")
 
-    # The user code is deliberately absent from this line. It is a standing
-    # phishing target and belongs on the operator's screen, not in a log file.
-    logger.info("ChatGPT subscription login started; polling for up to %.0fs", deadline)
+    sock, port = _bind_listener()
+    try:
+        state = secrets.token_urlsafe(32)
+        nonce = secrets.token_urlsafe(32)
+        verifier = secrets.token_urlsafe(64)
+        redirect_uri = f"http://{CALLBACK_HOST}:{port}{CALLBACK_PATH}"
+        params = {"client_id": client_id or DYNAMIC_CLIENT_ID, "ext_agent_host_id": host_id}
+        # OpenAI (developers.openai.com/siwc/token-sharing-open-source/sign-in,
+        # read 4 Dec 2026): agent_name_hint only on first registration,
+        # login_hint only when reauthorizing an account.
+        if client_id is None:
+            params["agent_name_hint"] = AGENT_NAME_HINT
+        elif record is not None and record.get("email"):
+            params["login_hint"] = record["email"]
+        if tokens is not None and DIRECT_SCOPE not in tokens["scopes"]:
+            params["prompt"] = "consent"
+        params.update(
+            {
+                "response_type": "code",
+                "redirect_uri": redirect_uri,
+                "scope": " ".join(SCOPES),
+                "resource": _resource,
+                "state": state,
+                "nonce": nonce,
+                "code_challenge_method": "S256",
+                "code_challenge": _challenge(verifier),
+            }
+        )
+        url = f"{_issuer}/api/accounts/authorize?{urlencode(params)}"
+        flow = _Flow(
+            flow_id=uuid.uuid4().hex,
+            state=state,
+            nonce=nonce,
+            verifier=verifier,
+            redirect_uri=redirect_uri,
+            port=port,
+            client_id=client_id,
+            host_id=host_id,
+            previous=_identity_of(record),
+            deadline=time.monotonic() + LOGIN_LIFETIME_SECONDS,
+            sock=sock,
+        )
+        flow.thread = Thread(target=_serve, args=(flow,), name="chatgpt-sign-in", daemon=True)
+        now = time.time()
+        with _lock:
+            _flow = flow
+            _login = LoginStatus(
+                state=LOGIN_PENDING,
+                flow_id=flow.flow_id,
+                started_at=now,
+                expires_at=now + LOGIN_LIFETIME_SECONDS,
+                authorization_url=url,
+            )
+            snapshot = _login
+        flow.thread.start()
+        events.sign_in_moved(events.CHATGPT)
+    except BaseException:
+        sock.close()
+        raise
+    logger.info("Sign in with ChatGPT started; waiting on %s:%d", CALLBACK_HOST, port)
     return snapshot
 
 
 def cancel_login() -> bool:
-    """Stop a login in flight and wait for its thread to finish.
-
-    Joined with `real_threading.join`, which polls and yields: a blocking
-    `Thread.join()` from a greenlet stops every other request on the worker for
-    the whole wait, and this is called from a route.
+    """Stop a pending sign-in and close its listener.
 
     Returns:
-        True when a running login was stopped.
+        True when a pending sign-in was stopped.
     """
-    global _thread, _cancel
-
+    global _login
     with _lock:
-        thread, cancel = _thread, _cancel
-
-    if thread is None or not thread.is_alive():
-        return False
-
-    if cancel is not None:
-        cancel.set()
-
-    stopped = join(thread, timeout=_CANCEL_JOIN_SECONDS)
-    if not stopped:
-        logger.warning("The ChatGPT login thread did not stop within the cancel timeout")
-
-    # The state is read **after** the join, never before it. A login that
-    # succeeded in the moment between the two would otherwise be overwritten
-    # with "cancelled" while the token it just wrote sat in the file, and the
-    # operator would be told to sign in again for no reason.
-    with _lock:
-        if _thread is thread:
-            _thread = None
-            _cancel = None
-        still_pending = _login.state == LOGIN_PENDING
-
-    if still_pending:
-        _set_login(state=LOGIN_CANCELLED, user_code="", message="Sign-in cancelled.")
-        logger.info("ChatGPT subscription login cancelled")
-    return stopped
+        flow = _flow
+        if flow is None:
+            return False
+        pending = _login.state == LOGIN_PENDING
+        flow.cancel.set()
+        if pending:
+            _login = replace(
+                _login, state=LOGIN_CANCELLED, message=_CANCELLED, authorization_url=""
+            )
+    if flow.thread is not None:
+        join(flow.thread, timeout=_CANCEL_JOIN_SECONDS)
+    if pending:
+        logger.info("Sign in with ChatGPT cancelled")
+        events.sign_in_moved(events.CHATGPT)
+    return pending
 
 
-def _poll_worker(
-    device: dict[str, str],
-    cancel: Event,
-    deadline_seconds: float,
-    interval: float,
-    transport: Transport | None,
-) -> None:
-    """Poll for the authorization code, exchange it, and persist the result.
+def forget(*, forget_account: bool = False) -> SignOut:
+    """Disconnect: revoke the refresh token, then clear the tokens either way.
 
-    Runs on a real OS thread. Everything it touches is either confined to this
-    thread (its own HTTP client), a real primitive (`cancel`, `_lock`), or the
-    database, which the agent's tools already write to from this same kind of
-    thread.
+    The revocation endpoint comes from OpenAI's OpenID configuration and must
+    share the issuer's origin; the refresh token is posted up to twice. The
+    issued client id and account stay, so a later sign-in reuses the
+    registration, unless ``forget_account`` removes them too; the next sign-in
+    then registers anew with ``dynamic_agent_client`` and may be any account.
+    A transferred sign-in is not revoked remotely, and says so.
 
     Args:
-        device: The issued device code fields.
-        cancel: The real Event `cancel_login` sets.
-        deadline_seconds: How long to keep polling.
-        interval: Seconds between polls.
-        transport: A caller-supplied client, or None to create a private one.
-    """
-    owned = transport is None
-    client: Transport | None = None
+        forget_account: Also remove the saved registration and account.
 
-    # Everything, the client's construction included, is inside the try. A
-    # failure before it would otherwise skip the `finally` entirely, leaving a
-    # dead thread still referenced and the state stuck on "pending" for the
-    # life of a worker that never restarts.
+    Returns:
+        The :class:`SignOut`.
+
+    Raises:
+        ChatGptOAuthError: When the record could not be cleared.
+    """
+    global _login
+    cancel_login()
+    result = _await(_enqueue(_Job("forget", forget_account)), FORGET_WAIT_SECONDS, _SLOW_ANSWER)
+    with _lock:
+        if _login.state != LOGIN_PENDING:
+            _login = LoginStatus()
+    events.sign_in_moved(events.CHATGPT)
+    return result
+
+
+def _serve(flow: _Flow) -> None:
+    params = None
     try:
-        client = transport or _OwnedTransport()
-        bits = _bits()
-        code = _poll_for_code(client, bits, device, cancel, deadline_seconds, interval)
-        if code is None:
-            return
-        tokens = _exchange_code(client, bits, code)
-        record = _authenticator()._build_auth_record(tokens)
-        if not _write_record(record):
-            raise ChatGptOAuthError(
-                f"The sign-in was approved but the token could not be written to "
-                f"{auth_file().parent}. Check the directory is writable and try again."
-            )
-        stored = store_tokens()
-        _set_login_if_current(
-            cancel,
-            state=LOGIN_AUTHORISED,
-            user_code="",
-            message=(
-                "ChatGPT subscription authorised."
-                if stored
-                else "ChatGPT subscription authorised, but the token could not be saved "
-                "to the database. It will be lost if this instance is rebuilt."
-            ),
-        )
-        logger.info("ChatGPT subscription authorised")
-    except DeviceCodeExpired as exc:
-        # Not a failure: the operator simply did not finish in time, and the
-        # fix is to start again rather than to investigate anything.
-        _set_login_if_current(cancel, state=LOGIN_EXPIRED, user_code="", message=str(exc))
-        logger.info("ChatGPT subscription sign-in code expired unapproved")
-    except ChatGptOAuthError as exc:
-        _set_login_if_current(cancel, state=LOGIN_FAILED, user_code="", message=str(exc))
-        logger.error("ChatGPT subscription login failed: %s", exc)
+        params = _await_callback(flow)
     except Exception as exc:
-        # Same carve-out as ensure_ready, and for the same reason: the frames
-        # this would unwind hold the exchanged tokens, and a provider error
-        # message can quote the material it rejected. The class name locates
-        # the bug without quoting anything.
-        logger.error("The ChatGPT subscription login thread failed: %s", type(exc).__name__)
-        _set_login_if_current(
-            cancel,
-            state=LOGIN_FAILED,
-            user_code="",
-            message="The sign-in failed unexpectedly. Try again.",
-        )
+        logger.error("The ChatGPT sign-in listener failed: %s", type(exc).__name__)
     finally:
-        if owned and client is not None:
-            client.close()
-        # A scoped_session keyed on this thread would otherwise sit in the
-        # registry for the life of the worker. There is one login thread at a
-        # time, so this is a small leak rather than a large one, and closing it
-        # here costs nothing.
-        _release_session()
-        _retire(cancel)
-
-
-def _retire(cancel: Event) -> None:
-    """Drop the module's handle on a login thread that has finished.
-
-    A finished thread that is still referenced is not a running thread, but it
-    is indistinguishable from one to anything reading `_thread`, and this
-    worker never restarts, so the handle would outlive the login by weeks.
-    Identity on the cancel Event is what says "this is still my login": a
-    `force=True` restart has already installed a different one.
-
-    Args:
-        cancel: The Event this worker was started with.
-    """
-    global _thread, _cancel
-
-    with _lock:
-        if _cancel is cancel:
-            _thread = None
-            _cancel = None
-
-
-def _release_session() -> None:
-    """Drop the thread-local database session this thread may have opened."""
+        try:
+            flow.sock.close()
+        except OSError:
+            pass
     try:
-        from database import agent_db
-
-        agent_db.db_session.remove()
-    except Exception:
-        logger.debug("Could not release the ChatGPT login thread's database session")
-
-
-def _request_device_code(transport: Transport, bits: _LiteLlmChatGpt) -> dict[str, str]:
-    """Ask the device endpoint for a code the operator can type.
-
-    Args:
-        transport: The HTTP client.
-        bits: The pinned LiteLLM contract.
-
-    Returns:
-        `device_auth_id`, `user_code` and `interval`.
-
-    Raises:
-        ChatGptOAuthError: On any transport, status or shape failure.
-    """
-    response = _post(transport, bits.device_code_url, json={"client_id": bits.client_id})
-    if response.status_code != 200:
-        raise ChatGptOAuthError(
-            f"The ChatGPT sign-in service refused the request (HTTP {response.status_code})."
-        )
-
-    data = _json(response)
-    device_auth_id = data.get("device_auth_id")
-    user_code = data.get("user_code") or data.get("usercode")
-    if not device_auth_id or not user_code:
-        raise ChatGptOAuthError("The ChatGPT sign-in service returned an incomplete device code.")
-
-    return {
-        "device_auth_id": str(device_auth_id),
-        "user_code": str(user_code),
-        "interval": str(data.get("interval") or bits.poll_seconds),
-    }
+        if params is not None:
+            _complete(flow, params)
+        elif not flow.cancel.is_set():
+            if _finish(flow, LOGIN_EXPIRED, _EXPIRED):
+                logger.info("Sign in with ChatGPT expired unanswered")
+    finally:
+        _store.release()
+        _retire(flow)
 
 
-def _poll_for_code(
-    transport: Transport,
-    bits: _LiteLlmChatGpt,
-    device: dict[str, str],
-    cancel: Event,
-    deadline_seconds: float,
-    interval: float,
-) -> dict[str, str] | None:
-    """Poll until the operator approves, the deadline passes, or cancel is set.
+def _retire(flow: _Flow) -> None:
+    global _flow
+    with _lock:
+        if _flow is flow:
+            _flow = None
 
-    403 and 404 are the "not yet" answers, which is what LiteLLM's own poll
-    treats them as. Anything else is a failure worth reporting rather than
-    retrying, because retrying a 500 for fifteen minutes tells the operator
-    nothing.
 
-    Args:
-        transport: The HTTP client.
-        bits: The pinned LiteLLM contract.
-        device: The issued device code fields.
-        cancel: The real Event `cancel_login` sets.
-        deadline_seconds: How long to keep polling.
-        interval: Seconds between polls.
-
-    Returns:
-        The authorization code fields, or None when cancelled.
-
-    Raises:
-        ChatGptOAuthError: On a hard failure or when the code expires.
-    """
-    wait = _poll_wait(interval, device.get("interval"))
-    deadline = time.monotonic() + float(deadline_seconds)
-
-    while not cancel.is_set():
-        if time.monotonic() >= deadline:
-            raise DeviceCodeExpired("The sign-in code expired before it was approved. Start again.")
-
-        response = _post(
-            transport,
-            bits.device_token_url,
-            json={
-                "device_auth_id": device["device_auth_id"],
-                "user_code": device["user_code"],
-            },
-        )
-
-        if response.status_code == 200:
-            data = _json(response)
-            if all(k in data for k in ("authorization_code", "code_challenge", "code_verifier")):
-                return {str(k): str(v) for k, v in data.items()}
-        elif response.status_code not in (403, 404):
-            raise ChatGptOAuthError(
-                f"The ChatGPT sign-in service refused the poll (HTTP {response.status_code})."
-            )
-
-        if not _sleep_unless_cancelled(cancel, wait):
-            break
-
+def _await_callback(flow: _Flow) -> dict[str, str] | None:
+    while not flow.cancel.is_set():
+        if time.monotonic() >= flow.deadline:
+            return None
+        try:
+            conn, _peer = flow.sock.accept()
+        except TimeoutError:
+            continue
+        try:
+            params = _handle(flow, conn)
+        finally:
+            conn.close()
+        if params is not None:
+            return params
     return None
 
 
-def _poll_wait(interval: float, endpoint_interval: Any) -> float:
-    """How long to wait between two polls.
+def _read_head(conn: Any) -> bytes | None:
+    data = b""
+    deadline = time.monotonic() + _CALLBACK_READ_SECONDS
+    while b"\r\n\r\n" not in data:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or len(data) > _MAX_REQUEST_HEAD_BYTES:
+            return None
+        conn.settimeout(remaining)
+        chunk = conn.recv(2048)
+        if not chunk:
+            return None
+        data += chunk
+    return data.split(b"\r\n\r\n", 1)[0]
 
-    The endpoint's own interval is a floor rather than a suggestion, which is
-    how LiteLLM treats it too: polling faster than it asked for is how a client
-    gets rate limited off the flow. :data:`_MIN_POLL_SECONDS` is the floor under
-    both, so no combination of a caller's argument and a hostile or malformed
-    endpoint value can produce a loop with no wait in it at all.
 
-    The endpoint's value is parsed defensively. It arrives as a string built
-    from whatever JSON the auth host sent, and a value that will not parse used
-    to raise `ValueError` out of the poll loop, where the only thing waiting for
-    it was the catch-all that reports "The sign-in failed unexpectedly" and
-    names nothing.
-
-    Args:
-        interval: The caller's interval, already defaulted to LiteLLM's own.
-        endpoint_interval: Whatever the device endpoint asked for, unparsed.
-
-    Returns:
-        The number of seconds to wait between polls.
-    """
+def _parse_head(head: bytes) -> tuple[str, str, list[tuple[str, str]]] | None:
     try:
-        asked = float(endpoint_interval or 0.0)
-    except (TypeError, ValueError):
-        logger.debug("The ChatGPT device endpoint sent an unusable poll interval; ignoring it")
-        asked = 0.0
+        text = head.decode("ascii")
+    except UnicodeDecodeError:
+        return None
+    lines = text.split("\r\n")
+    parts = lines[0].split(" ")
+    if len(parts) != 3 or not parts[2].startswith("HTTP/1."):
+        return None
+    headers: list[tuple[str, str]] = []
+    for line in lines[1:]:
+        name, sep, value = line.partition(":")
+        if not sep or not name or name != name.strip():
+            return None
+        headers.append((name.lower(), value.strip()))
+    return parts[0], parts[1], headers
 
+
+def _reply(conn: Any, status: int, text: str) -> None:
+    reason = {200: "OK", 400: "Bad Request", 404: "Not Found", 405: "Method Not Allowed"}[status]
+    page = (
+        '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+        "<title>OpenAlgo</title></head><body><p>"
+        f"{escape(text)}</p></body></html>"
+    ).encode()
+    head = (
+        f"HTTP/1.1 {status} {reason}\r\n"
+        "Content-Type: text/html; charset=utf-8\r\n"
+        f"Content-Length: {len(page)}\r\n"
+        "Cache-Control: no-store\r\n"
+        "Referrer-Policy: no-referrer\r\n"
+        "X-Content-Type-Options: nosniff\r\n"
+        "Content-Security-Policy: default-src 'none'\r\n"
+        "Connection: close\r\n\r\n"
+    ).encode("ascii")
     try:
-        requested = float(interval)
-    except (TypeError, ValueError):
-        requested = 0.0
-
-    return max(requested, asked, _MIN_POLL_SECONDS)
+        conn.sendall(head + page)
+    except OSError:
+        logger.debug("The browser left before the ChatGPT sign-in page was sent")
 
 
-def _exchange_code(
-    transport: Transport, bits: _LiteLlmChatGpt, code: dict[str, str]
-) -> dict[str, str]:
-    """Exchange an approved authorization code for tokens.
-
-    Args:
-        transport: The HTTP client.
-        bits: The pinned LiteLLM contract.
-        code: The polled authorization code fields.
-
-    Returns:
-        `access_token`, `refresh_token` and `id_token`.
-
-    Raises:
-        ChatGptOAuthError: On any transport, status or shape failure.
-    """
-    body = (
-        "grant_type=authorization_code"
-        f"&code={code['authorization_code']}"
-        f"&redirect_uri={bits.auth_base}/deviceauth/callback"
-        f"&client_id={bits.client_id}"
-        f"&code_verifier={code['code_verifier']}"
-    )
-    response = _post(
-        transport,
-        bits.oauth_token_url,
-        content=body,
-        headers={"Content-Type": "application/x-www-form-urlencoded"},
-    )
-    if response.status_code != 200:
-        raise ChatGptOAuthError(f"The ChatGPT token exchange failed (HTTP {response.status_code}).")
-
-    data = _json(response)
-    if not all(data.get(k) for k in ("access_token", "refresh_token", "id_token")):
-        raise ChatGptOAuthError("The ChatGPT token exchange returned an incomplete response.")
-    return {
-        "access_token": str(data["access_token"]),
-        "refresh_token": str(data["refresh_token"]),
-        "id_token": str(data["id_token"]),
-    }
-
-
-def refresh_access_token(*, transport: Transport | None = None) -> tuple[bool, str | None]:
-    """Trade the stored refresh token for a fresh access token.
-
-    LiteLLM does this on its own whenever it finds an expired access token, so
-    nothing has to call this on the ordinary path. It exists for the two places
-    that need the answer rather than the side effect: an operator asking whether
-    their subscription still works, and a test proving the refresh path without
-    a network.
-
-    One bounded request, so it is as safe from a greenlet as any broker call in
-    this codebase. It is not a loop and must not be put in one.
-
-    The rotated refresh token, when the provider sends one, is written to the
-    file **and** back to `ag_secret`. A rotation that only reached the file
-    would leave the database holding a token that no longer works, which is the
-    failure a restored backup would discover months later.
-
-    Args:
-        transport: An HTTP client, for tests. Defaults to the pooled one.
-
-    Returns:
-        `(ok, error)`. `error` is None on success.
-    """
-    bits = _bits()
-    configure_token_dir()
-    restore_tokens()
-
-    record = _read_record()
-    refresh_token = (record or {}).get("refresh_token")
-    if not refresh_token:
-        return False, "No ChatGPT subscription refresh token is stored. Sign in again."
-
-    client: Transport = transport or _SharedTransport()
+def _handle(flow: _Flow, conn: Any) -> dict[str, str] | None:
+    """Answer one request on the listener; the callback's parameters if it is the one."""
     try:
-        response = _post(
+        head = _read_head(conn)
+    except OSError:
+        return None
+    request = _parse_head(head) if head is not None else None
+    if request is None:
+        _reply(conn, 400, _PAGE_INVALID)
+        return None
+    method, target, headers = request
+    if method != "GET":
+        _reply(conn, 405, _PAGE_INVALID)
+        return None
+    hosts = [value for name, value in headers if name == "host"]
+    if len(hosts) != 1 or hosts[0].lower() != f"{CALLBACK_HOST}:{flow.port}":
+        _reply(conn, 400, _PAGE_INVALID)
+        return None
+    parts = urlsplit(target)
+    if not target.startswith("/") or parts.path != CALLBACK_PATH:
+        _reply(conn, 404, _PAGE_INVALID)
+        return None
+    try:
+        pairs = parse_qsl(
+            parts.query, keep_blank_values=True, strict_parsing=True, max_num_fields=32
+        )
+    except ValueError:
+        pairs = []
+    names = [name for name, _value in pairs]
+    params = dict(pairs)
+    given = params.get("state", "")
+    if (
+        not pairs
+        or len(names) != len(set(names))
+        or not hmac.compare_digest(given.encode("utf-8"), flow.state.encode("utf-8"))
+    ):
+        _reply(conn, 400, _PAGE_INVALID)
+        return None
+    with _lock:
+        accepted = (
+            not flow.consumed
+            and _flow is flow
+            and _login.state == LOGIN_PENDING
+            and not flow.cancel.is_set()
+        )
+        if accepted:
+            flow.consumed = True
+    if not accepted:
+        _reply(conn, 400, _PAGE_INVALID)
+        return None
+    _reply(conn, 200, _PAGE_DENIED if "error" in params else _PAGE_FINISHING)
+    return params
+
+
+def _complete(flow: _Flow, params: dict[str, str]) -> None:
+    global _retry_client_id
+    client: httpx.Client | None = None
+    try:
+        issued = params.get("client_id")
+        if flow.client_id is None and _valid_client_id(issued):
+            with _lock:
+                _retry_client_id = issued
+        if "error" in params:
+            raise ChatGptOAuthError(_NOT_APPROVED)
+        if flow.client_id is not None:
+            if issued is not None and issued != flow.client_id:
+                if flow.previous is None:
+                    with _lock:
+                        _retry_client_id = None
+                raise ChatGptOAuthError(_REGISTRATION_MISMATCH)
+            client_id = flow.client_id
+        elif _valid_client_id(issued):
+            client_id = issued
+        else:
+            raise ChatGptOAuthError(_REGISTRATION_INCOMPLETE)
+        code = params.get("code")
+        if not _text(code, _MAX_CODE_CHARS):
+            raise ChatGptOAuthError(_INCOMPLETE)
+
+        client = _new_client()
+        keys = _identity_keys(client)
+        status, body = _request(
             client,
-            bits.oauth_token_url,
-            json={
-                "client_id": bits.client_id,
-                "grant_type": "refresh_token",
-                "refresh_token": refresh_token,
-                "scope": "openid profile email",
+            "POST",
+            _token_url(),
+            data={
+                "grant_type": "authorization_code",
+                "client_id": client_id,
+                "code": code,
+                "code_verifier": flow.verifier,
+                "redirect_uri": flow.redirect_uri,
+                "resource": _resource,
             },
         )
+        if status != 200:
+            raise ChatGptOAuthError(_EXCHANGE_FAILED)
+        tokens = _token_set(
+            body, require_id=True, fallback_scopes=_split_scopes(params.get("scope"))
+        )
+        identity = _verify_id_token(keys, tokens["id"], client_id, nonce=flow.nonce)
+        if flow.previous is not None and identity.subject != flow.previous[1]:
+            raise ChatGptOAuthError(_DIFFERENT_ACCOUNT)
+
+        job = _enqueue(_Job("commit", (flow, client_id, identity, tokens)))
+        if not job.done.wait(COMMIT_WAIT_SECONDS):
+            flow.cancel.set()
+            raise ChatGptOAuthError(_SLOW_ANSWER)
+        if job.error is not None:
+            raise ChatGptOAuthError(job.error)
+        with _lock:
+            _retry_client_id = None
+        if job.result:
+            _finish(flow, LOGIN_AUTHORISED, "")
+            logger.info("Sign in with ChatGPT finished; plan usage allowed")
+        else:
+            _finish(flow, LOGIN_FAILED, CONSENT_SENTENCE)
+            logger.info("Sign in with ChatGPT finished without plan usage")
     except ChatGptOAuthError as exc:
-        return False, str(exc)
-    finally:
-        refresh_token = None
-
-    if response.status_code != 200:
-        return False, f"The ChatGPT refresh was refused (HTTP {response.status_code})."
-
-    data = _json(response)
-    if not data.get("access_token") or not data.get("id_token"):
-        return False, "The ChatGPT refresh returned an incomplete response."
-
-    previous = (_read_record() or {}).get("refresh_token")
-    tokens = {
-        "access_token": str(data["access_token"]),
-        "refresh_token": str(data.get("refresh_token") or previous or ""),
-        "id_token": str(data["id_token"]),
-    }
-    try:
-        if not _write_record(_authenticator()._build_auth_record(tokens)):
-            return False, (
-                f"The refreshed ChatGPT token could not be written to {auth_file().parent}. "
-                "Check the directory is writable."
-            )
-        store_tokens()
-    finally:
-        tokens = {}
-        previous = None
-
-    logger.info("ChatGPT subscription access token refreshed")
-    return True, None
-
-
-def _sleep_unless_cancelled(cancel: Event, seconds: float) -> bool:
-    """Sleep in slices so a cancel is noticed within a quarter of a second.
-
-    The unpatched `time.sleep`, because this runs on a real OS thread that has
-    no business driving the hub's timers.
-
-    Args:
-        cancel: The real Event `cancel_login` sets.
-        seconds: How long to sleep in total.
-
-    Returns:
-        True when the full sleep elapsed, False when cancelled part way.
-    """
-    deadline = time.monotonic() + max(0.0, seconds)
-    while not cancel.is_set():
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            return True
-        _real_sleep(min(_CANCEL_SLICE_SECONDS, remaining))
-    return False
-
-
-def _post(transport: Transport, url: str, **kwargs: Any) -> Any:
-    """Issue one POST with an explicit timeout, turning transport errors into ours.
-
-    Args:
-        transport: The HTTP client.
-        url: The absolute URL.
-        **kwargs: `json`, `content` or `headers`.
-
-    Returns:
-        The response.
-
-    Raises:
-        ChatGptOAuthError: When the request could not be made at all.
-    """
-    try:
-        return transport.post(url, timeout=HTTP_TIMEOUT_SECONDS, **kwargs)
+        _finish(flow, LOGIN_FAILED, str(exc))
+        logger.warning("Sign in with ChatGPT did not finish: %s", exc)
     except Exception as exc:
-        # No traceback: an httpx error message can quote the request body, and
-        # the refresh body carries the refresh token. The class name is the part
-        # worth keeping.
-        logger.error("A ChatGPT sign-in request failed: %s", type(exc).__name__)
-        raise ChatGptOAuthError(
-            f"Could not reach the ChatGPT sign-in service ({type(exc).__name__})."
-        ) from None
+        logger.error("Sign in with ChatGPT failed: %s", type(exc).__name__)
+        _finish(flow, LOGIN_FAILED, _UNEXPECTED)
+    finally:
+        if client is not None:
+            client.close()
 
 
-def _json(response: Any) -> dict[str, Any]:
-    """Read a JSON object off a response, or an empty dict.
-
-    Args:
-        response: Anything with a `json()` method.
-
-    Returns:
-        The decoded object, or `{}` when the body is not one.
-    """
-    try:
-        data = response.json()
-    except Exception:
-        return {}
-    return data if isinstance(data, dict) else {}
+def _reset_for_tests() -> None:
+    """Forget every in-memory copy, so a test starts from its own store."""
+    global _cache, _cache_generation, _login, _flow, _claim, _retry_client_id, _refresh_job
+    with _lock:
+        flow = _flow
+    if flow is not None:
+        flow.cancel.set()
+        if flow.thread is not None:
+            join(flow.thread, timeout=_CANCEL_JOIN_SECONDS)
+    with _lock:
+        _cache = _UNLOADED
+        _cache_generation += 1
+        _login = LoginStatus()
+        _flow = None
+        _claim = None
+        _retry_client_id = None
+        _refresh_job = None
+        _spent.clear()

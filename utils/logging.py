@@ -4,6 +4,7 @@ import os
 import re
 import sys
 import traceback
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
@@ -215,11 +216,24 @@ class WebSocketHandshakeFilter(logging.Filter):
         return True
 
 
+#: Maskers for values no pattern can recognise, such as a saved key pasted
+#: without a label. Each takes text and returns it masked, and must not log.
+_EXTRA_REDACTORS: list[Callable[[str], str]] = []
+
+
+def add_redactor(redactor: Callable[[str], str]) -> None:
+    """Run ``redactor`` over every log line after the built-in patterns."""
+    if redactor not in _EXTRA_REDACTORS:
+        _EXTRA_REDACTORS.append(redactor)
+
+
 def redact_text(text: str) -> str:
     """Apply every sensitive pattern to a piece of text."""
     text = redact_url_credentials(text)
     for pattern, replacement in SENSITIVE_PATTERNS:
         text = re.sub(pattern, replacement, text, flags=re.IGNORECASE)
+    for redactor in tuple(_EXTRA_REDACTORS):
+        text = redactor(text)
     return text
 
 
@@ -581,6 +595,11 @@ def setup_logging():
     # Suppress telegram-bot library logs
     logging.getLogger("telegram").setLevel(logging.WARNING)
     logging.getLogger("telegram.ext").setLevel(logging.WARNING)
+    # The mcp SDK's streamable-HTTP client logs a server's 501 to its session
+    # DELETE (NSE's MCP servers answer it that way) as an error with a
+    # traceback. OpenAlgo's own MCP client never sends that DELETE; this keeps
+    # the noise out should the SDK client ever be loaded.
+    logging.getLogger("mcp.client.streamable_http").setLevel(logging.ERROR)
 
 
 def highlight_url(url: str, text: str = None) -> str:

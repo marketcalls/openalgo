@@ -1,0 +1,154 @@
+import type { AgentModel } from '@/api/agent'
+import type {
+  EngineSignInFlow,
+  EngineSnapshot,
+  EnginesListing,
+  EngineTestOutcome,
+} from '@/api/agentEngines'
+
+export function codexSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSnapshot {
+  return {
+    kind: 'codex',
+    title: 'Codex',
+    available: true,
+    unavailable_reason: null,
+    installed: true,
+    path: '/home/trader/.npm-global/bin/codex',
+    candidates: ['/home/trader/.npm-global/bin/codex'],
+    cli_path: null,
+    version: '0.150.0',
+    needs_update: false,
+    signed_in: true,
+    account: null,
+    sign_in_method: 'subscription',
+    confinement: 'untested',
+    changed_since_test: false,
+    confinement_reason: null,
+    loads_personal_instructions: false,
+    reason: null,
+    install_command: 'npm install -g @openai/codex',
+    sign_in_kind: 'device',
+    sign_in_command: null,
+    can_sign_out: true,
+    link_hosts: ['auth.openai.com'],
+    docs_url: 'https://developers.openai.com/codex/cli',
+    models: null,
+    models_note: null,
+    checked_at: 1_800_000_000,
+    enabled: false,
+    ...overrides,
+  }
+}
+
+export function claudeSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSnapshot {
+  return codexSnapshot({
+    kind: 'claude_code',
+    title: 'Claude Code',
+    path: '/home/trader/.local/bin/claude',
+    candidates: ['/home/trader/.local/bin/claude'],
+    version: '2.1.40',
+    install_command: 'npm install -g @anthropic-ai/claude-code',
+    sign_in_kind: 'terminal',
+    sign_in_command: '/home/trader/.local/bin/claude auth login',
+    can_sign_out: false,
+    link_hosts: [],
+    docs_url: 'https://docs.claude.com/en/docs/claude-code/setup',
+    ...overrides,
+  })
+}
+
+export function grokSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSnapshot {
+  return codexSnapshot({
+    kind: 'grok',
+    title: 'Grok Build',
+    path: '/home/trader/.grok/bin/grok',
+    candidates: ['/home/trader/.grok/bin/grok'],
+    version: '1.4.0',
+    install_command: 'curl -fsSL https://x.ai/cli/install.sh | bash',
+    link_hosts: ['x.ai', 'grok.com'],
+    docs_url: 'https://x.ai/cli',
+    ...overrides,
+  })
+}
+
+export function listing(
+  engines: EngineSnapshot[],
+  overrides: Partial<EnginesListing> = {}
+): EnginesListing {
+  return {
+    engines,
+    refreshing: false,
+    run_as: null,
+    command_shell: 'sh',
+    ...overrides,
+  }
+}
+
+/**
+ * A model row as `GET /agent/api/models` lists it, an API model unless told
+ * otherwise: tested and passed, with a key stored for its provider.
+ */
+export function modelRow(overrides: Partial<AgentModel> = {}): AgentModel {
+  return {
+    id: 1,
+    provider_kind: 'openai',
+    model_name: 'gpt-6.1-sol',
+    display_name: 'GPT-6.1 Sol',
+    base_url: null,
+    enabled: true,
+    is_default: false,
+    supports_reasoning: false,
+    default_reasoning_effort: 'off',
+    supports_vision: false,
+    tools_unreliable: false,
+    last_tested_at: '2026-12-04T09:00:00+00:00',
+    last_test_ok: true,
+    last_test_error: null,
+    has_api_key: true,
+    api_key_fingerprint: '...wxyz sha256:0123456789ab',
+    api_key_source: 'provider:openai',
+    created_at: '2026-12-04T09:00:00+00:00',
+    updated_at: '2026-12-04T09:00:00+00:00',
+    ...overrides,
+  }
+}
+
+/** The row "Add as model" makes for an engine: `<kind>/<model id>`, or `<kind>/default`. */
+export function engineModelRow(
+  kind: EngineSnapshot['kind'],
+  title: string,
+  overrides: Partial<AgentModel> = {}
+): AgentModel {
+  return modelRow({
+    provider_kind: 'engine',
+    model_name: `${kind}/default`,
+    display_name: `${title}: its default model`,
+    has_api_key: false,
+    api_key_fingerprint: null,
+    api_key_source: null,
+    ...overrides,
+  })
+}
+
+export function signInFlow(overrides: Partial<EngineSignInFlow> = {}): EngineSignInFlow {
+  return {
+    kind: 'codex',
+    flow_id: 'flow-1',
+    state: 'pending',
+    verification_url: 'https://auth.openai.com/codex/device',
+    user_code: 'ABCD-EFGH',
+    expires_at: Date.now() / 1000 + 900,
+    message: '',
+    ...overrides,
+  }
+}
+
+/** What the safety test answers: a pass that leaves the engine ready unless told otherwise. */
+export function testOutcome(overrides: Partial<EngineTestOutcome> = {}): EngineTestOutcome {
+  return {
+    result: 'pass',
+    message: 'Claude Code passed the safety test. You can turn it on for chats.',
+    snapshot: claudeSnapshot({ confinement: 'confined' }),
+    ...overrides,
+  }
+}

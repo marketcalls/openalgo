@@ -15,6 +15,7 @@
  * rest of the tab is using.
  */
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { type ReactNode, useState } from 'react'
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router'
@@ -128,6 +129,7 @@ vi.mock('@/hooks/useProfileMenuItems', () => ({ useProfileMenuItems: () => [] })
 import { FullWidthLayout } from '@/components/layout/FullWidthLayout'
 import { Layout } from '@/components/layout/Layout'
 import { useOrderEventRefresh, useSocketConnection } from '@/hooks/useOrderEventRefresh'
+import { AGENT_EVENTS } from '@/lib/agent/pageEvents'
 import ActionCenterPage from '@/pages/ActionCenter'
 import Historify from '@/pages/Historify'
 import WhatsAppIndex from '@/pages/whatsapp/WhatsAppIndex'
@@ -170,10 +172,13 @@ function Removable({ children }: { children: ReactNode }) {
 }
 
 function renderAt(path: string, routes: ReactNode) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
-    <MemoryRouter initialEntries={[path]}>
-      <Routes>{routes}</Routes>
-    </MemoryRouter>
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>{routes}</Routes>
+      </MemoryRouter>
+    </QueryClientProvider>
   )
 }
 
@@ -282,6 +287,24 @@ describe('SocketProvider', () => {
       forceNew: true,
     })
     for (const event of PROVIDER_EVENTS) expect(socket.listenerCount(event)).toBe(1)
+  })
+
+  it.each([
+    ['page layout', Layout],
+    ['full-width layout', FullWidthLayout],
+  ])('listens for the agent events on the one connection in the %s', async (_name, Shell) => {
+    renderAt(
+      '/probe',
+      <Route element={<Shell />}>
+        <Route path="/probe" element={<p>page</p>} />
+      </Route>
+    )
+
+    const socket = onlySocket()
+    await waitFor(() => {
+      for (const event of Object.values(AGENT_EVENTS)) expect(socket.listenerCount(event)).toBe(1)
+    })
+    expect(socket.listenerCount('connect')).toBe(1)
   })
 
   it('never has two connections open at once when the trader moves between pages', async () => {

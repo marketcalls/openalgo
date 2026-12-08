@@ -58,34 +58,64 @@ def app(monkeypatch):
     return flask_app
 
 
-def _streaming_body(chunks):
+def _streaming_body(chunks, surface="chat"):
     def body(ticket):
         return agent_bp._stream_response(
-            iter(chunks), agent_bp._TurnRecorder(), 1, "trader", ticket
+            chunks,
+            agent_bp._TurnRecorder(),
+            1,
+            "trader",
+            ticket,
+            surface=surface,
+            cancel=lambda _run_id: None,
         )
 
     return body
 
 
+def _turn_until(released: threading.Event):
+    """A turn that says one thing and then stays quiet until ``released``."""
+    yield 'data: {"type": "token", "delta": "Hello"}\n\n'
+    while not released.is_set():
+        yield ": heartbeat\n\n"
+        time.sleep(0.01)
+
+
+def _wait_for(predicate, seconds: float = 5.0) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return predicate()
+
+
 # --- messaging-11: counting, releasing, capping ----------------------------------
 
 
-def test_a_stream_is_counted_and_released_when_it_ends(app):
+def test_a_chat_turn_holds_its_slot_until_it_is_stored_though_its_page_left(app):
+    released = threading.Event()
     with app.test_request_context("/agent/api/chat/stream", method="POST"):
-        response = agent_bp._with_stream_slot(_streaming_body([": heartbeat\n\n"]))
+        response = agent_bp._with_stream_slot(_streaming_body(_turn_until(released)))
         assert response.is_streamed
-        assert _open_count() == 1
-        assert b"".join(response.iter_encoded()) == b": heartbeat\n\n"
-        response.close()
-    assert _open_count() == 0
+        response.close()  # the page left before the first byte
+    assert _open_count() == 1
+
+    released.set()
+    assert _wait_for(lambda: _open_count() == 0)
 
 
-def test_a_client_that_leaves_before_the_first_byte_frees_the_slot(app):
+def test_a_chart_turn_whose_page_left_frees_the_slot(app):
+    released = threading.Event()
     with app.test_request_context("/agent/api/chat/stream", method="POST"):
-        response = agent_bp._with_stream_slot(_streaming_body(["data: {}\n\n"]))
+        response = agent_bp._with_stream_slot(
+            _streaming_body(_turn_until(released), surface="chart")
+        )
         assert _open_count() == 1
         response.close()  # the generator never started
-    assert _open_count() == 0
+
+    assert _wait_for(lambda: _open_count() == 0)
+    released.set()
 
 
 def test_an_error_answer_or_a_raise_gives_the_slot_back(app):
@@ -109,7 +139,7 @@ def test_under_gthread_a_stream_over_the_cap_is_refused_before_any_work(app, mon
         for _ in range(agent_bp.MAX_CONCURRENT_STREAMS)
     ]
 
-    def must_not_run():
+    def must_not_run(**_gate):
         raise AssertionError("a refused turn reached the preconditions")
 
     monkeypatch.setattr(agent_bp, "_chat_preconditions", must_not_run)
@@ -131,7 +161,7 @@ def test_off_gthread_streams_are_counted_but_never_refused(app, monkeypatch):
     monkeypatch.setattr(
         agent_bp,
         "_chat_preconditions",
-        lambda: calls.append(1) or (None, None, agent_bp._error("Not authenticated", 401)),
+        lambda **_gate: calls.append(1) or (None, None, agent_bp._error("Not authenticated", 401)),
     )
     with app.test_request_context("/agent/api/chat/stream", method="POST", json={}):
         _body, status = inspect.unwrap(agent_bp.chat_stream)()
@@ -166,7 +196,7 @@ def test_under_gthread_a_turn_past_its_limit_ends_cleanly(monkeypatch):
     agent = _IdleAgent()
     translator = agent_stream.EventTranslator(1)
     started = time.monotonic()
-    chunks = list(agent_stream._pump(agent, _idle_events, translator, label="test"))
+    chunks = list(agent_stream._pump_agent(agent, _idle_events, translator, label="test"))
     took = time.monotonic() - started
 
     frames = "".join(chunks)
@@ -181,7 +211,7 @@ def test_a_turn_ends_when_the_server_begins_shutting_down():
     translator = agent_stream.EventTranslator(1)
     timer = threading.Timer(0.3, stream_registry.request_drain)
     timer.start()
-    chunks = list(agent_stream._pump(agent, _idle_events, translator, label="test"))
+    chunks = list(agent_stream._pump_agent(agent, _idle_events, translator, label="test"))
     timer.join()
     assert agent_stream.SERVER_STOPPING_MESSAGE in "".join(chunks)
 
@@ -195,53 +225,66 @@ def test_off_gthread_a_turn_has_no_limit():
 # --- messaging-12: single-flight ChatGPT sign-in -----------------------------------
 
 
-class _Transport:
-    """A caller-owned transport; the device-code request and poll are stubbed."""
+class _MemoryStore:
+    """The sign-in's database seam, in memory."""
 
-    def post(self, url, **kwargs):  # pragma: no cover - never reached
-        raise AssertionError("the stubbed login made a real request")
+    def __init__(self):
+        self.settings = {}
+
+    def load(self):
+        return None
+
+    def save(self, text):
+        return True
+
+    def delete(self):
+        return False
+
+    def legacy_present(self):
+        return False
+
+    def delete_legacy(self):
+        return False
+
+    def get_setting(self, key):
+        return self.settings.get(key)
+
+    def set_setting(self, key, value):
+        self.settings[key] = value
+        return True
+
+    def delete_setting(self, key):
+        return self.settings.pop(key, None) is not None
+
+    def release(self):
+        return None
 
 
 @pytest.fixture
-def login_env(monkeypatch, tmp_path):
-    """Isolate the module's one login and stub LiteLLM's provider pieces."""
-    monkeypatch.setattr(oauth, "_login", oauth.LoginStatus())
-    monkeypatch.setattr(oauth, "_thread", None)
-    monkeypatch.setattr(oauth, "_cancel", None)
-    monkeypatch.setattr(oauth, "_claim", None)
-    monkeypatch.setattr(oauth, "configure_token_dir", lambda *a, **k: tmp_path)
-    monkeypatch.setattr(
-        oauth,
-        "_authenticator",
-        lambda: types.SimpleNamespace(_record_device_code_request=lambda: None),
-    )
+def login_env(monkeypatch):
+    """Isolate the module's one sign-in from the database and any earlier test."""
+    monkeypatch.setattr(oauth, "_store", _MemoryStore())
+    oauth._reset_for_tests()
     yield
     oauth.cancel_login()
+    oauth._reset_for_tests()
 
 
-def test_concurrent_starts_request_one_device_code(login_env, monkeypatch):
-    """PORTED DEFECT: a double click requested two codes and started two pollers."""
-    requests = []
+def _sign_in_threads():
+    return [t for t in threading.enumerate() if t.name == "chatgpt-sign-in" and t.is_alive()]
 
-    def fake_request_device_code(transport, bits):
-        requests.append(threading.get_ident())
+
+def test_concurrent_starts_open_one_listener(login_env, monkeypatch):
+    """PORTED DEFECT: a double click opened two sign-ins and two listeners."""
+    binds = []
+    real_bind = oauth._bind_listener
+
+    def slow_bind():
+        binds.append(threading.get_ident())
         time.sleep(0.1)
-        return {"device_auth_id": "dev-1", "user_code": "ABCD-EFGH", "interval": "5"}
+        return real_bind()
 
-    polls = []
-
-    def fake_poll_worker(device, cancel, deadline, interval, transport):
-        polls.append(1)
-        cancel.wait(5)
-        oauth._retire(cancel)
-
-    monkeypatch.setattr(oauth, "_request_device_code", fake_request_device_code)
-    monkeypatch.setattr(oauth, "_poll_worker", fake_poll_worker)
-    monkeypatch.setattr(
-        oauth,
-        "_bits",
-        lambda: types.SimpleNamespace(timeout_seconds=900, poll_seconds=5, verify_url="https://x"),
-    )
+    monkeypatch.setattr(oauth, "_bind_listener", slow_bind)
 
     callers = 6
     barrier = threading.Barrier(callers)
@@ -249,7 +292,7 @@ def test_concurrent_starts_request_one_device_code(login_env, monkeypatch):
 
     def start():
         barrier.wait()
-        snapshots.append(oauth.start_login(transport=_Transport()))
+        snapshots.append(oauth.start_login())
 
     threads = [threading.Thread(target=start) for _ in range(callers)]
     for thread in threads:
@@ -257,37 +300,33 @@ def test_concurrent_starts_request_one_device_code(login_env, monkeypatch):
     for thread in threads:
         thread.join(10)
 
-    assert len(requests) == 1, f"{len(requests)} device codes were requested"
-    assert len(polls) == 1
+    assert len(binds) == 1, f"{len(binds)} listeners were opened"
+    assert len(_sign_in_threads()) == 1
     assert all(s.state == oauth.LOGIN_PENDING for s in snapshots)
-    assert oauth.login_status().user_code == "ABCD-EFGH"
+    flow_ids = {s.flow_id for s in snapshots if s.flow_id}
+    assert flow_ids == {oauth.login_status().flow_id}
     assert oauth._claim is None
 
 
-def test_a_replaced_worker_cannot_overwrite_the_newer_login(login_env):
-    stale = threading.Event()
-    live = threading.Event()
-    oauth._cancel = live
-    oauth._set_login(state=oauth.LOGIN_AUTHORISED, message="authorised")
+def test_a_replaced_flow_cannot_overwrite_the_newer_sign_in(login_env):
+    first = oauth.start_login()
+    stale = oauth._flow
+    second = oauth.start_login(force=True)
+    assert second.flow_id != first.flow_id
 
-    assert oauth._set_login_if_current(stale, state=oauth.LOGIN_EXPIRED, message="old") is False
-    assert oauth.login_status().state == oauth.LOGIN_AUTHORISED
-    assert oauth._set_login_if_current(live, state=oauth.LOGIN_FAILED, message="new") is True
+    assert oauth._finish(stale, oauth.LOGIN_EXPIRED, "old") is False
+    assert oauth.login_status().state == oauth.LOGIN_PENDING
+    assert oauth.login_status().flow_id == second.flow_id
+    assert oauth._finish(oauth._flow, oauth.LOGIN_FAILED, "new") is True
     assert oauth.login_status().state == oauth.LOGIN_FAILED
-    oauth._cancel = None
 
 
-def test_a_failed_code_request_releases_the_claim(login_env, monkeypatch):
-    def refuse(transport, bits):
-        raise oauth.ChatGptOAuthError("ChatGPT did not issue a sign-in code. Try again.")
+def test_a_listener_that_cannot_open_releases_the_claim(login_env, monkeypatch):
+    def refuse():
+        raise oauth.ChatGptOAuthError("OpenAlgo could not open a local port. Try again.")
 
-    monkeypatch.setattr(oauth, "_request_device_code", refuse)
-    monkeypatch.setattr(
-        oauth,
-        "_bits",
-        lambda: types.SimpleNamespace(timeout_seconds=900, poll_seconds=5, verify_url="https://x"),
-    )
+    monkeypatch.setattr(oauth, "_bind_listener", refuse)
     with pytest.raises(oauth.ChatGptOAuthError):
-        oauth.start_login(transport=_Transport())
+        oauth.start_login()
     assert oauth._claim is None
     assert oauth.login_status().state == oauth.LOGIN_FAILED

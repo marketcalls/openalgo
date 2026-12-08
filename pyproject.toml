@@ -1,7 +1,7 @@
 [project]
 requires-python = ">=3.12"
 name = "openalgoUI"
-version = "2.0.4.0"
+version = "2.0.4.1"
 description = "Broker-agnostic open-source trading automation"
 dependencies = [
   "aniso8601==9.0.1",
@@ -177,17 +177,18 @@ dependencies = [
   # litellm's MCP gateway needs mcp 2.x, while mcp stays on 1.x for the FastMCP
   # server in mcp/mcpserver.py. services/agent/litellm_mcp_gateway.py keeps that
   # gateway out of agent requests; run test/test_agent_litellm_*.py on a bump.
-  "litellm==1.110.1",
+  "litellm==1.112.2",
   "agno==3.0.5",
   "ddgs>=9.16.0",
+  # Holds the agent's own secret key in Windows Credential Manager or the macOS
+  # Keychain; Linux keeps it in an owner-only file instead (database/agent_vault.py).
+  "keyring==25.7.0",
 ]
 
 [tool.uv]
-# litellm (through 1.106.x) caps filelock<4.0, but every 3.x from 3.20.4 is
-# vulnerable (GHSA alerts fixed in 4.2.1). litellm only imports FileLock in its
-# proxy CLI, and filelock 4.0 broke only SoftReadWriteLock, which nothing here uses.
-# Drop this once litellm allows filelock 4.
-override-dependencies = ["filelock>=4.2.1"]
+# filelock comes in through litellm, huggingface-hub and cachecontrol; every
+# release before 4.3.0 has open advisories (GHSA-22wc-j8c9-7gxg and others).
+constraint-dependencies = ["filelock>=4.3.0"]
 
 [build-system]
 requires = ["setuptools>=69", "wheel"]
@@ -227,6 +228,27 @@ ignore = [
 
 [tool.ruff.lint.isort]
 known-first-party = ["broker", "blueprints", "database", "services", "utils", "restx_api", "extensions", "limiter", "cors", "csp"]
+
+# scripts/lint_changed.py runs mypy on the Python files a branch adds. Imported
+# modules are read for their types but their own errors are not reported, so a
+# new file is not held responsible for the code it calls.
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "."
+explicit_package_bases = true
+follow_imports = "silent"
+ignore_missing_imports = true
+check_untyped_defs = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+strict_equality = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = ["test.*"]
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
 
 # This is not a distributable Python package — tell setuptools not to discover packages
 [tool.setuptools]
@@ -275,6 +297,7 @@ analysis = [
 dev = [
     "bandit[sarif]>=1.9.3",
     "detect-secrets>=1.5.0",
+    "mypy>=2.4.1",
     "pip-audit>=2.10.0",
     # Pulled in transitively via pip-api -> pip-audit; pinned here to satisfy
     # Dependabot's advisories on the lockfile (PYSEC-2026-196 -> >=26.1.2,

@@ -119,6 +119,16 @@ def _load_runner():
 runner = _load_runner()
 
 
+@pytest.fixture(autouse=True)
+def clock_before_every_stand_in_bar(monkeypatch):
+    """The stand-in bars are years old, and a bar the clock has passed is closed.
+
+    These tests are about the newest bar still forming, so the clock is put
+    before every stand-in bar. Tests of a closed newest bar set it themselves.
+    """
+    monkeypatch.setattr(runner, "wall_clock_ms", lambda: 0)
+
+
 # ---------------------------------------------------------------------------
 # A stand-in engine
 # ---------------------------------------------------------------------------
@@ -366,6 +376,9 @@ class StandInClient:
     def placeorder(self, **kwargs):
         self.sent.append(kwargs)
         return {"status": "success", "orderid": f"O{len(self.sent)}"}
+
+    def analyzerstatus(self, **_ignored):
+        return {"status": "success", "data": {"analyze_mode": False, "mode": "live"}}
 
     def cancelorder(self, **kwargs):
         self.cancelled.append(kwargs)
@@ -678,6 +691,71 @@ def test_a_bar_that_has_not_closed_sends_nothing():
     # The poll that closes that bar is the one that sends, and it sends once.
     session.cycle()
     assert len(client.sent) == 1
+
+
+def _clock_at(monkeypatch, instant_ms):
+    monkeypatch.setattr(runner, "wall_clock_ms", lambda: instant_ms)
+
+
+def test_a_newest_bar_the_clock_has_closed_is_replayed_and_never_sent(monkeypatch):
+    """A run started after the session, or on a history without the forming bar.
+
+    History's newest bar has already closed, so it belongs to the silent replay.
+    Held as moving, it was confirmed by the next session's first bar and its
+    order went out then, a session late.
+    """
+    rows = bars(20)
+    client = StandInClient(rows, first=12, repeat=1)
+    engine = stand_in_engine(strategy_program(), effects_from=0)
+    session = runner.Session(engine, options_for(), json.dumps(strategy_program()), client)
+
+    _clock_at(monkeypatch, rows[11][0] + 61_000)
+    session.cycle()
+
+    assert all(one["confirmed"] for one in engine.run.executions)
+    assert len(engine.run.executions) == 12
+    assert session._sending is True
+    assert client.sent == []
+
+    # The next bar appears and is still forming: nothing is sent for the bar
+    # before it, which was history when the run started.
+    _clock_at(monkeypatch, rows[12][0] + 1_000)
+    session.cycle()
+    assert client.sent == [], "the last bar of the replay was sent after the hand-over"
+
+
+def test_a_bar_the_clock_has_closed_sends_without_waiting_for_the_next_one(monkeypatch):
+    """On history alone, a closed bar is acted on when it closes, not a bar later."""
+    rows = bars(20)
+    client = StandInClient(rows, first=12, repeat=99)
+    engine = stand_in_engine(strategy_program(), effects_from=0)
+    session = runner.Session(engine, options_for(), json.dumps(strategy_program()), client)
+
+    _clock_at(monkeypatch, rows[11][0] + 1_000)
+    session.cycle()
+    assert client.sent == []
+
+    # History still ends at the same bar, but the clock has passed its close.
+    _clock_at(monkeypatch, rows[11][0] + 61_000)
+    session.cycle()
+
+    assert len(client.sent) == 1
+    assert engine.run.executions[-1]["confirmed"] is True
+
+
+def test_a_daily_bar_is_never_closed_by_the_clock(monkeypatch):
+    """No boundary is known for a daily bar, so the newest one stays moving."""
+    rows = bars(20, step=86_400_000)
+    client = StandInClient(rows, first=12, repeat=99)
+    engine = stand_in_engine(strategy_program(), effects_from=0)
+    session = runner.Session(
+        engine, options_for(interval="D"), json.dumps(strategy_program()), client
+    )
+
+    _clock_at(monkeypatch, rows[11][0] + 10 * 86_400_000)
+    session.cycle()
+
+    assert engine.run.executions[-1]["confirmed"] is False
 
 
 def test_an_order_carries_the_platform_s_own_words_and_no_way_past_the_toggle():

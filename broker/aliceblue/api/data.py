@@ -323,10 +323,10 @@ class BrokerData:
 
         try:
             br_symbol = get_br_symbol(symbol, exchange) or symbol
-            token = self._normalize_token(get_token(symbol, exchange))
-
-            if not token:
+            raw_token = get_token(symbol, exchange)
+            if not raw_token:
                 raise Exception(f"Token not found for {symbol} on {exchange}")
+            token = self._normalize_token(raw_token)
 
             api_exchange = self._map_exchange(exchange)
 
@@ -585,10 +585,10 @@ class BrokerData:
         try:
             # Convert symbol to broker format and get token
             br_symbol = get_br_symbol(symbol, exchange) or symbol
-            token = self._normalize_token(get_token(symbol, exchange))
-
-            if not token:
+            raw_token = get_token(symbol, exchange)
+            if not raw_token:
                 raise Exception(f"Token not found for {symbol} on {exchange}")
+            token = self._normalize_token(raw_token)
 
             # Map exchange for AliceBlue WebSocket API
             api_exchange = self._map_exchange(exchange)

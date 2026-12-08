@@ -134,10 +134,16 @@ def _is_secret_key(key: str) -> bool:
     return any(marker in lowered for marker in _SECRET_KEY_MARKERS)
 
 
-def _redact_text(value: str) -> str:
-    """Redact secret-shaped substrings and cap the length."""
+def redact_secrets(value: str) -> str:
+    """``value`` with every secret-shaped substring replaced, at its full length."""
     for pattern in _SECRET_VALUE_PATTERNS:
         value = pattern.sub(REDACTED, value)
+    return value
+
+
+def _redact_text(value: str) -> str:
+    """Redact secret-shaped substrings and cap the length."""
+    value = redact_secrets(value)
     if len(value) > _MAX_STRING:
         return f"{value[:_MAX_STRING]}... [truncated, {len(value)} characters]"
     return value

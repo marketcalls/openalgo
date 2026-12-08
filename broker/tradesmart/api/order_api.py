@@ -156,11 +156,13 @@ def place_order_api(data, auth):
         orderid = response_data["norenordno"]
     else:
         orderid = None
-        # Capture the broker's synchronous rejection reason
-        logger.debug(
-            f"PlaceOrder rejected ({data.get('symbol', '')}): "
-            f"{response_data.get('emsg', 'no reason provided')}"
-        )
+        reason = response_data.get("emsg") or "Order rejected by TradeSmart"
+        logger.error(f"PlaceOrder rejected ({data.get('symbol', '')}): {reason}")
+        # Noren answers a rejected order with HTTP 200 and stat Not_Ok; the
+        # service layer reads res.status and response_data["message"].
+        response_data["message"] = reason
+        if res.status == 200:
+            res.status = 400
     return res, response_data, orderid
 
 

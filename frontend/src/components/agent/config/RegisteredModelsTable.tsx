@@ -109,13 +109,14 @@ const COLUMN_COUNT = 8
 /** How many placeholder rows the first load shows. */
 const SKELETON_ROWS = 3
 
-/** Brand names for the five kinds `ag_provider_model.provider_kind` accepts. */
+/** Names for the kinds `ag_provider_model.provider_kind` accepts. */
 const PROVIDER_LABELS: Record<ProviderKind, string> = {
   openai: 'OpenAI',
   anthropic: 'Anthropic',
   ollama: 'Ollama',
   openai_compatible: 'OpenAI compatible',
   litellm: 'LiteLLM',
+  engine: 'Engine',
 }
 
 /** The kinds whose model reaches an operator-supplied endpoint. */
@@ -198,6 +199,9 @@ function subscriptionFingerprint(status: ChatGptStatus | undefined): string | nu
 /** Why the default radio is or is not available, said in the tooltip. */
 function defaultReason(model: AgentModel): string {
   if (model.is_default) return 'This is the default model'
+  if (model.provider_kind === 'engine') {
+    return 'An engine answers only in the Agent chat, so it cannot be the default model'
+  }
   if (!model.enabled) return 'Enable this model before making it the default'
   if (model.last_test_ok !== true) return 'Test this model before making it the default'
   return `Make ${model.display_name} the default model`
@@ -350,7 +354,7 @@ export function RegisteredModelsTable() {
         <EmptyState
           icon={Cpu}
           title="No models configured yet"
-          description="Pick a provider from the catalog above, paste its key once, and tick the models you want. Everything you add appears here."
+          description="Add one from a provider below. Everything you add appears here."
         />
       </div>
     )
@@ -382,7 +386,8 @@ export function RegisteredModelsTable() {
               const detailOpen = Boolean(openDetails[model.id])
               const storedError = model.last_test_error?.trim() ?? ''
               const hasDetail = Boolean(rowError) || Boolean(fresh) || Boolean(storedError)
-              const canPromote = model.enabled && model.last_test_ok === true
+              const canPromote =
+                model.enabled && model.last_test_ok === true && model.provider_kind !== 'engine'
               const onPlan = isSubscriptionModel(model.model_name)
               const needsKey = !onPlan && NEEDS_KEY.includes(model.provider_kind)
 
@@ -586,7 +591,11 @@ export function RegisteredModelsTable() {
                           size="sm"
                           disabled={testing}
                           onClick={() => test.mutate(model.id)}
-                          title={`Send one capped completion to ${providerLabel(model.provider_kind)}`}
+                          title={
+                            model.provider_kind === 'engine'
+                              ? "Run this engine's safety test: one short request on the account it is signed in to, which can take up to about three minutes"
+                              : `Send one capped completion to ${providerLabel(model.provider_kind)}`
+                          }
                         >
                           {testing ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
@@ -770,7 +779,9 @@ interface EditModelDialogProps {
  * The provider and the model id are read only, because the server refuses to
  * change either: a different model is a different row, not an edit. Everything
  * else is editable, and the payload carries only what actually changed, so a
- * save is never a blind overwrite of fields the operator did not touch.
+ * save is never a blind overwrite of fields the operator did not touch. An
+ * engine row offers only what the server changes on one: its name, whether it
+ * is on, and its reasoning effort when its engine takes one.
  *
  * The API key field is the subtle part. It starts empty even when a key is
  * configured, because no endpoint in this module ever returns a secret, and it
@@ -794,6 +805,7 @@ function EditModelDialog({ model, open, onOpenChange, onSaved }: EditModelDialog
   const [toolsUnreliable, setToolsUnreliable] = useState(model.tools_unreliable)
   const [error, setError] = useState<string | null>(null)
 
+  const engine = model.provider_kind === 'engine'
   const needsBaseUrl = NEEDS_BASE_URL.includes(model.provider_kind)
   // A plan model is registered as `litellm`, which normally does want a key.
   // This one cannot have one: it runs on the OAuth session from the
@@ -862,7 +874,9 @@ function EditModelDialog({ model, open, onOpenChange, onSaved }: EditModelDialog
         <DialogHeader>
           <DialogTitle>Edit model</DialogTitle>
           <DialogDescription>
-            The provider and the model id cannot change. Register the other model instead.
+            {engine
+              ? 'An engine model can be switched on or off, renamed or given a reasoning effort here. Its engine signs in on its own, in Agent settings.'
+              : 'The provider and the model id cannot change. Register the other model instead.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -938,8 +952,8 @@ function EditModelDialog({ model, open, onOpenChange, onSaved }: EditModelDialog
           {onPlan && (
             <p className="text-xs leading-relaxed text-muted-foreground">
               This model runs on your ChatGPT plan, so it has no API key. Its credential is the
-              sign-in in the ChatGPT subscription panel, and disconnecting there stops this model
-              rather than anything typed here.
+              sign-in in the ChatGPT plan section, and disconnecting there stops this model rather
+              than anything typed here.
             </p>
           )}
 
@@ -973,13 +987,15 @@ function EditModelDialog({ model, open, onOpenChange, onSaved }: EditModelDialog
               checked={enabled}
               onCheckedChange={setEnabled}
             />
-            <ToggleRow
-              id="edit-model-reasoning"
-              label="Supports reasoning"
-              hint="Lets a turn ask for a thinking effort."
-              checked={supportsReasoning}
-              onCheckedChange={setSupportsReasoning}
-            />
+            {!engine && (
+              <ToggleRow
+                id="edit-model-reasoning"
+                label="Supports reasoning"
+                hint="Lets a turn ask for a thinking effort."
+                checked={supportsReasoning}
+                onCheckedChange={setSupportsReasoning}
+              />
+            )}
             {supportsReasoning && (
               <div className="space-y-1.5 pl-1">
                 <Label htmlFor="edit-model-effort">Default reasoning effort</Label>
@@ -997,20 +1013,24 @@ function EditModelDialog({ model, open, onOpenChange, onSaved }: EditModelDialog
                 </Select>
               </div>
             )}
-            <ToggleRow
-              id="edit-model-vision"
-              label="Supports vision"
-              hint="Lets a turn attach an image."
-              checked={supportsVision}
-              onCheckedChange={setSupportsVision}
-            />
-            <ToggleRow
-              id="edit-model-tools"
-              label="Unreliable at tool calling"
-              hint="This agent is entirely tool driven, so mark a model that cannot be trusted with a function call."
-              checked={toolsUnreliable}
-              onCheckedChange={setToolsUnreliable}
-            />
+            {!engine && (
+              <>
+                <ToggleRow
+                  id="edit-model-vision"
+                  label="Supports vision"
+                  hint="Lets a turn attach an image."
+                  checked={supportsVision}
+                  onCheckedChange={setSupportsVision}
+                />
+                <ToggleRow
+                  id="edit-model-tools"
+                  label="Unreliable at tool calling"
+                  hint="This agent is entirely tool driven, so mark a model that cannot be trusted with a function call."
+                  checked={toolsUnreliable}
+                  onCheckedChange={setToolsUnreliable}
+                />
+              </>
+            )}
           </div>
 
           {error && (

@@ -34,7 +34,7 @@ Fixed by the build contract, and the order is the point:
 6. product
 7. quantity
 8. session order cap
-9. duplicate-order window
+9. duplicate-order window, in this chat and in every other
 10. notional and limit-price deviation
 11. affordability against available funds
 
@@ -60,7 +60,8 @@ Claiming
 
 `check_order` does not merely opine. When it allows an order it **claims** it:
 under one hold of one lock it re-checks the session cap and the duplicate
-window, increments the count and records the fingerprint. That is the shape
+window, increments the count and records the fingerprint, in the session and in
+the :class:`AccountOrders` every guard from :func:`get_guard` shares. That is the shape
 `services/strategy_module/state.claim_leg_exit` earned the hard way - a check
 and a write in separate holds let two rules firing on one leg send two orders.
 
@@ -145,6 +146,7 @@ KNOWN_OPERATIONS: frozenset[str] = TARGETED_OPERATIONS | BULK_OPERATIONS
 # day in a worker that never restarts.
 _MAX_TRACKED_FINGERPRINTS = 512
 _MAX_PENDING_CLAIMS = 256
+_MAX_ACCOUNT_FINGERPRINTS = 2048
 
 
 class RiskCode(StrEnum):
@@ -178,6 +180,7 @@ class RiskCode(StrEnum):
     EMPTY_BASKET = "empty_basket"
     UNKNOWN_OPERATION = "unknown_operation"
     BULK_NOT_ALLOWED = "bulk_operation_not_allowed"
+    POSITION_UNKNOWN = "position_unknown"
 
 
 def _jsonable(value: Any) -> Any:
@@ -496,6 +499,87 @@ class _Claim:
     fingerprints: tuple[str, ...]
     previous: dict[str, datetime]
     created_at: datetime
+    mode: bool | None = None
+    placed_before: dict[str, _Placed] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class _Placed:
+    at: datetime
+    session_id: str
+
+
+class AccountOrders:
+    """The orders every chat's guard allowed lately, so the duplicate window spans chats.
+
+    Two chats, or a chat and an engine, asking for the same order a moment apart
+    are far likelier one request sent twice than two decisions. Entries are kept
+    per account an order reaches (the analyzer mode the caller passed), so a
+    sandbox order never blocks the same order on the broker. One process holds
+    one registry: a second worker would not see this one's orders.
+
+    Every method is called with a guard's lock held and then takes this lock,
+    always in that order.
+    """
+
+    def __init__(self) -> None:
+        self.lock = real_threading.RLock()
+        self._placed: dict[tuple[bool | None, str], _Placed] = {}
+
+    def elsewhere(
+        self, mode: bool | None, fingerprint: str, session_id: str, now: datetime, window: int
+    ) -> float | None:
+        """Seconds since another session claimed this order inside the window, or None."""
+        placed = self._placed.get((mode, fingerprint))
+        if placed is None or placed.session_id == session_id:
+            return None
+        age = (now - placed.at).total_seconds()
+        return age if 0 <= age < window else None
+
+    def record(
+        self, mode: bool | None, fingerprints: Sequence[str], session_id: str, now: datetime
+    ) -> dict[str, _Placed]:
+        """Record a claim and return what it replaced, for :meth:`restore`."""
+        replaced = {
+            fingerprint: self._placed[(mode, fingerprint)]
+            for fingerprint in fingerprints
+            if (mode, fingerprint) in self._placed
+        }
+        for fingerprint in fingerprints:
+            self._placed[(mode, fingerprint)] = _Placed(at=now, session_id=session_id)
+        return replaced
+
+    def restore(self, claim: _Claim, session_id: str) -> None:
+        """Undo a released claim's entries, unless a later claim has replaced them."""
+        ours = _Placed(at=claim.created_at, session_id=session_id)
+        for fingerprint in claim.fingerprints:
+            key = (claim.mode, fingerprint)
+            if self._placed.get(key) != ours:
+                continue
+            before = claim.placed_before.get(fingerprint)
+            if before is None:
+                self._placed.pop(key, None)
+            else:
+                self._placed[key] = before
+
+    def prune(self, now: datetime, window: int) -> None:
+        """Drop entries older than the window, then the oldest past the size bound."""
+        if window > 0:
+            expired = [
+                key
+                for key, placed in self._placed.items()
+                if (now - placed.at).total_seconds() >= window
+            ]
+            for key in expired:
+                self._placed.pop(key, None)
+        if len(self._placed) > _MAX_ACCOUNT_FINGERPRINTS:
+            oldest = sorted(self._placed.items(), key=lambda item: item[1].at)
+            for key, _placed in oldest[: len(self._placed) - _MAX_ACCOUNT_FINGERPRINTS]:
+                self._placed.pop(key, None)
+
+    def clear(self) -> None:
+        with self.lock:
+            self._placed.clear()
 
 
 class RiskGuard:
@@ -517,19 +601,25 @@ class RiskGuard:
         session_id: str = "default",
         limits: RiskLimits | None = None,
         clock: Callable[[], datetime] | None = None,
+        account: AccountOrders | None = None,
     ) -> None:
         """Create a guard.
 
         Args:
-            session_id: Identifier used only in messages and logs.
+            session_id: The session's identifier, in messages and logs, and the
+                owner of its entries in ``account``.
             limits: A fixed limit snapshot. When None the limits are read from
                 the settings store on every check, so an operator's change
                 applies to the next order rather than the next session. Pass an
                 explicit snapshot in tests to run with no database.
             clock: Returns the current time. Injected for tests; a naive value
                 is assumed to be UTC.
+            account: The registry shared with other sessions' guards, so the
+                duplicate window holds across chats. None gives this guard one
+                of its own.
         """
         self.session_id = session_id
+        self._account = account if account is not None else AccountOrders()
         self._fixed_limits = limits
         self._clock = clock or _now
         self._lock = real_threading.RLock()
@@ -632,7 +722,7 @@ class RiskGuard:
         # Checks 8 and 9 and the claim happen in one hold of one lock, so a
         # second approval racing this one cannot pass the same cap or slip
         # through the same duplicate window.
-        claimed = self._claim([intent], limits, claim=claim)
+        claimed = self._claim([intent], limits, claim=claim, mode=analyzer_mode)
         if not claimed.allowed:
             return claimed
         token = claimed.details.get("claim_token")
@@ -741,7 +831,7 @@ class RiskGuard:
 
         warnings: list[str] = []
 
-        claimed = self._claim(intents, limits, claim=claim)
+        claimed = self._claim(intents, limits, claim=claim, mode=analyzer_mode)
         if not claimed.allowed:
             return claimed
         token = claimed.details.get("claim_token")
@@ -829,6 +919,84 @@ class RiskGuard:
             )
 
         return _allowed(f"{name} passed every risk check.", operation=name, **details)
+
+    def check_modify(
+        self,
+        *,
+        orderid: Any,
+        symbol: Any,
+        exchange: Any,
+        action: Any,
+        quantity: Any,
+        product: Any,
+        price_type: Any,
+        price: Any = None,
+        trigger_price: Any = None,
+        ltp: Any = None,
+        analyzer_mode: bool | None = None,
+    ) -> Verdict:
+        """Decide whether a pending order may be replaced by the one described.
+
+        The replacement meets every per-order limit a new order meets: symbol,
+        exchange, product and quantity, the notional cap and the price
+        deviation. It is not a new order, so it takes no slot in the session
+        cap and is never a duplicate of the order it replaces. Funds are left
+        to the broker, which counts the margin the order already holds.
+
+        Args:
+            orderid: The broker's id of the order being replaced.
+            symbol, exchange, action, quantity, product, price_type, price,
+                trigger_price, ltp, analyzer_mode: As for :meth:`check_order`,
+                describing the order after the change.
+
+        Returns:
+            A :class:`Verdict` that never carries a claim.
+        """
+        destructive = self.check_destructive(
+            "modify_order", analyzer_mode=analyzer_mode, orderid=orderid
+        )
+        if not destructive.allowed:
+            return destructive
+
+        limits = self.limits()
+        try:
+            intent = _normalise(
+                symbol=symbol,
+                exchange=exchange,
+                action=action,
+                quantity=quantity,
+                product=product,
+                price_type=price_type,
+                price=price,
+                trigger_price=trigger_price,
+                ltp=ltp,
+                available_funds=None,
+            )
+        except _InvalidOrder as exc:
+            return _blocked(exc.code, exc.reason, **exc.details)
+
+        instrument = self._check_instrument(intent, limits)
+        if not instrument.allowed:
+            return instrument
+
+        warnings: list[str] = []
+        pricing = self._check_pricing(intent, limits, warnings)
+        if not pricing.allowed:
+            return pricing
+
+        details: dict[str, Any] = {
+            "operation": "modify_order",
+            "orderid": orderid,
+            "symbol": intent.symbol,
+            "exchange": intent.exchange,
+            "action": intent.action,
+            "quantity": intent.quantity,
+            "product": intent.product,
+            "price_type": intent.price_type,
+        }
+        if warnings:
+            details["warnings"] = warnings
+        return _allowed(f"The change to {intent.describe()} passed every risk check.", **details)
 
     def release(self, verdict: Verdict) -> bool:
         """Give back a claim whose order was never sent.
@@ -990,17 +1158,19 @@ class RiskGuard:
             )
         return _allowed("Instrument checks passed.")
 
-    def _claim(self, intents: Sequence[_Intent], limits: RiskLimits, *, claim: bool) -> Verdict:
-        """Checks 8 and 9, and the claim itself, under one hold of the lock.
+    def _claim(
+        self, intents: Sequence[_Intent], limits: RiskLimits, *, claim: bool, mode: bool | None
+    ) -> Verdict:
+        """Checks 8 and 9, and the claim itself, under one hold of the locks.
 
-        Everything inside the lock is in-memory bookkeeping, so a greenlet
-        waiting on it is never waiting on a database or a broker.
+        Everything inside the locks is in-memory bookkeeping, so a greenlet
+        waiting on them is never waiting on a database or a broker.
         """
         now = self._as_utc(self._clock())
         window = limits.duplicate_order_window_seconds
         needed = len(intents)
 
-        with self._lock:
+        with self._lock, self._account.lock:
             if self._orders_claimed + needed > limits.max_orders_per_session:
                 return _blocked(
                     RiskCode.SESSION_CAP_REACHED,
@@ -1044,6 +1214,19 @@ class RiskGuard:
                                 window_seconds=window,
                             )
 
+                    other = self._account.elsewhere(mode, fingerprint, self.session_id, now, window)
+                    if other is not None:
+                        return _blocked(
+                            RiskCode.DUPLICATE_ORDER,
+                            f"An identical order ({intent.describe()}) was allowed "
+                            f"{other:.1f}s ago in another chat, inside the {window}s "
+                            "duplicate window. Wait, or change the order.",
+                            symbol=intent.symbol,
+                            seconds_ago=round(other, 1),
+                            window_seconds=window,
+                            other_chat=True,
+                        )
+
             if not claim:
                 return _allowed("Session cap and duplicate window passed (not claimed).")
 
@@ -1059,9 +1242,14 @@ class RiskGuard:
 
             token = uuid4().hex
             self._claims[token] = _Claim(
-                fingerprints=fingerprints, previous=previous_stamps, created_at=now
+                fingerprints=fingerprints,
+                previous=previous_stamps,
+                created_at=now,
+                mode=mode,
+                placed_before=self._account.record(mode, fingerprints, self.session_id, now),
             )
             self._prune(now, window)
+            self._account.prune(now, window)
 
         return _allowed("Session cap and duplicate window passed.", claim_token=token)
 
@@ -1069,10 +1257,11 @@ class RiskGuard:
         """Undo a claim, restoring the count and the duplicate registry."""
         if not token:
             return False
-        with self._lock:
+        with self._lock, self._account.lock:
             record = self._claims.pop(str(token), None)
             if record is None:
                 return False
+            self._account.restore(record, self.session_id)
             self._orders_claimed = max(0, self._orders_claimed - len(record.fingerprints))
             for fingerprint in record.fingerprints:
                 restored = record.previous.get(fingerprint)
@@ -1232,6 +1421,7 @@ class RiskGuard:
 _GUARD_TTL_SECONDS = 6 * 60 * 60
 _guards: TTLCache = TTLCache(maxsize=128, ttl=_GUARD_TTL_SECONDS, timer=time.monotonic)
 _guards_lock = real_threading.RLock()
+_account_orders = AccountOrders()
 
 
 def get_guard(session_id: str, *, limits: RiskLimits | None = None) -> RiskGuard:
@@ -1252,7 +1442,7 @@ def get_guard(session_id: str, *, limits: RiskLimits | None = None) -> RiskGuard
     with _guards_lock:
         guard = _guards.get(key)
         if guard is None:
-            guard = RiskGuard(session_id=key, limits=limits)
+            guard = RiskGuard(session_id=key, limits=limits, account=_account_orders)
             _guards[key] = guard
         return guard
 
@@ -1268,6 +1458,7 @@ def reset_guard(session_id: str) -> None:
 
 
 def clear_guards() -> None:
-    """Drop every session guard. Used at shutdown and by tests."""
+    """Drop every session guard and the orders they share. Used at shutdown and by tests."""
     with _guards_lock:
         _guards.clear()
+    _account_orders.clear()

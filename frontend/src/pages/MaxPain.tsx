@@ -24,6 +24,7 @@ import {
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import Plot from '@/lib/Plot2D'
 import { serverSentence } from '@/lib/serverSentence'
+import { formatIndian, formatStrike, PLOTLY_INDIAN_LOCALE } from '@/lib/trading/format'
 import { useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 
@@ -192,7 +193,7 @@ export default function MaxPain() {
 
     // Use integer indices for x-axis to force even spacing
     const xIndices = painData.map((_, i) => i)
-    const tickLabels = painData.map((item) => item.strike.toString())
+    const tickLabels = painData.map((item) => formatStrike(item.strike))
     const totalPainCr = painData.map((item) => item.total_pain_cr)
 
     // Show every Nth tick to avoid label overlap
@@ -212,7 +213,7 @@ export default function MaxPain() {
         type: 'bar' as const,
         name: 'Max Pain',
         marker: { color: barColors },
-        hovertemplate: 'Strike %{text}<br>MaxPain: %{y:.2f} Crs.<extra></extra>',
+        hovertemplate: 'Strike %{text}<br>MaxPain: %{y:,.2f} Crs.<extra></extra>',
         text: tickLabels,
         textposition: 'none' as const,
       },
@@ -230,7 +231,7 @@ export default function MaxPain() {
               x: maxPainIndex,
               y: 1,
               yref: 'paper' as const,
-              text: `Max Pain ${maxPainStrike}`,
+              text: `Max Pain ${formatStrike(maxPainStrike)}`,
               showarrow: false,
               font: { color: themeColors.text, size: 12, family: 'system-ui, sans-serif' },
               yanchor: 'bottom' as const,
@@ -284,6 +285,7 @@ export default function MaxPain() {
       yaxis: {
         title: { text: 'Max-Pain (Crs.)', font: { color: themeColors.text, size: 12 } },
         tickfont: { color: themeColors.text, size: 10 },
+        tickformat: ',',
         gridcolor: themeColors.grid,
       },
       annotations,
@@ -295,6 +297,7 @@ export default function MaxPain() {
 
   const plotConfig: Partial<PlotlyTypes.Config> = useMemo(
     () => ({
+      ...PLOTLY_INDIAN_LOCALE,
       displayModeBar: true,
       displaylogo: false,
       modeBarButtonsToRemove: [
@@ -398,15 +401,15 @@ export default function MaxPain() {
       {maxPainData && maxPainData.status === 'success' && (
         <div className="flex flex-wrap gap-2">
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            Spot: {maxPainData.spot_price?.toFixed(1)}
+            Spot: {formatIndian(maxPainData.spot_price, 2)}
           </Badge>
           {maxPainData.futures_price && (
             <Badge variant="secondary" className="text-sm px-3 py-1">
-              Futures: {maxPainData.futures_price.toFixed(1)}
+              Futures: {formatIndian(maxPainData.futures_price, 2)}
             </Badge>
           )}
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            Lot Size: {maxPainData.lot_size}
+            Lot Size: {formatIndian(maxPainData.lot_size, 0)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
             PCR (OI): {maxPainData.pcr_oi?.toFixed(2)}
@@ -415,10 +418,10 @@ export default function MaxPain() {
             PCR (Vol): {maxPainData.pcr_volume?.toFixed(2)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1 font-semibold">
-            Max Pain: {maxPainData.max_pain_strike}
+            Max Pain: {formatStrike(maxPainData.max_pain_strike)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            ATM: {maxPainData.atm_strike}
+            ATM: {formatStrike(maxPainData.atm_strike)}
           </Badge>
         </div>
       )}

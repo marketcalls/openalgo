@@ -48,6 +48,7 @@ from flask import Flask, session
 from flask_wtf.csrf import CSRFProtect  # Import CSRF protection
 
 from blueprints.admin import admin_bp  # Import the admin blueprint
+from blueprints.agent import CSRF_EXEMPT_VIEWS as AGENT_CSRF_EXEMPT_VIEWS
 from blueprints.agent import agent_bp  # Import the agent blueprint
 from blueprints.alert_channels import alert_channels_bp  # Alert channels (/alerts page)
 from blueprints.alerts import alerts_bp  # Import the chart alert log blueprint
@@ -473,6 +474,12 @@ def create_app():
 
         # Exempt broker callback endpoints from CSRF protection (OAuth callbacks from external providers)
         csrf.exempt(app.view_functions["brlogin.broker_callback"])
+
+        # The ChatGPT sign-in upload comes from a tool on the trader's own
+        # computer with no session or CSRF token; its single-use import code is
+        # the credential.
+        for name in AGENT_CSRF_EXEMPT_VIEWS:
+            csrf.exempt(app.view_functions[name])
 
         # auth.logout is deliberately NOT exempt. It is not "safe" in the CSRF
         # sense: it revokes the broker token, publishes CACHE_INVALIDATE_ALL
@@ -980,11 +987,20 @@ def setup_environment(app):
                 name="WhatsAppAutoStart",
             ).start()
 
+            try:
+                from blueprints.agent import start_unattended_turn
+                from services.agent import clock as agent_clock
+
+                agent_clock.start(app, start_unattended_turn)
+            except Exception:
+                logger.exception("Could not start the agent clock")
+
             # Auto-start analyzer mode services (depends on DB being ready)
             try:
+                from database.agent_db import any_paper_bot
                 from database.settings_db import get_analyze_mode
 
-                if get_analyze_mode():
+                if get_analyze_mode() or any_paper_bot():
                     from sandbox.execution_thread import start_execution_engine
                     from sandbox.squareoff_thread import start_squareoff_scheduler
 

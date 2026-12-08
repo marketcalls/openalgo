@@ -126,6 +126,43 @@ describe('streamAgentFrames', () => {
     expect(frames).toEqual([{ type: 'token', delta: 'crlf' }])
   })
 
+  it('delivers an engine request and its outcome mid-stream, every field intact', async () => {
+    const request = {
+      type: 'engine_request',
+      run_id: 'run-1',
+      request_id: 'req-1',
+      kind: 'order',
+      tool: 'place_order',
+      server: null,
+      args: { symbol: 'SBIN', exchange: 'NSE', quantity: 1 },
+      summary: 'Buy 1 SBIN on NSE at market (MIS).',
+      missing: [],
+      expires_at: 1_800_000_300.5,
+    }
+    const resolved = {
+      type: 'engine_request_resolved',
+      run_id: 'run-1',
+      request_id: 'req-1',
+      decision: 'allow',
+      source: 'user',
+    }
+    respondWith(
+      `data: ${JSON.stringify(request)}\n\n` +
+        `data: ${JSON.stringify(resolved)}\n\n` +
+        'data: {"type":"token","delta":"Placed."}\n\n' +
+        'data: {"type":"done","reason":"stop"}\n\n'
+    )
+
+    const frames = await collect()
+
+    expect(frames).toEqual([
+      request,
+      resolved,
+      { type: 'token', delta: 'Placed.' },
+      { type: 'done', reason: 'stop' },
+    ])
+  })
+
   it('turns a pre-stream HTTP failure into an error frame', async () => {
     mockFetch().mockResolvedValue(
       new Response(JSON.stringify({ status: 'error', message: 'Set up a model first' }), {
@@ -134,6 +171,20 @@ describe('streamAgentFrames', () => {
     )
     const frames = await collect()
     expect(frames).toEqual([{ type: 'error', message: 'Set up a model first', kind: 'internal' }])
+  })
+
+  it('delivers nothing when there is no answer left to follow', async () => {
+    mockFetch().mockResolvedValue(new Response(null, { status: 204 }))
+    const frames: AgentFrame[] = []
+
+    await streamAgentFrames({
+      path: '/conversations/7/live',
+      body: { after: 0 },
+      onFrame: (frame) => frames.push(frame),
+    })
+
+    expect(frames).toEqual([])
+    expect(mockFetch().mock.calls[0][0]).toMatch(/\/agent\/api\/conversations\/7\/live$/)
   })
 })
 

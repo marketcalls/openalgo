@@ -27,6 +27,7 @@ need → drill into the specific file. Don't load everything at once.
 | Writing studies in OpenScript for `/trading` | [openscript.md](openscript.md) |
 | Step-by-step user guide (setup → first order → integrations) | [userguide/README.md](userguide/README.md) |
 | MCP tool reference (Claude Desktop / Cursor / Windsurf) | [mcp-tool-reference.md](mcp-tool-reference.md) |
+| MCP connector integration guide for vendors | [mcp-connector-guide.md](mcp-connector-guide.md) |
 | Connecting hosted AI clients through Remote MCP | [userguide/remote-mcp.md](userguide/remote-mcp.md) |
 | Signing in the OpenAlgo mobile and TV apps with a code (turned on in Admin, Device sign-in), and Connected devices | [userguide/device-sign-in.md](userguide/device-sign-in.md) |
 | Saving broker keys and connecting a broker | [userguide/06-broker-connection/README.md](userguide/06-broker-connection/README.md) |

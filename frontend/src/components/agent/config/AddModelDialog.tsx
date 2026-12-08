@@ -28,13 +28,13 @@ import { useId, useState } from 'react'
 import {
   type AgentModel,
   type ApiKeyScope,
+  type ApiProviderKind,
   agentErrorMessage,
   agentQueryKeys,
   type CreateModelPayload,
   createModel,
   listModels,
   type ModelTestResult,
-  type ProviderKind,
   testModel,
 } from '@/api/agent'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -72,7 +72,7 @@ import { cn } from '@/lib/utils'
  * schema change, not a silent addition.
  */
 interface ProviderKindSpec {
-  value: ProviderKind
+  value: ApiProviderKind
   label: string
   needsKey: boolean
   needsBaseUrl: boolean
@@ -86,7 +86,7 @@ const PROVIDER_KIND_SPECS: ProviderKindSpec[] = [
     label: 'OpenAI',
     needsKey: true,
     needsBaseUrl: false,
-    modelHint: 'The model name on its own, for example gpt-6.1-sol.',
+    modelHint: 'The model name on its own, for example gpt-6.2-sol.',
   },
   {
     value: 'anthropic',
@@ -135,7 +135,7 @@ const BLOCKED_BASE_URL_HOSTS = new Set([
  *   catalog serves it as one.
  * @returns The matching kind, or OpenAI when nothing was suggested.
  */
-function resolveKind(value: string | undefined): ProviderKind {
+function resolveKind(value: string | undefined): ApiProviderKind {
   const spec = KIND_BY_VALUE.get((value ?? '').trim())
   return spec ? spec.value : 'openai'
 }
@@ -225,7 +225,7 @@ export function AddModelDialog({
   // own field rather than to whichever instance rendered first.
   const fieldId = useId()
 
-  const [kind, setKind] = useState<ProviderKind>(() => resolveKind(providerKind))
+  const [kind, setKind] = useState<ApiProviderKind>(() => resolveKind(providerKind))
   const [modelId, setModelId] = useState(modelName ?? '')
   const [displayName, setDisplayName] = useState(() => suggestDisplayName(modelName ?? ''))
   const [baseUrl, setBaseUrl] = useState('')
@@ -454,7 +454,7 @@ export function AddModelDialog({
               <Select
                 value={kind}
                 onValueChange={(next) => {
-                  setKind(next as ProviderKind)
+                  setKind(next as ApiProviderKind)
                   setFormError(null)
                 }}
               >
@@ -587,9 +587,9 @@ export function AddModelDialog({
               // takes no key but every token still reaches OpenAI, so saying
               // "nothing leaves this machine" here would be false.
               <p className="text-xs text-muted-foreground">
-                This model runs on your ChatGPT Plus or Pro plan, so it takes no API key. Connect
-                the plan in the ChatGPT subscription panel on this page; turns on it are covered by
-                the plan rather than billed against API credits.
+                This model runs on your ChatGPT plan, so it takes no API key. Sign in to the plan in
+                the ChatGPT plan section on this page; turns on it are covered by the plan rather
+                than billed against API credits.
               </p>
             ) : (
               <p className="text-xs text-muted-foreground">

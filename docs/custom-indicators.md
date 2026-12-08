@@ -23,6 +23,7 @@ it running against your live broker session.
 ## Contents
 
 - [How it works](#how-it-works)
+  - [On Docker](#on-docker)
 - [Your first indicator](#your-first-indicator)
 - [The descriptor](#the-descriptor)
   - [Inputs](#inputs)
@@ -49,8 +50,8 @@ it running against your live broker session.
 
 `strategies/indicators/` is gitignored, exactly like `strategies/scripts/` is for
 your Python strategies. What you write there stays on your machine, is never
-pushed, and survives `git pull`. On Docker the folder is already inside the
-`openalgo_strategies` named volume, so it persists across container rebuilds.
+pushed, and survives `git pull`. On Docker the folder lives inside the
+container rather than in your checkout: see [On Docker](#on-docker).
 
 The chart loads your files over HTTP at runtime rather than compiling them in:
 
@@ -73,6 +74,33 @@ entirely.
 
 The trade-off is that these are plain `.js` files, not TypeScript. Nothing
 compiles them, so use plain JavaScript with no types, no JSX and no imports.
+
+### On Docker
+
+`docker-compose.yaml`, `docker-build.sh`, `install/install-docker.sh` and
+`install/install-docker-multi-custom-ssl.sh` keep `/app/strategies` on a named
+volume. The volume keeps your indicators across container rebuilds, but it also
+hides your checkout: a file saved in the host's `strategies/indicators/` never
+reaches the container, and the picker stays empty with no error. OpenAlgo has no
+page or upload for indicator files, so write the file into the container:
+
+```bash
+docker exec openalgo-web mkdir -p /app/strategies/indicators
+docker exec -i openalgo-web sh -c 'cat > /app/strategies/indicators/my_sma.js' < my_sma.js
+```
+
+Run the second command again after every edit. `docker exec` runs as the
+container's own user, so the server can read the file and you can replace it
+later.
+
+`openalgo-web` is the container name the first three setups use. The
+multi-domain installer names one container per domain, `openalgo-<domain>-web`
+with the dots turned into dashes (`openalgo-trade-example-com-web` for
+`trade.example.com`); `docker ps` lists them.
+
+`install/docker-run.sh` and `install/docker-run.bat` are different: they mount
+the `strategies` folder next to the script into the container, so a file saved
+in that folder's `indicators/` is picked up directly, as without Docker.
 
 ---
 
@@ -804,7 +832,8 @@ Three differences that catch people out:
 **It does not appear in the picker.**
 Check the file is `strategies/indicators/<name>.js`. The filename must be
 `.js`, must start with a letter or digit, and cannot contain a path separator.
-Then hard-refresh the chart (Ctrl+Shift+R).
+Then hard-refresh the chart (Ctrl+Shift+R). On Docker the file has to be inside
+the container, not in your checkout: see [On Docker](#on-docker).
 
 **A red toast appears on the chart.**
 That is the chart telling you what is wrong with your file, and the message is

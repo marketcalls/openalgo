@@ -13,6 +13,7 @@
 
 import { render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { CardSnapshotContext, CardSnapshots } from '@/lib/agent/cardImage'
 import { CandleViz } from './CandleViz'
 
 interface SeriesStub {
@@ -37,6 +38,7 @@ interface ChartStub {
   primaryBars: () => unknown[]
   fitContent: () => void
   timeScale: { barSpacing: number; setBarSpacing: (value: number) => void }
+  takeScreenshot: () => { toDataURL: (type: string) => string }
   destroy: () => void
 }
 
@@ -86,6 +88,7 @@ const harness = vi.hoisted(() => {
       fitContent: () => {
         chart.fitted += 1
       },
+      takeScreenshot: () => ({ toDataURL: (type: string) => `data:${type};base64,CANDLES` }),
       destroy: () => {
         chart.destroyed += 1
       },
@@ -292,5 +295,21 @@ describe('CandleViz', () => {
     expect(branding.label).toBe('OpenAlgo Charts')
     // No second mark, which is the whole point.
     expect(chart.primitives).toHaveLength(0)
+  })
+
+  it('offers its card a picture taken by the engine, withdrawn when it goes', async () => {
+    const snapshots = new CardSnapshots()
+    const view = render(
+      <CardSnapshotContext.Provider value={snapshots}>
+        <CandleViz spec={SPEC} title="RELIANCE NSE D" />
+      </CardSnapshotContext.Provider>
+    )
+    await waitFor(() => expect(harness.charts).toHaveLength(1))
+
+    const [[, snapshot]] = snapshots.within(view.container)
+    await expect(snapshot()).resolves.toBe('data:image/png;base64,CANDLES')
+
+    view.unmount()
+    expect(snapshots.within(document.body)).toEqual([])
   })
 })

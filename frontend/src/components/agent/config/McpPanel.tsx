@@ -1,172 +1,166 @@
-/**
- * The agent's external data switch, and a connection test for each server.
- *
- * The servers are read-only market data services reached over MCP. Their
- * titles and descriptions come from the registry through `/agent/api/mcp`, so
- * adding a server there needs no change here. The switch is on by default
- * because nothing they offer can touch the account; turning it off withholds
- * the tools from every surface on the next message, so the agent answers from
- * the broker alone.
- *
- * The test is a real call: it starts a fresh session with each server and
- * lists its tools. A public gateway can be slow or down for minutes at a
- * time, so a failure here names whose side the fault is on, which is the one
- * thing an operator needs to know before looking through their own settings.
- */
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2 } from 'lucide-react'
 import { useState } from 'react'
-import {
-  agentErrorMessage,
-  agentQueryKeys,
-  getMcpServers,
-  getSettings,
-  type McpServerCheck,
-  testMcpServers,
-  updateSettings,
-} from '@/api/agent'
-import { Alert, AlertDescription } from '@/components/ui/alert'
+import { agentErrorMessage, agentQueryKeys, getSettings, updateSettings } from '@/api/agent'
+import { getMcpConnectors, mcpErrorMessage, mcpQueryKeys } from '@/api/agentMcp'
 import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
-import { cn } from '@/lib/utils'
+import { McpConnectorDialog } from './McpConnectorDialog'
+import { BuiltinConnectorRow, CustomConnectorRow, ModuleConnectorRow } from './McpConnectorRows'
+import { SettingsEmptyRow, SettingsGroup, SettingsItem } from './SettingsList'
 
-export function McpPanel() {
+type DialogState = { mode: 'closed' } | { mode: 'add' } | { mode: 'edit'; key: string }
+
+function ConnectorsSwitch({ listedEnabled }: { listedEnabled: boolean | undefined }) {
   const queryClient = useQueryClient()
-  const [error, setError] = useState<string | null>(null)
-  const [checks, setChecks] = useState<Record<string, McpServerCheck>>({})
-
+  const [switchError, setSwitchError] = useState<string | null>(null)
   const settings = useQuery({
     queryKey: agentQueryKeys.settings(),
     queryFn: getSettings,
   })
-
-  const servers = useQuery({
-    queryKey: agentQueryKeys.mcp(),
-    queryFn: getMcpServers,
-    staleTime: 5 * 60_000,
-  })
-
   const save = useMutation({
     mutationFn: (enabled: boolean) => updateSettings({ mcp_enabled: enabled }),
-    onSuccess: (data) => {
-      setError(null)
-      queryClient.setQueryData(agentQueryKeys.settings(), (previous: unknown) =>
-        previous && typeof previous === 'object'
-          ? { ...(previous as Record<string, unknown>), data }
-          : previous
-      )
+    onMutate: () => setSwitchError(null),
+    onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: agentQueryKeys.settings() })
-      void queryClient.invalidateQueries({ queryKey: agentQueryKeys.mcp() })
+      void queryClient.invalidateQueries({ queryKey: mcpQueryKeys.list() })
     },
     onError: (cause) =>
-      setError(agentErrorMessage(cause, 'Could not change the external data setting')),
+      setSwitchError(agentErrorMessage(cause, 'OpenAlgo could not change the connectors switch.')),
   })
-
-  const test = useMutation({
-    mutationFn: () => testMcpServers(),
-    onSuccess: (results) => {
-      setError(null)
-      setChecks(Object.fromEntries(results.map((result) => [result.key, result])))
-    },
-    onError: (cause) => setError(agentErrorMessage(cause, 'Could not run the connection test')),
-  })
-
-  const enabled = settings.data?.data.mcp_enabled ?? true
-  const busy = settings.isLoading || save.isPending
-
-  // With no server registered there is nothing to switch on or test, and a
-  // switch with nothing behind it reads as a feature that is broken. The
-  // section appears as soon as a server is added to the registry.
-  if (servers.isSuccess && (servers.data?.servers ?? []).length === 0) return null
+  const enabled = save.isPending
+    ? (save.variables ?? false)
+    : (settings.data?.data.mcp_enabled ?? listedEnabled ?? false)
 
   return (
-    <section aria-labelledby="agent-mcp-heading" className="space-y-4">
-      <div>
-        <h2 id="agent-mcp-heading" className="text-base font-semibold">
-          External data (MCP)
-        </h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Read-only market data services the agent may consult beside your broker. Nothing here can
-          place or change an order.
-        </p>
-      </div>
-
-      <div className="rounded-lg border border-border">
-        <div className="flex items-start gap-3 p-4">
+    <div>
+      <SettingsItem
+        title="Let the agent use connectors"
+        status={
+          enabled
+            ? { tone: 'ready', text: 'On · The ones switched on below' }
+            : { tone: null, text: 'Off · The agent answers from your broker alone' }
+        }
+        control={
           <Switch
-            id="agent-mcp-enabled"
             checked={enabled}
-            disabled={busy}
+            disabled={settings.isLoading || save.isPending}
             onCheckedChange={(next) => save.mutate(next)}
-            aria-describedby="agent-mcp-help"
+            aria-label="Let the agent use connectors"
           />
-          <div className="min-w-0 flex-1">
-            <Label htmlFor="agent-mcp-enabled" className="text-sm font-medium">
-              Let the agent read external market data
-            </Label>
-            <p id="agent-mcp-help" className="mt-1 text-sm text-muted-foreground">
-              {enabled
-                ? 'The agent can look up data from the services listed below when a question needs it. Takes effect on the next message.'
-                : 'External data is off, so the agent answers from your broker alone.'}
-            </p>
-          </div>
-        </div>
-
-        <div className="space-y-3 border-t border-border p-4">
-          {(servers.data?.servers ?? []).map((server) => {
-            const check = checks[server.key]
-            return (
-              <div key={server.key} className="space-y-2">
-                <div>
-                  <p className="text-sm font-medium">{server.title}</p>
-                  <p className="text-sm text-muted-foreground">{server.description}</p>
-                </div>
-                {check ? <CheckResult check={check} /> : null}
-              </div>
-            )
-          })}
-          <div className="flex items-center gap-3">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={test.isPending}
-              onClick={() => test.mutate()}
-            >
-              {test.isPending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null}
-              Test connection
-            </Button>
-            {test.isPending ? (
-              <span className="text-xs text-muted-foreground">
-                A slow server can take up to half a minute to answer.
-              </span>
-            ) : null}
-          </div>
-        </div>
-      </div>
-
-      {error && (
-        <Alert variant="destructive">
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
-    </section>
+        }
+      />
+      {switchError ? (
+        <p role="alert" className="px-4 pb-4 text-sm text-destructive">
+          {switchError}
+        </p>
+      ) : null}
+    </div>
   )
 }
 
-function CheckResult({ check }: { check: McpServerCheck }) {
+export function McpPanel() {
+  const [dialog, setDialog] = useState<DialogState>({ mode: 'closed' })
+  const listing = useQuery({
+    queryKey: mcpQueryKeys.list(),
+    queryFn: getMcpConnectors,
+    retry: false,
+  })
+
+  const servers = listing.data?.servers ?? []
+  const builtins = servers.filter((server) => server.source === 'builtin')
+  const modules = servers.filter((server) => server.source === 'module')
+  const customs = servers.filter((server) => server.source === 'custom')
+  const takenKeys = servers.map((server) => server.key)
+  const editing =
+    dialog.mode === 'edit' ? customs.find((server) => server.key === dialog.key) : undefined
+  const close = () => setDialog({ mode: 'closed' })
+  const atLimit = listing.isSuccess && customs.length >= listing.data.max_custom
+
   return (
-    <div
-      className={cn(
-        'rounded-md border px-3 py-2 text-xs',
-        check.ok
-          ? 'border-emerald-500/50 bg-emerald-50 text-emerald-900 dark:border-emerald-600/60 dark:bg-emerald-950/40 dark:text-emerald-200'
-          : 'border-destructive/50 bg-destructive/5 text-destructive'
-      )}
-    >
-      <p>{check.message}</p>
-      <p className="mt-1 tabular-nums opacity-80">{check.latency_ms} ms</p>
-    </div>
+    <>
+      <SettingsGroup
+        label="Connectors (MCP)"
+        footnote="A connector's tool runs without asking only if it is built in, a reviewed read-only tool, or one you ticked as trusted. Every other call shows you the request first. Orders are placed only by OpenAlgo's own order tools, with your approval."
+      >
+        <ConnectorsSwitch listedEnabled={listing.data?.enabled} />
+
+        {listing.isLoading ? (
+          <div className="space-y-2 px-4 py-3" aria-busy="true">
+            <span className="sr-only">Loading the connectors</span>
+            <Skeleton className="h-4 w-48" />
+            <Skeleton className="h-4 w-32" />
+          </div>
+        ) : null}
+
+        {listing.isError ? (
+          <div role="alert" className="flex flex-wrap items-center gap-3 px-4 py-3">
+            <p className="min-w-0 flex-1 text-sm text-destructive">
+              {mcpErrorMessage(listing.error, 'OpenAlgo could not list the connectors.')}
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                void listing.refetch()
+              }}
+            >
+              Try again
+            </Button>
+          </div>
+        ) : null}
+
+        {builtins.map((connector) => (
+          <BuiltinConnectorRow key={connector.key} connector={connector} />
+        ))}
+        {modules.map((connector) => (
+          <ModuleConnectorRow key={connector.key} connector={connector} />
+        ))}
+        {customs.map((connector) => (
+          <CustomConnectorRow
+            key={connector.key}
+            connector={connector}
+            onEdit={(row) => setDialog({ mode: 'edit', key: row.key })}
+          />
+        ))}
+        {listing.isSuccess && servers.length === 0 ? (
+          <SettingsEmptyRow>No connectors yet.</SettingsEmptyRow>
+        ) : null}
+
+        {listing.isSuccess ? (
+          <SettingsItem
+            title="Add a connector"
+            status={{
+              tone: null,
+              text: atLimit
+                ? `You have ${customs.length}, the most OpenAlgo keeps. Delete one to add another.`
+                : 'From its https address, a claude mcp add line, an mcpServers block or a connector.json',
+            }}
+            control={
+              <Button
+                type="button"
+                size="sm"
+                className="shrink-0"
+                disabled={atLimit}
+                onClick={() => setDialog({ mode: 'add' })}
+              >
+                Add connector
+              </Button>
+            }
+          />
+        ) : null}
+      </SettingsGroup>
+
+      {dialog.mode === 'add' ? <McpConnectorDialog takenKeys={takenKeys} onClose={close} /> : null}
+      {editing ? (
+        <McpConnectorDialog
+          key={editing.key}
+          connector={editing}
+          takenKeys={takenKeys}
+          onClose={close}
+        />
+      ) : null}
+    </>
   )
 }

@@ -177,6 +177,9 @@ def generate_tearsheet(
     except (KeyError, TypeError, ValueError) as exc:
         return False, {"status": "error", "message": f"malformed holding: {exc}"}, 400
 
+    if len(set(symbols)) != len(symbols):
+        return False, {"status": "error", "message": "duplicate symbol in holdings"}, 400
+
     fetch = {
         "source": source,
         "api_key": api_key,
