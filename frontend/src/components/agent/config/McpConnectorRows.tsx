@@ -26,6 +26,7 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import { ConnectorLogo } from './ConnectorLogo'
+import { McpSignInSection, useMcpSignIn } from './McpSignIn'
 import { McpReviewedTools, McpToolTrust } from './McpTools'
 import { StatusLine } from './SettingsList'
 import { connectorNeedsKey, connectorStatus } from './settingsStatus'
@@ -380,6 +381,7 @@ export function CustomConnectorRow({
 }) {
   const queryClient = useQueryClient()
   const actions = useConnectorActions(connector)
+  const signIn = useMcpSignIn(connector, () => actions.test.mutate())
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
 
@@ -415,6 +417,7 @@ export function CustomConnectorRow({
         </p>
       ) : null}
       <Unavailable connector={connector} />
+      <McpSignInSection connector={connector} signIn={signIn} />
       <div className="flex flex-wrap gap-2">
         <TestButton actions={actions} />
         <Button type="button" size="sm" variant="outline" onClick={() => onEdit(connector)}>
@@ -453,7 +456,7 @@ export function CustomConnectorRow({
             <AlertDialogTitle>Delete {connector.title}?</AlertDialogTitle>
             <AlertDialogDescription>
               The agent stops using it on the next message, and the header values saved for it are
-              deleted with it.
+              deleted with it, as is its sign-in.
             </AlertDialogDescription>
           </AlertDialogHeader>
           {deleteError ? <p className="text-sm text-destructive">{deleteError}</p> : null}

@@ -78,7 +78,7 @@ import json
 import re
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import httpx
@@ -103,10 +103,12 @@ __all__ = [
     "McpConnectorChanged",
     "McpError",
     "McpProtocolError",
+    "McpSignInNeeded",
     "McpTimedOut",
     "McpToolError",
     "McpUnreachable",
     "ServerCheck",
+    "SignIn",
     "ToolResult",
     "check_servers",
     "client_for",
@@ -282,6 +284,16 @@ class McpBusy(McpError):
     code = "busy"
 
 
+class McpSignInNeeded(McpBusy):
+    """The connector's OAuth sign-in has ended, or was never completed.
+
+    Nothing was sent, or the server refused the sign-in; either way the server
+    is up, so the breaker is left alone.
+    """
+
+    code = "sign_in"
+
+
 class McpConnectorChanged(McpBusy):
     """The connector was edited, switched off or deleted after this turn's tools were built.
 
@@ -313,15 +325,23 @@ class McpProtocolError(McpError):
     Attributes:
         status: The HTTP status when the server refused the request outright,
             else 0.
+        challenge: The ``WWW-Authenticate`` header of a 401 or 403, else empty.
     """
 
     code = "protocol_error"
 
     def __init__(
-        self, message: str, *, server: str = "", detail: str = "", status: int = 0
+        self,
+        message: str,
+        *,
+        server: str = "",
+        detail: str = "",
+        status: int = 0,
+        challenge: str = "",
     ) -> None:
         super().__init__(message, server=server, detail=detail)
         self.status = status
+        self.challenge = challenge
 
     @property
     def is_refusal(self) -> bool:
@@ -384,6 +404,27 @@ PostFn = Callable[..., _Reply]
 #: Returns a connector's header values, read when an operation starts.
 HeadersFn = Callable[[], Mapping[str, str]]
 
+#: Most characters of a ``WWW-Authenticate`` header kept from a refusal.
+MAX_CHALLENGE_CHARS = 4096
+
+
+@dataclass(frozen=True)
+class SignIn:
+    """A connector's OAuth sign-in, as the client uses it.
+
+    Attributes:
+        token: The access token to send now, or None when the connector has
+            no sign-in. Raises :class:`McpError` when it cannot be sent.
+        refused: Called with the token the server answered 401 to; returns
+            ``refreshed``, ``ended`` or ``unknown``.
+        renewed_refused: Called with a token renewed after a 401 that the
+            server answered 401 to as well; the connector then needs a sign-in.
+    """
+
+    token: Callable[[], str | None]
+    refused: Callable[[str], str]
+    renewed_refused: Callable[[str], None]
+
 
 @dataclass(frozen=True)
 class _Call:
@@ -393,11 +434,13 @@ class _Call:
         deadline: Monotonic time the whole operation must finish by.
         headers: The connector's own headers, sent with every request.
         secrets: Their values, longest first, removed from every reply.
+        bearer: The sign-in's access token sent as ``Authorization``, else empty.
     """
 
     deadline: float
     headers: Mapping[str, str] = field(default_factory=dict)
     secrets: tuple[str, ...] = ()
+    bearer: str = field(default="", repr=False)
 
 
 def _shared_post(
@@ -581,6 +624,9 @@ class ServerCheck:
         message: A sentence for the settings page.
         server_name: The name the server reported, when it answered.
         tools: The tools offered, as listed, with header values removed.
+        code: The failure's :attr:`McpError.code`, empty when it passed.
+        status: The HTTP status the server refused with, else 0.
+        challenge: The ``WWW-Authenticate`` header of a 401 or 403, else empty.
     """
 
     key: str
@@ -591,6 +637,9 @@ class ServerCheck:
     message: str = ""
     server_name: str = ""
     tools: tuple[Mapping[str, Any], ...] = field(default=(), compare=False, repr=False)
+    code: str = ""
+    status: int = 0
+    challenge: str = field(default="", compare=False, repr=False)
 
     def as_dict(self) -> dict[str, Any]:
         """JSON-safe form for a route."""
@@ -646,6 +695,8 @@ class McpClient:
         clock: Monotonic clock, injectable for tests of the breaker and caches.
         headers: Returns the connector's header values; called once per
             operation. None for a connector that sends none.
+        sign_in: The connector's OAuth sign-in. None for a connector that
+            cannot sign in.
     """
 
     def __init__(
@@ -655,11 +706,13 @@ class McpClient:
         post: PostFn | None = None,
         clock: Callable[[], float] = time.monotonic,
         headers: HeadersFn | None = None,
+        sign_in: SignIn | None = None,
     ) -> None:
         self.spec = spec
         self._post: PostFn = post or _shared_post
         self._clock = clock
         self._headers = headers
+        self._sign_in = sign_in
         self._lock = real_threading.Lock()
         self._breaker = _Breaker()
         self._session = _Session()
@@ -789,6 +842,9 @@ class McpClient:
                 ok=False,
                 latency_ms=int((self._clock() - started) * 1000),
                 message=str(exc),
+                code=exc.code,
+                status=exc.status if isinstance(exc, McpProtocolError) else 0,
+                challenge=exc.challenge if isinstance(exc, McpProtocolError) else "",
             )
         with self._lock:
             server_name = self._session.server_name
@@ -932,8 +988,7 @@ class McpClient:
         trial = self._admit(force)
         started = self._clock()
         try:
-            call = self._new_call()
-            result = self._in_session(method, params, call)
+            result = self._signed_in_session(method, params)
         except McpBusy:
             # This platform's hub could not send the request, so the server was
             # never asked. Neither an answer nor an outage: free the trial slot
@@ -975,12 +1030,47 @@ class McpClient:
         )
         return result
 
+    def _signed_in_session(self, method: str, params: Mapping[str, Any]) -> Any:
+        """Run the request; when the server refuses the sign-in's token, renew it and send once more.
+
+        Raises:
+            McpSignInNeeded: The sign-in has ended, or the server refused a
+                token renewed moments ago.
+            McpError: Any other subclass.
+        """
+        sign_in = self._sign_in
+        call = self._new_call()
+        try:
+            return self._in_session(method, params, call)
+        except McpProtocolError as exc:
+            if not call.bearer or exc.status != 401 or sign_in is None:
+                raise
+            outcome = sign_in.refused(call.bearer)
+            if outcome == "ended":
+                raise _sign_in_needed(self.spec) from None
+            if outcome != "refreshed":
+                raise
+        with self._lock:
+            self._session = _Session()
+        retry = self._new_call()
+        try:
+            return self._in_session(method, params, replace(retry, deadline=call.deadline))
+        except McpProtocolError as exc:
+            if retry.bearer and exc.status == 401:
+                sign_in.renewed_refused(retry.bearer)
+                raise _sign_in_needed(self.spec) from None
+            raise
+
     def _new_call(self) -> _Call:
-        """Start an operation: its deadline, and the header values read now.
+        """Start an operation: its deadline, the header values read now, and the sign-in's token.
+
+        Security invariant: a token is sent only when the trader saved no
+        ``Authorization`` header of their own; it never replaces one.
 
         Raises:
             McpBusy: The saved values could not be read. The server was not
                 asked, so the breaker is left alone.
+            McpSignInNeeded: The sign-in has ended or was never completed.
         """
         values: dict[str, str] = {}
         if self._headers is not None:
@@ -1000,12 +1090,22 @@ class McpClient:
                     server=self.spec.key,
                     detail="header values unreadable",
                 ) from None
+        bearer = ""
+        if self._sign_in is not None and not any(
+            name.lower() == "authorization" for name in values
+        ):
+            bearer = self._sign_in.token() or ""
+            if bearer:
+                values["Authorization"] = f"Bearer {bearer}"
         forms: set[str] = set()
         for value in values.values():
             forms.update(_secret_forms(value))
         secrets = tuple(sorted(forms, key=len, reverse=True))
         return _Call(
-            deadline=self._clock() + self.spec.call_deadline_s, headers=values, secrets=secrets
+            deadline=self._clock() + self.spec.call_deadline_s,
+            headers=values,
+            secrets=secrets,
+            bearer=bearer,
         )
 
     def _note_outage(self, message: str | None, *, answered: bool) -> None:
@@ -1212,10 +1312,14 @@ class McpClient:
             McpProtocolError: A 4xx, an unreadable body, or no response in it.
         """
         if reply.status >= 400:
+            challenge = ""
+            if reply.status in (401, 403):
+                challenge = _scrub(reply.headers.get("www-authenticate", ""), call.secrets)
             raise self._protocol_error(
                 "refused the request",
                 detail=f"HTTP {reply.status}: {_scrub(reply.text, call.secrets)[:200]!r}",
                 status=reply.status,
+                challenge=str(challenge)[:MAX_CHALLENGE_CHARS],
             )
         if len(reply.text) > MAX_RESPONSE_CHARS:
             raise self._protocol_error(
@@ -1289,13 +1393,16 @@ class McpClient:
             detail=detail,
         )
 
-    def _protocol_error(self, what: str, *, detail: str = "", status: int = 0) -> McpProtocolError:
+    def _protocol_error(
+        self, what: str, *, detail: str = "", status: int = 0, challenge: str = ""
+    ) -> McpProtocolError:
         return McpProtocolError(
             f"{self.spec.title} {what}. The service may have changed; if this keeps "
             "happening, report it so the integration can be updated.",
             server=self.spec.key,
             detail=detail or what,
             status=status,
+            challenge=challenge,
         )
 
 
@@ -1355,6 +1462,64 @@ def _stored_headers(spec: McpServerSpec) -> HeadersFn:
     return read
 
 
+def _sign_in_needed(spec: McpServerSpec) -> McpSignInNeeded:
+    return McpSignInNeeded(
+        f"{spec.title} needs you to sign in. In Agent settings, open Connectors and press "
+        f"Sign in on {spec.title}.",
+        server=spec.key,
+        detail="sign-in needed",
+    )
+
+
+def _oauth_sign_in(spec: McpServerSpec) -> SignIn:
+    """A custom connector's OAuth sign-in, read through the hub when the caller is the agent's thread."""
+    from services.agent.mcp import oauth
+
+    def token() -> str | None:
+        try:
+            return oauth.on_hub(oauth.access_token, spec.key, spec.url)
+        except oauth.SignInNeeded:
+            raise _sign_in_needed(spec) from None
+        except oauth.RenewUnavailable:
+            raise McpBusy(
+                f"The sign-in for {spec.title} has expired and its sign-in server did not renew "
+                "it just now. Nothing was sent; try again in a minute.",
+                server=spec.key,
+                detail="token renewal unavailable",
+            ) from None
+        except Exception as exc:
+            logger.error(
+                "Could not read the sign-in of MCP connector %s: %s", spec.key, type(exc).__name__
+            )
+            raise McpBusy(
+                f"OpenAlgo could not read the saved sign-in for {spec.title}. Nothing was sent; "
+                "try again in a moment.",
+                server=spec.key,
+                detail="sign-in unreadable",
+            ) from None
+
+    def refused(sent: str) -> str:
+        try:
+            return str(oauth.on_hub(oauth.token_refused, spec.key, spec.url, sent))
+        except Exception as exc:
+            logger.error(
+                "Could not renew the sign-in of MCP connector %s: %s", spec.key, type(exc).__name__
+            )
+            return "unknown"
+
+    def renewed_refused(sent: str) -> None:
+        try:
+            oauth.on_hub(oauth.renewed_token_refused, spec.key, spec.url, sent)
+        except Exception as exc:
+            logger.error(
+                "Could not end the refused sign-in of MCP connector %s: %s",
+                spec.key,
+                type(exc).__name__,
+            )
+
+    return SignIn(token=token, refused=refused, renewed_refused=renewed_refused)
+
+
 def _changed(spec: McpServerSpec) -> McpConnectorChanged:
     return McpConnectorChanged(
         f"{spec.title} was changed or switched off in settings while this message was "
@@ -1388,7 +1553,11 @@ def _shared_client(spec: McpServerSpec) -> McpClient:
     with _clients_lock:
         client = _clients.get(spec.key)
         if client is None or client.spec != spec:
-            client = McpClient(spec, headers=_stored_headers(spec) if spec.header_names else None)
+            client = McpClient(
+                spec,
+                headers=_stored_headers(spec) if spec.header_names else None,
+                sign_in=_oauth_sign_in(spec) if spec.oauth else None,
+            )
             _clients[spec.key] = client
         return client
 
