@@ -475,6 +475,22 @@ class TestEvents:
             "was placed at "
         ) in message
 
+    def test_a_bots_own_close_all_starts_nothing(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import database.auth_db as auth_db
+
+        monkeypatch.setattr(auth_db, "get_username_by_apikey", lambda _key: USER)
+        routine, _ = made("event", event={"on": "position_closed"})
+        closed = PositionClosedEvent(
+            api_key="k",
+            symbol="SBIN",
+            orderid="",
+            request_data={"strategy": AGENT_STRATEGY},
+            response_data={"status": "success"},
+        )
+
+        assert routine_calls.on_event(closed) == 0
+        assert runs(routine) == []
+
     def test_a_close_that_failed_starts_nothing(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import database.auth_db as auth_db
 

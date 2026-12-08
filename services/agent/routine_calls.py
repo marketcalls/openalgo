@@ -303,6 +303,14 @@ def trader_of(event: Any) -> str:
     return str(get_username_by_apikey(api_key) or "")
 
 
+def _asked_by_a_bot(event: Any) -> bool:
+    """Whether the request behind ``event`` came from a bot, with an order id or none."""
+    if getattr(event, "strategy", "") == AGENT_STRATEGY:
+        return True
+    asked = getattr(event, "request_data", None)
+    return isinstance(asked, Mapping) and asked.get("strategy") == AGENT_STRATEGY
+
+
 def _note_bot_order(event: Any) -> None:
     if getattr(event, "topic", "") != "order.placed":
         return
@@ -333,6 +341,8 @@ def on_event(event: Any, now_utc: datetime | None = None) -> int:
     """
     now = now_utc or routines.utcnow()
     _note_bot_order(event)
+    if _asked_by_a_bot(event):
+        return 0
     happening = happening_of(event, now)
     if happening is None:
         return 0
