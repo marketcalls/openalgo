@@ -1,7 +1,7 @@
 """Tests for 1s storage, seconds timeframe aggregation, history fallback, and live recorder."""
 
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import duckdb
@@ -13,7 +13,7 @@ from services import history_service, intervals_service, seconds_recorder_servic
 
 
 def epoch(text: str) -> int:
-    return int(datetime.fromisoformat(text).replace(tzinfo=timezone.utc).timestamp())
+    return int(datetime.fromisoformat(text).replace(tzinfo=UTC).timestamp())
 
 
 @pytest.fixture
@@ -138,17 +138,26 @@ def test_seconds_recorder_aggregates_and_flushes(isolated_duckdb, monkeypatch):
 def test_resolve_option_entry_formats_expiry_without_hyphens(monkeypatch):
     from services import expiry_service, option_symbol_service
 
+    # The recorder picks the nearest unexpired expiry, so a hardcoded date is a
+    # test that passes today and fails tomorrow. The list is built from today.
+    today = datetime.now(seconds_recorder_service._IST).date()
+    nearest = today + timedelta(days=1)
+    later = today + timedelta(days=8)
+    dates = [nearest.strftime("%d-%b-%y").upper(), later.strftime("%d-%b-%y").upper()]
+    expiry_code = nearest.strftime("%d%b%y").upper()
+    symbol = f"NIFTY{expiry_code}26100CE"
+
     captured = {}
 
     monkeypatch.setattr(
         expiry_service,
         "get_expiry_dates",
-        lambda sym, exch, kind: (True, {"data": ["08-DEC-26", "15-DEC-26"]}, 200),
+        lambda sym, exch, kind: (True, {"data": dates}, 200),
     )
 
     def fake_get_option_symbol(**kwargs):
         captured.update(kwargs)
-        return True, {"symbol": "NIFTY08DEC2626100CE"}, 200
+        return True, {"symbol": symbol}, 200
 
     monkeypatch.setattr(option_symbol_service, "get_option_symbol", fake_get_option_symbol)
 
@@ -164,8 +173,8 @@ def test_resolve_option_entry_formats_expiry_without_hyphens(monkeypatch):
         entry, api_key="test-key", spot_ltp_map={"NSE_INDEX:NIFTY": 26100.0}
     )
     assert err is None
-    assert sym == "NIFTY08DEC2626100CE"
-    assert captured["expiry_date"] == "08DEC26"
+    assert sym == symbol
+    assert captured["expiry_date"] == expiry_code
 
 
 def test_save_seconds_recorder_config_upsert(isolated_duckdb):
