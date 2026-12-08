@@ -20,6 +20,25 @@ fix, live in [docs/releases](releases/).
   Run now, and any webhook or event routine. Changing the routine's task or
   schedule from a chat turns trading on its own off until you turn it back on.
 
+### Agent connectors: slow tools are waited for and never sent twice
+
+- **A tool call is sent once.** A connector tool may generate an image, save a
+  file or start a job, so OpenAlgo sends a call again only when it never left
+  this computer (the connection was refused or never opened). If the server
+  took the call and the answer was lost, the connection dropped or the server
+  failed, the agent is told the tool may have run, and not to call it again.
+  A read-only tool of a connector OpenAlgo reviewed, such as NSE's, is still
+  tried again after a gateway error or a timeout, as before: a tool you ticked
+  as trusted, or one the server itself calls read-only, is not.
+- **A connector you add waits up to two minutes for a tool.** An image or a
+  video can take that long, and the answer is waited for however long the
+  server stays silent, a streamed answer included. Listing a connector's tools
+  and the connection test still give up within 25 seconds.
+- **A slow tool no longer pauses its server.** A tool call that got no answer
+  in time no longer counts towards pausing the connector, and the agent is told
+  the server may still be running it rather than that the connector is paused.
+  A server that refuses connections or answers with errors is still paused.
+
 ### Agent connectors: sign in to MCP servers that use OAuth
 
 - **A connector whose server asks you to sign in can now be added.** When

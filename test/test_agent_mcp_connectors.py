@@ -423,6 +423,7 @@ class TestBuiltIn:
                 12,
             )
             assert spec.breaker_threshold == 2
+            assert spec.list_deadline_s == 12
             with pytest.raises(ValueError):
                 replace(spec, url="https://msc.nseindia.in/bhavcopy/cm/mcp")
 
@@ -516,7 +517,7 @@ class TestAgainstTheNseFake:
         assert headers["Mcp-Session-Id"]
         assert "Mcp-Session-Id" not in init["headers"]
 
-    def test_a_hanging_server_costs_one_deadline_once(self, monkeypatch, client, transport):
+    def test_a_hanging_read_tool_costs_one_deadline_once(self, monkeypatch, client, transport):
         real = registry._load_connectors
 
         def quick():
@@ -1435,7 +1436,110 @@ def _tight_custom_limits(monkeypatch) -> None:
     registry.invalidate()
 
 
+def _retry_room(monkeypatch, source: str) -> None:
+    """Limits on one source's connectors that leave room for a retry after a read timeout."""
+    real = registry._load_connectors
+
+    def roomy():
+        found, readable = real()
+        return (
+            tuple(
+                replace(
+                    item,
+                    spec=replace(
+                        item.spec, connect_timeout_s=0.5, read_timeout_s=0.5, call_deadline_s=3.0
+                    ),
+                )
+                if item.source == source
+                else item
+                for item in found
+            ),
+            readable,
+        )
+
+    monkeypatch.setattr(registry, "_load_connectors", roomy)
+    registry.invalidate()
+
+
 @requires_agno
+class TestOnlyAReviewedReadIsSentAgain:
+    @pytest.mark.parametrize("failure", [504, "hang"], ids=["504", "read timeout"])
+    def test_a_read_tool_nse_failed_is_sent_again_and_answers(
+        self, monkeypatch, connectors, nse, failure
+    ):
+        _retry_room(monkeypatch, "builtin")
+        nse.next_calls = [failure]
+        answer = unwrap(toolkit().call_mcp_tool("nse_bhavcopy", "get_stock_history", {"s": "X"}))
+        assert answer["ok"] is True
+        assert nse.calls() == ["get_stock_history", "get_stock_history"]
+
+    @pytest.mark.parametrize("failure", [504, "hang"], ids=["504", "read timeout"])
+    def test_a_tool_you_ticked_on_a_connector_you_added_is_sent_once(
+        self, monkeypatch, client, acme, failure
+    ):
+        create_acme(client)
+        check_connector(client)
+        ask(client, "PATCH", f"{MCP}/servers/acme", {"trusted_tools": ["search_notes"]})
+        ask(client, "PATCH", f"{MCP}/servers/acme", {"enabled": True})
+        _retry_room(monkeypatch, "custom")
+        assert known_connector("acme").needs_approval("search_notes") is False
+        acme.next_calls = [failure]
+
+        answer = unwrap(toolkit().call_mcp_tool("acme", "search_notes", {"query": "SBIN"}))
+
+        assert answer["ok"] is False and "Do not call this tool again" in answer["next_step"]
+        assert acme.calls() == ["search_notes"]
+
+    @pytest.mark.parametrize("failure", [504, "hang"], ids=["504", "read timeout"])
+    def test_a_module_write_tool_is_sent_once(self, monkeypatch, client, vendor, failure):
+        ask(client, "PATCH", f"{MCP}/servers/{MODULE_KEY}", {"header_value": MODULE_VALUE})
+        ask(client, "PATCH", f"{MCP}/servers/{MODULE_KEY}", {"enabled": True})
+        _retry_room(monkeypatch, "module")
+        vendor.next_calls = [failure]
+
+        answer = unwrap(
+            toolkit().request_mcp_action(MODULE_KEY, "create_price_alert", {"symbol": "SBIN"})
+        )
+
+        assert answer["ok"] is False and "Do not call this tool again" in answer["next_step"]
+        assert vendor.calls() == ["create_price_alert"]
+
+
+@requires_agno
+def test_a_connector_you_add_waits_two_minutes_for_a_tool_and_lists_in_seconds(client):
+    create_acme(client)
+    spec = known_connector("acme").spec
+    assert spec.call_deadline_s == registry.CUSTOM_CALL_DEADLINE_S == 120
+    assert spec.list_deadline_s == registry.LIST_DEADLINE_S == 25
+    assert spec.read_timeout_s == 10
+
+
+@pytest.mark.parametrize(("mode", "sse"), [("hang", False), ("hang", True), ("late", True)])
+def test_a_tool_answer_slower_than_the_read_timeout_is_waited_for(mode, sse):
+    with fakes.FakeMcpServer({"/mcp": CUSTOM_TOOLS}, mode=mode, hang_s=0.6, sse=sse) as fake:
+        spec = registry.McpServerSpec(
+            key="slow",
+            title="Slow",
+            url=fake.url("/mcp"),
+            description="",
+            use_for="",
+            loopback_http=True,
+            connect_timeout_s=0.5,
+            read_timeout_s=0.2,
+            call_deadline_s=3.0,
+            max_retries=0,
+        )
+        client = mcp_client.McpClient(spec)
+        result = client.call_tool("search_notes", {"query": "SBIN"})
+        fake.mode = "slow"
+        fake.delay_s = 0.6
+        with pytest.raises(mcp_client.McpTimedOut):
+            client.list_tools(refresh=True)
+
+    assert json.loads(result.text)["tool"] == "search_notes"
+    assert fake.calls() == ["search_notes"]
+
+
 class TestTheRealTransport:
     @pytest.fixture
     def local(self, monkeypatch, client):
@@ -1448,7 +1552,7 @@ class TestTheRealTransport:
             yield fake
 
     @pytest.mark.parametrize("mode", ["hang", "drip"])
-    def test_a_server_that_never_finishes_costs_one_deadline_once(self, local, mode):
+    def test_a_tool_that_never_finishes_costs_its_deadline_and_is_sent_once(self, local, mode):
         local.mode = mode
         kit = toolkit()
         kit.list_mcp_tools("acme")
@@ -1461,11 +1565,12 @@ class TestTheRealTransport:
         second = unwrap(kit.call_mcp_tool("acme", "search_notes", {"query": "SBIN"}))
         answered = time.monotonic() - started
 
-        assert first["ok"] is False and first["error"] == "timed_out"
-        assert waited <= TIGHT["call_deadline_s"] + 1.0
-        assert second["ok"] is False and second["error"] == "paused"
-        assert answered < 0.5
-        assert local.calls() == ["search_notes"]
+        for answer in (first, second):
+            assert answer["ok"] is False and answer["error"] == "no_answer"
+            assert "Do not call this tool again" in answer["next_step"]
+        assert TIGHT["call_deadline_s"] - 0.5 <= waited <= TIGHT["call_deadline_s"] + 1.0
+        assert answered <= TIGHT["call_deadline_s"] + 1.0
+        assert local.calls() == ["search_notes", "search_notes"]
 
     def test_a_reply_too_large_is_refused_while_it_arrives(self, monkeypatch, local):
         monkeypatch.setattr(mcp_client, "MAX_RESPONSE_BYTES", 300)
@@ -1489,7 +1594,7 @@ from utils import real_threading
 
 real_threading.start_hub_worker()
 
-from services.agent.mcp.client import McpCircuitOpen, McpClient, McpTimedOut
+from services.agent.mcp.client import McpClient, McpUnanswered
 from services.agent.mcp.registry import McpServerSpec
 
 spec = McpServerSpec(
@@ -1539,16 +1644,16 @@ green.kill()
 inside = [start] + [t for t in ticks if start <= t <= end] + [end]
 gap = max(b - a for a, b in zip(inside, inside[1:]))
 assert not thread.is_alive(), "the agent thread is still waiting"
-assert box["first"][0] == McpTimedOut.__name__, box
-assert box["first"][1] <= 1.5 + 1.5, box
-assert box["second"][0] == McpCircuitOpen.__name__ and box["second"][1] < 0.5, box
+for label in ("first", "second"):
+    assert box[label][0] == McpUnanswered.__name__, box
+    assert box[label][1] <= 1.5 + 1.5, box
 assert gap < 0.5, f"the hub stalled for {gap:.2f}s"
 print("OK")
 """
 
 
 @requires_eventlet
-def test_under_eventlet_a_dripping_server_holds_the_agent_one_deadline(tmp_path):
+def test_under_eventlet_a_dripping_server_holds_the_agent_one_deadline_a_call(tmp_path):
     import os
     import subprocess
 

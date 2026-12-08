@@ -150,6 +150,16 @@ _results: LockedTTLCache = LockedTTLCache(
 
 _UNTRUSTED = "third-party"
 
+_UNAVAILABLE = (
+    "Tell the operator this source is unavailable right now and answer from the broker tools "
+    "where you can. Do not call this server again this turn."
+)
+_MAY_HAVE_RUN = (
+    "Do not call this tool again: the server may still be running it, or may have run it, and a "
+    "second call could do it twice. Tell the operator the request was sent and no answer came "
+    "back in time, so they can check the service for its result before asking again."
+)
+
 
 class ArgumentsRefused(ValueError):
     """Arguments a connector tool will not send.
@@ -1136,10 +1146,7 @@ class McpToolkit(OpenAlgoToolkit):
             "server": spec.key,
             "error": exc.code,
             "message": str(exc),
-            "next_step": (
-                "Tell the operator this source is unavailable right now and answer from the "
-                "broker tools where you can. Do not call this server again this turn."
-            ),
+            "next_step": _MAY_HAVE_RUN if exc.may_have_run else _UNAVAILABLE,
         }
         if isinstance(exc, mcp_client.McpCircuitOpen):
             payload["retry_after_seconds"] = int(exc.retry_after_s) + 1

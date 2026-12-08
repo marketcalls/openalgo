@@ -419,8 +419,9 @@ class ModuleServer:
 
         Returns:
             The fields an ``McpServerSpec`` takes, with ``allow_tools`` set to
-            the exposed tools, ``deny_tools`` to the hidden ones, and the
-            manifest's limits applied.
+            the exposed tools, ``deny_tools`` to the hidden ones,
+            ``reviewed_read_tools`` to the ``read`` ones, and the manifest's
+            limits applied.
         """
         return {
             "key": self.key,
@@ -433,6 +434,7 @@ class ModuleServer:
             "transport": self.transport,
             "allow_tools": self.tool_names,
             "deny_tools": self.hidden_tools,
+            "reviewed_read_tools": self.read_tools,
             "surfaces": self.surfaces,
             **dict(self.limits),
         }
