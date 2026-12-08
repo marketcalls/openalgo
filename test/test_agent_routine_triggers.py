@@ -462,14 +462,30 @@ class TestEvents:
         made("event", event={"on": "position_closed"})
         starter = Starter()
 
-        assert (
-            routine_calls.on_event(PositionClosedEvent(api_key="k", symbol="SBIN", orderid="C1"))
-            == 1
+        closed = PositionClosedEvent(
+            api_key="k", symbol="SBIN", orderid="C1", response_data={"status": "success"}
         )
+        assert routine_calls.on_event(closed) == 1
         routine_calls.start_waiting(starter)
 
         ((_user, _chat, message, _options, _origin),) = starter.asked
         assert "started because your SBIN position was closed at " in message
+
+    def test_a_close_that_failed_starts_nothing(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import database.auth_db as auth_db
+
+        monkeypatch.setattr(auth_db, "get_username_by_apikey", lambda _key: USER)
+        routine, _ = made("event", event={"on": "position_closed"})
+        refused = PositionClosedEvent(
+            api_key="k",
+            symbol="SBIN",
+            message="Broker busy",
+            response_data={"status": "error", "message": "Broker busy"},
+        )
+
+        assert routine_calls.on_event(refused) == 0
+        assert routine_calls.on_event(PositionClosedEvent(api_key="k", symbol="SBIN")) == 0
+        assert runs(routine) == []
 
 
 @pytest.mark.usefixtures("store")
@@ -516,6 +532,25 @@ class TestWaitingRuns:
 
         assert [run["status"] for run in runs(routine)] == ["skipped", "skipped", "waiting"]
         assert routine_calls.start_waiting(Starter()) == 1
+
+    def test_skipped_deliveries_never_trim_away_the_runs_the_hourly_limit_counts(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(agent_db, "ROUTINE_RUNS_KEPT", 2)
+        monkeypatch.setattr(routine_calls, "RUNS_PER_HOUR", 2)
+        routine, _ = made("event", event={"on": "order_rejected"})
+        for n in range(2):
+            routine_calls.on_event(rejected(orderid=f"R{n}"))
+            (waiting,) = [run for run in runs(routine) if run["status"] == "waiting"]
+            agent_db.settle_routine_run(waiting["id"], routine, "started")
+
+        for n in range(5):
+            routine_calls.on_event(rejected(orderid=f"S{n}"))
+
+        assert routine_calls.on_event(rejected(orderid="LAST")) == 0
+        statuses = [run["status"] for run in runs(routine)]
+        assert statuses.count("started") == 2
+        assert "waiting" not in statuses
 
     def test_deliveries_at_once_admit_one_run(self, monkeypatch: pytest.MonkeyPatch) -> None:
         routine, _ = made("event", event={"on": "order_rejected"})

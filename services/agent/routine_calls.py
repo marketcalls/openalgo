@@ -98,7 +98,7 @@ def _admit(
     earlier = agent_db.routine_run_for_delivery(routine.id, delivery)
     if earlier is not None:
         return Admission("duplicate", earlier)
-    if agent_db.called_runs_since(routine.id, now - timedelta(hours=1)) >= RUNS_PER_HOUR:
+    if agent_db.called_runs_since(routine.id, now - agent_db.CALL_LIMIT_WINDOW) >= RUNS_PER_HOUR:
         return _skip(routine, source, now, LIMITED)
     answering = routine.last_chat is not None and live_turns.busy(
         routine.last_chat, routine.user_id
@@ -238,7 +238,10 @@ def _placed(event: Any) -> Happening | None:
     )
 
 
-def _closed(event: Any, now: datetime) -> Happening:
+def _closed(event: Any, now: datetime) -> Happening | None:
+    response = getattr(event, "response_data", None)
+    if not isinstance(response, Mapping) or response.get("status") != "success":
+        return None
     symbol = triggers.plain(getattr(event, "symbol", ""), 60)
     orderid = triggers.plain(getattr(event, "orderid", ""), 60)
     same = orderid or f"{symbol}:{now:%Y%m%d%H%M}"

@@ -66,7 +66,7 @@ import json
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import (
@@ -4360,6 +4360,8 @@ ROUTINE_RUN_SOURCES = ("schedule", "manual", "webhook", "event")
 CALLED_SOURCES = ("webhook", "event")
 #: The newest runs a routine keeps.
 ROUTINE_RUNS_KEPT = 200
+#: How long a call's or event's run counts against its routine's hourly limit.
+CALL_LIMIT_WINDOW = timedelta(hours=1)
 #: The runs not yet started; trimming the history never takes one.
 OPEN_RUN_STATUSES = ("waiting", "starting")
 
@@ -4681,10 +4683,16 @@ def _trim_runs(routine_id: int) -> None:
         )
         if kept is None:
             return
+        counted_since = datetime.now(UTC).replace(tzinfo=None) - CALL_LIMIT_WINDOW
         db_session.query(AgRoutineRun).filter(
             AgRoutineRun.routine_id == routine_id,
             AgRoutineRun.id <= kept,
             AgRoutineRun.status.notin_(OPEN_RUN_STATUSES),
+            or_(
+                AgRoutineRun.status == "skipped",
+                AgRoutineRun.source.notin_(CALLED_SOURCES),
+                AgRoutineRun.created_at < counted_since,
+            ),
         ).delete(synchronize_session=False)
         db_session.commit()
     except Exception:
