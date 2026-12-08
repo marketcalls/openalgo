@@ -1808,8 +1808,8 @@ export async function clearInboxLine(id: number): Promise<void> {
 
 /** A chat app the trader talks to their bots from, once paired. */
 export interface ChatChannel {
-  kind: 'telegram'
-  /** How the app names the account, such as `@trader`. */
+  kind: 'telegram' | 'whatsapp'
+  /** How the app names the account, such as `@trader` or `+919876543210`. */
   label: string
   bot_id: number | null
   conversation_id: number | null
@@ -1822,6 +1822,11 @@ export interface ChannelListing {
   channels: ChatChannel[]
   /** Whether OpenAlgo's Telegram bot is running, so a code can be sent to it. */
   telegram: { running: boolean; bot_username: string | null }
+  /**
+   * Whether WhatsApp is linked to OpenAlgo, whether by this trader (only they
+   * can turn it on), and whether its bot is connected to receive messages.
+   */
+  whatsapp: { linked: boolean; yours: boolean; running: boolean }
 }
 
 /** A one-time code that pairs the trader's account in a chat app. */
@@ -1840,6 +1845,12 @@ export async function makePairingCode(kind: ChatChannel['kind']): Promise<Pairin
   const response = await webClient.post<{ data: PairingCode }>(
     `${AGENT_API_BASE}/channels/${kind}/code`
   )
+  return response.data.data
+}
+
+/** Turn on a chat app that needs no code: WhatsApp, linked to OpenAlgo by this trader. */
+export async function turnOnChannel(kind: 'whatsapp'): Promise<ChatChannel> {
+  const response = await webClient.post<{ data: ChatChannel }>(`${AGENT_API_BASE}/channels/${kind}`)
   return response.data.data
 }
 

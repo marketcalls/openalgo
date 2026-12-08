@@ -2,13 +2,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChannelListing } from '@/api/agent'
 import { render, screen, userEvent, waitFor } from '@/test/test-utils'
-import { ChatAppsGroup, TELEGRAM_TRADING_LABEL } from './ChatAppsGroup'
-import { telegramStatus } from './settingsStatus'
+import { ChatAppsGroup, TELEGRAM_TRADING_LABEL, WHATSAPP_TRADING_LABEL } from './ChatAppsGroup'
+import { telegramStatus, whatsappStatus } from './settingsStatus'
 
 const api = vi.hoisted(() => ({
   listChannels: vi.fn(),
   makePairingCode: vi.fn(),
   setChannelTrading: vi.fn(),
+  turnOnChannel: vi.fn(),
   unpairChannel: vi.fn(),
 }))
 
@@ -21,6 +22,7 @@ function listing(overrides: Partial<ChannelListing> = {}): ChannelListing {
   return {
     channels: [],
     telegram: { running: true, bot_username: 'openalgo_test_bot' },
+    whatsapp: { linked: false, yours: false, running: false },
     ...overrides,
   }
 }
@@ -33,6 +35,10 @@ const PAIRED = {
   trading: false,
   created_at: '2026-12-07T10:00:00+00:00',
 }
+
+const WHATSAPP_ON = { ...PAIRED, kind: 'whatsapp' as const, label: '+919876543210' }
+
+const MINE = { linked: true, yours: true, running: true }
 
 function renderGroup() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -48,6 +54,7 @@ describe('the chat apps settings', () => {
     api.listChannels.mockReset()
     api.makePairingCode.mockReset()
     api.setChannelTrading.mockReset()
+    api.turnOnChannel.mockReset()
     api.unpairChannel.mockReset()
   })
 
@@ -136,6 +143,90 @@ describe('the chat apps settings', () => {
   })
 })
 
+describe('WhatsApp in the chat apps settings', () => {
+  beforeEach(() => {
+    api.listChannels.mockReset()
+    api.setChannelTrading.mockReset()
+    api.turnOnChannel.mockReset()
+    api.unpairChannel.mockReset()
+  })
+
+  it('sends the trader to the WhatsApp page until WhatsApp is linked', async () => {
+    api.listChannels.mockResolvedValue(listing())
+    const user = userEvent.setup()
+    renderGroup()
+
+    expect(await screen.findByText('Off · Link WhatsApp first')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Turn on' }))
+
+    expect(screen.getByRole('link', { name: 'WhatsApp page' })).toHaveAttribute('href', '/whatsapp')
+    expect(screen.queryByRole('button', { name: 'Turn on WhatsApp' })).not.toBeInTheDocument()
+  })
+
+  it('only the user who linked WhatsApp can turn it on', async () => {
+    api.listChannels.mockResolvedValue(
+      listing({
+        channels: [WHATSAPP_ON],
+        whatsapp: { linked: true, yours: false, running: true },
+      })
+    )
+    const user = userEvent.setup()
+    renderGroup()
+
+    expect(await screen.findByText('Off · Linked by another user')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Turn on' }))
+
+    expect(screen.getByText(/linked to OpenAlgo by another user/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Turn on WhatsApp' })).not.toBeInTheDocument()
+  })
+
+  it('turns WhatsApp on for the user who linked it', async () => {
+    api.listChannels.mockResolvedValueOnce(listing({ whatsapp: MINE }))
+    api.listChannels.mockResolvedValue(listing({ channels: [WHATSAPP_ON], whatsapp: MINE }))
+    api.turnOnChannel.mockResolvedValue(WHATSAPP_ON)
+    const user = userEvent.setup()
+    renderGroup()
+
+    await user.click(await screen.findByRole('button', { name: 'Turn on' }))
+    expect(
+      screen.getByText(/Your chats with anyone else never reach your bots/)
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Turn on WhatsApp' }))
+
+    expect(api.turnOnChannel).toHaveBeenCalledWith('whatsapp')
+    expect(await screen.findByText('On · +919876543210')).toBeInTheDocument()
+  })
+
+  it('lets WhatsApp trade, and turns it off', async () => {
+    api.listChannels.mockResolvedValue(listing({ channels: [WHATSAPP_ON], whatsapp: MINE }))
+    api.setChannelTrading.mockResolvedValue(undefined)
+    api.unpairChannel.mockResolvedValue(undefined)
+    const user = userEvent.setup()
+    renderGroup()
+
+    await user.click(await screen.findByRole('button', { name: 'Manage' }))
+    await user.click(screen.getByRole('switch', { name: WHATSAPP_TRADING_LABEL }))
+    await user.click(screen.getByRole('button', { name: 'Turn off' }))
+
+    expect(api.setChannelTrading).toHaveBeenCalledWith('whatsapp', true)
+    expect(api.unpairChannel).toHaveBeenCalledWith('whatsapp')
+    expect(screen.getByText(/reply approve, in WhatsApp or here/)).toBeInTheDocument()
+  })
+
+  it('says when the WhatsApp bot is stopped, so nothing arrives', async () => {
+    api.listChannels.mockResolvedValue(
+      listing({ channels: [WHATSAPP_ON], whatsapp: { ...MINE, running: false } })
+    )
+    const user = userEvent.setup()
+    renderGroup()
+
+    expect(await screen.findByText("On · OpenAlgo's WhatsApp bot is stopped")).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Manage' }))
+
+    expect(screen.getByText(/so nothing arrives/)).toBeInTheDocument()
+  })
+})
+
 describe('telegramStatus', () => {
   it('names the paired account, or what pairing needs', () => {
     expect(telegramStatus(undefined, true)).toEqual({
@@ -151,5 +242,20 @@ describe('telegramStatus', () => {
       telegramStatus(listing({ telegram: { running: false, bot_username: null } }), false)
     ).toEqual({ tone: 'attention', text: "Not paired · Start OpenAlgo's Telegram bot first" })
     expect(telegramStatus(listing(), false)).toEqual({ tone: null, text: 'Not paired' })
+  })
+})
+
+describe('whatsappStatus', () => {
+  it('says whether it is on, or what turning it on needs', () => {
+    expect(whatsappStatus(undefined, false)).toEqual({ tone: null, text: 'Checking' })
+    expect(whatsappStatus(listing(), false)).toEqual({
+      tone: null,
+      text: 'Off · Link WhatsApp first',
+    })
+    expect(whatsappStatus(listing({ whatsapp: MINE }), false)).toEqual({ tone: null, text: 'Off' })
+    expect(whatsappStatus(listing({ channels: [WHATSAPP_ON], whatsapp: MINE }), false)).toEqual({
+      tone: 'ready',
+      text: 'On · +919876543210',
+    })
   })
 })

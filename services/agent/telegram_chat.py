@@ -89,20 +89,6 @@ def unpair_reply(external_id: str) -> str:
     return UNPAIRED if user_id is not None else NOT_PAIRED
 
 
-def pieces(text: str, limit: int = MESSAGE_CHARS) -> list[str]:
-    """``text`` cut into messages Telegram takes, at line breaks where it can."""
-    rest = text.strip()
-    out: list[str] = []
-    while len(rest) > limit:
-        cut = rest.rfind("\n", 0, limit)
-        cut = cut if cut > limit // 2 else limit
-        out.append(rest[:cut].rstrip())
-        rest = rest[cut:].lstrip("\n")
-    if rest:
-        out.append(rest)
-    return out
-
-
 @functools.cache
 def _shared_client() -> httpx.Client:
     return httpx.Client(timeout=15.0)
@@ -137,7 +123,7 @@ class TelegramMessenger:
         return True
 
     def say(self, text: str) -> None:
-        for piece in pieces(text):
+        for piece in chat_bridge.pieces(text, MESSAGE_CHARS):
             self._call("sendMessage", {"chat_id": self.chat_id, "text": piece})
 
     def working(self) -> None:
@@ -146,7 +132,7 @@ class TelegramMessenger:
     def ask(self, text: str, token: str, can_approve: bool) -> None:
         approve = {"text": "Approve", "callback_data": f"{APPROVE_PREFIX}{token}"}
         deny = {"text": "Deny", "callback_data": f"{DENY_PREFIX}{token}"}
-        *before, last = pieces(text) or [""]
+        *before, last = chat_bridge.pieces(text, MESSAGE_CHARS) or [""]
         for piece in before:
             if not self._call("sendMessage", {"chat_id": self.chat_id, "text": piece}):
                 last, can_approve = PART_LOST, False

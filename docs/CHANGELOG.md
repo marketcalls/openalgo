@@ -25,6 +25,17 @@ fix, live in [docs/releases](releases/).
 - **Not yet covered:** a broker whose plugin does not use OpenAlgo's shared
   HTTP client cannot tell a refused session from no answer, so its session is
   kept, as before, until you log in again.
+### Agent: talk to your bots from WhatsApp
+
+- **Turn on WhatsApp** in Agent settings, Chat apps, once your WhatsApp is
+  linked on the WhatsApp page. Only the user who linked it can.
+- **Then message yourself**: what you send in your chat with yourself goes
+  to your bot, and its answer comes back there. Your chats with anyone else
+  never reach your bots. /bots and /bot 2 pick the bot, /new starts a new
+  chat and /stop stops the answer.
+- **Reply approve or deny** when your bot needs your approval. Trading from
+  WhatsApp is off until you switch it on, and every order still waits for
+  your approve.
 
 ### Agent: talk to your bots from Telegram
 
