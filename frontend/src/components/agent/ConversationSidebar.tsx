@@ -88,6 +88,7 @@ import { ArchivedBots } from './ArchivedBots'
 import { BotAvatar } from './BotAvatar'
 import { BotRowMenu } from './BotRowMenu'
 import { ChatSearch } from './ChatSearch'
+import { InboxButton } from './Inbox'
 
 /** Where the collapsed preference is remembered, namespaced like every oa- key. */
 const COLLAPSED_KEY = 'oa-agent-sidebar-collapsed'
@@ -417,6 +418,8 @@ export function ConversationSidebar({
           <PanelLeftClose className="h-4 w-4" aria-hidden />
         </Button>
       </div>
+
+      <InboxButton bots={botListing} busy={busy} onOpenChat={(id) => void handleOpen(id)} />
 
       <ChatSearch
         surface={surface}

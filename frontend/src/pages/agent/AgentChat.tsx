@@ -111,6 +111,7 @@ import { useComposerCommands } from '@/lib/agent/composerCommands'
 import { contextReading, showsContext } from '@/lib/agent/context'
 import { conversationPin } from '@/lib/agent/engines'
 import { hydrateCompaction, hydrateMessages } from '@/lib/agent/hydrate'
+import { useReadOpenChat } from '@/lib/agent/inbox'
 import { BUILTIN_COLOR, freeColor } from '@/lib/agent/mascot/palette'
 import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
 import type { MemoryBot } from '@/lib/agent/memory'
@@ -585,6 +586,7 @@ export default function AgentChat() {
   const { queue: queueNext, remove: removeQueued } = waiting
   const checkBacks = useCheckBacks(conversationId)
   const watches = useWatches(conversationId)
+  useReadOpenChat(conversationId)
   const tradingEnabled = settings.data?.data.trading_enabled ?? false
   const showUsage = settings.data?.data.show_usage ?? false
 

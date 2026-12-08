@@ -22,6 +22,8 @@ The events, and what each payload holds:
   conversation was set, cancelled, fired or ended.
 - ``agent_routines`` ``{}``: a routine was made, changed or deleted, or one of
   its runs started, failed, was missed or was skipped.
+- ``agent_inbox`` ``{}``: a line reached the inbox, or lines were read or
+  cleared.
 """
 
 from __future__ import annotations
@@ -40,6 +42,7 @@ BOTS = "agent_bots"
 CHECK_BACKS = "agent_check_backs"
 ROUTINES = "agent_routines"
 WATCHES = "agent_watches"
+INBOX = "agent_inbox"
 
 CHATGPT = "chatgpt"
 
@@ -80,6 +83,10 @@ def check_backs_changed(conversation_id: int) -> None:
 
 def watches_changed(conversation_id: int) -> None:
     publish(WATCHES, {"conversation_id": conversation_id})
+
+
+def inbox_changed() -> None:
+    publish(INBOX)
 
 
 def routines_changed() -> None:

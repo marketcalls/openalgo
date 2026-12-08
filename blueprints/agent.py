@@ -85,6 +85,7 @@ from services.agent import (
     chatgpt_transfer,
     check_backs,
     compaction,
+    inbox,
     journal,
     learned_skills,
     live_turns,
@@ -3179,6 +3180,7 @@ def delete_bot(bot_id: int):
             message or "Could not delete the bot", 404 if message == agent_db.BOT_NOT_FOUND else 500
         )
     agent_events.bots_changed()
+    agent_events.inbox_changed()
     return _ok({"message": "Bot deleted"})
 
 
@@ -3739,6 +3741,77 @@ def cancel_watch(conversation_id: int, watch_id: int):
     return _ok()
 
 
+@agent_bp.route("/api/inbox", methods=["GET"])
+@check_session_validity
+@_api_limit
+def inbox_list():
+    """The trader's newest inbox lines, how many of all are unread, and the chats they are in."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    listed = agent_db.inbox_of(username)
+    if listed is None:
+        return _error("Could not read the inbox", 500)
+    return _ok(
+        {
+            "data": {
+                "rows": listed.rows,
+                "unread": listed.unread,
+                "unread_chats": listed.unread_chats,
+            }
+        }
+    )
+
+
+def _line_ref(body: dict, key: str) -> tuple[int | None, bool]:
+    """``body[key]`` as an id; ``ok`` False when it is there and not one."""
+    value = body.get(key)
+    if value is None:
+        return None, True
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        return None, False
+    return value, True
+
+
+@agent_bp.route("/api/inbox/read", methods=["POST"])
+@check_session_validity
+@_api_limit
+def inbox_read():
+    """Mark read one line (``id``), a chat's lines (``conversation_id``), or with neither, all."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    body, error = _json_body()
+    if error:
+        return error
+    line_id, line_ok = _line_ref(body, "id")
+    conversation_id, chat_ok = _line_ref(body, "conversation_id")
+    if not (line_ok and chat_ok):
+        return _error("'id' and 'conversation_id' are ids when given", 400)
+    changed = agent_db.read_inbox(username, line_id=line_id, conversation_id=conversation_id)
+    if changed is None:
+        return _error("Could not mark the inbox read", 500)
+    if changed:
+        agent_events.inbox_changed()
+    return _ok({"data": {"read": changed}})
+
+
+@agent_bp.route("/api/inbox/<int:line_id>", methods=["DELETE"])
+@check_session_validity
+@_api_limit
+def inbox_clear(line_id: int):
+    """Remove one line of the trader's inbox."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    done, message = agent_db.clear_inbox_line(username, line_id)
+    if not done:
+        missing = message == agent_db.INBOX_NOT_FOUND
+        return _error(message or "Could not clear the line", 404 if missing else 500)
+    agent_events.inbox_changed()
+    return _ok()
+
+
 @agent_bp.route("/api/conversations/<int:conversation_id>/queue", methods=["GET", "POST"])
 @check_session_validity
 @_api_limit
@@ -4069,6 +4142,7 @@ def delete_conversation(conversation_id: int):
         code = 404 if message == NOT_FOUND else 500
         return _error(message or "Could not delete the conversation", code)
     engine_chat.forget_conversation(conversation_id)
+    agent_events.inbox_changed()
     return _ok({"message": "Conversation deleted"})
 
 
@@ -4327,6 +4401,14 @@ def _cancel_api_run(run_id: str | None) -> None:
     agent_stream.request_cancel(Agent, run_id)
 
 
+@dataclass(frozen=True)
+class _Unattended:
+    """A turn the server started: where it came from and the message it opened with."""
+
+    origin: str
+    opening: str
+
+
 def _stream_response(
     chunks,
     recorder,
@@ -4337,6 +4419,7 @@ def _stream_response(
     *,
     surface: str,
     cancel: Callable[[str | None], None] = _cancel_api_run,
+    unattended: _Unattended | None = None,
 ) -> Response:
     """The SSE response for one turn, which the server drives to its end.
 
@@ -4344,7 +4427,7 @@ def _stream_response(
     follows it. A chat turn goes on when the page leaves, unless it is waiting
     on the trader to approve a call; any other surface's turn is stopped once
     nobody follows it. When it ends, the oldest question waiting in the
-    conversation is sent.
+    conversation is sent, and an ``unattended`` turn leaves its inbox line.
     """
     turn = live_turns.begin(
         conversation_id, username, keep_unwatched=surface == "chat", cancel=cancel
@@ -4354,6 +4437,15 @@ def _stream_response(
         turn.mark_answered()
         if on_recorded is not None:
             on_recorded()
+        if unattended is not None:
+            inbox.turn_ended(
+                username,
+                conversation_id,
+                unattended.origin,
+                unattended.opening,
+                paused=recorder.paused,
+                answer="".join(recorder.text),
+            )
 
     follower = turn.drive(
         _record_stream(chunks, recorder, conversation_id, username, ticket, recorded),
@@ -5381,6 +5473,7 @@ def _start_chat_turn(
             _noticed_chat(conversation_id, username, turn_bot, body.get("model_id")),
         ),
         surface=surface,
+        unattended=None if origin is None else _Unattended(origin, message),
     )
 
 
@@ -6097,6 +6190,7 @@ def _engine_chat_turn(
             ),
             surface=ask.surface,
             cancel=cancel,
+            unattended=None if ask.origin is None else _Unattended(ask.origin, ask.message),
         )
     except BaseException:
         run.abandon()

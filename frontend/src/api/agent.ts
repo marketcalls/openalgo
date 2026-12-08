@@ -1761,6 +1761,51 @@ export interface Watch {
   created_at: string
 }
 
+/** One line of the trader's inbox: a turn nobody watched, and how it went. */
+export interface InboxLine {
+  id: number
+  bot_id: number | null
+  /** Null for a routine run whose chat was removed when it could not start. */
+  conversation_id: number | null
+  /** `approval`: the turn waits on the trader in its chat; `failed`: it could not start. */
+  kind: 'result' | 'approval' | 'failed'
+  origin: MessageOrigin
+  /** The turn's opening, without its marker. */
+  subject: string
+  /** What the bot answered, cut short, or why it could not start. */
+  text: string
+  created_at: string
+  read_at: string | null
+}
+
+export interface InboxView {
+  /** The newest lines, newest first. */
+  rows: InboxLine[]
+  /** How many of all the lines are unread. */
+  unread: number
+  /** Every chat with an unread line, listed or not. */
+  unread_chats: number[]
+}
+
+/** Which lines to mark read: one, a chat's, or with neither, all. */
+export interface InboxReadTarget {
+  id?: number
+  conversation_id?: number
+}
+
+export async function getInbox(): Promise<InboxView> {
+  const response = await webClient.get<{ data: InboxView }>(`${AGENT_API_BASE}/inbox`)
+  return response.data.data
+}
+
+export async function markInboxRead(target: InboxReadTarget): Promise<void> {
+  await webClient.post(`${AGENT_API_BASE}/inbox/read`, target)
+}
+
+export async function clearInboxLine(id: number): Promise<void> {
+  await webClient.delete(`${AGENT_API_BASE}/inbox/${id}`)
+}
+
 export async function listWatches(conversationId: number): Promise<Watch[]> {
   const response = await webClient.get<{ data: Watch[] }>(
     `${AGENT_API_BASE}/conversations/${conversationId}/watches`
@@ -2329,6 +2374,7 @@ export const agentQueryKeys = {
   checkBacks: (conversationId: number) =>
     [...agentQueryKeys.all, 'check-backs', conversationId] as const,
   watches: (conversationId: number) => [...agentQueryKeys.all, 'watches', conversationId] as const,
+  inbox: () => [...agentQueryKeys.all, 'inbox'] as const,
   routines: () => [...agentQueryKeys.all, 'routines'] as const,
   botRoutines: (bot: RoutineBotRef) => [...agentQueryKeys.routines(), bot] as const,
 }

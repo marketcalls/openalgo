@@ -11,7 +11,7 @@ import re
 from datetime import UTC, datetime, timedelta
 
 from database import agent_db
-from services.agent import events, prompts
+from services.agent import events, inbox, prompts
 from services.agent.journal import DAY_ZONE as IST
 from services.agent.unattended import TurnStart, TurnStarter
 from utils.logging import get_logger
@@ -157,15 +157,18 @@ def stored_time(iso: str) -> datetime:
     return datetime.fromisoformat(iso).astimezone(UTC).replace(tzinfo=None)
 
 
+def _failed(row: agent_db.DueCheckBack, origin: str, reason: str) -> None:
+    agent_db.settle_check_back(row.id, "failed", outcome=reason)
+    inbox.start_failed(row.user_id, row.conversation_id, origin, row.note, reason)
+
+
 def _start(row: agent_db.DueCheckBack, start_turn: TurnStarter, now: datetime) -> bool:
+    origin = ORIGIN if row.watch_id is None else WATCH_ORIGIN
     if now - row.due_at > LATE_LIMIT:
-        agent_db.settle_check_back(
-            row.id, "failed", outcome=f"Missed: OpenAlgo was not running at {label(row.due_at)}."
-        )
+        _failed(row, origin, f"Missed: OpenAlgo was not running at {label(row.due_at)}.")
         events.check_backs_changed(row.conversation_id)
         return False
     try:
-        origin = ORIGIN if row.watch_id is None else WATCH_ORIGIN
         outcome = start_turn(
             row.user_id, row.conversation_id, opening(row, now), row.options, origin
         )
@@ -182,7 +185,7 @@ def _start(row: agent_db.DueCheckBack, start_turn: TurnStarter, now: datetime) -
             row.id, "pending", outcome=outcome.reason, retry_at=now + REFUSED_RETRY
         )
     else:
-        agent_db.settle_check_back(row.id, "failed", outcome=outcome.reason)
+        _failed(row, origin, outcome.reason)
     events.check_backs_changed(row.conversation_id)
     return outcome.started
 
