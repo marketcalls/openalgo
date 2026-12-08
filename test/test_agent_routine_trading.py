@@ -390,7 +390,7 @@ def turns(monkeypatch: pytest.MonkeyPatch, store: None) -> Iterator[Any]:
 def inbox() -> list[dict[str, Any]]:
     listed = agent_db.inbox_of(USER)
     assert listed is not None
-    return listed[0]
+    return listed.rows
 
 
 def run(options: dict[str, Any], origin: str = routines.ORIGIN) -> int:
