@@ -88,6 +88,14 @@ def _keep_offer(owner: str, offer: _Offer) -> None:
         _offers.setdefault(owner, offer)
 
 
+def _allow_approve(owner: str, token: str) -> None:
+    """Let a typed approve answer the offer of ``token``, unless a newer one came meanwhile."""
+    with _offers_lock:
+        held = _offers.get(owner)
+        if held is not None and held.token == token:
+            _offers[owner] = _Offer(token, can_approve=True)
+
+
 def _send_to_self(text: str) -> bool:
     """Whether WhatsApp took ``text``."""
     from services.whatsapp_bot_service import whatsapp_bot_service
@@ -117,12 +125,18 @@ class WhatsAppMessenger:
         """A linked device shows no typing, so the bot's answer is the only sign of it."""
 
     def ask(self, text: str, token: str, can_approve: bool) -> None:
+        """Offer a call, approvable only once every part of it reached WhatsApp.
+
+        SECURITY: the offer is held deny-only while its last part is sent, so a
+        typed approve never answers a call whose words did not all arrive.
+        """
         reply = REPLY_EITHER if can_approve else REPLY_DENY
         *before, last = chat_bridge.pieces(f"{text}\n\n{reply}", MESSAGE_CHARS) or [reply]
         if not all(self._send(piece) for piece in before):
             last, can_approve = PART_LOST, False
-        _hold_offer(self.owner, _Offer(token, can_approve))
-        self._send(last)
+        _hold_offer(self.owner, _Offer(token, can_approve=False))
+        if self._send(last) and can_approve:
+            _allow_approve(self.owner, token)
 
 
 def is_command(text: str) -> bool:

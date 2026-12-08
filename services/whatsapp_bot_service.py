@@ -1602,12 +1602,11 @@ class WhatsAppBotService:
             text = (text or "").strip()
             if not text:
                 return
-            if (
-                is_from_me
-                and is_self_chat(chat, author, is_group)
-                and not self._sent.came_back(text)
-                and self._to_agent(text)
-            ):
+            # SECURITY: a copy of what this device sent is never read as the
+            # owner's, so a bot's or an alert's words cannot run a command.
+            if is_from_me and self._sent.came_back(text):
+                return
+            if is_from_me and is_self_chat(chat, author, is_group) and self._to_agent(text):
                 return
             if not text.startswith("/"):
                 return

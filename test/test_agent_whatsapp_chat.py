@@ -152,6 +152,19 @@ class TestTheInbound:
 
         assert inbound.agent == [(USER, "NIFTY is up.")]
 
+    def test_a_copy_of_what_the_device_sent_never_runs_as_a_command(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        inbound = Inbound(monkeypatch)
+        inbound.service._sent.add("/closeall is what you asked about.")
+        inbound.service._sent.add("/positions")
+
+        inbound.message("/closeall is what you asked about.")
+        inbound.message("/positions", chat=FRIEND)
+
+        assert inbound.agent == []
+        assert inbound.commands == []
+
     def test_with_no_owner_recorded_the_words_reach_nobody(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -318,6 +331,37 @@ class TestApprovingFromWhatsApp:
         wait_until(lambda: chat_bridge.DENIED in sent)
         assert whatsapp_chat.CANNOT_APPROVE in sent
         assert answered == [False]
+
+    def test_a_call_whose_message_did_not_arrive_can_only_be_denied(
+        self, bridge: Any, offers: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        turned_on()
+        answered: list[bool] = []
+        monkeypatch.setattr(
+            chat_bridge.engine_approvals,
+            "answer",
+            lambda *_args, user_id, allow: answered.append(allow),
+        )
+        sent: list[str] = []
+        chat_bridge.offer(
+            chat_tests.ENGINE_ORDER, chat_bridge.Turn(USER, 7, True), messenger(sent, refused=1)
+        )
+
+        whatsapp_chat.on_self_chat(USER, "approve", messenger(sent))
+        whatsapp_chat.on_self_chat(USER, "deny", messenger(sent))
+
+        wait_until(lambda: chat_bridge.DENIED in sent)
+        assert whatsapp_chat.CANNOT_APPROVE in sent
+        assert answered == [False]
+
+    def test_an_older_offers_message_never_makes_a_newer_one_approvable(self, offers: None) -> None:
+        def send(_text: str) -> bool:
+            whatsapp_chat._hold_offer(USER, whatsapp_chat._Offer("newer", can_approve=False))
+            return True
+
+        whatsapp_chat.WhatsAppMessenger(USER, send=send).ask("Buy SBIN.", "older", True)
+
+        assert whatsapp_chat._take_offer(USER) == whatsapp_chat._Offer("newer", can_approve=False)
 
     def test_approve_with_nothing_offered_is_words_for_the_bot(
         self, bridge: Any, offers: None
