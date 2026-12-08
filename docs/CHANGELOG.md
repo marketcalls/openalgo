@@ -8,6 +8,20 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent settings: sections side by side, and reasoning set from the model list
+
+- **Agent settings uses the whole width**: the sections (Models, Engines,
+  Behaviour and limits, Trading, Chat apps, Connectors, Web search, Voice)
+  are listed on the left and the open one fills the rest. Each has its own
+  address, such as /agent/config/engines. On a phone the list is a row of
+  tabs.
+- **Your models shows at once**, every column in view, with no Manage click
+  first.
+- **Set how hard each model thinks from its row**: Reasoning Auto, Low,
+  Medium or High, for any model that supports reasoning, Claude Code and
+  Codex included. A chat whose own reasoning is on Auto uses it. Auto, shown
+  before as "off", is the model's own setting.
+
 ### Agent: talk to your bots from WhatsApp
 
 - **Turn on WhatsApp** in Agent settings, Chat apps, once your WhatsApp is
