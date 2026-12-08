@@ -1,5 +1,4 @@
-import { type ClipboardEvent, Fragment, useState } from 'react'
-import { cn } from '@/lib/utils'
+import { type ClipboardEvent, Fragment, type SyntheticEvent, useState } from 'react'
 
 interface CodeBoxesProps {
   id: string
@@ -25,8 +24,13 @@ interface CodeBoxesProps {
  * One real input lies over the boxes, so typing, deleting, pasting, a phone's
  * autofill and a screen reader all work as on any text field; the boxes only
  * show what it holds. The dash between groups is drawn, never typed: one typed
- * or pasted is dropped. A pasted whole code replaces what the boxes held, since
- * the caret is invisible and a browser would add the paste after it.
+ * or pasted is dropped.
+ *
+ * The input's caret is hidden, so it stays after the last character, in the
+ * highlighted box: a key fills that box and Backspace empties the one before.
+ * Only a selection of the whole code is kept, and the first box is highlighted
+ * then, as typing replaces it all. A pasted whole code replaces what the boxes
+ * held instead of adding to it.
  */
 export function CodeBoxes({
   id,
@@ -41,7 +45,8 @@ export function CodeBoxes({
   required,
 }: CodeBoxesProps) {
   const [focused, setFocused] = useState(false)
-  const active = focused ? Math.min(value.length, length - 1) : -1
+  const [wholeSelected, setWholeSelected] = useState(false)
+  const active = !focused ? -1 : wholeSelected ? 0 : Math.min(value.length, length - 1)
   const positions = Array.from({ length }, (_, position) => position)
 
   const pasteWholeCode = (event: ClipboardEvent<HTMLInputElement>) => {
@@ -49,6 +54,16 @@ export function CodeBoxes({
     if (pasted.length < length) return
     event.preventDefault()
     onChange(pasted)
+  }
+
+  const holdCaretAtEnd = (event: SyntheticEvent<HTMLInputElement>) => {
+    const input = event.currentTarget
+    const end = input.value.length
+    const whole = end > 0 && input.selectionStart === 0 && input.selectionEnd === end
+    setWholeSelected(whole)
+    if (!whole && (input.selectionStart !== end || input.selectionEnd !== end)) {
+      input.setSelectionRange(end, end)
+    }
   }
 
   return (
@@ -61,10 +76,8 @@ export function CodeBoxes({
             ) : null}
             <div
               data-slot="code-box"
-              className={cn(
-                'flex h-11 min-w-0 max-w-10 flex-1 items-center justify-center rounded-md border border-input bg-transparent font-mono text-lg font-semibold shadow-xs transition-[color,box-shadow] dark:bg-input/30 sm:h-12 sm:text-xl',
-                position === active && 'border-ring ring-[3px] ring-ring/50'
-              )}
+              data-active={position === active}
+              className="flex h-11 min-w-0 max-w-10 flex-1 items-center justify-center rounded-md border border-input bg-transparent font-mono text-lg font-semibold shadow-xs transition-[color,box-shadow] data-[active=true]:border-ring data-[active=true]:ring-[3px] data-[active=true]:ring-ring/50 dark:bg-input/30 sm:h-12 sm:text-xl"
             >
               {value[position] ?? ''}
             </div>
@@ -75,8 +88,12 @@ export function CodeBoxes({
         id={id}
         aria-labelledby={labelledBy}
         value={value}
-        onChange={(event) => onChange(keep(event.target.value))}
+        onChange={(event) => {
+          setWholeSelected(false)
+          onChange(keep(event.target.value))
+        }}
         onPaste={pasteWholeCode}
+        onSelect={holdCaretAtEnd}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
         inputMode={inputMode}
