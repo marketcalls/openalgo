@@ -398,3 +398,59 @@ def test_signs_out_at_once_and_keeps_a_later_sign_in_when_revocation_completes(e
     revocation.reply(200, {})
     signing_out.result()
     assert oauth.access_token(KEY, RESOURCE) == "replacement-access"
+
+
+def refused(token: str = "old-access") -> Call:
+    return Call(lambda: oauth.token_refused(KEY, RESOURCE, token))
+
+
+RENEWED = {"access_token": "new-access", "refresh_token": "new-refresh", "expires_in": 3600}
+
+
+def test_two_refusals_of_one_token_share_one_renewal_and_keep_the_sign_in(
+    endpoint, outcomes
+) -> None:
+    oauth_store.put(KEY, record(endpoint, "old", expires_at=time.time() + 3600), fresh=True)
+    first = refused()
+    request = endpoint.next()
+    assert request.form["refresh_token"] == "old-refresh"
+    second = refused()
+    second.thread.join(0.5)
+    request.reply(200, RENEWED)
+    assert first.result() == "refreshed"
+    assert second.result() == "refreshed"
+    assert endpoint.idle()
+    assert oauth.auth_state(KEY, RESOURCE) == oauth.STATE_SIGNED_IN
+    assert oauth.access_token(KEY, RESOURCE) == "new-access"
+    assert outcomes == [oauth.REFRESHED]
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_a_refusal_after_a_renewal_that_failed_for_now_renews_again(
+    endpoint, outcomes, status: int
+) -> None:
+    oauth_store.put(KEY, record(endpoint, "old", expires_at=time.time() + 3600), fresh=True)
+    first = refused()
+    endpoint.next().reply(status, {"error": "temporarily_unavailable"})
+    assert first.result() == "unknown"
+    second = refused()
+    request = endpoint.next()
+    assert request.path == "/token"
+    assert request.form["refresh_token"] == "old-refresh"
+    request.reply(200, RENEWED)
+    assert second.result() == "refreshed"
+    assert oauth.auth_state(KEY, RESOURCE) == oauth.STATE_SIGNED_IN
+    assert outcomes == [oauth.UNREACHABLE, oauth.REFRESHED]
+
+
+def test_a_refusal_of_the_token_a_renewal_just_issued_ends_the_sign_in(endpoint) -> None:
+    oauth_store.put(KEY, record(endpoint, "old", expires_at=time.time() + 3600), fresh=True)
+    first = refused()
+    endpoint.next().reply(200, RENEWED)
+    assert first.result() == "refreshed"
+    again = refused("new-access")
+    revocation = endpoint.next()
+    assert revocation.path == "/revoke"
+    revocation.reply(200, {})
+    assert again.result() == "ended"
+    assert oauth.auth_state(KEY, RESOURCE) == oauth.STATE_NEEDS_SIGN_IN
