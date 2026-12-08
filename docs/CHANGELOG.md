@@ -22,6 +22,13 @@ fix, live in [docs/releases](releases/).
   Codex included. A chat whose own reasoning is on Auto uses it. Auto, shown
   before as "off", is the model's own setting.
 
+### Agent: a new chat starts on the model you last picked
+
+- **When no model is the default**, as when your only models are Claude Code
+  or Codex (an engine is never the default), a new chat now starts on the
+  model you last picked in the Agent chat instead of on "Select a model".
+  A default model, or a bot's own model, still comes first.
+
 ### Agent: talk to your bots from WhatsApp
 
 - **Turn on WhatsApp** in Agent settings, Chat apps, once your WhatsApp is
