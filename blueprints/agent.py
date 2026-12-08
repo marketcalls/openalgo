@@ -3183,6 +3183,7 @@ def delete_bot(bot_id: int):
             message or "Could not delete the bot", 404 if message == agent_db.BOT_NOT_FOUND else 500
         )
     agent_events.bots_changed()
+    agent_events.inbox_changed()
     return _ok({"message": "Bot deleted"})
 
 
@@ -3595,7 +3596,7 @@ def create_bot_routine(bot_ref: str):
         values = routines.checked(_routine_body(), creating=True)
     except routines.RoutineRefusal as refusal:
         return _error(str(refusal), 400)
-    made, message = agent_db.create_routine(username, bot_id, values)
+    made, message = agent_db.create_routine(username, bot_id, _typed_task(values))
     if made is None:
         return _error(message or "Could not store the routine", 400)
     agent_events.routines_changed()
@@ -3614,7 +3615,7 @@ def change_routine(routine_id: int):
         values = routines.checked(_routine_body(), creating=False)
     except routines.RoutineRefusal as refusal:
         return _error(str(refusal), 400)
-    changed, message = agent_db.update_routine(routine_id, username, values)
+    changed, message = agent_db.update_routine(routine_id, username, _typed_task(values))
     if changed is None:
         missing = message == agent_db.ROUTINE_NOT_FOUND
         return _error(message or "Could not change the routine", 404 if missing else 500)
@@ -3747,15 +3748,22 @@ def cancel_watch(conversation_id: int, watch_id: int):
 @check_session_validity
 @_api_limit
 def inbox_list():
-    """The trader's newest inbox lines, and how many of all are unread."""
+    """The trader's newest inbox lines, how many of all are unread, and the chats they are in."""
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
     listed = agent_db.inbox_of(username)
     if listed is None:
         return _error("Could not read the inbox", 500)
-    rows, unread = listed
-    return _ok({"data": {"rows": rows, "unread": unread}})
+    return _ok(
+        {
+            "data": {
+                "rows": listed.rows,
+                "unread": listed.unread,
+                "unread_chats": listed.unread_chats,
+            }
+        }
+    )
 
 
 def _line_ref(body: dict, key: str) -> tuple[int | None, bool]:
@@ -4290,6 +4298,7 @@ def delete_conversation(conversation_id: int):
         code = 404 if message == NOT_FOUND else 500
         return _error(message or "Could not delete the conversation", code)
     engine_chat.forget_conversation(conversation_id)
+    agent_events.inbox_changed()
     return _ok({"message": "Conversation deleted"})
 
 
@@ -4687,6 +4696,7 @@ def _start_server_turn(
     origin: str | None,
 ) -> Any:
     """Start a turn no request asked for: the streamed response, or the refusal."""
+    search_words = str(options.get("search_words") or "")
     body = {
         "message": message,
         "conversation_id": conversation_id,
@@ -4699,7 +4709,9 @@ def _start_server_turn(
         api_key, error = _preconditions_for(user_id, api_model=False)
         if error:
             return error
-        return _start_chat_turn(ticket, user_id, api_key, body, origin=origin)
+        return _start_chat_turn(
+            ticket, user_id, api_key, body, origin=origin, search_words=search_words
+        )
 
     return _with_stream_slot(start)
 
@@ -4714,8 +4726,9 @@ def start_unattended_turn(
     """Start a turn in ``user_id``'s chat with no page following it, as a check-back or a
     routine does.
 
-    ``options`` are the switches the turn asks for. Its message is stored with
-    ``origin``.
+    ``options`` are the switches the turn asks for, and its ``search_words``,
+    words the trader typed that its web searches are built from. Its message is
+    stored with ``origin``.
     """
     answer = _start_server_turn(user_id, conversation_id, message, options, origin)
     if isinstance(answer, Response) and answer.is_streamed:
@@ -5205,10 +5218,19 @@ def _last_typed_message(conversation_id: int) -> str:
     return next((_operator_message_of(row) for row in reversed(rows) if _typed(row)), "")
 
 
-def _operator_words(message: str, origin: str | None, conversation_id: int) -> str:
+def _operator_words(
+    message: str, origin: str | None, conversation_id: int, search_words: str = ""
+) -> str:
     """The operator's message for a turn's web search boundary: its own, or for a turn
-    the server opened, the last one they typed."""
-    return message if origin is None else _last_typed_message(conversation_id)
+    the server opened, the words it was started with, else the last one they typed."""
+    if origin is None:
+        return message
+    return search_words or _last_typed_message(conversation_id)
+
+
+def _typed_task(values: Mapping[str, Any]) -> dict[str, Any]:
+    """A routine's checked fields from the page, where the trader typed its task."""
+    return routines.with_search_words(values, str(values.get("task") or ""))
 
 
 def _operator_message_of(row: dict[str, Any]) -> str:
@@ -5232,6 +5254,7 @@ def _run_options_notice(
     files: list[dict[str, Any]] | None = None,
     *,
     paper: bool = False,
+    search_words: str = "",
 ) -> list[dict[str, Any]] | None:
     """Store what a turn was built with, beside the message that opened it.
 
@@ -5261,6 +5284,7 @@ def _run_options_notice(
         web_search: Whether this turn was allowed to reach the web.
         files: Attachment metadata, if the turn carried any.
         paper: Whether this turn's orders go to the sandbox.
+        search_words: The trader's words a server-opened turn searches with.
 
     Returns:
         The notices list, or None when the turn carried nothing worth
@@ -5277,6 +5301,8 @@ def _run_options_notice(
         entry["web_search"] = False
     if paper:
         entry["paper"] = True
+    if search_words:
+        entry["search_words"] = search_words
 
     notices: list[dict[str, Any]] = [entry] if len(entry) > 1 else []
     if files:
@@ -5292,6 +5318,7 @@ class _RunOptions:
     runtime_lines: tuple[str, ...] = ()
     web_search: bool = True
     paper: bool = False
+    search_words: str = ""
 
 
 def _run_options_of(row: dict[str, Any]) -> _RunOptions:
@@ -5324,11 +5351,13 @@ def _run_options_of(row: dict[str, Any]) -> _RunOptions:
             if isinstance(raw_lines, list)
             else []
         )
+        words = entry.get("search_words")
         return _RunOptions(
             effort or None,
             tuple(lines),
             entry.get("web_search") is not False,
             entry.get("paper") is True,
+            words[: routines.SEARCH_WORDS_CHARS] if isinstance(words, str) else "",
         )
     return _RunOptions()
 
@@ -5454,10 +5483,12 @@ def _start_chat_turn(
     body: dict,
     *,
     origin: str | None = None,
+    search_words: str = "",
 ):
     """Start one turn from a ``/chat/stream`` body: its SSE response, or an error response.
 
-    ``origin`` marks a message the server wrote, such as a check-back's.
+    ``origin`` marks a message the server wrote, such as a check-back's, and
+    ``search_words`` are what the trader typed that such a turn searches with.
     """
     message = str(body.get("message") or "").strip()
     if not message:
@@ -5545,7 +5576,7 @@ def _start_chat_turn(
             body,
             conversation_id,
             surface,
-            _operator_words(message, origin, conversation_id),
+            _operator_words(message, origin, conversation_id, search_words),
             viz_sink=viz_sink,
             web_search=web_search,
         ),
@@ -5604,6 +5635,7 @@ def _start_chat_turn(
                     web_search,
                     agent_attachments.stored_metadata(files),
                     paper=context.paper,
+                    search_words=search_words if origin is not None else "",
                 ),
             ),
         )
@@ -6480,13 +6512,15 @@ def _resume_paused_run(
             (
                 _operator_message_of(last_user)
                 if _typed(last_user)
-                else _last_typed_message(conversation_id)
+                else stored.search_words or _last_typed_message(conversation_id)
             ),
             viz_sink=viz_sink,
             web_search=web_search,
         ),
     )
-    context = replace(context, paper=context.paper or stored.paper)
+    context = replace(
+        context, paper=context.paper or stored.paper, turn_origin=last_user.get("origin")
+    )
     try:
         agent = builder.build_agent(
             context,

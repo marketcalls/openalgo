@@ -10,6 +10,7 @@ from services.agent import routine_schedule as schedules
 from services.agent.prompts import wrap_tool_result
 from services.agent.tools import ToolContext
 from services.agent.tools.base import OpenAlgoToolkit
+from services.agent.tools.websearch import operator_history, operator_message
 
 TOOL = "routine_manage"
 ACTIONS = ("list", "create", "change", "pause", "resume", "delete")
@@ -79,6 +80,11 @@ class RoutinesToolkit(OpenAlgoToolkit):
             return self._reply("You have no routines.")
         return self._reply("\n".join(self._line(routine) for routine in found))
 
+    def _with_search_words(self, values: dict[str, Any]) -> dict[str, Any]:
+        return routines.with_search_words(
+            values, operator_message(self.context), operator_history(self.context)
+        )
+
     def _create(self, name: str, task: str, schedule: dict[str, Any] | None) -> str:
         try:
             values = routines.checked(
@@ -92,7 +98,9 @@ class RoutinesToolkit(OpenAlgoToolkit):
             )
         except routines.RoutineRefusal as refusal:
             return self._reply(f"Not made. {refusal}")
-        made, error = agent_db.create_routine(str(self.user_id), self.bot_id, values)
+        made, error = agent_db.create_routine(
+            str(self.user_id), self.bot_id, self._with_search_words(values)
+        )
         if made is None:
             return self._reply(f"Not made. {error}")
         events.routines_changed()
@@ -123,7 +131,9 @@ class RoutinesToolkit(OpenAlgoToolkit):
             values = routines.checked(asked, creating=False)
         except routines.RoutineRefusal as refusal:
             return self._reply(f"Not changed. {refusal}")
-        changed, error = agent_db.update_routine(number, str(self.user_id), values)
+        changed, error = agent_db.update_routine(
+            number, str(self.user_id), self._with_search_words(values)
+        )
         if changed is None:
             return self._reply(f"Not changed. {error}")
         events.routines_changed()

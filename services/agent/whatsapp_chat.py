@@ -34,6 +34,10 @@ REPLY_DENY = "Reply deny."
 CANNOT_APPROVE = (
     "That one cannot be approved from WhatsApp. Reply deny, or answer it in the chat in OpenAlgo."
 )
+PART_LOST = (
+    "Part of this request did not reach you, so it cannot be approved from WhatsApp. "
+    "Reply deny, or answer it in the chat in OpenAlgo."
+)
 NOT_ON = "Your bots are not on WhatsApp. Turn them on in OpenAlgo: Agent, Settings, Chat apps."
 NEW_CHAT = "Your next message starts a new chat with {bot}."
 STOPPED = "Stopped."
@@ -84,12 +88,15 @@ def _keep_offer(owner: str, offer: _Offer) -> None:
         _offers.setdefault(owner, offer)
 
 
-def _send_to_self(text: str) -> None:
+def _send_to_self(text: str) -> bool:
+    """Whether WhatsApp took ``text``."""
     from services.whatsapp_bot_service import whatsapp_bot_service
 
     report = whatsapp_bot_service.send_sync(None, text)
     if report.get("failed"):
         logger.warning("An agent reply did not reach WhatsApp: %s", report["failed"])
+        return False
+    return True
 
 
 class WhatsAppMessenger:
@@ -98,7 +105,7 @@ class WhatsAppMessenger:
     The latest call it offers is the one a typed approve or deny answers.
     """
 
-    def __init__(self, owner: str, send: Callable[[str], None] = _send_to_self) -> None:
+    def __init__(self, owner: str, send: Callable[[str], bool] = _send_to_self) -> None:
         self.owner = owner
         self._send = send
 
@@ -110,8 +117,12 @@ class WhatsAppMessenger:
         """A linked device shows no typing, so the bot's answer is the only sign of it."""
 
     def ask(self, text: str, token: str, can_approve: bool) -> None:
+        reply = REPLY_EITHER if can_approve else REPLY_DENY
+        *before, last = chat_bridge.pieces(f"{text}\n\n{reply}", MESSAGE_CHARS) or [reply]
+        if not all(self._send(piece) for piece in before):
+            last, can_approve = PART_LOST, False
         _hold_offer(self.owner, _Offer(token, can_approve))
-        self.say(f"{text}\n\n{REPLY_EITHER if can_approve else REPLY_DENY}")
+        self._send(last)
 
 
 def is_command(text: str) -> bool:

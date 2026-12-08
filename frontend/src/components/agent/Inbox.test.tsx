@@ -28,7 +28,7 @@ function line(id: number, values: Partial<InboxLine> = {}): InboxLine {
 
 function inbox(rows: InboxLine[], unread = rows.filter((row) => !row.read_at).length) {
   return {
-    view: { rows, unread },
+    view: { rows, unread, unread_chats: [] },
     error: null,
     markRead: vi.fn(),
     clear: vi.fn(),

@@ -697,6 +697,87 @@ class TestTheBridge:
         ((text, _token, _can),) = app.asked
         assert '"arguments": {"text": "hi"}' in text
 
+    @pytest.mark.parametrize("engine", [False, True])
+    def test_a_connector_call_too_long_to_show_whole_is_approved_only_in_openalgo(
+        self, bridge: Any, engine: bool
+    ) -> None:
+        paired()
+        args = {"server": "desk", "tool": "post", "arguments": {"text": "x" * 2000}}
+        frame = (
+            {**ENGINE_ORDER, "kind": "connector", "tool": "post", "server": "desk", "args": args}
+            if engine
+            else {
+                **PAUSED_ORDER,
+                "requirements": [
+                    {
+                        "tool_call_id": "c1",
+                        "tool_name": "request_mcp_action",
+                        "args": args,
+                        "missing": [],
+                    }
+                ],
+            }
+        )
+        bridge.chunks = [data(frame)]
+        app = Messages()
+
+        chat_bridge.answer(account(), "Tell the desk", app)
+
+        ((text, _token, can_approve),) = app.asked
+        assert not can_approve
+        assert "too long to show here in full" in text and "x" * 1400 in text
+
+    def test_messages_sent_at_once_share_the_chat_the_first_opens(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paired()
+        opened_holding: list[bool] = []
+        create = agent_db.create_conversation
+
+        def opening(*args: Any, **kwargs: Any) -> Any:
+            opened_holding.append(chat_bridge._pointing.locked())
+            return create(*args, **kwargs)
+
+        monkeypatch.setattr(agent_db, "create_conversation", opening)
+        senders = [
+            threading.Thread(target=chat_bridge.answer, args=(account(), words, Messages()))
+            for words in ("first", "second", "third")
+        ]
+        for sender in senders:
+            sender.start()
+        for sender in senders:
+            sender.join(timeout=30)
+
+        assert opened_holding == [True]
+        assert len({chat for _user, chat, _words, _trading in bridge.started}) == 1
+
+    def test_a_message_sent_while_a_turn_is_starting_is_told_the_bot_is_busy(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paired()
+        starting = threading.Event()
+        release = threading.Event()
+        begin = chat_bridge._connection.start
+        assert begin is not None
+
+        def slow(*args: Any) -> FollowedTurn:
+            starting.set()
+            release.wait(timeout=30)
+            return begin(*args)
+
+        monkeypatch.setattr(chat_bridge._connection, "start", slow)
+        sender = threading.Thread(target=chat_bridge.answer, args=(account(), "first", Messages()))
+        sender.start()
+        assert starting.wait(timeout=30)
+        second = Messages()
+
+        chat_bridge.answer(account(), "second", second)
+        release.set()
+        sender.join(timeout=30)
+
+        assert second.said == [chat_bridge.BUSY]
+        assert [words for _user, _chat, words, _trading in bridge.started] == ["first"]
+
     def test_an_error_is_told(self, bridge: Any) -> None:
         paired()
         bridge.chunks = [data({"type": "error", "message": "The model is unavailable."}), DONE]
@@ -899,6 +980,11 @@ class TestTheResumeClaim:
         )
         agent_stream.release_resume("run-stale")
 
+    def test_two_claims_at_one_clock_reading_are_one_claim(self) -> None:
+        assert agent_stream.claim_resume("run-same", now=5.0)
+        assert not agent_stream.claim_resume("run-same", now=5.0)
+        agent_stream.release_resume("run-same")
+
     def test_the_claim_is_given_back_when_the_resumed_stream_ends(self) -> None:
         assert agent_stream.claim_resume("run-ends")
 
@@ -1081,6 +1167,45 @@ class TestTelegramMessages:
             telegram_chat.NOT_PAIRED
         )
         assert telegram_chat.switch_reply("9", "9", "agent:bot:builtin") == telegram_chat.NOT_PAIRED
+
+    def test_a_long_offer_is_sent_whole_with_its_buttons_on_the_last_part(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        posted: list[tuple[str, dict[str, Any]]] = []
+        monkeypatch.setattr(telegram_chat, "_bot_token", lambda: "123:abc")
+        calls = "\n".join(f"Send this to a connector: {n} " + "z" * 1361 for n in range(4))
+        offer = chat_bridge.ASKS.format(what=calls)
+
+        telegram_chat.TelegramMessenger("42", telegram_api(posted)).ask(offer, "tok", True)
+
+        texts = [payload["text"] for _url, payload in posted]
+        assert len(texts) > 1 and all(len(text) <= telegram_chat.MESSAGE_CHARS for text in texts)
+        assert "\n".join(texts) == offer
+        assert [("reply_markup" in payload) for _url, payload in posted] == [False] * (
+            len(texts) - 1
+        ) + [True]
+
+    def test_a_long_offer_whose_part_did_not_arrive_offers_only_deny(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        posted: list[dict[str, Any]] = []
+
+        def busy_first(request: httpx.Request) -> httpx.Response:
+            posted.append(json.loads(request.content))
+            return httpx.Response(429 if len(posted) == 1 else 200, json={"ok": len(posted) > 1})
+
+        monkeypatch.setattr(telegram_chat, "_bot_token", lambda: "123:abc")
+        sender = telegram_chat.TelegramMessenger(
+            "42", httpx.Client(transport=httpx.MockTransport(busy_first))
+        )
+
+        sender.ask("y" * 9000, "tok", True)
+
+        assert len(posted) == 2
+        assert posted[1]["text"] == telegram_chat.PART_LOST
+        assert posted[1]["reply_markup"] == {
+            "inline_keyboard": [[{"text": "Deny", "callback_data": "agent:no:tok"}]]
+        }
 
     def test_the_messenger_offers_approve_and_deny(self, monkeypatch: pytest.MonkeyPatch) -> None:
         posted: list[tuple[str, dict[str, Any]]] = []

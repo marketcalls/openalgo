@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import threading
 from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -49,6 +50,10 @@ LACKS = (
     "Your bot asks to:\n{what}\n\nIt lacks {missing}, so it cannot be approved. "
     "Deny it, or answer it in the chat in OpenAlgo."
 )
+TOO_LONG = (
+    "Your bot asks to:\n{what}\n\nIt is too long to show here in full, so it cannot be "
+    "approved here. Deny it, or answer it in the chat in OpenAlgo."
+)
 APPROVED = "Approved. Your bot goes on."
 DENIED = "Denied. Your bot is told."
 ENDED = "That request has ended, or was answered already."
@@ -64,7 +69,11 @@ class Messenger(Protocol):
         """Show the trader the bot is working, for the next few seconds."""
 
     def ask(self, text: str, token: str, can_approve: bool) -> None:
-        """Send ``text`` with Deny, and Approve when ``can_approve``, both carrying ``token``."""
+        """Send all of ``text``, in parts when it is long, then Deny, and Approve when
+        ``can_approve``, both carrying ``token``.
+
+        SECURITY: Approve approves every call ``text`` names, so no part of it is cut.
+        """
 
 
 @dataclass(frozen=True)
@@ -156,75 +165,103 @@ def question_lines(frame: dict[str, Any]) -> str:
     return "\n".join(line for line in lines if line)
 
 
-def _shown_args(args: Any) -> str:
+@dataclass(frozen=True)
+class Shown:
+    """What a waiting call says to the trader, and whether that is all of it."""
+
+    text: str
+    whole: bool = True
+
+
+def _shown_args(args: Any) -> Shown:
     text = json.dumps(args, ensure_ascii=False, default=str)
-    return text if len(text) <= ARGS_CHARS else f"{text[:ARGS_CHARS]}..."
+    if len(text) <= ARGS_CHARS:
+        return Shown(text)
+    return Shown(f"{text[:ARGS_CHARS]}...", whole=False)
 
 
-def _call_line(tool: str, args: dict[str, Any]) -> str:
+def _call_line(tool: str, args: dict[str, Any]) -> Shown:
     if tool == MCP_ACTION_TOOL:
-        return f"Send this to a connector: {_shown_args(args)}"
-    return engine_approvals.order_summary(tool, args)
+        shown = _shown_args(args)
+        return Shown(f"Send this to a connector: {shown.text}", shown.whole)
+    return Shown(engine_approvals.order_summary(tool, args))
 
 
-def waiting_of(frame: dict[str, Any], turn: Turn) -> tuple[Waiting, list[str]]:
-    """A ``confirm`` or ``engine_request`` frame as a call held for buttons, and what it lacks."""
+@dataclass(frozen=True)
+class Offer:
+    """A call held for buttons, what it lacks, and whether all of it could be shown."""
+
+    waiting: Waiting
+    missing: list[str]
+    whole: bool
+
+    def text(self) -> str:
+        if self.missing:
+            return LACKS.format(what=self.waiting.text, missing=", ".join(self.missing))
+        if not self.whole:
+            return TOO_LONG.format(what=self.waiting.text)
+        return ASKS.format(what=self.waiting.text)
+
+
+def offer_of(frame: dict[str, Any], turn: Turn) -> Offer:
+    """A ``confirm`` or ``engine_request`` frame as a call held for buttons.
+
+    SECURITY: a call is approved here only when every argument it sends was
+    shown, so an argument past :data:`ARGS_CHARS` is approved in OpenAlgo only.
+    """
     run_id = str(frame.get("run_id") or "")
     if frame.get("type") == "engine_request":
-        what = str(
-            frame.get("summary") or engine_approvals.order_summary(str(frame.get("tool")), {})
+        shown = Shown(
+            str(frame.get("summary") or engine_approvals.order_summary(str(frame.get("tool")), {}))
         )
         if frame.get("kind") == "connector":
-            what = f"{what}\n{_shown_args(frame.get('args') or {})}"
+            args = _shown_args(frame.get("args") or {})
+            shown = Shown(f"{shown.text}\n{args.text}", args.whole)
         if frame.get("paper"):
-            what = f"{what} (paper)"
+            shown = Shown(f"{shown.text} (paper)", shown.whole)
         missing = [str(name) for name in frame.get("missing") or ()]
-        return (
+        return Offer(
             Waiting(
                 turn.user_id,
                 turn.conversation_id,
                 run_id,
-                what,
-                not missing,
+                shown.text,
+                not missing and shown.whole,
                 turn.trading,
                 request_id=str(frame.get("request_id") or ""),
             ),
             missing,
+            shown.whole,
         )
     asked = [item for item in frame.get("requirements") or () if isinstance(item, dict)]
     missing = [str(name) for item in asked for name in item.get("missing") or ()]
-    what = "\n".join(
-        _call_line(str(item.get("tool_name") or ""), item.get("args") or {}) for item in asked
-    )
+    lines = [_call_line(str(item.get("tool_name") or ""), item.get("args") or {}) for item in asked]
+    whole = all(line.whole for line in lines)
     calls = tuple(
         (str(item.get("tool_call_id") or item.get("id") or ""), str(item.get("tool_name") or ""))
         for item in asked
     )
-    return (
+    return Offer(
         Waiting(
             turn.user_id,
             turn.conversation_id,
             run_id,
-            what or "Run a call.",
-            bool(calls) and not missing,
+            "\n".join(line.text for line in lines) or "Run a call.",
+            bool(calls) and not missing and whole,
             turn.trading,
             session_id=str(frame.get("session_id") or ""),
             calls=calls,
         ),
         missing,
+        whole,
     )
 
 
 def offer(frame: dict[str, Any], turn: Turn, messenger: Messenger) -> None:
     """Hold a waiting call and send it to the trader with its buttons."""
-    waiting, missing = waiting_of(frame, turn)
-    token = channel_approvals.hold(waiting)
-    text = (
-        LACKS.format(what=waiting.text, missing=", ".join(missing))
-        if missing
-        else ASKS.format(what=waiting.text)
-    )
-    messenger.ask(text, token, waiting.can_approve)
+    held = offer_of(frame, turn)
+    token = channel_approvals.hold(held.waiting)
+    messenger.ask(held.text(), token, held.waiting.can_approve)
 
 
 def read(frames: Iterable[dict[str, Any]], messenger: Messenger, turn: Turn) -> Reading:
@@ -298,6 +335,46 @@ def follow(followed: FollowedTurn, messenger: Messenger, turn: Turn) -> None:
         messenger.say(said)
 
 
+_pointing = threading.Lock()
+
+
+def _turn_of(account: ChannelAccount, words: str) -> Turn | None:
+    """The paired account's turn; None when it is not paired.
+
+    One message at a time reads the pairing and opens its chat, so messages
+    sent at once all go to the one chat the first of them opened.
+    """
+    with _pointing:
+        link = agent_db.channel_link(account.kind, account.external_id, account.chat_id)
+        if link is None:
+            return None
+        return Turn(str(link["user_id"]), chat_for(link, words), bool(link.get("trading")))
+
+
+_starting: set[int] = set()
+_starting_guard = threading.Lock()
+
+
+@contextmanager
+def _starting_in(conversation_id: int) -> Iterator[bool]:
+    """Whether this message may start the chat's turn: False while another is starting one.
+
+    The claim lasts until the turn is registered as live, so a message sent
+    while another is still starting is told the bot is busy instead of
+    starting a second turn in the same chat.
+    """
+    with _starting_guard:
+        mine = conversation_id not in _starting
+        if mine:
+            _starting.add(conversation_id)
+    try:
+        yield mine
+    finally:
+        if mine:
+            with _starting_guard:
+                _starting.discard(conversation_id)
+
+
 def answer(account: ChannelAccount, words: str, messenger: Messenger) -> None:
     """Answer one message from ``account``; a message from an account not paired is ignored.
 
@@ -308,14 +385,18 @@ def answer(account: ChannelAccount, words: str, messenger: Messenger) -> None:
         messenger.say(NOT_CONNECTED)
         return
     try:
-        link = agent_db.channel_link(account.kind, account.external_id, account.chat_id)
-        if link is None:
+        turn = _turn_of(account, words)
+        if turn is None:
             return
-        turn = Turn(str(link["user_id"]), chat_for(link, words), bool(link.get("trading")))
-        if live_turns.busy(turn.conversation_id, turn.user_id):
+        with _starting_in(turn.conversation_id) as mine:
+            followed = (
+                start(turn.user_id, turn.conversation_id, words, turn.trading)
+                if mine and not live_turns.busy(turn.conversation_id, turn.user_id)
+                else None
+            )
+        if followed is None:
             messenger.say(BUSY)
             return
-        followed = start(turn.user_id, turn.conversation_id, words, turn.trading)
     except Exception:
         logger.exception("Could not start a turn from %s", account.kind)
         messenger.say(FAILED)

@@ -203,8 +203,14 @@ def link() -> dict[str, Any]:
     return found
 
 
-def messenger(sent: list[str]) -> whatsapp_chat.WhatsAppMessenger:
-    return whatsapp_chat.WhatsAppMessenger(USER, send=sent.append)
+def messenger(sent: list[str], *, refused: int = 0) -> whatsapp_chat.WhatsAppMessenger:
+    """A messenger whose first ``refused`` sends do not arrive."""
+
+    def send(text: str) -> bool:
+        sent.append(text)
+        return len(sent) > refused
+
+    return whatsapp_chat.WhatsAppMessenger(USER, send=send)
 
 
 class TestTalkingFromWhatsApp:
@@ -289,6 +295,28 @@ class TestApprovingFromWhatsApp:
         wait_until(lambda: chat_bridge.DENIED in sent)
         assert sent[0].endswith(whatsapp_chat.REPLY_DENY)
         assert sent[1] == whatsapp_chat.CANNOT_APPROVE
+        assert answered == [False]
+
+    def test_a_long_call_whose_part_did_not_arrive_can_only_be_denied(
+        self, bridge: Any, offers: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        turned_on()
+        answered: list[bool] = []
+        monkeypatch.setattr(
+            chat_bridge.engine_approvals,
+            "answer",
+            lambda *_args, user_id, allow: answered.append(allow),
+        )
+        sent: list[str] = []
+        long_order = {**chat_tests.ENGINE_ORDER, "summary": "Buy SBIN. " + "z" * 5000}
+        chat_bridge.offer(long_order, chat_bridge.Turn(USER, 7, True), messenger(sent, refused=1))
+
+        assert sent[-1] == whatsapp_chat.PART_LOST
+        whatsapp_chat.on_self_chat(USER, "approve", messenger(sent))
+        whatsapp_chat.on_self_chat(USER, "deny", messenger(sent))
+
+        wait_until(lambda: chat_bridge.DENIED in sent)
+        assert whatsapp_chat.CANNOT_APPROVE in sent
         assert answered == [False]
 
     def test_approve_with_nothing_offered_is_words_for_the_bot(

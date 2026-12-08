@@ -432,6 +432,24 @@ class TestUnattendedTurn:
         assert "Watch NIFTY 24000" in history
         assert "model" not in history
 
+    def test_a_routine_s_run_searches_with_the_words_it_was_started_with(
+        self, unattended: Any
+    ) -> None:
+        chat = conversation()
+
+        agent_routes.start_unattended_turn(
+            USER,
+            chat,
+            "[Routine] News. Task: model-written-words",
+            {"search_words": "Read SBIN news"},
+            "routine",
+        )
+        unattended.release.set()
+
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
+        ((asked, _kwargs),) = unattended.built
+        assert asked.extras["user_message"] == "Read SBIN news"
+
     def test_a_message_from_nobody_known_is_refused(self, store: None) -> None:
         stored_row, failure = agent_db.add_message(conversation(), "user", "x", origin="robot")
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 import threading
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -55,7 +56,7 @@ class OrderState:
 
 
 #: Reads one order of a trader's; None when it is not in today's book.
-StateReader = Callable[[str, str], OrderState | None]
+StateReader = Callable[[agent_db.WatchedOrder], OrderState | None]
 
 
 def status_of(value: object) -> str:
@@ -130,11 +131,11 @@ def outcome(state: OrderState) -> str:
     return state.status
 
 
-def fire_note(orderid: str, state: OrderState, note: str) -> str:
-    """What the fired watch's turn opens with, after its marker."""
+def fire_words(orderid: str, state: OrderState) -> str:
+    """What the watch saw, which its turn's opening puts before the trader's note."""
     text = describe(orderid, state)
     head = _one_line(f"{text[0].upper()}{text[1:]} is {outcome(state)}", HEAD_CHARS)
-    return f"{head}. You watched it for: {note}"
+    return f"{head}. You watched it for"
 
 
 _remembered: OrderedDict[tuple[str, str], OrderState] = OrderedDict()
@@ -163,9 +164,8 @@ def settle(user_id: str, orderid: str, state: OrderState, now: datetime | None =
     moment = now or check_backs.utcnow()
     fired = 0
     for watch in agent_db.order_watches(user_id, orderid, moment):
-        note = fire_note(orderid, state, watch.note)
         price = state.average_price if state.average_price > 0 else None
-        if agent_db.fire_watch(watch.id, price, moment, note) is None:
+        if agent_db.fire_watch(watch.id, price, moment, fire_words(orderid, state)) is None:
             continue
         fired += 1
         events.watches_changed(watch.conversation_id)
@@ -223,14 +223,14 @@ def reconcile(read_state: StateReader, now: datetime | None = None) -> int:
     """Settle the watches on orders that ended while OpenAlgo was not running."""
     moment = now or check_backs.utcnow()
     fired = 0
-    for user_id, orderid in agent_db.watched_orders(moment):
+    for order in agent_db.watched_orders(moment):
         try:
-            state = read_state(user_id, orderid)
+            state = read_state(order)
         except Exception:
             logger.exception("Could not read one watched order")
             continue
         if state is not None:
-            fired += settle(user_id, orderid, state, moment)
+            fired += settle(order.user_id, order.orderid, state, moment)
     return fired
 
 
@@ -247,16 +247,25 @@ def order_of(response: object) -> Mapping[str, Any] | None:
     return data if isinstance(data, Mapping) else None
 
 
-def read_state(user_id: str, orderid: str) -> OrderState | None:
-    """The trader's order as the broker reports it now; None when it cannot say."""
+def read_state(watched: agent_db.WatchedOrder) -> OrderState | None:
+    """The trader's order as the book it was read from reports it now; None when it cannot say.
+
+    A paper order is read from the sandbox whatever the platform's mode. A live
+    order is not read while the platform is in analyze mode, where the lookup
+    reaches the sandbox: its watch waits for the order's update or the next start.
+    """
     from database.auth_db import get_api_key_for_tradingview
+    from database.settings_db import get_analyze_mode, paper_trading
     from services.orderstatus_service import get_order_status
 
-    api_key = get_api_key_for_tradingview(user_id)
+    if not watched.paper and get_analyze_mode():
+        return None
+    api_key = get_api_key_for_tradingview(watched.user_id)
     if not api_key:
         return None
-    ok, response, _status = get_order_status(
-        {"orderid": orderid, "strategy": ASSISTANT_NAME}, api_key=api_key
-    )
+    with paper_trading() if watched.paper else nullcontext():
+        ok, response, _status = get_order_status(
+            {"orderid": watched.orderid, "strategy": ASSISTANT_NAME}, api_key=api_key
+        )
     order = order_of(response) if ok else None
     return state_of_order(order) if order is not None else None

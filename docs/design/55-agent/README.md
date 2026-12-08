@@ -279,14 +279,14 @@ Deleting the chat or the bot deletes its rows. See **Check-backs**.
 
 One price or order a bot watches in a chat: `user_id`, `bot_id`,
 `conversation_id` (indexed), `symbol`, `exchange`, `orderid` (indexed; set
-on an order watch only), `condition` (`above` or `below`, met at the level
-itself; `order` on an order watch), `level` (0 on an order watch), `note`
-(at most 250 characters, so a fired watch's opening fits its check-back),
-`status` (`watching`,
-`fired`, `expired` or `cancelled`; indexed), `set_price` (when it was set),
-`last_price` and `checked_at`, `fired_price`, `expires_at` (UTC), `options`,
-`created_at`, `ended_at`. Deleting the chat or the bot deletes its rows. See
-**Watches**.
+on an order watch only), `paper` (the order was read from the sandbox),
+`condition` (`above` or `below`, met at the level
+itself; `order` on an order watch), `level` (0 on an order watch), `note`,
+`status` (`watching`, `fired`, `expired` or `cancelled`; indexed), `set_price` (when it was set),
+`last_price` and `checked_at`, `fired_price` and `fired_words` (what it saw,
+which its turn's opening puts before the whole `note`), `expires_at` (UTC),
+`options`, `created_at`, `ended_at`. Deleting the chat or the bot deletes its
+rows. See **Watches**.
 
 ### `ag_inbox`
 
@@ -311,7 +311,8 @@ pairing again replaces either. Deleting the bot or the chat clears them. See
 ### `ag_routine`
 
 One task a bot does on a schedule: `user_id` (indexed), `bot_id` (null: the
-built-in bot), `name`, `task`, `schedule` (JSON: `kind` `once`, `daily` or
+built-in bot), `name`, `task`, `search_words` (what the trader typed that its
+runs search with), `schedule` (JSON: `kind` `once`, `daily` or
 `interval`, `at`, `days`, `every_minutes`, `until`, `trading_days`), `enabled`,
 `options` (`web_search`, `trading_enabled`), `failures` (runs in a row that
 could not start) and `failed_at`, `created_at`, `updated_at`. Deleting the bot
@@ -3318,6 +3319,10 @@ bot back (`services/agent/order_watches.py`).
   set is caught by one side; firing claims the row, so never both.
 - **At start**: the clock reads each watched order once and fires the ones
   that ended while OpenAlgo was not running. Nothing else polls the broker.
+  An order is read from the book the tool found it in: a paper bot's order
+  from the sandbox whatever the platform's mode, and a live order not at all
+  while the platform is in analyze mode, where its watch waits for the
+  order's update or the next start.
 
 | method | path | purpose |
 | --- | --- | --- |
@@ -3347,11 +3352,12 @@ What the bots did with nobody watching (`services/agent/inbox.py`).
   and opens the list, newest first: the bot, "Waits on you" or "Could not
   start", the subject, the text and when. A line opens its chat; Mark all read
   and Clear. The chat on screen has its lines marked read, the moment one
-  arrives too. Each `agent_inbox` event reads the list again.
+  arrives too, by the list's `unread_chats`, which names every chat with an
+  unread line, listed or not. Each `agent_inbox` event reads the list again.
 
 | method | path | purpose |
 | --- | --- | --- |
-| GET | `/inbox` | the newest 100 lines and how many of all are unread |
+| GET | `/inbox` | the newest 100 lines, how many of all are unread, and `unread_chats` |
 | POST | `/inbox/read` | mark read one line (`id`), a chat's (`conversation_id`), or with neither, every line |
 | DELETE | `/inbox/<id>` | remove one line; 404 when it is not the trader's |
 
@@ -3363,7 +3369,8 @@ A bot does a task on a schedule, each run in a new chat of its own
 
 - **The schedule**, all in IST: `once` at `YYYY-MM-DD HH:MM` (a time ahead);
   `daily` at `HH:MM` on chosen weekdays; `interval` every 5 to 720 minutes from
-  `at` to `until` on chosen weekdays. `trading_days` skips the days NSE is
+  `at` to `until` on chosen weekdays. Weekdays left out mean Monday to Friday;
+  an empty choice is refused. `trading_days` skips the days NSE is
   closed, read from the market calendar (a failed read counts as open).
 - **The clock** (the check-backs' loop, every 15 seconds) finds each enabled
   routine's newest due time after its last run and after it was made. The
@@ -3383,7 +3390,13 @@ A bot does a task on a schedule, each run in a new chat of its own
 - **What a run may do**: its `options` set the turn's web search and trading
   switches, and an order it proposes waits for the trader's approval like any
   other. A run cannot set check-backs or change routines: the tools refuse when
-  `ToolContext.turn_origin` says the server started the turn.
+  `ToolContext.turn_origin` says the server started the turn, and an approval
+  resumes the turn with the origin of the message that opened it.
+- **What a run searches with**: web search builds every query from words the
+  trader typed, and a run's chat has none, so a routine keeps its own
+  `search_words`: the task typed on the Routines page, or the trader's messages
+  in the chat where a bot set the task, never a task the model wrote. The run's
+  first message stores them, so an approval resumes with the same words.
 - **The tool**: `routine_manage(action, routine, name, task, schedule)` makes,
   changes, pauses, resumes, lists and deletes the routines of the bot the chat
   runs as, at the trader's request in a chat.
@@ -3485,7 +3498,7 @@ route stays the one source of truth and nothing sensitive crosses the socket.
 | `agent_bots` | `{}` | a bot is made, changed, archived or deleted, or a bot renames itself | `/bots` and each bot's history |
 | `agent_check_backs` | `{conversation_id}` | a check-back there is set, cancelled, started or failed | that chat's check-backs |
 | `agent_watches` | `{conversation_id}` | a watch there is set, stopped, fired or ends unmet | that chat's watches |
-| `agent_inbox` | `{}` | a line reaches the inbox, or lines are read or cleared | the inbox |
+| `agent_inbox` | `{}` | a line reaches the inbox, lines are read or cleared, or a chat or a bot is deleted with its lines | the inbox |
 | `agent_channels` | `{}` | a chat app is paired, turned on or off, or its trading switch changes | the Chat apps settings |
 | `agent_routines` | `{}` | a routine is made, changed or deleted, or a run starts, fails, is missed or skipped | every bot's routines |
 
