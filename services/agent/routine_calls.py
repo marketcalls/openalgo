@@ -100,10 +100,11 @@ def _admit(
         return Admission("duplicate", earlier)
     if agent_db.called_runs_since(routine.id, now - agent_db.CALL_LIMIT_WINDOW) >= RUNS_PER_HOUR:
         return _skip(routine, source, now, LIMITED)
-    answering = routine.last_chat is not None and live_turns.busy(
-        routine.last_chat, routine.user_id
-    )
-    if answering or agent_db.routine_run_open(routine.id):
+    if agent_db.routine_run_open(routine.id):
+        return _skip(routine, source, now, BUSY)
+    # Read after the open runs: a run leaves them only once its chat answers.
+    last_chat = agent_db.routine_last_chat(routine.id)
+    if last_chat is not None and live_turns.busy(last_chat, routine.user_id):
         return _skip(routine, source, now, BUSY)
     run_id = agent_db.claim_routine_run(
         routine.id,

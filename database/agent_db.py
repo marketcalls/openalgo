@@ -4820,8 +4820,6 @@ class CalledRoutine:
     trigger: str
     event: dict[str, Any]
     enabled: bool
-    #: The chat of its newest run that started, to keep two from overlapping.
-    last_chat: int | None
 
 
 def _called(row: AgRoutine) -> CalledRoutine:
@@ -4834,8 +4832,17 @@ def _called(row: AgRoutine) -> CalledRoutine:
         trigger=row.trigger or "schedule",
         event=dict(row.event or {}),
         enabled=bool(row.enabled),
-        last_chat=_last_chat(row.id),
     )
+
+
+def routine_last_chat(routine_id: int) -> int | None:
+    """The chat of a routine's newest run that started, read now."""
+    try:
+        return _last_chat(routine_id)
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the last chat of routine %s", routine_id)
+        return None
 
 
 def routine_by_webhook(digest: str) -> CalledRoutine | None:

@@ -552,6 +552,22 @@ class TestWaitingRuns:
         assert statuses.count("started") == 2
         assert "waiting" not in statuses
 
+    def test_a_delivery_read_before_the_last_run_started_finds_it_answering(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        routine, _ = made("event", event={"on": "order_rejected"})
+        (read_early,) = agent_db.event_routines(USER, "order_rejected")
+        routine_calls.on_event(rejected(orderid="A1"))
+        routine_calls.start_waiting(Starter())
+        monkeypatch.setattr(live_turns, "busy", lambda *_args: True)
+
+        admission = routine_calls.admit(
+            read_early, "event", "order_rejected:A2", "", routines.utcnow()
+        )
+
+        assert (admission.status, admission.reason) == ("skipped", routine_calls.BUSY)
+        assert [run["status"] for run in runs(routine)] == ["skipped", "started"]
+
     def test_deliveries_at_once_admit_one_run(self, monkeypatch: pytest.MonkeyPatch) -> None:
         routine, _ = made("event", event={"on": "order_rejected"})
         open_now = agent_db.routine_run_open
