@@ -86,6 +86,10 @@ export interface ScalpingOrderResponse {
   status: string
   orderid?: string
   message?: string
+  // 'semi_auto' with a pending_order_id marks an order queued in Action Center
+  // rather than sent; such an answer is not a placed order.
+  mode?: string
+  pending_order_id?: number
 }
 
 // Stop-loss / trailing-SL state persisted per (symbol, exchange, product) leg.

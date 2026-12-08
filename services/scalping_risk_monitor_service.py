@@ -14,8 +14,11 @@ the engine server-side and is fully event-driven — there is NO polling:
     'scalping_sl_update' event, so the UI is event-driven too (no interval polling).
 
 On breach the monitor fires a freeze-safe, whole-lot risk-reducing exit
-(blueprints.scalping._reducing_exit) sized to the CURRENT live position, then
-clears the SL only on a confirmed exit.
+(blueprints.scalping._reducing_exit) sized to the CURRENT live position. The
+exit goes through services.scalping_order_service to the stop's own recorded
+mode (Sandbox or Live), never to the Action Center queue, and the SL is
+cleared only when every exit order came back confirmed with an order id. A
+failed, refused or unconfirmed exit keeps the SL, and the next tick retries.
 
 FD / thread hygiene:
   * One shared WebSocket connection via the websocket_client singleton (subscribe
@@ -507,7 +510,7 @@ class ScalpingRiskMonitor:
         product = state["product"]
         try:
             # Guard the detection->exit race: only act if the GLOBAL mode still matches
-            # this SL's mode. Exit routing (place_order/positionbook) follows the live
+            # this SL's mode. The positionbook read follows the live
             # get_analyze_mode(); if the user toggled analyze/live since detection, this
             # SL now belongs to the other mode — skip (don't clear) so we never act on,
             # or wrongly clear, the wrong mode's position. It'll be re-evaluated on a
@@ -522,6 +525,16 @@ class ScalpingRiskMonitor:
                     cur_mode,
                 )
                 return
+            # The pipe the exit goes to: the stop's own recorded mode, else the
+            # current one. Unknown means the exit cannot be sent to the right
+            # place, so the stop is kept and the next tick retries.
+            pipe = sl_mode or cur_mode
+            if pipe is None:
+                logger.error(
+                    "Scalping auto-exit for %s: trading mode unknown — still OPEN, will retry",
+                    symbol,
+                )
+                return
             auth = self._resolve_auth()
             if auth is None:
                 logger.error(
@@ -530,6 +543,14 @@ class ScalpingRiskMonitor:
                 return
             exit_api_key, auth_token, broker = auth
             net_qty = self._live_net_qty(symbol, exchange, product, exit_api_key, auth_token, broker)
+            # The position book follows the analyzer toggle at the time it reads;
+            # if the toggle moved, that quantity belongs to the other mode's book.
+            if self._mode() != pipe:
+                logger.info(
+                    "Scalping auto-exit for %s skipped — mode changed while reading positions",
+                    symbol,
+                )
+                return
             mode = state.get("mode")
             if net_qty == 0:
                 self._clear_state(key, symbol, exchange, product, mode)
@@ -539,11 +560,14 @@ class ScalpingRiskMonitor:
             action = "SELL" if net_qty > 0 else "BUY"
             qty = abs(net_qty)
             from blueprints.scalping import _reducing_exit
+            from services.scalping_order_service import is_confirmed
 
             ok, resp, _code = _reducing_exit(
-                symbol, exchange, product, action, qty, auth_token, broker, exit_api_key
+                symbol, exchange, product, action, qty, exit_api_key, pipe
             )
-            if ok:
+            # Cleared only on an order confirmed with an order id: a failed or
+            # unconfirmed exit leaves the position open, so the stop stays.
+            if is_confirmed(ok, resp):
                 self._clear_state(key, symbol, exchange, product, mode)
                 logger.info(
                     "Scalping auto-exit (%s) %s %s %d @~%.2f",
@@ -696,13 +720,14 @@ class ScalpingRiskMonitor:
             self._remove_session("database.user_db")
 
     def _resolve_auth(self):
-        """Resolve (api_key, auth_token, broker) for positionbook + exits.
+        """Resolve (api_key, auth_token, broker) for the positionbook read and exits.
 
-        Pass the api_key ONLY (auth_token/broker None) and let the service layer
-        route by mode — sandbox in analyze mode, live otherwise. Required because
-        place_order validates a mandatory `apikey` regardless of auth path, and
-        get_positionbook routes by param presence (auth_token+broker would force
-        the live book and hide sandbox positions). Returns None if no api_key.
+        Returns the api_key ONLY (auth_token/broker None). The positionbook read
+        passes it alone and lets the service layer route by mode (auth_token +
+        broker would force the live book and hide sandbox positions). Exits pass
+        the api_key to services.scalping_order_service, which sends to the stop's
+        recorded mode and resolves the broker session itself, per order.
+        Returns None if no api_key.
         """
         from database.auth_db import get_api_key_for_tradingview
         from database.user_db import find_user_by_username

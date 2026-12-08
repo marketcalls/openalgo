@@ -170,6 +170,42 @@ fix, live in [docs/releases](releases/).
   Codex included. A chat whose own reasoning is on Auto uses it. Auto, shown
   before as "off", is the model's own setting.
 
+### Scalping Terminal: stop exits are sent, not queued, in Semi-Auto order mode
+
+- **What was wrong.** With your API key in Semi-Auto (Action Center) order
+  mode, every Scalping Terminal order was queued for approval: entries,
+  Close, Close All, and the stop-loss, target and trailing exits. A queued
+  stop exit was read as a completed exit, so the stop was removed while the
+  position stayed open with nothing protecting it. The terminal also offered
+  to edit a stop for an entry that had only been queued.
+- **Now** every Scalping Terminal order is sent directly: to the broker in
+  Live, to the sandbox in Analyzer mode. Orders from every other source
+  (REST API, TradingView, ChartInk, Flow, MCP, the agent) are still queued in
+  Semi-Auto exactly as before.
+- **Each order goes to the mode it was decided in.** A request reads Live or
+  Sandbox once; a stop exit goes to the mode the stop was saved in, whatever
+  the Analyzer toggle says by the time it fires. If the mode changes while
+  the exit reads your positions, the stop is kept and retried.
+- **An order counts only with an order ID.** A stop is removed, a position
+  counted as closed, and an entry tracked or given its predefined stop only
+  when the order came back with an order ID. A refused exit keeps the stop
+  and is retried on the next tick. A large exit sent in freeze-sized parts
+  counts only when every part is confirmed; if one is refused, the message
+  says how much was sent and how much is still open, and the retry sends only
+  what is left.
+- **Close All now reports failures.** It used to report success even when an
+  exit was refused. It now answers "Closed N of M. Still open: ..." and shows
+  that message in Analyzer mode too. It refuses without closing anything if
+  Live or Sandbox changes while it reads your positions.
+- **Live orders need a broker session.** With no broker session, a Live
+  scalping order is refused with "Broker session is not available or has
+  expired. Log in to your broker again."
+- **Not fixed here.** The shared split order service, which the terminal no
+  longer uses but the REST API still does, can report a split order as a
+  success when some of its child orders failed. And a position book read that
+  fails during a stop exit is still taken as a flat position, which removes
+  the stop. Both are separate issues.
+
 ### Agent: a new chat starts on the model you last picked
 
 - **When no model is the default**, as when your only models are Claude Code

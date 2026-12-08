@@ -568,14 +568,15 @@ def _serialize_futures_contract(row):
 def _resolve_session_auth():
     """Return (auth_token, broker, api_key, error_response, status_code).
 
-    Resolves the api_key ONLY (auth_token/broker always None) and lets the service
-    layer route by mode: api_key alone → sandbox in analyze mode, live broker
-    otherwise — the same path the REST API and React dashboard use. We deliberately
-    do NOT pass auth_token + broker because:
-      - place_order requires `apikey` for validation regardless of auth path, so
-        omitting it (live mode) caused "Missing mandatory field(s): apikey";
-      - get_positionbook routes by param presence, so passing auth_token + broker
-        in analyze mode would read the LIVE book and miss sandbox positions.
+    Resolves the api_key ONLY (auth_token/broker always None). Reads (the position
+    book, cancel all) pass the api_key alone and let the service layer route by
+    mode: sandbox in analyze mode, live broker otherwise. Passing auth_token +
+    broker would make get_positionbook read the LIVE book in analyze mode and
+    miss sandbox positions.
+
+    Orders do not take that route: they go through services.scalping_order_service,
+    which sends to the pipe the route read once (never queued in Action Center)
+    and resolves the broker session itself, per order.
     """
     username = session.get("user")
     if not username:
@@ -679,11 +680,13 @@ def order():
             return jsonify({"status": "error", "message": qty_err}), 400
     # Equity (NSE/BSE) trades in whole shares; quantity bounds above are sufficient.
 
-    auth_token, broker, api_key, err, code = _resolve_session_auth()
+    _auth_token, _broker, api_key, err, code = _resolve_session_auth()
     if err:
         return jsonify(err), code
+    # Read once: the order is sent to this pipe and tracked under this mode.
+    mode = _current_mode()
 
-    from services.place_order_service import place_order
+    from services.scalping_order_service import is_confirmed, send_order
 
     order_data = {
         "strategy": SCALPING_STRATEGY,
@@ -708,29 +711,37 @@ def order():
         except (TypeError, ValueError):
             prefetched_quote = None
 
-    success, response, status_code = place_order(
-        order_data=order_data,
-        api_key=api_key,
-        auth_token=auth_token,
-        broker=broker,
-        prefetched_quote=prefetched_quote,
+    success, response, status_code = send_order(
+        order_data, api_key, mode, prefetched_quote=prefetched_quote
     )
     # Record this instrument in the scalping list so Close-All / the position book
     # stay scoped to the scalping strategy (broker positions carry no strategy tag).
-    if success:
+    if is_confirmed(success, response):
         from database.scalping_db import track_symbol
 
-        track_symbol(symbol, exchange, product, mode=_current_mode())
+        track_symbol(symbol, exchange, product, mode=mode)
     return jsonify(response), status_code
 
 
-def _reducing_exit(symbol, exchange, product, action, quantity, auth_token, broker, api_key):
+def _reducing_exit(
+    symbol: str,
+    exchange: str,
+    product: str,
+    action: str,
+    quantity: int,
+    api_key: str,
+    mode: str | None,
+) -> tuple[bool, dict, int]:
     """Freeze-safe, whole-lot risk-reducing exit. Returns (success, response, code).
 
     Bypasses the entry lot cap (a stop-loss / close must flatten any size), requires
     whole-lot quantities for derivatives, and splits into freeze-sized whole-lot
-    chunks so no single order exceeds the exchange freeze limit. Used by both
-    close_leg (single) and close_all (per scalping position).
+    chunks so no single order exceeds the exchange freeze limit. Used by close_leg,
+    close_all and the risk monitor's stop exits.
+
+    Sent through services.scalping_order_service to the pipe ``mode`` names
+    ('analyze' or 'live'), never queued in Action Center; success means every
+    order was confirmed with an order id.
     """
     split_chunk = 0  # max whole-lot quantity per order (0 => no chunking)
     if _is_derivative(exchange):
@@ -765,24 +776,7 @@ def _reducing_exit(symbol, exchange, product, action, quantity, auth_token, brok
             logger.warning(f"Scalping exit freeze lookup failed for {symbol}: {e}")
         split_chunk = freeze if freeze > 0 else MAX_LOTS * lotsize
 
-    if split_chunk and quantity > split_chunk:
-        from services.split_order_service import split_order
-
-        split_data = {
-            "strategy": SCALPING_STRATEGY,
-            "symbol": symbol,
-            "exchange": exchange,
-            "action": action,
-            "quantity": quantity,
-            "splitsize": split_chunk,
-            "pricetype": "MARKET",
-            "product": product,
-        }
-        return split_order(
-            split_data=split_data, api_key=api_key, auth_token=auth_token, broker=broker
-        )
-
-    from services.place_order_service import place_order
+    from services.scalping_order_service import send_exit
 
     order_data = {
         "strategy": SCALPING_STRATEGY,
@@ -793,9 +787,7 @@ def _reducing_exit(symbol, exchange, product, action, quantity, auth_token, brok
         "product": product,
         "quantity": quantity,
     }
-    return place_order(
-        order_data=order_data, api_key=api_key, auth_token=auth_token, broker=broker
-    )
+    return send_exit(order_data, api_key, mode, split_chunk)
 
 
 @scalping_bp.route("/scalping/api/close_leg", methods=["POST"])
@@ -827,12 +819,12 @@ def close_leg():
     if quantity > MAX_ORDER_QUANTITY:
         return jsonify({"status": "error", "message": "quantity exceeds the safety limit"}), 400
 
-    auth_token, broker, api_key, err, code = _resolve_session_auth()
+    _auth_token, _broker, api_key, err, code = _resolve_session_auth()
     if err:
         return jsonify(err), code
 
     success, response, status_code = _reducing_exit(
-        symbol, exchange, product, action, quantity, auth_token, broker, api_key
+        symbol, exchange, product, action, quantity, api_key, _current_mode()
     )
     return jsonify(response), status_code
 
@@ -846,14 +838,19 @@ def close_all():
     Scoped to instruments the scalping terminal has traded (the scalping list),
     NOT the whole account — and routed through the freeze-safe exit so large
     positions are split, unlike the shared close_position square-off.
+
+    The mode is read once and every exit goes to that pipe. Reports success only
+    when every open position's exit was confirmed; otherwise answers an error
+    naming the positions still open.
     """
     auth_token, broker, api_key, err, code = _resolve_session_auth()
     if err:
         return jsonify(err), code
+    mode = _current_mode()
 
     from database.scalping_db import get_tracked_symbols
 
-    tracked = get_tracked_symbols(mode=_current_mode())
+    tracked = get_tracked_symbols(mode=mode)
     if not tracked:
         return jsonify({"status": "success", "message": "No scalping positions to close", "results": []})
 
@@ -866,6 +863,16 @@ def close_all():
         return jsonify(
             {"status": "error", "message": f"Could not fetch positions to close: {msg}"}
         ), 502
+    # get_positionbook follows the analyzer toggle at the time it reads. If the
+    # toggle moved during the read, the quantities may be the other mode's book.
+    if _current_mode() != mode:
+        return jsonify(
+            {
+                "status": "error",
+                "message": "Live or Sandbox mode changed while positions were being read. "
+                "Nothing was closed. Press Close All again.",
+            }
+        ), 409
     positions = posresp.get("data") or []
     posmap = {}
     for p in positions:
@@ -875,27 +882,41 @@ def close_all():
         except (TypeError, ValueError):
             posmap[key] = 0
 
+    from services.scalping_order_service import is_confirmed
+
     results = []
     closed = 0
+    still_open = []
     for t in tracked:
         netqty = posmap.get((t["symbol"], t["exchange"].upper(), t["product"].upper()), 0)
         if netqty == 0:
             continue  # flat — nothing to close (kept in the list for realized P&L)
         exit_action = "SELL" if netqty > 0 else "BUY"
         ok2, resp2, _c = _reducing_exit(
-            t["symbol"], t["exchange"], t["product"], exit_action, abs(netqty),
-            auth_token, broker, api_key,
+            t["symbol"], t["exchange"], t["product"], exit_action, abs(netqty), api_key, mode
         )
+        confirmed = is_confirmed(ok2, resp2)
         results.append(
             {
                 "symbol": t["symbol"],
-                "status": "success" if ok2 else "error",
+                "status": "success" if confirmed else "error",
                 "message": resp2.get("message") if isinstance(resp2, dict) else None,
             }
         )
-        if ok2:
+        if confirmed:
             closed += 1
+        else:
+            still_open.append(t["symbol"])
 
+    if still_open:
+        attempted = closed + len(still_open)
+        return jsonify(
+            {
+                "status": "error",
+                "message": f"Closed {closed} of {attempted}. Still open: {', '.join(still_open)}",
+                "results": results,
+            }
+        )
     return jsonify(
         {"status": "success", "message": f"Closed {closed} scalping position(s)", "results": results}
     )

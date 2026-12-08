@@ -107,7 +107,14 @@ underlying — NFO→NIFTY, BFO→SENSEX, MCX→CRUDEOIL, CDS→USDINR.
   The React `useTrailingSL` hook is now **config + display only** (no executor) — exactly
   one engine, no double-exit.
 - **Freeze-safe exits** sized to the *current* live position via
-  `blueprints.scalping._reducing_exit`; SL cleared only on a confirmed exit.
+  `blueprints.scalping._reducing_exit`, sent through `services/scalping_order_service.py`
+  to the mode the SL was saved in (Sandbox or Live). The SL is cleared only when every
+  exit order comes back with an order ID; a refused or unconfirmed exit keeps the SL and
+  the next tick retries.
+- **Never queued in Action Center.** With the API key in Semi-Auto order mode, other
+  sources (REST, ChartInk, Flow, MCP, the agent) still queue for approval, but every
+  Scalping Terminal order (entry, Close, Close All, stop exits) is sent directly. A stop
+  exit that waits for approval is not a stop exit.
 - **Reconnect-safe** (re-subscribes on auth), **FD-safe** (one shared WS connection, per-
   iteration scoped-session cleanup, `atexit` teardown).
 
@@ -137,7 +144,8 @@ position is ≥1 in profit.
 - **FD hygiene:** shared singletons (WS client, scoped sessions removed in background
   threads), no per-call sockets/engines; audited per CLAUDE.md.
 - **Security:** session + CSRF on all `/scalping` endpoints; server-side validation of
-  action/exchange/product/quantity/lot-multiple/lot-cap; sandbox routing via api_key only.
+  action/exchange/product/quantity/lot-multiple/lot-cap; reads route by api_key, orders go
+  to the mode read once per request (never the Action Center queue).
 
 ---
 
@@ -150,9 +158,9 @@ position is ≥1 in profit.
 | `GET /scalping/api/strikes` | Option chain + ATM (NFO/BFO; MCX/CDS via future) |
 | `GET /scalping/api/futures` | Futures contracts (nearest-first) |
 | `GET /scalping/api/search` | Equity/instrument search |
-| `POST /scalping/api/order` | Place MARKET order (validated, tracked w/ mode) |
+| `POST /scalping/api/order` | Place MARKET order (validated; tracked w/ mode only when confirmed with an order ID) |
 | `POST /scalping/api/close_leg` | Freeze-safe single-leg exit |
-| `POST /scalping/api/close_all` | Close scalping-scoped positions (current mode) |
+| `POST /scalping/api/close_all` | Close scalping-scoped positions (current mode); error naming the positions still open if any exit is refused |
 | `POST /scalping/api/cancel_all` | Cancel all open orders |
 | `GET/POST/DELETE /scalping/api/sl` | SL/TP/TSL state (mode-scoped; notifies monitor) |
 | `GET/DELETE /scalping/api/tracked` | Scalping list (mode-scoped) |

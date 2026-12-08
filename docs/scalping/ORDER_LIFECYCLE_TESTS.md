@@ -6,6 +6,12 @@ path the scalping endpoints use (`place_order`, `get_positionbook`,
 `cancel_all_orders`, and the blueprint helpers `_reducing_exit` /
 `_validate_quantity`), with `api_key` routing to the sandbox engine.
 
+The order path has changed since this run: the terminal's orders now go through
+`services/scalping_order_service.py` (`send_order` / `send_exit`), which sends to
+the mode read once per request (or the mode a stop was saved in) and never to the
+Action Center queue. The unit tests in `test/test_scalping_action_center.py` cover
+that path, including an API key in Semi-Auto order mode.
+
 Instrument under test: **NIFTY** ATM CE/PE and the nearest **NIFTY FUT** on NFO
 (lot size 65; NIFTY freeze 1800 → whole-lot cap 27 lots = 1755).
 
@@ -66,7 +72,9 @@ polling)**:
   instead of polling.
 
 On breach it fires the same freeze-safe `_reducing_exit` proven above, sized to
-the CURRENT live position, and clears the SL only on a confirmed exit. The
+the CURRENT live position and sent to the mode the SL was saved in, and clears the
+SL only when every exit order came back with an order ID. A queued, refused or
+unconfirmed exit keeps the SL and the next tick retries. The
 browser `useTrailingSL` hook is now config + display only (no executor), so there
 is exactly one engine and no double-exit.
 
@@ -103,7 +111,8 @@ After re-landing the unified exchange model (NSE/BSE/NFO/BFO/MCX/CDS):
 ## How to re-run
 With the app connected to a broker in **Analyzer (Sandbox)** mode, run a Python
 script (under the repo root, after `import restx_api` to resolve the service
-import graph) that calls `place_order` / `get_positionbook` /
-`blueprints.scalping._reducing_exit` with the user's `api_key`, asserting
+import graph) that calls `services.scalping_order_service.send_order` /
+`get_positionbook` / `blueprints.scalping._reducing_exit` with the user's
+`api_key` and `mode="analyze"`, asserting
 position deltas with polling. Orders settle asynchronously in the sandbox, so
 assert on deltas (not absolutes) and poll the positionbook.

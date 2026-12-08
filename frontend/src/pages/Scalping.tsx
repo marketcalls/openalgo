@@ -862,8 +862,9 @@ export default function Scalping() {
       // Order placement notifications (success AND broker/sandbox rejection) are
       // shown ONCE by the global SocketProvider — order_event in live mode,
       // analyzer_update in analyzer mode. We don't toast success here (latency is
-      // in the header). We only toast an error in LIVE mode, where the backend
-      // emits no socket event on failure, or on a transport error (no response).
+      // in the header). A rejection arrives as an HTTP error, toasted below in
+      // live mode or on a transport error (no response). An answer that is not a
+      // confirmed order is toasted in both modes: no socket event reports it.
       // The live LTP from the WS feed — sent so the sandbox engine can price the fill
       // without its own (slow, retry-prone) per-order quote fetch. Ignored in live mode.
       const legLtp = marketDataRef.current.get(`${leg.exchange}:${leg.symbol}`)?.data?.ltp
@@ -878,12 +879,15 @@ export default function Scalping() {
           ltp: legLtp != null && legLtp > 0 ? legLtp : undefined,
         })
         setLastLatencyMs(Math.round(performance.now() - t0))
-        if (res.status === 'success') {
+        // A stop is attached only to an order confirmed with an order id. An
+        // answer without one (or one queued in Action Center) placed nothing,
+        // so there is no position for the stop to protect.
+        if (res.status === 'success' && res.orderid && res.mode !== 'semi_auto') {
           attachPredefinedSL(leg, action, quantity, s.product)
           // Books refresh from this order's SocketIO event (order_event / analyzer_update)
           // via useOrderEventRefresh — no manual refetch here, to avoid a double refresh.
-        } else if (s.appMode === 'live') {
-          showToast.error(res.message ?? 'Order failed', 'orders')
+        } else {
+          showToast.error(res.message ?? 'Order was not placed', 'orders')
         }
       } catch (e) {
         setLastLatencyMs(Math.round(performance.now() - t0))
@@ -898,22 +902,23 @@ export default function Scalping() {
   // intentionally NOT gated by `armed`. "Armed" guards only NEW risk-increasing
   // entries; risk-reducing actions (flatten, cancel, stop-loss) must always work
   // even when one-click is off — disarming must never disable your stops.
-  // Success/rejection toasts for close-all and cancel-all are shown globally by
-  // SocketProvider (close_position_event / cancel_order_event / analyzer_update).
-  // We only surface an error here when the global handler won't (live mode or a
-  // transport error), to avoid duplicate notifications.
+  // Each order's success/rejection toast is shown globally by SocketProvider
+  // (order_event / cancel_order_event / analyzer_update). Close All's own
+  // summary is toasted here in both modes: a partial close ("Closed 1 of 2.
+  // Still open: ...") and a refusal before any order (positions unreadable,
+  // mode changed) carry no socket event. Cancel All only surfaces an error the
+  // global handler won't (live mode or a transport error).
   const doCloseAll = useCallback(async () => {
     try {
       const res = await scalpingApi.closeAll()
-      if (res.status !== 'success' && appMode === 'live') {
+      if (res.status !== 'success') {
         showToast.error(res.message ?? 'Close all failed', 'orders')
       }
     } catch (e) {
-      const handledGlobally = appMode === 'analyzer' && !!(e as { response?: unknown }).response
-      if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+      showToast.error(apiErrorMessage(e), 'orders')
     }
     refreshBooks()
-  }, [refreshBooks, appMode])
+  }, [refreshBooks])
 
   const doCancelAll = useCallback(async () => {
     try {

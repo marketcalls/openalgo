@@ -272,3 +272,112 @@ class TestModeSegregation:
         self.mon._states[key] = _long(current_sl=95.0, mode="analyze")
         self.mon._on_tick(_tick("NIFTY25JUN2623600CE", "NFO", 94.0))
         assert len(fired) == 1
+
+
+class TestExitConfirmation:
+    """A stop is cleared only by an exit confirmed with an order id.
+
+    A queued Action Center answer is a success with a pending id, not an
+    order: reading it as an exit cleared the stop while the position stayed
+    open with nothing watching it.
+    """
+
+    KEY = mod._slkey("SBIN", "NSE", "MIS")
+
+    def setup_method(self):
+        self.mon = ScalpingRiskMonitor()
+        self.mon._states = {}
+        self.mon._exit_inflight = set()
+        self.mon._last_exit_attempt = {}
+
+    def _stage(self, monkeypatch, answer, mode="live", net_qty=5):
+        sent = []
+        cleared = []
+        monkeypatch.setattr(self.mon, "_mode", lambda: mode)
+        monkeypatch.setattr(self.mon, "_resolve_auth", lambda: ("k", None, None))
+        monkeypatch.setattr(self.mon, "_live_net_qty", lambda *a: net_qty)
+        monkeypatch.setattr(self.mon, "_clear_state", lambda *a: cleared.append(a))
+
+        def fake_exit(*args):
+            sent.append(args)
+            return answer
+
+        import blueprints.scalping as scalping
+
+        monkeypatch.setattr(scalping, "_reducing_exit", fake_exit)
+        self.mon._exit_inflight.add(self.KEY)
+        return sent, cleared
+
+    def _run(self, state_mode="live"):
+        state = {"symbol": "SBIN", "exchange": "NSE", "product": "MIS", "mode": state_mode}
+        self.mon._exit_worker(self.KEY, state, "sl", 100.0)
+
+    def test_queued_exit_keeps_the_stop_and_releases_the_inflight_marker(self, monkeypatch):
+        queued = (
+            True,
+            {"status": "success", "mode": "semi_auto", "pending_order_id": 41,
+             "message": "Order queued for approval in Action Center"},
+            200,
+        )
+        sent, cleared = self._stage(monkeypatch, queued)
+
+        self._run()
+
+        assert len(sent) == 1
+        assert cleared == []
+        assert self.KEY not in self.mon._exit_inflight
+
+    def test_confirmed_exit_clears_the_stop(self, monkeypatch):
+        sent, cleared = self._stage(monkeypatch, (True, {"status": "success", "orderid": "B-1"}, 200))
+
+        self._run()
+
+        assert len(sent) == 1
+        assert len(cleared) == 1
+        assert self.KEY not in self.mon._exit_inflight
+
+    def test_refused_exit_keeps_the_stop(self, monkeypatch):
+        _sent, cleared = self._stage(
+            monkeypatch, (False, {"status": "error", "message": "rejected"}, 400)
+        )
+
+        self._run()
+
+        assert cleared == []
+        assert self.KEY not in self.mon._exit_inflight
+
+    def test_stop_exit_is_sent_through_its_recorded_mode(self, monkeypatch):
+        sent, _cleared = self._stage(
+            monkeypatch, (True, {"status": "success", "orderid": "SB-1"}, 200), mode="analyze"
+        )
+
+        self._run(state_mode="analyze")
+
+        # (symbol, exchange, product, action, quantity, api_key, mode)
+        assert sent == [("SBIN", "NSE", "MIS", "SELL", 5, "k", "analyze")]
+
+    def test_unknown_mode_keeps_the_stop_and_sends_nothing(self, monkeypatch):
+        sent, cleared = self._stage(
+            monkeypatch, (True, {"status": "success", "orderid": "B-1"}, 200), mode=None
+        )
+        reached = []
+        monkeypatch.setattr(self.mon, "_resolve_auth", lambda: reached.append("auth"))
+
+        self._run(state_mode=None)
+
+        assert reached == []
+        assert sent == []
+        assert cleared == []
+        assert self.KEY not in self.mon._exit_inflight
+
+    def test_mode_change_during_position_read_keeps_the_stop(self, monkeypatch):
+        sent, cleared = self._stage(
+            monkeypatch, (True, {"status": "success", "orderid": "B-1"}, 200)
+        )
+        modes = iter(["live", "analyze"])
+        monkeypatch.setattr(self.mon, "_mode", lambda: next(modes))
+
+        self._run(state_mode="live")
+
+        assert sent == []
+        assert cleared == []

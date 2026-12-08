@@ -12,6 +12,8 @@ A queued placement responds with `mode: "semi_auto"` and a `pending_order_id`. T
 
 When OpenAlgo cannot read whether the account is in Auto or Semi-Auto mode, it never treats it as Auto: the request is refused with "OpenAlgo could not read whether this account needs your approval for orders, so nothing was sent. Try again in a moment." Nothing is sent to the broker and nothing is queued here. See [API Key Management](../09-api-key-management/README.md#order-mode).
 
+**Scalping Terminal orders are not queued.** Entries, Close, Close All and the stop-loss, target and trailing exits of the Scalping Terminal (`/scalping`) are sent directly to the broker in Live, or to the sandbox in Analyzer mode, even when Order Mode is Semi-Auto. A stop exit that waits for approval would leave the position open and unprotected. Orders from every other source (REST API, TradingView, ChartInk, Flow, MCP, the agent) are still queued.
+
 ## Review Orders
 
 The page has **Pending**, **Approved**, **Rejected** and **All Orders** tabs. Its cards show pending approvals, buy orders, sell orders, approved orders and rejected orders.

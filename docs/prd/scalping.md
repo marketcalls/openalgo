@@ -30,8 +30,11 @@ The scalping terminal provides fast F&O discovery and order actions while keepin
 - Stop, target, and trailing state is keyed by symbol, exchange, product, and live/analyzer mode.
 - Malformed or non-reducible stop state is rejected.
 - A singleton server risk monitor continues after the browser leaves, evaluates incoming ticks, and submits freeze-safe risk-reducing exits on a breach.
+- Every order the terminal sends (entry, Close, Close All, and the monitor's stop, target and trailing exits) goes through `services/scalping_order_service.py`. Each request reads Live or Sandbox once and sends to that pipe; a stop exit goes to the mode the stop was saved in. Nothing is queued in Action Center, even when the API key is in Semi-Auto order mode.
+- An order counts as placed only when it comes back with an order ID. A stop is cleared, a position counted as closed, and an entry tracked or given its predefined stop only on such a confirmed order; otherwise the stop stays and the monitor retries.
+- Close All reports an error naming the positions still open when any exit is refused, and refuses without closing anything if Live or Sandbox changes while it reads the positions.
 - Charts are opt-in. The browser persists the chart toggle and 1m, 5m, or 15m interval preference.
 
 ## Ownership And Coverage
 
-Implementation is in `blueprints/scalping.py`, `database/scalping_db.py`, `services/scalping_risk_monitor_service.py`, and `frontend/src/pages/Scalping.tsx`. Acceptance coverage is in `docs/bdd/scalping_and_tools.feature`.
+Implementation is in `blueprints/scalping.py`, `database/scalping_db.py`, `services/scalping_order_service.py`, `services/scalping_risk_monitor_service.py`, and `frontend/src/pages/Scalping.tsx`. Acceptance coverage is in `docs/bdd/scalping_and_tools.feature`.
