@@ -758,6 +758,7 @@ class TestTheBridge:
         starting = threading.Event()
         release = threading.Event()
         begin = chat_bridge._connection.start
+        assert begin is not None
 
         def slow(*args: Any) -> FollowedTurn:
             starting.set()
