@@ -42,6 +42,7 @@ import ipaddress
 import json
 import math
 import re
+import secrets
 import time
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -1602,6 +1603,129 @@ def test_mcp_servers():
         logger.exception("The MCP connection test could not be run")
         return _error("OpenAlgo could not run the test. Try again.", 500)
     return _ok({"results": results})
+
+
+#: The Flask session key of this browser's MCP sign-in owner token. A sign-in
+#: and its callback belong to the session that started it.
+MCP_SIGN_IN_OWNER = "mcp_sign_in_owner"
+
+
+def _mcp_sign_in_owner(*, create: bool = False) -> str | None:
+    owner = session.get(MCP_SIGN_IN_OWNER)
+    if isinstance(owner, str) and owner:
+        return owner
+    if not create:
+        return None
+    owner = secrets.token_urlsafe(32)
+    session[MCP_SIGN_IN_OWNER] = owner
+    return owner
+
+
+def _browser_origin() -> str | None:
+    """The ``Origin`` the browser sent, when it names the host this request reached."""
+    origin = request.headers.get("Origin")
+    if not origin:
+        return None
+    try:
+        netloc = urlsplit(origin).netloc
+    except ValueError:
+        return None
+    return origin if netloc and netloc.lower() == (request.host or "").lower() else None
+
+
+def _sign_in_refused(exc: Exception):
+    return _error(str(exc), int(getattr(exc, "status", 409) or 409))
+
+
+@agent_bp.route("/api/mcp/servers/<key>/sign-in", methods=["POST"])
+@check_session_validity
+@_test_limit
+def start_mcp_sign_in(key: str):
+    """Start an OAuth sign-in for a custom connector.
+
+    Returns:
+        ``{data: McpSignInStatus}``, whose ``authorization_url`` the page opens.
+    """
+    from services.agent.mcp import manage, oauth
+
+    owner = _mcp_sign_in_owner(create=True) or ""
+    try:
+        data = manage.start_sign_in(key, owner=owner, browser_origin=_browser_origin())
+    except manage.StoreError as exc:
+        return _mcp_refused(exc)
+    except oauth.SignInError as exc:
+        return _sign_in_refused(exc)
+    except Exception:
+        logger.exception("Could not start the sign-in of MCP connector %s", key)
+        return _error("OpenAlgo could not start the sign-in. Try again.", 500)
+    return _ok({"data": data})
+
+
+@agent_bp.route("/api/mcp/servers/<key>/sign-in/<flow_id>", methods=["GET", "DELETE"])
+@check_session_validity
+@_api_limit
+def mcp_sign_in_flow(key: str, flow_id: str):
+    """A sign-in's status (GET), or cancel it (DELETE). Only for the session that started it.
+
+    Returns:
+        ``{data: McpSignInStatus}``; 404 when this session has no such sign-in.
+    """
+    from services.agent.mcp import manage, oauth
+
+    owner = _mcp_sign_in_owner() or ""
+    try:
+        if request.method == "DELETE":
+            data = manage.cancel_sign_in(key, flow_id, owner)
+        else:
+            data = manage.sign_in_status(key, flow_id, owner)
+    except oauth.SignInError as exc:
+        return _sign_in_refused(exc)
+    return _ok({"data": data})
+
+
+@agent_bp.route("/api/mcp/servers/<key>/sign-out", methods=["POST"])
+@check_session_validity
+@_test_limit
+def mcp_sign_out(key: str):
+    """Forget a custom connector's OAuth tokens, revoking them where its server offers that.
+
+    Returns:
+        ``{data: McpConnector}``.
+    """
+    from services.agent.mcp import manage
+
+    try:
+        data = manage.sign_out(key)
+    except manage.StoreError as exc:
+        return _mcp_refused(exc)
+    except Exception:
+        logger.exception("Could not sign MCP connector %s out", key)
+        return _error("OpenAlgo could not sign out just now. Try again.", 500)
+    return _ok({"data": data})
+
+
+@agent_bp.route("/mcp/oauth/callback", methods=["GET"])
+@check_session_validity
+@_api_limit
+def mcp_sign_in_callback():
+    """Where the browser comes back from a connector's sign-in page.
+
+    A plain page: never the code, a token or the server's own words.
+
+    Known open risk: a reverse proxy's access log records this query, the
+    code included. OpenAlgo's own log masks it, and the code is single-use and
+    bound to the flow's PKCE verifier.
+    """
+    from services.agent.mcp import oauth
+
+    status, text = oauth.callback(
+        _mcp_sign_in_owner(), {name: request.args.getlist(name) for name in request.args}
+    )
+    response = Response(text, status=status, mimetype="text/plain")
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 @agent_bp.route("/api/mcp/connectors/<slug>/logo", methods=["GET"])

@@ -146,6 +146,9 @@ class McpServerSpec:
         revision: The row's ``config_rev``, so a changed header value builds a
             new client.
         max_tools: Most tools offered; a longer listing is cut.
+        oauth: The connector may sign in with OAuth: a custom connector whose
+            trader saved no ``Authorization`` header. It still sends nothing
+            new until its own server answers 401.
     """
 
     key: str
@@ -172,6 +175,7 @@ class McpServerSpec:
     header_names: tuple[str, ...] = ()
     revision: int = 0
     max_tools: int = MAX_TOOLS
+    oauth: bool = False
 
     def __post_init__(self) -> None:
         """Reject a spec that would fail at call time instead of at build time.
@@ -389,6 +393,7 @@ def _custom_connectors(rows: Any, taken: set[str], modules: Any) -> list[Connect
                 loopback_http=True,
                 header_names=row.header_names,
                 revision=row.config_rev,
+                oauth=not any(name.lower() == "authorization" for name in row.header_names),
             )
         except ValueError as exc:
             logger.warning("MCP connector %s was not loaded: %s", row.key, exc)

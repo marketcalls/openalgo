@@ -14,16 +14,22 @@ Security invariants
   before anything is parsed).
 * A module connector is switched on only after a test passes now; a custom one
   only while its last test passed against the address and headers saved now.
+* A connection test looks for an OAuth sign-in only after the connector's own
+  server refused it with a 401 (or a 403 offering Bearer), and only for a
+  custom connector whose trader saved no ``Authorization`` header. A server
+  that answers is asked nothing more.
 """
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 from typing import Any
 
 from services.agent.mcp import client as mcp_client
 from services.agent.mcp import modules as mcp_modules
-from services.agent.mcp import registry, store
+from services.agent.mcp import oauth, oauth_discovery, registry, store
+from services.agent.mcp.oauth_store import StoreUnavailable
 from services.agent.mcp.registry import (
     SOURCE_BUILTIN,
     SOURCE_CUSTOM,
@@ -38,11 +44,15 @@ logger = get_logger(__name__)
 __all__ = [
     "MAX_TEST_DESCRIPTION_CHARS",
     "StoreError",
+    "cancel_sign_in",
     "connector_payload",
     "create",
     "delete",
     "listing",
     "patch",
+    "sign_in_status",
+    "sign_out",
+    "start_sign_in",
     "test",
     "update",
 ]
@@ -125,6 +135,22 @@ def _tools(connector: Connector) -> list[dict[str, Any]]:
     ]
 
 
+def _signs_in(connector: Connector) -> bool:
+    return connector.source == SOURCE_CUSTOM and connector.spec.oauth
+
+
+def _oauth(connector: Connector) -> dict[str, Any] | None:
+    """``{state}`` for a connector that may sign in, else None. Never a token."""
+    if not _signs_in(connector):
+        return None
+    try:
+        state = oauth.auth_state(connector.key, connector.spec.url)
+    except StoreUnavailable:
+        logger.warning("Could not read the sign-in of MCP connector %s", connector.key)
+        state = oauth.STATE_NONE
+    return {"state": state}
+
+
 def connector_payload(connector: Connector) -> dict[str, Any]:
     """One connector in the wire shape of ``McpConnector``. Never a header value."""
     module = connector.module
@@ -156,6 +182,7 @@ def connector_payload(connector: Connector) -> dict[str, Any]:
         "last_tested_at": store.iso(row.last_tested_at) if row is not None else None,
         "last_test_message": row.last_test_message if row is not None else None,
         "test_current": bool(row is not None and row.test_current),
+        "oauth": _oauth(connector),
     }
 
 
@@ -205,6 +232,27 @@ def _check_now(connector: Connector) -> mcp_client.ServerCheck:
     )
 
 
+def _asks_for_sign_in(connector: Connector, check: mcp_client.ServerCheck) -> bool:
+    """After a failed test: whether the connector's own server asked for a sign-in it lacks."""
+    if check.ok or not _signs_in(connector):
+        return False
+    if check.code == mcp_client.McpSignInNeeded.code:
+        return True
+    if not oauth.needs_sign_in_after(check.status, check.challenge):
+        return False
+    url = connector.spec.url
+    try:
+        if oauth.auth_state(connector.key, url) == oauth.STATE_SIGNED_IN:
+            return False
+        if oauth.discover(url, check.challenge or None) is None:
+            return False
+        oauth.require_sign_in(connector.key, url)
+    except (StoreUnavailable, TimeoutError):
+        logger.warning("Could not note that MCP connector %s needs a sign-in", connector.key)
+        return False
+    return True
+
+
 def _test(connector: Connector) -> dict[str, Any]:
     """Test one connector now, record the outcome on its row, and describe it."""
     rev = connector.row.config_rev if connector.row is not None else 0
@@ -229,6 +277,8 @@ def _test(connector: Connector) -> dict[str, Any]:
         if check.ok
         else check.message
     )
+    if _asks_for_sign_in(connector, check):
+        message = f"{connector.title} asks you to sign in. Press Sign in to continue."
     if connector.row is not None:
         store.record_test(connector.key, rev=rev, ok=check.ok, message=message, tools=tools)
     level = logger.info if check.ok else logger.warning
@@ -348,4 +398,101 @@ def patch(key: str, body: Mapping[str, Any]) -> dict[str, Any]:
             _switch_on_module(current)
         store.set_enabled(connector.key, enabled)
 
+    return _fresh(connector.key)
+
+
+# ---------------------------------------------------------------------------
+# OAuth sign-in
+# ---------------------------------------------------------------------------
+
+NO_CALLBACK_ORIGIN = (
+    "Signing in needs OpenAlgo opened over https, or at 127.0.0.1 on this computer. Set "
+    "HOST_SERVER to that address, restart OpenAlgo, and open it there."
+)
+
+
+def _signing_in(key: str) -> Connector:
+    connector = _require(key)
+    if not _signs_in(connector):
+        raise StoreError(
+            f"{connector.title} does not sign in from here. A connector you added signs in "
+            "when it has no Authorization header of your own.",
+            409,
+        )
+    return connector
+
+
+def _host_server() -> str:
+    """The address OpenAlgo is opened at, as ``HOST_SERVER`` names it; app.py's default when unset."""
+    return os.getenv("HOST_SERVER") or "http://127.0.0.1:5000"
+
+
+def start_sign_in(key: str, *, owner: str, browser_origin: str | None) -> dict[str, Any]:
+    """Start signing a custom connector in, for the browser session ``owner``.
+
+    The browser comes back to ``HOST_SERVER``'s origin, or to its own when it
+    is that one; it is refused up front when it would come back to an address
+    it is not signed in at.
+
+    Args:
+        key: The connector key.
+        owner: The session's sign-in owner token.
+        browser_origin: The ``Origin`` the browser sent, when it names the
+            host the request reached.
+
+    Returns:
+        The flow's status.
+
+    Raises:
+        StoreError: The connector is missing (404), cannot sign in (409), or
+            the browser would not come back to an address it is signed in at.
+        oauth.SignInError: The server cannot be signed in to.
+    """
+    connector = _signing_in(key)
+    origin = oauth.callback_origin(browser_origin, _host_server())
+    if origin is None:
+        raise StoreError(NO_CALLBACK_ORIGIN, 409)
+    browser = oauth_discovery.origin_of(browser_origin) if browser_origin else None
+    if browser is not None and browser != origin:
+        raise StoreError(
+            f"Signing in comes back to OpenAlgo at {origin}. Open OpenAlgo at that address, then "
+            "press Sign in again.",
+            409,
+        )
+    return oauth.start(connector.key, connector.spec.url, owner=owner, origin=origin)
+
+
+def sign_in_status(key: str, flow_id: str, owner: str) -> dict[str, Any]:
+    """A sign-in's status, for the session that started it.
+
+    Raises:
+        oauth.SignInError: No such sign-in for this session (404).
+    """
+    return oauth.status(str(key), str(flow_id), owner)
+
+
+def cancel_sign_in(key: str, flow_id: str, owner: str) -> dict[str, Any]:
+    """Cancel a sign-in this session started.
+
+    Raises:
+        oauth.SignInError: No such sign-in for this session (404).
+    """
+    return oauth.cancel(str(key), str(flow_id), owner)
+
+
+def sign_out(key: str) -> dict[str, Any]:
+    """Forget a custom connector's tokens, revoking them where its server offers that.
+
+    Returns:
+        Its payload, now needing a sign-in.
+
+    Raises:
+        StoreError: The connector is missing (404) or cannot sign in (409),
+            or the sign-in could not be changed now (503).
+    """
+    connector = _signing_in(key)
+    try:
+        oauth.sign_out(connector.key, connector.spec.url)
+    except (StoreUnavailable, TimeoutError):
+        raise StoreError("OpenAlgo could not sign out just now. Try again.", 503) from None
     return _fresh(connector.key)
