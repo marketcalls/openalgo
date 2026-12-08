@@ -62,16 +62,9 @@ import {
   providerOf,
   RAIL_SECTIONS,
 } from '@/lib/agent/modelProviders'
+import { REASONING_CHOICES, reasoningLabel } from '@/lib/agent/reasoning'
 import { isSubscriptionModel } from '@/lib/agent/subscription'
 import { cn } from '@/lib/utils'
-
-/** Effort levels offered per turn, in the order shown. */
-const EFFORTS: Array<{ value: ReasoningEffort; label: string; hint: string }> = [
-  { value: 'off', label: 'Auto', hint: "The model's own setting" },
-  { value: 'low', label: 'Low', hint: 'Fastest answers' },
-  { value: 'medium', label: 'Medium', hint: 'Thinks a little first' },
-  { value: 'high', label: 'High', hint: 'Thinks longest, for hard questions' },
-]
 
 /** Above this many models a provider grows a search box. */
 const SEARCH_THRESHOLD = 6
@@ -82,10 +75,6 @@ const MENU_ROW =
   'group/row relative flex h-[30px] w-full min-w-0 shrink-0 cursor-default items-center gap-2 rounded-md px-2 text-left text-[13px] leading-[18px] outline-none select-none data-[highlighted]:bg-foreground/[0.06] data-[disabled]:pointer-events-auto data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50'
 const CAPS = 'text-[10.5px] leading-[14px] font-medium tracking-[0.06em] uppercase'
 const DIVIDER = 'border-foreground/[0.08]'
-
-function effortLabel(effort: ReasoningEffort): string {
-  return EFFORTS.find((item) => item.value === effort)?.label ?? 'Auto'
-}
 
 function modelLabel(model: AgentModel | null | undefined): string {
   return model?.display_name || model?.model_name || ''
@@ -133,7 +122,10 @@ function providerStatus(provider: ModelProvider, readiness: EngineReadiness): Pr
 /** The bot whose model a chat follows while the picker's value is null. */
 export interface FollowBot {
   botName: string
-  /** The bot's own model, null for the configured default. */
+  /**
+   * The model the chat follows: the bot's own, else, while no model is the
+   * default, the one last picked; null for the configured default.
+   */
   modelId: number | null
 }
 
@@ -475,7 +467,7 @@ function EffortRow({ effort, onEffortChange, canReason, modelName }: EffortProps
           onValueChange={(next) => onEffortChange(next as ReasoningEffort)}
           className="grid grid-cols-4 gap-0.5 rounded-full bg-foreground/[0.05] p-[3px]"
         >
-          {EFFORTS.map((item) => (
+          {REASONING_CHOICES.map((item) => (
             <DropdownMenuPrimitive.RadioItem
               key={item.value}
               value={item.value}
@@ -597,8 +589,8 @@ function PickerTrigger({
       )}
       aria-label={
         onPlan
-          ? `Model ${label}, on your ChatGPT plan, reasoning ${effortLabel(effort)}. Change either.`
-          : `Model ${label}, reasoning ${effortLabel(effort)}. Change either.`
+          ? `Model ${label}, on your ChatGPT plan, reasoning ${reasoningLabel(effort)}. Change either.`
+          : `Model ${label}, reasoning ${reasoningLabel(effort)}. Change either.`
       }
       title={title}
     >
@@ -608,7 +600,7 @@ function PickerTrigger({
       <span className="max-w-[160px] min-w-0 truncate">{label}</span>
       {onPlan ? <span className="ms-1 shrink-0 opacity-80">on plan</span> : null}
       {showEffort ? (
-        <span className="ms-1.5 shrink-0 opacity-80">{effortLabel(effort)}</span>
+        <span className="ms-1.5 shrink-0 opacity-80">{reasoningLabel(effort)}</span>
       ) : null}
       <ChevronDown
         size={12}

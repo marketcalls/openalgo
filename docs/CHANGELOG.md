@@ -8,6 +8,27 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent settings: sections side by side, and reasoning set from the model list
+
+- **Agent settings uses the whole width**: the sections (Models, Engines,
+  Behaviour and limits, Trading, Chat apps, Connectors, Web search, Voice)
+  are listed on the left and the open one fills the rest. Each has its own
+  address, such as /agent/config/engines. On a phone the list is a row of
+  tabs.
+- **Your models shows at once**, every column in view, with no Manage click
+  first.
+- **Set how hard each model thinks from its row**: Reasoning Auto, Low,
+  Medium or High, for any model that supports reasoning, Claude Code and
+  Codex included. A chat whose own reasoning is on Auto uses it. Auto, shown
+  before as "off", is the model's own setting.
+
+### Agent: a new chat starts on the model you last picked
+
+- **When no model is the default**, as when your only models are Claude Code
+  or Codex (an engine is never the default), a new chat now starts on the
+  model you last picked in the Agent chat instead of on "Select a model".
+  A default model, or a bot's own model, still comes first.
+
 ### Agent: start a routine from a webhook or an OpenAlgo event
 
 - **A routine can start when its webhook is called.** Make one on a bot's
