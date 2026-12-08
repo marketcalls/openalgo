@@ -697,6 +697,60 @@ class TestTheBridge:
         ((text, _token, _can),) = app.asked
         assert '"arguments": {"text": "hi"}' in text
 
+    @pytest.mark.parametrize("engine", [False, True])
+    def test_a_connector_call_too_long_to_show_whole_is_approved_only_in_openalgo(
+        self, bridge: Any, engine: bool
+    ) -> None:
+        paired()
+        args = {"server": "desk", "tool": "post", "arguments": {"text": "x" * 2000}}
+        frame = (
+            {**ENGINE_ORDER, "kind": "connector", "tool": "post", "server": "desk", "args": args}
+            if engine
+            else {
+                **PAUSED_ORDER,
+                "requirements": [
+                    {
+                        "tool_call_id": "c1",
+                        "tool_name": "request_mcp_action",
+                        "args": args,
+                        "missing": [],
+                    }
+                ],
+            }
+        )
+        bridge.chunks = [data(frame)]
+        app = Messages()
+
+        chat_bridge.answer(account(), "Tell the desk", app)
+
+        ((text, _token, can_approve),) = app.asked
+        assert not can_approve
+        assert "too long to show here in full" in text and "x" * 1400 in text
+
+    def test_messages_sent_at_once_share_the_chat_the_first_opens(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paired()
+        opened_holding: list[bool] = []
+        create = agent_db.create_conversation
+
+        def opening(*args: Any, **kwargs: Any) -> Any:
+            opened_holding.append(chat_bridge._pointing.locked())
+            return create(*args, **kwargs)
+
+        monkeypatch.setattr(agent_db, "create_conversation", opening)
+        senders = [
+            threading.Thread(target=chat_bridge.answer, args=(account(), words, Messages()))
+            for words in ("first", "second", "third")
+        ]
+        for sender in senders:
+            sender.start()
+        for sender in senders:
+            sender.join(timeout=30)
+
+        assert opened_holding == [True]
+        assert len({chat for _user, chat, _words, _trading in bridge.started}) == 1
+
     def test_an_error_is_told(self, bridge: Any) -> None:
         paired()
         bridge.chunks = [data({"type": "error", "message": "The model is unavailable."}), DONE]
@@ -898,6 +952,11 @@ class TestTheResumeClaim:
             "run-stale", now=agent_stream.RESUME_CLAIM_STALE_SECONDS + 1
         )
         agent_stream.release_resume("run-stale")
+
+    def test_two_claims_at_one_clock_reading_are_one_claim(self) -> None:
+        assert agent_stream.claim_resume("run-same", now=5.0)
+        assert not agent_stream.claim_resume("run-same", now=5.0)
+        agent_stream.release_resume("run-same")
 
     def test_the_claim_is_given_back_when_the_resumed_stream_ends(self) -> None:
         assert agent_stream.claim_resume("run-ends")

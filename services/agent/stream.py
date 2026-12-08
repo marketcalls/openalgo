@@ -462,11 +462,12 @@ def _int_or_zero(value: Any) -> int:
 #: A run waiting on approval can be answered from the chat page and from a
 #: paired chat app. Two answers resuming it at once could each confirm the same
 #: order before either stored its decision, so a resume first claims its run.
-#: A claim is taken with one ``setdefault`` and given back when the resumed
-#: stream ends; one older than :data:`RESUME_CLAIM_STALE_SECONDS` belongs to a
-#: stream that never ran, and is taken over. A resume after another ended finds
+#: A claim is taken with one ``setdefault`` of a value only its taker holds, as
+#: two claims can read the same clock, and given back when the resumed stream
+#: ends; one older than :data:`RESUME_CLAIM_STALE_SECONDS` belongs to a stream
+#: that never ran, and is taken over. A resume after another ended finds
 #: nothing awaiting a decision and stops in :func:`_resolve_requirements`.
-_RESUMING: dict[str, float] = {}
+_RESUMING: dict[str, tuple[float, object]] = {}
 
 RESUME_CLAIM_STALE_SECONDS = 2 * MAX_TURN_SECONDS
 
@@ -474,12 +475,13 @@ RESUME_CLAIM_STALE_SECONDS = 2 * MAX_TURN_SECONDS
 def claim_resume(run_id: str, now: float | None = None) -> bool:
     """Take a paused run's one resume: False while another resume of it runs."""
     now = time.monotonic() if now is None else now
-    held = _RESUMING.setdefault(run_id, now)
-    if held == now:
+    mine = (now, object())
+    held = _RESUMING.setdefault(run_id, mine)
+    if held is mine:
         return True
-    if now - held < RESUME_CLAIM_STALE_SECONDS:
+    if now - held[0] < RESUME_CLAIM_STALE_SECONDS:
         return False
-    _RESUMING[run_id] = now
+    _RESUMING[run_id] = mine
     return True
 
 
