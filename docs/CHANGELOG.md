@@ -32,6 +32,16 @@ fix, live in [docs/releases](releases/).
   sign-in returns to the address in `HOST_SERVER` (or to OpenAlgo on this
   computer), so open OpenAlgo at that address before pressing Sign in.
 
+### Agent: WhatsApp, Telegram and routines answer on the model you last picked
+
+- **With only Claude Code or Codex as your models**, a message from WhatsApp
+  or Telegram, and a routine's run, now answer on the model you last picked
+  in the Agent chat. Before, every message got "No API model is the default
+  yet", which pointed at a model menu those apps do not have. A chat keeps
+  the model it first answered on, so a later pick moves only new chats.
+- **Claude Code and Codex now answer from a chat app or a routine.** Their
+  turns failed to start there with "Could not start the engine".
+
 ### Select Broker: a broker session that has ended offers Login again
 
 - **Open Dashboard no longer leads nowhere.** When the broker had ended the
