@@ -7,6 +7,7 @@ audit rows and the inbox line are the ones the app uses.
 
 from __future__ import annotations
 
+import itertools
 import json
 import threading
 import types
@@ -155,6 +156,34 @@ class TestCalls:
         assert allowance.take(1)
         assert not allowance.take(1)
         assert allowance.actor == f"routine {ROUTINE}"
+
+    def test_two_takes_racing_for_the_last_approval_get_it_once(self) -> None:
+        entries = itertools.count()
+        first_checking = threading.Event()
+        second_checked = threading.Event()
+
+        class Left(int):
+            def __lt__(self, other: int) -> bool:
+                if next(entries) == 0:
+                    first_checking.set()
+                    second_checked.wait(0.5)
+                else:
+                    second_checked.set()
+                return int(self) < other
+
+        allowance = routine_trading.Allowance(ROUTINE, Left(1))
+        taken: list[bool] = []
+        first = threading.Thread(target=lambda: taken.append(allowance.take(1)))
+        second = threading.Thread(target=lambda: taken.append(allowance.take(1)))
+
+        first.start()
+        assert first_checking.wait(10)
+        second.start()
+        first.join(10)
+        second.join(10)
+
+        assert sorted(taken) == [False, True]
+        assert allowance.left == 0
 
     @pytest.mark.parametrize(
         ("frame", "allowed"),

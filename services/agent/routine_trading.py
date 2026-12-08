@@ -14,10 +14,11 @@ any approved order.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from services.agent.tools.orders import MUTATING_TOOLS
+from utils import real_threading
 
 ORDER_TOOLS = frozenset(MUTATING_TOOLS)
 CALLS_PER_RUN = 10
@@ -32,6 +33,7 @@ class Allowance:
 
     routine_id: int
     left: int = CALLS_PER_RUN
+    _lock: Any = field(default_factory=real_threading.Lock, init=False, repr=False, compare=False)
 
     @property
     def actor(self) -> str:
@@ -39,10 +41,11 @@ class Allowance:
 
     def take(self, count: int) -> bool:
         """Spend ``count`` approvals; False, spending none, when fewer are left."""
-        if count < 1 or count > self.left:
-            return False
-        self.left -= count
-        return True
+        with self._lock:
+            if count < 1 or count > self.left:
+                return False
+            self.left -= count
+            return True
 
 
 def trades_alone(options: Mapping[str, Any], source: str) -> bool:
