@@ -26,6 +26,21 @@ def _clear_test_user(user_id: str):
     db_session.commit()
 
 
+def _clear_cnc_positions_created_before(cutoff):
+    """Remove every user's CNC position older than the cutoff from the test database.
+
+    The T+1 catch-up counts CNC positions of all users, and other test files
+    leave theirs in the shared sandbox test database, so on any later day one of
+    those rows is enough to start a settlement.
+    """
+    from database.sandbox_db import SandboxPositions, db_session
+
+    SandboxPositions.query.filter_by(product="CNC").filter(
+        SandboxPositions.created_at < cutoff
+    ).delete(synchronize_session=False)
+    db_session.commit()
+
+
 def _create_position(
     user_id,
     symbol,
@@ -118,6 +133,7 @@ def test_t1_settlement_does_not_sweep_in_a_position_created_early_today(monkeypa
     _clear_test_user(user_id)
 
     ist_midnight = datetime.combine(datetime.now(IST).date(), datetime.min.time(), tzinfo=IST)
+    _clear_cnc_positions_created_before(as_db_utc(ist_midnight))
     _create_position(
         user_id=user_id,
         symbol="SBIN",
