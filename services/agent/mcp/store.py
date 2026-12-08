@@ -6,8 +6,9 @@ Three kinds of row, named by ``source``:
   The trader may switch it off and test it, nothing else.
 * ``module``: a server of a reviewed vendor module, off until the trader
   switches it on. The trader may also save the module's one header value.
-* ``custom``: a server the trader added. Saved off; it may be switched on only
-  while its last test passed against the current address and headers.
+* ``custom``: a server the trader added. It may be switched on only while its
+  last test passed against the current address and headers, or, for one that
+  signs in, once its server has asked for the sign-in.
 
 Title, address and tools of a builtin or module row always come from its
 module; the row keeps only what the trader chose.
@@ -40,13 +41,14 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, unquote, urlsplit
 
-from sqlalchemy import delete, insert, select
+from sqlalchemy import delete, insert, inspect, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm.attributes import flag_modified
 
 from database import agent_db
 from database.agent_vault import VaultUnavailable
 from services.agent.mcp import modules as mcp_modules
+from services.agent.mcp import permissions as perms
 from services.agent.mcp import tool_names as tool_rules
 from services.agent.mcp.registry import (
     SOURCE_BUILTIN,
@@ -60,6 +62,10 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 __all__ = [
+    "AUTH_HEADER",
+    "AUTH_METHODS",
+    "AUTH_NONE",
+    "AUTH_OAUTH",
     "KEY_PATTERN",
     "MAX_CUSTOM",
     "RESERVED_KEYS",
@@ -68,24 +74,31 @@ __all__ = [
     "SOURCE_MODULE",
     "ConnectorChanged",
     "ConnectorRow",
+    "CustomDraft",
     "SeedReport",
     "StoreError",
+    "check_custom",
     "check_url",
+    "convert_legacy_permissions",
     "create_custom",
+    "free_key",
     "delete_custom",
     "get_row",
     "header_states",
     "header_values",
     "is_loopback_host",
     "iso",
+    "legacy_permission_keys",
     "plan_seed",
     "read_rows",
     "record_test",
     "secret_name",
     "seed_connector_rows",
     "set_enabled",
+    "save_custom",
+    "set_auth_method",
     "set_module_header",
-    "set_trusted_tools",
+    "set_permissions",
     "update_custom",
 ]
 
@@ -98,9 +111,18 @@ MAX_USE_FOR_CHARS = 300
 MAX_URL_CHARS = 2048
 MAX_TESTED_TOOLS = mcp_modules.MAX_TOOLS_PER_SERVER
 MAX_TESTED_DESCRIPTION_CHARS = 1000
+MAX_TESTED_TITLE_CHARS = 80
 MAX_TEST_MESSAGE_CHARS = 500
 
 KEY_PATTERN = re.compile(r"\A[a-z][a-z0-9_]{1,31}\Z")
+
+#: How a custom connector proves who it is: an OAuth sign-in, a key in a
+#: header, or nothing. A row saved before the choice existed holds None and
+#: signs in when it sends no header that signs in (:attr:`ConnectorRow.signs_in`).
+AUTH_OAUTH = "oauth"
+AUTH_HEADER = "header"
+AUTH_NONE = "none"
+AUTH_METHODS: tuple[str, ...] = (AUTH_OAUTH, AUTH_HEADER, AUTH_NONE)
 
 #: Keys no custom connector may take: OpenAlgo's own MCP server and NSE's two.
 #: Every loaded module server key is refused too, by :func:`_taken_keys`.
@@ -151,13 +173,23 @@ class ConnectorRow:
     use_for: str
     enabled: bool
     header_names: tuple[str, ...]
-    trusted_tools: tuple[str, ...]
+    tool_permissions: tuple[tuple[str, str], ...]
+    default_permission: str
+    auth_method: str | None
     config_rev: int
     tested_rev: int | None
     last_test_ok: bool | None
     last_tested_at: datetime | None
     last_test_message: str | None
     last_test_tools: tuple[Mapping[str, Any], ...] = field(default=(), compare=False)
+    server_info: Mapping[str, Any] = field(default_factory=dict, compare=False)
+
+    @property
+    def signs_in(self) -> bool:
+        """Whether the connector may sign in with OAuth once its server asks."""
+        if self.auth_method is not None:
+            return self.auth_method == AUTH_OAUTH
+        return not any(is_credential_header(name) for name in self.header_names)
 
     @property
     def test_current(self) -> bool:
@@ -178,10 +210,13 @@ class SeedReport:
         added: Keys of rows added.
         removed: Keys of rows deleted with their secrets, because their module
             or server is gone.
+        converted: Keys of rows whose per-tool permissions were written from
+            their trusted tools (:func:`convert_legacy_permissions`).
     """
 
     added: tuple[str, ...] = ()
     removed: tuple[str, ...] = ()
+    converted: tuple[str, ...] = ()
 
 
 # ---------------------------------------------------------------------------
@@ -201,7 +236,16 @@ def _tools(value: Any) -> tuple[Mapping[str, Any], ...]:
     return tuple(dict(item) for item in value if isinstance(item, Mapping) and item.get("name"))
 
 
+def _own_permissions(model: agent_db.AgMcpServer) -> dict[str, str]:
+    """The row's per-tool settings; a row saved before them reads its trusted tools."""
+    if model.tool_permissions is not None:
+        return perms.own_settings(model.tool_permissions)
+    tested = [tool.get("name") for tool in _tools(model.last_test_tools)]
+    return perms.from_trusted(_strings(model.trusted_tools), [str(name) for name in tested])
+
+
 def _snapshot(model: agent_db.AgMcpServer) -> ConnectorRow:
+    default = model.default_permission
     return ConnectorRow(
         key=model.key,
         source=model.source,
@@ -212,13 +256,16 @@ def _snapshot(model: agent_db.AgMcpServer) -> ConnectorRow:
         use_for=model.use_for or "",
         enabled=bool(model.enabled),
         header_names=_strings(model.header_names),
-        trusted_tools=_strings(model.trusted_tools),
+        tool_permissions=tuple(sorted(_own_permissions(model).items())),
+        default_permission=default if default in perms.STATES else perms.DEFAULT,
+        auth_method=model.auth_method if model.auth_method in AUTH_METHODS else None,
         config_rev=int(model.config_rev or 0),
         tested_rev=model.tested_rev,
         last_test_ok=model.last_test_ok,
         last_tested_at=model.last_tested_at,
         last_test_message=model.last_test_message,
         last_test_tools=_tools(model.last_test_tools),
+        server_info=dict(model.server_info) if isinstance(model.server_info, Mapping) else {},
     )
 
 
@@ -671,6 +718,122 @@ def _compare_and_set(
     return bool(updated)
 
 
+@dataclass(frozen=True)
+class CustomDraft:
+    """A custom connector checked and not yet saved.
+
+    Attributes:
+        headers: Header name to its value. Never logged or returned.
+        auth_method: One of :data:`AUTH_METHODS`, or None to decide from the
+            headers as a connector saved before the choice existed does.
+    """
+
+    key: str
+    title: str
+    url: str
+    description: str
+    use_for: str
+    headers: Mapping[str, str] = field(repr=False)
+    auth_method: str | None = None
+
+
+def _check_auth_method(raw: Any) -> str | None:
+    if raw is None:
+        return None
+    if raw not in AUTH_METHODS:
+        raise StoreError("The sign-in method must be oauth, header or none.")
+    return str(raw)
+
+
+def check_custom(
+    *,
+    key: Any,
+    title: Any,
+    url: Any,
+    description: Any = "",
+    use_for: Any = "",
+    headers: Any = None,
+    auth_method: Any = None,
+) -> CustomDraft:
+    """Check a new custom connector without saving anything.
+
+    Raises:
+        StoreError: Any field is refused, the key is taken, or the limit of
+            :data:`MAX_CUSTOM` connectors is reached.
+    """
+    checked_key = _check_key(key)
+    checked_url = check_url(url)
+    clean_title = _line(title, "title", MAX_TITLE_CHARS, required=True)
+    clean_description = _line(description, "description", MAX_DESCRIPTION_CHARS)
+    clean_use_for = _line(use_for, "note on when to use it", MAX_USE_FOR_CHARS)
+    checked_headers = _check_headers(headers)
+    if any(value is None for value in checked_headers.values()):
+        raise StoreError("A new connector has no saved header value to keep. Enter each one.")
+    method = _check_auth_method(auth_method)
+    if method == AUTH_HEADER and not checked_headers:
+        raise StoreError("Enter the header that carries the key, and its value.")
+    if _model(checked_key) is not None:
+        raise StoreError(f"A connector called {checked_key} already exists.", 409)
+    custom = (
+        agent_db.db_session.query(agent_db.AgMcpServer)
+        .filter(agent_db.AgMcpServer.source == SOURCE_CUSTOM)
+        .count()
+    )
+    if custom >= MAX_CUSTOM:
+        raise StoreError(f"OpenAlgo keeps at most {MAX_CUSTOM} connectors you add.", 409)
+    return CustomDraft(
+        key=checked_key,
+        title=clean_title,
+        url=checked_url,
+        description=clean_description,
+        use_for=clean_use_for,
+        headers={name: value or "" for name, value in checked_headers.items()},
+        auth_method=method,
+    )
+
+
+def save_custom(draft: CustomDraft, *, enabled: bool = False) -> ConnectorRow:
+    """Save a checked custom connector, untested.
+
+    Args:
+        draft: From :func:`check_custom`.
+        enabled: Save it switched on. Only for a connector whose server was
+            reached and asked for the sign-in it is saved without.
+
+    Raises:
+        StoreError: The key was taken meanwhile (409), or the save failed.
+    """
+    session = agent_db.db_session
+    now = agent_db.utcnow()
+    session.add(
+        agent_db.AgMcpServer(
+            key=draft.key,
+            source=SOURCE_CUSTOM,
+            title=draft.title,
+            url=draft.url,
+            description=draft.description,
+            use_for=draft.use_for,
+            enabled=bool(enabled),
+            header_names=list(draft.headers),
+            trusted_tools=[],
+            tool_permissions={},
+            auth_method=draft.auth_method,
+            config_rev=0,
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    try:
+        for name, value in draft.headers.items():
+            _put_secret(session, secret_name(draft.key, name), value)
+    except StoreError:
+        session.rollback()
+        raise
+    _commit("add", draft.key)
+    _changed()
+    return _snapshot(_require(draft.key))
+
+
 def create_custom(
     *,
     key: Any,
@@ -679,6 +842,7 @@ def create_custom(
     description: Any = "",
     use_for: Any = "",
     headers: Any = None,
+    auth_method: Any = None,
 ) -> ConnectorRow:
     """Add a custom connector, switched off and untested.
 
@@ -686,52 +850,41 @@ def create_custom(
         StoreError: Any field is refused, the key is taken, or the limit of
             :data:`MAX_CUSTOM` connectors is reached.
     """
-    key = _check_key(key)
-    checked_url = check_url(url)
-    clean_title = _line(title, "title", MAX_TITLE_CHARS, required=True)
-    clean_description = _line(description, "description", MAX_DESCRIPTION_CHARS)
-    clean_use_for = _line(use_for, "note on when to use it", MAX_USE_FOR_CHARS)
-    checked_headers = _check_headers(headers)
-    if any(value is None for value in checked_headers.values()):
-        raise StoreError("A new connector has no saved header value to keep. Enter each one.")
-
-    session = agent_db.db_session
-    if _model(key) is not None:
-        raise StoreError(f"A connector called {key} already exists.", 409)
-    custom = (
-        session.query(agent_db.AgMcpServer)
-        .filter(agent_db.AgMcpServer.source == SOURCE_CUSTOM)
-        .count()
-    )
-    if custom >= MAX_CUSTOM:
-        raise StoreError(f"OpenAlgo keeps at most {MAX_CUSTOM} connectors you add.", 409)
-
-    now = agent_db.utcnow()
-    session.add(
-        agent_db.AgMcpServer(
+    return save_custom(
+        check_custom(
             key=key,
-            source=SOURCE_CUSTOM,
-            title=clean_title,
-            url=checked_url,
-            description=clean_description,
-            use_for=clean_use_for,
-            enabled=False,
-            header_names=list(checked_headers),
-            trusted_tools=[],
-            config_rev=0,
-            created_at=now,
-            updated_at=now,
+            title=title,
+            url=url,
+            description=description,
+            use_for=use_for,
+            headers=headers,
+            auth_method=auth_method,
         )
     )
-    try:
-        for name, value in checked_headers.items():
-            _put_secret(session, secret_name(key, name), value or "")
-    except StoreError:
-        session.rollback()
-        raise
-    _commit("add", key)
-    _changed()
-    return _snapshot(_require(key))
+
+
+def free_key(name: Any) -> str:
+    """A key the agent can use for a new connector, made from ``name`` and not taken.
+
+    Args:
+        name: A title or a host name.
+
+    Returns:
+        Lower-case letters, digits and ``_``, starting with a letter.
+    """
+    base = re.sub(r"[^a-z0-9]+", "_", str(name or "").lower()).strip("_")
+    base = re.sub(r"\A[^a-z]+", "", base)[:26].rstrip("_") or "connector"
+    if len(base) < 2:
+        base = f"{base}_mcp"
+    taken = set(_taken_keys())
+    taken.update(key for (key,) in agent_db.db_session.query(agent_db.AgMcpServer.key).all())
+    if base not in taken:
+        return base
+    for number in range(2, 1000):
+        candidate = f"{base}_{number}"
+        if candidate not in taken:
+            return candidate
+    raise StoreError("OpenAlgo could not find a free name for the connector. Enter one.")
 
 
 def update_custom(
@@ -795,8 +948,10 @@ def update_custom(
     if checked_url != (model.url or ""):
         model.trusted_tools = []
         model.last_test_tools = []
-        flag_modified(model, "trusted_tools")
-        flag_modified(model, "last_test_tools")
+        model.tool_permissions = {}
+        model.server_info = None
+        for name in ("trusted_tools", "last_test_tools", "tool_permissions", "server_info"):
+            flag_modified(model, name)
     model.title = clean_title
     model.url = checked_url
     model.description = clean_description
@@ -865,46 +1020,60 @@ def set_enabled(key: str, enabled: bool) -> ConnectorRow:
     return _snapshot(_require(connector_key))
 
 
-def set_trusted_tools(key: str, tools: Any) -> ConnectorRow:
-    """Replace the tools of a custom connector that run without approval.
+def set_permissions(
+    key: str,
+    tools: Mapping[str, str | None],
+    *,
+    default: str | None = None,
+    set_default: bool = False,
+) -> ConnectorRow:
+    """Change a connector's per-tool settings and, with ``set_default``, its default.
+
+    The caller has checked that each tool is one the connector offers and
+    that no tool that must ask is allowed. A tool mapped to None goes back to
+    the default.
+
+    Args:
+        key: The connector key.
+        tools: Tool name to a state of :data:`~.permissions.STATES`, or None.
+        default: The new default, or None for :data:`~.permissions.DEFAULT`.
+        set_default: Write ``default``.
 
     Raises:
-        StoreError: The row is missing (404), not custom (409), or a tool is
-            not one its last test listed.
+        StoreError: The row is missing (404), or it changed meanwhile (409).
     """
     model = _require(str(key))
-    if model.source != SOURCE_CUSTOM:
-        raise StoreError(
-            "Which of this connector's tools run without asking comes from its reviewed "
-            "manifest, so it cannot be changed here.",
-            409,
-        )
-    if not isinstance(tools, list) or not all(isinstance(tool, str) for tool in tools):
-        raise StoreError("Trusted tools must be a list of tool names.")
-    trading = sorted({tool for tool in tools if tool_rules.is_trading_action(tool)})
-    if trading:
-        raise StoreError(
-            f"{trading[0][:64]} looks like an order or money action. Orders go only through "
-            "OpenAlgo's own order tools, so a connector's tool of that kind is never offered.",
-            409,
-        )
-    known = set(_snapshot(model).tested_tool_names)
-    unknown = sorted({tool for tool in tools if tool not in known})
-    if unknown:
-        raise StoreError(
-            f"{unknown[0][:64]} is not a tool the last test listed. Test the connector again."
-        )
+    settings = _own_permissions(model)
+    for tool, state in tools.items():
+        if state is None:
+            settings.pop(tool, None)
+        elif state in perms.STATES:
+            settings[tool] = state
+    values: dict[str, Any] = {"tool_permissions": dict(sorted(settings.items()))}
+    if set_default:
+        values["default_permission"] = None if default in (None, perms.DEFAULT) else default
     connector_key = model.key
     if not _compare_and_set(
-        connector_key,
-        int(model.config_rev or 0),
-        {"trusted_tools": sorted(set(tools))},
-        action="trust",
+        connector_key, int(model.config_rev or 0), values, action="set the permissions of"
     ):
-        raise StoreError(
-            "This connector was changed meanwhile. Test it again, then tick its tools.", 409
-        )
+        raise StoreError("This connector was changed meanwhile. Try again.", 409)
     return _snapshot(_require(connector_key))
+
+
+def set_auth_method(key: str, method: str) -> ConnectorRow:
+    """Record how a custom connector proves who it is. Nothing else changes.
+
+    Raises:
+        StoreError: The row is missing (404), not custom (409), or the method
+            is not one of :data:`AUTH_METHODS`.
+    """
+    model = _require_custom(str(key), "changed")
+    checked = _check_auth_method(method)
+    model.auth_method = checked
+    flag_modified(model, "auth_method")
+    _commit("set the sign-in method of", model.key)
+    _changed()
+    return _snapshot(_require(model.key))
 
 
 def set_module_header(key: str, value: str | None) -> ConnectorRow:
@@ -940,6 +1109,10 @@ def set_module_header(key: str, value: str | None) -> ConnectorRow:
     return _snapshot(_require(model.key))
 
 
+def _hint(value: Any) -> bool | None:
+    return value if isinstance(value, bool) else None
+
+
 def record_test(
     key: str,
     *,
@@ -947,6 +1120,7 @@ def record_test(
     ok: bool,
     message: str,
     tools: Sequence[Mapping[str, Any]] = (),
+    server_info: Mapping[str, Any] | None = None,
 ) -> ConnectorRow | None:
     """Record a connection test, if nothing was saved since it started.
 
@@ -955,7 +1129,10 @@ def record_test(
         rev: ``config_rev`` as read before the test started.
         ok: Whether the server initialised and listed its tools.
         message: The sentence for the trader, already free of any header value.
-        tools: ``[{name, description, read_only_hint}]`` from a passing test.
+        tools: ``[{name, title, description, read_only_hint, destructive_hint}]``
+            from a passing test.
+        server_info: What the server said about itself, already cleaned
+            (:mod:`.server_info`). Kept only from a passing test.
 
     Returns:
         The row as recorded, or None when the row is gone or changed since
@@ -971,14 +1148,15 @@ def record_test(
         values["last_test_tools"] = [
             {
                 "name": str(tool.get("name"))[:128],
+                "title": str(tool.get("title") or "")[:MAX_TESTED_TITLE_CHARS],
                 "description": str(tool.get("description") or "")[:MAX_TESTED_DESCRIPTION_CHARS],
-                "read_only_hint": tool.get("read_only_hint")
-                if isinstance(tool.get("read_only_hint"), bool)
-                else None,
+                "read_only_hint": _hint(tool.get("read_only_hint")),
+                "destructive_hint": _hint(tool.get("destructive_hint")),
             }
             for tool in list(tools)[:MAX_TESTED_TOOLS]
             if tool.get("name")
         ]
+        values["server_info"] = dict(server_info or {})
     try:
         written = _compare_and_set(str(key), int(rev), values, action="record the test of")
     except StoreError:
@@ -1136,16 +1314,77 @@ def seed_connector_rows(
             )
         removed.append(key)
 
+    try:
+        converted = convert_legacy_permissions(engine)
+    except SQLAlchemyError as exc:
+        logger.warning(
+            "The MCP connectors' per-tool permissions were not converted (%s); run "
+            "upgrade/migrate_agent_mcp_connectors.py",
+            type(exc).__name__,
+        )
+        converted = ()
+
     if added:
         logger.info("Added MCP connector rows: %s", ", ".join(added))
     if removed:
         logger.info("Removed MCP connector rows of removed modules: %s", ", ".join(removed))
-    if added or removed:
+    if converted:
+        logger.info("Set the per-tool permissions of MCP connectors: %s", ", ".join(converted))
+    if added or removed or converted:
         try:
             _changed()
         except Exception:
             logger.exception("Could not refresh the MCP connector registry after seeding")
-    return SeedReport(added=tuple(added), removed=tuple(removed))
+    return SeedReport(added=tuple(added), removed=tuple(removed), converted=converted)
+
+
+def legacy_permission_keys(engine: Any) -> list[str]:
+    """Keys of the rows whose per-tool permissions are still read from their trusted tools.
+
+    Every row, when the column does not exist yet.
+    """
+    table = agent_db.AgMcpServer.__table__
+    columns = {column["name"] for column in inspect(engine).get_columns(table.name)}
+    query = select(table.c.key)
+    if "tool_permissions" in columns:
+        query = query.where(table.c.tool_permissions.is_(None))
+    with engine.connect() as connection:
+        return [key for (key,) in connection.execute(query).all()]
+
+
+def convert_legacy_permissions(engine: Any) -> tuple[str, ...]:
+    """Write the per-tool permissions of every row saved before they existed.
+
+    A row the trader ticked tools on keeps that choice: the ticked tools are
+    allowed and the other tools its last test listed ask first. A row with
+    nothing ticked gets no setting of its own, so every tool takes the
+    default. Running it again changes nothing.
+
+    Returns:
+        The keys converted.
+
+    Raises:
+        SQLAlchemyError: The table could not be read or written, such as
+            before the column was added.
+    """
+    table = agent_db.AgMcpServer.__table__
+    converted: list[str] = []
+    with engine.begin() as connection:
+        rows = connection.execute(
+            select(table.c.key, table.c.trusted_tools, table.c.last_test_tools).where(
+                table.c.tool_permissions.is_(None)
+            )
+        ).all()
+        for row in rows:
+            tested = [str(tool.get("name")) for tool in _tools(row.last_test_tools)]
+            settings = perms.from_trusted(_strings(row.trusted_tools), tested)
+            connection.execute(
+                update(table)
+                .where(table.c.key == row.key, table.c.tool_permissions.is_(None))
+                .values(tool_permissions=settings)
+            )
+            converted.append(row.key)
+    return tuple(converted)
 
 
 def iso(value: datetime | None) -> str | None:

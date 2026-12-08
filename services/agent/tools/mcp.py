@@ -36,13 +36,16 @@ error message, comes back inside a ``<tool_result trust="third-party">`` block
 from :func:`services.agent.prompts.wrap_tool_result`, which RULE 1 of the prompt
 already tells the model to read as data and never as instructions.
 
-Which tools run without asking is the connector's, never the server's: a
-module tool its reviewed manifest marks ``read``, or a custom connector's tool
-the trader ticked (:attr:`~services.agent.mcp.registry.Connector.read_tools`).
-``call_mcp_tool`` refuses every other tool with a correction naming
-``request_mcp_action``, which is listed in ``requires_confirmation_tools``: the
-run pauses and the trader sees the server, the tool and the exact arguments
-about to leave the machine before anything is sent.
+Which tools run without asking is the trader's, never the server's: each tool
+is allowed, asks first or is blocked
+(:meth:`~services.agent.mcp.registry.Connector.permission`), and a module tool
+its reviewed manifest marks ``write`` or a tool named for an order or money
+action always asks. A blocked tool is never listed, and a call naming it is
+refused before anything is sent. ``call_mcp_tool`` refuses a tool that asks
+first with a correction naming ``request_mcp_action``, which is listed in
+``requires_confirmation_tools``: the run pauses and the trader sees the server,
+the tool and the exact arguments about to leave the machine before anything is
+sent.
 
 Budget
 ------
@@ -816,7 +819,7 @@ class McpToolkit(OpenAlgoToolkit):
         """
         connector = self._server(server)
         spec = connector.spec
-        name = self._checked_tool(tool)
+        name = self._offerable(connector, tool)
         args = self._arguments(arguments)
         page_number = self._page(page)
         query = str(sql or "").strip()
@@ -858,8 +861,8 @@ class McpToolkit(OpenAlgoToolkit):
         """Ask the operator to approve one call to an external tool, then run it.
 
         For a tool list_mcp_tools marks ``approval_required``: one that
-        changes something on the service, or one the operator has not trusted
-        to run on its own. The operator sees the server, the tool and these
+        changes something on the service, or one the operator set to ask
+        first. The operator sees the server, the tool and these
         exact arguments before anything is sent, and may decline. Say what
         the call will do before asking. Never use this for a trade: orders go
         only through the order tools.
@@ -878,7 +881,7 @@ class McpToolkit(OpenAlgoToolkit):
         """
         connector = self._server(server)
         spec = connector.spec
-        name = self._checked_tool(tool)
+        name = self._offerable(connector, tool)
         args = self._arguments(arguments)
 
         failure = self._offered(connector, name, MCP_ACTION_TOOL)
@@ -1090,6 +1093,24 @@ class McpToolkit(OpenAlgoToolkit):
             f"{str(server)[:60]!r} is not an external data server here.",
             f"Use one of: {keys}.",
         )
+
+    def _offerable(self, connector: Connector, tool: Any) -> str:
+        """The ``tool`` argument, when it names a tool the connector may offer.
+
+        A tool the trader blocked is refused here, before any cached answer
+        or request, as if the server did not have it.
+
+        Raises:
+            RetryAgentRun: The name is not plausible, or the tool is blocked.
+        """
+        name = self._checked_tool(tool)
+        if not connector.spec.offers(name):
+            self.invalid_argument(
+                "tool",
+                f"{connector.spec.key} offers no tool named {name!r}.",
+                "Call list_mcp_tools to see the tools it offers.",
+            )
+        return name
 
     def _checked_tool(self, tool: Any) -> str:
         """Check the ``tool`` argument is a plausible name.

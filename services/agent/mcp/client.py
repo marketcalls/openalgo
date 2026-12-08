@@ -97,6 +97,7 @@ from services.agent.mcp.registry import (
     connector_by_key,
     registered_servers,
 )
+from services.agent.mcp.server_info import clean_server_info
 from utils import real_threading
 from utils.httpx_client import request_may_have_been_sent
 from utils.logging import get_logger
@@ -653,6 +654,8 @@ class ServerCheck:
         tool_count: Tools offered after the allowlist and denylist.
         message: A sentence for the settings page.
         server_name: The name the server reported, when it answered.
+        server_info: What the server said about itself, cleaned for display
+            (:func:`~.server_info.clean_server_info`).
         tools: The tools offered, as listed, with header values removed.
         code: The failure's :attr:`McpError.code`, empty when it passed.
         status: The HTTP status the server refused with, else 0.
@@ -666,6 +669,7 @@ class ServerCheck:
     tool_count: int = 0
     message: str = ""
     server_name: str = ""
+    server_info: Mapping[str, str] = field(default_factory=dict, compare=False, repr=False)
     tools: tuple[Mapping[str, Any], ...] = field(default=(), compare=False, repr=False)
     code: str = ""
     status: int = 0
@@ -711,6 +715,7 @@ class _Session:
     session_id: str | None = None
     initialized: bool = False
     server_name: str = ""
+    server_info: Mapping[str, str] = field(default_factory=dict)
 
 
 class McpClient:
@@ -758,11 +763,15 @@ class McpClient:
 
     # -- public ---------------------------------------------------------------
 
-    def list_tools(self, *, refresh: bool = False) -> tuple[dict[str, Any], ...]:
-        """The server's tools, after the spec's allowlist and denylist.
+    def list_tools(
+        self, *, refresh: bool = False, blocked: bool = False
+    ) -> tuple[dict[str, Any], ...]:
+        """The server's tools, after the spec's allowlist, denylist and the trader's blocks.
 
         Args:
             refresh: Bypass the cache and the remembered failure.
+            blocked: Keep the tools the trader blocked, for the settings page
+                that unblocks them. Never for the model.
 
         Returns:
             Each tool as the server described it (``name``, ``description``,
@@ -775,7 +784,7 @@ class McpClient:
         if not refresh:
             cached = self._tools.get("tools")
             if cached is not None:
-                return cached
+                return cached if blocked else self._unblocked(cached)
             remembered = self._tools_failure.get("error")
             if remembered is not None:
                 # A fresh traceback each time: re-raising the stored instance
@@ -804,7 +813,7 @@ class McpClient:
             name = item.get("name")
             if not isinstance(name, str) or not name or HIDDEN in name:
                 continue
-            if not self.spec.offers(name):
+            if not self.spec.could_offer(name):
                 continue
             tools.append(dict(item))
             if len(tools) >= self.spec.max_tools:
@@ -812,7 +821,10 @@ class McpClient:
         snapshot = tuple(tools)
         self._tools.fill("tools", snapshot, generation)
         self._tools_failure.invalidate()
-        return snapshot
+        return snapshot if blocked else self._unblocked(snapshot)
+
+    def _unblocked(self, tools: tuple[dict[str, Any], ...]) -> tuple[dict[str, Any], ...]:
+        return tuple(tool for tool in tools if self.spec.offers(str(tool.get("name"))))
 
     def call_tool(self, name: str, arguments: Mapping[str, Any]) -> ToolResult:
         """Call one tool.
@@ -864,7 +876,7 @@ class McpClient:
         with self._lock:
             self._session = _Session()
         try:
-            tools = self.list_tools(refresh=True)
+            tools = self.list_tools(refresh=True, blocked=True)
         except McpError as exc:
             return ServerCheck(
                 key=self.spec.key,
@@ -878,6 +890,7 @@ class McpClient:
             )
         with self._lock:
             server_name = self._session.server_name
+            server_info = self._session.server_info
         return ServerCheck(
             key=self.spec.key,
             title=self.spec.title,
@@ -886,6 +899,7 @@ class McpClient:
             tool_count=len(tools),
             message=f"{self.spec.title} answered and offers {len(tools)} tools.",
             server_name=server_name,
+            server_info=server_info,
             tools=tools,
         )
 
@@ -1214,6 +1228,7 @@ class McpClient:
                 session_id=session_id,
                 initialized=True,
                 server_name=str((server_info or {}).get("name") or ""),
+                server_info=clean_server_info(server_info),
             )
         return session_id
 

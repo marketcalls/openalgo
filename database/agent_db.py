@@ -964,6 +964,16 @@ class AgMcpServer(Base):
     ``config_rev`` moves on every change to the address or a header value, and
     a test counts as current only while ``tested_rev`` equals it, so a test that
     finished after an edit can never switch on the edited connector.
+
+    ``tool_permissions`` maps a tool name to ``allow``, ``ask`` or ``block``
+    for the tools the trader set one by one; a tool not in it takes
+    ``default_permission``, and a null default is ``allow``. Null
+    ``tool_permissions`` is a row from before per-tool permissions, read from
+    the legacy ``trusted_tools`` until the migration converts it.
+    ``server_info`` is what a custom connector's server said about itself in
+    its last passing test, already cleaned for display. ``auth_method`` is how
+    a custom connector proves who it is (``oauth``, ``header`` or ``none``);
+    null on a row saved before the choice existed.
     """
 
     __tablename__ = "ag_mcp_server"
@@ -981,6 +991,10 @@ class AgMcpServer(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     header_names: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     trusted_tools: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    tool_permissions: Mapped[dict[str, str] | None] = mapped_column(JSON, nullable=True)
+    default_permission: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    server_info: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    auth_method: Mapped[str | None] = mapped_column(String(8), nullable=True)
 
     config_rev: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     tested_rev: Mapped[int | None] = mapped_column(Integer, nullable=True)

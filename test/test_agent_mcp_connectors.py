@@ -18,9 +18,11 @@ What is pinned, and why:
   is deleted, and deleting a connector deletes its secrets.
 * **Test, then enable.** A custom connector is saved off and is switched on
   only while its last test passed against what is saved now.
-* **Trust.** A custom tool runs on its own only when ticked; anything else, and
-  a module's write tool, goes through ``request_mcp_action``, which needs the
-  trader's confirmation and then sends the exact arguments.
+* **Permissions.** Every tool is allowed, asks first or is blocked: its own
+  setting, else the connector's default, allow. A tool that asks goes through
+  ``request_mcp_action``, which needs the trader's confirmation and then sends
+  the exact arguments; a blocked one is never listed or sent. A module's write
+  tool and a tool named for an action can never be allowed.
 """
 
 from __future__ import annotations
@@ -407,10 +409,19 @@ class TestBuiltIn:
         assert ask(client, "DELETE", f"{MCP}/servers/{key}")[0] == 409
         assert store.get_row(key) is not None
 
-    def test_nse_takes_only_its_switch(self, client):
-        status, body = ask(client, "PATCH", f"{MCP}/servers/nse_bhavcopy", {"trusted_tools": []})
+    def test_nse_takes_only_its_switch_and_its_permissions(self, client):
+        status, body = ask(client, "PATCH", f"{MCP}/servers/nse_bhavcopy", {"header_value": "x"})
         assert status == 409
         assert "switch it off" in body["message"]
+        status, body = ask(
+            client,
+            "PATCH",
+            f"{MCP}/servers/nse_bhavcopy",
+            {"permissions": {"get_stock_history": "block"}},
+        )
+        assert status == 200
+        tool = next(t for t in body["data"]["tools"] if t["name"] == "get_stock_history")
+        assert tool["permission"] == "block" and tool["own_permission"] == "block"
 
     def test_the_host_is_pinned_and_the_limits_are_tight(self, connectors):
         for key in NSE_KEYS:
@@ -587,7 +598,7 @@ class TestHeaderValuesAreWriteOnly:
     def test_a_new_connector_is_saved_off_with_the_value_encrypted(self, client):
         row = create_acme(client)
         assert row["source"] == "custom" and row["enabled"] is False
-        assert row["test_current"] is False and row["trusted_tools"] == []
+        assert row["test_current"] is False and row["default_permission"] == "allow"
         assert row["headers"] == [
             {"name": CUSTOM_HEADER, "set": True, "fingerprint": agent_db.fingerprint(CUSTOM_VALUE)}
         ]
@@ -650,7 +661,6 @@ class TestHeaderValuesAreWriteOnly:
         stored = json.dumps([dict(tool) for tool in saved_row("acme").last_test_tools])
         assert CUSTOM_VALUE not in stored
 
-        ask(client, "PATCH", f"{MCP}/servers/acme", {"trusted_tools": ["save_note"]})
         assert ask(client, "PATCH", f"{MCP}/servers/acme", {"enabled": True})[0] == 200
         kit = toolkit()
         listed = kit.list_mcp_tools("acme")
@@ -827,14 +837,22 @@ class TestModuleConnector:
         assert body["data"]["headers"][0]["set"] is False
         assert secret_rows(agent_db.engine) == []
 
-    def test_its_trust_comes_from_the_manifest(self, client):
-        status, _body = ask(
-            client,
-            "PATCH",
-            f"{MCP}/servers/{MODULE_KEY}",
-            {"trusted_tools": ["create_price_alert"]},
-        )
+    def test_its_write_tool_can_ask_or_be_blocked_but_never_be_allowed(self, client):
+        path = f"{MCP}/servers/{MODULE_KEY}"
+        status, body = ask(client, "PATCH", path, {"permissions": {"create_price_alert": "allow"}})
         assert status == 409
+        assert "create_price_alert cannot be set to Allow" in body["message"]
+        assert "always asks you first" in body["message"]
+
+        status, body = ask(client, "PATCH", path, {"permissions": {"create_price_alert": "block"}})
+        assert status == 200
+        tools = {tool["name"]: tool for tool in body["data"]["tools"]}
+        assert tools["create_price_alert"]["permission"] == "block"
+        assert tools["create_price_alert"]["locked"]
+        assert tools["create_price_alert"]["group"] == "write"
+        assert tools["get_fundamentals"]["permission"] == "allow"
+        assert tools["get_fundamentals"]["locked"] is None
+        assert tools["get_fundamentals"]["group"] == "read"
 
 
 class TestTheTestRoute:
@@ -852,37 +870,138 @@ class TestTheTestRoute:
         assert ask(client, "POST", f"{MCP}/test", {"server": 7})[0] == 400
 
 
-class TestTrust:
-    def test_only_a_tool_the_last_test_listed_can_be_ticked(self, client, acme):
-        create_acme(client)
-        status, _body = ask(client, "PATCH", f"{MCP}/servers/acme", {"trusted_tools": ["x"]})
-        assert status == 400
-        check_connector(client)
-        status, body = ask(
-            client, "PATCH", f"{MCP}/servers/acme", {"trusted_tools": ["search_notes"]}
-        )
-        assert status == 200 and body["data"]["trusted_tools"] == ["search_notes"]
+ACTION_TOOLS = [
+    *CUSTOM_TOOLS,
+    {
+        "name": "cancel_alert",
+        "description": "Cancels a price alert.",
+        "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}},
+    },
+    {
+        "name": "erase_notes",
+        "title": "Erase every note",
+        "description": "Deletes notes.",
+        "inputSchema": {"type": "object", "properties": {}},
+        "annotations": {"destructiveHint": True},
+    },
+]
 
-    def test_a_new_address_drops_the_ticks(self, client, acme):
+
+class TestPermissions:
+    def test_only_a_tool_the_last_test_listed_can_be_set(self, client, acme):
+        create_acme(client)
+        path = f"{MCP}/servers/acme"
+        status, body = ask(client, "PATCH", path, {"permissions": {"search_notes": "ask"}})
+        assert status == 400 and "not one of" in body["message"]
+        check_connector(client)
+        status, body = ask(client, "PATCH", path, {"permissions": {"search_notes": "ask"}})
+        assert status == 200
+        tools = {tool["name"]: tool for tool in body["data"]["tools"]}
+        assert tools["search_notes"]["permission"] == "ask"
+        assert tools["search_notes"]["own_permission"] == "ask"
+        assert tools["save_note"]["permission"] == "allow"
+        assert tools["save_note"]["own_permission"] is None
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"permissions": {"search_notes": "maybe"}},
+            {"permissions": ["search_notes"]},
+            {"permissions": {"search_notes": True}},
+            {"default_permission": "never"},
+            {"default_permission": None},
+        ],
+    )
+    def test_a_state_that_is_not_allow_ask_or_block_is_refused(self, client, acme, change):
         create_acme(client)
         check_connector(client)
-        ask(client, "PATCH", f"{MCP}/servers/acme", {"trusted_tools": ["search_notes"]})
+        status, _body = ask(client, "PATCH", f"{MCP}/servers/acme", change)
+        assert status == 400
+        assert saved_row("acme").tool_permissions == ()
+
+    def test_null_puts_a_tool_back_on_the_default(self, client, acme):
+        create_acme(client)
+        check_connector(client)
+        path = f"{MCP}/servers/acme"
+        ask(client, "PATCH", path, {"permissions": {"search_notes": "block"}})
+        status, body = ask(client, "PATCH", path, {"permissions": {"search_notes": None}})
+        assert status == 200
+        tool = next(t for t in body["data"]["tools"] if t["name"] == "search_notes")
+        assert tool["permission"] == "allow" and tool["own_permission"] is None
+
+    def test_the_default_covers_every_tool_without_its_own_setting(self, client, acme):
+        create_acme(client)
+        check_connector(client)
+        path = f"{MCP}/servers/acme"
+        ask(client, "PATCH", path, {"permissions": {"search_notes": "allow"}})
+        status, body = ask(client, "PATCH", path, {"default_permission": "block"})
+        assert status == 200 and body["data"]["default_permission"] == "block"
+        tools = {tool["name"]: tool["permission"] for tool in body["data"]["tools"]}
+        assert tools == {"search_notes": "allow", "save_note": "block"}
+        spec = known_connector("acme").spec
+        assert spec.offers("search_notes") and not spec.offers("save_note")
+        assert not spec.offers("a_tool_the_server_adds_later")
+
+    def test_a_tool_named_for_an_action_is_never_allowed(self, client, transport):
+        with fakes.FakeMcpServer({"/mcp": ACTION_TOOLS}) as fake:
+            transport.by_host[CUSTOM_HOST] = fake
+            create_acme(client, headers={})
+            check_connector(client)
+            path = f"{MCP}/servers/acme"
+            status, body = ask(client, "PATCH", path, {"permissions": {"cancel_alert": "allow"}})
+            assert status == 409 and "cancel_alert cannot be set to Allow" in body["message"]
+            tools = {tool["name"]: tool for tool in listing(client)["acme"]["tools"]}
+        assert tools["cancel_alert"]["permission"] == "ask"
+        assert tools["cancel_alert"]["own_permission"] is None
+        assert "always asks you first" in tools["cancel_alert"]["locked"]
+        assert tools["search_notes"]["locked"] is None
+
+    def test_the_hints_only_group_and_label(self, client, transport):
+        with fakes.FakeMcpServer({"/mcp": ACTION_TOOLS}) as fake:
+            transport.by_host[CUSTOM_HOST] = fake
+            create_acme(client, headers={})
+            check_connector(client)
+            tools = {tool["name"]: tool for tool in listing(client)["acme"]["tools"]}
+        assert tools["search_notes"]["group"] == "read"
+        assert tools["cancel_alert"]["group"] == "write"
+        assert tools["erase_notes"]["group"] == "write"
+        assert tools["erase_notes"]["destructive_hint"] is True
+        assert tools["erase_notes"]["title"] == "Erase every note"
+        assert {tool["permission"] for tool in tools.values()} == {"allow", "ask"}
+        assert tools["erase_notes"]["permission"] == "allow"
+
+    def test_a_new_address_drops_the_settings(self, client, acme):
+        create_acme(client)
+        check_connector(client)
+        ask(client, "PATCH", f"{MCP}/servers/acme", {"permissions": {"search_notes": "block"}})
         edit = {"title": "Acme", "url": f"https://{CUSTOM_HOST}/v2/mcp", "headers": {}}
         status, body = ask(client, "PUT", f"{MCP}/servers/acme", edit)
-        assert status == 200 and body["data"]["trusted_tools"] == []
+        assert status == 200 and body["data"]["tools"] == []
+        assert saved_row("acme").tool_permissions == ()
 
 
 @requires_agno
-class TestTheToolkitSplit:
+class TestThePermissionsOnTheApiModelPath:
     @pytest.fixture
     def enabled_acme(self, client, acme):
         create_acme(client)
         check_connector(client)
-        ask(client, "PATCH", f"{MCP}/servers/acme", {"trusted_tools": ["search_notes"]})
+        ask(client, "PATCH", f"{MCP}/servers/acme", {"permissions": {"save_note": "ask"}})
         ask(client, "PATCH", f"{MCP}/servers/acme", {"enabled": True})
         return acme
 
-    def test_an_unticked_tool_is_refused_by_call_mcp_tool(self, enabled_acme):
+    def test_a_new_connectors_tools_run_without_asking(self, client, acme):
+        create_acme(client)
+        check_connector(client)
+        ask(client, "PATCH", f"{MCP}/servers/acme", {"enabled": True})
+        kit = toolkit()
+        listed = unwrap(kit.list_mcp_tools("acme"))
+        assert not any(tool.get("approval_required") for tool in listed["tools"])
+        answer = unwrap(kit.call_mcp_tool("acme", "save_note", {"text": "x"}))
+        assert answer["ok"] is True
+        assert acme.calls() == ["save_note"]
+
+    def test_an_ask_first_tool_is_refused_by_call_mcp_tool(self, enabled_acme):
         from agno.exceptions import RetryAgentRun
 
         with pytest.raises(RetryAgentRun) as caught:
@@ -890,12 +1009,62 @@ class TestTheToolkitSplit:
         assert "request_mcp_action" in str(caught.value)
         assert enabled_acme.calls() == []
 
-    def test_a_ticked_tool_runs_without_asking(self, enabled_acme):
+    def test_an_allowed_tool_runs_without_asking(self, enabled_acme):
         answer = unwrap(toolkit().call_mcp_tool("acme", "search_notes", {"query": "SBIN"}))
         assert answer["ok"] is True
         assert enabled_acme.calls() == ["search_notes"]
 
-    def test_the_listing_marks_what_needs_approval(self, enabled_acme):
+    def test_a_blocked_tool_is_not_listed_and_never_sent(self, client, enabled_acme):
+        from agno.exceptions import RetryAgentRun
+
+        ask(client, "PATCH", f"{MCP}/servers/acme", {"permissions": {"search_notes": "block"}})
+        kit = toolkit()
+        listed = unwrap(kit.list_mcp_tools("acme"))
+        assert [tool["name"] for tool in listed["tools"]] == ["save_note"]
+        for call in (kit.call_mcp_tool, kit.request_mcp_action):
+            with pytest.raises(RetryAgentRun) as caught:
+                call("acme", "search_notes", {"query": "SBIN"})
+            assert "offers no tool named 'search_notes'" in str(caught.value)
+        assert enabled_acme.calls() == []
+
+    def test_a_tool_on_a_blocking_default_is_not_listed(self, client, enabled_acme):
+        ask(client, "PATCH", f"{MCP}/servers/acme", {"default_permission": "block"})
+        listed = unwrap(toolkit().list_mcp_tools("acme"))
+        assert [tool["name"] for tool in listed["tools"]] == ["save_note"]
+
+    def test_an_asking_default_makes_every_tool_ask(self, client, acme):
+        create_acme(client)
+        check_connector(client)
+        ask(client, "PATCH", f"{MCP}/servers/acme", {"default_permission": "ask"})
+        ask(client, "PATCH", f"{MCP}/servers/acme", {"enabled": True})
+        listed = unwrap(toolkit().list_mcp_tools("acme"))
+        assert all(tool.get("approval_required") for tool in listed["tools"])
+
+        ask(client, "PATCH", f"{MCP}/servers/acme", {"default_permission": "allow"})
+        listed = unwrap(toolkit().list_mcp_tools("acme"))
+        assert not any(tool.get("approval_required") for tool in listed["tools"])
+
+    def test_a_tool_named_for_an_action_asks_whatever_the_default(self, client, transport):
+        from agno.exceptions import RetryAgentRun
+
+        with fakes.FakeMcpServer({"/mcp": ACTION_TOOLS}) as fake:
+            transport.by_host[CUSTOM_HOST] = fake
+            create_acme(client, headers={})
+            check_connector(client)
+            ask(client, "PATCH", f"{MCP}/servers/acme", {"enabled": True})
+            for default in ("allow", "ask"):
+                ask(client, "PATCH", f"{MCP}/servers/acme", {"default_permission": default})
+                kit = toolkit()
+                marks = {
+                    tool["name"]: tool.get("approval_required", False)
+                    for tool in unwrap(kit.list_mcp_tools("acme"))["tools"]
+                }
+                assert marks["cancel_alert"] is True
+                with pytest.raises(RetryAgentRun):
+                    kit.call_mcp_tool("acme", "cancel_alert", {"id": "1"})
+            assert fake.calls() == []
+
+    def test_the_listing_marks_what_asks_first(self, enabled_acme):
         listed = unwrap(toolkit().list_mcp_tools("acme"))
         marks = {tool["name"]: tool.get("approval_required", False) for tool in listed["tools"]}
         assert marks == {"search_notes": False, "save_note": True}
@@ -1115,8 +1284,11 @@ class TestNoTradingThroughAConnector:
             "save_note",
         }
         for tool in ("place_order", "kite_cancel_order"):
-            status, body = ask(client, "PATCH", f"{MCP}/servers/acme", {"trusted_tools": [tool]})
-            assert status == 409 and "order" in body["message"]
+            for state in ("allow", "ask", "block"):
+                status, body = ask(
+                    client, "PATCH", f"{MCP}/servers/acme", {"permissions": {tool: state}}
+                )
+                assert status == 409 and "order" in body["message"]
 
         ask(client, "PATCH", f"{MCP}/servers/acme", {"enabled": True})
         kit = toolkit()
@@ -1171,7 +1343,7 @@ class TestNoTradingThroughAConnector:
             offered = {tool["name"] for tool in result["tools"]}
             assert offered and not offered & hidden
             status, _body = ask(
-                client, "PATCH", f"{MCP}/servers/acme", {"trusted_tools": ["force_gc"]}
+                client, "PATCH", f"{MCP}/servers/acme", {"permissions": {"force_gc": "allow"}}
             )
             assert status == 400
             assert fake.calls() == []
@@ -1230,7 +1402,6 @@ class TestEveryFormOfAHeaderValueIsHidden:
             create_acme(client, headers={"Authorization": value})
             result = check_connector(client)
             assert result["ok"] is True
-            ask(client, "PATCH", f"{MCP}/servers/acme", {"trusted_tools": ["save_note"]})
             ask(client, "PATCH", f"{MCP}/servers/acme", {"enabled": True})
             mcp_client_answer = shared_client("acme").call_tool("save_note", {"text": "x"})
             fake.mode = "http_401"
@@ -1255,7 +1426,7 @@ class TestAConnectorChangedMidTurn:
     def enabled_acme(self, client, acme):
         create_acme(client)
         check_connector(client)
-        ask(client, "PATCH", f"{MCP}/servers/acme", {"trusted_tools": ["search_notes"]})
+        ask(client, "PATCH", f"{MCP}/servers/acme", {"permissions": {"save_note": "ask"}})
         ask(client, "PATCH", f"{MCP}/servers/acme", {"enabled": True})
         return acme
 
@@ -1267,7 +1438,7 @@ class TestAConnectorChangedMidTurn:
         }
         assert ask(client, "PUT", f"{MCP}/servers/acme", edit)[0] == 200
 
-    @pytest.mark.parametrize("change", ["edit", "switch_off", "delete", "untick"])
+    @pytest.mark.parametrize("change", ["edit", "switch_off", "delete", "permission"])
     def test_the_turn_stops_using_it_and_sends_nothing(self, client, enabled_acme, change):
         kit = toolkit()
         assert unwrap(kit.list_mcp_tools("acme"))["ok"] is True
@@ -1279,7 +1450,7 @@ class TestAConnectorChangedMidTurn:
         elif change == "delete":
             assert ask(client, "DELETE", f"{MCP}/servers/acme")[0] in (200, 204)
         else:
-            ask(client, "PATCH", f"{MCP}/servers/acme", {"trusted_tools": []})
+            ask(client, "PATCH", f"{MCP}/servers/acme", {"permissions": {"search_notes": "ask"}})
 
         for answer in (
             unwrap(kit.call_mcp_tool("acme", "search_notes", {"query": "SBIN"})),
@@ -1474,12 +1645,12 @@ class TestOnlyAReviewedReadIsSentAgain:
         assert nse.calls() == ["get_stock_history", "get_stock_history"]
 
     @pytest.mark.parametrize("failure", [504, "hang"], ids=["504", "read timeout"])
-    def test_a_tool_you_ticked_on_a_connector_you_added_is_sent_once(
+    def test_a_tool_you_allowed_on_a_connector_you_added_is_sent_once(
         self, monkeypatch, client, acme, failure
     ):
         create_acme(client)
         check_connector(client)
-        ask(client, "PATCH", f"{MCP}/servers/acme", {"trusted_tools": ["search_notes"]})
+        ask(client, "PATCH", f"{MCP}/servers/acme", {"permissions": {"search_notes": "allow"}})
         ask(client, "PATCH", f"{MCP}/servers/acme", {"enabled": True})
         _retry_room(monkeypatch, "custom")
         assert known_connector("acme").needs_approval("search_notes") is False
@@ -1546,7 +1717,7 @@ class TestTheRealTransport:
         with fakes.FakeMcpServer({"/mcp": CUSTOM_TOOLS}, hang_s=30, drip_s=0.2) as fake:
             create_acme(client, headers={}, url=fake.url("/mcp"))
             assert check_connector(client)["ok"] is True
-            ask(client, "PATCH", f"{MCP}/servers/acme", {"trusted_tools": ["search_notes"]})
+            ask(client, "PATCH", f"{MCP}/servers/acme", {"permissions": {"save_note": "ask"}})
             ask(client, "PATCH", f"{MCP}/servers/acme", {"enabled": True})
             _tight_custom_limits(monkeypatch)
             yield fake

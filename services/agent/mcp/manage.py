@@ -30,6 +30,8 @@ from typing import Any
 from services.agent.mcp import client as mcp_client
 from services.agent.mcp import modules as mcp_modules
 from services.agent.mcp import oauth, oauth_discovery, registry, store
+from services.agent.mcp import permissions as perms
+from services.agent.mcp import tool_names as tool_rules
 from services.agent.mcp.oauth_store import StoreUnavailable
 from services.agent.mcp.registry import (
     SOURCE_BUILTIN,
@@ -37,6 +39,7 @@ from services.agent.mcp.registry import (
     SOURCE_MODULE,
     Connector,
 )
+from services.agent.mcp.server_info import tool_title
 from services.agent.mcp.store import StoreError
 from utils.logging import get_logger
 
@@ -106,6 +109,38 @@ def _read_only_hint(tool: Mapping[str, Any]) -> bool | None:
     return hint if isinstance(hint, bool) else None
 
 
+def _destructive_hint(tool: Mapping[str, Any]) -> bool | None:
+    annotations = tool.get("annotations")
+    hint = annotations.get("destructiveHint") if isinstance(annotations, Mapping) else None
+    if hint is None:
+        hint = tool.get("destructive_hint")
+    return hint if isinstance(hint, bool) else None
+
+
+def _tool_row(connector: Connector, name: str, tested: Mapping[str, Any], **fields: Any) -> dict:
+    """One tool as the Permissions tab shows it.
+
+    ``group`` is ``read`` for a module tool its review marks ``read``, and for
+    a custom connector's tool whose server says it only reads; ``write``
+    otherwise. It sorts the page and never sets a permission.
+    """
+    read_only_hint = _read_only_hint(tested)
+    access = fields.get("access")
+    reads = access == mcp_modules.ACCESS_READ if access else read_only_hint is True
+    return {
+        "name": name,
+        "title": fields.get("title") or str(tested.get("title") or ""),
+        "access": access,
+        "description": str(tested.get("description") or ""),
+        "read_only_hint": read_only_hint,
+        "destructive_hint": _destructive_hint(tested),
+        "group": "read" if reads else "write",
+        "permission": connector.permission(name),
+        "own_permission": connector.spec.own_permission(name),
+        "locked": connector.locked_reason(name),
+    }
+
+
 def _tools(connector: Connector) -> list[dict[str, Any]]:
     row = connector.row
     tested = {
@@ -113,25 +148,15 @@ def _tools(connector: Connector) -> list[dict[str, Any]]:
     }
     if connector.source == SOURCE_CUSTOM:
         return [
-            {
-                "name": name,
-                "access": None,
-                "description": str(tool.get("description") or ""),
-                "read_only_hint": _read_only_hint(tool),
-            }
+            _tool_row(connector, name, tool)
             for name, tool in tested.items()
-            if connector.spec.offers(name)
+            if connector.spec.could_offer(name)
         ]
     server = _module_server(connector)
     if server is None:
         return []
     return [
-        {
-            "name": tool.name,
-            "access": tool.access,
-            "description": str(tested.get(tool.name, {}).get("description") or ""),
-            "read_only_hint": None,
-        }
+        _tool_row(connector, tool.name, tested.get(tool.name, {}), access=tool.access)
         for tool in server.tools
     ]
 
@@ -178,7 +203,7 @@ def connector_payload(connector: Connector) -> dict[str, Any]:
         "auth": _auth(connector),
         "headers": store.header_states(connector.key, spec.header_names),
         "tools": _tools(connector),
-        "trusted_tools": sorted(connector.read_tools) if connector.source == SOURCE_CUSTOM else [],
+        "default_permission": connector.spec.default_permission,
         "last_test_ok": row.last_test_ok if row is not None else None,
         "last_tested_at": store.iso(row.last_tested_at) if row is not None else None,
         "last_test_message": row.last_test_message if row is not None else None,
@@ -267,9 +292,11 @@ def _test(connector: Connector) -> dict[str, Any]:
     tools = [
         {
             "name": str(tool.get("name")),
+            "title": tool_title(tool),
             "access": connector.access_of(str(tool.get("name"))),
             "description": str(tool.get("description") or "").strip()[:MAX_TEST_DESCRIPTION_CHARS],
             "read_only_hint": _read_only_hint(tool),
+            "destructive_hint": _destructive_hint(tool),
         }
         for tool in check.tools
     ]
@@ -281,7 +308,14 @@ def _test(connector: Connector) -> dict[str, Any]:
     if _asks_for_sign_in(connector, check):
         message = f"{connector.title} asks you to sign in. Press Sign in to continue."
     if connector.row is not None:
-        store.record_test(connector.key, rev=rev, ok=check.ok, message=message, tools=tools)
+        store.record_test(
+            connector.key,
+            rev=rev,
+            ok=check.ok,
+            message=message,
+            tools=tools,
+            server_info=check.server_info,
+        )
     level = logger.info if check.ok else logger.warning
     level(
         "MCP connection test %s: ok=%s latency_ms=%d tools=%d",
@@ -361,19 +395,67 @@ def _switch_on_module(connector: Connector) -> None:
     registry.invalidate()
 
 
+_PATCH_FIELDS = ("header_value", "default_permission", "permissions", "enabled")
+
+
+def _checked_permissions(connector: Connector, raw: Any) -> dict[str, str | None]:
+    """``{tool: state or None}`` from a PATCH, every tool and state checked.
+
+    Raises:
+        StoreError: A tool is not one the connector offers, reads as an order
+            or money action (409), or must ask and was set to allow (409).
+    """
+    if not isinstance(raw, Mapping):
+        raise StoreError("permissions must map each tool name to allow, ask, block or null.")
+    known = {tool["name"] for tool in _tools(connector)}
+    checked: dict[str, str | None] = {}
+    for tool, state in raw.items():
+        if not isinstance(tool, str) or (state is not None and state not in perms.STATES):
+            raise StoreError("permissions must map each tool name to allow, ask, block or null.")
+        if tool_rules.is_trading_action(tool):
+            raise StoreError(
+                f"{tool[:64]} looks like an order or money action. Orders go only through "
+                "OpenAlgo's own order tools, so a connector's tool of that kind is never offered.",
+                409,
+            )
+        if tool not in known:
+            raise StoreError(
+                f"{tool[:64]} is not one of {connector.title}'s tools. Test the connector again."
+            )
+        reason = connector.locked_reason(tool)
+        if state == perms.ALLOW and reason is not None:
+            raise StoreError(
+                f"{tool} cannot be set to Allow. {reason} Set it to Ask first or Blocked.", 409
+            )
+        checked[tool] = state
+    return checked
+
+
+def _checked_default(raw: Any) -> str:
+    if raw not in perms.STATES:
+        raise StoreError("default_permission must be allow, ask or block.")
+    return str(raw)
+
+
 def patch(key: str, body: Mapping[str, Any]) -> dict[str, Any]:
-    """Apply ``{header_value?, trusted_tools?, enabled?}``, in that order.
+    """Apply ``{header_value?, default_permission?, permissions?, enabled?}``, in that order.
+
+    ``permissions`` maps a tool to ``allow``, ``ask`` or ``block``, or to null
+    to put it back on the default; tools left out keep their setting.
 
     Raises:
         StoreError: A field is refused, or does not apply to this connector.
     """
     connector = _require(key)
-    fields = [name for name in ("header_value", "trusted_tools", "enabled") if name in body]
+    fields = [name for name in _PATCH_FIELDS if name in body]
     if not fields:
-        raise StoreError("Nothing to change: send enabled, trusted_tools or header_value.")
-    if connector.source == SOURCE_BUILTIN and fields != ["enabled"]:
         raise StoreError(
-            f"{connector.title} is part of OpenAlgo. You can switch it off or on, nothing else.",
+            "Nothing to change: send enabled, default_permission, permissions or header_value."
+        )
+    if connector.source == SOURCE_BUILTIN and "header_value" in fields:
+        raise StoreError(
+            f"{connector.title} is part of OpenAlgo. You can switch it off or on and set its "
+            "tools' permissions, nothing else.",
             409,
         )
 
@@ -387,8 +469,16 @@ def patch(key: str, body: Mapping[str, Any]) -> dict[str, Any]:
             if not result["ok"] and connector.enabled:
                 store.set_enabled(connector.key, False)
 
-    if "trusted_tools" in body:
-        store.set_trusted_tools(connector.key, body["trusted_tools"])
+    if "default_permission" in body or "permissions" in body:
+        current = _require(connector.key)
+        tools = _checked_permissions(current, body["permissions"]) if "permissions" in body else {}
+        default = (
+            _checked_default(body["default_permission"]) if "default_permission" in body else None
+        )
+        store.set_permissions(
+            current.key, tools, default=default, set_default="default_permission" in body
+        )
+        registry.invalidate()
 
     if "enabled" in body:
         enabled = body["enabled"]
