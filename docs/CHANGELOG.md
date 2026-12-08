@@ -18,6 +18,24 @@ fix, live in [docs/releases](releases/).
 - **Claude Code and Codex now answer from a chat app or a routine.** Their
   turns failed to start there with "Could not start the engine".
 
+### Select Broker: a broker session that has ended offers Login again
+
+- **Open Dashboard no longer leads nowhere.** When the broker had ended the
+  session (it refused the token during the day, or the token was from before
+  the 03:00 IST rollover), the card stayed Active with only Open Dashboard,
+  which answered "That broker session has ended". OpenAlgo now ends that
+  session itself, and the card offers Login with the broker.
+- **A session counts as today's only when you logged in to the broker today.**
+  Signing in to OpenAlgo on another device, or opening the dashboard from one,
+  no longer makes yesterday's broker session look live.
+- **A broker that does not answer keeps your session.** If the check times
+  out, is rate-limited or the broker is down, nothing is ended: the card says
+  "The broker did not answer. Try again, or log in to the broker again." and
+  offers Login with the broker; reload the page to try Open Dashboard again.
+- **Not yet covered:** a broker whose plugin does not use OpenAlgo's shared
+  HTTP client cannot tell a refused session from no answer, so its session is
+  kept, as before, until you log in again.
+
 ### Agent settings: sections side by side, and reasoning set from the model list
 
 - **Agent settings uses the whole width**: the sections (Models, Engines,
