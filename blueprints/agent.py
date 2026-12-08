@@ -1910,7 +1910,13 @@ def _engine_spec_or_404(kind: str) -> tuple[EngineSpec | None, Any]:
 
 
 def _browser_is_remote() -> bool:
-    """False only for a request straight from this machine, with no proxy between."""
+    """False only for a request straight from this machine, with no proxy between.
+
+    A turn no request started, from a chat app or a routine, is read on another
+    device, so it counts as remote.
+    """
+    if not has_request_context():
+        return True
     if any(request.headers.get(name) for name in _FORWARDING_HEADERS):
         return True
     try:
@@ -4869,8 +4875,9 @@ def _api_model_gate(surface: str):
         return _not_configured()
     if surface == "chat":
         sentence = (
-            "No API model is the default yet. Pick the engine in the model menu to chat with "
-            "it, or add an API model and make it the default."
+            "No model is picked yet. Pick an engine in the Agent chat's model menu, and chats "
+            "from your chat apps and routines run on the one you picked last. Or add an API "
+            "model and make it the default."
         )
     else:
         sentence = (
@@ -5866,11 +5873,45 @@ def _archived(bot: bots.Bot):
     return _error(bots.archived_refusal(bot), 409, {"kind": "config"})
 
 
+def _last_pick(username: str, conversation: Mapping[str, Any] | None) -> int | None:
+    """The engine row a chat turn with no model of its own runs on while no API model
+    is the default: the model of the trader's newest conversation that has one.
+
+    A chat app's chat and a routine's run follow the last pick in the Agent chat
+    this way, and the conversation keeps it, so a later pick of another engine
+    does not move a conversation the first engine has already answered in.
+    """
+    if agent_db.is_configured():
+        return None
+    picked = next(
+        (
+            model_id
+            for model_id in agent_db.chat_models_newest_first(username)
+            if engine_chat.engine_row(model_id) is not None
+        ),
+        None,
+    )
+    if picked is None or conversation is None:
+        return picked
+    conversation_id = int(conversation["id"])
+    try:
+        refusal = engine_chat.move_refusal(conversation_id, picked)
+    except engine_chat.EngineRefusal:
+        return None
+    except Exception:
+        logger.exception("Could not read the engine of conversation %s", conversation_id)
+        return None
+    if refusal is not None:
+        return None
+    agent_db.set_conversation_model(conversation_id, username, picked)
+    return picked
+
+
 def _turn_bot(username: str, body: dict, surface: str):
     """``(turn_bot, error_response)``: whose turn this is and which model it runs on.
 
     A ``model_id`` in the request wins, then the conversation's own model, then
-    its bot's. A new conversation names its bot with ``bot_id``; only the chat
+    its bot's, then :func:`_last_pick`. A new conversation names its bot with ``bot_id``; only the chat
     surface opens one under a bot. A turn on another surface in a bot's chat,
     such as a spoken question, still runs as that bot and within its limits.
     """
@@ -5904,7 +5945,11 @@ def _turn_bot(username: str, body: dict, surface: str):
     asked = body.get("model_id")
     if asked in (None, ""):
         model = bots.model_for(bot, conversation)
-        return _TurnBot(bot, model, username=username, setup=setup), None
+        if model is not None:
+            return _TurnBot(bot, model, username=username, setup=setup), None
+        picked = _last_pick(username, conversation)
+        own = picked if conversation is None else None
+        return _TurnBot(bot, picked, own, username=username, setup=setup), None
     own = _whole(asked) if conversation is None else None
     own_model = own if own != bot.model_id else None
     return _TurnBot(bot, asked, own_model, username=username, setup=setup), None

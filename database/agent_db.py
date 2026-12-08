@@ -2464,6 +2464,23 @@ class OfBot:
     bot_id: int | None
 
 
+def chat_models_newest_first(user_id: str) -> list[int]:
+    """The models a user's conversations run on as their own, newest conversation first, each once."""
+    try:
+        rows = (
+            db_session.query(AgConversation.model_id)
+            .filter(AgConversation.user_id == user_id, AgConversation.model_id.isnot(None))
+            .order_by(AgConversation.updated_at.desc(), AgConversation.id.desc())
+            .limit(50)
+            .all()
+        )
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the models of agent conversations")
+        return []
+    return list(dict.fromkeys(int(model_id) for (model_id,) in rows))
+
+
 def list_conversations(
     user_id: str,
     surface: str | Sequence[str] | None = None,

@@ -709,10 +709,10 @@ export function RegisteredModelsTable() {
 
       <p className="mt-2 max-w-4xl text-xs leading-relaxed text-muted-foreground">
         The default model answers wherever no model is picked. It has to be enabled and to have
-        passed a test, and an engine cannot be the default: with no default, a new chat starts on
-        the model last picked in it. Reasoning is how hard a model thinks in a chat whose own
-        reasoning is left on Auto. Keys are stored encrypted and are never shown again: the
-        fingerprint is enough to tell two keys apart.
+        passed a test, and an engine cannot be the default: with no default, new chats, chat apps
+        and routines run on the model last picked in the Agent chat. Reasoning is how hard a model
+        thinks in a chat whose own reasoning is left on Auto. Keys are stored encrypted and are
+        never shown again: the fingerprint is enough to tell two keys apart.
       </p>
 
       {editing && (

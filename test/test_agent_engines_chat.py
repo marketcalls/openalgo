@@ -1411,12 +1411,33 @@ def test_with_only_an_engine_the_chat_opens_and_other_surfaces_say_why(client, e
     )
     status, _response, text = send(client, None)
     assert status == 409
-    assert json.loads(text)["message"].startswith("No API model is the default yet.")
+    assert json.loads(text)["message"].startswith("No model is picked yet.")
     assert agent_db.list_conversations(USER) == []
     assert turn_dumps(engines.home) == []
 
     status, _response, text = send(client, ready["id"])
     assert status == 200 and parse(text)[-1]["reason"] == "stop"
+
+
+def test_a_chat_with_no_model_of_its_own_runs_on_the_last_pick_and_keeps_it(
+    app, client, engines, ready
+):
+    assert send(client, ready["id"])[0] == 200
+
+    status, _response, text = send(client, None)
+    assert status == 200 and parse(text)[-1]["reason"] == "stop"
+    assert [chat["model_id"] for chat in agent_db.list_conversations(USER)] == [ready["id"]] * 2
+
+    from_app, _failure = agent_db.create_conversation(USER, title="From a chat app")
+    assert from_app is not None
+    with app.app_context():
+        followed = agent_routes.start_channel_turn(USER, from_app["id"], "Is NIFTY up?", False)
+        assert followed.start.started is True and followed.frames is not None
+        text = "".join(c.decode() if isinstance(c, bytes) else c for c in followed.frames)
+        followed.frames.close()
+    assert parse(text)[-1]["reason"] == "stop"
+    kept = agent_db.get_conversation(from_app["id"], USER)
+    assert kept is not None and kept.model_id == ready["id"]
 
 
 def test_an_engine_row_that_fails_its_test_leaves_the_install_not_configured(
