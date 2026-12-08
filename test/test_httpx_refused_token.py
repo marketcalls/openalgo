@@ -101,8 +101,9 @@ def test_outside_a_watch_the_body_is_not_read(broker, client):
     """Every other request, under eventlet above all, is left as it was: a
     streamed body stays unread until its caller reads it."""
     outside, inside = _Body("Session Expired"), _Body("Session Expired")
-    broker.append(httpx.Response(200, stream=outside))
-    broker.append(httpx.Response(200, stream=inside))
+    size = {"content-length": str(len("Session Expired"))}
+    broker.append(httpx.Response(200, headers=size, stream=outside))
+    broker.append(httpx.Response(200, headers=size, stream=inside))
 
     with client.stream("GET", "https://broker.example/a"):
         assert outside.read is False
@@ -110,6 +111,33 @@ def test_outside_a_watch_the_body_is_not_read(broker, client):
         with client.stream("GET", "https://broker.example/b") as watched:
             assert inside.read is True
             assert watched.read() == b"Session Expired"
+
+    assert refused == ["broker.example: session expired"]
+
+
+@pytest.mark.parametrize("declared", [None, 64 * 1024 + 1])
+def test_a_body_over_the_limit_or_of_unknown_size_is_never_buffered_by_the_watch(
+    broker, client, declared
+):
+    """The watch must not hold a large broker reply in memory for a phrase scan."""
+    outside = _Body("Session Expired")
+    headers = {} if declared is None else {"content-length": str(declared)}
+    broker.append(httpx.Response(200, headers=headers, stream=outside))
+
+    with httpx_client.watch_for_refused_token() as refused:
+        with client.stream("GET", "https://broker.example/big") as watched:
+            assert outside.read is False
+            assert watched.read() == b"Session Expired"
+
+    assert refused == []
+
+
+def test_a_body_at_the_limit_is_still_scanned(broker, client):
+    body = "Session Expired".ljust(64 * 1024)
+    broker.append(httpx.Response(200, text=body))
+
+    with httpx_client.watch_for_refused_token() as refused:
+        client.get("https://broker.example/edge")
 
     assert refused == ["broker.example: session expired"]
 

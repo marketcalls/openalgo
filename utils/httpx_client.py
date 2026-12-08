@@ -125,9 +125,18 @@ def _refused_token_reason(response: httpx.Response) -> str | None:
         return f"status {status}"
     if status == 429 or status >= 500:
         return None
-    # read() keeps the body on the response, so the caller still reads it;
-    # a transport error while reading propagates as it would from send().
-    body = response.read()[:_REFUSED_TOKEN_BODY_LIMIT].decode("utf-8", errors="replace").lower()
+    # read() buffers the whole body, and the caller still needs all of it, so
+    # the size is bounded by the declared length first: a refusal is a short
+    # reply, and a body of unknown or larger size is left unread (not a refusal,
+    # so the stored session is kept). A transport error while reading
+    # propagates as it would from send().
+    try:
+        declared = int(response.headers.get("content-length", ""))
+    except ValueError:
+        return None
+    if declared > _REFUSED_TOKEN_BODY_LIMIT:
+        return None
+    body = response.read().decode("utf-8", errors="replace").lower()
     for phrase in _REFUSED_TOKEN_PHRASES:
         if phrase in body:
             return phrase
