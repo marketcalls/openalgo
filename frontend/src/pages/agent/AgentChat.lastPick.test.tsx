@@ -11,7 +11,7 @@ import type { AgentModel } from '@/api/agent'
 import type { AgentFrame, AgentStreamRequest } from '@/lib/agent/stream'
 import { MODEL_CHOICE_KEY } from '@/lib/agent/useModelChoice'
 import { claudeSnapshot, engineModelRow, listing, modelRow } from '@/test/engineFixtures'
-import { render, screen, userEvent, within } from '@/test/test-utils'
+import { act, render, screen, userEvent, within } from '@/test/test-utils'
 import AgentChat from './AgentChat'
 
 const sonnet = engineModelRow('claude_code', 'Claude Code', {
@@ -112,6 +112,36 @@ describe('AgentChat with no default model', () => {
     ).toBeInTheDocument()
     await ask('hello')
     expect(sent[0]).toMatchObject({ model_id: sonnet.id })
+  })
+
+  it('keeps the model a chat started on when another tab picks another', async () => {
+    localStorage.setItem(MODEL_CHOICE_KEY, String(opus.id))
+    wrap(<AgentChat />)
+    await screen.findByRole('button', { name: /^Model Claude Code: Claude Opus 5\.5/ })
+    await ask('hello')
+
+    localStorage.setItem(MODEL_CHOICE_KEY, String(sonnet.id))
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: MODEL_CHOICE_KEY }))
+    })
+    await ask('again')
+
+    expect(sent.map((body) => body.model_id)).toEqual([opus.id, opus.id])
+    expect(
+      screen.getByRole('button', { name: /^Model Claude Code: Claude Opus 5\.5/ })
+    ).toBeInTheDocument()
+  })
+
+  it("offers its bot's model, not the last pick, to follow in a chat already started", async () => {
+    localStorage.setItem(MODEL_CHOICE_KEY, String(opus.id))
+    wrap(<AgentChat />)
+    await ask('hello')
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: /^Model Claude Code: Claude Opus 5\.5/ })
+    )
+    const follow = await screen.findByRole('menuitemradio', { name: /^Use OpenAlgo's model/ })
+    expect(follow).not.toHaveTextContent('Claude Opus')
   })
 
   it('follows the default model while there is one, whatever was picked last', async () => {

@@ -164,6 +164,8 @@ export default function AgentChat() {
   const [botId, setBotId] = useState<number | null>(routeBot)
   /** The chat's own model, or the one picked for a new chat; null follows its bot. */
   const [chatModel, setChatModel] = useState<number | null>(null)
+  /** True until a new chat's first turn; an opened chat never follows the last pick. */
+  const [followsLastPick, setFollowsLastPick] = useState(true)
   const [panel, setPanel] = useState<({ botId: number | null } & PanelView) | null>(null)
   const [memoryOf, setMemoryOf] = useState<MemoryBot | null>(null)
   const [creatingBot, setCreatingBot] = useState(false)
@@ -187,8 +189,9 @@ export default function AgentChat() {
   const botName = bot?.name ?? botListing.data?.builtin.name ?? 'OpenAlgo'
   const botColor = bot ? bot.color : BUILTIN_COLOR
   const [lastPick, rememberPick] = useLastPick(bot?.model_id ?? null)
+  const pick = followsLastPick ? lastPick : null
   /** The model the next turn runs on: null is the configured default. */
-  const modelId = chatModel ?? bot?.model_id ?? lastPick
+  const modelId = chatModel ?? bot?.model_id ?? pick
 
   // The trading switch lives on the config page; the chat only reads it.
   const settings = useQuery({
@@ -208,7 +211,7 @@ export default function AgentChat() {
     running,
     error,
     conversationId,
-    send,
+    send: sendTurn,
     stop,
     rejoin,
     confirm,
@@ -219,7 +222,7 @@ export default function AgentChat() {
     surface: 'chat',
     // Null follows the chat's bot, which the server resolves; the last pick is
     // sent only when neither the bot nor the default names a model.
-    modelId: chatModel ?? lastPick,
+    modelId: chatModel ?? pick,
     botId,
     reasoningEffort: effort === 'off' ? null : effort,
     // Asking is not the same as getting: the backend ANDs this with the
@@ -250,6 +253,18 @@ export default function AgentChat() {
       }
     },
   })
+
+  /** Sends a turn; a new chat's first one makes the last pick the chat's own model. */
+  const send = useCallback(
+    (...turn: Parameters<typeof sendTurn>) => {
+      if (followsLastPick) {
+        setFollowsLastPick(false)
+        if (chatModel === null) setChatModel(lastPick)
+      }
+      return sendTurn(...turn)
+    },
+    [chatModel, followsLastPick, lastPick, sendTurn]
+  )
 
   /**
    * Where a spoken turn's answer is collected while it streams.
@@ -566,6 +581,7 @@ export default function AgentChat() {
       setRouteError(null)
       setBotId(conversation.bot_id ?? null)
       setChatModel(conversation.model_id ?? null)
+      setFollowsLastPick(false)
       setConversation(id, loaded)
       if (conversation.running) void followAnswer(id)
     },
@@ -643,6 +659,7 @@ export default function AgentChat() {
       setModelError(null)
       setBotId(nextBot)
       setChatModel(null)
+      setFollowsLastPick(true)
       reset()
     },
     [reset, setThreadEngine]
@@ -768,7 +785,7 @@ export default function AgentChat() {
       onEffortChange={setEffort}
       disabled={running || moveModel.isPending}
       pin={pin}
-      follow={{ botName, modelId: bot?.model_id ?? lastPick }}
+      follow={{ botName, modelId: bot?.model_id ?? pick }}
       onManage={() => navigate('/agent/config')}
     />
   )
