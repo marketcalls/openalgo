@@ -25,6 +25,10 @@ fix, live in [docs/releases](releases/).
   call while the last run is still answering is skipped, and a routine takes at
   most 30 calls and events an hour. Test run tries one without anything coming,
   and asks the bot not to touch any order.
+- **The webhook address stays out of logs**, like the strategy, Flow and
+  Chartink ones: the app's logs mask it, and nginx set up by the installers
+  does not write it. Updating an existing server widens its nginx guard to
+  cover it.
 
 ### Agent: talk to your bots from WhatsApp
 
