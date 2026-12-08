@@ -1,12 +1,11 @@
-"""TradeSmart's shared per-user rate limiting.
+"""TradeSmart's rate limiting: one budget for quotes, one for everything else.
 
-TradeSmart bills every data call against ONE per-user budget with two rolling
-windows, 10/sec and 120/min. An earlier revision assumed /GetQuotes had been
-raised to 100/sec and was exempt from the per-minute allowance; live logs
-disproved both -- a single option-chain request tripped
-"Order Recieved 11 in a current second exceeds Limit 10 for user" and
-"Order Recieved 121 in a current minute exceeds Limit 120 for user", both on
-/GetQuotes. These tests pin the corrected model.
+TradeSmart meters /GetQuotes on its own, at 100 a second with no per-minute
+ceiling. Every other data call bills against ONE per-user budget with two
+rolling windows, 10/sec and 120/min, and the backend rejects the call past
+either with "Order Recieved 11 in a current second exceeds Limit 10 for user"
+or "Order Recieved 121 in a current minute exceeds Limit 120 for user". These
+tests pin both budgets and that neither draws on the other.
 """
 
 import threading
@@ -17,13 +16,39 @@ import pytest
 
 from broker.tradesmart.api import rate_limiter as rl
 
+# Any endpoint that is not a quote endpoint bills against the general budget.
+HISTORY = "/TPSeries"
+QUOTES = "/GetQuotes"
+
 
 @pytest.fixture(autouse=True)
 def _reset_gate():
-    """Each test starts with a cold window, and leaves one behind."""
+    """Each test starts with both windows cold, and leaves them that way."""
     rl._reserved_call_times = deque()
+    rl._reserved_quote_times = deque()
     yield
     rl._reserved_call_times = deque()
+    rl._reserved_quote_times = deque()
+
+
+def _reserve_general() -> float:
+    """Book the next slot in the general budget; returns the wait it carries."""
+    return rl._reserve_slot(
+        rl._lock,
+        rl._reserved_call_times,
+        rl.TRADESMART_MAX_PER_SECOND,
+        rl.TRADESMART_MAX_PER_MINUTE,
+    )
+
+
+def _reserve_quote() -> float:
+    """Book the next slot in the quote budget; returns the wait it carries."""
+    return rl._reserve_slot(
+        rl._quote_lock,
+        rl._reserved_quote_times,
+        rl.TRADESMART_QUOTE_MAX_PER_SECOND,
+        rl.TRADESMART_QUOTE_MAX_PER_MINUTE,
+    )
 
 
 class TestCeilings:
@@ -35,18 +60,17 @@ class TestCeilings:
         """Broker rejects the 121st call in a minute; we stop short of that."""
         assert rl.TRADESMART_MAX_PER_MINUTE < 120
 
-    def test_quotes_are_not_exempt_from_any_window(self):
-        """/GetQuotes bills against the same budget as history.
+    def test_quote_pace_stays_under_the_broker_cap(self):
+        """Broker allows 100 quotes a second; we stop short of that."""
+        assert rl.TRADESMART_QUOTE_MAX_PER_SECOND < 100
 
-        The per-minute rejections observed in production were all on
-        /GetQuotes, so routing quotes to a separate or per-second-only gate
-        would let the account blow the minute ceiling.
-        """
+    def test_quotes_have_no_per_minute_window(self):
+        assert rl.TRADESMART_QUOTE_MAX_PER_MINUTE is None
+
+    def test_a_spent_minute_makes_the_next_general_call_wait(self):
         for _ in range(rl.TRADESMART_MAX_PER_MINUTE):
-            rl._reserve_slot()
-        # The budget is now spent for the minute -- a history call must wait,
-        # proving quotes consumed the same counter history draws from.
-        assert rl._reserve_slot() > 30.0
+            _reserve_general()
+        assert _reserve_general() > 30.0
 
 
 class TestPacing:
@@ -54,37 +78,67 @@ class TestPacing:
         """Burst-friendly: the gate does not space calls that fit the window."""
         started = time.monotonic()
         for _ in range(rl.TRADESMART_MAX_PER_SECOND):
-            rl.apply_rate_limit("/GetQuotes")
+            rl.apply_rate_limit(HISTORY)
         assert time.monotonic() - started < 0.1
 
     def test_the_call_after_the_cap_waits_a_full_second(self):
         for _ in range(rl.TRADESMART_MAX_PER_SECOND):
-            rl._reserve_slot()
-        wait = rl._reserve_slot()
+            _reserve_general()
+        wait = _reserve_general()
         assert 0.9 <= wait <= 1.05, f"expected ~1s wait, got {wait:.3f}s"
 
-    def test_an_option_chain_batch_is_paced_not_rejected(self):
-        """82 quotes (a 41-strike chain) spread over ~10s instead of failing."""
-        waits = [rl._reserve_slot() for _ in range(82)]
+    def test_a_history_batch_is_paced_not_rejected(self):
+        """82 calls spread over ~10s instead of tripping the per-second cap."""
+        waits = [_reserve_general() for _ in range(82)]
         expected = (82 - 1) // rl.TRADESMART_MAX_PER_SECOND
         assert expected - 0.5 <= max(waits) <= expected + 0.5
 
-    def test_history_and_quotes_share_one_budget(self):
-        """No independent gates -- the broker counts per user, not per path."""
+    def test_an_option_chain_of_quotes_goes_out_at_once(self):
+        """82 quotes (a 41-strike chain) fit inside one second of quote budget."""
+        waits = [_reserve_quote() for _ in range(82)]
+        assert max(waits) == pytest.approx(0.0, abs=0.05)
+
+    def test_the_quote_after_the_cap_waits_a_full_second(self):
+        for _ in range(rl.TRADESMART_QUOTE_MAX_PER_SECOND):
+            _reserve_quote()
+        wait = _reserve_quote()
+        assert 0.9 <= wait <= 1.05, f"expected ~1s wait, got {wait:.3f}s"
+
+
+class TestTheTwoBudgetsAreSeparate:
+    def test_quotes_do_not_spend_the_general_budget(self):
         for _ in range(rl.TRADESMART_MAX_PER_SECOND):
-            rl.apply_rate_limit("/TPSeries")
-        assert rl._reserve_slot() > 0.9
+            rl.apply_rate_limit(QUOTES)
+        assert len(rl._reserved_call_times) == 0
+        assert _reserve_general() == pytest.approx(0.0, abs=0.05)
+
+    def test_general_calls_do_not_spend_the_quote_budget(self):
+        for _ in range(rl.TRADESMART_MAX_PER_SECOND):
+            rl.apply_rate_limit(HISTORY)
+        assert len(rl._reserved_quote_times) == 0
+        assert _reserve_quote() == pytest.approx(0.0, abs=0.05)
+
+    def test_an_endpoint_that_is_not_a_quote_bills_the_general_budget(self):
+        for _ in range(rl.TRADESMART_MAX_PER_SECOND):
+            rl.apply_rate_limit(HISTORY)
+        assert _reserve_general() > 0.9
 
 
 class TestWindowBookkeeping:
     def test_entries_older_than_a_minute_stop_constraining(self):
         """A stale window must not throttle a fresh burst."""
         rl._reserved_call_times = deque([time.time() - 120.0] * rl.TRADESMART_MAX_PER_MINUTE)
-        assert rl._reserve_slot() == pytest.approx(0.0, abs=0.05)
+        assert _reserve_general() == pytest.approx(0.0, abs=0.05)
+
+    def test_quote_entries_older_than_a_second_are_dropped(self):
+        """With no per-minute window, nothing older than a second is kept."""
+        rl._reserved_quote_times = deque([time.time() - 5.0] * rl.TRADESMART_QUOTE_MAX_PER_SECOND)
+        assert _reserve_quote() == pytest.approx(0.0, abs=0.05)
+        assert len(rl._reserved_quote_times) == 1
 
     def test_reservations_stay_ordered(self):
         for _ in range(50):
-            rl._reserve_slot()
+            _reserve_general()
         stamps = list(rl._reserved_call_times)
         assert stamps == sorted(stamps)
 
@@ -100,7 +154,7 @@ class TestConcurrency:
         stamps_lock = threading.Lock()
 
         def call():
-            rl.apply_rate_limit("/GetQuotes")
+            rl.apply_rate_limit(HISTORY)
             with stamps_lock:
                 stamps.append(time.monotonic())
 
@@ -125,7 +179,7 @@ class TestConcurrency:
         """
         started = time.monotonic()
         threads = [
-            threading.Thread(target=rl.apply_rate_limit, args=("/GetQuotes",))
+            threading.Thread(target=rl.apply_rate_limit, args=(HISTORY,))
             for _ in range(rl.TRADESMART_MAX_PER_SECOND * 2)
         ]
         for t in threads:
