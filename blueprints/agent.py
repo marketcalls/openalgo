@@ -71,6 +71,7 @@ from database.auth_db import get_api_key_for_tradingview
 from database.settings_db import get_analyze_mode
 from limiter import limiter
 from services.agent import attachments as agent_attachments
+from services.agent import channels as agent_channels
 from services.agent import (
     backup_model,
     bot_file,
@@ -129,7 +130,7 @@ from services.agent.frames import (
 from services.agent.providers import litellm_model_id, pdf_capable, reasoning_capable
 from services.agent.safety import audit
 from services.agent.tools import ToolContext
-from services.agent.unattended import TurnStart
+from services.agent.unattended import ChannelResume, FollowedTurn, TurnStart
 from utils import stream_registry
 from utils.logging import get_logger
 from utils.session import check_session_validity
@@ -274,6 +275,7 @@ MODEL_FLAG_FIELDS = (
 #: a per-model override, which covers two accounts with the same provider.
 SECRET_SCOPES = ("provider", "model")
 
+RUN_BEING_RESUMED = "This approval is already being answered"
 ENGINE_RUN_HAS_NO_APPROVALS = (
     "An engine reply's requests are answered on their own card, through its requests route."
 )
@@ -3812,6 +3814,102 @@ def inbox_clear(line_id: int):
     return _ok()
 
 
+def _telegram_bot() -> dict[str, Any]:
+    """Whether OpenAlgo's Telegram bot is running, and its @name, for pairing."""
+    from database.telegram_db import get_bot_config
+
+    config = get_bot_config() or {}
+    return {
+        "running": bool(config.get("bot_token") and config.get("is_active")),
+        "bot_username": config.get("bot_username") or None,
+    }
+
+
+@agent_bp.route("/api/channels", methods=["GET"])
+@check_session_validity
+@_api_limit
+def channels_list():
+    """The chat apps the trader paired, and whether the Telegram bot can pair one."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    paired = agent_db.channels_of(username)
+    if paired is None:
+        return _error("Could not read the chat apps", 500)
+    return _ok({"data": {"channels": paired, "telegram": _telegram_bot()}})
+
+
+@agent_bp.route("/api/channels/<kind>/code", methods=["POST"])
+@check_session_validity
+@_api_limit
+def channel_code(kind: str):
+    """A one-time code that pairs the trader's account in ``kind``, for ten minutes."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    if kind not in agent_db.CHANNEL_KINDS:
+        return _error("Unknown chat app", 404)
+    bot = _telegram_bot()
+    if not bot["running"]:
+        return _error(
+            "Start OpenAlgo's Telegram bot on the Telegram page first: the code is sent to it.",
+            409,
+            {"kind": "config"},
+        )
+    code = agent_channels.new_code(username, kind)
+    return _ok(
+        {
+            "data": {
+                "code": code.text,
+                "expires_at": code.expires_at.replace(tzinfo=UTC).isoformat(),
+                "bot_username": bot["bot_username"],
+            }
+        }
+    )
+
+
+@agent_bp.route("/api/channels/<kind>", methods=["PATCH"])
+@check_session_validity
+@_api_limit
+def channel_update(kind: str):
+    """Change the trader's pairing in ``kind``. Body: ``{"trading": bool}``."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    if kind not in agent_db.CHANNEL_KINDS:
+        return _error("Unknown chat app", 404)
+    body, error = _json_body()
+    if error:
+        return error
+    trading = body.get("trading")
+    if not isinstance(trading, bool):
+        return _error("trading must be true or false", 400, {"kind": "input"})
+    changed = agent_channels.set_trading(username, kind, trading)
+    if changed is None:
+        return _error("Could not change the chat app", 500)
+    if not changed:
+        return _error("That chat app is not paired", 404)
+    return _ok({"trading": trading})
+
+
+@agent_bp.route("/api/channels/<kind>", methods=["DELETE"])
+@check_session_validity
+@_api_limit
+def channel_unpair(kind: str):
+    """Unpair the trader's account in ``kind``."""
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    if kind not in agent_db.CHANNEL_KINDS:
+        return _error("Unknown chat app", 404)
+    removed = agent_channels.unpair(username, kind)
+    if removed is None:
+        return _error("Could not unpair the chat app", 500)
+    if not removed:
+        return _error("That chat app is not paired", 404)
+    return _ok()
+
+
 @agent_bp.route("/api/conversations/<int:conversation_id>/queue", methods=["GET", "POST"])
 @check_session_validity
 @_api_limit
@@ -4532,20 +4630,14 @@ def _refused_turn(answer: Any) -> TurnStart:
     )
 
 
-def start_unattended_turn(
+def _start_server_turn(
     user_id: str,
     conversation_id: int,
     message: str,
     options: Mapping[str, Any],
-    origin: str,
-) -> TurnStart:
-    """Start a turn in ``user_id``'s chat with no page following it, as a check-back or a
-    routine does.
-
-    ``options`` are the switches the turn asks for, and its ``search_words``,
-    words the trader typed that its web searches are built from. Its message is
-    stored with ``origin``.
-    """
+    origin: str | None,
+) -> Any:
+    """Start a turn no request asked for: the streamed response, or the refusal."""
     search_words = str(options.get("search_words") or "")
     body = {
         "message": message,
@@ -4563,11 +4655,74 @@ def start_unattended_turn(
             ticket, user_id, api_key, body, origin=origin, search_words=search_words
         )
 
-    answer = _with_stream_slot(start)
+    return _with_stream_slot(start)
+
+
+def start_unattended_turn(
+    user_id: str,
+    conversation_id: int,
+    message: str,
+    options: Mapping[str, Any],
+    origin: str,
+) -> TurnStart:
+    """Start a turn in ``user_id``'s chat with no page following it, as a check-back or a
+    routine does.
+
+    ``options`` are the switches the turn asks for, and its ``search_words``,
+    words the trader typed that its web searches are built from. Its message is
+    stored with ``origin``.
+    """
+    answer = _start_server_turn(user_id, conversation_id, message, options, origin)
     if isinstance(answer, Response) and answer.is_streamed:
         answer.close()
         return TurnStart(started=True)
     return _refused_turn(answer)
+
+
+def start_channel_turn(
+    user_id: str, conversation_id: int, message: str, trading: bool
+) -> FollowedTurn:
+    """Start a turn of words the trader sent from a paired chat app, and keep following it.
+
+    The words are stored as the trader's own, as if typed on the page. The
+    frames come back still followed, so a call that waits on the trader keeps
+    the turn going until the app answers it or closes them.
+    """
+    return _followed(
+        _start_server_turn(user_id, conversation_id, message, {"trading_enabled": trading}, None)
+    )
+
+
+def start_channel_resume(
+    user_id: str, conversation_id: int, resume: ChannelResume, trading: bool
+) -> FollowedTurn:
+    """Resume a paused run with the decision the trader pressed in a chat app, and follow it."""
+    body = {
+        "run_id": resume.run_id,
+        "session_id": resume.session_id,
+        "conversation_id": conversation_id,
+        "decisions": [
+            {"id": call_id, "approved": resume.approved, "tool": tool}
+            for call_id, tool in resume.calls
+        ],
+        "surface": "chat",
+        "web_search": True,
+        "trading_enabled": trading,
+    }
+
+    def start(ticket: stream_registry.StreamTicket):
+        api_key, error = _preconditions_for(user_id, api_model=False)
+        if error:
+            return error
+        return _resume_paused_run(ticket, user_id, api_key, body)
+
+    return _followed(_with_stream_slot(start))
+
+
+def _followed(answer: Any) -> FollowedTurn:
+    if isinstance(answer, Response) and answer.is_streamed:
+        return FollowedTurn(TurnStart(started=True), answer.response)
+    return FollowedTurn(_refused_turn(answer), None)
 
 
 def _store_answer(recorder: _TurnRecorder, conversation_id: int) -> dict | None:
@@ -6224,7 +6379,17 @@ def _chat_confirm_body(ticket: stream_registry.StreamTicket):
     body, error = _json_body()
     if error:
         return error
+    return _resume_paused_run(ticket, username, api_key, body)
 
+
+def _resume_paused_run(
+    ticket: stream_registry.StreamTicket, username: str, api_key: str, body: dict
+):
+    """Resume ``username``'s paused run with the decisions in ``body``, from any surface.
+
+    409 while another resume of the same run is going, so the page and a chat
+    app answering at once cannot both confirm its calls.
+    """
     run_id = str(body.get("run_id") or "").strip()
     if not run_id:
         return _error("A run_id is required", 400)
@@ -6317,46 +6482,55 @@ def _chat_confirm_body(ticket: stream_registry.StreamTicket):
         logger.exception("Could not build the agent to resume run %s", run_id)
         return _error("Could not resume the run", 500)
 
-    # The human decision is recorded before the run is resumed, so an approval
-    # is in the trail even if the resumed run then fails. The audit writer
-    # swallows its own failures; it never blocks a trade.
-    for call_id, approved in decisions.items():
-        audit.record_decision(
-            tool_names.get(call_id) or "pending_tool",
-            approved=approved,
-            args={"tool_call_id": call_id},
-            conversation_id=conversation_id,
-            run_id=run_id,
-            actor=username,
-            note=note,
+    if not agent_stream.claim_resume(run_id):
+        return _error(RUN_BEING_RESUMED, 409, {"kind": "input"})
+    try:
+        # The human decision is recorded before the run is resumed, so an
+        # approval is in the trail even if the resumed run then fails. The audit
+        # writer swallows its own failures; it never blocks a trade.
+        for call_id, approved in decisions.items():
+            audit.record_decision(
+                tool_names.get(call_id) or "pending_tool",
+                approved=approved,
+                args={"tool_call_id": call_id},
+                conversation_id=conversation_id,
+                run_id=run_id,
+                actor=username,
+                note=note,
+            )
+
+        recorder = _TurnRecorder()
+        chunks = agent_stream.resuming(
+            run_id,
+            agent_stream.stream_continue(
+                agent,
+                run_id=run_id,
+                session_id=session_id,
+                conversation_id=conversation_id,
+                decisions=decisions,
+                note=note,
+                user_id=username,
+                model=_model_id_of(agent),
+                tool_frames=viz_sink_module.frame_hook(viz_sink),
+            ),
         )
 
-    recorder = _TurnRecorder()
-    chunks = agent_stream.stream_continue(
-        agent,
-        run_id=run_id,
-        session_id=session_id,
-        conversation_id=conversation_id,
-        decisions=decisions,
-        note=note,
-        user_id=username,
-        model=_model_id_of(agent),
-        tool_frames=viz_sink_module.frame_hook(viz_sink),
-    )
-
-    return _stream_response(
-        chunks,
-        recorder,
-        conversation_id,
-        username,
-        ticket,
-        on_recorded=_after_api_turn(
+        return _stream_response(
+            chunks,
+            recorder,
             conversation_id,
-            turn_bot.model_id,
-            _noticed_chat(conversation_id, username, turn_bot, turn_bot.model_id),
-        ),
-        surface=surface,
-    )
+            username,
+            ticket,
+            on_recorded=_after_api_turn(
+                conversation_id,
+                turn_bot.model_id,
+                _noticed_chat(conversation_id, username, turn_bot, turn_bot.model_id),
+            ),
+            surface=surface,
+        )
+    except BaseException:
+        agent_stream.release_resume(run_id)
+        raise
 
 
 def _read_decisions(raw: Any) -> tuple[dict[str, bool], dict[str, str], str | None]:

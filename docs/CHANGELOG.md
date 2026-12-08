@@ -8,6 +8,22 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: talk to your bots from Telegram
+
+- **Pair your Telegram account** in Agent settings, Chat apps: send the
+  one-time code to OpenAlgo's Telegram bot with /pair, in a private chat. Your
+  API key is never typed there.
+- **Then write to it**: your message goes to your bot, which shows it is
+  typing and answers in the chat. /bots picks the bot, /new starts a new chat,
+  /stop stops the answer and /unpair ends the pairing.
+- **Approve or deny from Telegram.** When your bot needs your approval, for an
+  order or a connector action, Telegram shows what it would do with Approve
+  and Deny buttons. You can answer on the page instead; whichever comes first
+  counts.
+- **Trading from Telegram is off until you switch it on** in Chat apps, and
+  needs trading on in the agent's settings too. Every order still waits for
+  your Approve.
+
 ### Device sign-in: the code goes into boxes
 
 - **The `/device` page takes codes in boxes**, one character each, like a

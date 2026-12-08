@@ -457,6 +457,47 @@ def _int_or_zero(value: Any) -> int:
     return number if number > 0 else 0
 
 
+#: The paused runs being resumed now, with when each resume began.
+#:
+#: A run waiting on approval can be answered from the chat page and from a
+#: paired chat app. Two answers resuming it at once could each confirm the same
+#: order before either stored its decision, so a resume first claims its run.
+#: A claim is taken with one ``setdefault`` of a value only its taker holds, as
+#: two claims can read the same clock, and given back when the resumed stream
+#: ends; one older than :data:`RESUME_CLAIM_STALE_SECONDS` belongs to a stream
+#: that never ran, and is taken over. A resume after another ended finds
+#: nothing awaiting a decision and stops in :func:`_resolve_requirements`.
+_RESUMING: dict[str, tuple[float, object]] = {}
+
+RESUME_CLAIM_STALE_SECONDS = 2 * MAX_TURN_SECONDS
+
+
+def claim_resume(run_id: str, now: float | None = None) -> bool:
+    """Take a paused run's one resume: False while another resume of it runs."""
+    now = time.monotonic() if now is None else now
+    mine = (now, object())
+    held = _RESUMING.setdefault(run_id, mine)
+    if held is mine:
+        return True
+    if now - held[0] < RESUME_CLAIM_STALE_SECONDS:
+        return False
+    _RESUMING[run_id] = mine
+    return True
+
+
+def release_resume(run_id: str) -> None:
+    """Give back a run's resume claim; an unclaimed run is ignored."""
+    _RESUMING.pop(run_id, None)
+
+
+def resuming(run_id: str, chunks: Iterator[str]) -> Iterator[str]:
+    """A claimed resume's stream, which gives the claim back when it ends."""
+    try:
+        yield from chunks
+    finally:
+        release_resume(run_id)
+
+
 def _close_voice_approval(run_id: Any) -> None:
     """Close a run's spoken approval window, if it had one.
 
