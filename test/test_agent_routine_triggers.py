@@ -572,6 +572,26 @@ class TestWaitingRuns:
         assert agent_db.routine_last_chat(routine) == chat
         assert [run["status"] for run in runs(routine)].count("started") == 1
 
+    def test_a_waiting_run_waits_while_a_test_run_answers(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        routine, _ = made("event", event={"on": "order_rejected"})
+        routine_calls.on_event(rejected(orderid="W1"))
+        tried = agent_db.claim_routine_run(
+            routine, USER, routines.utcnow(), "starting", source="manual"
+        )
+        assert tried is not None
+        agent_db.settle_routine_run(
+            tried, routine, "started", conversation_id=bot_tests.conversation()
+        )
+        monkeypatch.setattr(live_turns, "busy", lambda *_args: True)
+
+        assert routine_calls.start_waiting(Starter()) == 0
+        assert sorted(run["status"] for run in runs(routine)) == ["started", "waiting"]
+
+        monkeypatch.setattr(live_turns, "busy", lambda *_args: False)
+        assert routine_calls.start_waiting(Starter()) == 1
+
     def test_a_delivery_read_before_the_last_run_started_finds_it_answering(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

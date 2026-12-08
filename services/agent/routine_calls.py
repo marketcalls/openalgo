@@ -115,8 +115,7 @@ def _admit(
     if agent_db.routine_run_open(routine.id):
         return _skip(routine, source, now, BUSY)
     # Read after the open runs: a run leaves them only once its chat answers.
-    last_chat = agent_db.routine_last_chat(routine.id)
-    if last_chat is not None and live_turns.busy(last_chat, routine.user_id):
+    if _answering(routine.id, routine.user_id):
         return _skip(routine, source, now, BUSY)
     run_id = agent_db.claim_routine_run(
         routine.id,
@@ -368,6 +367,12 @@ def subscribe() -> bool:
     return True
 
 
+def _answering(routine_id: int, user_id: str) -> bool:
+    """Whether the chat of the routine's newest started run, a test's included, is answering."""
+    last_chat = agent_db.routine_last_chat(routine_id)
+    return last_chat is not None and live_turns.busy(last_chat, user_id)
+
+
 def start_waiting(start_turn: TurnStarter, now_utc: datetime | None = None) -> int:
     """Start each call's and event's run waiting for the clock; how many started."""
     now = now_utc or routines.utcnow()
@@ -394,6 +399,8 @@ def start_waiting(start_turn: TurnStarter, now_utc: datetime | None = None) -> i
             routines.fail_run(run, BOT_ARCHIVED)
         elif now - waiting.created_at > WAIT_LIMIT:
             routines.fail_run(run, NOT_STARTED)
+        elif _answering(waiting.routine_id, waiting.user_id):
+            agent_db.return_waiting_run(waiting.id)
         else:
             try:
                 started += routines.start_run(run, start_turn, now).started
