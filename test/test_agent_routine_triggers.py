@@ -604,6 +604,23 @@ class TestWaitingRuns:
         assert call(first + timedelta(seconds=90))[1] == 202
         assert [run["status"] for run in runs(routine)] == ["waiting", "started"]
 
+    def test_deliveries_in_one_clock_tick_are_each_recorded(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        routine, _ = made("event", event={"on": "order_rejected"})
+        (called,) = agent_db.event_routines(USER, "order_rejected")
+        now = routines.utcnow()
+
+        monkeypatch.setattr(routine_calls, "RUNS_PER_HOUR", 0)
+        limited = routine_calls.admit(called, "event", "order_rejected:A", "", now)
+        monkeypatch.setattr(routine_calls, "RUNS_PER_HOUR", 5)
+        accepted = routine_calls.admit(called, "event", "order_rejected:B", "", now)
+        busy = routine_calls.admit(called, "event", "order_rejected:C", "", now)
+
+        assert [limited.status, accepted.status, busy.status] == ["skipped", "accepted", "skipped"]
+        assert None not in (limited.run_id, accepted.run_id, busy.run_id)
+        assert sorted(run["status"] for run in runs(routine)) == ["skipped", "skipped", "waiting"]
+
     def test_deliveries_at_once_admit_one_run(self, monkeypatch: pytest.MonkeyPatch) -> None:
         routine, _ = made("event", event={"on": "order_rejected"})
         open_now = agent_db.routine_run_open

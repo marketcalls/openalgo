@@ -4623,6 +4623,22 @@ def scheduled_routines() -> list[ScheduledRoutine]:
         return []
 
 
+def _after_newest_run(routine_id: int, asked: datetime) -> datetime:
+    """``asked``, or just after the routine's newest run when that is not before it.
+
+    Windows reads the clock about every 15 ms, so two calls in one tick read
+    the same time, and a run is unique on its routine and its time.
+    """
+    newest = (
+        db_session.query(func.max(AgRoutineRun.scheduled_for))
+        .filter(AgRoutineRun.routine_id == routine_id)
+        .scalar()
+    )
+    if newest is None or newest < asked:
+        return asked
+    return newest + timedelta(microseconds=1)
+
+
 def claim_routine_run(
     routine_id: int,
     user_id: str,
@@ -4637,8 +4653,11 @@ def claim_routine_run(
 ) -> int | None:
     """Record a routine's run for ``scheduled_for``.
 
+    Only a schedule's run is held to its time; any other is recorded just after
+    the routine's newest run when one already has that time.
+
     Returns:
-        The run's id; None when that time, or that ``delivery``, already has one.
+        The run's id; None when that schedule time, or that ``delivery``, already has one.
     """
     if status not in ROUTINE_RUN_STATUSES:
         raise ValueError(f"Unknown routine run status {status!r}")
@@ -4646,6 +4665,8 @@ def claim_routine_run(
     if source not in ROUTINE_RUN_SOURCES:
         raise ValueError(f"Unknown routine run source {source!r}")
     try:
+        if source != "schedule":
+            scheduled_for = _after_newest_run(routine_id, scheduled_for)
         row = AgRoutineRun(
             routine_id=routine_id,
             user_id=user_id,
