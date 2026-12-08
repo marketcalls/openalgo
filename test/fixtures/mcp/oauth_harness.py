@@ -5,7 +5,8 @@ Import it by path, as ``fake_oauth_server`` is imported.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import socket
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -72,3 +73,47 @@ def sign_in_rows(key: str = KEY) -> list[str]:
         for (name,) in agent_db.db_session.query(agent_db.AgSecret.name).all()
         if name.startswith(prefix)
     )
+
+
+class Resolver:
+    """``socket.getaddrinfo`` with some names answered from a table; every other host as usual.
+
+    A name may map to a list of addresses, or to a function called with the
+    number of earlier lookups of that name, which returns the addresses.
+    """
+
+    def __init__(self, names: Mapping[str, Sequence[str] | Callable[[int], Sequence[str]]]) -> None:
+        self.names = dict(names)
+        self.lookups: list[str] = []
+        self._real = socket.getaddrinfo
+
+    def __call__(self, host: Any, port: Any, *args: Any, **kwargs: Any) -> list[Any]:
+        name = str(host)
+        answer = self.names.get(name)
+        if answer is None:
+            return self._real(host, port, *args, **kwargs)
+        earlier = self.lookups.count(name)
+        self.lookups.append(name)
+        addresses = answer(earlier) if callable(answer) else answer
+        if not addresses:
+            raise socket.gaierror(socket.EAI_NONAME, "not known")
+        number = int(port or 0)
+        return [
+            (
+                socket.AF_INET6 if ":" in address else socket.AF_INET,
+                socket.SOCK_STREAM,
+                socket.IPPROTO_TCP,
+                "",
+                (address, number, 0, 0) if ":" in address else (address, number),
+            )
+            for address in addresses
+        ]
+
+
+def resolve_as(
+    monkeypatch: Any, names: Mapping[str, Sequence[str] | Callable[[int], Sequence[str]]]
+) -> Resolver:
+    """Answer the lookups of ``names`` from the table for the rest of the test."""
+    resolver = Resolver(names)
+    monkeypatch.setattr(socket, "getaddrinfo", resolver)
+    return resolver

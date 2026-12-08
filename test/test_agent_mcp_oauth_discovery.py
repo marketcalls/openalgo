@@ -474,11 +474,11 @@ def metadata_server() -> Iterator[tuple[str, list[str]]]:
 
 def test_stops_reading_a_metadata_document_past_the_cap(metadata_server) -> None:
     base, _ = metadata_server
-    assert oauth_http.get_json(f"{base}/big") is None
-    assert oauth_http.get_json(f"{base}/ok") == {"issuer": "x"}
+    assert oauth_http.get_json(f"{base}/big", connector_url=base) is None
+    assert oauth_http.get_json(f"{base}/ok", connector_url=base) == {"issuer": "x"}
 
 
 def test_never_follows_a_redirect(metadata_server) -> None:
     base, asked = metadata_server
-    assert oauth_http.get_json(f"{base}/moved") is None
+    assert oauth_http.get_json(f"{base}/moved", connector_url=base) is None
     assert asked == ["/moved"]

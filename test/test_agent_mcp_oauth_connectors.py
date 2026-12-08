@@ -240,7 +240,11 @@ def test_the_client_never_adds_a_bearer_over_a_saved_authorization_header(db) ->
         spec,
         post=post,
         headers=lambda: {"Authorization": f"Bearer {OWN_TOKEN}"},
-        sign_in=mcp_client.SignIn(token=lambda: "at-oauth-token", refused=lambda sent: "unknown"),
+        sign_in=mcp_client.SignIn(
+            token=lambda: "at-oauth-token",
+            refused=lambda sent: "unknown",
+            renewed_refused=lambda sent: None,
+        ),
     )
     client.check()
     assert sent and all(h["Authorization"] == f"Bearer {OWN_TOKEN}" for h in sent)
@@ -408,6 +412,35 @@ def test_a_token_refused_right_after_renewal_asks_for_a_sign_in(browser) -> None
         with pytest.raises(mcp_client.McpSignInNeeded):
             client.call_tool("list_models", {})
         assert fake.counts["refresh"] == 1
+        assert row(browser)["oauth"] == {"state": "needs_sign_in"}
+        assert fake.counts["revoke"] == 1
+
+
+def test_a_test_whose_renewed_token_is_refused_offers_sign_in_again(browser) -> None:
+    with fakes.FakeOAuthServer() as fake:
+        add(browser, fake.url)
+        run_check(browser)
+        _, callback = sign_in(browser, fake)
+        assert browser.get(callback).status_code == 200
+        assert run_check(browser)["ok"] is True
+        assert row(browser)["oauth"] == {"state": "signed_in"}
+        fake.expire_access_tokens()
+        real_issue = fake._issue
+
+        def issue_dead(client_id: str) -> dict[str, Any]:
+            answer = real_issue(client_id)
+            fake.expire_access_tokens()
+            return answer
+
+        fake._issue = issue_dead
+        mcp_client.reset_clients()
+        result = run_check(browser)
+        assert result["ok"] is False
+        assert result["message"] == SIGN_IN_ASKED
+        assert fake.counts["refresh"] == 1
+        assert row(browser)["oauth"] == {"state": "needs_sign_in"}
+        rows = harness.sign_in_rows()
+        assert "mcp:fal:oauth:access" not in rows and "mcp:fal:oauth:refresh" not in rows
 
 
 def test_editing_the_address_forgets_the_sign_in(browser) -> None:
@@ -497,7 +530,7 @@ def test_entra_is_signed_in_without_the_resource_parameter_it_refuses(db, monkey
         lambda url, body, **_: oauth.oauth_http.Answer(201, {"client_id": "entra-client"}),
     )
 
-    def post_form(url, fields, *, authorization=None):
+    def post_form(url, fields, **_):
         forms.append(dict(fields))
         return oauth.oauth_http.Answer(200, {"access_token": "at-entra", "expires_in": 3600})
 

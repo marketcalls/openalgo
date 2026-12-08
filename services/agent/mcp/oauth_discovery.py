@@ -10,7 +10,10 @@ Security invariants
   loopback, private or plain http. Every address a remote document names must
   be public https, so a server cannot aim OpenAlgo at this machine or its
   network. A loopback server may name another loopback port, and a private one
-  another private host.
+  another private host. A host written as a number in any form other than a
+  plain address, such as ``127.1``, is refused. The names allowed here are
+  checked again by the addresses they resolve to when each request connects
+  (:mod:`services.agent.mcp.oauth_http`).
 * Redirects are never followed, every document is capped at
   :data:`~services.agent.mcp.oauth_http.MAX_BODY_BYTES`, and metadata must be
   for the issuer it was fetched for.
@@ -22,6 +25,7 @@ import ipaddress
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 from urllib.parse import SplitResult, urlsplit, urlunsplit
 
@@ -54,6 +58,7 @@ _RESOURCE_METADATA = re.compile(
     r"resource_metadata\s*=\s*(?:\"([^\"]*)\"|([^\s,]+))", re.IGNORECASE
 )
 _BAD_HOST_CHARS = re.compile(r"[\s\x00-\x1f\x7f/\\?#@]")
+_NUMBER_LABELS = re.compile(r"(?:0x[0-9a-f]*|[0-9]+)(?:\.(?:0x[0-9a-f]*|[0-9]+))*", re.IGNORECASE)
 _MICROSOFT_IDENTITY_HOSTS = frozenset(
     {"login.microsoftonline.com", "login.microsoftonline.us", "login.chinacloudapi.cn"}
 )
@@ -156,6 +161,17 @@ def _is_public_host(host: str) -> bool:
     return address.is_global
 
 
+def _is_odd_number(host: str) -> bool:
+    """A host such as ``127.1`` or ``0x7f.0.0.1``: a number, but not a plain address."""
+    if not _NUMBER_LABELS.fullmatch(host):
+        return False
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return True
+    return False
+
+
 def is_allowed_discovery_url(value: Any, trusted_origin: str) -> bool:
     """Whether discovery may fetch ``value``, found while signing in to ``trusted_origin``.
 
@@ -173,6 +189,8 @@ def is_allowed_discovery_url(value: Any, trusted_origin: str) -> bool:
         return False
     host = _host(parts)
     trusted_host = _host(trusted)
+    if _is_odd_number(host):
+        return False
     if _is_loopback_name(trusted_host) and _is_loopback_name(host):
         return True
     if parts.scheme != "https" or _is_loopback_name(host):
@@ -273,7 +291,7 @@ def discover(
     Returns:
         The metadata, or None when the server offers no usable OAuth sign-in.
     """
-    fetch = get_json or oauth_http.get_json
+    fetch = get_json or partial(oauth_http.get_json, connector_url=mcp_url)
     target = _split(mcp_url)
     origin = origin_of(mcp_url)
     if target is None or origin is None:

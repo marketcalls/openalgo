@@ -11,6 +11,7 @@ provably did not is sent again.
 from __future__ import annotations
 
 import importlib.util
+import json
 import queue
 import sys
 import threading
@@ -52,7 +53,7 @@ class Pending:
     form: dict[str, str]
     answer: queue.Queue = field(default_factory=lambda: queue.Queue(maxsize=1))
 
-    def reply(self, status: int, body: dict[str, Any]) -> None:
+    def reply(self, status: int, body: dict[str, Any] | bytes) -> None:
         self.answer.put((status, body))
 
     def drop(self) -> None:
@@ -83,9 +84,7 @@ class HeldEndpoint:
                     self.connection.close()
                     return
                 status, payload = answer
-                import json
-
-                data = json.dumps(payload).encode()
+                data = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
@@ -115,6 +114,9 @@ class HeldEndpoint:
 
 @pytest.fixture
 def db(monkeypatch, tmp_path) -> Iterator[Any]:
+    harness.resolve_as(
+        monkeypatch, {"docs.example.test": ["127.0.0.1"], "other.example.test": ["127.0.0.1"]}
+    )
     with harness.scratch_db(monkeypatch, tmp_path) as engine:
         yield engine
 
@@ -337,6 +339,52 @@ def test_presents_the_refresh_token_again_when_the_server_kept_it(endpoint) -> N
     assert again.form["refresh_token"] == "old-refresh"
     again.reply(200, {"access_token": "second-access"})
     assert refused.result() == "refreshed"
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        (
+            200,
+            json.dumps(
+                {"access_token": "new-access", "refresh_token": "new-refresh", "pad": "x" * 70_000}
+            ).encode(),
+        ),
+        (200, b"{not json"),
+        (200, {"refresh_token": "new-refresh"}),
+        (200, {"access_token": ""}),
+        (400, {"error": "invalid_request"}),
+        (403, {}),
+    ],
+    ids=["oversized", "not-json", "no-access-token", "empty-access-token", "400", "403"],
+)
+def test_an_answer_that_may_have_spent_the_token_never_lets_it_be_sent_again(
+    endpoint, status: int, body: dict[str, Any] | bytes
+) -> None:
+    oauth_store.put(KEY, record(endpoint, "old"), fresh=True)
+    first = token_now()
+    request = endpoint.next()
+    assert request.form["refresh_token"] == "old-refresh"
+    request.reply(status, body)
+    with pytest.raises(oauth.SignInNeeded):
+        first.result()
+    assert oauth.auth_state(KEY, RESOURCE) == oauth.STATE_NEEDS_SIGN_IN
+    assert oauth_store.is_spent(KEY, "old-refresh")
+    oauth.reset()
+    with pytest.raises(oauth.SignInNeeded):
+        token_now().result()
+    assert endpoint.idle()
+
+
+@pytest.mark.parametrize("status", [429, 500, 503])
+def test_a_busy_or_failing_server_leaves_the_token_to_be_sent_again(endpoint, status: int) -> None:
+    oauth_store.put(KEY, record(endpoint, "old"), fresh=True)
+    first = token_now()
+    endpoint.next().reply(status, {"error": "temporarily_unavailable"})
+    with pytest.raises(oauth.RenewUnavailable):
+        first.result()
+    assert not oauth_store.is_spent(KEY, "old-refresh")
+    assert oauth.auth_state(KEY, RESOURCE) == oauth.STATE_SIGNED_IN
 
 
 def test_signs_out_at_once_and_keeps_a_later_sign_in_when_revocation_completes(endpoint) -> None:

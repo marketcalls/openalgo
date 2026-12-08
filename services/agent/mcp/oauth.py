@@ -76,6 +76,7 @@ __all__ = [
     "forget",
     "needs_sign_in_after",
     "on_hub",
+    "renewed_token_refused",
     "require_sign_in",
     "reset",
     "sign_out",
@@ -278,7 +279,9 @@ def _registration_auth_method(methods: tuple[str, ...] | None) -> str:
     return _token_auth_method(methods, "requested")
 
 
-def _post_token(url: str, fields: Mapping[str, str], client: _Client) -> oauth_http.Answer:
+def _post_token(
+    url: str, fields: Mapping[str, str], client: _Client, connector_url: str
+) -> oauth_http.Answer:
     form = dict(fields)
     authorization = None
     if client.method == _BASIC and client.secret:
@@ -289,7 +292,7 @@ def _post_token(url: str, fields: Mapping[str, str], client: _Client) -> oauth_h
         form["client_id"] = client.id
         if client.method == _POST and client.secret:
             form["client_secret"] = client.secret
-    return oauth_http.post_form(url, form, authorization=authorization)
+    return oauth_http.post_form(url, form, connector_url=connector_url, authorization=authorization)
 
 
 def _record_client(record: Record) -> _Client | None:
@@ -327,12 +330,14 @@ def _tokens_from(body: Mapping[str, Any], previous: Tokens | None = None) -> Tok
     )
 
 
-def _revoke(endpoint: str | None, token: str | None, client: _Client | None) -> None:
+def _revoke(
+    endpoint: str | None, token: str | None, client: _Client | None, connector_url: str
+) -> None:
     """RFC 7009, best effort: a sign-in that is being forgotten is forgotten whatever the answer."""
     if not endpoint or not token or client is None:
         return
     try:
-        _post_token(endpoint, {"token": token}, client)
+        _post_token(endpoint, {"token": token}, client, connector_url)
     except (NotSent, NoAnswer):
         logger.info("An MCP sign-in token could not be revoked; it was forgotten here")
 
@@ -372,6 +377,7 @@ def _register(meta: AuthMetadata, redirect_uri: str) -> _Client:
                     meta.token_endpoint_auth_methods
                 ),
             },
+            connector_url=meta.resource,
         )
     except (NotSent, NoAnswer):
         raise SignInError(UNREACHABLE_START, 502) from None
@@ -405,6 +411,7 @@ def _challenge(url: str) -> str | None:
                     "clientInfo": {"name": "openalgo-agent", "version": "1"},
                 },
             },
+            connector_url=url,
             accept="application/json, text/event-stream",
         )
     except (NotSent, NoAnswer):
@@ -665,6 +672,7 @@ def _complete(flow: _Flow, args: Mapping[str, Sequence[str]]) -> tuple[str | Non
                 **_resource(flow.meta.issuer, flow.meta.resource),
             },
             flow.client,
+            flow.url,
         )
     except (NotSent, NoAnswer):
         return "Could not reach the sign-in server. Start again.", False
@@ -692,10 +700,14 @@ def _complete(flow: _Flow, args: Mapping[str, Sequence[str]]) -> tuple[str | Non
                 oauth_store.put(flow.key, record, fresh=True)
                 saved = True
     except (StoreUnavailable, LockBusy):
-        _revoke(flow.meta.revocation_endpoint, tokens.refresh or tokens.access, flow.client)
+        _revoke(
+            flow.meta.revocation_endpoint, tokens.refresh or tokens.access, flow.client, flow.url
+        )
         return "OpenAlgo could not save this sign-in. Start again.", False
     if not saved:
-        _revoke(flow.meta.revocation_endpoint, tokens.refresh or tokens.access, flow.client)
+        _revoke(
+            flow.meta.revocation_endpoint, tokens.refresh or tokens.access, flow.client, flow.url
+        )
         return None, True
     with _lock:
         _renewed_after_refusal.pop(flow.key, None)
@@ -765,6 +777,7 @@ def sign_out(key: str, url: str) -> None:
             record.revocation_endpoint,
             record.tokens.refresh or record.tokens.access,
             _record_client(record),
+            record.url,
         )
 
 
@@ -786,11 +799,9 @@ def _without_refresh(key: str, record: Record, kept: str | None) -> tuple[str | 
     return None, ENDED
 
 
-def _is_dead_grant(answer: oauth_http.Answer) -> bool:
-    return answer.status in (400, 401) and answer.body.get("error") in (
-        "invalid_grant",
-        "invalid_client",
-    )
+def _left_unspent(answer: oauth_http.Answer) -> bool:
+    """A refusal that leaves the refresh token unspent: the server was busy (429) or failing (5xx)."""
+    return answer.status == 429 or answer.status >= 500
 
 
 def _settle_refresh_locked(
@@ -798,11 +809,13 @@ def _settle_refresh_locked(
 ) -> tuple[str | None, str | None]:
     fresh = _tokens_from(answer.body, record.tokens) if answer.ok else None
     if fresh is None:
-        if not _is_dead_grant(answer):
+        if _left_unspent(answer):
             oauth_store.clear_spent(key, sent)
             return kept, UNREACHABLE
+        # Any other answer, a success that could not be read included, may
+        # have spent the token, so its spent mark stays.
         _mark_needs_sign_in_locked(key, record)
-        return None, REJECTED
+        return None, ENDED if answer.ok else REJECTED
     # RFC 6749 section 6: a server that answers with the same refresh
     # token has not spent it.
     if fresh.refresh == sent:
@@ -839,6 +852,7 @@ def _refresh(key: str, record: Record, forced: bool) -> tuple[str | None, str | 
                 **_resource(record.issuer, record.url),
             },
             client,
+            record.url,
         )
     except (NotSent, NoAnswer) as exc:
         with _write_locks.hold(key, timeout=LOCK_WAIT_S):
@@ -913,12 +927,42 @@ def access_token(key: str, url: str) -> str | None:
     raise RenewUnavailable()
 
 
+def renewed_token_refused(key: str, url: str, sent: str) -> None:
+    """The server refused ``sent``, a token renewed moments ago: the connector needs a sign-in.
+
+    Does nothing when the saved sign-in no longer holds ``sent``.
+
+    Raises:
+        StoreUnavailable: Nothing was changed.
+        LockBusy: The sign-in is being saved and did not finish in time.
+    """
+    with _write_locks.hold(key, timeout=LOCK_WAIT_S):
+        record = oauth_store.load(key, url)
+        if (
+            record is None
+            or record.state != SIGNED_IN
+            or record.tokens is None
+            or not _same(record.tokens.access, sent)
+        ):
+            return
+        _mark_needs_sign_in_locked(key, record)
+    logger.info("MCP connector %s refused a renewed sign-in; it needs a sign-in", key)
+    _revoke(
+        record.revocation_endpoint,
+        record.tokens.refresh or record.tokens.access,
+        _record_client(record),
+        record.url,
+    )
+
+
 def token_refused(key: str, url: str, sent: str) -> str:
     """The server refused ``sent`` on a real call (HTTP 401): renew it now, at most once a minute.
 
+    A token refused again within the minute after such a renewal ends the
+    sign-in.
+
     Returns:
-        ``refreshed`` (send again), ``ended`` (sign in again), ``again`` (a
-        token renewed moments ago was refused too) or ``unknown``.
+        ``refreshed`` (send again), ``ended`` (sign in again) or ``unknown``.
     """
     record = oauth_store.load(key, url)
     if record is None or record.state != SIGNED_IN or record.tokens is None:
@@ -928,9 +972,12 @@ def token_refused(key: str, url: str, sent: str) -> str:
     now = _now()
     with _lock:
         renewed = _renewed_after_refusal.get(key)
-        if renewed is not None and now - renewed < REFUSED_RENEW_S:
-            return "again"
-        _renewed_after_refusal[key] = now
+        again = renewed is not None and now - renewed < REFUSED_RENEW_S
+        if not again:
+            _renewed_after_refusal[key] = now
+    if again:
+        renewed_token_refused(key, url, sent)
+        return "ended"
     _, outcome = _renew(key, record, forced=True)
     if outcome == REFRESHED:
         return "refreshed"

@@ -558,14 +558,25 @@ def test_a_required_sign_in_never_touches_one_that_is_held(fake) -> None:
     assert fake.counts["revoke"] == 0
 
 
-def test_token_refused_renews_once_then_says_again(fake) -> None:
+def test_token_refused_renews_once_then_ends_the_sign_in(fake) -> None:
     signed_in(fake)
     sent = saved_tokens(fake).access
     assert oauth.token_refused(KEY, fake.url, sent) == "refreshed"
     renewed = saved_tokens(fake).access
     assert renewed != sent
-    assert oauth.token_refused(KEY, fake.url, renewed) == "again"
+    assert oauth.token_refused(KEY, fake.url, renewed) == "ended"
     assert fake.counts["refresh"] == 1
+    assert oauth.auth_state(KEY, fake.url) == oauth.STATE_NEEDS_SIGN_IN
+    assert fake.counts["revoke"] == 1
+
+
+def test_a_refused_renewed_token_ends_only_the_sign_in_that_holds_it(fake) -> None:
+    signed_in(fake)
+    oauth.renewed_token_refused(KEY, fake.url, "at-some-older-token")
+    assert oauth.auth_state(KEY, fake.url) == oauth.STATE_SIGNED_IN
+    oauth.renewed_token_refused(KEY, fake.url, saved_tokens(fake).access)
+    assert oauth.auth_state(KEY, fake.url) == oauth.STATE_NEEDS_SIGN_IN
+    assert harness.sign_in_rows() == ["mcp:fal:oauth"]
 
 
 def test_token_refused_with_a_token_already_replaced_sends_the_new_one(fake) -> None:

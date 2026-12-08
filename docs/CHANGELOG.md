@@ -17,8 +17,14 @@ fix, live in [docs/releases](releases/).
 - **The sign-in stays on this server.** OpenAlgo registers itself with the
   server's sign-in service, keeps the tokens encrypted like your header
   values, renews them before they expire, and sends them with every call to
-  that connector. If the server refuses to renew, the connector says "Needs
-  sign-in" again.
+  that connector. If the server refuses to renew, refuses a token it has just
+  renewed, or answers a renewal in a way OpenAlgo cannot read, the connector
+  says "Needs sign-in" again.
+- **A sign-in reaches only the addresses it may.** Every address a server's
+  sign-in documents name is checked by what it resolves to when OpenAlgo
+  connects, and is connected to at that checked address. A connector on the
+  internet cannot send OpenAlgo to this computer or your private network.
+  Sign-in requests do not use an HTTP proxy.
 - **Sign out** forgets the sign-in, and asks the server to withdraw it when
   the server offers that. Deleting the connector, changing its address or
   saving a key header for it also forgets the sign-in.

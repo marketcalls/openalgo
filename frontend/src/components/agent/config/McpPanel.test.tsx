@@ -442,6 +442,21 @@ describe('signing in to a connector', () => {
     expect(within(acme).getByText('Added by you · Off · Needs sign-in')).toBeInTheDocument()
   })
 
+  it('offers Sign in again when a test finds the server refuses the signed-in token', async () => {
+    const user = userEvent.setup()
+    serve([customConnector({ headers: [], oauth: { state: 'signed_in' } })])
+    server.refusesSignIn.add('acme')
+    renderPanel()
+
+    const acme = await row('Acme research')
+    expect(within(acme).getByRole('button', { name: 'Sign out' })).toBeInTheDocument()
+    await user.click(within(acme).getByRole('button', { name: 'Test' }))
+    expect(await within(acme).findByText(ASKS)).toBeInTheDocument()
+    expect(await within(acme).findByRole('button', { name: 'Sign in' })).toBeInTheDocument()
+    expect(within(acme).queryByRole('button', { name: 'Sign out' })).toBeNull()
+    expect(within(acme).getByText('Added by you · Off · Needs sign-in')).toBeInTheDocument()
+  })
+
   it('cancels a sign-in still waiting', async () => {
     const user = userEvent.setup()
     const open = opened()

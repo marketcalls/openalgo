@@ -40,6 +40,8 @@ export class FakeMcpServer {
   testOk = true
   /** Keys whose server answers 401 with an OAuth sign-in until signed in. */
   signsIn = new Set<string>()
+  /** Keys whose server refuses even the signed-in token, as when it refuses a renewed one. */
+  refusesSignIn = new Set<string>()
   flows = new Map<string, McpSignInStatus>()
   #flowCount = 0
 
@@ -124,7 +126,8 @@ export class FakeMcpServer {
 
   test(key: string): McpConnectorCheck[] {
     const row = this.find(key)
-    if (this.signsIn.has(key) && row.oauth && row.oauth.state !== 'signed_in') {
+    const refused = row.oauth?.state === 'signed_in' && this.refusesSignIn.has(key)
+    if (row.oauth && ((this.signsIn.has(key) && row.oauth.state !== 'signed_in') || refused)) {
       row.oauth = { state: 'needs_sign_in' }
       row.last_test_ok = false
       row.test_current = false

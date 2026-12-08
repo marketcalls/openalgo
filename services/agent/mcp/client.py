@@ -416,11 +416,14 @@ class SignIn:
         token: The access token to send now, or None when the connector has
             no sign-in. Raises :class:`McpError` when it cannot be sent.
         refused: Called with the token the server answered 401 to; returns
-            ``refreshed``, ``ended``, ``again`` or ``unknown``.
+            ``refreshed``, ``ended`` or ``unknown``.
+        renewed_refused: Called with a token renewed after a 401 that the
+            server answered 401 to as well; the connector then needs a sign-in.
     """
 
     token: Callable[[], str | None]
     refused: Callable[[str], str]
+    renewed_refused: Callable[[str], None]
 
 
 @dataclass(frozen=True)
@@ -1035,14 +1038,15 @@ class McpClient:
                 token renewed moments ago.
             McpError: Any other subclass.
         """
+        sign_in = self._sign_in
         call = self._new_call()
         try:
             return self._in_session(method, params, call)
         except McpProtocolError as exc:
-            if not call.bearer or exc.status != 401 or self._sign_in is None:
+            if not call.bearer or exc.status != 401 or sign_in is None:
                 raise
-            outcome = self._sign_in.refused(call.bearer)
-            if outcome in ("ended", "again"):
+            outcome = sign_in.refused(call.bearer)
+            if outcome == "ended":
                 raise _sign_in_needed(self.spec) from None
             if outcome != "refreshed":
                 raise
@@ -1053,6 +1057,7 @@ class McpClient:
             return self._in_session(method, params, replace(retry, deadline=call.deadline))
         except McpProtocolError as exc:
             if retry.bearer and exc.status == 401:
+                sign_in.renewed_refused(retry.bearer)
                 raise _sign_in_needed(self.spec) from None
             raise
 
@@ -1502,7 +1507,17 @@ def _oauth_sign_in(spec: McpServerSpec) -> SignIn:
             )
             return "unknown"
 
-    return SignIn(token=token, refused=refused)
+    def renewed_refused(sent: str) -> None:
+        try:
+            oauth.on_hub(oauth.renewed_token_refused, spec.key, spec.url, sent)
+        except Exception as exc:
+            logger.error(
+                "Could not end the refused sign-in of MCP connector %s: %s",
+                spec.key,
+                type(exc).__name__,
+            )
+
+    return SignIn(token=token, refused=refused, renewed_refused=renewed_refused)
 
 
 def _changed(spec: McpServerSpec) -> McpConnectorChanged:
