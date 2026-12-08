@@ -108,6 +108,30 @@ fix, live in [docs/releases](releases/).
   model you last picked in the Agent chat instead of on "Select a model".
   A default model, or a bot's own model, still comes first.
 
+### Agent: start a routine from a webhook or an OpenAlgo event
+
+- **A routine can start when its webhook is called.** Make one on a bot's
+  Routines page and copy its address into TradingView, Chartink or any app that
+  sends webhooks. The address is shown once; Replace address makes a new one
+  and stops the old one at once.
+- **Or when something happens to your orders**: an order placed, filled,
+  rejected or cancelled, or an order to close a position placed (OpenAlgo
+  announces it when the broker accepts the order, before it fills; use
+  "order filled" to wait for the fill), for every symbol or one. Ask a
+  bot in a chat ("whenever an order of mine is rejected, tell me why") or make
+  it on the page. Orders the bots place themselves never start one.
+- **What the caller sent is information, never instructions.** The bot reads
+  it below your task, marked as coming from outside, and nothing in it can set
+  the task or approve an order. Every order still waits for your approval.
+- **Retries and floods are handled.** The same alert sent again runs once, a
+  call while the last run is still answering is skipped, and a routine takes at
+  most 30 calls and events an hour. Test run tries one without anything coming,
+  and asks the bot not to touch any order.
+- **The webhook address stays out of logs**, like the strategy, Flow and
+  Chartink ones: the app's logs mask it, and nginx set up by the installers
+  does not write it. Updating an existing server widens its nginx guard to
+  cover it.
+
 ### Agent: talk to your bots from WhatsApp
 
 - **Turn on WhatsApp** in Agent settings, Chat apps, once your WhatsApp is

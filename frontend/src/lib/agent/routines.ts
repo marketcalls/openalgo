@@ -8,10 +8,14 @@ import {
   listRoutines,
   type Routine,
   type RoutineBotRef,
+  type RoutineEventName,
   type RoutineKind,
   type RoutineRun,
+  type RoutineRunSource,
   type RoutineRunStatus,
+  type RoutineTrigger,
   type RoutineValues,
+  replaceRoutineAddress,
   runRoutine,
   updateRoutine,
 } from '@/api/agent'
@@ -31,6 +35,7 @@ export const MIN_EVERY = 5
 export const MAX_EVERY = 720
 
 export const RUN_STATUS: Record<RoutineRunStatus, string> = {
+  waiting: 'Waiting to start',
   starting: 'Starting',
   started: 'Ran',
   failed: 'Could not start',
@@ -38,10 +43,28 @@ export const RUN_STATUS: Record<RoutineRunStatus, string> = {
   skipped: 'Skipped',
 }
 
+/** How a run came, after its time; nothing for a scheduled one. */
+export const RUN_SOURCE: Record<RoutineRunSource, string> = {
+  schedule: '',
+  manual: ', by hand',
+  webhook: ', by its webhook',
+  event: ', by an event',
+}
+
+/** The events an event routine can wait for, as the form offers them. */
+export const EVENTS: { on: RoutineEventName; label: string }[] = [
+  { on: 'order_rejected', label: 'An order of yours is rejected' },
+  { on: 'order_filled', label: 'An order of yours fills' },
+  { on: 'order_cancelled', label: 'An order of yours is cancelled' },
+  { on: 'order_placed', label: 'An order of yours is placed' },
+  { on: 'position_closed', label: 'An order to close a position is placed' },
+]
+
 /** What the routine form edits; `date` is used by a one-time routine only. */
 export interface RoutineDraft {
   name: string
   task: string
+  trigger: RoutineTrigger
   kind: RoutineKind
   date: string
   time: string
@@ -49,6 +72,8 @@ export interface RoutineDraft {
   everyMinutes: number
   until: string
   tradingDays: boolean
+  eventOn: RoutineEventName
+  symbol: string
   webSearch: boolean
   trading: boolean
 }
@@ -64,6 +89,7 @@ export function newDraft(now: Date = new Date()): RoutineDraft {
   return {
     name: '',
     task: '',
+    trigger: 'schedule',
     kind: 'daily',
     date: istToday(now),
     time: '09:20',
@@ -71,35 +97,55 @@ export function newDraft(now: Date = new Date()): RoutineDraft {
     everyMinutes: 15,
     until: '15:30',
     tradingDays: true,
+    eventOn: 'order_rejected',
+    symbol: '',
     webSearch: true,
     trading: false,
   }
 }
 
 export function draftOf(routine: Routine, now: Date = new Date()): RoutineDraft {
-  const { schedule, options } = routine
+  const fresh = newDraft(now)
+  const { schedule, event, options } = routine
+  const draft: RoutineDraft = {
+    ...fresh,
+    name: routine.name,
+    task: routine.task,
+    trigger: routine.trigger,
+    eventOn: event?.on ?? fresh.eventOn,
+    symbol: event?.symbol ?? '',
+    webSearch: options.web_search,
+    trading: options.trading_enabled,
+  }
+  if (!schedule) return draft
   const [date, time] =
     schedule.kind === 'once' ? schedule.at.split(' ') : [istToday(now), schedule.at]
   return {
-    name: routine.name,
-    task: routine.task,
+    ...draft,
     kind: schedule.kind,
-    date: date ?? istToday(now),
-    time: time ?? '09:20',
+    date: date ?? fresh.date,
+    time: time ?? fresh.time,
     days: schedule.days || WEEKDAYS,
-    everyMinutes: schedule.every_minutes ?? 15,
-    until: schedule.until ?? '15:30',
+    everyMinutes: schedule.every_minutes ?? fresh.everyMinutes,
+    until: schedule.until ?? fresh.until,
     tradingDays: schedule.trading_days,
-    webSearch: options.web_search,
-    trading: options.trading_enabled,
   }
 }
 
 export function valuesOf(draft: RoutineDraft): RoutineValues {
-  const interval = draft.kind === 'interval'
-  return {
+  const values: RoutineValues = {
     name: draft.name.trim(),
     task: draft.task.trim(),
+    trigger: draft.trigger,
+    options: { web_search: draft.webSearch, trading_enabled: draft.trading },
+  }
+  if (draft.trigger === 'event') {
+    return { ...values, event: { on: draft.eventOn, symbol: draft.symbol.trim().toUpperCase() } }
+  }
+  if (draft.trigger === 'webhook') return values
+  const interval = draft.kind === 'interval'
+  return {
+    ...values,
     schedule: {
       kind: draft.kind,
       at: draft.kind === 'once' ? `${draft.date} ${draft.time}` : draft.time,
@@ -108,7 +154,6 @@ export function valuesOf(draft: RoutineDraft): RoutineValues {
       until: interval ? draft.until : null,
       trading_days: draft.kind !== 'once' && draft.tradingDays,
     },
-    options: { web_search: draft.webSearch, trading_enabled: draft.trading },
   }
 }
 
@@ -120,10 +165,14 @@ export function toggledDay(days: string, day: string): string {
   return [...chosen].sort().join('')
 }
 
-/** A routine's state when it has no next time: paused, done, or nothing ahead. */
+/** A routine's state when it has no next time: paused, done, waiting for its trigger, or nothing ahead. */
 export function idleLabel(routine: Routine): string {
-  if (routine.enabled) return 'Nothing ahead'
-  return routine.schedule.kind === 'once' && routine.last_run ? 'Done' : 'Paused'
+  if (!routine.enabled) {
+    return routine.schedule?.kind === 'once' && routine.last_run ? 'Done' : 'Paused'
+  }
+  if (routine.trigger === 'webhook') return 'Waiting for a call'
+  if (routine.trigger === 'event') return 'Waiting for the event'
+  return 'Nothing ahead'
 }
 
 const NONE: Routine[] = []
@@ -147,11 +196,13 @@ export interface UseRoutinesResult {
   save: (
     routine: Routine | null,
     values: RoutineValues,
-    handlers: { onSaved: () => void; onError: (message: string) => void }
+    handlers: { onSaved: (saved: Routine) => void; onError: (message: string) => void }
   ) => void
   saving: boolean
   runNow: (routine: Routine, onStarted: (run: RoutineRun) => void) => void
   running: number | null
+  replaceAddress: (routine: Routine, onReplaced: (address: string) => void) => void
+  replacing: number | null
 }
 
 /** A bot's routines, kept current by the `agent_routines` event. */
@@ -187,6 +238,12 @@ export function useRoutines(bot: RoutineBotRef): UseRoutinesResult {
     onError: failed('Could not start the run'),
     onSettled: refresh,
   })
+  const readdress = useMutation({
+    mutationFn: (routine: Routine) => replaceRoutineAddress(routine.id),
+    onMutate: () => setError(null),
+    onError: failed('Could not replace the address'),
+    onSettled: refresh,
+  })
 
   return {
     items: listing.data ?? NONE,
@@ -207,5 +264,7 @@ export function useRoutines(bot: RoutineBotRef): UseRoutinesResult {
     saving: store.isPending,
     runNow: (routine, onStarted) => start.mutate(routine, { onSuccess: onStarted }),
     running: start.isPending ? (start.variables?.id ?? null) : null,
+    replaceAddress: (routine, onReplaced) => readdress.mutate(routine, { onSuccess: onReplaced }),
+    replacing: readdress.isPending ? (readdress.variables?.id ?? null) : null,
   }
 }
