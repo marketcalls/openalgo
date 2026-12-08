@@ -101,6 +101,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { REASONING_CHOICES } from '@/lib/agent/reasoning'
 import { isSubscriptionModel, SUBSCRIPTION_BADGE } from '@/lib/agent/subscription'
 
 /** How many columns a detail row has to span. */
@@ -124,8 +125,6 @@ const NEEDS_BASE_URL: ProviderKind[] = ['ollama', 'openai_compatible']
 
 /** The kinds that authenticate with a key. A local Ollama needs none. */
 const NEEDS_KEY: ProviderKind[] = ['openai', 'anthropic', 'openai_compatible', 'litellm']
-
-const REASONING_EFFORTS: ReasoningEffort[] = ['off', 'low', 'medium', 'high']
 
 const MINUTE = 60
 const HOUR = 60 * MINUTE
@@ -471,9 +470,33 @@ export function RegisteredModelsTable() {
                     <TableCell>
                       <div className="flex flex-wrap gap-1">
                         {model.supports_reasoning && (
-                          <Badge variant="secondary" className="font-normal">
-                            Reasoning {model.default_reasoning_effort}
-                          </Badge>
+                          <Select
+                            value={model.default_reasoning_effort}
+                            disabled={toggling}
+                            onValueChange={(next) =>
+                              patch.mutate({
+                                id: model.id,
+                                payload: { default_reasoning_effort: next as ReasoningEffort },
+                              })
+                            }
+                          >
+                            <SelectTrigger
+                              size="sm"
+                              aria-label={`Reasoning for ${model.display_name}`}
+                              title="How hard this model thinks in a chat whose reasoning is left on Auto"
+                              className="h-6 w-auto gap-1 rounded-full px-2.5 text-xs"
+                            >
+                              <span className="text-muted-foreground">Reasoning</span>
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {REASONING_CHOICES.map((choice) => (
+                                <SelectItem key={choice.value} value={choice.value}>
+                                  {choice.label}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
                         )}
                         {model.supports_vision && (
                           <Badge variant="secondary" className="font-normal">
@@ -684,10 +707,12 @@ export function RegisteredModelsTable() {
         </Table>
       </div>
 
-      <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-        Exactly one model is the default, and it is what a request that names no model resolves to.
-        A model has to be enabled and to have passed a test before it can hold it. Keys are stored
-        encrypted and are never shown again: the fingerprint is enough to tell two keys apart.
+      <p className="mt-2 max-w-4xl text-xs leading-relaxed text-muted-foreground">
+        The default model answers wherever no model is picked. It has to be enabled and to have
+        passed a test, and an engine cannot be the default: with no default, a new chat starts on
+        the model last picked in it. Reasoning is how hard a model thinks in a chat whose own
+        reasoning is left on Auto. Keys are stored encrypted and are never shown again: the
+        fingerprint is enough to tell two keys apart.
       </p>
 
       {editing && (
@@ -1004,9 +1029,9 @@ function EditModelDialog({ model, open, onOpenChange, onSaved }: EditModelDialog
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {REASONING_EFFORTS.map((value) => (
-                      <SelectItem key={value} value={value} className="capitalize">
-                        {value}
+                    {REASONING_CHOICES.map((choice) => (
+                      <SelectItem key={choice.value} value={choice.value}>
+                        {choice.label}
                       </SelectItem>
                     ))}
                   </SelectContent>
