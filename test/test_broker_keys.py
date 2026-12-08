@@ -137,11 +137,20 @@ def _save_fyers():
 
 
 def _logged_in(broker, fresh=True):
-    """Store a broker session and a device that signed in to it."""
+    """Store a broker session, the broker login that issued it, and a device on it."""
     now = datetime.now(IST)
     login = now if fresh else last_rollover_boundary() - timedelta(hours=1)
     auth_db.db_session.add(
         auth_db.Auth(name=USER, auth=auth_db.encrypt_token("tok"), broker=broker, is_revoked=False)
+    )
+    auth_db.db_session.add(
+        auth_db.LoginAttempt(
+            username=USER,
+            status="success",
+            login_type="oauth",
+            broker=broker,
+            timestamp=login.replace(tzinfo=None),
+        )
     )
     auth_db.db_session.add(
         auth_db.ActiveSession(
@@ -884,6 +893,127 @@ def test_open_dashboard_joins_the_live_session(stores, environment, monkeypatch)
     )
     assert _app().test_client().post("/auth/broker/resume").status_code == 401
     assert _signed_in(_app(csrf=True)).post("/auth/broker/resume").status_code == 400
+
+
+def test_open_dashboard_does_not_trust_a_cookie_whose_session_was_revoked(
+    stores, environment, monkeypatch
+):
+    """Issue #2564. The broker ended the session and it was revoked, but this
+    browser's cookie still said logged in: Open Dashboard answered success and
+    the dashboard had no token. The cookie is dropped and the stored session
+    checked, which has ended."""
+    environment.write(ENV_ZERODHA)
+    _logged_in("zerodha")
+    auth_db.upsert_auth(USER, "", "zerodha", revoke=True)
+    client = _signed_in(
+        _app(), logged_in=True, login_time=datetime.now(IST).isoformat(), broker="zerodha"
+    )
+
+    answer = client.post("/auth/broker/resume")
+
+    assert answer.status_code == 409
+    assert answer.get_json()["message"] == (
+        "That broker session has ended. Log in to the broker again."
+    )
+    with client.session_transaction() as sess:
+        assert "logged_in" not in sess and "broker" not in sess
+
+
+def test_open_dashboard_says_when_the_broker_did_not_answer(stores, environment, monkeypatch):
+    environment.write(ENV_ZERODHA)
+    client = _signed_in(_app())
+
+    def unchecked(username):
+        from flask import g
+
+        g.broker_resume_outcome = "unknown"
+
+    monkeypatch.setattr(auth_bp_module, "_try_resume_broker_session", unchecked)
+    answer = client.post("/auth/broker/resume")
+
+    assert answer.status_code == 409
+    assert answer.get_json()["message"] == (
+        "The broker did not answer. Try again, or log in to the broker again."
+    )
+
+
+def test_a_relogin_starts_a_sign_in_on_the_broker_this_browser_is_on(stores, environment):
+    """Issue #2564. After Open Dashboard was refused the card offers Login with
+    the same broker, and that sign-in must start, not send the browser back to
+    the dashboard of the session that ended."""
+    environment.write(ENV_ZERODHA)
+    _logged_in("zerodha")
+    client = _signed_in(
+        _app(), logged_in=True, login_time=datetime.now(IST).isoformat(), broker="zerodha"
+    )
+
+    shortcut = client.post("/auth/broker/login", json={"broker": "zerodha"}).get_json()
+    relogin = client.post("/auth/broker/login", json={"broker": "zerodha", "relogin": True})
+
+    assert shortcut["url"] == "/dashboard"
+    assert relogin.status_code == 200
+    assert relogin.get_json()["url"].startswith("https://kite.zerodha.com/")
+
+
+@pytest.mark.parametrize("value", ["true", 1, None, [True]])
+def test_a_relogin_that_is_not_a_boolean_is_refused(stores, environment, value):
+    environment.write(ENV_ZERODHA)
+    client = _signed_in(_app())
+
+    answer = client.post("/auth/broker/login", json={"broker": "zerodha", "relogin": value})
+
+    assert answer.status_code == 400
+    assert answer.get_json()["message"] == "Choose a broker from the list."
+
+
+def test_the_slot_is_not_held_by_devices_or_resumes_of_yesterdays_token(stores, environment):
+    """Issue #2564. A device that resumed yesterday's token after the rollover
+    made the token look live, so the card stayed Active with only Open
+    Dashboard. Only a broker login since the rollover issues a live token."""
+    environment.write(ENV_ZERODHA)
+    _logged_in("zerodha", fresh=False)
+    now = datetime.now(IST).replace(tzinfo=None)
+    auth_db.db_session.add(
+        auth_db.ActiveSession(
+            username=USER, session_id="today", broker="zerodha", login_time=now, last_seen=now
+        )
+    )
+    for login_type in ("resume", "totp_resume"):
+        auth_db.db_session.add(
+            auth_db.LoginAttempt(
+                username=USER,
+                status="success",
+                login_type=login_type,
+                broker="zerodha",
+                timestamp=now,
+            )
+        )
+    auth_db.db_session.commit()
+
+    assert broker_keys.live_broker() is None
+    assert broker_keys.token_issued_since_rollover(USER, "zerodha") is False
+
+
+def test_a_resume_is_recorded_as_a_resume_not_a_broker_login(
+    stores, environment, commit, monkeypatch
+):
+    """Issue #2564. A resume was recorded as "oauth", the record that dates the
+    token, so every resume made yesterday's token look issued today."""
+    import broker.zerodha.api.funds as funds
+
+    environment.write(ENV_ZERODHA)
+    _logged_in("zerodha")
+    monkeypatch.setattr(funds, "get_margin_data", lambda token: {"availablecash": "1"})
+    with _app().test_request_context("/auth/login", method="POST"):
+        from flask import session
+
+        session["user"] = USER
+        resumed = auth_bp_module._try_resume_broker_session(USER)
+
+    assert resumed[1] == 200
+    latest = auth_db.LoginAttempt.query.order_by(auth_db.LoginAttempt.id.desc()).first()
+    assert (latest.status, latest.login_type, latest.broker) == ("success", "resume", "zerodha")
+    assert auth_db.LoginAttempt.query.filter_by(login_type="oauth").count() == 1
 
 
 def test_the_server_builds_the_sign_in_address(stores, environment):

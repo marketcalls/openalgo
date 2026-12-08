@@ -740,6 +740,7 @@ def end_broker_login():
     g.pop("broker_login_keys", None)
     g.pop("broker_login_started_at", None)
     g.pop("broker_publish_if", None)
+    g.pop("broker_login_is_resume", None)
     completed = bool(g.pop("broker_login_completed", False))
     release_login_slot(g.pop("broker_login_slot", None))
     return completed
@@ -966,7 +967,9 @@ def handle_auth_success(auth_token, user_session_key, broker, feed_token=None, u
 
     logger.info(f"User {user_session_key} logged in successfully with broker {broker}")
 
-    # Log OAuth login attempt (resume logins are logged separately in auth.py)
+    # Only a real broker login is recorded as "oauth": that record is what
+    # dates the token (utils.broker_keys.token_issued_since_rollover). A resume
+    # re-stores a token issued earlier, possibly before the rollover.
     try:
         from database.auth_db import log_login_attempt
         log_login_attempt(
@@ -974,7 +977,7 @@ def handle_auth_success(auth_token, user_session_key, broker, feed_token=None, u
             ip_address=get_real_ip(),
             device_info=request.headers.get("User-Agent", ""),
             status="success",
-            login_type="oauth",
+            login_type="resume" if g.get("broker_login_is_resume") else "oauth",
             broker=broker,
         )
     except Exception:
