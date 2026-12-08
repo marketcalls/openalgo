@@ -131,6 +131,11 @@ def row(browser: Any) -> dict[str, Any]:
     return next(server for server in body["servers"] if server["key"] == KEY)
 
 
+def complete(browser: Any, callback: str) -> None:
+    """Come back from the sign-in page and finish it, as the trader's browser does."""
+    assert browser.get(callback).status_code == 200
+
+
 def sign_in(browser: Any, fake: Any) -> tuple[dict[str, Any], str]:
     status, body = ask(browser, "POST", f"{MCP}/servers/{KEY}/sign-in")
     assert status == 200, body
@@ -156,7 +161,7 @@ def test_a_server_that_needs_no_sign_in_works_exactly_as_before(browser) -> None
         assert set(fake.paths()) == {"/mcp"}
         assert fake.counts["register"] == 0
         assert harness.sign_in_rows() == []
-        assert row(browser)["oauth"] == {"state": "none"}
+        assert row(browser)["oauth"]["state"] == "none"
 
 
 def test_a_firewalls_403_starts_no_discovery(browser) -> None:
@@ -257,7 +262,7 @@ def test_signs_in_from_the_settings_page_and_the_test_then_lists_the_tools(brows
         assert asked["ok"] is False
         assert asked["message"] == SIGN_IN_ASKED
         assert fake.well_known_requests()
-        assert row(browser)["oauth"] == {"state": "needs_sign_in"}
+        assert row(browser)["oauth"]["state"] == "needs_sign_in"
 
         started, callback = sign_in(browser, fake)
         assert started["state"] == "waiting"
@@ -271,7 +276,7 @@ def test_signs_in_from_the_settings_page_and_the_test_then_lists_the_tools(brows
         status, body = ask(browser, "GET", f"{MCP}/servers/{KEY}/sign-in/{started['flow_id']}")
         assert status == 200 and body["data"]["state"] == "succeeded"
         assert body["data"]["authorization_url"] is None
-        assert row(browser)["oauth"] == {"state": "signed_in"}
+        assert row(browser)["oauth"]["state"] == "signed_in"
 
         result = run_check(browser)
         assert result["ok"] is True and result["tool_count"] == 2
@@ -291,7 +296,7 @@ def test_signs_out_revokes_and_needs_a_sign_in_again(browser) -> None:
         assert browser.get(callback).status_code == 200
         status, body = ask(browser, "POST", f"{MCP}/servers/{KEY}/sign-out")
         assert status == 200
-        assert body["data"]["oauth"] == {"state": "needs_sign_in"}
+        assert body["data"]["oauth"]["state"] == "needs_sign_in"
         assert fake.counts["revoke"] == 1
         client = mcp_client.get_client(KEY)
         assert client is not None
@@ -389,7 +394,62 @@ def test_a_refused_token_is_renewed_once_and_the_call_sent_again(browser) -> Non
         oauth.reset()
         with pytest.raises(mcp_client.McpSignInNeeded):
             client.call_tool("list_models", {})
-        assert row(browser)["oauth"] == {"state": "needs_sign_in"}
+        assert row(browser)["oauth"]["state"] == "expired"
+
+
+def _ended(browser: Any, fake: Any) -> mcp_client.McpClient:
+    """A connector signed in whose sign-in then stopped working: its renewal was refused."""
+    add(browser, fake.url)
+    run_check(browser)
+    _, callback = sign_in(browser, fake)
+    complete(browser, callback)
+    client = mcp_client.get_client(KEY)
+    assert client is not None
+    fake.expire_access_tokens()
+    fake.refresh_status = 400
+    fake.refresh_error = "invalid_grant"
+    oauth.reset()
+    with pytest.raises(mcp_client.McpSignInNeeded):
+        client.call_tool("list_models", {})
+    return client
+
+
+def test_a_sign_in_that_stopped_working_reads_expired_until_signed_in_again(browser) -> None:
+    with fakes.FakeOAuthServer() as fake:
+        _ended(browser, fake)
+        expired = row(browser)["oauth"]
+        assert expired["state"] == "expired"
+        assert datetime.fromisoformat(expired["ended_at"]).tzinfo is not None
+        oauth.reset()
+        registry.invalidate()
+        assert row(browser)["oauth"] == expired
+        fake.refresh_status = None
+        _, callback = sign_in(browser, fake)
+        complete(browser, callback)
+        assert row(browser)["oauth"] == {"state": "signed_in", "ended_at": None}
+
+
+def test_signing_out_or_removing_clears_the_expired_mark(browser) -> None:
+    with fakes.FakeOAuthServer() as fake:
+        _ended(browser, fake)
+        status, body = ask(browser, "POST", f"{MCP}/servers/{KEY}/sign-out")
+        assert status == 200
+        assert body["data"]["oauth"] == {"state": "needs_sign_in", "ended_at": None}
+    with fakes.FakeOAuthServer() as fake:
+        ask(browser, "DELETE", f"{MCP}/servers/{KEY}")
+        _ended(browser, fake)
+        assert ask(browser, "DELETE", f"{MCP}/servers/{KEY}")[0] == 200
+        assert harness.sign_in_rows() == []
+        add(browser, fake.url)
+        assert row(browser)["oauth"]["state"] == "none"
+
+
+def test_the_expired_mark_holds_no_secret(browser) -> None:
+    with fakes.FakeOAuthServer() as fake:
+        _ended(browser, fake)
+        meta = oauth_store.load(KEY, fake.url)
+        assert meta is not None and meta.tokens is None
+        assert meta.ended_reason == "renewal_refused" and meta.ended_at is not None
 
 
 def test_a_token_refused_right_after_renewal_asks_for_a_sign_in(browser) -> None:
@@ -412,7 +472,7 @@ def test_a_token_refused_right_after_renewal_asks_for_a_sign_in(browser) -> None
         with pytest.raises(mcp_client.McpSignInNeeded):
             client.call_tool("list_models", {})
         assert fake.counts["refresh"] == 1
-        assert row(browser)["oauth"] == {"state": "needs_sign_in"}
+        assert row(browser)["oauth"]["state"] == "expired"
         assert fake.counts["revoke"] == 1
 
 
@@ -423,7 +483,7 @@ def test_a_test_whose_renewed_token_is_refused_offers_sign_in_again(browser) -> 
         _, callback = sign_in(browser, fake)
         assert browser.get(callback).status_code == 200
         assert run_check(browser)["ok"] is True
-        assert row(browser)["oauth"] == {"state": "signed_in"}
+        assert row(browser)["oauth"]["state"] == "signed_in"
         fake.expire_access_tokens()
         real_issue = fake._issue
 
@@ -438,7 +498,7 @@ def test_a_test_whose_renewed_token_is_refused_offers_sign_in_again(browser) -> 
         assert result["ok"] is False
         assert result["message"] == SIGN_IN_ASKED
         assert fake.counts["refresh"] == 1
-        assert row(browser)["oauth"] == {"state": "needs_sign_in"}
+        assert row(browser)["oauth"]["state"] == "expired"
         rows = harness.sign_in_rows()
         assert "mcp:fal:oauth:access" not in rows and "mcp:fal:oauth:refresh" not in rows
 

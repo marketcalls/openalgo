@@ -237,7 +237,7 @@ class _McpHandler(BaseHTTPRequestHandler):
                 "result": {
                     "protocolVersion": params.get("protocolVersion", "2025-06-18"),
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": fake.server_name, "version": "1.0"},
+                    "serverInfo": fake.server_info or {"name": fake.server_name, "version": "1.0"},
                 },
             },
             {"Mcp-Session-Id": new_session},
@@ -343,6 +343,7 @@ class FakeMcpServer:
         result_text: Text a ``tools/call`` returns.
         refusal_text: The body of an ``http_*`` answer.
         server_name: The ``serverInfo.name`` in ``initialize``.
+        server_info: The whole ``serverInfo``, in place of ``server_name``.
     """
 
     def __init__(
@@ -359,6 +360,7 @@ class FakeMcpServer:
         result_text: str | None = None,
         refusal_text: str = "refused",
         server_name: str = "fake-mcp",
+        server_info: Mapping[str, Any] | None = None,
     ) -> None:
         self.routes = {path: [dict(tool) for tool in tools] for path, tools in routes.items()}
         self.mode = mode
@@ -371,6 +373,7 @@ class FakeMcpServer:
         self.result_text = result_text
         self.refusal_text = refusal_text
         self.server_name = server_name
+        self.server_info = dict(server_info) if server_info else None
         self.next_calls: list[int | str] = []
         self.requests: list[dict[str, Any]] = []
         self._lock = threading.Lock()

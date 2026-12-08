@@ -259,3 +259,91 @@ def test_the_migration_runs_once_and_after_the_agent_migration():
 
     assert names.count("migrate_agent_mcp_connectors.py") == 1
     assert names.index("migrate_agent_mcp_connectors.py") > names.index("migrate_agent.py")
+
+
+def _legacy_row(engine, key, trusted, tested):
+    import json
+
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "INSERT INTO ag_mcp_server (key, source, title, url, enabled, header_names, "
+            "trusted_tools, last_test_tools, config_rev, created_at, updated_at) VALUES "
+            "(?, 'custom', 'Acme', 'https://mcp.acme.example/mcp', 0, '[]', ?, ?, 0, "
+            "'2026-12-01', '2026-12-01')",
+            (key, json.dumps(trusted), json.dumps([{"name": name} for name in tested])),
+        )
+
+
+def _permissions(engine):
+    import json
+
+    with engine.connect() as connection:
+        return {
+            key: json.loads(value) if value is not None else None
+            for key, value in connection.exec_driver_sql(
+                "SELECT key, tool_permissions FROM ag_mcp_server ORDER BY key"
+            ).all()
+        }
+
+
+def test_ticked_tools_become_allowed_and_the_rest_ask_once(tmp_path, capsys):
+    engine = _engine(tmp_path, "legacy.db")
+    try:
+        assert migration.apply(engine)
+        _legacy_row(engine, "acme", ["search_notes"], ["search_notes", "save_note"])
+        _legacy_row(engine, "plain", [], ["search_notes", "save_note"])
+        capsys.readouterr()
+
+        assert migration.status(engine, "postgresql://x") is False
+        out = capsys.readouterr().out
+        assert "Would write the per-tool permissions of 2 connector(s)" in out
+
+        assert migration.apply(engine)
+        permissions = _permissions(engine)
+        assert permissions["acme"] == {"save_note": "ask", "search_notes": "allow"}
+        assert permissions["plain"] == {}
+        assert permissions["nse_bhavcopy"] == {}
+
+        capsys.readouterr()
+        assert migration.apply(engine)
+        assert "Nothing to do" in capsys.readouterr().out
+        assert _permissions(engine) == permissions
+        assert migration.status(engine, "postgresql://x") is True
+    finally:
+        engine.dispose()
+
+
+def test_a_trader_setting_is_never_rewritten_from_the_ticks(tmp_path):
+    engine = _engine(tmp_path, "kept.db")
+    try:
+        assert migration.apply(engine)
+        _legacy_row(engine, "acme", ["search_notes"], ["search_notes", "save_note"])
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                'UPDATE ag_mcp_server SET tool_permissions = \'{"search_notes": "block"}\' '
+                "WHERE key = 'acme'"
+            )
+
+        assert store.seed_connector_rows(engine, ()).converted == ()
+        assert _permissions(engine)["acme"] == {"search_notes": "block"}
+    finally:
+        engine.dispose()
+
+
+def test_a_table_from_before_the_permissions_gains_them_and_keeps_the_ticks(tmp_path):
+    engine = _engine(tmp_path, "older.db")
+    try:
+        assert migration.apply(engine)
+        with engine.begin() as connection:
+            for column in ("tool_permissions", "default_permission", "server_info", "auth_method"):
+                connection.exec_driver_sql(f"ALTER TABLE ag_mcp_server DROP COLUMN {column}")
+        _legacy_row(engine, "acme", ["search_notes"], ["search_notes", "save_note"])
+
+        assert sorted(store.legacy_permission_keys(engine)) == ["acme", *[r[0] for r in NSE_ROWS]]
+        assert store.seed_connector_rows(engine, ()).converted == ()
+
+        assert migration.apply(engine)
+        assert _permissions(engine)["acme"] == {"save_note": "ask", "search_notes": "allow"}
+        assert store.legacy_permission_keys(engine) == []
+    finally:
+        engine.dispose()

@@ -970,6 +970,21 @@ class TestPermissions:
         assert {tool["permission"] for tool in tools.values()} == {"allow", "ask"}
         assert tools["erase_notes"]["permission"] == "allow"
 
+    def test_an_order_tool_the_server_lists_is_shown_as_not_available_only(self, client, transport):
+        with fakes.FakeMcpServer({"/mcp": TRADING_TOOLS}) as fake:
+            transport.by_host[CUSTOM_HOST] = fake
+            create_acme(client, headers={})
+            result = check_connector(client)
+            row = listing(client)["acme"]
+        assert result["tool_count"] == 2
+        assert [tool["name"] for tool in result["tools"]] == ["search_notes", "save_note"]
+        assert [tool["name"] for tool in row["tools"]] == ["search_notes", "save_note"]
+        assert [tool["name"] for tool in row["unavailable_tools"]] == [
+            "place_order",
+            "kite_cancel_order",
+        ]
+        assert not known_connector("acme").spec.could_offer("place_order")
+
     def test_a_new_address_drops_the_settings(self, client, acme):
         create_acme(client)
         check_connector(client)
@@ -978,6 +993,100 @@ class TestPermissions:
         status, body = ask(client, "PUT", f"{MCP}/servers/acme", edit)
         assert status == 200 and body["data"]["tools"] == []
         assert saved_row("acme").tool_permissions == ()
+
+
+def _data_uri(media_type: str, data: bytes) -> str:
+    return f"data:{media_type};base64,{base64.b64encode(data).decode('ascii')}"
+
+
+SERVER_INFO = {
+    "name": "acme-notes",
+    "title": "Acme \u202eNotes\u202c",
+    "version": "2.4.1",
+    "websiteUrl": "https://notes.acme.example/about",
+    "description": "Research notes\nfor traders.",
+    "icons": [
+        {"src": "https://notes.acme.example/icon.png"},
+        {"src": _data_uri("image/png", b"not a png")},
+        {"src": _data_uri("image/png", PNG)},
+    ],
+}
+
+TITLED_TOOLS = [
+    {**CUSTOM_TOOLS[0], "title": "Search notes"},
+    {**CUSTOM_TOOLS[1], "annotations": {"title": "Save a note"}},
+]
+
+
+class TestTheConnectorPages:
+    @pytest.fixture
+    def described(self, client, transport):
+        with fakes.FakeMcpServer({"/mcp": TITLED_TOOLS}, server_info=SERVER_INFO) as fake:
+            transport.by_host[CUSTOM_HOST] = fake
+            create_acme(client, headers={})
+            check_connector(client)
+            yield listing(client)["acme"]
+
+    def test_the_listing_carries_each_bundled_module_once(self, client):
+        status, body = ask(client, "GET", MCP)
+        assert status == 200
+        modules = {module["slug"]: module for module in body["modules"]}
+        nse = modules["nse"]
+        assert nse["name"] == "NSE India" and nse["vendor"].startswith("National Stock Exchange")
+        assert nse["summary"] and nse["highlights"] and nse["category"] == "market-data"
+        assert nse["keys"] == list(NSE_KEYS) and nse["hosts"] == [NSE_HOST]
+        tool = next(t for t in listing(client)["nse_bhavcopy"]["tools"])
+        assert tool["title"] == "Stock history" and tool["group"] == "read"
+
+    def test_what_the_server_says_about_itself_is_kept_as_plain_text(self, described):
+        info = described["server_info"]
+        assert info["name"] == "acme-notes"
+        assert info["title"] == "Acme Notes"
+        assert info["version"] == "2.4.1"
+        assert info["description"] == "Research notes for traders."
+        assert info["website_url"] == "https://notes.acme.example/about"
+        assert info["website_host"] == "notes.acme.example"
+        assert info["has_icon"] is True
+        assert described["host"] == CUSTOM_HOST
+        assert described["auth_method"] == "none"
+        assert described["title"] == "Acme research"
+        titles = {tool["name"]: tool["title"] for tool in described["tools"]}
+        assert titles == {"search_notes": "Search notes", "save_note": "Save a note"}
+
+    def test_the_icon_is_only_the_inline_one_and_served_as_an_image(self, client, described):
+        response = client.get(f"{MCP}/servers/acme/icon")
+        assert response.status_code == 200
+        assert response.data == PNG
+        assert response.headers["Content-Type"] == "image/png"
+        assert response.headers["X-Content-Type-Options"] == "nosniff"
+        assert "sandbox" in response.headers["Content-Security-Policy"]
+        assert client.get(f"{MCP}/servers/nse_bhavcopy/icon").status_code == 404
+        assert client.get(f"{MCP}/servers/Acme/icon").status_code == 404
+
+    @pytest.mark.parametrize(
+        "info",
+        [
+            {"name": "x", "websiteUrl": "javascript:alert(1)"},
+            {"name": "x", "websiteUrl": "https://user:pw@notes.acme.example/"},
+            {"name": "x", "icons": [{"src": "https://notes.acme.example/icon.png"}]},
+            {"name": "x", "icons": [{"src": "data:image/svg+xml;base64,PHN2Zz4="}]},
+            {"name": "x", "icons": [{"src": _data_uri("image/png", PNG * 1000)}]},
+        ],
+    )
+    def test_a_link_or_icon_that_is_not_safe_is_left_out(self, client, transport, info):
+        with fakes.FakeMcpServer({"/mcp": CUSTOM_TOOLS}, server_info=info) as fake:
+            transport.by_host[CUSTOM_HOST] = fake
+            create_acme(client, headers={})
+            check_connector(client)
+            shown = listing(client)["acme"]["server_info"]
+        assert shown["website_url"] is None and shown["has_icon"] is False
+        assert client.get(f"{MCP}/servers/acme/icon").status_code == 404
+
+    def test_a_new_address_forgets_what_the_old_server_said(self, client, described):
+        edit = {"title": "Acme", "url": f"https://{CUSTOM_HOST}/v2/mcp", "headers": {}}
+        assert ask(client, "PUT", f"{MCP}/servers/acme", edit)[0] == 200
+        assert listing(client)["acme"]["server_info"]["has_icon"] is False
+        assert client.get(f"{MCP}/servers/acme/icon").status_code == 404
 
 
 @requires_agno
@@ -1063,6 +1172,40 @@ class TestThePermissionsOnTheApiModelPath:
                 with pytest.raises(RetryAgentRun):
                     kit.call_mcp_tool("acme", "cancel_alert", {"id": "1"})
             assert fake.calls() == []
+
+    def test_the_engine_bridge_lists_and_refuses_a_blocked_tool_the_same_way(
+        self, monkeypatch, client, enabled_acme
+    ):
+        from services.agent import builder
+        from services.agent.engines import bridge_host
+
+        stdio = _load(
+            "mcp_stdio_client", ROOT / "test" / "fixtures" / "engines" / "mcp_stdio_client.py"
+        )
+        ask(client, "PATCH", f"{MCP}/servers/acme", {"permissions": {"search_notes": "block"}})
+        monkeypatch.setattr(builder.settings, "is_trading_enabled", lambda **_k: False)
+        monkeypatch.setattr(builder.settings, "is_mcp_enabled", lambda **_k: True)
+        context = ToolContext(api_key="k", conversation_id=7, web_search_enabled=False)
+        bridge_host.stop()
+        try:
+            with bridge_host.open_session(context) as session:
+                engine = stdio.StdioMcpClient.from_entry(session.mcp_server)
+                try:
+                    engine.initialize()
+                    listed = engine.call_tool("list_mcp_tools", {"server": "acme"})
+                    refused = engine.call_tool(
+                        "call_mcp_tool",
+                        {"server": "acme", "tool": "search_notes", "arguments": {"query": "X"}},
+                    )
+                finally:
+                    engine.close()
+        finally:
+            bridge_host.stop()
+        names = [tool["name"] for tool in unwrap(listed["content"][0]["text"])["tools"]]
+        assert names == ["save_note"]
+        assert refused["isError"] is True
+        assert "offers no tool named 'search_notes'" in refused["content"][0]["text"]
+        assert enabled_acme.calls() == []
 
     def test_the_listing_marks_what_asks_first(self, enabled_acme):
         listed = unwrap(toolkit().list_mcp_tools("acme"))

@@ -61,12 +61,14 @@ logger = get_logger(__name__)
 
 __all__ = [
     "CALLBACK_PATH",
+    "STATE_EXPIRED",
     "STATE_NEEDS_SIGN_IN",
     "STATE_NONE",
     "STATE_SIGNED_IN",
     "RenewUnavailable",
     "SignInError",
     "SignInNeeded",
+    "SignInState",
     "access_token",
     "auth_state",
     "callback",
@@ -90,6 +92,8 @@ CALLBACK_PATH = "/agent/mcp/oauth/callback"
 #: The connector's sign-in as the settings page shows it.
 STATE_NONE = "none"
 STATE_NEEDS_SIGN_IN = "needs_sign_in"
+#: The connector had a sign-in that stopped working: Reconnect.
+STATE_EXPIRED = "expired"
 STATE_SIGNED_IN = "signed_in"
 
 WAITING = "waiting"
@@ -722,18 +726,47 @@ def _complete(flow: _Flow, args: Mapping[str, Sequence[str]]) -> tuple[str | Non
     return None, False
 
 
-def auth_state(key: str, url: str) -> str:
-    """:data:`STATE_NONE`, :data:`STATE_NEEDS_SIGN_IN` or :data:`STATE_SIGNED_IN`.
+@dataclass(frozen=True)
+class SignInState:
+    """A connector's sign-in as the settings page shows it. Never a token.
+
+    Attributes:
+        state: One of :data:`STATE_NONE`, :data:`STATE_NEEDS_SIGN_IN`,
+            :data:`STATE_SIGNED_IN` or :data:`STATE_EXPIRED`.
+        ended_at: ISO 8601 time a sign-in OpenAlgo held stopped working, for
+            :data:`STATE_EXPIRED`; else None.
+        reason: Its short code, from ``oauth_store.ENDED_REASONS``.
+    """
+
+    state: str
+    ended_at: str | None = None
+    reason: str | None = None
+
+
+def sign_in_state(key: str, url: str) -> SignInState:
+    """Connector ``key``'s sign-in at ``url``.
 
     Raises:
         StoreUnavailable: The sign-in could not be read now.
     """
     record = oauth_store.load(key, url)
     if record is None:
-        return STATE_NONE
+        return SignInState(STATE_NONE)
     if record.state == SIGNED_IN and record.tokens is not None:
-        return STATE_SIGNED_IN
-    return STATE_NEEDS_SIGN_IN
+        return SignInState(STATE_SIGNED_IN)
+    if record.ended_at is not None:
+        ended = datetime.fromtimestamp(record.ended_at, UTC).isoformat()
+        return SignInState(STATE_EXPIRED, ended, record.ended_reason)
+    return SignInState(STATE_NEEDS_SIGN_IN)
+
+
+def auth_state(key: str, url: str) -> str:
+    """:data:`STATE_NONE`, :data:`STATE_NEEDS_SIGN_IN`, :data:`STATE_SIGNED_IN` or :data:`STATE_EXPIRED`.
+
+    Raises:
+        StoreUnavailable: The sign-in could not be read now.
+    """
+    return sign_in_state(key, url).state
 
 
 def require_sign_in(key: str, url: str) -> None:
@@ -789,8 +822,12 @@ def sign_out(key: str, url: str) -> None:
         )
 
 
-def _mark_needs_sign_in_locked(key: str, record: Record) -> None:
-    oauth_store.put(key, replace(record, state=NEEDS_SIGN_IN, tokens=None))
+def _mark_ended_locked(key: str, record: Record, reason: str) -> None:
+    """The sign-in stopped working: keep its client, drop its tokens, and say when and why."""
+    oauth_store.put(
+        key,
+        replace(record, state=NEEDS_SIGN_IN, tokens=None, ended_at=_now(), ended_reason=reason),
+    )
 
 
 def _current_is(key: str, record: Record) -> bool:
@@ -803,7 +840,7 @@ def _without_refresh(key: str, record: Record, kept: str | None) -> tuple[str | 
     with _write_locks.hold(key, timeout=LOCK_WAIT_S):
         if not _current_is(key, record):
             return None, None
-        _mark_needs_sign_in_locked(key, record)
+        _mark_ended_locked(key, record, "no_renewal")
     return None, ENDED
 
 
@@ -822,7 +859,7 @@ def _settle_refresh_locked(
             return kept, UNREACHABLE
         # Any other answer, a success that could not be read included, may
         # have spent the token, so its spent mark stays.
-        _mark_needs_sign_in_locked(key, record)
+        _mark_ended_locked(key, record, "no_renewal" if answer.ok else "renewal_refused")
         return None, ENDED if answer.ok else REJECTED
     # RFC 6749 section 6: a server that answers with the same refresh
     # token has not spent it.
@@ -846,7 +883,7 @@ def _refresh(key: str, record: Record, forced: bool) -> tuple[str | None, str | 
         if not _current_is(key, record):
             return None, None
         if oauth_store.is_spent(key, sent):
-            _mark_needs_sign_in_locked(key, record)
+            _mark_ended_locked(key, record, "no_renewal")
             return None, ENDED
         # Saved before the request leaves: if the answer is lost the server
         # may have rotated the token, and no later attempt may present it.
@@ -953,7 +990,7 @@ def renewed_token_refused(key: str, url: str, sent: str) -> None:
             or not _same(record.tokens.access, sent)
         ):
             return
-        _mark_needs_sign_in_locked(key, record)
+        _mark_ended_locked(key, record, "token_refused")
     logger.info("MCP connector %s refused a renewed sign-in; it needs a sign-in", key)
     _revoke(
         record.revocation_endpoint,

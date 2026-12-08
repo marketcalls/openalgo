@@ -497,7 +497,7 @@ def test_needs_a_sign_in_when_the_refresh_is_refused(db, clock) -> None:
         signed_in(server)
         with pytest.raises(SignInNeeded):
             oauth.access_token(KEY, server.url)
-        assert oauth.auth_state(KEY, server.url) == oauth.STATE_NEEDS_SIGN_IN
+        assert oauth.auth_state(KEY, server.url) == oauth.STATE_EXPIRED
         assert harness.sign_in_rows() == ["mcp:fal:oauth", "mcp:fal:oauth:spent"]
 
 
@@ -523,7 +523,7 @@ def test_needs_a_sign_in_when_an_expired_token_has_nothing_to_refresh_it(db, clo
         clock.now += 61
         with pytest.raises(SignInNeeded):
             oauth.access_token(KEY, server.url)
-        assert oauth.auth_state(KEY, server.url) == oauth.STATE_NEEDS_SIGN_IN
+        assert oauth.auth_state(KEY, server.url) == oauth.STATE_EXPIRED
 
 
 def test_never_hands_a_token_to_a_different_url(fake) -> None:
@@ -566,7 +566,7 @@ def test_token_refused_renews_once_then_ends_the_sign_in(fake) -> None:
     assert renewed != sent
     assert oauth.token_refused(KEY, fake.url, renewed) == "ended"
     assert fake.counts["refresh"] == 1
-    assert oauth.auth_state(KEY, fake.url) == oauth.STATE_NEEDS_SIGN_IN
+    assert oauth.auth_state(KEY, fake.url) == oauth.STATE_EXPIRED
     assert fake.counts["revoke"] == 1
 
 
@@ -575,7 +575,7 @@ def test_a_refused_renewed_token_ends_only_the_sign_in_that_holds_it(fake) -> No
     oauth.renewed_token_refused(KEY, fake.url, "at-some-older-token")
     assert oauth.auth_state(KEY, fake.url) == oauth.STATE_SIGNED_IN
     oauth.renewed_token_refused(KEY, fake.url, saved_tokens(fake).access)
-    assert oauth.auth_state(KEY, fake.url) == oauth.STATE_NEEDS_SIGN_IN
+    assert oauth.auth_state(KEY, fake.url) == oauth.STATE_EXPIRED
     assert harness.sign_in_rows() == ["mcp:fal:oauth"]
 
 

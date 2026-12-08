@@ -1455,6 +1455,7 @@ def test_websearch_provider(provider: str):
 # ---------------------------------------------------------------------------
 
 MCP_MODULE_SLUG = re.compile(r"\A[a-z][a-z0-9]{1,23}\Z")
+MCP_KEY = re.compile(r"\A[a-z][a-z0-9_]{1,31}\Z")
 
 #: A module logo is part of the release, so it may be cached for a day.
 MCP_LOGO_CACHE_SECONDS = 86400
@@ -1774,6 +1775,29 @@ def get_mcp_connector_logo(slug: str):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
     response.headers["Cache-Control"] = f"private, max-age={MCP_LOGO_CACHE_SECONDS}"
+    return response
+
+
+@agent_bp.route("/api/mcp/servers/<key>/icon", methods=["GET"])
+@check_session_validity
+@_api_limit
+def get_mcp_connector_icon(key: str):
+    """The icon a custom connector's server sent in its last passing test, checked again.
+
+    Only a PNG, JPEG or WebP the server sent inline; an icon address is never
+    fetched.
+    """
+    from services.agent.mcp import manage
+
+    found = manage.icon(key) if MCP_KEY.match(key or "") else None
+    if found is None:
+        return _error("That connector has no icon.", 404)
+    media_type, data = found
+    response = Response(data, status=200)
+    response.headers["Content-Type"] = media_type
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+    response.headers["Cache-Control"] = "private, no-cache"
     return response
 
 

@@ -91,13 +91,14 @@ from typing import Any
 
 import httpx
 
+from services.agent.mcp import tool_names
 from services.agent.mcp.registry import (
     Connector,
     McpServerSpec,
     connector_by_key,
     registered_servers,
 )
-from services.agent.mcp.server_info import clean_server_info
+from services.agent.mcp.server_info import clean_server_info, tool_title
 from utils import real_threading
 from utils.httpx_client import request_may_have_been_sent
 from utils.logging import get_logger
@@ -657,6 +658,8 @@ class ServerCheck:
         server_info: What the server said about itself, cleaned for display
             (:func:`~.server_info.clean_server_info`).
         tools: The tools offered, as listed, with header values removed.
+        withheld: The tools listed that read as an order or money action,
+            which are never offered or called, as ``{name, title}``.
         code: The failure's :attr:`McpError.code`, empty when it passed.
         status: The HTTP status the server refused with, else 0.
         challenge: The ``WWW-Authenticate`` header of a 401 or 403, else empty.
@@ -671,6 +674,7 @@ class ServerCheck:
     server_name: str = ""
     server_info: Mapping[str, str] = field(default_factory=dict, compare=False, repr=False)
     tools: tuple[Mapping[str, Any], ...] = field(default=(), compare=False, repr=False)
+    withheld: tuple[Mapping[str, str], ...] = field(default=(), compare=False, repr=False)
     code: str = ""
     status: int = 0
     challenge: str = field(default="", compare=False, repr=False)
@@ -746,6 +750,7 @@ class McpClient:
         self.spec = spec
         self._post: PostFn = post or _shared_post
         self._clock = clock
+        self._withheld: tuple[dict[str, str], ...] = ()
         self._headers = headers
         self._sign_in = sign_in
         self._lock = real_threading.Lock()
@@ -807,6 +812,7 @@ class McpClient:
             raise error
 
         tools: list[dict[str, Any]] = []
+        withheld: list[dict[str, str]] = []
         for item in raw:
             if not isinstance(item, Mapping):
                 continue
@@ -814,6 +820,8 @@ class McpClient:
             if not isinstance(name, str) or not name or HIDDEN in name:
                 continue
             if not self.spec.could_offer(name):
+                if tool_names.is_plain_tool_name(name) and tool_names.is_trading_action(name):
+                    withheld.append({"name": name, "title": tool_title(item)})
                 continue
             tools.append(dict(item))
             if len(tools) >= self.spec.max_tools:
@@ -821,6 +829,8 @@ class McpClient:
         snapshot = tuple(tools)
         self._tools.fill("tools", snapshot, generation)
         self._tools_failure.invalidate()
+        with self._lock:
+            self._withheld = tuple(withheld[: self.spec.max_tools])
         return snapshot if blocked else self._unblocked(snapshot)
 
     def _unblocked(self, tools: tuple[dict[str, Any], ...]) -> tuple[dict[str, Any], ...]:
@@ -891,6 +901,7 @@ class McpClient:
         with self._lock:
             server_name = self._session.server_name
             server_info = self._session.server_info
+            withheld = self._withheld
         return ServerCheck(
             key=self.spec.key,
             title=self.spec.title,
@@ -901,6 +912,7 @@ class McpClient:
             server_name=server_name,
             server_info=server_info,
             tools=tools,
+            withheld=withheld,
         )
 
     def breaker_snapshot(self) -> dict[str, Any]:

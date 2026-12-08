@@ -26,6 +26,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from typing import Any
+from urllib.parse import urlsplit
 
 from services.agent.mcp import client as mcp_client
 from services.agent.mcp import modules as mcp_modules
@@ -39,7 +40,7 @@ from services.agent.mcp.registry import (
     SOURCE_MODULE,
     Connector,
 )
-from services.agent.mcp.server_info import tool_title
+from services.agent.mcp.server_info import icon_of, tool_title, website_host
 from services.agent.mcp.store import StoreError
 from utils.logging import get_logger
 
@@ -141,6 +142,18 @@ def _tool_row(connector: Connector, name: str, tested: Mapping[str, Any], **fiel
     }
 
 
+def _unavailable_tools(connector: Connector) -> list[dict[str, str]]:
+    """Tools the last test listed that read as an order or money action: never offered or called."""
+    row = connector.row
+    if row is None:
+        return []
+    return [
+        {"name": str(tool.get("name")), "title": str(tool.get("title") or "")}
+        for tool in row.last_test_tools
+        if tool_rules.is_trading_action(tool.get("name"))
+    ]
+
+
 def _tools(connector: Connector) -> list[dict[str, Any]]:
     row = connector.row
     tested = {
@@ -156,7 +169,9 @@ def _tools(connector: Connector) -> list[dict[str, Any]]:
     if server is None:
         return []
     return [
-        _tool_row(connector, tool.name, tested.get(tool.name, {}), access=tool.access)
+        _tool_row(
+            connector, tool.name, tested.get(tool.name, {}), access=tool.access, title=tool.title
+        )
         for tool in server.tools
     ]
 
@@ -166,15 +181,76 @@ def _signs_in(connector: Connector) -> bool:
 
 
 def _oauth(connector: Connector) -> dict[str, Any] | None:
-    """``{state}`` for a connector that may sign in, else None. Never a token."""
+    """``{state, ended_at}`` for a connector that may sign in, else None. Never a token.
+
+    ``ended_at`` is when a sign-in OpenAlgo held stopped working, for the
+    ``expired`` state; null otherwise.
+    """
     if not _signs_in(connector):
         return None
     try:
-        state = oauth.auth_state(connector.key, connector.spec.url)
+        sign_in = oauth.sign_in_state(connector.key, connector.spec.url)
     except StoreUnavailable:
         logger.warning("Could not read the sign-in of MCP connector %s", connector.key)
-        state = oauth.STATE_NONE
-    return {"state": state}
+        sign_in = oauth.SignInState(oauth.STATE_NONE)
+    return {"state": sign_in.state, "ended_at": sign_in.ended_at}
+
+
+def _auth_method(connector: Connector, sign_in: Mapping[str, Any] | None) -> str | None:
+    """How a custom connector proves who it is: ``oauth``, ``header`` or ``none``. None for others.
+
+    A connector saved before the choice existed signs in once its server
+    asked for it, and sends a key when one of its headers carries one.
+    """
+    row = connector.row
+    if connector.source != SOURCE_CUSTOM or row is None:
+        return None
+    if row.auth_method is not None:
+        return row.auth_method
+    if not row.signs_in:
+        return store.AUTH_HEADER
+    asked = sign_in is not None and sign_in["state"] != oauth.STATE_NONE
+    return store.AUTH_OAUTH if asked else store.AUTH_NONE
+
+
+def _server_info(connector: Connector) -> dict[str, Any] | None:
+    """What a custom connector's server said about itself, for display. Never markup."""
+    row = connector.row
+    if connector.source != SOURCE_CUSTOM or row is None:
+        return None
+    info = row.server_info
+    website = str(info.get("website_url") or "")
+    return {
+        "name": str(info.get("name") or ""),
+        "title": str(info.get("title") or ""),
+        "version": str(info.get("version") or ""),
+        "description": str(info.get("description") or ""),
+        "website_url": website or None,
+        "website_host": website_host(website) or None,
+        "has_icon": icon_of(info) is not None,
+    }
+
+
+def module_payload(module: mcp_modules.ConnectorModule) -> dict[str, Any]:
+    """One bundled module, for its card and page. Plain text only."""
+    return {
+        "slug": module.slug,
+        "name": module.display_name,
+        "vendor": module.vendor,
+        "summary": module.summary,
+        "description": module.description,
+        "highlights": [{"title": item.title, "text": item.text} for item in module.highlights],
+        "category": module.category or None,
+        "homepage": module.homepage,
+        "version": module.module_version,
+        "terms_url": module.terms_url,
+        "privacy_url": module.privacy_url,
+        "data_disclaimer": module.data_disclaimer,
+        "has_logo": module.logo is not None,
+        "logo_notice": module.logo_notice or None,
+        "keys": [server.key for server in module.servers],
+        "hosts": sorted({server.host for server in module.servers}),
+    }
 
 
 def connector_payload(connector: Connector) -> dict[str, Any]:
@@ -183,6 +259,7 @@ def connector_payload(connector: Connector) -> dict[str, Any]:
     row = connector.row
     spec = connector.spec
     status, status_message = _status(connector)
+    sign_in = _oauth(connector)
     return {
         "key": connector.key,
         "source": connector.source,
@@ -190,6 +267,7 @@ def connector_payload(connector: Connector) -> dict[str, Any]:
         "description": spec.description,
         "use_for": spec.use_for,
         "url": spec.url,
+        "host": _host(spec.url),
         "enabled": connector.enabled,
         "status": status,
         "status_message": status_message,
@@ -203,21 +281,42 @@ def connector_payload(connector: Connector) -> dict[str, Any]:
         "auth": _auth(connector),
         "headers": store.header_states(connector.key, spec.header_names),
         "tools": _tools(connector),
+        "unavailable_tools": _unavailable_tools(connector),
         "default_permission": connector.spec.default_permission,
         "last_test_ok": row.last_test_ok if row is not None else None,
         "last_tested_at": store.iso(row.last_tested_at) if row is not None else None,
         "last_test_message": row.last_test_message if row is not None else None,
         "test_current": bool(row is not None and row.test_current),
-        "oauth": _oauth(connector),
+        "oauth": sign_in,
+        "auth_method": _auth_method(connector, sign_in),
+        "server_info": _server_info(connector),
     }
 
 
 def listing() -> dict[str, Any]:
-    """Every connector, builtin first, then module, then custom."""
+    """Every connector, builtin first, then module, then custom, and the bundled modules."""
     return {
         "servers": [connector_payload(connector) for connector in registry.connectors()],
+        "modules": [module_payload(module) for module in mcp_modules.loaded_modules()],
         "max_custom": store.MAX_CUSTOM,
     }
+
+
+def _host(url: str) -> str:
+    try:
+        return urlsplit(url).hostname or ""
+    except ValueError:
+        return ""
+
+
+def icon(key: str) -> tuple[str, bytes] | None:
+    """A custom connector's icon as its server sent it, checked again; None without one."""
+    connector = registry.connector_by_key(key)
+    if connector is None or connector.key != key or connector.row is None:
+        return None
+    if connector.source != SOURCE_CUSTOM:
+        return None
+    return icon_of(connector.row.server_info)
 
 
 def _fresh(key: str) -> dict[str, Any]:
@@ -300,8 +399,12 @@ def _test(connector: Connector) -> dict[str, Any]:
         }
         for tool in check.tools
     ]
+    tools.extend(
+        {"name": str(tool.get("name")), "title": str(tool.get("title") or ""), "withheld": True}
+        for tool in check.withheld
+    )
     message = (
-        f"Connected to {connector.title}. It offers {len(tools)} tools."
+        f"Connected to {connector.title}. It offers {len(check.tools)} tools."
         if check.ok
         else check.message
     )
@@ -329,9 +432,9 @@ def _test(connector: Connector) -> dict[str, Any]:
         "title": connector.title,
         "ok": check.ok,
         "latency_ms": check.latency_ms,
-        "tool_count": len(tools),
+        "tool_count": len(check.tools),
         "message": message,
-        "tools": tools,
+        "tools": [tool for tool in tools if not tool.get("withheld")],
     }
 
 

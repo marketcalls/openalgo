@@ -1152,6 +1152,7 @@ def record_test(
                 "description": str(tool.get("description") or "")[:MAX_TESTED_DESCRIPTION_CHARS],
                 "read_only_hint": _hint(tool.get("read_only_hint")),
                 "destructive_hint": _hint(tool.get("destructive_hint")),
+                **({"withheld": True} if tool.get("withheld") is True else {}),
             }
             for tool in list(tools)[:MAX_TESTED_TOOLS]
             if tool.get("name")

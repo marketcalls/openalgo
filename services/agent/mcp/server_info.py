@@ -45,7 +45,7 @@ MAX_URL_CHARS = 300
 MAX_TOOL_TITLE_CHARS = 80
 _MAX_ICONS = 8
 
-_UNSAFE = re.compile(r"[\x00-\x1f\x7f-\x9f​-‏‪-‮⁦-⁩﻿]")
+_UNSAFE = re.compile(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
 _DATA_URI = re.compile(r"\Adata:(image/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=\s]+)\Z")
 _MAGIC = {
     "image/png": (b"\x89PNG\r\n\x1a\n",),
