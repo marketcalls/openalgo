@@ -175,6 +175,7 @@ SETTING_TRADING_ENABLED = "trading_enabled"
 # every mutating tool refused without disabling the agent itself.
 SETTING_KILL_SWITCH = "kill_switch"
 SETTING_BUILTIN_BOT_NAME = "builtin_bot_name"
+SETTING_LAST_PICKED_MODEL = "last_picked_model"
 
 SECRET_PROVIDER_PREFIX = "provider:"
 SECRET_MODEL_PREFIX = "model:"
@@ -2462,6 +2463,26 @@ class OfBot:
     """Conversations of one bot: ``bot_id`` None is the built-in bot."""
 
     bot_id: int | None
+
+
+def chat_models_newest_first(user_id: str) -> list[int]:
+    """The models a user's conversations run on as their own, the newest opened first, each once.
+
+    Ordered by when each was opened, which a later message does not change.
+    """
+    try:
+        rows = (
+            db_session.query(AgConversation.model_id)
+            .filter(AgConversation.user_id == user_id, AgConversation.model_id.isnot(None))
+            .order_by(AgConversation.created_at.desc(), AgConversation.id.desc())
+            .limit(50)
+            .all()
+        )
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the models of agent conversations")
+        return []
+    return list(dict.fromkeys(int(model_id) for (model_id,) in rows))
 
 
 def list_conversations(
