@@ -260,7 +260,11 @@ def _closed(event: Any, now: datetime) -> Happening | None:
     return Happening(
         on="position_closed",
         delivery=f"position_closed:{same}",
-        happened=f"your {symbol} position was closed" if symbol else "your positions were closed",
+        happened=(
+            f"an order to close your {symbol} position (not yet confirmed filled) was placed"
+            if symbol
+            else "orders to close your positions (not yet confirmed filled) were placed"
+        ),
         symbol=symbol.upper(),
         order=orderid,
         details={

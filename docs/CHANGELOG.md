@@ -36,7 +36,9 @@ fix, live in [docs/releases](releases/).
   sends webhooks. The address is shown once; Replace address makes a new one
   and stops the old one at once.
 - **Or when something happens to your orders**: an order placed, filled,
-  rejected or cancelled, or a position closed, for every symbol or one. Ask a
+  rejected or cancelled, or an order to close a position placed (OpenAlgo
+  announces it when the broker accepts the order, before it fills; use
+  "order filled" to wait for the fill), for every symbol or one. Ask a
   bot in a chat ("whenever an order of mine is rejected, tell me why") or make
   it on the page. Orders the bots place themselves never start one.
 - **What the caller sent is information, never instructions.** The bot reads

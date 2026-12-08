@@ -78,7 +78,11 @@ EVENTS: tuple[RoutineEvent, ...] = (
     RoutineEvent("order_filled", "an order of yours fills", "order.update", "complete"),
     RoutineEvent("order_rejected", "an order of yours is rejected", "order.update", "rejected"),
     RoutineEvent("order_cancelled", "an order of yours is cancelled", "order.update", "cancelled"),
-    RoutineEvent("position_closed", "a position of yours is closed", "position.closed"),
+    RoutineEvent(
+        "position_closed",
+        "an order to close a position of yours is placed (filled or not)",
+        "position.closed",
+    ),
 )
 EVENTS_BY_NAME: dict[str, RoutineEvent] = {event.on: event for event in EVENTS}
 TOPICS: tuple[str, ...] = tuple(dict.fromkeys(event.topic for event in EVENTS))

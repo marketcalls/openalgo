@@ -470,7 +470,10 @@ class TestEvents:
         routine_calls.start_waiting(starter)
 
         ((_user, _chat, message, _options, _origin),) = starter.asked
-        assert "started because your SBIN position was closed at " in message
+        assert (
+            "started because an order to close your SBIN position (not yet confirmed filled) "
+            "was placed at "
+        ) in message
 
     def test_a_close_that_failed_starts_nothing(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import database.auth_db as auth_db

@@ -57,7 +57,7 @@ export const EVENTS: { on: RoutineEventName; label: string }[] = [
   { on: 'order_filled', label: 'An order of yours fills' },
   { on: 'order_cancelled', label: 'An order of yours is cancelled' },
   { on: 'order_placed', label: 'An order of yours is placed' },
-  { on: 'position_closed', label: 'A position of yours is closed' },
+  { on: 'position_closed', label: 'An order to close a position is placed' },
 ]
 
 /** What the routine form edits; `date` is used by a one-time routine only. */
