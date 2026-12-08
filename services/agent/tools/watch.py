@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 
 from agno.exceptions import RetryAgentRun
 
@@ -24,6 +25,14 @@ NO_UPDATES = (
     "The broker sends OpenAlgo no order updates, so nothing would bring you back when it "
     "ends. Use check_back to look at it again at a set time."
 )
+
+
+@dataclass(frozen=True, slots=True)
+class FoundOrder:
+    """An order in today's book, and whether that book was the sandbox's."""
+
+    state: order_watches.OrderState
+    paper: bool
 
 
 class WatchToolkit(OpenAlgoToolkit):
@@ -137,9 +146,10 @@ class WatchToolkit(OpenAlgoToolkit):
             until = watches.expiry(days or order_watches.DEFAULT_DAYS, now)
         except watches.WatchRefusal as refusal:
             return self._reply(f"Not set. {refusal}", order_watches.TOOL)
-        state, failure = self._order(orderid)
-        if state is None:
+        found, failure = self._order(orderid)
+        if found is None:
             return self._reply(f"Not set. {failure}", order_watches.TOOL)
+        state = found.state
         named = order_watches.describe(orderid, state)
         if state.ended:
             return self._reply(
@@ -160,6 +170,7 @@ class WatchToolkit(OpenAlgoToolkit):
                 set_price=None,
                 options={"trading_enabled": self.trading_enabled, "web_search": self.web_search},
                 orderid=orderid,
+                paper=found.paper,
             ),
         )
         if stored is None:
@@ -173,7 +184,7 @@ class WatchToolkit(OpenAlgoToolkit):
             order_watches.TOOL,
         )
 
-    def _order(self, orderid: str) -> tuple[order_watches.OrderState | None, str]:
+    def _order(self, orderid: str) -> tuple[FoundOrder | None, str]:
         from services.orderstatus_service import get_order_status
 
         unread = f"Could not read order {orderid} now: try again in a moment."
@@ -194,11 +205,18 @@ class WatchToolkit(OpenAlgoToolkit):
         order = order_watches.order_of(response) if ok else None
         if order is None:
             return None, unread
-        state = order_watches.state_of_order(order)
-        on_paper = isinstance(response, Mapping) and response.get("mode") == "analyze"
-        if not (state.ended or on_paper or order_watches.updates_reach(str(self.user_id))):
-            return None, NO_UPDATES
-        return state, ""
+        found = FoundOrder(
+            order_watches.state_of_order(order),
+            paper=isinstance(response, Mapping) and response.get("mode") == "analyze",
+        )
+        if found.state.ended or found.paper:
+            return found, ""
+        try:
+            reached = call_service(order_watches.updates_reach, str(self.user_id))
+        except Exception:
+            logger.exception("Agent tool watch_order: could not read whether updates reach")
+            return None, unread
+        return (found, "") if reached else (None, NO_UPDATES)
 
     def _cancel(self, number: int, conversation_id: int, user_id: str) -> str:
         _done, error = agent_db.cancel_watch(number, conversation_id, user_id)

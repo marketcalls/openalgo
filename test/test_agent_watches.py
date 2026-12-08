@@ -223,12 +223,24 @@ class TestCheck:
             "trading_enabled": True,
             "web_search": False,
         }
-        assert due.note == (
-            "NIFTY (NSE_INDEX) is at 24,452.30, at or above 24,450.00 as you watched for: "
-            "Check the straddle"
+        assert due.note == "Check the straddle"
+        assert check_backs.opening(due, NOW) == (
+            "[Watch] NIFTY (NSE_INDEX) is at 24,452.30, at or above 24,450.00 as you watched "
+            "for: Check the straddle"
         )
         assert ("agent_watches", {"conversation_id": chat}) in store
         assert ("agent_check_backs", {"conversation_id": chat}) in store
+
+    def test_a_long_note_reaches_the_watch_s_turn_whole(self, store: list[tuple[str, Any]]) -> None:
+        note = "Check the straddle " + "and the skew " * 36
+        note = note[: watches.NOTE_CHARS].strip()
+        chat = conversation()
+        stored(chat, note=note)
+
+        watches.check(Prices({NIFTY: 24452.3}), NOW)
+
+        (due,) = agent_db.due_check_backs(NOW)
+        assert check_backs.opening(due, NOW).endswith(f"as you watched for: {note}")
 
     def test_an_unmet_watch_keeps_watching_and_remembers_the_price(
         self, store: list[tuple[str, Any]]
@@ -237,11 +249,17 @@ class TestCheck:
         watch = stored(chat)
 
         watches.check(Prices({NIFTY: 24401.0}), NOW)
+        store.clear()
+        watches.check(Prices({NIFTY: 24401.0}), NOW + timedelta(seconds=15))
+        unchanged = list(store)
+        watches.check(Prices({NIFTY: 24410.5}), NOW + timedelta(seconds=30))
 
         assert status_of(watch) == "watching"
         assert agent_db.due_check_backs(NOW) == []
         (row,) = agent_db.watches_of(chat, USER) or []
-        assert row["last_price"] == 24401.0
+        assert row["last_price"] == 24410.5
+        assert unchanged == []
+        assert store == [("agent_watches", {"conversation_id": chat})]
 
     def test_one_quote_call_a_trader_asks_each_pair_once(
         self, store: list[tuple[str, Any]]
