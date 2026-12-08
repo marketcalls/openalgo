@@ -17,8 +17,8 @@ from sqlalchemy import event
 
 from database import device_auth_db as db
 from services import device_auth_service as svc
-from test.test_device_auth_tokens import oauth_store  # noqa: F401
-from test.test_websocket_device_auth import (  # noqa: F401
+from test_device_auth_tokens import oauth_store  # noqa: F401
+from test_websocket_device_auth import (  # noqa: F401
     API_KEY,
     LAN_DEVICE,
     LAPSED,

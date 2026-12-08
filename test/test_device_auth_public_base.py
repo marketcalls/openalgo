@@ -8,7 +8,7 @@ import types
 import pytest
 from flask import Flask, jsonify
 
-from test.test_device_auth_db import bind_device_db
+from test_device_auth_db import bind_device_db
 from utils.device_auth import client_ip, public_base
 
 

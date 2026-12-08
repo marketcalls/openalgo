@@ -20,9 +20,9 @@ from joserfc import jwt
 
 import utils.session as session_utils
 from services import device_auth_service as svc
-from test.test_device_auth_db import bind_device_db, store_device_settings
-from test.test_device_auth_grants import signed_in_device
-from test.test_device_auth_tokens import (
+from test_device_auth_db import bind_device_db, store_device_settings
+from test_device_auth_grants import signed_in_device
+from test_device_auth_tokens import (
     _attacker_key,
     _device_claims,
     oauth_store,  # noqa: F401

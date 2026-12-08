@@ -16,9 +16,9 @@ import pytest
 
 from database import device_auth_db as db
 from services import device_auth_service as svc
-from test.test_device_auth_db import bind_device_db, store_device_settings
-from test.test_device_auth_grants import approved_request, signed_in_device
-from test.test_device_auth_tokens import oauth_store  # noqa: F401
+from test_device_auth_db import bind_device_db, store_device_settings
+from test_device_auth_grants import approved_request, signed_in_device
+from test_device_auth_tokens import oauth_store  # noqa: F401
 from utils import jsonl_audit, oauth_keys
 from utils.device_auth import audit, client_ip
 

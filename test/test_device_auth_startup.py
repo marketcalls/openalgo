@@ -27,7 +27,7 @@ import database.auth_db as auth_db
 from database import device_auth_db, oauth_db, traffic_db
 from database.engine_factory import create_db_engine
 from services import device_auth_service as svc
-from test.test_device_auth_db import store_device_settings
+from test_device_auth_db import store_device_settings
 from utils import device_auth, jsonl_audit, oauth_keys
 from utils.device_auth import audit, client_ip, guard, public_base, startup, tokens
 from utils.device_auth import settings as device_settings

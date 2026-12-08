@@ -22,8 +22,8 @@ import database.auth_db as auth_db
 from database import apilog_db, traffic_db
 from database.engine_factory import create_db_engine
 from services import device_auth_service as svc
-from test.test_device_auth_db import store_device_settings
-from test.test_device_auth_guard import (  # noqa: F401
+from test_device_auth_db import store_device_settings
+from test_device_auth_guard import (  # noqa: F401
     TrapSession,
     TrapSessionInterface,
     bearer,
