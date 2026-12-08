@@ -81,6 +81,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    cast,
     false,
     func,
     or_,
@@ -4359,6 +4360,8 @@ ROUTINE_RUN_SOURCES = ("schedule", "manual", "webhook", "event")
 CALLED_SOURCES = ("webhook", "event")
 #: The newest runs a routine keeps.
 ROUTINE_RUNS_KEPT = 200
+#: The runs not yet started; trimming the history never takes one.
+OPEN_RUN_STATUSES = ("waiting", "starting")
 
 
 def routine_to_dict(row: AgRoutine) -> dict:
@@ -4681,7 +4684,7 @@ def _trim_runs(routine_id: int) -> None:
         db_session.query(AgRoutineRun).filter(
             AgRoutineRun.routine_id == routine_id,
             AgRoutineRun.id <= kept,
-            AgRoutineRun.status != "starting",
+            AgRoutineRun.status.notin_(OPEN_RUN_STATUSES),
         ).delete(synchronize_session=False)
         db_session.commit()
     except Exception:
@@ -4926,7 +4929,7 @@ def routine_run_open(routine_id: int) -> bool:
             db_session.query(AgRoutineRun.id)
             .filter(
                 AgRoutineRun.routine_id == routine_id,
-                AgRoutineRun.status.in_(("waiting", "starting")),
+                AgRoutineRun.status.in_(OPEN_RUN_STATUSES),
             )
             .first()
             is not None
@@ -5118,6 +5121,31 @@ def _on_paper(phase: str) -> bool | None:
     except Exception:
         logger.exception("Could not read the analyze mode for an audit row")
         return None
+
+
+def touched_by_a_bot(user_id: str, orderid: str, since: datetime) -> bool:
+    """Whether one of ``user_id``'s bots placed, changed or closed ``orderid`` since ``since``.
+
+    Read from the audit trail's result rows. When it cannot be read the answer
+    is True, so a bot's own order never starts a routine by mistake.
+    """
+    try:
+        rows = (
+            db_session.query(AgAudit.order_ids)
+            .filter(
+                AgAudit.user_id == user_id,
+                AgAudit.phase == "result",
+                AgAudit.ts >= since,
+                AgAudit.order_ids.is_not(None),
+                cast(AgAudit.order_ids, Text).contains(orderid, autoescape=True),
+            )
+            .all()
+        )
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read which orders the bots of %s placed", user_id)
+        return True
+    return any(orderid in {str(placed) for placed in row.order_ids or ()} for row in rows)
 
 
 def record_audit(

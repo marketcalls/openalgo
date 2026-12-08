@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
+from collections import OrderedDict
 from collections.abc import Iterator
 from datetime import timedelta
 from pathlib import Path
@@ -429,6 +432,29 @@ class TestEvents:
         assert routine_calls.on_event(placed) == 1
         assert len(runs(routine)) == 1
 
+    def test_the_end_of_an_order_a_bot_placed_starts_nothing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import database.auth_db as auth_db
+
+        monkeypatch.setattr(auth_db, "get_username_by_apikey", lambda _key: USER)
+        monkeypatch.setattr(routine_calls, "_bot_orders", OrderedDict())
+        routine, _ = made("event", event={"on": "order_rejected"})
+        routine_calls.on_event(
+            OrderPlacedEvent(api_key="k", orderid="B1", symbol="SBIN", strategy=AGENT_STRATEGY)
+        )
+        agent_db.db_session.add(
+            agent_db.AgAudit(
+                phase="result", tool="place_order", ok=True, order_ids=["B2"], user_id=USER
+            )
+        )
+        agent_db.db_session.commit()
+
+        assert routine_calls.on_event(rejected(orderid="B1")) == 0
+        assert routine_calls.on_event(rejected(orderid="B2")) == 0
+        assert routine_calls.on_event(rejected(orderid="B3")) == 1
+        assert len(runs(routine)) == 1
+
     def test_a_closed_position_starts_its_routine(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import database.auth_db as auth_db
 
@@ -478,6 +504,39 @@ class TestWaitingRuns:
         routine_calls.start_waiting(Starter())
 
         assert runs(routine)[0]["outcome"] == routine_calls.TURNED_OFF
+
+    def test_skipped_deliveries_never_trim_away_the_run_waiting_to_start(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(agent_db, "ROUTINE_RUNS_KEPT", 2)
+        routine, _ = made("event", event={"on": "order_rejected"})
+
+        for n in range(5):
+            routine_calls.on_event(rejected(orderid=f"W{n}"))
+
+        assert [run["status"] for run in runs(routine)] == ["skipped", "skipped", "waiting"]
+        assert routine_calls.start_waiting(Starter()) == 1
+
+    def test_deliveries_at_once_admit_one_run(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        routine, _ = made("event", event={"on": "order_rejected"})
+        open_now = agent_db.routine_run_open
+
+        def slow(routine_id: int) -> bool:
+            found = open_now(routine_id)
+            time.sleep(0.1)
+            return found
+
+        monkeypatch.setattr(agent_db, "routine_run_open", slow)
+        senders = [
+            threading.Thread(target=routine_calls.on_event, args=(rejected(orderid=f"T{n}"),))
+            for n in range(2)
+        ]
+        for sender in senders:
+            sender.start()
+        for sender in senders:
+            sender.join(timeout=30)
+
+        assert sorted(run["status"] for run in runs(routine)) == ["skipped", "waiting"]
 
     def test_the_schedule_clock_never_reads_a_webhook_or_event_routine(self) -> None:
         made("webhook")
