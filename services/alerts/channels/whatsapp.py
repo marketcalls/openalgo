@@ -1,4 +1,4 @@
-"""Order alerts to WhatsApp, through the existing WhatsApp alert service.
+"""Order alerts and bot reports to WhatsApp, through the existing WhatsApp alert service.
 
 WhatsApp's own rules are unchanged and still decided by
 ``services/whatsapp_alert_service.py``: an alert goes to the paired device's
@@ -46,7 +46,11 @@ class WhatsAppChannel(AlertChannel):
         from services.whatsapp_alert_service import whatsapp_alert_service
 
         whatsapp_alert_service.send_order_alert(
-            alert.api_type, alert.request_data, alert.response_data, alert.api_key
+            alert.api_type,
+            alert.request_data,
+            alert.response_data,
+            alert.api_key,
+            username=alert.username or None,
         )
 
     def send_test(self) -> DeliveryResult:

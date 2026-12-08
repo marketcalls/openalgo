@@ -4,7 +4,8 @@ This replaces the per-channel ``telegram_subscriber`` and
 ``whatsapp_subscriber`` modules, which each subscribed to every order topic
 and repeated the same handlers. Now:
 
-- ``raise_alert`` is subscribed to every order topic that has an alert group.
+- ``raise_alert`` is subscribed to every topic that has an alert group: the
+  order topics, and the agent's bot reports.
   It publishes one ``AlertRaisedEvent``, and only when at least one channel is
   switched on and receives that group.
 - ``deliver_alert`` is the one subscriber of ``alert.raised``. It hands the
@@ -25,18 +26,17 @@ Failures and validation errors raise no alert, as before: they have no group.
 from __future__ import annotations
 
 from events.alert_events import ALERT_TOPIC, AlertRaisedEvent
-from events.base import OrderEvent
 from services.alerts import router
 from services.alerts.categories import ALERT_TOPICS
 from services.alerts.registry import CHANNELS
-from utils.event_bus import bus
+from utils.event_bus import Event, bus
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
 
 
-def raise_alert(event: OrderEvent) -> None:
-    """Publish the alert an order event raises, if any channel wants it."""
+def raise_alert(event: Event) -> None:
+    """Publish the alert an order event or a bot report raises, if any channel wants it."""
     alert = router.alert_for(event)
     if alert is not None and router.receivers(alert.category, CHANNELS):
         bus.publish(alert)
