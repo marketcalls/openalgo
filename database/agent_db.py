@@ -4903,6 +4903,26 @@ def set_routine_webhook(routine_id: int, user_id: str, digest: str) -> tuple[boo
         return False, "Could not replace the address"
 
 
+def routine_runs_delivered_as(routine_id: int, prefix: str) -> list[tuple[int, str]]:
+    """The newest runs whose delivery starts with ``prefix``, as ``(id, delivery)``."""
+    try:
+        rows = (
+            db_session.query(AgRoutineRun.id, AgRoutineRun.delivery)
+            .filter(
+                AgRoutineRun.routine_id == routine_id,
+                AgRoutineRun.delivery.startswith(prefix, autoescape=True),
+            )
+            .order_by(AgRoutineRun.id.desc())
+            .limit(10)
+            .all()
+        )
+        return [(int(row.id), str(row.delivery)) for row in rows]
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the runs of routine %s", routine_id)
+        return []
+
+
 def routine_run_for_delivery(routine_id: int, delivery: str) -> int | None:
     """The run a call or event delivered as ``delivery`` already has, if any."""
     try:

@@ -80,6 +80,16 @@ def _skip(routine: agent_db.CalledRoutine, source: str, now: datetime, reason: s
     return Admission("skipped", run_id, reason)
 
 
+def _same_body_run(routine_id: int, delivery: str) -> int | None:
+    prefix = triggers.same_body_prefix(delivery)
+    if prefix is None:
+        return None
+    for run_id, earlier in agent_db.routine_runs_delivered_as(routine_id, prefix):
+        if triggers.repeats(delivery, earlier):
+            return run_id
+    return None
+
+
 def admit(
     routine: agent_db.CalledRoutine, source: str, delivery: str, opening: str, now: datetime
 ) -> Admission:
@@ -95,7 +105,9 @@ def admit(
 def _admit(
     routine: agent_db.CalledRoutine, source: str, delivery: str, opening: str, now: datetime
 ) -> Admission:
-    earlier = agent_db.routine_run_for_delivery(routine.id, delivery)
+    earlier = agent_db.routine_run_for_delivery(routine.id, delivery) or _same_body_run(
+        routine.id, delivery
+    )
     if earlier is not None:
         return Admission("duplicate", earlier)
     if agent_db.called_runs_since(routine.id, now - agent_db.CALL_LIMIT_WINDOW) >= RUNS_PER_HOUR:

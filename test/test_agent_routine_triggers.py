@@ -7,7 +7,7 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -157,15 +157,16 @@ class TestTriggers:
         assert empty == "(The call sent no body.)"
 
     def test_the_same_call_is_known_by_its_delivery_id_or_its_body_within_a_minute(self) -> None:
-        now = routines.utcnow().replace(second=10)
+        now = routines.utcnow().replace(second=59)
         by_id = triggers.delivery_of({"Idempotency-Key": "d-1"}, b"a", now)
+        first = triggers.delivery_of({}, b"a", now)
 
         assert by_id == triggers.delivery_of({"Idempotency-Key": "d-1"}, b"b", now)
-        assert triggers.delivery_of({}, b"a", now) == triggers.delivery_of(
-            {}, b"a", now + timedelta(seconds=30)
-        )
-        assert triggers.delivery_of({}, b"a", now) != triggers.delivery_of(
-            {}, b"a", now + timedelta(minutes=2)
+        assert triggers.same_body_prefix(by_id) is None
+        assert triggers.repeats(triggers.delivery_of({}, b"a", now + timedelta(seconds=2)), first)
+        assert not triggers.repeats(triggers.delivery_of({}, b"b", now), first)
+        assert not triggers.repeats(
+            triggers.delivery_of({}, b"a", now + timedelta(minutes=2)), first
         )
 
     def test_what_a_caller_sent_cannot_close_its_block(self) -> None:
@@ -567,6 +568,22 @@ class TestWaitingRuns:
 
         assert (admission.status, admission.reason) == ("skipped", routine_calls.BUSY)
         assert [run["status"] for run in runs(routine)] == ["skipped", "started"]
+
+    def test_the_same_body_sent_again_across_a_minute_boundary_runs_once(self) -> None:
+        routine, token = made("webhook")
+        first = routines.utcnow().replace(second=59, microsecond=0)
+
+        def call(at: datetime) -> tuple[dict[str, Any], int]:
+            return routine_calls.handle_webhook(
+                token, b'{"alert": "NIFTY"}', "application/json", {}, now_utc=at
+            )
+
+        assert call(first)[1] == 202
+        routine_calls.start_waiting(Starter())
+
+        assert call(first + timedelta(seconds=2))[0]["status"] == "duplicate"
+        assert call(first + timedelta(seconds=90))[1] == 202
+        assert [run["status"] for run in runs(routine)] == ["waiting", "started"]
 
     def test_deliveries_at_once_admit_one_run(self, monkeypatch: pytest.MonkeyPatch) -> None:
         routine, _ = made("event", event={"on": "order_rejected"})

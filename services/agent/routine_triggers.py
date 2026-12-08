@@ -33,6 +33,7 @@ REDACTED = "[redacted]"
 DELIVERY_HEADERS = ("Idempotency-Key", "X-Webhook-Id", "Webhook-Id", "X-GitHub-Delivery")
 #: How long the same body sent again counts as the same call.
 SAME_BODY_SECONDS = 60
+_BODY = "body:"
 
 _TOKEN_BODY = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
 _SYMBOL = re.compile(r"^[A-Z0-9][A-Z0-9&_.:-]*$")
@@ -190,16 +191,36 @@ def read_payload(raw: bytes, content_type: str) -> tuple[str | None, str | None]
 def delivery_of(headers: Mapping[str, str], raw: bytes, now_utc: datetime) -> str:
     """What makes a call the same call when it comes again.
 
-    The sender's own delivery id when it sends one; otherwise the body, within
-    :data:`SAME_BODY_SECONDS`, because TradingView sends an alert again when
-    it thinks the first did not arrive.
+    The sender's own delivery id when it sends one; otherwise the body and the
+    second it came, which :func:`same_body_prefix` and :func:`repeats` read,
+    because TradingView sends an alert again when it thinks the first did not
+    arrive.
     """
     for name in DELIVERY_HEADERS:
         value = str(headers.get(name) or "").strip()
         if value:
             return f"id:{hashlib.sha256(value.encode('utf-8')).hexdigest()[:40]}"
-    window = int(now_utc.replace(tzinfo=UTC).timestamp() // SAME_BODY_SECONDS)
-    return f"body:{hashlib.sha256(raw).hexdigest()[:40]}:{window}"
+    sent = int(now_utc.replace(tzinfo=UTC).timestamp())
+    return f"{_BODY}{hashlib.sha256(raw).hexdigest()[:40]}@{sent}"
+
+
+def same_body_prefix(delivery: str) -> str | None:
+    """What every delivery of the same body starts with; None for one known by its id."""
+    if not delivery.startswith(_BODY):
+        return None
+    return delivery.rpartition("@")[0] + "@"
+
+
+def repeats(delivery: str, earlier: str) -> bool:
+    """Whether ``delivery`` is ``earlier`` sent again within :data:`SAME_BODY_SECONDS`."""
+    prefix = same_body_prefix(delivery)
+    if prefix is None or not earlier.startswith(prefix):
+        return False
+    try:
+        gap = int(delivery[len(prefix) :]) - int(earlier[len(prefix) :])
+    except ValueError:
+        return False
+    return 0 <= gap < SAME_BODY_SECONDS
 
 
 def plain(value: Any, limit: int) -> str:
