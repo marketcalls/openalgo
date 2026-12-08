@@ -575,7 +575,7 @@ class TestRoutes:
         assert call(routes, "patch", f"/bots/{bot_id}", {"name": "Scalper two"})[0] == 200
         assert call(routes, "delete", f"/bots/{bot_id}")[0] == 200
 
-        assert told == [events.BOTS] * 3
+        assert told == [events.BOTS, events.BOTS, events.BOTS, events.INBOX]
 
     def test_bots_are_created_listed_changed_and_deleted(self, routes: Any) -> None:
         status, created = call(routes, "post", "/bots", {"name": "Scalper", "may_trade": True})

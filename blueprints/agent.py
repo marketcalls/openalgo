@@ -3180,6 +3180,7 @@ def delete_bot(bot_id: int):
             message or "Could not delete the bot", 404 if message == agent_db.BOT_NOT_FOUND else 500
         )
     agent_events.bots_changed()
+    agent_events.inbox_changed()
     return _ok({"message": "Bot deleted"})
 
 
@@ -3744,15 +3745,22 @@ def cancel_watch(conversation_id: int, watch_id: int):
 @check_session_validity
 @_api_limit
 def inbox_list():
-    """The trader's newest inbox lines, and how many of all are unread."""
+    """The trader's newest inbox lines, how many of all are unread, and the chats they are in."""
     username = _current_user()
     if not username:
         return _error("Not authenticated", 401)
     listed = agent_db.inbox_of(username)
     if listed is None:
         return _error("Could not read the inbox", 500)
-    rows, unread = listed
-    return _ok({"data": {"rows": rows, "unread": unread}})
+    return _ok(
+        {
+            "data": {
+                "rows": listed.rows,
+                "unread": listed.unread,
+                "unread_chats": listed.unread_chats,
+            }
+        }
+    )
 
 
 def _line_ref(body: dict, key: str) -> tuple[int | None, bool]:
@@ -4134,6 +4142,7 @@ def delete_conversation(conversation_id: int):
         code = 404 if message == NOT_FOUND else 500
         return _error(message or "Could not delete the conversation", code)
     engine_chat.forget_conversation(conversation_id)
+    agent_events.inbox_changed()
     return _ok({"message": "Conversation deleted"})
 
 

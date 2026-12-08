@@ -74,7 +74,7 @@ def unattended(monkeypatch: pytest.MonkeyPatch, store: list[str]) -> Iterator[An
 def lines(user: str = USER) -> list[dict[str, Any]]:
     listed = agent_db.inbox_of(user)
     assert listed is not None
-    return listed[0]
+    return listed.rows
 
 
 def line(chat: int | None, *, user: str = USER, kind: str = "result") -> int:
@@ -208,6 +208,39 @@ class TestRoutes:
         assert status == 200
         assert [row["id"] for row in body["data"]["rows"]] == [second, first]
         assert body["data"]["unread"] == 1
+
+    def test_the_chats_with_an_unread_line_are_named_past_the_listed_lines(
+        self, routes: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(agent_db, "INBOX_LISTED", 1)
+        older, newer, read = conversation(), conversation(), conversation()
+        line(older)
+        agent_db.read_inbox(USER, line_id=line(read))
+        line(newer)
+        line(None)
+
+        data = bot_tests.call(routes, "get", "/inbox")[1]["data"]
+
+        assert [row["conversation_id"] for row in data["rows"]] == [None]
+        assert (data["unread"], data["unread_chats"]) == (3, sorted([older, newer]))
+
+    def test_deleting_a_chat_or_a_bot_tells_every_page_its_lines_went(
+        self, routes: Any, store: list[str]
+    ) -> None:
+        bot = bot_tests.new_bot()
+        chat, bot_chat = conversation(), conversation(bot_id=bot["id"])
+        line(chat)
+        agent_db.add_inbox_line(
+            USER, bot["id"], bot_chat, agent_db.NewInboxLine("result", "routine", "Scan", "Done.")
+        )
+        store.clear()
+
+        assert bot_tests.call(routes, "delete", f"/conversations/{chat}")[0] == 200
+        assert events.INBOX in store
+        store.clear()
+        assert bot_tests.call(routes, "delete", f"/bots/{bot['id']}")[0] == 200
+        assert events.INBOX in store
+        assert lines() == []
 
     def test_opening_a_chat_reads_its_lines_and_no_other(self, routes: Any) -> None:
         chat, other_chat = conversation(), conversation()

@@ -3249,11 +3249,12 @@ What the bots did with nobody watching (`services/agent/inbox.py`).
   and opens the list, newest first: the bot, "Waits on you" or "Could not
   start", the subject, the text and when. A line opens its chat; Mark all read
   and Clear. The chat on screen has its lines marked read, the moment one
-  arrives too. Each `agent_inbox` event reads the list again.
+  arrives too, by the list's `unread_chats`, which names every chat with an
+  unread line, listed or not. Each `agent_inbox` event reads the list again.
 
 | method | path | purpose |
 | --- | --- | --- |
-| GET | `/inbox` | the newest 100 lines and how many of all are unread |
+| GET | `/inbox` | the newest 100 lines, how many of all are unread, and `unread_chats` |
 | POST | `/inbox/read` | mark read one line (`id`), a chat's (`conversation_id`), or with neither, every line |
 | DELETE | `/inbox/<id>` | remove one line; 404 when it is not the trader's |
 
@@ -3394,7 +3395,7 @@ route stays the one source of truth and nothing sensitive crosses the socket.
 | `agent_bots` | `{}` | a bot is made, changed, archived or deleted, or a bot renames itself | `/bots` and each bot's history |
 | `agent_check_backs` | `{conversation_id}` | a check-back there is set, cancelled, started or failed | that chat's check-backs |
 | `agent_watches` | `{conversation_id}` | a watch there is set, stopped, fired or ends unmet | that chat's watches |
-| `agent_inbox` | `{}` | a line reaches the inbox, or lines are read or cleared | the inbox |
+| `agent_inbox` | `{}` | a line reaches the inbox, lines are read or cleared, or a chat or a bot is deleted with its lines | the inbox |
 | `agent_routines` | `{}` | a routine is made, changed or deleted, or a run starts, fails, is missed or skipped | every bot's routines |
 
 `services/agent/events.py` publishes them with `emit_from_any_thread`, so the

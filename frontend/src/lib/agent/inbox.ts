@@ -12,7 +12,7 @@ import {
   markInboxRead,
 } from '@/api/agent'
 
-const EMPTY: InboxView = { rows: [], unread: 0 }
+const EMPTY: InboxView = { rows: [], unread: 0, unread_chats: [] }
 
 export interface UseInboxResult {
   view: InboxView
@@ -51,9 +51,7 @@ export function useInbox(): UseInboxResult {
 /** Marks read the lines of the chat on screen, so a line the trader is looking at never counts. */
 export function useReadOpenChat(conversationId: number | null): void {
   const { view, markRead } = useInbox()
-  const unread =
-    conversationId !== null &&
-    view.rows.some((line) => line.conversation_id === conversationId && line.read_at === null)
+  const unread = conversationId !== null && view.unread_chats.includes(conversationId)
   useEffect(() => {
     if (unread && conversationId !== null) markRead({ conversation_id: conversationId })
   }, [unread, conversationId, markRead])

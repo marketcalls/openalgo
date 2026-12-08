@@ -4186,8 +4186,17 @@ def add_inbox_line(
         return None
 
 
-def inbox_of(user_id: str) -> tuple[list[dict], int] | None:
-    """The trader's newest lines and how many of all are unread; None when the read failed."""
+@dataclass(frozen=True, slots=True)
+class InboxListing:
+    """The newest lines, how many of all are unread, and the chats any unread line is in."""
+
+    rows: list[dict]
+    unread: int
+    unread_chats: list[int]
+
+
+def inbox_of(user_id: str) -> InboxListing | None:
+    """The trader's inbox as the page lists it; None when the read failed."""
     try:
         rows = (
             db_session.query(AgInbox)
@@ -4196,12 +4205,21 @@ def inbox_of(user_id: str) -> tuple[list[dict], int] | None:
             .limit(INBOX_LISTED)
             .all()
         )
-        unread = (
-            db_session.query(AgInbox)
-            .filter(AgInbox.user_id == user_id, AgInbox.read_at.is_(None))
-            .count()
+        unread = db_session.query(AgInbox).filter(
+            AgInbox.user_id == user_id, AgInbox.read_at.is_(None)
         )
-        return [inbox_line_to_dict(row) for row in rows], unread
+        chats = (
+            unread.filter(AgInbox.conversation_id.is_not(None))
+            .with_entities(AgInbox.conversation_id)
+            .distinct()
+            .order_by(AgInbox.conversation_id)
+            .all()
+        )
+        return InboxListing(
+            rows=[inbox_line_to_dict(row) for row in rows],
+            unread=unread.count(),
+            unread_chats=[int(chat) for (chat,) in chats],
+        )
     except Exception:
         db_session.rollback()
         logger.exception("Could not read an inbox")
