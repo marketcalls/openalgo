@@ -47,6 +47,10 @@ NO_SUCH_BOT = "That bot is not there any more. Send /bots to pick again."
 NOT_READ = "OpenAlgo could not read this pairing. Try again in a moment."
 NOT_DECIDED = "OpenAlgo could not take that answer. Answer it in the chat in OpenAlgo."
 NOT_PAIRED = "This account is not paired."
+PART_LOST = (
+    "Part of this request did not reach you, so it cannot be approved here. "
+    "Deny it, or answer it in the chat in OpenAlgo."
+)
 NOT_UNPAIRED = "OpenAlgo could not unpair this account. Try again in a moment."
 
 
@@ -107,13 +111,16 @@ class TelegramMessenger:
     def _token(self) -> str | None:
         return _bot_token()
 
-    def _call(self, method: str, payload: dict) -> None:
+    def _call(self, method: str, payload: dict) -> bool:
+        """Whether Telegram took the call."""
         if not self._token:
             logger.warning("No Telegram bot token, so an agent reply was not sent")
-            return
+            return False
         response = self._client.post(f"{API_BASE}/bot{self._token}/{method}", json=payload)
         if response.status_code != 200:
             logger.warning("Telegram %s answered %s", method, response.status_code)
+            return False
+        return True
 
     def say(self, text: str) -> None:
         for piece in chat_bridge.pieces(text, MESSAGE_CHARS):
@@ -125,11 +132,16 @@ class TelegramMessenger:
     def ask(self, text: str, token: str, can_approve: bool) -> None:
         approve = {"text": "Approve", "callback_data": f"{APPROVE_PREFIX}{token}"}
         deny = {"text": "Deny", "callback_data": f"{DENY_PREFIX}{token}"}
+        *before, last = chat_bridge.pieces(text, MESSAGE_CHARS) or [""]
+        for piece in before:
+            if not self._call("sendMessage", {"chat_id": self.chat_id, "text": piece}):
+                last, can_approve = PART_LOST, False
+                break
         self._call(
             "sendMessage",
             {
                 "chat_id": self.chat_id,
-                "text": text[:MESSAGE_CHARS],
+                "text": last,
                 "reply_markup": {"inline_keyboard": [[approve, deny] if can_approve else [deny]]},
             },
         )

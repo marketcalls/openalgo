@@ -321,6 +321,7 @@ def start_waiting(start_turn: TurnStarter, now_utc: datetime | None = None) -> i
             waiting.task,
             waiting.options,
             waiting.scheduled_for,
+            search_words=waiting.search_words,
             source=waiting.source,
             opening=waiting.opening,
         )

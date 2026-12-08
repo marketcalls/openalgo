@@ -54,6 +54,15 @@ fix, live in [docs/releases](releases/).
   needs trading on in the agent's settings too. Every order still waits for
   your Approve.
 
+### Device sign-in: the code goes into boxes
+
+- **The `/device` page takes codes in boxes**, one character each, like a
+  one-time code: the code your device shows (in two groups of four) and the
+  authenticator code when the password check asks for it. You never type the
+  dash: the boxes draw it, and a code typed or pasted with or without it reads
+  the same. Pasting a whole code fills every box and replaces what they held,
+  and a phone can still fill in the authenticator code.
+
 ### Agent: bot reports on Telegram, WhatsApp, Slack and Discord
 
 - **"Bot reports" is a new group on the Alerts page.** What a bot found on a
@@ -149,8 +158,8 @@ fix, live in [docs/releases](releases/).
   while you keep talking. The provider caches the prompt, and changing it means
   writing the cached copy again at twice the price of reading it. What the bot
   saves, learns or renames itself to reaches the chat after an hour without a
-  turn, when that cache has expired anyway, and reaches a new chat at once. The
-  bot already knows what it saved from the tool's reply.
+  turn, when that cache has expired anyway, or the next day, and reaches a new
+  chat at once. The bot already knows what it saved from the tool's reply.
 - **What you change in a bot's panel applies on the next turn**: its name,
   instructions, notes and skills.
 - **On Claude Code, a bot's memory tools are loaded with the first request**, so

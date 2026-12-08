@@ -14,8 +14,9 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
-from database import agent_db
+from database import agent_db, whatsapp_db
 from database.agent_db import ChannelAccount
 from services.agent import chat_bridge
 from utils.logging import get_logger
@@ -33,6 +34,10 @@ REPLY_EITHER = "Reply approve or deny."
 REPLY_DENY = "Reply deny."
 CANNOT_APPROVE = (
     "That one cannot be approved from WhatsApp. Reply deny, or answer it in the chat in OpenAlgo."
+)
+PART_LOST = (
+    "Part of this request did not reach you, so it cannot be approved from WhatsApp. "
+    "Reply deny, or answer it in the chat in OpenAlgo."
 )
 NOT_ON = "Your bots are not on WhatsApp. Turn them on in OpenAlgo: Agent, Settings, Chat apps."
 NEW_CHAT = "Your next message starts a new chat with {bot}."
@@ -84,34 +89,74 @@ def _keep_offer(owner: str, offer: _Offer) -> None:
         _offers.setdefault(owner, offer)
 
 
-def _send_to_self(text: str) -> None:
+def _allow_approve(owner: str, token: str) -> None:
+    """Let a typed approve answer the offer of ``token``, unless a newer one came meanwhile."""
+    with _offers_lock:
+        held = _offers.get(owner)
+        if held is not None and held.token == token:
+            _offers[owner] = _Offer(token, can_approve=True)
+
+
+def _pairing() -> tuple[str | None, Any]:
+    """Who linked the WhatsApp device and when; a new link differs, even by the same trader."""
+    config = whatsapp_db.get_bot_config()
+    return config.get("owner_username"), config.get("paired_at")
+
+
+def _send_to_self(text: str) -> bool:
+    """Whether WhatsApp took ``text``."""
     from services.whatsapp_bot_service import whatsapp_bot_service
 
     report = whatsapp_bot_service.send_sync(None, text)
     if report.get("failed"):
         logger.warning("An agent reply did not reach WhatsApp: %s", report["failed"])
+        return False
+    return True
 
 
 class WhatsAppMessenger:
     """Sends a bot's words to the trader's chat with themselves.
 
     The latest call it offers is the one a typed approve or deny answers.
+
+    SECURITY: it sends only while the device is linked as it was when the
+    messenger was made. A send resolves to whoever's device is linked now, so
+    a turn still running after the device was linked again, by anyone, says
+    nothing more there.
     """
 
-    def __init__(self, owner: str, send: Callable[[str], None] = _send_to_self) -> None:
+    def __init__(self, owner: str, send: Callable[[str], bool] = _send_to_self) -> None:
         self.owner = owner
         self._send = send
+        self._linked = _pairing()
+
+    def _deliver(self, text: str) -> bool:
+        current = _pairing()
+        if current != self._linked or current[0] != self.owner:
+            logger.warning("WhatsApp was linked again during a turn; its reply was not sent")
+            return False
+        return self._send(text)
 
     def say(self, text: str) -> None:
         for piece in chat_bridge.pieces(text, MESSAGE_CHARS):
-            self._send(piece)
+            self._deliver(piece)
 
     def working(self) -> None:
         """A linked device shows no typing, so the bot's answer is the only sign of it."""
 
     def ask(self, text: str, token: str, can_approve: bool) -> None:
-        _hold_offer(self.owner, _Offer(token, can_approve))
-        self.say(f"{text}\n\n{REPLY_EITHER if can_approve else REPLY_DENY}")
+        """Offer a call, approvable only once every part of it reached WhatsApp.
+
+        SECURITY: the offer is held deny-only while its last part is sent, so a
+        typed approve never answers a call whose words did not all arrive.
+        """
+        reply = REPLY_EITHER if can_approve else REPLY_DENY
+        *before, last = chat_bridge.pieces(f"{text}\n\n{reply}", MESSAGE_CHARS) or [reply]
+        if not all(self._deliver(piece) for piece in before):
+            last, can_approve = PART_LOST, False
+        _hold_offer(self.owner, _Offer(token, can_approve=False))
+        if self._deliver(last) and can_approve:
+            _allow_approve(self.owner, token)
 
 
 def is_command(text: str) -> bool:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import datetime
 from typing import Any
 
 import pytest
@@ -28,6 +29,12 @@ ME = "919876543210@s.whatsapp.net"
 ME_ON_A_DEVICE = "919876543210:12@s.whatsapp.net"
 FRIEND = "919800000001@s.whatsapp.net"
 GROUP = "120363000000000001@g.us"
+PAIRED_AT = datetime(2026, 12, 8, 9, 0)
+
+
+@pytest.fixture(autouse=True)
+def linked(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(whatsapp_chat, "_pairing", lambda: (USER, PAIRED_AT))
 
 
 class TestTheSelfChat:
@@ -152,6 +159,19 @@ class TestTheInbound:
 
         assert inbound.agent == [(USER, "NIFTY is up.")]
 
+    def test_a_copy_of_what_the_device_sent_never_runs_as_a_command(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        inbound = Inbound(monkeypatch)
+        inbound.service._sent.add("/closeall is what you asked about.")
+        inbound.service._sent.add("/positions")
+
+        inbound.message("/closeall is what you asked about.")
+        inbound.message("/positions", chat=FRIEND)
+
+        assert inbound.agent == []
+        assert inbound.commands == []
+
     def test_with_no_owner_recorded_the_words_reach_nobody(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -170,7 +190,7 @@ class TestTheInbound:
             def send(self, *_args: Any, **_kwargs: Any) -> str:
                 return "sent-id"
 
-        inbound.service._wa = Client()
+        monkeypatch.setattr(inbound.service, "_wa", Client())
 
         report = inbound.service._send_on_bot_thread(None, "Approved. Your bot goes on.")
 
@@ -203,8 +223,14 @@ def link() -> dict[str, Any]:
     return found
 
 
-def messenger(sent: list[str]) -> whatsapp_chat.WhatsAppMessenger:
-    return whatsapp_chat.WhatsAppMessenger(USER, send=sent.append)
+def messenger(sent: list[str], *, refused: int = 0) -> whatsapp_chat.WhatsAppMessenger:
+    """A messenger whose first ``refused`` sends do not arrive."""
+
+    def send(text: str) -> bool:
+        sent.append(text)
+        return len(sent) > refused
+
+    return whatsapp_chat.WhatsAppMessenger(USER, send=send)
 
 
 class TestTalkingFromWhatsApp:
@@ -244,6 +270,28 @@ class TestTalkingFromWhatsApp:
         messenger(sent).say("z" * 8000)
 
         assert [len(piece) for piece in sent] == [3500, 3500, 1000]
+
+    @pytest.mark.parametrize(
+        "relinked",
+        [(OTHER, PAIRED_AT), (USER, datetime(2026, 12, 8, 9, 5)), (None, None)],
+        ids=["by-someone-else", "by-the-same-trader", "unlinked"],
+    )
+    def test_a_turn_says_nothing_more_once_whatsapp_is_linked_again(
+        self,
+        relinked: tuple[str | None, datetime | None],
+        offers: None,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        sent: list[str] = []
+        talking = messenger(sent)
+        talking.say("NIFTY is up.")
+
+        monkeypatch.setattr(whatsapp_chat, "_pairing", lambda: relinked)
+        talking.say("Your positions are flat.")
+        talking.ask("Buy 10 SBIN.", "token", True)
+
+        assert sent == ["NIFTY is up."]
+        assert whatsapp_chat._take_offer(USER) == whatsapp_chat._Offer("token", can_approve=False)
 
 
 class TestApprovingFromWhatsApp:
@@ -290,6 +338,59 @@ class TestApprovingFromWhatsApp:
         assert sent[0].endswith(whatsapp_chat.REPLY_DENY)
         assert sent[1] == whatsapp_chat.CANNOT_APPROVE
         assert answered == [False]
+
+    def test_a_long_call_whose_part_did_not_arrive_can_only_be_denied(
+        self, bridge: Any, offers: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        turned_on()
+        answered: list[bool] = []
+        monkeypatch.setattr(
+            chat_bridge.engine_approvals,
+            "answer",
+            lambda *_args, user_id, allow: answered.append(allow),
+        )
+        sent: list[str] = []
+        long_order = {**chat_tests.ENGINE_ORDER, "summary": "Buy SBIN. " + "z" * 5000}
+        chat_bridge.offer(long_order, chat_bridge.Turn(USER, 7, True), messenger(sent, refused=1))
+
+        assert sent[-1] == whatsapp_chat.PART_LOST
+        whatsapp_chat.on_self_chat(USER, "approve", messenger(sent))
+        whatsapp_chat.on_self_chat(USER, "deny", messenger(sent))
+
+        wait_until(lambda: chat_bridge.DENIED in sent)
+        assert whatsapp_chat.CANNOT_APPROVE in sent
+        assert answered == [False]
+
+    def test_a_call_whose_message_did_not_arrive_can_only_be_denied(
+        self, bridge: Any, offers: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        turned_on()
+        answered: list[bool] = []
+        monkeypatch.setattr(
+            chat_bridge.engine_approvals,
+            "answer",
+            lambda *_args, user_id, allow: answered.append(allow),
+        )
+        sent: list[str] = []
+        chat_bridge.offer(
+            chat_tests.ENGINE_ORDER, chat_bridge.Turn(USER, 7, True), messenger(sent, refused=1)
+        )
+
+        whatsapp_chat.on_self_chat(USER, "approve", messenger(sent))
+        whatsapp_chat.on_self_chat(USER, "deny", messenger(sent))
+
+        wait_until(lambda: chat_bridge.DENIED in sent)
+        assert whatsapp_chat.CANNOT_APPROVE in sent
+        assert answered == [False]
+
+    def test_an_older_offers_message_never_makes_a_newer_one_approvable(self, offers: None) -> None:
+        def send(_text: str) -> bool:
+            whatsapp_chat._hold_offer(USER, whatsapp_chat._Offer("newer", can_approve=False))
+            return True
+
+        whatsapp_chat.WhatsAppMessenger(USER, send=send).ask("Buy SBIN.", "older", True)
+
+        assert whatsapp_chat._take_offer(USER) == whatsapp_chat._Offer("newer", can_approve=False)
 
     def test_approve_with_nothing_offered_is_words_for_the_bot(
         self, bridge: Any, offers: None
