@@ -178,7 +178,7 @@ def _parse_expiry_date(exp_str: str) -> datetime | None:
     return None
 
 
-def _pick_nearest_expiry(expiries: list[str]) -> str | None:
+def _pick_nearest_expiry(expiries: list[str], expiry_offset: int = 0) -> str | None:
     today = datetime.now(_IST).date()
     parsed: list[tuple[datetime, str]] = []
     for raw in expiries:
@@ -186,9 +186,14 @@ def _pick_nearest_expiry(expiries: list[str]) -> str | None:
         if dt and dt.date() >= today:
             parsed.append((dt, raw))
     if not parsed:
-        return expiries[0] if expiries else None
+        if not expiries:
+            return None
+        return expiries[min(max(expiry_offset, 0), len(expiries) - 1)]
     parsed.sort(key=lambda item: item[0])
-    return parsed[0][1]
+    idx = max(0, expiry_offset)
+    if idx >= len(parsed):
+        return parsed[-1][1]
+    return parsed[idx][1]
 
 
 def _resolve_nearest_future(underlying: str, exchange: str = "NFO") -> tuple[str | None, str | None]:
@@ -327,6 +332,7 @@ def _resolve_option_ladder(
     api_key: str | None,
     spot_ltp_map: dict[str, float],
     prefer_today_open: bool = True,
+    expiry_offset: int = 0,
 ) -> tuple[list[dict[str, str | int]], str | None]:
     """Resolve the `count` closest `step`-multiple strikes (CE + PE) for `underlying`."""
     spot_exchange = "BSE_INDEX" if underlying in ("SENSEX", "BANKEX", "SENSEX50") else "NSE_INDEX"
@@ -336,7 +342,7 @@ def _resolve_option_ladder(
 
         ok, resp, _ = get_expiry_dates(underlying, exchange, "options")
         expiries = resp.get("data", []) if ok else []
-        nearest = _pick_nearest_expiry(expiries)
+        nearest = _pick_nearest_expiry(expiries, expiry_offset=expiry_offset)
         if not nearest:
             return [], f"No option expiries found for {underlying} (download master contracts)"
 
@@ -410,7 +416,8 @@ def _resolve_option_entry(
 
         ok, resp, _ = get_expiry_dates(underlying, exchange, "options")
         expiries = resp.get("data", []) if ok else []
-        nearest = _pick_nearest_expiry(expiries)
+        expiry_offset = int(entry.get("expiry_offset") or 0)
+        nearest = _pick_nearest_expiry(expiries, expiry_offset=expiry_offset)
         if not nearest:
             return None, f"No option expiries found for {underlying} (download master contracts)"
 
@@ -594,7 +601,7 @@ class SecondsRecorderService:
                 if st.get("last_ltp")
             }
 
-        ladder_cache: dict[tuple[str, str, int, int], tuple[list[dict[str, str | int]], str | None]] = {}
+        ladder_cache: dict[tuple[str, str, int, int, int], tuple[list[dict[str, str | int]], str | None]] = {}
         results = []
         for raw_entry in cfg.get("symbols", []):
             entry = dict(raw_entry)
@@ -619,8 +626,9 @@ class SecondsRecorderService:
                 step = int(entry.get("strike_step") or (500 if underlying == "BANKNIFTY" else 100))
                 count = int(entry.get("ladder_count") or 10)
                 idx = int(entry.get("ladder_index") or 0)
+                expiry_offset = int(entry.get("expiry_offset") or 0)
                 opt_type = str(entry.get("option_type") or "CE").upper()
-                cache_key = (underlying, resolved_exch, step, count)
+                cache_key = (underlying, resolved_exch, step, count, expiry_offset)
                 if cache_key not in ladder_cache:
                     ladder_cache[cache_key] = _resolve_option_ladder(
                         underlying,
@@ -630,6 +638,7 @@ class SecondsRecorderService:
                         api_key,
                         spot_ltp_map,
                         prefer_today_open=prefer_today_open,
+                        expiry_offset=expiry_offset,
                     )
                 slots, err = ladder_cache[cache_key]
                 if not err and 0 <= idx < len(slots):

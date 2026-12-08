@@ -148,3 +148,16 @@ docs/audit/qa_audit/**/qa_sandbox_*.csv
 docs/audit/qa_audit/**/qa_live_*.csv
 # Excel writes a ~$-prefixed lock file next to any workbook left open.
 docs/audit/qa_audit/**/~$*
+
+# A Playwright profile is a logged-in browser: it holds the broker's session
+# cookies in Default/Network/Cookies. This one sits in the repo root, so it is
+# one `git add -A` away from being committed. The script that drives it holds a
+# fallback PIN and must not be published either.
+.morning_browser_profile/
+morning_login.py
+
+# A local theme experiment, not part of the platform.
+obsidian-green-edge-theme/
+
+# A stray file created by a shell redirect typo while working in this tree.
+/=

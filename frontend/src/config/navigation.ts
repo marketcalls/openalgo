@@ -54,6 +54,7 @@ export const navItems: NavItem[] = [
   { href: '/platforms', label: 'Platforms', icon: Layers, collapseBelow: 'xl' },
   { href: '/strategy', label: 'Strategies', icon: Boxes, collapseBelow: 'xl' },
   { href: '/stress-test', label: 'Stress Test Lab', icon: Activity, collapseBelow: 'xl' },
+  { href: '/nifty-options', label: 'Nifty Options', icon: CandlestickChart, collapseBelow: 'xl' },
   { href: '/logs', label: 'Logs', icon: FileBarChart, collapseBelow: 'xl' },
   { href: '/tools', label: 'Tools', icon: Wrench, collapseBelow: 'xl' },
 ]

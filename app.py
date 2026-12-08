@@ -54,6 +54,7 @@ from blueprints.alerts import alerts_bp  # Import the chart alert log blueprint
 from blueprints.analyzer import analyzer_bp
 from blueprints.backtest_archive import backtest_archive_bp  # Backtest archive blueprint  # Import the analyzer blueprint
 from blueprints.stress_archive import stress_archive_bp  # Stress & sweep archive blueprint
+from blueprints.nifty_options import nifty_options_bp  # Nifty Two Options workbench blueprint
 from blueprints.apikey import api_key_bp
 from blueprints.arbitrage import arbitrage_bp  # Import the Arbitrage blueprint
 from blueprints.auth import auth_bp
@@ -342,6 +343,7 @@ def create_app():
     app.register_blueprint(homework_bp)  # Register Trading Homework blueprint
     app.register_blueprint(backtest_archive_bp)  # Register Backtest Archive blueprint
     app.register_blueprint(stress_archive_bp)  # Register Stress & Sweep Archive blueprint
+    app.register_blueprint(nifty_options_bp)  # Register Nifty Two Options blueprint
     app.register_blueprint(ivchart_bp)  # Register IV chart blueprint
     app.register_blueprint(scalping_bp)  # Register Scalping terminal blueprint
     app.register_blueprint(watchlist_bp)  # Register charting watchlist blueprint

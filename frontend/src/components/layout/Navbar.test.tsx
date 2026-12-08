@@ -145,6 +145,7 @@ describe('Navbar More menu', () => {
       'Platforms',
       'Strategies',
       'Stress Test Lab',
+      'Nifty Options',
       'Logs',
       'Tools',
     ])
@@ -161,6 +162,7 @@ describe('Navbar More menu', () => {
       'Platforms',
       'Strategies',
       'Stress Test Lab',
+      'Nifty Options',
       'Logs',
       'Tools',
     ])

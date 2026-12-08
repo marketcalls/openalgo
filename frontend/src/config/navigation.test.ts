@@ -10,7 +10,7 @@ import {
 describe('Navigation Config', () => {
   describe('navItems', () => {
     it('contains the expected main navigation items', () => {
-      expect(navItems).toHaveLength(10)
+      expect(navItems).toHaveLength(12)
 
       const labels = navItems.map((item) => item.label)
       expect(labels).toContain('Dashboard')

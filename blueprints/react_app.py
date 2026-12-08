@@ -794,6 +794,11 @@ def react_stress_test():
     return serve_react_app()
 
 
+@react_bp.route("/nifty-options", strict_slashes=False)
+def react_nifty_options():
+    return serve_react_app()
+
+
 # Historify Charts
 @react_bp.route("/historify/charts", strict_slashes=False)
 def react_historify_charts():

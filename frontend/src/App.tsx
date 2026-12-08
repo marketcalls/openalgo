@@ -64,6 +64,7 @@ const Playground = lazy(() => import('@/pages/Playground'))
 const Trading = lazy(() => import('@/pages/Trading'))
 const BacktestArchive = lazy(() => import('@/pages/BacktestArchive'))
 const BacktestStress = lazy(() => import('@/pages/BacktestStress'))
+const NiftyOptions = lazy(() => import('@/pages/NiftyOptions'))
 const Homework = lazy(() => import('@/pages/Homework'))
 const Historify = lazy(() => import('@/pages/Historify'))
 const HistorifyCharts = lazy(() => import('@/pages/HistorifyCharts'))
@@ -327,6 +328,7 @@ function App() {
                 <Route path="/trading" element={<Trading />} />
                 <Route path="/backtest-archive" element={<BacktestArchive />} />
                 <Route path="/stress-test" element={<BacktestStress />} />
+                <Route path="/nifty-options" element={<NiftyOptions />} />
                 <Route path="/homework" element={<Homework />} />
                 {/* The agent is an application surface, not a document: the
                     thread scrolls inside a fixed viewport with the composer
