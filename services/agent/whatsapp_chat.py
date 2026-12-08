@@ -14,8 +14,9 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
-from database import agent_db
+from database import agent_db, whatsapp_db
 from database.agent_db import ChannelAccount
 from services.agent import chat_bridge
 from utils.logging import get_logger
@@ -96,6 +97,12 @@ def _allow_approve(owner: str, token: str) -> None:
             _offers[owner] = _Offer(token, can_approve=True)
 
 
+def _pairing() -> tuple[str | None, Any]:
+    """Who linked the WhatsApp device and when; a new link differs, even by the same trader."""
+    config = whatsapp_db.get_bot_config()
+    return config.get("owner_username"), config.get("paired_at")
+
+
 def _send_to_self(text: str) -> bool:
     """Whether WhatsApp took ``text``."""
     from services.whatsapp_bot_service import whatsapp_bot_service
@@ -111,15 +118,28 @@ class WhatsAppMessenger:
     """Sends a bot's words to the trader's chat with themselves.
 
     The latest call it offers is the one a typed approve or deny answers.
+
+    SECURITY: it sends only while the device is linked as it was when the
+    messenger was made. A send resolves to whoever's device is linked now, so
+    a turn still running after the device was linked again, by anyone, says
+    nothing more there.
     """
 
     def __init__(self, owner: str, send: Callable[[str], bool] = _send_to_self) -> None:
         self.owner = owner
         self._send = send
+        self._linked = _pairing()
+
+    def _deliver(self, text: str) -> bool:
+        current = _pairing()
+        if current != self._linked or current[0] != self.owner:
+            logger.warning("WhatsApp was linked again during a turn; its reply was not sent")
+            return False
+        return self._send(text)
 
     def say(self, text: str) -> None:
         for piece in chat_bridge.pieces(text, MESSAGE_CHARS):
-            self._send(piece)
+            self._deliver(piece)
 
     def working(self) -> None:
         """A linked device shows no typing, so the bot's answer is the only sign of it."""
@@ -132,10 +152,10 @@ class WhatsAppMessenger:
         """
         reply = REPLY_EITHER if can_approve else REPLY_DENY
         *before, last = chat_bridge.pieces(f"{text}\n\n{reply}", MESSAGE_CHARS) or [reply]
-        if not all(self._send(piece) for piece in before):
+        if not all(self._deliver(piece) for piece in before):
             last, can_approve = PART_LOST, False
         _hold_offer(self.owner, _Offer(token, can_approve=False))
-        if self._send(last) and can_approve:
+        if self._deliver(last) and can_approve:
             _allow_approve(self.owner, token)
 
 

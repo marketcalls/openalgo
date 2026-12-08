@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import datetime
 from typing import Any
 
 import pytest
@@ -28,6 +29,12 @@ ME = "919876543210@s.whatsapp.net"
 ME_ON_A_DEVICE = "919876543210:12@s.whatsapp.net"
 FRIEND = "919800000001@s.whatsapp.net"
 GROUP = "120363000000000001@g.us"
+PAIRED_AT = datetime(2026, 12, 8, 9, 0)
+
+
+@pytest.fixture(autouse=True)
+def linked(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(whatsapp_chat, "_pairing", lambda: (USER, PAIRED_AT))
 
 
 class TestTheSelfChat:
@@ -263,6 +270,28 @@ class TestTalkingFromWhatsApp:
         messenger(sent).say("z" * 8000)
 
         assert [len(piece) for piece in sent] == [3500, 3500, 1000]
+
+    @pytest.mark.parametrize(
+        "relinked",
+        [(OTHER, PAIRED_AT), (USER, datetime(2026, 12, 8, 9, 5)), (None, None)],
+        ids=["by-someone-else", "by-the-same-trader", "unlinked"],
+    )
+    def test_a_turn_says_nothing_more_once_whatsapp_is_linked_again(
+        self,
+        relinked: tuple[str | None, datetime | None],
+        offers: None,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        sent: list[str] = []
+        talking = messenger(sent)
+        talking.say("NIFTY is up.")
+
+        monkeypatch.setattr(whatsapp_chat, "_pairing", lambda: relinked)
+        talking.say("Your positions are flat.")
+        talking.ask("Buy 10 SBIN.", "token", True)
+
+        assert sent == ["NIFTY is up."]
+        assert whatsapp_chat._take_offer(USER) == whatsapp_chat._Offer("token", can_approve=False)
 
 
 class TestApprovingFromWhatsApp:
