@@ -94,7 +94,8 @@ FLIGHT_WAIT_S = 10.0
 
 
 _CREDENTIAL_HEADER = re.compile(
-    r"authorization|key|token|auth|secret|session|password|signature|credential", re.IGNORECASE
+    r"authorization|key|token|auth|secret|session|cookie|password|signature|credential",
+    re.IGNORECASE,
 )
 
 

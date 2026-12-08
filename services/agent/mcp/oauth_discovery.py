@@ -50,7 +50,9 @@ _DEFAULT_PORTS = {"http": 80, "https": 443}
 _LOCAL_SUFFIX = re.compile(
     r"(?:^|\.)(?:localhost|local|internal|lan|home|ts\.net|invalid)$", re.IGNORECASE
 )
-_RESOURCE_METADATA = re.compile(r"resource_metadata\s*=\s*(?:\"([^\"]*)\"|([^\s,]+))", re.IGNORECASE)
+_RESOURCE_METADATA = re.compile(
+    r"resource_metadata\s*=\s*(?:\"([^\"]*)\"|([^\s,]+))", re.IGNORECASE
+)
 _BAD_HOST_CHARS = re.compile(r"[\s\x00-\x1f\x7f/\\?#@]")
 _MICROSOFT_IDENTITY_HOSTS = frozenset(
     {"login.microsoftonline.com", "login.microsoftonline.us", "login.chinacloudapi.cn"}
@@ -190,9 +192,10 @@ def resource_metadata_url(www_authenticate: str | None) -> str | None:
 
 def is_bearer_challenge(www_authenticate: str | None) -> bool:
     """Whether a ``WWW-Authenticate`` header offers the Bearer scheme (RFC 6750)."""
-    return bool(www_authenticate) and re.search(
-        r"(?:^|,)\s*bearer\b", www_authenticate or "", re.IGNORECASE
-    ) is not None
+    return (
+        bool(www_authenticate)
+        and re.search(r"(?:^|,)\s*bearer\b", www_authenticate or "", re.IGNORECASE) is not None
+    )
 
 
 def is_microsoft_identity_issuer(issuer: str | None) -> bool:
@@ -203,7 +206,9 @@ def is_microsoft_identity_issuer(issuer: str | None) -> bool:
     scopes name, so neither rule applies to it.
     """
     parts = _split(issuer)
-    return parts is not None and parts.scheme == "https" and _host(parts) in _MICROSOFT_IDENTITY_HOSTS
+    return (
+        parts is not None and parts.scheme == "https" and _host(parts) in _MICROSOFT_IDENTITY_HOSTS
+    )
 
 
 def _strings(value: Any) -> tuple[str, ...] | None:
@@ -307,7 +312,11 @@ def discover(
     resource_scopes = _strings((resource or {}).get("scopes_supported")) or ()
     authorization_scopes = _strings(metadata.get("scopes_supported")) or ()
     scopes = resource_scopes
-    if resource_scopes and "offline_access" in authorization_scopes and "offline_access" not in resource_scopes:
+    if (
+        resource_scopes
+        and "offline_access" in authorization_scopes
+        and "offline_access" not in resource_scopes
+    ):
         scopes = (*resource_scopes, "offline_access")
     auth_methods = _strings(metadata.get("token_endpoint_auth_methods_supported"))
     return AuthMetadata(

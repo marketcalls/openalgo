@@ -140,11 +140,6 @@ def sign_in(browser: Any, fake: Any) -> tuple[dict[str, Any], str]:
     return started, location[len(ORIGIN) :]
 
 
-# ---------------------------------------------------------------------------
-# Without OAuth
-# ---------------------------------------------------------------------------
-
-
 def test_a_server_that_needs_no_sign_in_works_exactly_as_before(browser) -> None:
     with fakes.FakeOAuthServer(oauth=False, metadata=True) as fake:
         add(browser, fake.url)
@@ -202,6 +197,23 @@ def test_a_refused_api_key_is_never_turned_into_a_sign_in(browser) -> None:
         assert fake.counts["register"] == 0
 
 
+@pytest.mark.parametrize(
+    ("name", "signs_in"),
+    [
+        ("Authorization", True),
+        ("X-Api-Key", True),
+        ("x-auth-token", True),
+        ("Cookie", True),
+        ("X-Session-Id", True),
+        ("X-Client-Version", False),
+        ("Accept-Language", False),
+        ("X-Workspace", False),
+    ],
+)
+def test_which_saved_headers_keep_a_connector_off_oauth(name: str, signs_in: bool) -> None:
+    assert registry.is_credential_header(name) is signs_in
+
+
 def test_a_bearer_token_never_replaces_the_traders_own_authorization_header(browser) -> None:
     with fakes.FakeOAuthServer() as fake:
         add(browser, fake.url, {"Authorization": f"Bearer {OWN_TOKEN}"})
@@ -232,11 +244,6 @@ def test_the_client_never_adds_a_bearer_over_a_saved_authorization_header(db) ->
     )
     client.check()
     assert sent and all(h["Authorization"] == f"Bearer {OWN_TOKEN}" for h in sent)
-
-
-# ---------------------------------------------------------------------------
-# With OAuth
-# ---------------------------------------------------------------------------
 
 
 def test_signs_in_from_the_settings_page_and_the_test_then_lists_the_tools(browser) -> None:
@@ -305,6 +312,25 @@ def test_the_callback_needs_the_session_that_started_the_sign_in(app, browser) -
         assert logged_out.get(callback).status_code == 302
         assert fake.counts["token"] == 0
         assert browser.get(callback).status_code == 200
+
+
+def test_the_callback_page_stays_plain_when_completing_fails_unexpectedly(
+    monkeypatch, browser
+) -> None:
+    with fakes.FakeOAuthServer() as fake:
+        add(browser, fake.url)
+        run_check(browser)
+        started, callback = sign_in(browser, fake)
+
+        def broken(flow: Any, answer: Any) -> Any:
+            raise RuntimeError("unexpected")
+
+        monkeypatch.setattr(oauth, "_complete", broken)
+        page = browser.get(callback)
+        assert page.status_code == 500
+        assert page.get_data(as_text=True) == oauth.NOT_COMPLETED
+        status, body = ask(browser, "GET", f"{MCP}/servers/{KEY}/sign-in/{started['flow_id']}")
+        assert body["data"]["state"] == "failed"
 
 
 def test_the_callback_page_never_shows_the_code_or_the_servers_words(browser) -> None:

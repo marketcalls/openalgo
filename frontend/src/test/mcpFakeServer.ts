@@ -24,7 +24,7 @@ function clone<T>(value: T): T {
 const SAFE_FINGERPRINT = 'sha256:0123456789ab'
 
 const CREDENTIAL_HEADER =
-  /authorization|key|token|auth|secret|session|password|signature|credential/i
+  /authorization|key|token|auth|secret|session|cookie|password|signature|credential/i
 
 export const SIGN_IN_PAGE = 'https://auth.fal.example/authorize?client_id=c1&state=s1'
 

@@ -138,8 +138,6 @@ class FakeOAuthServer:
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
 
-    # -- lifecycle --------------------------------------------------------------
-
     def close(self) -> None:
         if self.before_token is not None:
             self.before_token.set()
@@ -151,8 +149,6 @@ class FakeOAuthServer:
 
     def __exit__(self, *_exc: object) -> None:
         self.close()
-
-    # -- what tests read -----------------------------------------------------------
 
     @property
     def issuer(self) -> str:
@@ -187,8 +183,6 @@ class FakeOAuthServer:
         response = httpx.get(authorization_url, follow_redirects=False, timeout=5)
         assert response.status_code == 302, response.text
         return response.headers["location"]
-
-    # -- the server ---------------------------------------------------------------
 
     def _handler(self) -> type[BaseHTTPRequestHandler]:
         fake = self
@@ -330,9 +324,7 @@ class FakeOAuthServer:
         if method == "tools/list":
             with self._lock:
                 self.counts["tools"] += 1
-            return _reply(
-                200, {"jsonrpc": "2.0", "id": request_id, "result": {"tools": TOOLS}}
-            )
+            return _reply(200, {"jsonrpc": "2.0", "id": request_id, "result": {"tools": TOOLS}})
         if method == "tools/call":
             return _reply(
                 200,
@@ -396,9 +388,7 @@ class FakeOAuthServer:
             answer["iss"] = self.claim_issuer
         elif self.return_iss:
             answer["iss"] = self.issuer + ("/" if self.list_issuer_with_slash else "")
-        return _reply(
-            302, None, {"Location": f"{redirect}?{urlencode(answer)}"}
-        )
+        return _reply(302, None, {"Location": f"{redirect}?{urlencode(answer)}"})
 
     def _client_of(self, headers: Any, form: dict[str, str]) -> dict | None:
         value = headers.get("Authorization") or ""
@@ -463,9 +453,7 @@ class FakeOAuthServer:
             with self._lock:
                 self.counts["refresh"] += 1
             if self.refresh_status is not None:
-                return _reply(
-                    self.refresh_status, {"error": self.refresh_error}
-                )
+                return _reply(self.refresh_status, {"error": self.refresh_error})
             sent = form.get("refresh_token", "")
             with self._lock:
                 owner = self._refresh.get(sent)

@@ -64,6 +64,7 @@ from flask import (
     request,
     session,
 )
+from flask.typing import ResponseReturnValue
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from database import agent_db, agent_engines_db
@@ -1633,14 +1634,14 @@ def _browser_origin() -> str | None:
     return origin if netloc and netloc.lower() == (request.host or "").lower() else None
 
 
-def _sign_in_refused(exc: Exception):
+def _sign_in_refused(exc: Exception) -> ResponseReturnValue:
     return _error(str(exc), int(getattr(exc, "status", 409) or 409))
 
 
 @agent_bp.route("/api/mcp/servers/<key>/sign-in", methods=["POST"])
 @check_session_validity
 @_test_limit
-def start_mcp_sign_in(key: str):
+def start_mcp_sign_in(key: str) -> ResponseReturnValue:
     """Start an OAuth sign-in for a custom connector.
 
     Returns:
@@ -1664,7 +1665,7 @@ def start_mcp_sign_in(key: str):
 @agent_bp.route("/api/mcp/servers/<key>/sign-in/<flow_id>", methods=["GET", "DELETE"])
 @check_session_validity
 @_api_limit
-def mcp_sign_in_flow(key: str, flow_id: str):
+def mcp_sign_in_flow(key: str, flow_id: str) -> ResponseReturnValue:
     """A sign-in's status (GET), or cancel it (DELETE). Only for the session that started it.
 
     Returns:
@@ -1686,7 +1687,7 @@ def mcp_sign_in_flow(key: str, flow_id: str):
 @agent_bp.route("/api/mcp/servers/<key>/sign-out", methods=["POST"])
 @check_session_validity
 @_test_limit
-def mcp_sign_out(key: str):
+def mcp_sign_out(key: str) -> ResponseReturnValue:
     """Forget a custom connector's OAuth tokens, revoking them where its server offers that.
 
     Returns:
@@ -1707,7 +1708,7 @@ def mcp_sign_out(key: str):
 @agent_bp.route("/mcp/oauth/callback", methods=["GET"])
 @check_session_validity
 @_api_limit
-def mcp_sign_in_callback():
+def mcp_sign_in_callback() -> Response:
     """Where the browser comes back from a connector's sign-in page.
 
     A plain page: never the code, a token or the server's own words.
@@ -1718,9 +1719,13 @@ def mcp_sign_in_callback():
     """
     from services.agent.mcp import oauth
 
-    status, text = oauth.callback(
-        _mcp_sign_in_owner(), {name: request.args.getlist(name) for name in request.args}
-    )
+    try:
+        status, text = oauth.callback(
+            _mcp_sign_in_owner(), {name: request.args.getlist(name) for name in request.args}
+        )
+    except Exception as exc:
+        logger.error("The MCP sign-in callback failed: %s", type(exc).__name__)
+        status, text = 500, oauth.NOT_COMPLETED
     response = Response(text, status=status, mimetype="text/plain")
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"

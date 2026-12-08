@@ -94,13 +94,14 @@ def signed_in(server: Any, owner: str = ALICE) -> dict[str, Any]:
     return started
 
 
+def saved_tokens(server: Any) -> oauth_store.Tokens:
+    record = oauth_store.load(KEY, server.url)
+    assert record is not None and record.tokens is not None
+    return record.tokens
+
+
 def flow_state(started: dict[str, Any], owner: str = ALICE) -> str:
     return oauth.status(KEY, started["flow_id"], owner)["state"]
-
-
-# ---------------------------------------------------------------------------
-# Signing in
-# ---------------------------------------------------------------------------
 
 
 def test_signs_in_through_the_browser_and_returns_a_working_token(fake) -> None:
@@ -308,6 +309,30 @@ def test_rejects_a_callback_after_the_sign_in_ended(fake, action: str) -> None:
     assert oauth.auth_state(KEY, fake.url) != oauth.STATE_SIGNED_IN
 
 
+def test_an_unexpected_failure_while_completing_ends_the_sign_in(fake, monkeypatch) -> None:
+    started = start(fake)
+    args = approve(fake, started)
+    real = oauth._complete
+
+    def broken(flow: Any, answer: Any) -> Any:
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(oauth, "_complete", broken)
+    with pytest.raises(RuntimeError):
+        oauth.callback(ALICE, args)
+    assert oauth.status(KEY, started["flow_id"], ALICE) | {"expires_at": ""} == {
+        "flow_id": started["flow_id"],
+        "state": "failed",
+        "authorization_url": None,
+        "expires_at": "",
+        "message": oauth.NOT_COMPLETED,
+    }
+    monkeypatch.setattr(oauth, "_complete", real)
+    again = start(fake, BOB)
+    assert again["flow_id"] != started["flow_id"]
+    assert again["state"] == "waiting"
+
+
 def test_spends_one_code_once(fake) -> None:
     started = start(fake)
     args = approve(fake, started)
@@ -385,11 +410,6 @@ def _wait_for(condition: Any, seconds: float = 10.0) -> None:
         time.sleep(0.01)
 
 
-# ---------------------------------------------------------------------------
-# Client authentication
-# ---------------------------------------------------------------------------
-
-
 def test_keeps_an_issued_secret_and_proves_it_with_basic_everywhere(db, clock) -> None:
     with serve(register_confidential=True, expires_in=60) as server:
         harness.add_connector(server.url)
@@ -420,7 +440,9 @@ def test_asks_to_be_confidential_when_the_servers_methods_leave_out_none(db) -> 
         assert server.client_auths == ["client_secret_basic"]
 
 
-@pytest.mark.parametrize("methods", [["none", "client_secret_basic"], ["client_secret_post", "none"]])
+@pytest.mark.parametrize(
+    "methods", [["none", "client_secret_basic"], ["client_secret_post", "none"]]
+)
 def test_asks_to_be_public_when_the_server_lists_none(db, methods: list[str]) -> None:
     with serve(token_auth_methods=methods) as server:
         harness.add_connector(server.url)
@@ -429,16 +451,11 @@ def test_asks_to_be_public_when_the_server_lists_none(db, methods: list[str]) ->
         assert server.client_auths == ["none"]
 
 
-# ---------------------------------------------------------------------------
-# Tokens
-# ---------------------------------------------------------------------------
-
-
 def test_refreshes_a_token_about_to_expire(db, clock) -> None:
     with serve(expires_in=60) as server:
         harness.add_connector(server.url)
         signed_in(server)
-        first = oauth_store.load(KEY, server.url).tokens.access
+        first = saved_tokens(server).access
         renewed = oauth.access_token(KEY, server.url)
         assert renewed != first
         assert renewed in server.live_access_tokens()
@@ -488,7 +505,7 @@ def test_stays_signed_in_when_a_refresh_fails_for_another_reason(db, clock) -> N
     with serve(expires_in=60, refresh_status=429) as server:
         harness.add_connector(server.url)
         signed_in(server)
-        first = oauth_store.load(KEY, server.url).tokens.access
+        first = saved_tokens(server).access
         assert oauth.access_token(KEY, server.url) == first
         assert oauth.auth_state(KEY, server.url) == oauth.STATE_SIGNED_IN
         clock.now += 120
@@ -501,7 +518,7 @@ def test_needs_a_sign_in_when_an_expired_token_has_nothing_to_refresh_it(db, clo
     with serve(expires_in=60, issue_refresh=False) as server:
         harness.add_connector(server.url)
         signed_in(server)
-        first = oauth_store.load(KEY, server.url).tokens.access
+        first = saved_tokens(server).access
         assert oauth.access_token(KEY, server.url) == first
         clock.now += 61
         with pytest.raises(SignInNeeded):
@@ -518,7 +535,7 @@ def test_never_hands_a_token_to_a_different_url(fake) -> None:
 
 def test_signs_out_revoking_the_refresh_token_and_forgetting_both(fake) -> None:
     signed_in(fake)
-    refresh = oauth_store.load(KEY, fake.url).tokens.refresh
+    refresh = saved_tokens(fake).refresh
     oauth.sign_out(KEY, fake.url)
     assert fake.revoked == [refresh]
     assert oauth.auth_state(KEY, fake.url) == oauth.STATE_NEEDS_SIGN_IN
@@ -543,9 +560,9 @@ def test_a_required_sign_in_never_touches_one_that_is_held(fake) -> None:
 
 def test_token_refused_renews_once_then_says_again(fake) -> None:
     signed_in(fake)
-    sent = oauth_store.load(KEY, fake.url).tokens.access
+    sent = saved_tokens(fake).access
     assert oauth.token_refused(KEY, fake.url, sent) == "refreshed"
-    renewed = oauth_store.load(KEY, fake.url).tokens.access
+    renewed = saved_tokens(fake).access
     assert renewed != sent
     assert oauth.token_refused(KEY, fake.url, renewed) == "again"
     assert fake.counts["refresh"] == 1
@@ -562,14 +579,11 @@ def test_token_refused_after_the_sign_in_ended(fake) -> None:
     assert oauth.token_refused(KEY, fake.url, "anything") == "ended"
 
 
-# ---------------------------------------------------------------------------
-# Where the browser comes back
-# ---------------------------------------------------------------------------
-
-
 def test_callback_origin_uses_the_browsers_when_none_or_it_is_configured() -> None:
     assert oauth.callback_origin("https://me.example", None) == "https://me.example"
-    assert oauth.callback_origin("https://me.example", "https://me.example/") == "https://me.example"
+    assert (
+        oauth.callback_origin("https://me.example", "https://me.example/") == "https://me.example"
+    )
     assert oauth.callback_origin("http://127.0.0.1:5000", "http://127.0.0.1:5000") == (
         "http://127.0.0.1:5000"
     )

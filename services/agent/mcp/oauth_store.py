@@ -214,7 +214,9 @@ def _stage(session: Any, name: str, value: str | None) -> None:
         raise StoreUnavailable("the key store did not answer") from None
     if row is None:
         session.add(
-            agent_db.AgSecret(name=name, ciphertext=ciphertext, fingerprint=agent_db.fingerprint(value))
+            agent_db.AgSecret(
+                name=name, ciphertext=ciphertext, fingerprint=agent_db.fingerprint(value)
+            )
         )
     else:
         row.ciphertext = ciphertext
@@ -259,7 +261,9 @@ def put(key: str, record: Record, *, fresh: bool = False) -> None:
     }
     session = agent_db.db_session
     try:
-        _stage(session, _meta_name(key), json.dumps({k: v for k, v in meta.items() if v is not None}))
+        _stage(
+            session, _meta_name(key), json.dumps({k: v for k, v in meta.items() if v is not None})
+        )
         _stage(session, _access_name(key), tokens.access if tokens else None)
         _stage(session, _refresh_name(key), tokens.refresh if tokens else None)
         _stage(session, _client_secret_name(key), record.client_secret)

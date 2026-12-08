@@ -8,6 +8,30 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent connectors: sign in to MCP servers that use OAuth
+
+- **A connector whose server asks you to sign in can now be added.** When
+  Test finds that the server needs a sign-in, the connector says "Needs
+  sign-in" and offers Sign in. Its sign-in page opens in a new tab; when you
+  come back, OpenAlgo tests the connector again and lists its tools.
+- **The sign-in stays on this server.** OpenAlgo registers itself with the
+  server's sign-in service, keeps the tokens encrypted like your header
+  values, renews them before they expire, and sends them with every call to
+  that connector. If the server refuses to renew, the connector says "Needs
+  sign-in" again.
+- **Sign out** forgets the sign-in, and asks the server to withdraw it when
+  the server offers that. Deleting the connector, changing its address or
+  saving a key header for it also forgets the sign-in.
+- **Connectors that need no sign-in work as before.** OpenAlgo looks for a
+  sign-in only when the server itself refuses a request, and never for a
+  connector you saved with a key or token header such as `X-Api-Key` or
+  `Authorization`.
+- **Not yet covered:** a server that only signs in apps registered with it in
+  advance, or that identifies apps by a client ID metadata document, is
+  refused with a sentence saying so; add its token as a header instead. The
+  sign-in returns to the address in `HOST_SERVER` (or to OpenAlgo on this
+  computer), so open OpenAlgo at that address before pressing Sign in.
+
 ### Select Broker: a broker session that has ended offers Login again
 
 - **Open Dashboard no longer leads nowhere.** When the broker had ended the

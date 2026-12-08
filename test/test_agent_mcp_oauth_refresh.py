@@ -191,7 +191,10 @@ def token_now(url: str = RESOURCE) -> Call:
 @pytest.mark.parametrize(
     ("status", "body"),
     [
-        (200, {"access_token": "stale-access", "refresh_token": "stale-refresh", "expires_in": 3600}),
+        (
+            200,
+            {"access_token": "stale-access", "refresh_token": "stale-refresh", "expires_in": 3600},
+        ),
         (400, {"error": "invalid_grant"}),
         (429, {"error": "slow_down"}),
     ],
@@ -211,7 +214,9 @@ def test_ignores_an_answer_after_a_new_sign_in_replaced_the_grant(
     assert outcomes == []
 
 
-def test_does_not_recreate_a_forgotten_sign_in_when_its_refresh_is_refused(endpoint, outcomes) -> None:
+def test_does_not_recreate_a_forgotten_sign_in_when_its_refresh_is_refused(
+    endpoint, outcomes
+) -> None:
     oauth_store.put(KEY, record(endpoint, "old"), fresh=True)
     pending = token_now()
     request = endpoint.next()

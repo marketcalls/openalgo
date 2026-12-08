@@ -348,7 +348,9 @@ def test_nothing_found_when_nothing_answers() -> None:
 )
 def test_never_follows_a_remote_metadata_hint_to_this_machine_or_its_network(hint: str) -> None:
     stub = Stub({})
-    meta = discover("https://mcp.example.com/mcp", f'Bearer resource_metadata="{hint}"', get_json=stub)
+    meta = discover(
+        "https://mcp.example.com/mcp", f'Bearer resource_metadata="{hint}"', get_json=stub
+    )
     assert meta is None
     assert hint not in stub.asked
 
