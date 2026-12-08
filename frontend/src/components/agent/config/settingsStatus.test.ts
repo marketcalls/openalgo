@@ -130,6 +130,21 @@ describe('connectorStatus', () => {
     })
   })
 
+  it('says a connector needs a sign-in, on or off', () => {
+    const asks = { headers: [], oauth: { state: 'needs_sign_in' as const } }
+    expect(connectorStatus(customConnector(asks))).toEqual({
+      tone: 'attention',
+      text: 'Added by you · Off · Needs sign-in',
+    })
+    expect(connectorStatus(customConnector({ ...asks, enabled: true }))).toEqual({
+      tone: 'attention',
+      text: 'Added by you · Needs sign-in',
+    })
+    expect(
+      connectorStatus(customConnector({ headers: [], oauth: { state: 'signed_in' } }))
+    ).toEqual({ tone: null, text: 'Added by you · Off' })
+  })
+
   it('marks an enabled connector that does not answer', () => {
     expect(connectorStatus(builtinConnector({ status: 'unavailable' }))).toEqual({
       tone: 'attention',

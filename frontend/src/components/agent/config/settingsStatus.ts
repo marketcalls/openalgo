@@ -212,6 +212,10 @@ const SOURCE: Record<McpConnector['source'], string> = {
 
 export function connectorStatus(connector: McpConnector): RowStatus {
   const source = SOURCE[connector.source]
+  if (connector.oauth?.state === 'needs_sign_in') {
+    const off = connector.enabled ? '' : ' · Off'
+    return { tone: 'attention', text: `${source}${off} · Needs sign-in` }
+  }
   if (!connector.enabled) {
     const needsKey = connector.source === 'module' && connectorNeedsKey(connector)
     return { tone: null, text: needsKey ? `${source} · Off · Needs your key` : `${source} · Off` }
