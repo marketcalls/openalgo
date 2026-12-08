@@ -398,6 +398,67 @@ only.
 
 ---
 
+## The checkpoint, and what a restore actually restores
+
+Taken before any fix, on branch `fix/phase-0`:
+
+- the source tree as it stood in `8f5bdb73`, plus this document in the commit after it,
+  which is the one tag `pre-fix-2026-12-08` points at;
+- frontend build output excluded from both;
+- the two `.gitignore` files extended so the broker browser profile, the morning
+  login script, the local theme and the per-install runtime JSON cannot be committed;
+- runtime state copied outside the repository to
+  `%USERPROFILE%\OpenAlgo-checkpoints\2026-12-08\` (`.env`, the Nifty Two Options
+  config, the older runner config).
+
+What one path does, and what it does not:
+
+```
+git checkout pre-fix-2026-12-08 -- services/nifty_options_service.py
+```
+
+Copies that one file from the checkpoint into the working tree and the index. HEAD does
+not move, no other file changes, nothing is deleted. This is the tool for undoing one fix.
+
+```
+git reset --hard pre-fix-2026-12-08
+```
+
+Points the current branch at the checkpoint and makes every **tracked** file match it
+exactly, including the files under `frontend/dist/` that the working tree had deleted. It
+does not remove the commits it discards - they stay in the reflog and can be recovered
+with `git reset --hard <hash>` for about ninety days.
+
+**It is not a snapshot of the machine.** Untracked and ignored paths are left untouched:
+`.morning_browser_profile/`, `morning_login.py`, `db/*.db`, `db/historify.duckdb`,
+`log/`, `strategies/*.json`, `.env`. Those hold the databases, the broker tokens and the
+settings; git has never tracked them and a reset cannot bring them back. Anything that
+needs to restore those needs a file copy, which is why the state above was copied out.
+
+Two consequences worth remembering:
+
+- A fix that changes a schema needs a migration in `upgrade/`, not a reset, because a
+  reset cannot change a database that is not in the repository.
+- `git checkout <tag> -- <path>` cannot delete a file that did not exist at the tag.
+  A file added by a fix is removed with `git rm`, or by resetting the whole tree.
+
+## How each change is reported
+
+Every fix ends with the same five-part report, so any of it can be checked later without
+reading this conversation:
+
+1. **What changed and why** - the finding (F-number) and the one sentence of reasoning.
+2. **Files and hunks** - every path touched, with the function or line range, and what the
+   old and new behaviour is.
+3. **Commands run** - the exact test, lint or probe command and its result.
+4. **Commit** - the hash, on `fix/phase-0`, so it is one `git revert <hash>` away.
+5. **How to undo** - the specific command, named rather than implied.
+
+No fix is reported as done on the strength of reading the code. A behaviour change needs a
+test that fails without it, and the report says what that test asserted.
+
+---
+
 ## What this audit did not establish
 
 - Whether the Groww `getaddrinfo` failures were a network outage or a broker-side block:
