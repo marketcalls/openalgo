@@ -4729,35 +4729,48 @@ def _stream_response(
 def _routine_answers(
     chunks: Iterable[str], allowance: routine_trading.Allowance, username: str
 ) -> Iterator[str]:
-    """``chunks``, with each engine order request a trading routine may approve allowed."""
+    """``chunks``, each engine order request a trading routine may approve allowed first.
+
+    The request is allowed before it is passed on, and passed on marked as
+    answered by the routine, because a turn nobody follows is given up as soon
+    as a request in it waits on the trader.
+    """
     try:
         for chunk in chunks:
-            yield chunk
-            if not chunk.startswith("data: ") or '"engine_request"' not in chunk:
-                continue
-            try:
-                frame = json.loads(chunk[6:])
-            except ValueError:
-                continue
-            if (
-                frame.get("type") == "engine_request"
-                and routine_trading.engine_order(frame)
-                and allowance.take(1)
-            ):
-                try:
-                    engine_approvals.allow_for_routine(
-                        str(frame["run_id"]),
-                        str(frame["request_id"]),
-                        user_id=username,
-                        actor=allowance.actor,
-                        note=routine_trading.NOTE,
-                    )
-                except (engine_approvals.UnknownRequest, engine_approvals.AlreadyAnswered):
-                    logger.warning("A routine's order request had already ended")
+            yield _allowed_by_routine(chunk, allowance, username)
     finally:
         close = getattr(chunks, "close", None)
         if close is not None:
             close()
+
+
+def _allowed_by_routine(chunk: str, allowance: routine_trading.Allowance, username: str) -> str:
+    """``chunk``, or the engine order request in it allowed by the routine and marked so."""
+    if not chunk.startswith("data: ") or '"engine_request"' not in chunk:
+        return chunk
+    try:
+        frame = json.loads(chunk[6:])
+    except ValueError:
+        return chunk
+    if not (
+        isinstance(frame, dict)
+        and frame.get("type") == "engine_request"
+        and routine_trading.engine_order(frame)
+        and allowance.take(1)
+    ):
+        return chunk
+    try:
+        engine_approvals.allow_for_routine(
+            str(frame["run_id"]),
+            str(frame["request_id"]),
+            user_id=username,
+            actor=allowance.actor,
+            note=routine_trading.NOTE,
+        )
+    except (engine_approvals.UnknownRequest, engine_approvals.AlreadyAnswered):
+        logger.warning("A routine's order request had already ended")
+        return chunk
+    return sse({**frame, "answered_by": str(engine_approvals.Source.ROUTINE)})
 
 
 def _approved_alone(

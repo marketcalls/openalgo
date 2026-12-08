@@ -1002,7 +1002,9 @@ it replays the frames after a position, then follows the live ones.
   comes back to a chart panel or a voice session that has closed.
 - **A chat answer waiting for the trader stops when its last page leaves.**
   An engine call waiting on approval is denied as `disconnect` and the turn
-  ends: an approval nobody can see must not wait out its timer.
+  ends: an approval nobody can see must not wait out its timer. An order
+  request a routine that trades on its own allowed before its frame was sent
+  carries `answered_by` `routine` and waits on nobody, so that turn goes on.
 - **The list and the detail carry `running`.** The recorder marks the turn
   answered the moment it stores the answer, and the detail reads the messages
   again if that happened while it read them, so a page told the answer is
@@ -3409,8 +3411,10 @@ A bot does a task on a schedule, each run in a new chat of its own
   `close_position`, `close_all_positions`), each with all its arguments, at
   most 10 in one run, and its opening says so. A paused API run is resumed by
   the server through the confirm route's own core once its stream slot is
-  free, and an engine's order request is allowed as its frame passes; each
-  decision is an `ag_audit` row with `actor` `routine <id>`. A call that is
+  free, and an engine's order request is allowed before its frame is passed
+  on, marked `answered_by` `routine` so the run, which nobody follows, is not
+  given up as waiting on the trader; each decision is an `ag_audit` row with
+  `actor` `routine <id>`. A call that is
   not an order (a connector action, a saved flow), one that lacks an
   argument, the eleventh, Run now, and a webhook's or an event's run wait for
   the trader as before, and so does a run whose resume cannot start. The risk

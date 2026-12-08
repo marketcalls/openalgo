@@ -227,8 +227,10 @@ def test_the_frames_carry_every_field():
         "missing",
         "expires_at",
         "paper",
+        "answered_by",
     }
     assert frame["type"] == "engine_request" and frame["kind"] == "order"
+    assert frame["answered_by"] is None
     assert frame["summary"] == "Buy 1 SBIN on NSE at market (MIS)."
     approvals.end_session("session-1", Source.TURN_END)
     assert decided[0].frame().to_dict() == {
