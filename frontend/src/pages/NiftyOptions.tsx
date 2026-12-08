@@ -12,6 +12,7 @@ import {
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import {
+  type CompiledScriptInput,
   type CompiledStrategySummary,
   type NiftyBacktestResult,
   type NiftyOptionsConfig,
@@ -49,6 +50,39 @@ function isoDaysAgo(days: number): string {
 
 function todayIso(): string {
   return new Date().toISOString().slice(0, 10)
+}
+
+/**
+ * The saved values that still fit the strategy's declarations.
+ *
+ * A value of the wrong type - the "b,false" a tagged default used to become -
+ * is dropped, so the field shows the strategy's own default and saving writes a
+ * value the engine accepts. A setting the currently chosen strategy does not
+ * declare is dropped too, which is what switching strategies leaves behind.
+ */
+export function usableInputs(
+  values: Record<string, string | number | boolean>,
+  inputs: CompiledScriptInput[]
+): Record<string, string | number | boolean> {
+  const declared = new Map(inputs.map((inp) => [String(inp.key || inp.name || ''), inp]))
+  const usable: Record<string, string | number | boolean> = {}
+  for (const [key, value] of Object.entries(values)) {
+    const field = declared.get(key)
+    if (!field) continue
+    const type = String(field.type || field.kind || '').toLowerCase()
+    const fallback = Array.isArray(field.default) ? undefined : field.default
+    if (type === 'bool' || typeof fallback === 'boolean') {
+      if (typeof value === 'boolean') usable[key] = value
+      continue
+    }
+    if (type === 'number' || type === 'int' || type === 'float') {
+      const num = typeof value === 'number' ? value : Number(value)
+      if (Number.isFinite(num)) usable[key] = num
+      continue
+    }
+    usable[key] = String(value)
+  }
+  return usable
 }
 
 export default function NiftyOptions() {
@@ -112,11 +146,19 @@ export default function NiftyOptions() {
     setDraft((prev) => (prev ? { ...prev, [key]: value } : prev))
   }
 
+  const cleanInputs = (config: NiftyOptionsConfig) => {
+    const active = scripts.find((s) => s.file === config.script_file)?.inputs ?? []
+    return usableInputs(config.script_inputs, active)
+  }
+
   const handleSaveConfig = async () => {
     if (!draft) return
     try {
       setSaving(true)
-      const saved = await niftyOptionsApi.updateConfig(draft)
+      const saved = await niftyOptionsApi.updateConfig({
+        ...draft,
+        script_inputs: cleanInputs(draft),
+      })
       setDraft(saved)
       showToast.success('Live configuration updated (hot-reloaded).')
       await loadStatus(false)
@@ -148,7 +190,7 @@ export default function NiftyOptions() {
       setBtRunning(true)
       const res = await niftyOptionsApi.runBacktest({
         script_file: draft.script_file,
-        script_inputs: draft.script_inputs,
+        script_inputs: cleanInputs(draft),
         interval: draft.interval,
         start_date: btStart,
         end_date: btEnd,
@@ -271,7 +313,15 @@ export default function NiftyOptions() {
                     <Label>OpenScript Strategy (.oscript)</Label>
                     <select
                       value={draft.script_file}
-                      onChange={(e) => patchDraft('script_file', e.target.value)}
+                      onChange={(e) => {
+                        // A different strategy declares different settings, so the
+                        // values saved for the old one would be refused as unknown
+                        // fields. Clearing them lets the new strategy's own
+                        // defaults apply.
+                        const next = e.target.value
+                        patchDraft('script_file', next)
+                        patchDraft('script_inputs', {})
+                      }}
                       className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
                     >
                       {scripts.map((s) => (
@@ -442,6 +492,7 @@ export default function NiftyOptions() {
                     const activeScript = scripts.find((s) => s.file === draft.script_file)
                     const inputs = activeScript?.inputs ?? []
                     if (inputs.length === 0) return null
+                    const saved = usableInputs(draft.script_inputs, inputs)
                     return (
                       <div className="space-y-2 rounded-md border p-3">
                         <div className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
@@ -452,24 +503,37 @@ export default function NiftyOptions() {
                             const key = String(inp.key || inp.name || '')
                             if (!key) return null
                             const label = String(inp.label || key)
-                            const rawVal =
-                              draft.script_inputs[key] !== undefined
-                                ? draft.script_inputs[key]
-                                : inp.default
-                            const isBool = typeof inp.default === 'boolean' || inp.type === 'bool'
-                            const isNum = typeof inp.default === 'number' || inp.type === 'int' || inp.type === 'float'
+                            // The declaration says what the field is. Reading the
+                            // runtime type of the default instead is what turned a
+                            // tagged default into the text "b,false" and stopped
+                            // the strategy from starting.
+                            const declaredType = String(inp.type || inp.kind || '').toLowerCase()
+                            const fallback = Array.isArray(inp.default) ? undefined : inp.default
+                            const rawVal = saved[key] !== undefined ? saved[key] : fallback
+                            const isBool = declaredType === 'bool' || typeof fallback === 'boolean'
+                            const isNum =
+                              declaredType === 'number' ||
+                              declaredType === 'int' ||
+                              declaredType === 'float'
+                            const setInput = (value: string | number | boolean | undefined) => {
+                              const next = { ...draft.script_inputs }
+                              if (value === undefined) {
+                                delete next[key]
+                              } else {
+                                next[key] = value
+                              }
+                              patchDraft('script_inputs', next)
+                            }
                             if (isBool) {
                               return (
-                                <div key={key} className="col-span-2 flex items-center justify-between rounded border px-2.5 py-1.5">
+                                <div
+                                  key={key}
+                                  className="col-span-2 flex items-center justify-between rounded border px-2.5 py-1.5"
+                                >
                                   <span className="text-xs">{label}</span>
                                   <Switch
-                                    checked={Boolean(rawVal)}
-                                    onCheckedChange={(checked) =>
-                                      patchDraft('script_inputs', {
-                                        ...draft.script_inputs,
-                                        [key]: checked,
-                                      })
-                                    }
+                                    checked={rawVal === true}
+                                    onCheckedChange={(checked) => setInput(checked)}
                                   />
                                 </div>
                               )
@@ -480,13 +544,17 @@ export default function NiftyOptions() {
                                 <Input
                                   type={isNum ? 'number' : 'text'}
                                   className="h-8 text-xs"
-                                  value={rawVal === undefined || rawVal === null ? '' : String(rawVal)}
+                                  min={isNum && typeof inp.min === 'number' ? inp.min : undefined}
+                                  max={isNum && typeof inp.max === 'number' ? inp.max : undefined}
+                                  step={
+                                    isNum && typeof inp.step === 'number' ? inp.step : undefined
+                                  }
+                                  value={
+                                    rawVal === undefined || rawVal === null ? '' : String(rawVal)
+                                  }
                                   onChange={(e) => {
                                     const v = e.target.value
-                                    patchDraft('script_inputs', {
-                                      ...draft.script_inputs,
-                                      [key]: isNum ? (v === '' ? 0 : Number(v)) : v,
-                                    })
+                                    setInput(isNum ? (v === '' ? undefined : Number(v)) : v)
                                   }}
                                 />
                               </div>

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from unittest.mock import MagicMock
 
@@ -12,6 +13,7 @@ from openscript_host.nifty_options_runner import (
     select_expiry_ddmmmyy,
 )
 from services.nifty_options_config import validate_config
+from services.nifty_options_service import list_oscript_strategies
 
 IST = pytz.timezone("Asia/Kolkata")
 
@@ -115,3 +117,84 @@ def test_startup_reconcile_clears_flat_position(tmp_path):
     }
     ctrl.reconcile_startup()
     assert ctrl.state["active_leg"] is None
+
+
+_PROGRAM = {
+    "meta": {"kind": "strategy", "title": "WaveTrend"},
+    "inputs": [
+        {
+            "key": "useZones",
+            "label": "Only enter in OB/OS zones",
+            "kind": "bool",
+            "default": ["b", True],
+        },
+        {
+            "key": "n1",
+            "label": "Channel length",
+            "kind": "number",
+            "default": ["n", 10],
+            "min": 1,
+            "max": 200,
+            "step": 1,
+        },
+        {
+            "key": "tradeWindow",
+            "label": "Trading window",
+            "kind": "string",
+            "default": ["s", "0000-1530"],
+        },
+    ],
+}
+
+
+def _stage_program(tmp_path, monkeypatch) -> str:
+    (tmp_path / "WaveTrend.oscript.program.json").write_text(json.dumps(_PROGRAM), encoding="utf-8")
+    monkeypatch.setattr("services.nifty_options_config.SCRIPTS_DIR", tmp_path)
+    monkeypatch.setattr("services.nifty_options_service.SCRIPTS_DIR", tmp_path)
+    return "WaveTrend.oscript"
+
+
+def test_script_inputs_are_unwrapped_from_the_tagged_default(tmp_path, monkeypatch):
+    """A tagged default must become a value, not the text "b,false".
+
+    The compiled program carries ``["b", true]``. Printing that pair into a text
+    box saved ``"b,false"``, the engine refused it with OS6019 naming no field,
+    and the strategy could not start at all.
+    """
+    script = _stage_program(tmp_path, monkeypatch)
+
+    listed = list_oscript_strategies()
+    inputs = {inp["key"]: inp for inp in listed[0]["inputs"]}
+    assert inputs["useZones"]["type"] == "bool"
+    assert inputs["useZones"]["default"] is True
+    assert inputs["n1"]["type"] == "number"
+    assert inputs["n1"]["default"] == 10
+    assert inputs["tradeWindow"]["default"] == "0000-1530"
+
+    bad, err = validate_config({"script_file": script, "script_inputs": {"useZones": "b,false"}})
+    assert bad is None
+    assert "Only enter in OB/OS zones" in (err or "")
+    assert "true or false" in (err or "")
+
+    ok, err = validate_config(
+        {
+            "script_file": script,
+            "script_inputs": {"useZones": False, "n1": "20", "tradeWindow": "0915-1510"},
+        }
+    )
+    assert err is None
+    assert ok is not None
+    assert ok["script_inputs"] == {
+        "useZones": False,
+        "n1": 20,
+        "tradeWindow": "0915-1510",
+    }
+
+    out_of_range, err = validate_config({"script_file": script, "script_inputs": {"n1": 500}})
+    assert out_of_range is None
+    assert "Channel length" in (err or "")
+    assert "at most 200" in (err or "")
+
+    unknown, err = validate_config({"script_file": script, "script_inputs": {"nope": 1}})
+    assert unknown is None
+    assert "no setting called" in (err or "")

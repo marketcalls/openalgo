@@ -21,6 +21,7 @@ from database.settings_db import get_analyze_mode
 from services.nifty_options_config import (
     PROGRAM_SUFFIX,
     SCRIPTS_DIR,
+    normalise_program_inputs,
     read_config,
     validate_config,
 )
@@ -132,7 +133,10 @@ def list_oscript_strategies() -> list[dict[str, Any]]:
         items.append({
             "file": script_name,
             "title": str(meta.get("title") or script_name),
-            "inputs": inputs_raw if isinstance(inputs_raw, list) else [],
+            # The compiled declaration carries its default as a tagged pair and
+            # a page cannot draw that. Normalised here, once, so the page never
+            # has to know the format and cannot save the pair as text.
+            "inputs": normalise_program_inputs(inputs_raw),
         })
     return items
 

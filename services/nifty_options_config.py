@@ -76,6 +76,150 @@ def _now_ist_iso() -> str:
     return datetime.now(IST).isoformat()
 
 
+#: How a compiled program tags an input's default. The pair is
+#: ``[tag, value]`` - ``["b", true]``, ``["n", 100]``, ``["s", "0000-1530"]`` -
+#: and the tag is what fixes the input's type, not the value.
+_INPUT_TAGS: dict[str, str] = {"b": "bool", "n": "number", "s": "string"}
+_INPUT_TYPES = ("bool", "number", "string")
+
+
+def _input_type(raw: dict[str, Any], default: Any) -> str:
+    kind = str(raw.get("kind") or "").strip().lower()
+    if kind in _INPUT_TYPES:
+        return kind
+    declared = str(raw.get("type") or "").strip().lower()
+    if declared in _INPUT_TYPES:
+        return declared
+    if isinstance(default, bool):
+        return "bool"
+    if isinstance(default, (int, float)):
+        return "number"
+    return "string"
+
+
+def normalise_program_inputs(raw_inputs: Any) -> list[dict[str, Any]]:
+    """Turn a compiled program's input declarations into fields a page can draw.
+
+    The default arrives tagged, and a page that prints the pair into a text box
+    saves ``"b,false"`` instead of a boolean. The engine refuses that with
+    ``OS6019`` and names no field, so the strategy never runs and the reason is
+    invisible on the page. Unwrapping it here means the live run and the
+    backtest are both fed a value of the declared type.
+    """
+    fields: list[dict[str, Any]] = []
+    for raw in raw_inputs if isinstance(raw_inputs, list) else []:
+        if not isinstance(raw, dict):
+            continue
+        key = str(raw.get("key") or raw.get("name") or "").strip()
+        if not key:
+            continue
+        default = raw.get("default")
+        if isinstance(default, (list, tuple)) and len(default) == 2:
+            tag = str(default[0] or "").strip().lower()
+            default = default[1]
+            if tag in _INPUT_TAGS:
+                raw = {**raw, "kind": _INPUT_TAGS[tag]}
+        fields.append(
+            {
+                "key": key,
+                "label": str(raw.get("label") or key),
+                "type": _input_type(raw, default),
+                "default": default,
+                "min": raw.get("min"),
+                "max": raw.get("max"),
+                "step": raw.get("step"),
+                "options": raw.get("options") if isinstance(raw.get("options"), list) else None,
+                "group": str(raw.get("group") or ""),
+                "tooltip": raw.get("tooltip"),
+            }
+        )
+    return fields
+
+
+def _number_value(value: Any) -> float | None:
+    """A finite number from a number or a numeric string, else None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        number = float(value)
+        return number if math.isfinite(number) else None
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        try:
+            number = float(text)
+        except ValueError:
+            return None
+        return number if math.isfinite(number) else None
+    return None
+
+
+def check_inputs_against_program(
+    script_file: str, inputs: dict[str, Any]
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Hold saved values to the declarations in the compiled program.
+
+    Two failures this catches, both of which used to reach the engine and come
+    back as ``OS6019`` with no hint of which field was wrong: a value of the
+    wrong type, and a value outside the range the program declared. The message
+    names the field the way the page labels it, because that is the only name a
+    trader can find on the screen.
+    """
+    program_path = SCRIPTS_DIR / f"{script_file}{PROGRAM_SUFFIX}"
+    try:
+        raw = json.loads(program_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        # A missing or unreadable program is reported where it is required.
+        return inputs, None
+
+    declared = {
+        field["key"]: field
+        for field in normalise_program_inputs(raw.get("inputs") if isinstance(raw, dict) else None)
+    }
+
+    cleaned: dict[str, Any] = {}
+    for key, value in inputs.items():
+        field = declared.get(key)
+        if field is None:
+            return None, (
+                f"{script_file} has no setting called {key!r}. "
+                "Choose the strategy again to load the settings it does have."
+            )
+        label = field.get("label") or key
+        kind = field["type"]
+
+        if kind == "bool":
+            if not isinstance(value, bool):
+                return None, f"{label} is on or off, so it must be true or false."
+            cleaned[key] = value
+            continue
+
+        if kind == "number":
+            number = _number_value(value)
+            if number is None:
+                return None, f"{label} must be a number."
+            low, high = field.get("min"), field.get("max")
+            if isinstance(low, (int, float)) and number < float(low):
+                return None, f"{label} must be at least {low:g}."
+            if isinstance(high, (int, float)) and number > float(high):
+                return None, f"{label} must be at most {high:g}."
+            whole = isinstance(field.get("default"), int) and not isinstance(
+                field.get("default"), bool
+            )
+            if whole and not number.is_integer():
+                return None, f"{label} must be a whole number."
+            cleaned[key] = int(number) if whole else number
+            continue
+
+        text = value if isinstance(value, str) else str(value)
+        if len(text) > MAX_TEXT_LEN:
+            return None, f"{label} is longer than {MAX_TEXT_LEN} characters."
+        cleaned[key] = text
+
+    return cleaned, None
+
+
 def _validate_inputs(raw: Any) -> tuple[dict[str, Any] | None, str | None]:
     if raw is None or raw == "":
         return {}, None
@@ -104,7 +248,9 @@ def _validate_inputs(raw: Any) -> tuple[dict[str, Any] | None, str | None]:
     return cleaned, None
 
 
-def _opt_pos_float(val: Any, name: str, *, max_val: float | None = None) -> tuple[float | None, str | None]:
+def _opt_pos_float(
+    val: Any, name: str, *, max_val: float | None = None
+) -> tuple[float | None, str | None]:
     if val is None or val == "":
         return None, None
     if isinstance(val, bool):
@@ -147,9 +293,15 @@ def validate_config(
     inputs, err = _validate_inputs(cfg.get("script_inputs"))
     if err:
         return None, err
+    if require_script_program:
+        inputs, err = check_inputs_against_program(script_file, inputs or {})
+        if err:
+            return None, err
     cfg["script_inputs"] = inputs
 
-    cfg["strategy_name"] = str(cfg.get("strategy_name") or "nifty_two_options").strip() or "nifty_two_options"
+    cfg["strategy_name"] = (
+        str(cfg.get("strategy_name") or "nifty_two_options").strip() or "nifty_two_options"
+    )
     cfg["underlying"] = "NIFTY"
     cfg["underlying_exchange"] = "NSE_INDEX"
     cfg["option_exchange"] = "NFO"
@@ -221,12 +373,16 @@ def validate_config(
         return None, err
     cfg["option_target_pct"] = tgt_pct
 
-    trail_act, err = _opt_pos_float(cfg.get("option_trail_activate_pct"), "option_trail_activate_pct", max_val=500.0)
+    trail_act, err = _opt_pos_float(
+        cfg.get("option_trail_activate_pct"), "option_trail_activate_pct", max_val=500.0
+    )
     if err:
         return None, err
     cfg["option_trail_activate_pct"] = trail_act
 
-    trail_step, err = _opt_pos_float(cfg.get("option_trail_step_pct"), "option_trail_step_pct", max_val=99.0)
+    trail_step, err = _opt_pos_float(
+        cfg.get("option_trail_step_pct"), "option_trail_step_pct", max_val=99.0
+    )
     if err:
         return None, err
     cfg["option_trail_step_pct"] = trail_step

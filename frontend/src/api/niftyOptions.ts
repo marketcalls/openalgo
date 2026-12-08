@@ -79,8 +79,15 @@ export interface CompiledScriptInput {
   name?: string
   key?: string
   label?: string
-  type?: string
+  type?: 'bool' | 'number' | 'string'
+  kind?: 'bool' | 'number' | 'string'
   default?: unknown
+  min?: number | null
+  max?: number | null
+  step?: number | null
+  options?: unknown[] | null
+  group?: string
+  tooltip?: string | null
 }
 
 export interface CompiledStrategySummary {
