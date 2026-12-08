@@ -1783,6 +1783,8 @@ export interface InboxView {
   rows: InboxLine[]
   /** How many of all the lines are unread. */
   unread: number
+  /** Every chat with an unread line, listed or not. */
+  unread_chats: number[]
 }
 
 /** Which lines to mark read: one, a chat's, or with neither, all. */

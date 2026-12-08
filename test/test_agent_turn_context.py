@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import threading
 import types
+from datetime import date
 from typing import Any
 
 import pytest
@@ -73,6 +74,16 @@ class TestHeld:
         clock.value += turn_context.QUIET_SECONDS + 1
 
         assert turn_context.held(USER, 1, 5, reads).name == "second"
+
+    def test_a_new_day_reads_again_so_notes_kept_until_yesterday_drop_out(self, clock: Any) -> None:
+        reads = Reads("yesterday", "today")
+        turn_context.held(USER, 1, 5, reads, today=date(2026, 12, 7))
+
+        clock.value += 60
+
+        assert turn_context.held(USER, 1, 5, reads, today=date(2026, 12, 8)).name == "today"
+        assert turn_context.held(USER, 1, 5, reads, today=date(2026, 12, 8)).name == "today"
+        assert reads.count == 2
 
     def test_each_chat_and_each_bot_hold_their_own(self, clock: Any) -> None:
         turn_context.held(USER, 1, 5, Reads("chat one"))
