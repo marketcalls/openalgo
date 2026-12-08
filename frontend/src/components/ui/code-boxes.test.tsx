@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it } from 'vitest'
 import { userCodeCharacters } from '@/lib/deviceReturn'
@@ -41,6 +42,47 @@ describe('CodeBoxes', () => {
     fireEvent.change(field, { target: { value: 'bdkf-qrtw' } })
     expect(field).toHaveValue('BDKFQRTW')
     expect(boxes(container)).toEqual(['B', 'D', 'K', 'F', 'Q', 'R', 'T', 'W'])
+  })
+
+  it('never needs the dash: the fifth letter starts the second group, and a typed dash is dropped', async () => {
+    const user = userEvent.setup()
+    const { container } = render(<Field length={8} groupSize={4} />)
+    const field = screen.getByLabelText('Code')
+
+    await user.type(field, 'bdkfq')
+    expect(boxes(container)).toEqual(['B', 'D', 'K', 'F', 'Q', '', '', ''])
+
+    await user.clear(field)
+    await user.type(field, 'bdkf-qrtw')
+    expect(field).toHaveValue('BDKFQRTW')
+  })
+
+  it.each([
+    'BDKF-QRTW',
+    'bdkfqrtw',
+    'BDKF QRTW',
+  ])('a whole code pasted as %s replaces what the boxes held', async (pasted) => {
+    const user = userEvent.setup()
+    const { container } = render(<Field length={8} groupSize={4} />)
+    const field = screen.getByLabelText('Code')
+    await user.type(field, 'bcdfghjm')
+
+    await user.click(field)
+    await user.paste(pasted)
+
+    expect(field).toHaveValue('BDKFQRTW')
+    expect(boxes(container)).toEqual(['B', 'D', 'K', 'F', 'Q', 'R', 'T', 'W'])
+  })
+
+  it('a pasted part of a code goes in where the caret is', async () => {
+    const user = userEvent.setup()
+    render(<Field length={8} groupSize={4} />)
+    const field = screen.getByLabelText('Code')
+    await user.type(field, 'bdkf')
+
+    await user.paste('-qrtw')
+
+    expect(field).toHaveValue('BDKFQRTW')
   })
 
   it('keeps only what the code may hold, and no more than its boxes', () => {
