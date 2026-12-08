@@ -4,6 +4,7 @@ with automatic protocol negotiation (HTTP/2 when available, HTTP/1.1 fallback)
 """
 
 import threading
+from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Optional
 
@@ -73,6 +74,74 @@ def watch_for_unanswered_writes():
         yield lost
     finally:
         _watch.lost = previous
+
+
+#: Phrases brokers put in the body when they refuse a token, matched in lower
+#: case. Many answer a dead token with HTTP 200 or 400 and one of these, as the
+#: plugins handle them: Noren "Session Expired :  Invalid Session Key", Dhan
+#: "Invalid_Authentication", the XTS brokers "Invalid Token".
+_REFUSED_TOKEN_PHRASES = (
+    "tokenexception",
+    "invalid_token",
+    "invalid token",
+    "token expired",
+    "session expired",
+    "invalid session",
+    "invalid access token",
+    "invalid_authentication",
+)
+#: HTTP statuses that refuse a token whatever the body says.
+_REFUSED_TOKEN_STATUSES = frozenset({401, 440})
+_REFUSED_TOKEN_BODY_LIMIT = 64 * 1024
+
+
+@contextmanager
+def watch_for_refused_token() -> Iterator[list[str]]:
+    """Collect broker answers in this thread that refuse the token sent.
+
+    For a caller that must tell a token the broker refused from a check that
+    failed for another reason (a timeout, a rate limit, an outage): the broker
+    plugins turn both into the same empty or error result. Only an HTTP 401 or
+    440, or a body naming the token or session as invalid or expired, counts.
+    A 429, a 5xx and a transport error never do. Outside a watch the response
+    hook reads nothing, so every other request is untouched.
+
+    Yields:
+        list[str]: "host: reason" for each refusal seen.
+    """
+    previous = getattr(_watch, "refused", None)
+    refused: list[str] = []
+    _watch.refused = refused
+    try:
+        yield refused
+    finally:
+        _watch.refused = previous
+
+
+def _refused_token_reason(response: httpx.Response) -> str | None:
+    """Why ``response`` refuses the token it was sent with, or None."""
+    status = response.status_code
+    if status in _REFUSED_TOKEN_STATUSES:
+        return f"status {status}"
+    if status == 429 or status >= 500:
+        return None
+    # read() keeps the body on the response, so the caller still reads it;
+    # a transport error while reading propagates as it would from send().
+    body = response.read()[:_REFUSED_TOKEN_BODY_LIMIT].decode("utf-8", errors="replace").lower()
+    for phrase in _REFUSED_TOKEN_PHRASES:
+        if phrase in body:
+            return phrase
+    return None
+
+
+def _note_refused_token(response: httpx.Response) -> None:
+    """Response hook: record a token refusal for a watch in this thread."""
+    refused = getattr(_watch, "refused", None)
+    if refused is None:
+        return
+    reason = _refused_token_reason(response)
+    if reason is not None:
+        refused.append(f"{response.request.url.host}: {reason}")
 
 
 def request_may_have_been_sent(error: httpx.TransportError) -> bool:
@@ -373,7 +442,10 @@ def _create_http_client() -> httpx.Client:
             # Add verify parameter to handle SSL/TLS issues in standalone mode
             verify=True,  # Can be set to False for debugging SSL issues (not recommended for production)
             # Add event hooks for latency tracking
-            event_hooks={"request": [log_request], "response": [log_response]},
+            event_hooks={
+                "request": [log_request],
+                "response": [log_response, _note_refused_token],
+            },
         )
 
         if is_standalone:
