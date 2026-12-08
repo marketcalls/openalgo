@@ -117,20 +117,6 @@ def is_credential_header(name: str) -> bool:
     return _CREDENTIAL_HEADER.search(str(name)) is not None
 
 
-_CREDENTIAL_HEADER = re.compile(
-    r"authorization|key|token|auth|secret|session|cookie|password|signature|credential",
-    re.IGNORECASE,
-)
-
-
-def is_credential_header(name: str) -> bool:
-    """Whether a header the trader saved is how they sign in to the server, such as ``X-Api-Key``.
-
-    A connector that sends one is never switched to an OAuth sign-in.
-    """
-    return _CREDENTIAL_HEADER.search(str(name)) is not None
-
-
 def is_loopback_host(host: str | None) -> bool:
     """Whether ``host`` names this computer: ``localhost`` or a loopback address."""
     name = str(host or "").strip().strip("[]").lower().rstrip(".")
