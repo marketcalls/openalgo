@@ -19,7 +19,9 @@ fix, live in [docs/releases](releases/).
   values, renews them before they expire, and sends them with every call to
   that connector. If the server refuses to renew, refuses a token it has just
   renewed, or answers a renewal in a way OpenAlgo cannot read, the connector
-  says "Needs sign-in" again.
+  says "Needs sign-in" again. Two calls refused at the same moment share one
+  renewal, and a renewal that fails because the server is busy is simply
+  tried again on the next refusal; neither ends the sign-in.
 - **A sign-in reaches only the addresses it may.** Every address a server's
   sign-in documents name is checked by what it resolves to when OpenAlgo
   connects, and is connected to at that checked address. A connector on the

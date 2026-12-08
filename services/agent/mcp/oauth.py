@@ -204,11 +204,19 @@ class _Flight:
     result: tuple[str | None, str | None] = (None, None)
 
 
+@dataclass(frozen=True)
+class _Renewal:
+    """A renewal a refusal forced: a digest of the access token it issued, and when."""
+
+    issued: str
+    at: float
+
+
 _lock = real_threading.Lock()
 _flows: dict[str, _Flow] = {}
 _starting: dict[str, _Starting] = {}
 _flights: dict[tuple[str, Record], _Flight] = {}
-_renewed_after_refusal: dict[str, float] = {}
+_renewed_after_refusal: dict[str, _Renewal] = {}
 _write_locks = KeyedLocks(name="mcp-oauth")
 
 
@@ -955,11 +963,28 @@ def renewed_token_refused(key: str, url: str, sent: str) -> None:
     )
 
 
-def token_refused(key: str, url: str, sent: str) -> str:
-    """The server refused ``sent`` on a real call (HTTP 401): renew it now, at most once a minute.
+def _digest(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
-    A token refused again within the minute after such a renewal ends the
-    sign-in.
+
+def _just_issued(key: str, token: str) -> bool:
+    """Whether a renewal a refusal forced issued ``token`` within :data:`REFUSED_RENEW_S`."""
+    with _lock:
+        renewal = _renewed_after_refusal.get(key)
+    return (
+        renewal is not None
+        and _now() - renewal.at < REFUSED_RENEW_S
+        and hmac.compare_digest(renewal.issued, _digest(token))
+    )
+
+
+def token_refused(key: str, url: str, sent: str) -> str:
+    """The server refused ``sent`` on a real call (HTTP 401): renew it now.
+
+    Refusals of one token while its renewal runs share that renewal. Only a
+    refusal of the token such a renewal issued within :data:`REFUSED_RENEW_S`
+    ends the sign-in; a renewal that failed for now leaves the next refusal
+    free to renew again.
 
     Returns:
         ``refreshed`` (send again), ``ended`` (sign in again) or ``unknown``.
@@ -969,17 +994,13 @@ def token_refused(key: str, url: str, sent: str) -> str:
         return "ended" if record is not None and record.state == NEEDS_SIGN_IN else "unknown"
     if record.tokens.access != sent:
         return "refreshed"
-    now = _now()
-    with _lock:
-        renewed = _renewed_after_refusal.get(key)
-        again = renewed is not None and now - renewed < REFUSED_RENEW_S
-        if not again:
-            _renewed_after_refusal[key] = now
-    if again:
+    if _just_issued(key, sent):
         renewed_token_refused(key, url, sent)
         return "ended"
-    _, outcome = _renew(key, record, forced=True)
-    if outcome == REFRESHED:
+    token, outcome = _renew(key, record, forced=True)
+    if outcome == REFRESHED and token:
+        with _lock:
+            _renewed_after_refusal[key] = _Renewal(issued=_digest(token), at=_now())
         return "refreshed"
     if outcome in (ENDED, REJECTED):
         return "ended"
