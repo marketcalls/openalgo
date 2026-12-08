@@ -118,6 +118,56 @@ def watch_for_refused_token() -> Iterator[list[str]]:
         _watch.refused = previous
 
 
+class _ReplayStream(httpx.SyncByteStream):
+    """A body whose first chunks were already read: replays them, then the rest."""
+
+    def __init__(
+        self, head: list[bytes], rest: Iterator[bytes], inner: httpx.SyncByteStream
+    ) -> None:
+        self._head = head
+        self._rest = rest
+        self._inner = inner
+
+    def __iter__(self) -> Iterator[bytes]:
+        yield from self._head
+        yield from self._rest
+
+    def close(self) -> None:
+        self._inner.close()
+
+
+def _leading_body(response: httpx.Response) -> bytes | None:
+    """The first bytes of a reply, read without taking them from its caller.
+
+    Only the start of an unencoded body is read, up to the limit, and the
+    response keeps replaying everything that was read, so memory is bounded
+    whatever the length (chunked and HTTP/2 replies declare none) and the
+    plugin still reads the whole body. An encoded body cannot be scanned
+    without decoding all of it, so it is read only when it declares a size
+    within the limit; otherwise it is left alone and is not a refusal.
+    A transport error while reading propagates as it would from send().
+    """
+    if response.headers.get("content-encoding", "identity").lower() != "identity":
+        try:
+            declared = int(response.headers.get("content-length", ""))
+        except ValueError:
+            return None
+        return response.read() if declared <= _REFUSED_TOKEN_BODY_LIMIT else None
+    stream = response.stream
+    if not isinstance(stream, httpx.SyncByteStream):
+        return None
+    rest = iter(stream)
+    head: list[bytes] = []
+    size = 0
+    for chunk in rest:
+        head.append(chunk)
+        size += len(chunk)
+        if size >= _REFUSED_TOKEN_BODY_LIMIT:
+            break
+    response.stream = _ReplayStream(head, rest, stream)
+    return b"".join(head)[:_REFUSED_TOKEN_BODY_LIMIT]
+
+
 def _refused_token_reason(response: httpx.Response) -> str | None:
     """Why ``response`` refuses the token it was sent with, or None."""
     status = response.status_code
@@ -125,18 +175,10 @@ def _refused_token_reason(response: httpx.Response) -> str | None:
         return f"status {status}"
     if status == 429 or status >= 500:
         return None
-    # read() buffers the whole body, and the caller still needs all of it, so
-    # the size is bounded by the declared length first: a refusal is a short
-    # reply, and a body of unknown or larger size is left unread (not a refusal,
-    # so the stored session is kept). A transport error while reading
-    # propagates as it would from send().
-    try:
-        declared = int(response.headers.get("content-length", ""))
-    except ValueError:
+    body = _leading_body(response)
+    if body is None:
         return None
-    if declared > _REFUSED_TOKEN_BODY_LIMIT:
-        return None
-    body = response.read().decode("utf-8", errors="replace").lower()
+    body = body.decode("utf-8", errors="replace").lower()
     for phrase in _REFUSED_TOKEN_PHRASES:
         if phrase in body:
             return phrase

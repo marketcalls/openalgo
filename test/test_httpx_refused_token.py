@@ -115,19 +115,62 @@ def test_outside_a_watch_the_body_is_not_read(broker, client):
     assert refused == ["broker.example: session expired"]
 
 
-@pytest.mark.parametrize("declared", [None, 64 * 1024 + 1])
-def test_a_body_over_the_limit_or_of_unknown_size_is_never_buffered_by_the_watch(
-    broker, client, declared
-):
-    """The watch must not hold a large broker reply in memory for a phrase scan."""
-    outside = _Body("Session Expired")
-    headers = {} if declared is None else {"content-length": str(declared)}
-    broker.append(httpx.Response(200, headers=headers, stream=outside))
+class _Chunks(httpx.SyncByteStream):
+    """A chunked body of many 1 KiB chunks that counts how many were taken."""
+
+    def __init__(self, chunks, tail=b""):
+        self.total = chunks
+        self.tail = tail
+        self.taken = 0
+        self.closed = False
+
+    def __iter__(self):
+        for _ in range(self.total):
+            self.taken += 1
+            yield b"x" * 1024
+        if self.tail:
+            self.taken += 1
+            yield self.tail
+
+    def close(self):
+        self.closed = True
+
+
+def test_a_chunked_body_is_scanned_up_to_the_limit_only_and_stays_whole(broker, client):
+    """No Content-Length (chunked or HTTP/2): the watch takes at most the limit
+    from the wire, and the caller still gets every byte."""
+    body = _Chunks(1000)
+    broker.append(httpx.Response(200, stream=body))
 
     with httpx_client.watch_for_refused_token() as refused:
         with client.stream("GET", "https://broker.example/big") as watched:
-            assert outside.read is False
-            assert watched.read() == b"Session Expired"
+            assert body.taken == 64
+            assert len(watched.read()) == 1000 * 1024
+
+    assert refused == []
+    assert body.closed is True
+
+
+def test_a_session_ended_message_in_a_chunked_reply_is_recorded(broker, client):
+    body = _Chunks(2, tail=b'{"emsg": "Session Expired"}')
+    broker.append(httpx.Response(200, stream=body))
+
+    with httpx_client.watch_for_refused_token() as refused:
+        response = client.get("https://broker.example/chunked")
+
+    assert refused == ["broker.example: session expired"]
+    assert response.content.endswith(b'"Session Expired"}')
+    assert len(response.content) == 2 * 1024 + len(b'{"emsg": "Session Expired"}')
+
+
+def test_an_encoded_body_over_the_declared_limit_is_left_unread(broker, client):
+    body = _Body("Session Expired")
+    headers = {"content-encoding": "gzip", "content-length": str(64 * 1024 + 1)}
+    broker.append(httpx.Response(200, headers=headers, stream=body))
+
+    with httpx_client.watch_for_refused_token() as refused:
+        with client.stream("GET", "https://broker.example/gz"):
+            assert body.read is False
 
     assert refused == []
 
