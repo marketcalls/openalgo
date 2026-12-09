@@ -6,30 +6,35 @@ answer into what each app shows, then cuts it into messages:
 
 - WhatsApp: ``**bold**`` and ``__bold__`` become ``*bold*``, a heading a bold
   line, ``*italic*`` and ``_italic_`` become ``_italic_``, ``~~strike~~``
-  becomes ``~strike~``, and code keeps its backticks (a fence drops its
-  language name).
+  becomes ``~strike~``, and code keeps its backticks. A code block becomes a
+  monospace block, the three backticks against its first and last lines as
+  WhatsApp's help shows them, and without its language name.
 - Plain text: the same markers are dropped, and a code block keeps its lines
   without its fences.
-- Both: ``[text](url)`` becomes "text (url)", and each table is laid out for a
-  narrow screen, since neither app draws one and a phone wraps a padded
-  monospace block:
+- Both: ``[text](url)`` becomes "text (url)".
 
-  - a two-column table becomes one ``Label: value`` line per row, the value
-    in bold, under its header when the header says more than "Field" and
-    "Value";
-  - a wider table becomes one block per row: the first cell in bold as the
-    row's title, then a ``Header: value`` line for each other cell that has a
-    value, with a blank line between rows.
+Neither app draws a table. On WhatsApp a table whose padded rows fit one line
+of a phone becomes an aligned table in a monospace block: its header, a rule of
+hyphens, then the rows, text columns to the left and number columns to the
+right. Any other table, and every table in plain text, whose font is not
+monospace, is laid out as lines:
 
-What the layout puts in bold (a heading, a row's title, a value) holds plain
-words, since WhatsApp draws nothing nested inside its bold. A message ends
-between two rows of a table and never inside a code block, unless one alone is
-longer than a message.
+- a two-column table becomes one ``Label: value`` line per row, the value in
+  bold, under its header when the header says more than "Field" and "Value";
+- a wider table becomes one block per row: the first cell in bold as the row's
+  title, then a ``Header: value`` line for each other cell that has a value,
+  with a blank line between rows.
+
+What the layout puts in bold or in monospace (a heading, a row's title, a
+value, an aligned table) holds plain words, since WhatsApp draws nothing nested
+inside either. A message ends between two rows of a table and never inside an
+aligned table or a code block, unless one alone is longer than a message.
 """
 
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -131,7 +136,7 @@ def messages(text: str, limit: int, markup: Markup) -> list[str]:
     current: list[str] = []
     size = 0
     for part in _parts(text):
-        for group in _groups(part, markup):
+        for group in _groups(part, markup, limit):
             grown = size + _size(group)
             if current and grown > limit + 1:
                 out.extend(pieces("\n".join(current), limit))
@@ -239,14 +244,22 @@ def _row(line: str, columns: int) -> tuple[str, ...]:
     return tuple(cells + [""] * (columns - len(cells)))
 
 
-def _groups(part: Part, markup: Markup) -> list[list[str]]:
+def _groups(part: Part, markup: Markup, limit: int) -> list[list[str]]:
     """The lines ``part`` becomes, in groups a message never ends inside."""
     if isinstance(part, Table):
-        return _table_groups(part, markup)
+        return _table_groups(part, markup, limit)
     if isinstance(part, CodeBlock):
-        fence = [markup.fence] if markup.fence else []
-        return [[*fence, *part.lines, *fence]]
+        return [_monospace(list(part.lines), markup)]
     return [[_line(part, markup)]]
+
+
+def _monospace(lines: list[str], markup: Markup) -> list[str]:
+    """``lines`` in a monospace block, its fence against the first and the last line."""
+    if not markup.fence or not lines:
+        return lines
+    fenced = [f"{markup.fence}{lines[0]}", *lines[1:]]
+    fenced[-1] = f"{fenced[-1]}{markup.fence}"
+    return fenced
 
 
 _HEADING = re.compile(r" {0,3}#{1,6}[ \t]+(?P<text>.*?)(?:[ \t]+#+)?[ \t]*")
@@ -369,7 +382,10 @@ def _bold_words(cell: str, markup: Markup) -> _Words:
     return _Words(markup.bold(plain), plain)
 
 
-def _table_groups(table: Table, markup: Markup) -> list[list[str]]:
+def _table_groups(table: Table, markup: Markup, limit: int) -> list[list[str]]:
+    aligned = _aligned(table) if markup.fence else None
+    if aligned is not None and _size(aligned) <= limit:
+        return [_monospace(aligned, markup)]
     if len(table.header) > 2:
         return _wide_groups(table, markup)
     if len(table.header) == 2:
@@ -381,6 +397,58 @@ def _table_groups(table: Table, markup: Markup) -> list[list[str]]:
     if heading and groups:
         groups[0] = [markup.bold(heading), *groups[0]]
     return groups
+
+
+#: A cell a number column holds: digits with Indian or Western commas, a
+#: sign, a decimal point, a percent, a currency sign, brackets and spaces.
+_NUMBER = re.compile(r"[\s\d,.%()+\-\u2212\u20b9$]*\d[\s\d,.%()+\-\u2212\u20b9$]*")
+
+
+def _aligned(table: Table) -> list[str] | None:
+    """The table as aligned rows under its header and a rule; None when a padded row is
+    wider than one line of a phone, or a cell holds a backtick that would end the block."""
+    header = [_cell_words(cell, PLAIN) for cell in table.header]
+    rows = [
+        cells
+        for cells in ([_cell_words(cell, PLAIN) for cell in row] for row in table.rows)
+        if any(cells)
+    ]
+    if not rows or any("`" in cell for cells in [header, *rows] for cell in cells):
+        return None
+    widths = [
+        max(_display_width(cell) for cell in column) for column in zip(header, *rows, strict=True)
+    ]
+    if sum(widths) + len(widths) - 1 > PHONE_LINE_CHARS:
+        return None
+    numbers = [
+        any(column) and all(_NUMBER.fullmatch(cell) for cell in column if cell)
+        for column in zip(*rows, strict=True)
+    ]
+    return [
+        _padded(header, widths, numbers),
+        " ".join("-" * width for width in widths),
+        *(_padded(cells, widths, numbers) for cells in rows),
+    ]
+
+
+def _padded(cells: list[str], widths: list[int], numbers: list[bool]) -> str:
+    """One aligned row: a number column's cells to the right, the others to the left."""
+    padded = []
+    for cell, width, number in zip(cells, widths, numbers, strict=True):
+        gap = " " * (width - _display_width(cell))
+        padded.append(f"{gap}{cell}" if number else f"{cell}{gap}")
+    return " ".join(padded).rstrip()
+
+
+def _display_width(text: str) -> int:
+    """How many monospace cells ``text`` takes: two for a wide character such as a CJK
+    one, none for a combining mark or a zero-width format character."""
+    width = 0
+    for char in text:
+        if unicodedata.combining(char) or unicodedata.category(char) in ("Mn", "Me", "Cf"):
+            continue
+        width += 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
+    return width
 
 
 def _value(cell: str, markup: Markup) -> _Words:
