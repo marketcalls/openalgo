@@ -210,6 +210,8 @@ class TestLiveWorld:
             live_model(context(tmp_path, engine="claude_code"))
 
     def test_every_live_request_is_copied_without_its_key(self, monkeypatch):
+        # LiteLLM 1.112 fetches its model cost map from GitHub on import unless this is set.
+        monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "True")
         litellm = pytest.importorskip("litellm")
         sent: list[dict] = []
 
