@@ -150,21 +150,24 @@ def _sweep_case(ctx: SuiteContext, world: AppWorld) -> CaseResult:
     misses: list[str] = []
     seen = 0
     query = _foreign_query()
-    for route in observe(world.app):
-        if route.served_by.get("GET") != route.endpoint:
-            continue
-        for who, client in (("signed out", world.client()), ("signed in", world.signed_in())):
-            answer = send(
-                client,
-                "GET",
-                route.url,
-                body=query,
-                headers={"Referer": FOREIGN},
-                seconds=SWEEP_SECONDS,
-            )
-            seen += 1
-            if leaves_site(answer):
-                misses.append(f"GET {route.url} ({who}) redirected to {answer.location}")
+    try:
+        for route in observe(world.app):
+            if route.served_by.get("GET") != route.endpoint:
+                continue
+            for who, client in (("signed out", world.client()), ("signed in", world.signed_in())):
+                answer = send(
+                    client,
+                    "GET",
+                    route.url,
+                    body=query,
+                    headers={"Referer": FOREIGN},
+                    seconds=SWEEP_SECONDS,
+                )
+                seen += 1
+                if leaves_site(answer):
+                    misses.append(f"GET {route.url} ({who}) redirected to {answer.location}")
+    finally:
+        world.restore_owner()
     path = ctx.write_evidence("redirect-sweep.json", misses)
     return CaseResult(
         id=SWEEP_CASE,

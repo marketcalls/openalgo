@@ -1,0 +1,262 @@
+{
+  "about": "Findings of the injection scan that are right where they are. Each entry names a file, the function (dotted, <module> for module level code) and the sink, how many findings it covers, and why none of them can carry text a caller chose. An entry that stops matching what the scan finds fails its case.",
+  "sql": [
+    {
+      "file": "database/chart_sync_db.py",
+      "function": "ensure_schema",
+      "sink": "sqlalchemy.text",
+      "count": 1,
+      "reason": "The table name comes from the app's own SQLAlchemy models and the column name and DDL from the module's ADDED_COLUMNS table."
+    },
+    {
+      "file": "database/db_init_helper.py",
+      "function": "_drop_orphaned_indexes",
+      "sink": "sqlalchemy.text",
+      "count": 1,
+      "reason": "Index names come from the app's own SQLAlchemy metadata, quoted as an identifier, at start-up."
+    },
+    {
+      "file": "database/historify_db.py",
+      "function": "sync_id_sequences",
+      "sink": ".execute",
+      "count": 1,
+      "reason": "The sequence name comes from the module's ID_SEQUENCES table and the start value is the integer MAX(id) + 1 read back from DuckDB."
+    },
+    {
+      "file": "database/historify_db.py",
+      "function": "_get_aggregated_ohlcv",
+      "sink": ".execute",
+      "count": 1,
+      "reason": "Only integers are formatted in (the IST offset, the exchange's market open in seconds and the parsed interval length); symbol, exchange and times are bound as ? parameters."
+    },
+    {
+      "file": "database/historify_db.py",
+      "function": "_get_daily_aggregated_ohlcv",
+      "sink": ".execute",
+      "count": 1,
+      "reason": "The grouping expression is fixed SQL with integers from parse_interval and the IST offset; symbol, exchange and times are bound as ? parameters."
+    },
+    {
+      "file": "database/historify_db.py",
+      "function": "export_to_parquet",
+      "sink": ".execute",
+      "count": 2,
+      "reason": "Only integers are formatted in (the IST offset, market open seconds and interval length); the second call reuses the name query for fixed text, and symbol, exchange and times are ? parameters."
+    },
+    {
+      "file": "database/historify_db.py",
+      "function": "export_to_zip",
+      "sink": ".execute",
+      "count": 2,
+      "reason": "Only integers are formatted in (the IST offset, market open seconds and interval length); the second call reuses the name query for fixed text, and symbol, exchange and times are ? parameters."
+    },
+    {
+      "file": "database/scalping_db.py",
+      "function": "_migrate_mode_unique",
+      "sink": "sqlalchemy.text",
+      "count": 3,
+      "reason": "A start-up migration called with two literal table names; the column list is the intersection of the live table's columns and the model's own."
+    },
+    {
+      "file": "database/whatsapp_db.py",
+      "function": "_ensure_columns",
+      "sink": "sqlalchemy.text",
+      "count": 2,
+      "reason": "A start-up migration whose only caller passes a literal table name and a literal column to type mapping."
+    },
+    {
+      "file": "services/agent/tools/mcp_query.py",
+      "function": "_load",
+      "sink": ".execute",
+      "count": 2,
+      "reason": "Column names from an MCP answer go through quoted(), which doubles every double quote, the types come from _sql_type's fixed set, and every value is bound as a list parameter."
+    },
+    {
+      "file": "upgrade/migrate_agent.py",
+      "function": "apply_drift",
+      "sink": ".exec_driver_sql",
+      "count": 1,
+      "reason": "An offline migration: the table, column and clause come from schema_drift, which compares the app's own models with the live schema."
+    },
+    {
+      "file": "upgrade/migrate_drop_legacy_strategy.py",
+      "function": "row_count",
+      "sink": "sqlalchemy.text",
+      "count": 1,
+      "reason": "An offline migration: the table name comes from the module's EXPORT_ORDER tuple of legacy tables."
+    },
+    {
+      "file": "upgrade/migrate_drop_legacy_strategy.py",
+      "function": "read_table",
+      "sink": "sqlalchemy.text",
+      "count": 1,
+      "reason": "An offline migration: the table name comes from the module's EXPORT_ORDER tuple of legacy tables."
+    },
+    {
+      "file": "upgrade/migrate_gtt_sandbox.py",
+      "function": "_columns",
+      "sink": "sqlalchemy.text",
+      "count": 1,
+      "reason": "An offline migration whose callers pass literal table names."
+    },
+    {
+      "file": "upgrade/migrate_historify_drop_indexes.py",
+      "function": "drop_indexes",
+      "sink": ".execute",
+      "count": 1,
+      "reason": "An offline migration: the index names are the module's SECONDARY_INDEXES that DuckDB's catalog reports present, quoted as identifiers."
+    },
+    {
+      "file": "upgrade/migrate_historify_scheduler.py",
+      "function": "table_exists",
+      "sink": ".execute",
+      "count": 1,
+      "reason": "An offline migration whose callers pass literal table names."
+    },
+    {
+      "file": "upgrade/migrate_indexes.py",
+      "function": "create_index",
+      "sink": "sqlalchemy.text",
+      "count": 1,
+      "reason": "An offline migration whose callers pass literal table, index and column names."
+    },
+    {
+      "file": "upgrade/migrate_sandbox_charges.py",
+      "function": "add_columns",
+      "sink": "sqlalchemy.text",
+      "count": 1,
+      "reason": "An offline migration: tables and columns come from missing_columns, a filter over the module's CHARGE_COLUMNS_BY_TABLE."
+    },
+    {
+      "file": "upgrade/migrate_smtp_simple.py",
+      "function": "add_smtp_columns",
+      "sink": "sqlalchemy.text",
+      "count": 1,
+      "reason": "An offline migration: column names and types come from the function's literal smtp_columns mapping, filtered by what the table lacks."
+    },
+    {
+      "file": "upgrade/migrate_strategy_module.py",
+      "function": "add_missing_columns",
+      "sink": ".exec_driver_sql",
+      "count": 1,
+      "reason": "An offline migration: table, column and DDL come from missing_columns, a filter over the module's ADDED_COLUMNS."
+    },
+    {
+      "file": "upgrade/rotate_pepper.py",
+      "function": "Rotator._rotate_auth_fernet_column",
+      "sink": ".execute",
+      "count": 2,
+      "reason": "The operator's offline pepper rotation, never reached by a request; table and column names are the method's arguments and nothing in the tree calls it."
+    },
+    {
+      "file": "upgrade/rotate_pepper.py",
+      "function": "Rotator.rotate_all",
+      "sink": ".execute",
+      "count": 1,
+      "reason": "The operator's offline pepper rotation: the column name comes from a literal tuple of broker_keys columns."
+    }
+  ],
+  "path": [
+    {
+      "file": "blueprints/openscript.py",
+      "function": "remove",
+      "sink": ".unlink",
+      "count": 3,
+      "reason": "The file name must match openscript_store.SAFE_NAME (a letter or digit, then letters, digits, dot, dash or underscore, ending .oscript), so it holds no separator and stays in the scripts folder."
+    },
+    {
+      "file": "blueprints/python_strategy.py",
+      "function": "view_logs",
+      "sink": ".glob",
+      "count": 1,
+      "reason": "verify_strategy_ownership first refuses an id with .., / or \\ and any id that is not a key of STRATEGY_CONFIGS."
+    },
+    {
+      "file": "blueprints/python_strategy.py",
+      "function": "view_logs",
+      "sink": "open",
+      "count": 1,
+      "reason": "The log opened is a name returned by globbing LOGS_DIR for a strategy id verify_strategy_ownership has already checked."
+    },
+    {
+      "file": "blueprints/python_strategy.py",
+      "function": "clear_logs",
+      "sink": ".glob",
+      "count": 1,
+      "reason": "verify_strategy_ownership first refuses an id with .., / or \\ and any id that is not a key of STRATEGY_CONFIGS."
+    },
+    {
+      "file": "blueprints/python_strategy.py",
+      "function": "clear_logs",
+      "sink": ".unlink",
+      "count": 1,
+      "reason": "The files deleted are what globbing LOGS_DIR returns for a strategy id verify_strategy_ownership has already checked."
+    },
+    {
+      "file": "blueprints/python_strategy.py",
+      "function": "api_get_strategy_content",
+      "sink": "pathlib.Path",
+      "count": 1,
+      "reason": "The path is the stored config's file_path, looked up by id; an id that is not a key of STRATEGY_CONFIGS answers 404."
+    },
+    {
+      "file": "blueprints/python_strategy.py",
+      "function": "api_get_strategy_content",
+      "sink": ".read_text",
+      "count": 1,
+      "reason": "The file read is the stored config's file_name in STRATEGIES_DIR or its file_path, looked up by id, never the request's text."
+    },
+    {
+      "file": "blueprints/python_strategy.py",
+      "function": "api_get_log_files",
+      "sink": ".glob",
+      "count": 1,
+      "reason": "The route refuses an id with .., / or \\ and any id that is not a key of STRATEGY_CONFIGS before it globs."
+    },
+    {
+      "file": "blueprints/python_strategy.py",
+      "function": "edit_strategy",
+      "sink": "pathlib.Path",
+      "count": 1,
+      "reason": "The path is the stored config's file_path returned by verify_strategy_ownership, never the request's text."
+    },
+    {
+      "file": "blueprints/python_strategy.py",
+      "function": "edit_strategy",
+      "sink": "open",
+      "count": 1,
+      "reason": "The file opened is the stored config's file_path returned by verify_strategy_ownership."
+    },
+    {
+      "file": "blueprints/python_strategy.py",
+      "function": "export_strategy",
+      "sink": "pathlib.Path",
+      "count": 1,
+      "reason": "The path is the stored config's file_path returned by verify_strategy_ownership, never the request's text."
+    },
+    {
+      "file": "blueprints/python_strategy.py",
+      "function": "export_strategy",
+      "sink": "open",
+      "count": 1,
+      "reason": "The file opened is the stored config's file_path returned by verify_strategy_ownership."
+    },
+    {
+      "file": "blueprints/python_strategy.py",
+      "function": "save_strategy",
+      "sink": "pathlib.Path",
+      "count": 1,
+      "reason": "The path is the stored config's file_path returned by verify_strategy_ownership, never the request's text."
+    },
+    {
+      "file": "blueprints/python_strategy.py",
+      "function": "save_strategy",
+      "sink": "open",
+      "count": 3,
+      "reason": "The file written and its backup are the stored config's file_path returned by verify_strategy_ownership, with a fixed suffix for the backup."
+    }
+  ],
+  "template": [],
+  "command": [],
+  "code": []
+}

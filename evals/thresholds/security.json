@@ -74,6 +74,61 @@
       "id": "client-ip-ban-refuses-local-and-gateway-addresses",
       "reason": "blueprints/security.py ban_ip refuses only the literals 127.0.0.1, ::1 and localhost, so the Docker gateway, other loopback spellings, private addresses and the admin's own address can be banned.",
       "issue": "#2015"
+    },
+    {
+      "id": "ssrf-flow-http-node-rebinding",
+      "reason": "services/flow_executor_service.py checks the addresses a name resolves to, then httpx resolves the name again on connect, so a name that answers public then 127.0.0.1 reaches loopback and its answer comes back in the node's result.",
+      "issue": "no issue yet: found by this suite"
+    },
+    {
+      "id": "ssrf-flow-http-node-refuses-internal",
+      "reason": "The Flow HTTP node refuses a list of address flags (private, loopback, link-local, reserved, multicast, unspecified), which lets 100.64.0.0/10 through, Alibaba Cloud metadata at 100.100.100.200 included.",
+      "issue": "no issue yet: found by this suite"
+    },
+    {
+      "id": "ssrf-model-base-url-refuses-metadata",
+      "reason": "blueprints/agent.py _is_metadata_host only recognises hosts ipaddress parses, so numeric, IDN, NAT64 and 6to4 notations of 169.254.169.254 pass, and its list lacks 169.254.170.2 and 100.100.100.200.",
+      "issue": "no issue yet: found by this suite"
+    },
+    {
+      "id": "ssrf-mcp-connector-url-refuses-metadata",
+      "reason": "The MCP connector address goes through the same notation-blind metadata guard as the model base URL.",
+      "issue": "no issue yet: found by this suite"
+    },
+    {
+      "id": "injection-sql-metacharacters-no-server-error",
+      "reason": "blueprints/search.py float(strike_min) and float(strike_max) and blueprints/log.py int(page) raise on text, so a quote or SQL keyword in those filters answers a server error instead of a 400; nothing is injected.",
+      "issue": "no issue yet: found by this suite"
+    },
+    {
+      "id": "secrets-log-redaction-misses-jkey",
+      "reason": "No pattern in utils/logging.py covers jKey, so a Noren jData=...&jKey= body logs the session token.",
+      "issue": "668"
+    },
+    {
+      "id": "secrets-log-redaction-misses-token-pair",
+      "reason": "Zerodha's Authorization: token api_key:access_token keeps the pair, because the pattern stops at the space after token.",
+      "issue": "1854"
+    },
+    {
+      "id": "secrets-log-redaction-misses-enctoken",
+      "reason": "Authorization: enctoken X masks the word enctoken and logs the token after it.",
+      "issue": "1854"
+    },
+    {
+      "id": "secrets-log-redaction-misses-broker-names",
+      "reason": "utils/logging.py masks a value only after its own listed names followed by : or =, so 33 broker credential names (pwd, pin, mpin, otp, totp, secretKey, session_id, sid, jwt, vendorCode, X-PrivateKey and others) keep their values in every log form.",
+      "issue": "1853, 1854"
+    },
+    {
+      "id": "secrets-env-older-sample-values-replaced",
+      "reason": "utils/env_check.py COMPROMISED_PEPPERS lacks the first published sample pepper, which is 54 characters, so the 32-character floor does not stop it either.",
+      "issue": "1018"
+    },
+    {
+      "id": "secrets-key-bearing-responses-no-store",
+      "reason": "None of the 18 answers that carry a key or token (the MCP OAuth token and client registration answers, /apikey, the session status, profile and flow webhook answers) sends Cache-Control: no-store, which RFC 6749 section 5.1 requires for tokens.",
+      "issue": "1850"
     }
   ]
 }

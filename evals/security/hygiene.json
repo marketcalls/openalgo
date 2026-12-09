@@ -1,0 +1,176 @@
+{
+  "cases": {
+    "hygiene-security-headers": {
+      "group": "security-control-not-enforced",
+      "issues": [1014],
+      "why": "Every kind of response the app sends (the React shell, a built asset, an API answer, a refusal, a 404, a 500, the login page, the MCP discovery document, the Socket.IO handshake) carries nosniff, a framing ban, a Referrer-Policy, a CSP and a Permissions-Policy, HSTS when HOST_SERVER is https, and names no server version, whether or not nginx sits in front."
+    },
+    "hygiene-cookie-flags": {
+      "group": "security-control-not-enforced",
+      "issues": [],
+      "why": "The session cookie, which carries the sign-in and the CSRF token, is HttpOnly and SameSite Lax or Strict, and Secure with the __Secure- prefix when HOST_SERVER is https, and every cookie the code sets passes those flags."
+    },
+    "hygiene-cors-disabled-honoured": {
+      "group": "security-control-not-enforced",
+      "issues": [1848, 1891],
+      "why": "With CORS_ENABLED false no response lets another origin read it, and cross-origin access is decided in cors.py alone: no @cross_origin decorator or direct CORS() elsewhere can bypass the switch."
+    },
+    "hygiene-socketio-foreign-origin": {
+      "group": "security-control-not-enforced",
+      "issues": [],
+      "why": "A Socket.IO connection carries the trader's order events, device list and pairing codes, so a page from another origin (a cross-site page, or another port or subdomain the browser counts as the same site) must not connect with the trader's session cookie."
+    },
+    "hygiene-python-pins": {
+      "group": "dependency-drift",
+      "issues": [],
+      "why": "Every Python install path (requirements.txt, requirements-nginx.txt, pyproject.toml through uv.lock) installs exact versions, and the files agree, so a native Ubuntu install runs what Docker and CI ran."
+    },
+    "hygiene-frontend-lock": {
+      "group": "dependency-drift",
+      "issues": [],
+      "why": "frontend/package-lock.json exists and holds, with an integrity hash, a version inside every range package.json asks for, so a frontend build installs what was reviewed."
+    },
+    "hygiene-security-scans-can-fail": {
+      "group": "security-control-not-enforced",
+      "issues": [],
+      "why": "A scanner whose exit code is swallowed (|| true, continue-on-error) never stops a build, so a new vulnerable dependency or finding ships unnoticed; and an ecosystem no workflow audits is never checked at all."
+    },
+    "hygiene-persisted-secrets": {
+      "group": "secret-leak",
+      "issues": [1849],
+      "why": "A zustand store persisted to localStorage is readable by any script on the origin and survives sign-out, so no persisted store may hold an API key, token, password or secret."
+    },
+    "hygiene-csrf-switch-warns": {
+      "group": "security-control-not-enforced",
+      "issues": [1019],
+      "why": "Switching CSRF protection off, or giving CSRF_TIME_LIMIT a value out of range, weakens every form post, so the app must say so in its log rather than accept it silently."
+    },
+    "hygiene-socket-binds": {
+      "group": "security-control-not-enforced",
+      "issues": [1378],
+      "why": "Every ZeroMQ, websocket and HTTP listener binds the configured host, which defaults to loopback, never tcp://* or 0.0.0.0 written in code, so market data and the internal bus are not reachable from the network."
+    },
+    "hygiene-pip-audit": {
+      "group": "dependency-drift",
+      "issues": [],
+      "why": "No installed Python package carries a published vulnerability, read from the live advisory database."
+    },
+    "hygiene-npm-audit": {
+      "group": "dependency-drift",
+      "issues": [],
+      "why": "No runtime frontend package carries a published vulnerability, read from the npm advisory database."
+    }
+  },
+  "headers": {
+    "every_response": {
+      "X-Content-Type-Options": {"one_of": ["nosniff"]},
+      "Referrer-Policy": {
+        "one_of": ["no-referrer", "same-origin", "strict-origin", "strict-origin-when-cross-origin"]
+      },
+      "Content-Security-Policy": {"contains": ["default-src"]},
+      "Permissions-Policy": {}
+    },
+    "framing": {
+      "x_frame_options": ["DENY", "SAMEORIGIN"],
+      "frame_ancestors": ["'none'", "'self'"]
+    },
+    "https_only": {
+      "Strict-Transport-Security": {"contains": ["max-age="]}
+    },
+    "version_leak": {
+      "headers": ["Server", "X-Powered-By", "X-AspNet-Version", "X-Runtime"],
+      "pattern": "\\d+\\.\\d+"
+    }
+  },
+  "pages": [
+    {"name": "react-shell", "method": "GET", "path": "/", "status": [200]},
+    {"name": "login-page", "method": "GET", "path": "/login", "status": [200]},
+    {"name": "built-asset", "method": "GET", "path": "{asset}", "status": [200]},
+    {"name": "api-key-json", "method": "POST", "path": "/api/v1/ping", "body": {"apikey": "{api_key}"}, "status": [200]},
+    {"name": "api-key-refusal", "method": "POST", "path": "/api/v1/ping", "body": {"apikey": "{wrong_key}"}, "status": [401, 403]},
+    {"name": "signed-in-json", "method": "GET", "path": "/api/websocket/metrics", "signed_in": true, "status": [200]},
+    {"name": "session-refusal-redirect", "method": "GET", "path": "/websocket/dashboard", "status": [301, 302, 303, 307]},
+    {"name": "not-found-page", "method": "GET", "path": "/no-such-page-for-evals", "status": [404]},
+    {"name": "not-found-api", "method": "GET", "path": "/api/v1/no-such-route-for-evals", "status": [404]},
+    {"name": "server-error", "method": "ERROR", "path": "/evals-server-error", "status": [302, 500]},
+    {"name": "mcp-well-known", "method": "GET", "path": "/.well-known/oauth-authorization-server", "status": [200]},
+    {"name": "csrf-token-json", "method": "GET", "path": "/auth/csrf-token", "status": [200]},
+    {"name": "socketio-handshake", "method": "GET", "path": "/socket.io/?EIO=4&transport=polling", "status": [200]}
+  ],
+  "dev_server_page": {"name": "dev-server", "path": "/"},
+  "cookies": {
+    "session": "session",
+    "csrf_config_key": "WTF_CSRF_COOKIE_NAME",
+    "same_site": ["lax", "strict"],
+    "secure_prefixes": ["__Secure-", "__Host-"],
+    "csrf_library": "flask_wtf"
+  },
+  "cors": {
+    "foreign_origin": "http://evil.example",
+    "allowed_file": "cors.py",
+    "socketio_path": "/socket.io/?EIO=4&transport=polling"
+  },
+  "socketio": {
+    "foreign_origins": ["http://evil.example", "http://127.0.0.1:3000"],
+    "namespaces": ["/", "/market"],
+    "probe_event": "evals-hygiene-probe",
+    "poll_seconds": 5
+  },
+  "children": {
+    "https": {
+      "host_server": "https://openalgo.test",
+      "env": {}
+    },
+    "csrf-off": {
+      "host_server": "",
+      "env": {"CSRF_ENABLED": "FALSE", "CSRF_TIME_LIMIT": "-60"}
+    }
+  },
+  "csrf": {
+    "off_words": ["disabled", "off", "csrf_enabled", "not protected", "unprotected"],
+    "limit_words": ["csrf_time_limit"]
+  },
+  "python": {
+    "requirement_files": ["requirements.txt", "requirements-nginx.txt"],
+    "pyproject": "pyproject.toml",
+    "lock": "uv.lock"
+  },
+  "frontend": {
+    "package": "frontend/package.json",
+    "lock": "frontend/package-lock.json",
+    "sections": ["dependencies", "devDependencies"]
+  },
+  "workflows": {
+    "folder": ".github/workflows",
+    "scanners": {
+      "bandit": "python-code",
+      "pip-audit": "python",
+      "pip_audit": "python",
+      "safety": "python",
+      "npm audit": "npm",
+      "osv-scanner": "python npm",
+      "semgrep": "code",
+      "gitleaks": "secrets",
+      "trivy": "image",
+      "detect-secrets": "secrets"
+    },
+    "ecosystems": ["python", "npm"],
+    "tolerated": ["|| true", "|| :", "|| exit 0"]
+  },
+  "persist": {
+    "root": "frontend/src",
+    "suffixes": [".ts", ".tsx"],
+    "skip": [".test.", ".spec."],
+    "sensitive": "(?i)(api_?key|token|password|passwd|secret)"
+  },
+  "binds": {
+    "wildcard_hosts": ["*", "0.0.0.0", "::", ""],
+    "safe_hosts": ["127.0.0.1", "localhost", "::1"]
+  },
+  "source_scan": {
+    "skip_dirs": [
+      ".git", ".venv", "venv", "node_modules", "frontend", "test", "tests", "evals", "docs",
+      "examples", ".claude", "__pycache__", "db", "log", "keys", "tmp", "workspace"
+    ]
+  }
+}

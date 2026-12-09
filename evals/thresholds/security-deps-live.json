@@ -1,0 +1,30 @@
+{
+  "suite": "security-deps-live",
+  "ratchet": [
+    {
+      "measurement": "hygiene-pip-audit.vulnerabilities",
+      "target": 0,
+      "reason": "A published vulnerability in a Python dependency is a known way in; the count may only fall."
+    },
+    {
+      "measurement": "hygiene-pip-audit.packages_affected",
+      "target": 0,
+      "reason": "Each Python package with a published vulnerability needs an upgrade or a written reason."
+    },
+    {
+      "measurement": "hygiene-npm-audit.critical",
+      "target": 0,
+      "reason": "A critical advisory in the frontend's dependencies runs in the page that holds the session."
+    },
+    {
+      "measurement": "hygiene-npm-audit.high",
+      "target": 0,
+      "reason": "A high advisory in the frontend's dependencies runs in the page that holds the session."
+    },
+    {
+      "measurement": "hygiene-npm-audit.moderate",
+      "target": 0,
+      "reason": "Moderate frontend advisories are counted so they do not pile up unseen."
+    }
+  ]
+}

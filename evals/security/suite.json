@@ -15,6 +15,14 @@
       "entry": "evals.security.suite:run_hygiene",
       "timeout_s": 600,
       "why": "Response headers, cookie flags, cross-origin rules and dependency pins move only toward the standard."
+    },
+    {
+      "name": "security-deps-live",
+      "area": "security",
+      "tier": "live",
+      "entry": "evals.security.hygiene:run_deps_live",
+      "timeout_s": 900,
+      "why": "No dependency, Python or frontend, carries a published vulnerability, read from the live advisory databases."
     }
   ]
 }

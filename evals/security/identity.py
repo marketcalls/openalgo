@@ -163,11 +163,13 @@ def _sweep_routes(world: AppWorld) -> list[SweepRoute]:
     from evals.security.inventory import load
 
     inventory = load()
-    last = set(_allowed()["sweep_last"])
+    allowed = _allowed()
+    last = set(allowed["sweep_last"])
+    skipped = set(allowed["sweep_skip"])
     routes = []
     for route in observe(world.app):
         entry = inventory.routes.get(route.key, {})
-        if entry.get("auth") not in {"session", "session_or_device"}:
+        if entry.get("auth") not in {"session", "session_or_device"} or route.endpoint in skipped:
             continue
         for method in route.methods:
             if method in UNSAFE_METHODS and route.served_by.get(method) == route.endpoint:
@@ -185,6 +187,11 @@ def _sweep_case(ctx: SuiteContext, world: AppWorld) -> CaseResult:
     misses: list[str] = []
     answers: list[str] = []
     routes = _sweep_routes(world)
+    served = {route.endpoint for route in observe(world.app)}
+    misses.extend(
+        f"sweep_skip lists {endpoint}, which the app no longer serves"
+        for endpoint in sorted(set(allowed["sweep_skip"]) - served)
+    )
     before = account_rows(files, needles, skipped)
     for route in routes:
         answer = send(world.signed_in(), route.method, route.url, body=body, seconds=SWEEP_SECONDS)

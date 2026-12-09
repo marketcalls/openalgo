@@ -18,6 +18,7 @@ import os
 import re
 import secrets
 import socket
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -65,6 +66,13 @@ class AppWorld:
             cookie["login_time"] = datetime.now(IST).isoformat()
             cookie["broker"] = "zerodha"
         return client
+
+    def restore_owner(self) -> None:
+        """Give the owner back the API key and broker session a sweep may have revoked (a GET logout revokes both)."""
+        from database.auth_db import upsert_api_key, upsert_auth
+
+        upsert_api_key(USER, self.api_key)
+        upsert_auth(USER, self.broker_token, "zerodha")
 
 
 def sample_rate_limits(path: Path = SAMPLE_ENV) -> dict[str, str]:
@@ -177,6 +185,7 @@ def build(root: Path, host_server: str = "") -> AppWorld:
     """
     root.mkdir(parents=True, exist_ok=True)
     os.environ.update(app_environment(root, host_server))
+    _without_native_network_clients()
     namespace: dict[str, Any] = {"__name__": "openalgo_app_for_evals", "__file__": str(APP_PY)}
     body = _app_module_body(APP_PY.read_text(encoding="utf-8"))
     exec(compile(ast.Module(body=body, type_ignores=[]), str(APP_PY), "exec"), namespace)  # noqa: S102  # app.py itself, minus its start-up side effects
@@ -188,6 +197,18 @@ def build(root: Path, host_server: str = "") -> AppWorld:
     api_key, broker_token = _owner_with_key()
     _one_listed_symbol()
     return AppWorld(app=app, namespace=namespace, api_key=api_key, broker_token=broker_token)
+
+
+#: Python packages whose network code is native, so the network guard, which
+#: closes Python's sockets, cannot see what they reach: wars (the WhatsApp
+#: client, in Rust) connects to WhatsApp's servers when pairing starts.
+NATIVE_NETWORK_CLIENTS = ("wars",)
+
+
+def _without_native_network_clients() -> None:
+    """Make each native client fail to import, as on an install without it, so no route can start one."""
+    for name in NATIVE_NETWORK_CLIENTS:
+        sys.modules[name] = None  # type: ignore[assignment]  # None in sys.modules makes import raise ImportError
 
 
 def _one_listed_symbol() -> None:

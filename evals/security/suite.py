@@ -40,31 +40,37 @@ class World:
 CaseSource = Callable[[SuiteContext, World], list[CaseResult]]
 
 
-def _network_case(guard: NetworkGuard | None) -> CaseResult:
-    blocked = [] if guard is None else list(guard.blocked)
+def _network_case(attempts: Sequence[tuple[str, str]]) -> CaseResult:
+    """Each outside connection or lookup the guard refused, with the case source that made it."""
     return CaseResult(
         id=NETWORK_CASE,
-        passed=not blocked,
+        passed=not attempts,
         why="A hermetic security run reaches nothing beyond loopback, so every verdict is about this checkout alone.",
         group="hermetic",
-        misses=[f"tried to reach {what}" for what in blocked[:20]],
-        evidence=f"{len(blocked)} outside connections or lookups refused",
+        misses=[f"{source} tried to reach {what}" for source, what in attempts[:20]],
+        evidence=f"{len(attempts)} outside connections or lookups refused",
     )
+
+
+def _blocked(guard: NetworkGuard | None) -> list[str]:
+    return [] if guard is None else [str(what) for what in guard.blocked]
 
 
 def _run(ctx: SuiteContext, sources: Sequence[CaseSource]) -> SuiteResult:
     started = time.monotonic()
     world = World(root=ctx.root, guard=prepare(ctx.root))
     cases: list[CaseResult] = []
+    attempts: list[tuple[str, str]] = []
     for source in sources:
         begun = time.monotonic()
+        name = source.__module__.rpartition(".")[2]
+        already = len(_blocked(world.guard))
         found = source(ctx, world)
-        ctx.say(
-            f"{source.__module__.rpartition('.')[2]}: {len(found)} cases in {time.monotonic() - begun:.1f}s"
-        )
+        ctx.say(f"{name}: {len(found)} cases in {time.monotonic() - begun:.1f}s")
         cases.extend(found)
+        attempts.extend((name, what) for what in _blocked(world.guard)[already:])
     if ctx.wants(NETWORK_CASE):
-        cases.append(_network_case(world.guard))
+        cases.append(_network_case(attempts))
     return SuiteResult(
         ctx.suite,
         ctx.area,
