@@ -109,6 +109,10 @@ def test_option_buying_and_spot_drift_exit(tmp_path, monkeypatch):
 def test_startup_reconcile_clears_flat_position(tmp_path):
     state_file = tmp_path / "state.json"
     client = MagicMock()
+    client.analyzerstatus.return_value = {
+        "status": "success",
+        "data": {"analyze_mode": False, "mode": "live"},
+    }
     client.positionbook.return_value = {"status": "success", "data": []}
 
     ctrl = OptionExecutionController(client, state_path=state_file)
@@ -546,3 +550,160 @@ def test_eod_refuses_to_stamp_when_the_books_cannot_be_read(tmp_path, monkeypatc
 
     assert ctrl.state["eod_squared_off_date"] is None
     assert client.placeorder.call_count == 0
+
+
+def _mode(answer: str) -> dict:
+    """An analyzer answer, in the shape the platform returns."""
+    return {
+        "status": "success",
+        "data": {"analyze_mode": answer == "analyze", "mode": answer},
+    }
+
+
+def test_a_mode_flip_before_an_exit_sends_nothing_and_keeps_the_leg(tmp_path):
+    """The platform's toggle is asked before an exit, not discovered after it.
+
+    An operator switching to Analyze while a Live leg is open used to send the
+    next SELL to the sandbox, where it filled and reported success, so the run
+    closed the leg in its own state while the broker still held it.
+    """
+    client = MagicMock()
+    client.placeorder.return_value = {"status": "success", "orderid": "ORD-1"}
+    client.orderstatus.return_value = {
+        "status": "success",
+        "data": {"order_status": "complete", "average_price": 131.0},
+    }
+    client.quotes.return_value = {"status": "success", "data": {"ltp": 131.0}}
+    client.analyzerstatus.side_effect = [_mode("analyze"), _mode("live")]
+
+    ctrl = OptionExecutionController(client, state_path=tmp_path / "state.json")
+    cfg = _trade_cfg()
+    _open_a_leg(ctrl, cfg)
+    ctrl.state["mode"] = "live"
+    ctrl._save()
+
+    assert ctrl.exit_active_leg("OPTION_SL", cfg) is False
+    assert client.placeorder.call_count == 0
+    assert ctrl.state["active_leg"] is not None
+    assert ctrl.state["halted_code"] == "mode"
+    assert "Analyze" in ctrl.state["halted_reason"]
+
+    # The platform is put back; the stop is sent and the leg is closed.
+    assert ctrl.exit_active_leg("OPTION_SL", cfg) is True
+    assert client.placeorder.call_count == 1
+    assert ctrl.state["active_leg"] is None
+    assert ctrl.state["halted_reason"] is None
+
+
+def test_an_exit_that_lands_in_another_destination_is_never_finalised(tmp_path):
+    """A sell that answers Analyze did not close a Live leg.
+
+    The check before sending narrows the window, but the toggle can still flip
+    between the check and the order. The platform's answer is the evidence, and
+    an order at the other destination must not be polled as this leg's exit.
+    """
+    client = MagicMock()
+    client.analyzerstatus.return_value = _mode("live")
+    client.placeorder.return_value = {"status": "success", "orderid": "SB-1", "mode": "analyze"}
+    client.orderstatus.return_value = {
+        "status": "success",
+        "data": {"order_status": "complete", "average_price": 99.0},
+    }
+    client.quotes.return_value = {"status": "success", "data": {"ltp": 131.0}}
+
+    ctrl = OptionExecutionController(client, state_path=tmp_path / "state.json")
+    cfg = _trade_cfg()
+    _open_a_leg(ctrl, cfg)
+    ctrl.state["mode"] = "live"
+    ctrl._save()
+
+    assert ctrl.exit_active_leg("OPTION_SL", cfg) is False
+    assert ctrl.state["active_leg"] is not None
+    assert ctrl.state["pending_exit"] is None
+    assert ctrl.state["halted_code"] == "mode"
+    assert ctrl.state["realized_pnl_today"] == 0.0
+
+    assert ctrl.resolve_pending(cfg) is True
+    assert ctrl.state["active_leg"] is not None
+    assert client.orderstatus.call_count == 0
+
+
+def test_a_flat_run_follows_a_mode_change_instead_of_stopping(tmp_path, monkeypatch):
+    """Nothing open at the old destination means nothing can be stranded."""
+    monkeypatch.setattr(
+        "openscript_host.nifty_options_runner._in_hhmm_window", lambda *_a, **_k: True
+    )
+    monkeypatch.setattr("openscript_host.nifty_options_runner._past_hhmm", lambda *_a, **_k: False)
+
+    client = MagicMock()
+    client.analyzerstatus.return_value = _mode("analyze")
+    client.placeorder.return_value = {"status": "success", "orderid": "SB-2", "mode": "analyze"}
+    client.orderstatus.return_value = {
+        "status": "success",
+        "data": {"order_status": "complete", "average_price": 118.5},
+    }
+    client.quotes.return_value = {"status": "success", "data": {"ltp": 118.5}}
+    client.expiry.return_value = {"status": "success", "data": ["08-DEC-26", "15-DEC-26"]}
+    client.optionsymbol.return_value = {
+        "status": "success",
+        "symbol": "NIFTY08DEC2625600CE",
+        "exchange": "NFO",
+        "lotsize": 65,
+    }
+
+    ctrl = OptionExecutionController(client, state_path=tmp_path / "state.json")
+    cfg = _trade_cfg()
+    ctrl.state["mode"] = "live"
+    ctrl._save()
+
+    assert ctrl.enter_option_leg("CE", cfg, 1796630100000) is True
+    assert client.placeorder.call_count == 1
+    assert ctrl.state["mode"] == "analyze"
+    assert ctrl.state["halted_reason"] is None
+
+
+def test_startup_keeps_a_live_leg_when_the_platform_is_on_analyze(tmp_path):
+    """Analyze answers from the sandbox's book; it cannot prove a Live leg is gone."""
+    client = MagicMock()
+    client.analyzerstatus.return_value = _mode("analyze")
+    client.positionbook.return_value = {"status": "success", "data": []}
+
+    ctrl = OptionExecutionController(client, state_path=tmp_path / "state.json")
+    _open_a_leg(ctrl, _trade_cfg())
+    ctrl.state["mode"] = "live"
+    ctrl._save()
+
+    ctrl.reconcile_startup()
+
+    assert ctrl.state["active_leg"] is not None
+    assert ctrl.state["halted_code"] == "mode"
+    assert "Analyze" in ctrl.state["halted_reason"]
+    assert client.positionbook.call_count == 0
+
+
+def test_a_status_read_is_not_settled_from_the_other_mode_s_book(tmp_path):
+    """The sandbox saying flat is not evidence about a Live leg."""
+    client = MagicMock()
+    client.placeorder.return_value = {"status": "success", "orderid": "ORD-6"}
+    client.orderstatus.side_effect = RuntimeError("status unavailable")
+    client.positionbook.return_value = {"status": "success", "data": []}
+    client.quotes.return_value = {"status": "success", "data": {"ltp": 131.0}}
+    client.analyzerstatus.side_effect = [_mode("live"), _mode("analyze"), _mode("live")]
+
+    ctrl = OptionExecutionController(client, state_path=tmp_path / "state.json")
+    cfg = _trade_cfg()
+    _open_a_leg(ctrl, cfg)
+    ctrl.state["mode"] = "live"
+    ctrl._save()
+
+    # Sent while Live, but the platform flipped before the books could be read.
+    assert ctrl.exit_active_leg("OPTION_SL", cfg) is False
+    assert ctrl.state["active_leg"] is not None
+    assert ctrl.state["pending_exit"] is not None
+    assert ctrl.state["halted_code"] == "mode"
+    assert client.positionbook.call_count == 0
+
+    # Put back on Live: the flat book is now this leg's book, and settles it.
+    assert ctrl.resolve_pending(cfg) is True
+    assert ctrl.state["active_leg"] is None
+    assert ctrl.state["pending_exit"] is None

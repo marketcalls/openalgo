@@ -39,7 +39,6 @@ def today_ist_str() -> str:
 def default_state() -> dict[str, Any]:
     return {
         "trade_date": today_ist_str(),
-        "mode": None,
         "active_leg": None,
         # An order that was accepted but whose fill is not yet confirmed. It is
         # kept so the next tick can settle it, and so no second order is sent
@@ -50,6 +49,11 @@ def default_state() -> dict[str, Any]:
         "realized_pnl_today": 0.0,
         "last_bar_time": None,
         "eod_squared_off_date": None,
+        # Where this run's orders actually went ("live" or "analyze"), learned
+        # from the platform's own answer. It is the destination the open leg
+        # lives at, so a later mode change is measured against it.
+        "mode": None,
+        "halted_code": None,
         "halted_reason": None,
         "last_signal": None,
         "updated_at": None,
@@ -90,6 +94,11 @@ def roll_day_if_needed(state: dict[str, Any], today_str: str | None = None) -> d
     updated["realized_pnl_today"] = 0.0
     updated["eod_squared_off_date"] = None
     updated["halted_reason"] = None
+    updated["halted_code"] = None
+    # The destination describes where an open leg lives. A new day with no leg
+    # carries nothing over, so the run learns the platform's mode again.
+    if not updated.get("active_leg"):
+        updated["mode"] = None
     return updated
 
 

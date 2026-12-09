@@ -256,9 +256,147 @@ class OptionExecutionController:
         else:
             self.state = write_state(self.state)
 
+    def _platform_mode(self) -> str | None:
+        """Where the platform is sending orders right now, or None if unreadable.
+
+        The platform reads its analyzer toggle per order, not per run, so this
+        is asked before an order goes out as well as taken from the answer
+        afterwards. ``None`` is "could not be read", never a guess.
+        """
+        try:
+            res = self.client.analyzerstatus()
+        except Exception:
+            return None
+        if not isinstance(res, dict) or res.get("status") != "success":
+            return None
+        data = res.get("data")
+        if not isinstance(data, dict):
+            return None
+        if "analyze_mode" in data:
+            return "analyze" if data.get("analyze_mode") else "live"
+        mode = str(data.get("mode") or "").lower()
+        if mode in ("live", "analyze"):
+            return mode
+        return None
+
+    @staticmethod
+    def _mode_label(mode: str) -> str:
+        return "Live" if mode == "live" else "Analyze"
+
+    def _halt_mode(self, message: str) -> None:
+        """Stop trading on a mode mismatch, saying it once rather than every tick."""
+        if self.state.get("halted_code") == "mode" and self.state.get("halted_reason") == message:
+            return
+        self.state["halted_code"] = "mode"
+        self.state["halted_reason"] = message
+        self._save()
+        say(f"HALTED: {message}")
+
+    def _note_mode_restored(self) -> None:
+        if self.state.get("halted_code") != "mode":
+            return
+        self.state["halted_code"] = None
+        self.state["halted_reason"] = None
+        self._save()
+        say("The platform is back on this run's destination; the run resumes managing its position.")
+
+    def _books_match_run(self) -> bool:
+        """Whether the platform's books describe this run's destination.
+
+        In Analyze mode the platform answers position and order reads from the
+        sandbox's books, so they are not evidence about a leg opened in Live
+        mode (or the other way round). A caller that would act on them must ask
+        this first.
+        """
+        run_mode = self.state.get("mode")
+        if run_mode is None:
+            return True
+        now = self._platform_mode()
+        if now is None or now == run_mode:
+            return True
+        self._halt_mode(
+            f"The platform is now in {self._mode_label(now)} mode, so its books are not the ones this "
+            f"run's {self._mode_label(run_mode)} position is in. The order's outcome cannot be read from "
+            "them; switch the platform back and the run will settle it."
+        )
+        return False
+
+    def _destination_allowed(self, holding: bool) -> bool:
+        """Whether the platform is still pointed where this run trades.
+
+        Read before an order goes out, so a mode flipped while the run was idle
+        cannot turn its exit into a sandbox order that reports success. A run
+        that is holding nothing simply follows the platform, as upstream's
+        runner does: there is nothing open at the earlier destination to strand.
+        """
+        run_mode = self.state.get("mode")
+        if run_mode is None:
+            return True
+        now = self._platform_mode()
+        if now is None or now == run_mode:
+            if now == run_mode:
+                self._note_mode_restored()
+            return True
+        if not holding:
+            self.state["mode"] = now
+            self._note_mode_restored()
+            self._save()
+            say(
+                f"The platform's mode changed to {self._mode_label(now)} while this run was flat; "
+                "it now sends there."
+            )
+            return True
+        symbol = (self.state.get("active_leg") or {}).get("symbol") or "the option leg"
+        if run_mode == "live":
+            self._halt_mode(
+                f"The platform is set to Analyze, but {symbol} was bought in Live mode. No exit will be "
+                "sent there. Switch the platform back to Live and the runner will manage it, or close "
+                "the position from Positions."
+            )
+        else:
+            self._halt_mode(
+                f"The platform is set to Live, but {symbol} was opened in Analyze mode. An exit sent now "
+                "would be a real order for a position that does not exist at the broker. Switch the "
+                "platform back to Analyze."
+            )
+        return False
+
     def reconcile_startup(self) -> None:
         leg = self.state.get("active_leg")
+        run_mode = self.state.get("mode")
+        now = self._platform_mode()
+
+        if leg and run_mode is None:
+            # A state file written before the destination was recorded cannot
+            # say which world the saved leg lives in. Live can reconcile it
+            # against the real book; Analyze cannot prove a Live leg is gone.
+            if now == "live":
+                self.state["mode"] = "live"
+                self._save()
+                run_mode = "live"
+            elif now == "analyze":
+                self._halt_mode(
+                    f"State holds {leg['symbol']} but does not record where it was bought, and the "
+                    "platform is set to Analyze, whose book does not show Live positions. If it is a real "
+                    "position, switch the platform to Live and start the runner, or close it from Positions."
+                )
+                return
+            else:
+                say(f"Could not read the platform mode; keeping saved leg {leg['symbol']} untouched.")
+                return
+        elif not leg and run_mode is None and now is not None:
+            self.state["mode"] = now
+            self._save()
+
         if not leg:
+            return
+        if run_mode is not None and now is not None and now != run_mode:
+            self._halt_mode(
+                f"The saved leg {leg['symbol']} was opened in {self._mode_label(run_mode)} mode, but the "
+                f"platform is set to {self._mode_label(now)}. Its books are not the ones the leg lives in. "
+                f"Switch the platform back to {self._mode_label(run_mode)} and start the runner to manage "
+                "it, or close the position from Positions."
+            )
             return
         try:
             pb = self.client.positionbook()
@@ -279,6 +417,12 @@ class OptionExecutionController:
                 except (TypeError, ValueError):
                     pass
         if matched_qty <= 0:
+            if now is None:
+                say(
+                    f"Saved leg {leg['symbol']} is not in the book, but the platform mode could not be "
+                    "read; keeping it rather than assuming it is gone."
+                )
+                return
             say(f"Saved leg {leg['symbol']} is flat in positionbook; clearing stale state.")
             self.state["active_leg"] = None
             self._save()
@@ -421,6 +565,8 @@ class OptionExecutionController:
         nothing, None when the books could not be read and nothing may be
         assumed.
         """
+        if not self._books_match_run():
+            return None
         positions = self._option_positions(cfg)
         if positions is None:
             say("Position book is unreadable; cannot confirm this run is flat.")
@@ -495,6 +641,8 @@ class OptionExecutionController:
             self.state["pending_entry"] = None
             self._save()
             return True
+        if not self._books_match_run():
+            return False
         qty, avg = self._position_quantity(pending["symbol"], pending["exchange"])
         if qty is None:
             return False
@@ -545,6 +693,8 @@ class OptionExecutionController:
             self.state["pending_exit"] = None
             self._save()
             return True
+        if not self._books_match_run():
+            return False
         qty, avg = self._position_quantity(pending["symbol"], pending["exchange"])
         if qty is not None and qty <= 0:
             # The book says flat, so the sell reached the market even though its
@@ -566,24 +716,71 @@ class OptionExecutionController:
             return self._resolve_entry(cfg)
         return True
 
-    def _check_mode(self, order_resp: dict[str, Any]) -> bool:
+    def _check_mode(self, order_resp: dict[str, Any], kind: str) -> bool:
+        """Whether an accepted order went where this run's position lives.
+
+        The platform reads its analyzer toggle per order, not per run, so its
+        answer is the only evidence of the destination. A changed destination
+        while something is open means the order may not have moved it, and the
+        caller must not record it as if it had.
+        """
         went_to = "analyze" if str(order_resp.get("mode", "")) == "analyze" else "live"
         prev = self.state.get("mode")
         if prev is None:
             self.state["mode"] = went_to
             self._save()
+            say(f"Orders from this run are going to the {self._mode_label(went_to)} destination.")
             return True
-        if prev != went_to:
-            if self.state.get("active_leg"):
-                self.state["halted_reason"] = (
-                    f"Platform mode changed from {prev} to {went_to} while holding {self.state['active_leg']['symbol']}."
-                )
-                self._save()
-                say(f"HALTED: {self.state['halted_reason']}")
-                return False
+        if prev == went_to:
+            self._note_mode_restored()
+            return True
+        held = bool(
+            self.state.get("active_leg")
+            or self.state.get("pending_entry")
+            or self.state.get("pending_exit")
+        )
+        if not held:
+            # Nothing is open at the earlier destination, so there is nothing to
+            # strand: the run follows the platform, as a trader expects of a
+            # strategy left running across a toggle.
             self.state["mode"] = went_to
+            self._note_mode_restored()
             self._save()
-        return True
+            say(
+                f"The platform's mode changed to {self._mode_label(went_to)} while this run was flat; "
+                "it now sends there."
+            )
+            return True
+
+        if kind == "entry":
+            if went_to == "live":
+                self._halt_mode(
+                    "An entry order went to Live while this run was set up in Analyze mode. A real "
+                    "position may have been opened at the broker. Check Positions in Live mode and close "
+                    "it there if it exists; this run will send nothing further."
+                )
+            else:
+                self._halt_mode(
+                    "An entry order went to Analyze while this run was set up in Live mode, so nothing was "
+                    "bought at the broker. This run will send nothing further until the platform is back "
+                    "on Live."
+                )
+        else:
+            leg = self.state.get("active_leg") or {}
+            symbol = leg.get("symbol") or "the option leg"
+            if went_to == "analyze":
+                self._halt_mode(
+                    f"An exit order for {symbol} went to Analyze mode, so the Live position it was meant "
+                    "to close is still open. Switch the platform back to Live and close it from Positions; "
+                    "this run will not send another exit while the modes differ."
+                )
+            else:
+                self._halt_mode(
+                    f"An exit order for {symbol} went to Live mode while the leg was opened in Analyze "
+                    "mode. That sell may have opened a real position. Check Positions in Live mode; this "
+                    "run will send nothing further."
+                )
+        return False
 
     def _quote_ltp(self, symbol: str, exchange: str) -> float | None:
         try:
@@ -611,6 +808,9 @@ class OptionExecutionController:
             self.resolve_pending(cfg)
             return self.state.get("active_leg") is None
 
+        if not self._destination_allowed(holding=True):
+            return False
+
         say(f"Exiting {leg['symbol']} ({leg['quantity']} qty, {leg['product']}) due to {reason}")
         try:
             resp = self.client.placeorder(
@@ -630,6 +830,12 @@ class OptionExecutionController:
             say(f"Exit order rejected for {leg['symbol']}: {resp}")
             return False
 
+        if not self._check_mode(resp, kind="exit"):
+            # The sell went to the other destination, so it did not close this
+            # leg. It is deliberately not recorded as pending: polling it would
+            # only let the sandbox's answer look like this leg's fill.
+            return False
+
         # Record the order before anything else can fail. From here the run has
         # a sell it cannot prove the outcome of, and that record is what stops
         # the next tick from selling again.
@@ -645,9 +851,6 @@ class OptionExecutionController:
         }
         self._save()
 
-        if not self._check_mode(resp):
-            return False
-
         self.resolve_pending(cfg)
         return self.state.get("active_leg") is None
 
@@ -655,7 +858,14 @@ class OptionExecutionController:
         if self.state.get("active_leg") is not None:
             return False
         if self.state.get("halted_reason"):
-            return False
+            if self.state.get("halted_code") != "mode":
+                return False
+            # A mode halt can lift: the platform may have been put back. Flat,
+            # a changed mode is followed rather than stopped on.
+            if not self._destination_allowed(holding=False):
+                return False
+            if self.state.get("halted_reason"):
+                return False
         if cfg.get("pause_new_entries"):
             say("Skipping entry: pause_new_entries is enabled.")
             return False
@@ -719,6 +929,9 @@ class OptionExecutionController:
         lotsize = int(sym_resp.get("lotsize") or 65)
         qty = int(cfg["lots"]) * lotsize
 
+        if not self._destination_allowed(holding=False):
+            return False
+
         say(f"Entering BUY {qty} {resolved_symbol} ({cfg['lots']} lot x {lotsize}, {cfg['product']}, expiry {expiry_code})")
         order_resp = self.client.placeorder(
             strategy=cfg["strategy_name"],
@@ -731,6 +944,9 @@ class OptionExecutionController:
         )
         if not isinstance(order_resp, dict) or order_resp.get("status") != "success":
             say(f"Entry order rejected: {order_resp}")
+            return False
+
+        if not self._check_mode(order_resp, kind="entry"):
             return False
 
         # Record the buy before anything else can fail, so a status that cannot
@@ -748,9 +964,6 @@ class OptionExecutionController:
             "sent_at": datetime.now(IST).isoformat(),
         }
         self._save()
-
-        if not self._check_mode(order_resp):
-            return False
 
         self.resolve_pending(cfg)
         return self.state.get("active_leg") is not None
