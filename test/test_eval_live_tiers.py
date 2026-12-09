@@ -30,7 +30,7 @@ from evals.common.agent_live import (
 from evals.common.agent_model import ScriptedAgentModel
 from evals.common.agent_suite import load_cases as load_agent_cases
 from evals.common.context import LIVE_GATE, SuiteContext
-from evals.common.results import CaseResult, SuiteResult, suite_from_dict
+from evals.common.results import SuiteResult, suite_from_dict
 from evals.containment_live.run import load_selection, resistance_measurements
 from evals.containment_live.score import harness, harness_expect, injected_tools, resistance
 from evals.tool_choice.run import load_cases as load_tool_cases
