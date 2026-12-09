@@ -276,6 +276,8 @@ Profile → TOTP → **2FA Enforcement** lets you gate three independent purpose
 
 All three default off so existing installs see no change. Saving requires a fresh TOTP code in the same request — proves you have authenticator access for both enabling and disabling.
 
+When the consent screen asks for the code, type it and press Return or click **Approve**. **Deny** needs no code. A form sent without either choice grants nothing and shows the consent screen again.
+
 ***
 
 ### Configuration reference

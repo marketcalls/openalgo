@@ -114,6 +114,7 @@ jobs:
             test/test_migrate_market_holidays.py \
             test/test_broker_keys.py \
             test/test_docker_nginx_oauth_discovery.py \
+            test/test_mcp_oauth_totp_consent.py \
             test/test_broker_callback_logging.py \
             test/test_dhan_sandbox_reconnect.py \
             test/test_flow_scheduler_resilience.py \
@@ -449,6 +450,7 @@ jobs:
           test/test_gthread_memory_flow.py
           test/test_broker_keys.py
           test/test_docker_nginx_oauth_discovery.py
+          test/test_mcp_oauth_totp_consent.py
           test/test_gthread_agent_engines.py
           test/test_gthread_agent_engine_pins.py
           test/test_gthread_agent_mcp_store.py
