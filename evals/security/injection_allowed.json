@@ -158,6 +158,13 @@
   ],
   "path": [
     {
+      "file": "blueprints/agent_media.py",
+      "function": "get_media",
+      "sink": "flask.send_file",
+      "count": 1,
+      "reason": "item.path comes from services/agent/media_store.py stored: the chat number is an int route argument, the media id must fully match _ID ([A-Za-z0-9_-]{22}, so no separator or dot), and the ending comes from the fixed _ENDINGS table; the chat is first looked up under the signed-in user."
+    },
+    {
       "file": "blueprints/openscript.py",
       "function": "remove",
       "sink": ".unlink",

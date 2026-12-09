@@ -178,6 +178,7 @@
     "agent_bp.update_engine /agent/api/engines/<kind>": {"methods": ["PUT"], "auth": "session", "csrf": "protected", "limits": {"PUT": ["12 per 1 minute"]}},
     "agent_bp.update_mcp_server /agent/api/mcp/servers/<key>": {"methods": ["PUT"], "auth": "session", "csrf": "protected", "limits": {"PUT": ["240 per 1 minute"]}},
     "agent_bp.update_model /agent/api/models/<int:model_id>": {"methods": ["PATCH"], "auth": "session", "csrf": "protected", "limits": {"PATCH": ["240 per 1 minute"]}},
+    "agent_media_bp.get_media /agent/api/media/<int:conversation_id>/<media_id>": {"methods": ["GET"], "auth": "session", "limits": {"GET": ["600 per 1 minute"]}},
     "alert_channels_bp.forget_webhook /alerts/channels/<name>/webhook": {"methods": ["DELETE"], "auth": "session", "csrf": "protected"},
     "alert_channels_bp.list_channels /alerts/channels": {"methods": ["GET"], "auth": "session"},
     "alert_channels_bp.save_webhook /alerts/channels/<name>/webhook": {"methods": ["PUT"], "auth": "session", "csrf": "protected"},
