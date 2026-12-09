@@ -26,8 +26,9 @@ ACCOUNT_KEYS = frozenset({"user", "userid", "username", "loginusername", "uid", 
 KEY_READERS = frozenset({"get", "getlist", "pop", "setdefault"})
 
 BROKER_CLIENT_CODE = (
-    "the broker's own client code, sent to the broker to log in; the OpenAlgo "
-    "account the token is stored for is session['user']"
+    "the broker's own client code, sent to the broker to log in and kept with the "
+    "token as the broker's user id; the OpenAlgo account the token is stored for "
+    "is session['user']"
 )
 
 ALLOWED: dict[tuple[str, str, str], str] = {

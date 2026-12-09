@@ -120,9 +120,6 @@ def _error(response, status: int) -> str:
     return body["error"]
 
 
-# --- the account comes from the session ------------------------------------------------
-
-
 @pytest.mark.parametrize("named", ["other", "nobody-by-this-name"])
 def test_regenerating_for_another_account_is_refused_and_changes_no_key(keys, sign_in, named):
     before = _rows(keys)
@@ -169,9 +166,6 @@ def test_a_request_with_no_signed_in_account_changes_nothing(keys, sign_in):
     assert "Sign in again" in _error(regenerate, 401)
     assert "Sign in again" in _error(mode, 401)
     assert _rows(keys) == before
-
-
-# --- the body is a JSON object, and mode is one of its two values ----------------------
 
 
 NOT_AN_OBJECT = [
@@ -221,9 +215,6 @@ def test_an_order_mode_that_is_not_auto_or_semi_auto_is_refused(keys, sign_in, m
     assert _rows(keys) == before
 
 
-# --- the signed-in account's own changes -----------------------------------------------
-
-
 def test_regenerating_changes_the_signed_in_accounts_key_only(keys, sign_in):
     before = _rows(keys)
 
@@ -271,9 +262,6 @@ def test_a_body_naming_the_signed_in_account_is_accepted(keys, sign_in):
     assert auth_db.get_api_key_for_tradingview("trader") == regenerate.get_json()["api_key"]
     assert rows["trader"][2] == "semi_auto"
     assert auth_db.get_api_key_for_tradingview("other") == OTHER_KEY
-
-
-# --- CSRF ---------------------------------------------------------------------------------
 
 
 def _csrf_token(client) -> str:
