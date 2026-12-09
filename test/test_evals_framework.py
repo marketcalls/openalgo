@@ -517,3 +517,41 @@ class TestChildWorld:
                 "evals.no_such_module:run", tmp_path, name="broken", port=_free_port()
             ):
                 pass
+
+
+class TestLiftedCreateApp:
+    def test_the_named_hooks_run_in_app_py_order_with_its_cookie_and_secret_settings(
+        self, monkeypatch
+    ):
+        from flask import Flask
+
+        from evals.common.app_hooks import lift_create_app
+
+        monkeypatch.setenv("APP_KEY", "k" * 64)
+        monkeypatch.setenv("HOST_SERVER", "https://openalgo.example")
+        app = Flask("lifted")
+        names = lift_create_app(app, hook_names=["check_session_expiry", "drop_ended_sessions"])
+        assert names == ["drop_ended_sessions", "check_session_expiry"]
+        assert [hook.__name__ for hook in app.before_request_funcs[None]] == names
+        assert app.secret_key == "k" * 64
+        assert app.config["SESSION_COOKIE_SECURE"] is True
+        assert app.config["SESSION_COOKIE_NAME"] == "__Secure-session"
+        assert app.config["SESSION_COOKIE_SAMESITE"] == "Lax"
+
+    def test_create_apps_own_refusal_of_a_short_app_key_is_kept(self, monkeypatch):
+        from flask import Flask
+
+        from evals.common.app_hooks import lift_create_app
+
+        monkeypatch.setenv("APP_KEY", "short")
+        with pytest.raises(RuntimeError, match="APP_KEY must be at least 32 characters"):
+            lift_create_app(Flask("short-key"))
+
+    def test_a_hook_app_py_does_not_have_is_refused(self, monkeypatch):
+        from flask import Flask
+
+        from evals.common.app_hooks import LiftError, lift_create_app
+
+        monkeypatch.setenv("APP_KEY", "k" * 64)
+        with pytest.raises(LiftError, match="no_such_hook"):
+            lift_create_app(Flask("missing"), hook_names=["no_such_hook"])
