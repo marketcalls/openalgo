@@ -39,6 +39,11 @@ def raising_suite(ctx: SuiteContext) -> SuiteResult:
     raise RuntimeError("the fixture broke")
 
 
+def exiting_suite(ctx: SuiteContext) -> SuiteResult:
+    """Ends the worker with exit status 3 before it writes a result."""
+    os._exit(3)
+
+
 def addresses_suite(ctx: SuiteContext) -> SuiteResult:
     """Reports every port and bus address its world set, as it and a child process it starts see them."""
     child = subprocess.run(

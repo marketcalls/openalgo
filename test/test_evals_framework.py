@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from evals.common import baseline as baselines
-from evals.common import registry, scorecard, thresholds
+from evals.common import cli, registry, scorecard, thresholds
 from evals.common.issues import bug_classes
 from evals.common.node import playwright_cases, vitest_cases
 from evals.common.redact import find, scrub
@@ -424,6 +424,20 @@ class TestWorker:
         result = _worker(tmp_path, f"{FIXTURES}:raising_suite", tier="live")
         assert result["skipped"].startswith("set OPENALGO_EVAL_LIVE=1")
         assert result["error"] is None
+
+
+class TestStaleResults:
+    def test_a_worker_that_exits_without_a_result_fails_its_suite_over_an_older_one(self, tmp_path):
+        stale = tmp_path / "suites" / "demo.json"
+        stale.parent.mkdir(parents=True)
+        stale.write_text(json.dumps(suite(case("old", True)).to_dict()), encoding="utf-8")
+        spec = registry.SuiteSpec(
+            "demo", "agent", "hermetic", f"{FIXTURES}:exiting_suite", "why", 120, tmp_path
+        )
+        result = cli._run_worker(spec, tmp_path, cli._parser().parse_args([]), "ci")
+        assert result.error == "the worker exited 3"
+        assert result.cases == []
+        assert not stale.exists()
 
 
 ADDRESS_DEFAULTS = {

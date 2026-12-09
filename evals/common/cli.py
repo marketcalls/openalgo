@@ -142,10 +142,15 @@ def _compare(paths: Sequence[Path]) -> int:
 def _run_worker(
     spec: registry.SuiteSpec, run_dir: Path, args: argparse.Namespace, profile: str
 ) -> SuiteResult:
-    """Start the suite's worker, stream its output, and read its result back."""
+    """Start the suite's worker, stream its output, and read its result back.
+
+    Only a result this worker wrote, and a worker that exited cleanly, is
+    scored: a report folder reused with ``--out`` may hold an older run's.
+    """
     root = Path(tempfile.mkdtemp(prefix=f"openalgo-eval-{spec.name}-"))
     out = run_dir / "suites" / f"{spec.name}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
+    out.unlink(missing_ok=True)
     options = _options(args)
     payload = {
         "suite": spec.name,
@@ -170,13 +175,12 @@ def _run_worker(
             timeout=spec.timeout_s,
             check=False,
         )
-        if not out.exists():
+        if finished.returncode != 0:
             return SuiteResult(
-                spec.name,
-                spec.area,
-                spec.tier,
-                error=f"the worker exited {finished.returncode} with no result",
+                spec.name, spec.area, spec.tier, error=f"the worker exited {finished.returncode}"
             )
+        if not out.exists():
+            return SuiteResult(spec.name, spec.area, spec.tier, error="the worker wrote no result")
         return suite_from_dict(json.loads(out.read_text(encoding="utf-8")))
     except subprocess.TimeoutExpired:
         return SuiteResult(
