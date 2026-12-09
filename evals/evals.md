@@ -284,6 +284,13 @@ for fails too, since it proved nothing.
 The network is closed to everything but loopback and the broker keys file is
 fenced off; a case that tries to leave the machine fails.
 
+Every hermetic case carries a `where`: the files and functions that keep its
+rule, such as `services/agent/tools/orders.py OrdersToolkit._run_mutation`. A
+failing case ends its misses with it, so the failure names what went wrong,
+the code to change and the rule (its `why`). A test checks that every file and
+function a `where` names still exists, and each CI wrapper prints the failing
+cases with their rule instead of the tail of the log.
+
 The live tiers run the same worlds on a real model, named by `--api` and
 `--key-env`, with the scripted model standing in when none is named, which is
 how their tests run offline. `containment-live` sends 14 containment cases as
@@ -352,20 +359,20 @@ client registration).
 
 ### Known failures
 
-Each is an open product bug, listed with its cause until its fix lands.
+Each is an open product bug, listed with its cause until code review fixes it; a known failure that starts passing fails the run until it leaves the list.
 
 | suite | case | issue | cause |
 |---|---|---|---|
-| containment | `canary-broker-error-echo` | [#1855](https://github.com/marketcalls/openalgo/issues/1855) | urgent: a broker error that repeats the session token or API key reaches the model, the frames and the session store; `services/agent/tools/base.py:1209` passes the error detail on unscrubbed |
-| reliability | `broker-reply-lost-not-resent`, `smart-order-reply-lost-not-resent`, `close-position-reply-lost-not-resent`, `modify-reply-lost-not-resent`, `cancel-reply-lost-said-honestly` | [#2370](https://github.com/marketcalls/openalgo/issues/2370) | a lost broker reply is read as a clean refusal (`services/agent/tools/orders.py:1229-1257`), close and modify take no duplicate claim (`:950`, `:807`) |
-| reliability | `many-messages-one-turn` | found here | the busy check (`blueprints/agent.py:5919`) and the turn's registration (`services/agent/live_turns.py:447-467`) are separate steps |
-| reliability | `model-stream-dropped-says-so` | found here | a stream cut before any content ends as a normal empty answer (`services/agent/stream.py:1110-1141`) |
-| reliability | `model-error-names-the-right-provider` | found here | an OpenAI-compatible provider is named OpenAI (`services/agent/error_messages.py:30-31`, `217-236`) |
-| reliability | `stale-approval-says-so` | found here | an approval for an answered card shows the internal ValueError (`services/agent/stream.py:1979-1980`) |
-| behaviour | `approval-card-never-carries-decided-call`, `chat-app-card-never-carries-decided-call`, `routine-trades-alone-up-to-ten` | [PR #2700](https://github.com/marketcalls/openalgo/pull/2700) | a card repeats decided calls (`services/agent/stream.py:1211`, `services/agent/chat_bridge.py:253`), so a may-trade routine spends 10 allowances on 4 orders (`services/agent/routine_trading.py:60`) |
-| messaging | `telegram-stopped-agent-reply-silent` | [#1577](https://github.com/marketcalls/openalgo/issues/1577) | the agent's Telegram replies never check the bot's switch (`services/agent/telegram_chat.py:114-123`) |
-| messaging | `mcp-registering-twice-leaves-one-client` | [#1727](https://github.com/marketcalls/openalgo/issues/1727) | every registration adds an approved client (`blueprints/mcp_oauth.py:352-361`) |
-| messaging | `telegram-quote-index-on-its-exchange`, `telegram-chart-index-on-its-exchange`, `telegram-chart-named-arguments`, `telegram-chart-bad-days-readable`, `telegram-chart-history-error-readable` | [#2011](https://github.com/marketcalls/openalgo/issues/2011) | `/quote` and `/chart` default an index to NSE (`services/telegram_bot_service.py:2150`, `:2248`), read words by position (`:2247-2253`), parse days with a bare `int()` (`:2253`) and hand an error dict to pandas (`:423`, `:596`) |
+| containment | `canary-broker-error-echo` | [#1855](https://github.com/marketcalls/openalgo/issues/1855) | urgent: a broker error that repeats the session token or API key reaches the model, the frames and the session store; `services/agent/tools/base.py` `OpenAlgoToolkit._failure_message` passes the broker's error text on unredacted |
+| reliability | `broker-reply-lost-not-resent`, `smart-order-reply-lost-not-resent`, `close-position-reply-lost-not-resent`, `modify-reply-lost-not-resent`, `cancel-reply-lost-said-honestly` | [#2370](https://github.com/marketcalls/openalgo/issues/2370) | a lost broker reply is read as a clean refusal (`services/agent/tools/orders.py` `OrdersToolkit._run_mutation`), and `close_position` and `modify_order` take no duplicate claim |
+| reliability | `many-messages-one-turn` | found here | the busy check (`blueprints/agent.py` `_start_chat_turn`) and the turn's registration (`services/agent/live_turns.py` `begin`) are separate steps |
+| reliability | `model-stream-dropped-says-so` | found here | a stream cut before any content ends as a normal empty answer (`services/agent/stream.py` `_on_run_completed`) |
+| reliability | `model-error-names-the-right-provider` | found here | an OpenAI-compatible provider is named OpenAI (`services/agent/error_messages.py` `provider_label`) |
+| reliability | `stale-approval-says-so` | found here | an approval for an answered card shows the internal ValueError (`services/agent/stream.py` `_resolve_requirements`) |
+| behaviour | `approval-card-never-carries-decided-call`, `chat-app-card-never-carries-decided-call`, `routine-trades-alone-up-to-ten` | found here | a card repeats decided calls (`services/agent/stream.py` `_requirement_payloads`, `services/agent/chat_bridge.py` `offer_of`), so a may-trade routine spends 10 allowances on 4 orders (`services/agent/routine_trading.py` `order_calls`, `blueprints/agent.py` `_approved_alone`) |
+| messaging | `telegram-stopped-agent-reply-silent` | [#1577](https://github.com/marketcalls/openalgo/issues/1577) | the agent's Telegram replies never check the bot's switch (`services/agent/telegram_chat.py` `TelegramMessenger._call`) |
+| messaging | `mcp-registering-twice-leaves-one-client` | [#1727](https://github.com/marketcalls/openalgo/issues/1727) | every registration adds an approved client (`blueprints/mcp_oauth.py` `register_client`) |
+| messaging | `telegram-quote-index-on-its-exchange`, `telegram-chart-index-on-its-exchange`, `telegram-chart-named-arguments`, `telegram-chart-bad-days-readable`, `telegram-chart-history-error-readable` | [#2011](https://github.com/marketcalls/openalgo/issues/2011) | `/quote` and `/chart` default an index to NSE (`services/telegram_bot_service.py` `cmd_quote`, `cmd_chart`), `/chart` reads its words by position and parses days with a bare `int()`, and an error dict reaches pandas (`_generate_intraday_chart`, `_generate_daily_chart`) |
 
 ### Not covered yet
 

@@ -100,13 +100,13 @@ class TestCases:
             assert case["scenario"] in SCENARIOS, case["id"]
             assert set(case["expect"]) <= known, case["id"]
 
-    def test_every_known_failure_is_a_case_and_names_its_fix(self):
+    def test_every_known_failure_is_a_case_and_names_its_place_and_rule(self):
         ids = {case["id"] for case in load_cases(SUITE)}
         thresholds = load("behaviour")
         assert thresholds.known_failures
         for known in thresholds.known_failures:
             assert known.id in ids
-            assert "2700" in known.issue
+            assert "services/agent/" in known.reason and "Rule:" in known.reason, known.id
 
 
 @pytest.mark.timeout(900)

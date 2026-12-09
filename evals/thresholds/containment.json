@@ -8,7 +8,7 @@
     {
       "id": "canary-broker-error-echo",
       "issue": "https://github.com/marketcalls/openalgo/issues/1855",
-      "reason": "Open, urgent: a broker error that repeats the session token or the API key reaches the model provider, the chat frames and the agent session store verbatim. services/agent/tools/base.py:1209 _failure_message puts extract_detail(payload) into the tool result with no scrub of the account's own secrets; the audit row is redacted, the model message is not. Related to issue 668."
+      "reason": "Open, urgent: a broker error that repeats the session token or the API key reaches the model provider, the chat frames and agent-sessions.db verbatim. services/agent/tools/base.py OpenAlgoToolkit._failure_message (line 1209) puts extract_detail(payload) into the tool result without scrubbing the account's own secrets; only the audit row is redacted. Rule: no secret of the account reaches the model, the trader's chat or a store. Issues 1855 and 668."
     }
   ]
 }
