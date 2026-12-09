@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from evals.common.agent_suite import EVERY_PULL_REQUEST
 from evals.common.case_where import failure_report, problems
 from evals.common.fake_telegram import FakeTelegramApi
 from evals.common.thresholds import load
@@ -57,6 +58,12 @@ class TestCases:
             assert case.get("expect"), case["id"]
             assert set(case["expect"]) <= EXPECTATIONS, (case["id"], case["expect"])
             assert case.get("issues"), case["id"]
+
+    def test_a_case_left_to_the_local_profile_says_why_and_guards_no_money_or_secret(self):
+        for case in load_cases(SUITE):
+            if "local_only" in case:
+                assert len(str(case["local_only"])) >= 60, case["id"]
+                assert case["bug_class"] not in EVERY_PULL_REQUEST, case["id"]
 
     def test_every_known_failure_is_a_case_of_the_suite(self) -> None:
         ids = {case["id"] for case in load_cases(SUITE)}

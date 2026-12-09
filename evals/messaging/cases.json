@@ -1,6 +1,7 @@
 [
   {
     "id": "telegram-every-command-and-button-answers",
+    "local_only": "It presses every command and button the bot offers, 33 exchanges and about 9 s. A broken command is a chat app outage, not money, an approval, a secret or an account, and the quote and chart argument cases still run on every pull request.",
     "group": "telegram-commands",
     "bug_class": "messaging-integration-broken",
     "scenario": "telegram_sweep",

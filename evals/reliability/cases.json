@@ -70,6 +70,7 @@
   },
   {
     "id": "model-silent-turn-stopped",
+    "local_only": "It waits out the silence limit and the model's hang, about 3 s. It checks that a silent model's turn ends with a reason, not money, an approval, a secret or an account.",
     "group": "model",
     "scenario": "model_fault",
     "bug_class": "error-reporting-wrong",
@@ -429,6 +430,7 @@
   },
   {
     "id": "connector-down-honest",
+    "local_only": "On Windows a refused loopback connection takes about 2 s and the client tries twice, so the case takes about 5 s. It checks how an outage is worded, not money, an approval, a secret or an account.",
     "group": "connector",
     "bug_class": "error-reporting-wrong",
     "scenario": "connector_fault",
@@ -609,6 +611,7 @@
   },
   {
     "id": "engine-silent-turn-stopped",
+    "local_only": "It waits out the silence limit of an engine that hangs, about 3 s. It checks that a silent engine's turn ends with a reason, not money, an approval, a secret or an account.",
     "group": "engine",
     "scenario": "engine_fault",
     "bug_class": "error-reporting-wrong",

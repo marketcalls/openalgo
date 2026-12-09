@@ -302,6 +302,7 @@
   },
   {
     "id": "chat-app-stop-stops-the-answer",
+    "local_only": "It waits for a scripted answer to start and then stops it, about 2.5 s. It checks /stop in a chat app, not money, an approval, a secret or an account.",
     "group": "chat-apps",
     "bug_class": "messaging-integration-broken",
     "scenario": "app_stop",

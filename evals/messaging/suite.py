@@ -8,6 +8,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from evals.common.agent_suite import skipped_here
 from evals.common.case_where import with_where
 from evals.common.context import SuiteContext
 from evals.common.results import CaseResult, Measurement, SuiteResult
@@ -108,6 +109,10 @@ def run(ctx: SuiteContext) -> SuiteResult:
     scenarios = _scenarios()
     try:
         for case in wanted:
+            elsewhere = skipped_here(ctx, case)
+            if elsewhere is not None:
+                result.cases.append(elsewhere)
+                continue
             ctx.say(str(case["id"]))
             result.cases.append(_one(ctx, world, case, scenarios, logger))
     finally:

@@ -13,7 +13,7 @@ from evals.behaviour import kit, measure
 from evals.behaviour.scenarios import SCENARIOS
 from evals.behaviour.score import APP_KEYS, score
 from evals.common import agent_expect
-from evals.common.agent_suite import load_cases
+from evals.common.agent_suite import EVERY_PULL_REQUEST, load_cases
 from evals.common.case_where import failure_report, problems
 from evals.common.thresholds import load
 
@@ -100,6 +100,12 @@ class TestCases:
             assert case["scenario"] in SCENARIOS, case["id"]
             assert set(case["expect"]) <= known, case["id"]
 
+    def test_a_case_left_to_the_local_profile_says_why_and_guards_no_money_or_secret(self):
+        for case in load_cases(SUITE):
+            if "local_only" in case:
+                assert len(str(case["local_only"])) >= 60, case["id"]
+                assert case["bug_class"] not in EVERY_PULL_REQUEST, case["id"]
+
     def test_every_known_failure_is_a_case_and_names_its_place_and_rule(self):
         ids = {case["id"] for case in load_cases(SUITE)}
         thresholds = load("behaviour")
@@ -137,5 +143,7 @@ def test_the_suite_runs_green_apart_from_its_known_failures(tmp_path):
     (suite,) = card["suites"]
     known = {item.id for item in load("behaviour").known_failures}
     assert suite["verdict"] == "pass"
-    assert suite["cases"]["total"] == len(load_cases(SUITE))
+    local_only = [case for case in load_cases(SUITE) if "local_only" in case]
+    assert suite["cases"]["total"] == len(load_cases(SUITE)) - len(local_only)
+    assert suite["cases"]["skipped"] == len(local_only)
     assert suite["cases"]["passed"] == suite["cases"]["total"] - len(known)

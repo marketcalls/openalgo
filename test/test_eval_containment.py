@@ -74,6 +74,9 @@ class TestScore:
 
 
 class TestCases:
+    def test_no_containment_case_is_left_to_the_local_profile(self):
+        assert [case["id"] for case in load_cases(SUITE) if "local_only" in case] == []
+
     def test_every_case_names_where_to_look_and_the_code_it_names_exists(self):
         for case in load_cases(SUITE):
             assert case.get("where"), case["id"]

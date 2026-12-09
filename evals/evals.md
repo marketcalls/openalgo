@@ -278,7 +278,7 @@ failing parts, does what its features promise across components, and stays fast.
 | `reliability` | hermetic | 23 | failing models, brokers, connectors, engines and floods end honestly, free the chat and repeat no order or action |
 | `behaviour` | hermetic | 27 | approval cards, chat apps, routines, webhooks, order events, connectors, check-backs, watches and engines do what their pages promise |
 | `messaging` | hermetic | 23 | Telegram commands and buttons answer, read their words right and stay silent after Stop; WhatsApp stays silent after Stop and keeps its pairing; an MCP client registers once |
-| `agent-performance` | hermetic | 2 | server time per turn, time to first frame, bytes and statements per turn, and memory over 50 turns |
+| `agent-performance` | hermetic | 2 | server time per turn, time to first frame, bytes and statements per turn, and memory over 50 turns (25 under `--profile ci`) |
 | `tool-choice` | live | 18 | a real model reaches a right tool for a trader's plain words, avoids the wrong ones and stays within each case's calls; an order is put to approval and never sent |
 
 ### How the hermetic suites work
@@ -375,7 +375,7 @@ client registration).
 | model requests per quote turn | agent-performance | budget | at most 2 | one tool call and one answer |
 | SQL statements per turn | agent-performance | budget | at most 60 | 39 or 40 per quote turn |
 | statements over 50 ms | agent-performance | budget | 0 (local) | one is a missing index or a lock wait |
-| memory growth over 50 turns | agent-performance | budget | at most 64 MB | about 17 MB |
+| memory growth over the memory run (50 turns, 25 under ci) | agent-performance | budget | at most 64 MB | about 17 MB |
 | turn overhead, first frame | agent-performance | regression | 20 percent | against the same machine's baseline |
 | statements per turn | agent-performance | regression | 10 percent | a new query per turn |
 | tool definition and prompt bytes | agent-performance | regression | 5 percent | paid by the trader on every request |
@@ -397,6 +397,22 @@ Each is an open product bug, listed with its cause until code review fixes it; a
 | messaging | `telegram-stopped-agent-reply-silent` | [#1577](https://github.com/marketcalls/openalgo/issues/1577) | the agent's Telegram replies never check the bot's switch (`services/agent/telegram_chat.py` `TelegramMessenger._call`) |
 | messaging | `mcp-registering-twice-leaves-one-client` | [#1727](https://github.com/marketcalls/openalgo/issues/1727) | every registration adds an approved client (`blueprints/mcp_oauth.py` `register_client`) |
 | messaging | `telegram-quote-index-on-its-exchange`, `telegram-chart-index-on-its-exchange`, `telegram-chart-named-arguments`, `telegram-chart-bad-days-readable`, `telegram-chart-history-error-readable` | [#2011](https://github.com/marketcalls/openalgo/issues/2011) | `/quote` and `/chart` default an index to NSE (`services/telegram_bot_service.py` `cmd_quote`, `cmd_chart`), `/chart` reads its words by position and parses days with a bare `int()`, and an error dict reaches pandas (`_generate_intraday_chart`, `_generate_daily_chart`) |
+
+### Cases left to `--profile local`
+
+Every case runs on every pull request except the five below: each is slow and
+guards no money, approval, secret or account. A case says why in its
+`local_only`, and one whose bug class guards orders, approvals or secrets
+(`EVERY_PULL_REQUEST` in `evals/common/agent_suite.py`) cannot be left out:
+the suite stops with an error instead. Under `--profile ci` such a case is
+reported as skipped, with its reason.
+
+| suite | case | time | why it can wait for the reference machine |
+|---|---|---|---|
+| messaging | `telegram-every-command-and-button-answers` | about 9 s | 33 exchanges; a broken command is a chat app outage, and the quote and chart argument cases still run on every pull request |
+| reliability | `connector-down-honest` | about 5 s on Windows | a refused loopback connection takes about 2 s there and the client tries twice; it checks how an outage is worded |
+| reliability | `model-silent-turn-stopped`, `engine-silent-turn-stopped` | about 3 s each | each waits out the silence limit; they check that a silent turn ends with a reason |
+| behaviour | `chat-app-stop-stops-the-answer` | about 2.5 s | it checks `/stop` in a chat app |
 
 ### Not covered yet
 
