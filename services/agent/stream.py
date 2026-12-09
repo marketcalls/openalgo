@@ -119,6 +119,7 @@ from services.agent.frames import (
     ToolEnd,
     ToolStart,
     Usage,
+    for_call,
     heartbeat,
     sse,
 )
@@ -944,7 +945,7 @@ class EventTranslator:
             )
         ]
         if not failed:
-            frames.extend(self._hook_frames(name, result))
+            frames.extend(for_call(self._hook_frames(name, result), call_id))
         return frames
 
     def _on_tool_call_error(self, event: Any) -> list[Frame]:

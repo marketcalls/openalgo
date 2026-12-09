@@ -58,6 +58,8 @@ when none were named, and always on ``thread/resume``, as Codex does).
   only completed, then the answer), ``compacted`` (a ``contextCompaction``
   item, then the answer), ``stream`` (``deltas`` deltas),
   ``bridge-call`` (``tool``, ``args``, ``calls`` as in ``fake_claude.py``),
+  ``bridge-pair`` (each ``{"tool", "args"}`` of the ``pair`` knob started and
+  run through the bridge, then every one completed, in order),
   ``approvals`` (every request Codex can make, the answers appended to
   ``$HOME/.oa-fake/codex-answers.jsonl``, then the happy answer),
   ``command-ran`` (a command and its output), ``command-unasked`` (a command
@@ -520,6 +522,33 @@ class Session:
             }
         self.item("item/completed", done)
 
+    def calls_then_results(self, server: str, calls: list[dict]) -> None:
+        """Every call runs through the bridge before the first is reported done."""
+        client = self.clients[server]
+        done = []
+        for index, call in enumerate(calls):
+            item = {
+                "type": "mcpToolCall",
+                "id": f"call-{index + 1}",
+                "server": server,
+                "tool": call["tool"],
+                "arguments": call.get("args") or {},
+                "status": "inProgress",
+            }
+            self.item("item/started", item)
+            result = client.call_tool(item["tool"], item["arguments"], timeout=60)
+            failed = bool(result.get("isError"))
+            done.append(
+                {
+                    **item,
+                    "status": "failed" if failed else "completed",
+                    "result": {"content": result.get("content") or []},
+                    "error": {"message": "the tool failed"} if failed else None,
+                }
+            )
+        for item in done:
+            self.item("item/completed", item)
+
     def bridge(self) -> str:
         return next(iter(self.clients), "")
 
@@ -549,6 +578,9 @@ class Session:
                 arguments = json.loads(arguments)
             for index in range(int(self.settings.get("calls", 1))):
                 self.call(f"call-{index + 1}", self.bridge(), tool, arguments)
+            self.answer()
+        elif mode == "bridge-pair":
+            self.calls_then_results(self.bridge(), self.settings.get("pair") or [])
             self.answer()
         elif mode == "approvals":
             self.approvals()
