@@ -217,6 +217,48 @@ describe('pasting on step two', () => {
     expect(within(dialog).getByLabelText('Name')).toHaveValue('Acme MCP')
   })
 
+  it('refuses a configuration whose path differs only in case, and fills in no key', async () => {
+    const user = userEvent.setup()
+    const dialog = renderDialog()
+
+    await lookAt(user, dialog, 'https://mcp.acme.example/teama/mcp')
+    await pasteText(
+      user,
+      dialog,
+      'claude mcp add --transport http team-a https://mcp.acme.example/TeamA/mcp --header "X-Api-Key: team-a-key-7f31"'
+    )
+
+    expect(
+      within(dialog).getByText(
+        /That configuration is for https:\/\/mcp\.acme\.example\/TeamA\/mcp,/
+      )
+    ).toBeInTheDocument()
+    expect(within(dialog).getByLabelText('Name')).toHaveValue('Acme MCP')
+    expect(within(dialog).queryByLabelText('Header name')).toBeNull()
+    await user.click(within(dialog).getByRole('button', { name: 'Test and add' }))
+    await waitFor(() =>
+      expect(api.addMcpConnector).toHaveBeenCalledWith(
+        expect.objectContaining({ url: 'https://mcp.acme.example/teama/mcp', headers: {} })
+      )
+    )
+    expect(JSON.stringify(api.addMcpConnector.mock.calls)).not.toContain('team-a-key-7f31')
+  })
+
+  it('fills in a configuration whose address differs only in the case of its host', async () => {
+    const user = userEvent.setup()
+    const dialog = renderDialog()
+
+    await lookAt(user, dialog, 'https://mcp.acme.example/TeamA/mcp')
+    await pasteText(
+      user,
+      dialog,
+      'claude mcp add --transport http team-a HTTPS://MCP.Acme.Example:443/TeamA/mcp --header "X-Api-Key: team-a-key-7f31"'
+    )
+
+    expect(within(dialog).getByLabelText('Name')).toHaveValue('team-a')
+    expect(within(dialog).getByLabelText('Header name')).toHaveValue('X-Api-Key')
+  })
+
   it('asks for a value a paste left as a variable, and keeps the text around it', async () => {
     const user = userEvent.setup()
     const dialog = renderDialog()
