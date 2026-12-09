@@ -86,6 +86,15 @@ describe('the fake backend', () => {
     })
   })
 
+  it('holds every read with a fixture while the plan holds data, and answers the rest', () => {
+    const held = { ...plan('loaded'), holdData: true }
+    expect(reply(fixtures, request('GET', `${APP}/api/strategy/7/details`), held)).toEqual({
+      kind: 'hold',
+    })
+    expect(reply(fixtures, request('GET', `${APP}/auth/session-status`), held).kind).toBe('json')
+    expect(reply(fixtures, request('GET', `${APP}/api/unknown`), held).kind).toBe('json')
+  })
+
   it('marks a read with no fixture as unmocked', () => {
     const answer = reply(fixtures, request('GET', `${APP}/api/unknown`), plan('loaded'))
     expect(answer).toEqual({ kind: 'json', status: 200, body: { status: 'success', data: [] } })

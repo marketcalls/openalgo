@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import AxeBuilder from '@axe-core/playwright'
 import type { Browser, Page, Request } from '@playwright/test'
 import { collectPage } from '../collect/collect.ts'
-import type { FixtureSet } from '../fixtures/responder.ts'
+import type { FixtureSet, RenderPlan } from '../fixtures/responder.ts'
 import { reply } from '../fixtures/responder.ts'
 import { colourOf, composite, type Rgba, toHex } from '../measure/colour.ts'
 import { type FocusStep, focusVisible } from '../measure/focus.ts'
@@ -137,21 +137,44 @@ async function focusPass(page: Page, standard: Standard): Promise<Violation[]> {
   return focusVisible(steps, standard)
 }
 
-async function reducedMotionPass(
+async function animationsAfterReload(
   page: Page,
   traffic: Traffic,
-  standard: Standard
-): Promise<Violation[]> {
-  await page.emulateMedia({ reducedMotion: 'reduce' })
+  plan: RenderPlan,
+  holdData: boolean
+): Promise<Map<string, RunningAnimation>> {
+  plan.holdData = holdData
   await page.reload({ waitUntil: 'domcontentloaded' })
   await settle(page, traffic, 400, 8000)
   const running = new Map<string, RunningAnimation>()
-  for (let poll = 0; poll < 5; poll++) {
+  for (let poll = 0; poll < 3; poll++) {
     const { animations } = await page.evaluate(collectPage, { tokens: [], maxElements: 0 })
     for (const animation of animations) running.set(`${animation.name}|${animation.sel}`, animation)
     await page.waitForTimeout(100)
   }
-  return motionReduced([...running.values()], standard.motionMs.reducedFadeMax)
+  plan.holdData = false
+  return running
+}
+
+/** Reads what still moves under reduced motion with the page's data held, then loaded. */
+async function reducedMotionPass(
+  page: Page,
+  traffic: Traffic,
+  plan: RenderPlan,
+  standard: Standard
+): Promise<Violation[]> {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const loading = await animationsAfterReload(page, traffic, plan, true)
+  const loaded = await animationsAfterReload(page, traffic, plan, false)
+  const fadeMax = standard.motionMs.reducedFadeMax
+  const onlyLoading = [...loading].filter(([key]) => !loaded.has(key)).map(([, item]) => item)
+  return [
+    ...motionReduced([...loaded.values()], fadeMax),
+    ...motionReduced(onlyLoading, fadeMax).map((item) => ({
+      ...item,
+      detail: `${item.detail} while the page loads`,
+    })),
+  ]
 }
 
 async function axePass(page: Page): Promise<AxeFinding[]> {
@@ -281,7 +304,12 @@ export async function renderAndMeasure(
   const unmocked = new Set<string>()
   const blocked = new Set<string>()
   const errors: string[] = []
-  const plan = { appOrigin, session: spec.session, state: spec.state, dataKeys: spec.dataKeys }
+  const plan: RenderPlan = {
+    appOrigin,
+    session: spec.session,
+    state: spec.state,
+    dataKeys: spec.dataKeys,
+  }
   await context.addInitScript(prepareDocument, spec.theme)
   await context.addInitScript(installOwnerLookup, OWNER_INDEX)
   if (FONTS) await context.addInitScript(addStylesheet, pinnedFontCss())
@@ -408,12 +436,12 @@ export async function renderAndMeasure(
       }
     }
 
-    if (spec.state === 'loaded' || spec.state === 'loading') {
+    if (spec.state === 'loaded') {
       await page.setViewportSize({ width: 1440, height })
       await settle(page, traffic, 250, 3000)
-      if (spec.state === 'loaded') addViolations(found, await focusPass(page, standard), 1440)
+      addViolations(found, await focusPass(page, standard), 1440)
       if (spec.theme === 'light')
-        addViolations(found, await reducedMotionPass(page, traffic, standard), 1440)
+        addViolations(found, await reducedMotionPass(page, traffic, plan, standard), 1440)
     }
     result.violations = [...found.values()]
     result.measured = true

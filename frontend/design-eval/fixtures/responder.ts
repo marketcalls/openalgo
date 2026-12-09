@@ -37,6 +37,8 @@ export interface RenderPlan {
   state: PageState
   /** The endpoints whose answer this page's state changes. */
   dataKeys: readonly string[]
+  /** Holds every endpoint with a fixture, so any page stays in its loading state. */
+  holdData?: boolean
 }
 
 const SESSION_PATH = '/auth/session-status'
@@ -83,6 +85,7 @@ export function reply(fixtures: FixtureSet, request: RequestFacts, plan: RenderP
     }
   }
   const key = fixtureKey(fixtures.endpoints, request.method, url.pathname)
+  if (key && plan.holdData) return { kind: 'hold' }
   if (key && plan.dataKeys.includes(key)) {
     if (plan.state === 'loading') return { kind: 'hold' }
     if (plan.state === 'error') return { kind: 'json', status: 500, body: fixtures.errorBody, key }
