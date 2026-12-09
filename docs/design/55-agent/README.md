@@ -1468,6 +1468,23 @@ order never blocks the same order on the broker. A released claim takes its
 entry back unless a later claim replaced it. The registry lives in the process:
 a second worker would not see the first's orders.
 
+**A lost broker reply keeps the claim.** An order tool whose write reached the
+broker without a reply answers `status: unknown` with `retry: false` and tells
+the model not to send it again until the operator has checked the order book,
+as a dispatch that raised or outlived its wait already did. The claim is not
+released, so the same order asked for again inside the window is refused
+instead of being sent twice; only a clean refusal gives the claim back. The
+place and smart order services say so on their result, read by
+`utils.httpx_client.order_may_have_been_placed` (the lost-reply message at the
+top or on any leg, never a 502 alone). The modify, cancel and close-all services
+do not, so `_run_mutation` also watches the dispatch, on the hub where it runs,
+for a write that went unanswered, and treats a failed call with one as unknown
+too. Only `place_order` and `place_smart_order` take a claim; for the others
+the gain is the wording: `close_position` and `close_all_positions` no longer
+say nothing was placed when a square-off may be live, and a resend of either
+could open the opposite position. `test_agent_lost_reply.py` drives every tool
+in `MUTATING_TOOLS` with its service's lost reply.
+
 ### Asking the trader
 
 `ask_trader` (`tools/ask.py`, the chat only) shows the trader up to six

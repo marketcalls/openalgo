@@ -8,6 +8,25 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: an order whose broker reply was lost is not sent again
+
+- **When the connection to your broker drops after an Agent order was sent**,
+  the Agent now says the order may have been placed and will not send it again
+  until you have checked the order book. Before, it said nothing was placed
+  and let the same order through again, so asking a second time placed it
+  twice.
+- **The same order asked for again straight away is refused** as a duplicate,
+  from this chat or any other, for the duplicate-order window in the Agent's
+  risk settings (10 seconds by default). An order the broker refused, for
+  example for margin, can still be corrected and sent again at once.
+- **Closing a position, closing all positions, and changing or cancelling an
+  order** now say the same when the reply is lost, instead of "nothing was
+  placed or changed": the square-off or the change may have gone through.
+  Sending a square-off again could open the opposite position, so check your
+  positions first.
+- **Not covered:** after the duplicate-order window the same order is no
+  longer refused, so check the order book before asking for it again.
+
 ### Agent: a scheduled routine can trade on its own
 
 - **Turn on "May trade on its own"** for a scheduled routine on its bot's
