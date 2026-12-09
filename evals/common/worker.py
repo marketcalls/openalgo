@@ -1,10 +1,14 @@
 """Run one suite in a process of its own: ``python -m evals.common.worker <spec.json>``.
 
 The runner starts one worker per suite, so a suite's imports, databases and
-module state never meet another's. The worker points every database, log and
-vault into the suite's scratch folder before it imports the suite, calls the
-suite's ``run(ctx)``, and writes its result as JSON with every registered
-secret scrubbed out.
+module state never meet another's. The worker points every database, log,
+vault and port into the suite's scratch world before it imports the suite,
+hands it the cases the run asked for, calls the suite's ``run(ctx)``, and
+writes its result as JSON with every registered secret scrubbed out.
+
+Case filtering is the worker's, not each suite's: a suite with a case file is
+not started when ``--only`` or ``--issue`` leaves none of its cases, and a
+result that carries a case the run did not ask for is an error.
 """
 
 from __future__ import annotations
@@ -42,7 +46,7 @@ def _entry(spec: Mapping[str, Any]) -> Callable[[SuiteContext], SuiteResult]:
 
 
 def _context(spec: Mapping[str, Any]) -> SuiteContext:
-    return SuiteContext(
+    ctx = SuiteContext(
         suite=str(spec["suite"]),
         area=str(spec["area"]),
         tier=str(spec["tier"]),
@@ -53,6 +57,28 @@ def _context(spec: Mapping[str, Any]) -> SuiteContext:
         issue=spec.get("issue"),
         options=dict(spec.get("options", {})),
     )
+    if spec.get("cases"):
+        ctx.cases = ctx.select(read_cases(Path(spec["cases"])))
+    return ctx
+
+
+def read_cases(path: Path) -> list[dict[str, Any]]:
+    """A suite's case file: a JSON list of objects, each with a string ``id`` and optional ``issues``."""
+    cases = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(cases, list) or not all(
+        isinstance(case, dict) and isinstance(case.get("id"), str) for case in cases
+    ):
+        raise ValueError(f"{path}: a case file is a JSON list of objects, each with a string id")
+    return cases
+
+
+def _unasked(result: SuiteResult, ctx: SuiteContext) -> list[str]:
+    """The cases the suite ran that this run's ``--only`` and ``--issue`` left out."""
+    return [
+        case.id
+        for case in result.cases
+        if case.skipped is None and not ctx.wants(case.id, case.issues)
+    ]
 
 
 def run_suite(spec: Mapping[str, Any]) -> tuple[SuiteResult, SuiteContext]:
@@ -63,6 +89,9 @@ def run_suite(spec: Mapping[str, Any]) -> tuple[SuiteResult, SuiteContext]:
     started = time.monotonic()
     if ctx.tier == "live" and not ctx.live:
         reason = f"set {LIVE_GATE}=1: every case is a real call on that account"
+        return SuiteResult(ctx.suite, ctx.area, ctx.tier, skipped=reason), ctx
+    if spec.get("cases") and ctx.filtered and not ctx.cases:
+        reason = f"nothing to run: none of its cases matches {ctx.filter_text}"
         return SuiteResult(ctx.suite, ctx.area, ctx.tier, skipped=reason), ctx
     scratch_environment(ctx.root)
     from utils.logging import get_logger
@@ -77,6 +106,12 @@ def run_suite(spec: Mapping[str, Any]) -> tuple[SuiteResult, SuiteContext]:
             ctx.area,
             ctx.tier,
             error=f"{type(exc).__name__}: {exc} ({_where(exc.__traceback__)})",
+        )
+    unasked = _unasked(result, ctx)
+    if unasked:
+        result.error = (
+            f"ran {', '.join(unasked)}, which {ctx.filter_text} left out; "
+            "run only ctx.cases, or the cases ctx.wants"
         )
     result.seconds = round(time.monotonic() - started, 2)
     if ctx.only:

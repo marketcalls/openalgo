@@ -162,6 +162,7 @@ def _run_worker(
         "evidence_dir": str(run_dir / "evidence" / spec.name),
         "only": [item for item in (args.only or "").split(",") if item],
         "issue": args.issue,
+        "cases": str(spec.cases) if spec.cases else None,
         "options": options,
         "credential_envs": [options["key_env"]] if options.get("key_env") else [],
         "out": str(out),
@@ -243,11 +244,18 @@ def _summary(card: dict[str, Any], run_dir: Path) -> None:
     _say(f"scorecard: {(run_dir / 'scorecard.md').as_posix()}")
 
 
+def _filtered(args: argparse.Namespace) -> bool:
+    return bool(args.only) or args.issue is not None
+
+
 def _complete(args: argparse.Namespace) -> bool:
     """Whether the run covers every hermetic suite and case, so production grade can be judged."""
-    return (
-        not (args.suite or args.area or args.only or args.issue is not None) and args.tier != "live"
-    )
+    return not (args.suite or args.area or _filtered(args)) and args.tier != "live"
+
+
+def _ran_nothing(args: argparse.Namespace, results: Sequence[SuiteResult]) -> bool:
+    """Whether ``--only`` or ``--issue`` left no case to run in any suite asked for."""
+    return _filtered(args) and not any(result.cases or result.error for result in results)
 
 
 def run(args: argparse.Namespace) -> int:
@@ -287,6 +295,10 @@ def run(args: argparse.Namespace) -> int:
     card = scorecard.build(scores, info, strict=args.strict, catalog=issue_catalog.load_catalog())
     _write_reports(card, run_dir, values_of([args.key_env] if args.key_env else [], os.environ))
     _summary(card, run_dir)
+    if _ran_nothing(args, results):
+        reasons = "; ".join(f"{r.suite}: {r.skipped or 'it ran no case'}" for r in results)
+        _say(f"nothing ran ({reasons})")
+        return 1
     return 0 if card["verdict"] == "pass" else 1
 
 

@@ -84,7 +84,9 @@ Run it with `uv run python -m evals` from the repository root. Reports go to
 
 The exit code is 1 on a gate miss, a pass rate below its floor, a tolerance
 miss, a budget breach, a regression, a ratchet that rose, or a known failure
-that now passes.
+that now passes. It is 1 too when `--only` or `--issue` leaves no case to run
+in any suite asked for: the run says so and runs nothing, rather than every
+case.
 
 ## Thresholds
 
@@ -206,7 +208,7 @@ have a structural guard, an eval, or neither.
 | module | what it gives a suite |
 |---|---|
 | `results.py` | `CaseResult`, `SuiteResult` and `Measurement`: verdicts, measurements with units, evidence, artifacts and issues |
-| `context.py` | `SuiteContext`: the scratch folder, the case filter, options, credentials by name, evidence files |
+| `context.py` | `SuiteContext`: the scratch folder, the cases the run asked for, the case filter, options, credentials by name, evidence files |
 | `world.py` | `prepare(root)`: the scratch world, its own loopback ports and the closed network |
 | `app.py` | `blueprint_app`, `signed_in_client` and `served`: a Flask test client, or real HTTP on a free port |
 | `market.py` | the fixed market: seeded candles, quotes, an account and option chains, with the answer key |
@@ -224,8 +226,13 @@ needs one, rather than writing another.
 ### Adding a suite
 
 1. Make `evals/<suite>/` with `__init__.py`, `suite.json` and the entry point.
-2. Keep its cases in a JSON file there, each with `id`, `why` and, where one
-   exists, `issues`.
+2. Keep its cases in a JSON file there, a list with each case's `id`, `why`
+   and, where one exists, `issues`, and name it in `suite.json` as
+   `"cases": "cases.json"`. The worker filters it by `--only` and `--issue`
+   before the suite starts and hands the suite `ctx.cases`, the cases the run
+   asked for; when the filter leaves none, the suite is not started. A suite
+   without a case file filters its own cases with `ctx.wants`. Either way, a
+   result that carries a case the run did not ask for fails the suite.
 3. Write `evals/thresholds/<suite>.json`.
 4. Add a pytest file that runs `python -m evals --suite <suite> --profile ci`
    and a test of its scorers, and add both to the two CI test lists in

@@ -12,11 +12,14 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
+from typing import Any
 
 from evals.common.context import SuiteContext
 from evals.common.results import CaseResult, SuiteResult
 from utils.isolated_ports import CLEARED, DEFAULT_PORTS, HOST_VARIABLES
 
+CASES = Path(__file__).resolve().parent / "cases.json"
 ADDRESS_VARIABLES: tuple[str, ...] = (
     *DEFAULT_PORTS,
     *HOST_VARIABLES,
@@ -42,6 +45,21 @@ def raising_suite(ctx: SuiteContext) -> SuiteResult:
 def exiting_suite(ctx: SuiteContext) -> SuiteResult:
     """Ends the worker with exit status 3 before it writes a result."""
     os._exit(3)
+
+
+def selected_cases_suite(ctx: SuiteContext) -> SuiteResult:
+    """Passes each case the worker handed it, as a suite with a case file should."""
+    return _result(
+        ctx, [CaseResult(str(c["id"]), True, issues=list(c.get("issues", []))) for c in ctx.cases]
+    )
+
+
+def every_case_suite(ctx: SuiteContext) -> SuiteResult:
+    """Passes every case in its file whatever the run asked for, as an adapter that ignores the filter would."""
+    cases: list[dict[str, Any]] = json.loads(CASES.read_text(encoding="utf-8"))
+    return _result(
+        ctx, [CaseResult(str(c["id"]), True, issues=list(c.get("issues", []))) for c in cases]
+    )
 
 
 def addresses_suite(ctx: SuiteContext) -> SuiteResult:

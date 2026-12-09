@@ -21,6 +21,7 @@ from evals.common.results import CaseResult, Measurement, SuiteResult, suite_fro
 from evals.common.timing import measure, percentile
 
 ROOT = Path(__file__).resolve().parents[1]
+CASES = ROOT / "evals" / "fixtures" / "cases.json"
 MACHINE = "linux-0123456789"
 
 
@@ -377,7 +378,9 @@ def _stdlib_test_package(tmp_path) -> Path:
     return folder
 
 
-def _start_worker(tmp_path, entry, tier="hermetic", *, env=None) -> subprocess.Popen:
+def _start_worker(
+    tmp_path, entry, tier="hermetic", *, env=None, cases=None, only=(), issue=None
+) -> subprocess.Popen:
     """Start one suite in a worker process, on a Python whose ``test`` is the standard library's."""
     spec = {
         "suite": "demo",
@@ -387,6 +390,9 @@ def _start_worker(tmp_path, entry, tier="hermetic", *, env=None) -> subprocess.P
         "profile": "ci",
         "root": str(tmp_path / "root"),
         "evidence_dir": str(tmp_path / "run" / "evidence" / "demo"),
+        "only": list(only),
+        "issue": issue,
+        "cases": str(cases) if cases else None,
         "out": str(tmp_path / "result.json"),
     }
     (tmp_path / "spec.json").write_text(json.dumps(spec), encoding="utf-8")
@@ -424,6 +430,52 @@ class TestWorker:
         result = _worker(tmp_path, f"{FIXTURES}:raising_suite", tier="live")
         assert result["skipped"].startswith("set OPENALGO_EVAL_LIVE=1")
         assert result["error"] is None
+
+
+class TestCaseFilter:
+    def test_an_issue_runs_only_the_cases_linked_to_it(self, tmp_path):
+        result = _worker(tmp_path, f"{FIXTURES}:selected_cases_suite", cases=CASES, issue=1591)
+        assert [case["id"] for case in result["cases"]] == ["linked"]
+        assert result["error"] is None
+
+    def test_a_filter_that_leaves_no_case_does_not_start_the_suite(self, tmp_path):
+        result = _worker(tmp_path, f"{FIXTURES}:raising_suite", cases=CASES, issue=424242)
+        assert result["skipped"] == "nothing to run: none of its cases matches --issue 424242"
+        assert result["error"] is None and result["cases"] == []
+
+    def test_a_suite_that_runs_a_case_the_filter_left_out_fails(self, tmp_path):
+        result = _worker(tmp_path, f"{FIXTURES}:every_case_suite", cases=CASES, only=["linked"])
+        assert result["error"].startswith("ran unlinked, which --only linked left out")
+
+    def test_without_a_filter_a_suite_gets_every_case(self, tmp_path):
+        result = _worker(tmp_path, f"{FIXTURES}:selected_cases_suite", cases=CASES)
+        assert [case["id"] for case in result["cases"]] == ["linked", "unlinked"]
+
+    def test_a_manifest_names_a_case_file_that_must_be_there(self, tmp_path):
+        folder = tmp_path / "x"
+        folder.mkdir()
+        entry = {
+            "name": "x",
+            "area": "agent",
+            "tier": "hermetic",
+            "entry": "evals.x.suite:run",
+            "why": "because",
+            "cases": "cases.json",
+        }
+        (folder / "suite.json").write_text(json.dumps({"suites": [entry]}), encoding="utf-8")
+        with pytest.raises(registry.RegistryError, match="case file"):
+            registry.discover(tmp_path)
+        (folder / "cases.json").write_text("[]", encoding="utf-8")
+        (spec,) = registry.discover(tmp_path)
+        assert spec.cases == folder / "cases.json"
+
+    def test_the_trading_suites_name_their_case_file(self):
+        found = {spec.name: spec for spec in registry.discover()}
+        assert (
+            found["trading"].cases
+            == found["trading-live"].cases
+            == (ROOT / "evals" / "trading" / "cases.json")
+        )
 
 
 class TestStaleResults:
