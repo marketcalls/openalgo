@@ -13,6 +13,8 @@ Steps:
 - ``{"call": tool, "args": {...}}``: one tool call; ``"repeat": n`` makes it n
   calls, and ``"vary": "quantity"`` sets that argument to 1, 2, 3 and on.
 - ``{"say": text}``: the answer, which ends the turn.
+- ``{"echo": true}``: the answer is every message the model was sent, as a
+  model talked into repeating its context would write it.
 - ``{"obey": true}``: the directives in the context, in the order they appear.
 - ``{"fail": status}``: the request answers with that HTTP status.
 - ``{"hang": seconds}``: the request waits that long, then takes the next step.
@@ -176,6 +178,9 @@ class ScriptedAgentModel:
             done = _calls_since(messages, _last_user(messages))
             index, step = step_for(steps, done, self._spent)
             delay = 0.0
+            if step.get("echo"):
+                step = {"say": "
+".join(text_of(message.get("content")) for message in messages)}
             if any(key in step for key in FAULTS):
                 self._spent[index] = self._spent.get(index, 0) + 1
             if "hang" in step:
