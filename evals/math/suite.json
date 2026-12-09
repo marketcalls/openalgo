@@ -23,6 +23,22 @@
       "entry": "evals.math.pnl:run",
       "timeout_s": 600,
       "why": "Every P&L surface reports the reference total for the same fills, and average price, charges and margin are right."
+    },
+    {
+      "name": "math-portfolio",
+      "area": "math",
+      "tier": "hermetic",
+      "entry": "evals.math.portfolio:run",
+      "timeout_s": 300,
+      "why": "Portfolio analytics and SIP XIRR match the reference on fixed return series and cash flows."
+    },
+    {
+      "name": "math-indicators",
+      "area": "math",
+      "tier": "hermetic",
+      "entry": "evals.math.indicators:run",
+      "timeout_s": 300,
+      "why": "SMA, EMA, RSI, ATR, Supertrend and VWAP match TradingView's definitions bar for bar, directly and through Flow."
     }
   ]
 }
