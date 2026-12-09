@@ -42,8 +42,12 @@ fix, live in [docs/releases](releases/).
 - **Your own OAuth client stays with its service.** OpenAlgo remembers which
   service your OAuth client was created at. If the connector later signs in
   somewhere else, OpenAlgo asks you to enter a client for that service instead
-  of sending your client's secret there. A connector that signs in with OAuth
-  takes no key header: switch it to API key on its Configuration tab instead.
+  of sending your client's secret there. Replace client, on the Configuration
+  tab of a connector that signs in with OAuth, takes a new client for a
+  rotated secret or a new service without deleting the connector: OpenAlgo
+  signs out with the old client first, and you sign in again with the new
+  one. A connector that signs in with OAuth takes no key header: switch it to
+  API key on its Configuration tab instead.
 - **OpenAlgo never connects a connector to a cloud metadata address.** An
   address that is, or resolves to, a link-local, multicast or reserved
   address, however it is written, is refused when you add, edit, test or

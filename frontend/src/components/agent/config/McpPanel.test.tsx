@@ -737,6 +737,44 @@ describe('the Configuration tab', () => {
     await waitFor(() => expect(api.signOutMcpConnector).toHaveBeenCalledWith('acme'))
   })
 
+  it('replaces the OAuth client of a connector that signs in, never showing the secret', async () => {
+    const user = userEvent.setup()
+    const secret = 'rotated-secret-7d21c4'
+    serve([
+      customConnector({
+        auth_method: 'oauth',
+        headers: [],
+        oauth: { state: 'signed_in', ended_at: null },
+      }),
+    ])
+    renderAt(page('custom', 'acme', 'configuration'))
+
+    expect(await screen.findByRole('switch', { name: 'Browser sign-in' })).toBeChecked()
+    const browserSignIn = screen.getByText('In use').closest('div.px-4') as HTMLElement
+    await user.click(within(browserSignIn).getByRole('button', { name: 'Replace client' }))
+    await user.click(within(browserSignIn).getByRole('button', { name: 'Save' }))
+    expect(
+      within(browserSignIn).getByText("Enter your OAuth client's ID, as the service shows it.")
+    ).toBeInTheDocument()
+    expect(api.changeMcpSignIn).not.toHaveBeenCalled()
+
+    await user.type(within(browserSignIn).getByLabelText('Client ID'), 'desk-client-2')
+    await user.type(within(browserSignIn).getByLabelText('Client secret (if it has one)'), secret)
+    expect(document.body.innerHTML).not.toContain(secret)
+    await user.click(within(browserSignIn).getByRole('button', { name: 'Save' }))
+
+    await waitFor(() =>
+      expect(api.changeMcpSignIn).toHaveBeenCalledWith('acme', {
+        auth_method: 'oauth',
+        client: { id: 'desk-client-2', secret },
+      })
+    )
+    expect(await screen.findByText('Sign-in required.')).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'Browser sign-in' })).not.toBeChecked()
+    expect(document.body.innerHTML).not.toContain(secret)
+    expect(storedText()).not.toContain(secret)
+  })
+
   it("saves a module's key once and never shows it again", async () => {
     const user = userEvent.setup()
     serve([builtinConnector(), moduleConnector()])

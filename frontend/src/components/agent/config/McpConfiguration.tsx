@@ -224,7 +224,20 @@ function ConnectsSection({ connector, signIn }: { connector: McpConnector; signI
           Use this
         </Button>
       )
-    if (method === 'oauth') return <BrowserSignIn connector={connector} signIn={signIn} />
+    if (method === 'oauth')
+      return (
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => setDraft({ ...draftFor('oauth', connector), client: 'own' })}
+          >
+            Replace client
+          </Button>
+          <BrowserSignIn connector={connector} signIn={signIn} />
+        </div>
+      )
     if (method === 'header')
       return (
         <div className="flex gap-2">

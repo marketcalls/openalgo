@@ -725,11 +725,12 @@ def change_auth(key: str, body: Mapping[str, Any]) -> dict[str, Any]:
         body: ``{auth_method, headers?, client?}``. ``headers`` maps a header to
             a new value or ``true`` to keep the saved one, as an edit does; with
             ``none`` they are the extra headers the server needs. ``client`` is
-            the trader's own OAuth client.
+            the trader's own OAuth client; without one OpenAlgo registers.
 
     Returns:
-        Its payload. ``oauth`` leaves it needing a sign-in; ``header`` and
-        ``none`` keep its switch as it was.
+        Its payload. ``oauth`` leaves it needing a sign-in, and on a
+        connector that signs in already it signs out first and replaces the
+        client; ``header`` and ``none`` keep its switch as it was.
 
     Raises:
         StoreError: The connector is missing (404) or not one the trader
@@ -794,14 +795,23 @@ def _switch_to_oauth(connector: Connector, body: Mapping[str, Any]) -> dict[str,
         auth_method=store.AUTH_OAUTH,
     )
     try:
-        oauth.forget(connector.key)
-        oauth.require_sign_in(
-            connector.key,
-            row.url,
-            client=client,
-            issuer=meta.issuer,
-            token_endpoint=meta.token_endpoint,
-        )
+        if _signs_in(connector):
+            oauth.replace_client(
+                connector.key,
+                row.url,
+                client,
+                issuer=meta.issuer,
+                token_endpoint=meta.token_endpoint,
+            )
+        else:
+            oauth.forget(connector.key)
+            oauth.require_sign_in(
+                connector.key,
+                row.url,
+                client=client,
+                issuer=meta.issuer,
+                token_endpoint=meta.token_endpoint,
+            )
     except (StoreUnavailable, TimeoutError):
         raise StoreError("OpenAlgo could not save the sign-in just now. Try again.", 503) from None
     return _fresh(connector.key)

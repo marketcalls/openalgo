@@ -1382,6 +1382,121 @@ class TestYourOwnClientStaysWithItsService:
             assert oauth.auth_state(KEY, fake.url) == oauth.STATE_SIGNED_IN
 
 
+CALLBACK = f"{ORIGIN}{oauth.CALLBACK_PATH}"
+OLD_CLIENT = {"id": "client-A", "secret": "A-secret-123"}
+NEW_CLIENT = {"id": "client-B", "secret": "B-secret-456"}
+
+
+def _signed_in_as(browser: Any, fake: Any, client: dict[str, str]) -> None:
+    """Add the connector by signing in with the trader's own ``client``, and hold its tokens."""
+    body = {"key": KEY, "title": "Fal", "url": fake.url, "auth_method": "oauth", "client": client}
+    status, started = ask(browser, "POST", f"{MCP}/sign-ins", body)
+    assert status == 200, started
+    flow = started["data"]["sign_in"]
+    complete(browser, fake.authorize(flow["authorization_url"])[len(ORIGIN) :])
+    assert ask(browser, "POST", f"{MCP}/sign-ins/{flow['flow_id']}")[0] == 201
+    record = oauth_store.load(KEY, fake.url)
+    assert record is not None and record.tokens is not None
+    assert record.client_id == client["id"]
+
+
+def _replace_client(browser: Any, client: dict[str, str] | None) -> tuple[int, dict[str, Any]]:
+    body: dict[str, Any] = {"auth_method": "oauth", **({"client": client} if client else {})}
+    return ask(browser, "PUT", f"{MCP}/servers/{KEY}/auth", body)
+
+
+@pytest.fixture
+def secrets_sent(monkeypatch) -> list[tuple[str, str | None]]:
+    """Every request that carried a client to a sign-in service: where it went, and its secret."""
+    sent: list[tuple[str, str | None]] = []
+    real = oauth._post_token
+
+    def post_token(url: str, fields: Any, client: Any, connector_url: str) -> Any:
+        sent.append((url, client.secret))
+        return real(url, fields, client, connector_url)
+
+    monkeypatch.setattr(oauth, "_post_token", post_token)
+    return sent
+
+
+class TestReplacingTheClient:
+    """A connector on OAuth takes a new client on its Configuration tab, and is never deleted."""
+
+    def test_a_new_client_replaces_the_one_it_signed_in_with(self, browser, secrets_sent) -> None:
+        with fakes.FakeOAuthServer(no_registration=True) as fake:
+            fake.add_client(OLD_CLIENT["id"], CALLBACK, OLD_CLIENT["secret"])
+            fake.add_client(NEW_CLIENT["id"], CALLBACK, NEW_CLIENT["secret"])
+            _signed_in_as(browser, fake, OLD_CLIENT)
+
+            status, body = _replace_client(browser, NEW_CLIENT)
+
+            assert status == 200, body
+            assert body["data"]["oauth"]["state"] == "needs_sign_in"
+            assert NEW_CLIENT["secret"] not in json.dumps(body)
+            assert fake.counts["revoke"] == 1
+            record = oauth_store.load(KEY, fake.url)
+            assert record is not None and record.tokens is None
+            assert (record.client_id, record.own_client, record.issuer) == (
+                NEW_CLIENT["id"],
+                True,
+                fake.issuer,
+            )
+            started, callback = sign_in(browser, fake)
+            assert f"client_id={NEW_CLIENT['id']}" in started["authorization_url"]
+            assert complete(browser, callback).status_code == 200
+            assert oauth.auth_state(KEY, fake.url) == oauth.STATE_SIGNED_IN
+            token, revoke = f"{fake.base}/token", f"{fake.base}/revoke"
+            assert secrets_sent == [
+                (token, OLD_CLIENT["secret"]),
+                (revoke, OLD_CLIENT["secret"]),
+                (token, NEW_CLIENT["secret"]),
+            ]
+
+    def test_a_client_from_the_service_it_moved_to_is_used_there_alone(
+        self, browser, secrets_sent
+    ) -> None:
+        with (
+            fakes.FakeOAuthServer(no_registration=True) as fake,
+            fakes.FakeOAuthServer(no_registration=True) as moved,
+        ):
+            fake.add_client(OLD_CLIENT["id"], CALLBACK, OLD_CLIENT["secret"])
+            moved.add_client(NEW_CLIENT["id"], CALLBACK, NEW_CLIENT["secret"])
+            _signed_in_as(browser, fake, OLD_CLIENT)
+            fake.authorization_server = moved.issuer
+            status, refused = ask(browser, "POST", f"{MCP}/servers/{KEY}/sign-in")
+            assert status != 200 and "on its Configuration tab" in refused["message"], refused
+
+            status, body = _replace_client(browser, NEW_CLIENT)
+
+            assert status == 200, body
+            record = oauth_store.load(KEY, fake.url)
+            assert record is not None
+            assert (record.client_id, record.issuer) == (NEW_CLIENT["id"], moved.issuer)
+            started, callback = sign_in(browser, moved)
+            assert started["authorization_url"].startswith(f"{moved.base}/authorize?")
+            assert complete(browser, callback).status_code == 200
+            assert secrets_sent == [
+                (f"{fake.base}/token", OLD_CLIENT["secret"]),
+                (f"{fake.base}/revoke", OLD_CLIENT["secret"]),
+                (f"{moved.base}/token", NEW_CLIENT["secret"]),
+            ]
+
+    def test_choosing_registration_drops_your_own_client(self, browser) -> None:
+        with fakes.FakeOAuthServer() as fake:
+            fake.add_client(OLD_CLIENT["id"], CALLBACK, OLD_CLIENT["secret"])
+            _signed_in_as(browser, fake, OLD_CLIENT)
+
+            status, body = _replace_client(browser, None)
+
+            assert status == 200, body
+            assert fake.counts["revoke"] == 1
+            record = oauth_store.load(KEY, fake.url)
+            assert record is not None and not record.own_client and record.client_id is None
+            _, callback = sign_in(browser, fake)
+            assert complete(browser, callback).status_code == 200
+            assert fake.counts["register"] == 1
+
+
 class TestAnAddressNotSavedYet:
     """The probe and the add flow's test reach a typed address as a sign-in does."""
 
@@ -1520,9 +1635,11 @@ SAVED_ADDRESS_ROUTES = [
     "switch to a key",
     "switch to no sign-in",
     "switch to OAuth",
+    "replace the OAuth client",
     "reconnect",
     "a call from the agent",
 ]
+ON_OAUTH_ROUTES = ("replace the OAuth client", "reconnect")
 
 
 class TestEveryPathRefusesALinkLocalAddress:
@@ -1583,7 +1700,7 @@ class TestEveryPathRefusesALinkLocalAddress:
                 assert nothing_dialled == []
                 return
 
-            _set_saved_address(url, "oauth" if route == "reconnect" else None)
+            _set_saved_address(url, "oauth" if route in ON_OAUTH_ROUTES else None)
             if route == "test":
                 status, body = ask(browser, "POST", f"{MCP}/test", {"server": KEY})
                 assert status == 200, body
@@ -1607,11 +1724,12 @@ class TestEveryPathRefusesALinkLocalAddress:
                         },
                         "switch to no sign-in": {"auth_method": "none"},
                         "switch to OAuth": {"auth_method": "oauth"},
+                        "replace the OAuth client": {"auth_method": "oauth", "client": NEW_CLIENT},
                     }[route]
                     status, body = ask(browser, "PUT", f"{MCP}/servers/{KEY}/auth", change)
                 assert (status, body["message"]) == (400, oauth_http.ADDRESS_REFUSED)
             row = store_row(KEY)
             assert row.url == url
-            assert row.auth_method == ("oauth" if route == "reconnect" else "none")
+            assert row.auth_method == ("oauth" if route in ON_OAUTH_ROUTES else "none")
             assert row.header_names == ()
             assert nothing_dialled == []
