@@ -140,6 +140,25 @@ def probe(url: Any) -> dict[str, Any]:
     return look(url)[0]
 
 
+_CREDENTIAL_REFUSALS = frozenset({401, 403})
+
+
+def _refused_for_want_of_a_credential(check: mcp_client.ServerCheck) -> bool:
+    """Whether the server turned a request away because it carried no credential."""
+    return not check.ok and check.status in _CREDENTIAL_REFUSALS
+
+
+def _sign_in_offered(url: str, check: mcp_client.ServerCheck) -> oauth.AuthMetadata | None:
+    """The OAuth sign-in a refusal points to, looked for only where it may mean one."""
+    if not oauth.needs_sign_in_after(check.status, check.challenge):
+        return None
+    try:
+        return oauth.discover(url, check.challenge or None)
+    except Exception:
+        logger.warning("Sign-in discovery for a new MCP connector raised", exc_info=True)
+        return None
+
+
 def look(url: Any) -> tuple[dict[str, Any], oauth.AuthMetadata | None]:
     """Look at an address without saving anything, and keep the sign-in found.
 
@@ -149,11 +168,15 @@ def look(url: Any) -> tuple[dict[str, Any], oauth.AuthMetadata | None]:
         None unless the server asked for a sign-in it describes. ``detected``
         is ``oauth`` when the server asked for a browser sign-in it describes,
         ``auto`` when it only gives apps their own access with a client ID and
-        secret, ``header`` when it refused without either, and ``none`` when
-        it answered. ``name`` is the server's own title or name, else its host.
+        secret, ``header`` when it refused with a 401 or 403 for want of a
+        credential otherwise, and ``none`` when it answered. A 403 is looked
+        into for a sign-in only when it offers Bearer, so a key server's 403
+        starts no OAuth discovery. ``name`` is the server's own title or name,
+        else its host.
 
     Raises:
-        StoreError: The address is refused, or did not answer as MCP.
+        StoreError: The address is refused, or did not answer as MCP: any
+            failure but a refusal for want of a credential.
     """
     checked = store.check_address(url)
     host = _host(checked)
@@ -164,13 +187,9 @@ def look(url: Any) -> tuple[dict[str, Any], oauth.AuthMetadata | None]:
     client_credentials = False
     meta = None
     if not check.ok:
-        if not oauth.needs_sign_in_after(check.status, check.challenge):
+        if not _refused_for_want_of_a_credential(check):
             raise StoreError(check.message or NOT_MCP, 422)
-        try:
-            meta = oauth.discover(checked, check.challenge or None)
-        except Exception:
-            logger.warning("Sign-in discovery for a new MCP connector raised", exc_info=True)
-            meta = None
+        meta = _sign_in_offered(checked, check)
         if meta is None:
             detected = store.AUTH_HEADER
         else:

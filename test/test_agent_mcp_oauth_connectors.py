@@ -864,6 +864,53 @@ class TestLookingBeforeAdding:
             assert _probe(browser, fake.url)[1]["data"]["detected"] == "header"
             assert _nothing_saved()
 
+    @pytest.mark.parametrize("challenge", ["ApiKey", ""], ids=["ApiKey challenge", "no challenge"])
+    @pytest.mark.parametrize("refused", [401, 403])
+    def test_a_refusal_for_want_of_a_key_leads_to_the_header_form(
+        self, browser, refused: int, challenge: str
+    ) -> None:
+        with fakes.FakeOAuthServer(
+            oauth=False,
+            metadata=False,
+            api_key=API_KEY,
+            refuse_status=refused,
+            key_challenge=challenge,
+        ) as fake:
+            status, body = _probe(browser, fake.url)
+
+            assert status == 200, body
+            assert body["data"]["detected"] == "header"
+            assert fake.counts["register"] == 0
+            assert _nothing_saved()
+            if refused == 403:
+                assert fake.well_known_requests() == []
+
+            added = _add_with(browser, fake.url, "header", headers={"X-Api-Key": API_KEY})
+            assert added[0] == 201, added[1]
+            assert added[1]["data"]["enabled"] is True
+
+    @pytest.mark.parametrize("named", [True, False], ids=["metadata named", "bare Bearer"])
+    def test_a_403_offering_bearer_still_leads_to_a_sign_in(self, browser, named: bool) -> None:
+        with fakes.FakeOAuthServer(refuse_status=403, challenge=named) as fake:
+            status, body = _probe(browser, fake.url)
+
+            assert status == 200, body
+            assert body["data"]["detected"] == "oauth"
+            assert fake.well_known_requests()
+            assert _nothing_saved()
+
+    @pytest.mark.parametrize("refused", [404, 500, 502])
+    def test_any_other_refusal_is_not_an_mcp_server(self, browser, refused: int) -> None:
+        with fakes.FakeOAuthServer(
+            oauth=False, metadata=False, api_key=API_KEY, refuse_status=refused
+        ) as fake:
+            status, body = _probe(browser, fake.url)
+
+            assert status == 422, body
+            assert body["message"]
+            assert fake.well_known_requests() == []
+            assert _nothing_saved()
+
     def test_an_address_that_is_not_an_mcp_server(self, browser) -> None:
         with fakes.FakeOAuthServer(oauth=False, metadata=False) as fake:
             status, body = _probe(browser, f"{fake.base}/nothing-here")
