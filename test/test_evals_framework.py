@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import socket
 import subprocess
 import sys
 from datetime import date
@@ -12,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from evals.common import baseline as baselines
-from evals.common import registry, scorecard, thresholds
+from evals.common import registry, scorecard, thresholds, world
 from evals.common.issues import bug_classes
 from evals.common.node import playwright_cases, vitest_cases
 from evals.common.redact import find, scrub
@@ -302,6 +303,22 @@ class TestRedaction:
 
     def test_a_credential_shape_is_scrubbed_with_no_value_known(self):
         assert "sk-" not in scrub("key sk-abcdefghijklmnopqrstu end", {})
+
+
+class TestNetworkGuard:
+    def test_a_lookup_of_another_host_is_refused_and_recorded(self):
+        guard = world.NetworkGuard()
+        lookup = world._guarded_lookup(lambda host, *args, **kwargs: [host], guard)
+        with pytest.raises(socket.gaierror):
+            lookup("example.com", None)
+        assert guard.blocked == ["lookup example.com"]
+
+    def test_loopback_and_this_computers_own_name_stay_open(self):
+        guard = world.NetworkGuard()
+        lookup = world._guarded_lookup(lambda host, *args, **kwargs: [host], guard)
+        for host in ("localhost", "127.0.0.1", socket.gethostname(), socket.gethostname().upper()):
+            assert lookup(host, None) == [host]
+        assert guard.blocked == []
 
 
 class TestTiming:
