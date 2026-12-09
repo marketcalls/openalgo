@@ -294,3 +294,52 @@ def wait_until(predicate, timeout: float = 30.0, poll: float = 0.05) -> bool:
             return True
         time.sleep(poll)
     return bool(predicate())
+
+
+#: The one item ``make_picture`` in :func:`drawing_toolkit` shows.
+PICTURE = {
+    "id": "p" * 22,
+    "kind": "image",
+    "mime": "image/png",
+    "alt": "A cat",
+    "state": "ready",
+    "url": f"/agent/api/media/1/{'p' * 22}",
+    "bytes": 68,
+}
+
+
+def drawing_toolkit(drawn=None, hold=None):
+    """A stand-in for the ``viz`` toolkit: ``plot_stub`` draws a chart (for the
+    symbol ``SLOW`` it then sets the event ``drawn`` and waits for ``hold``), and
+    ``make_picture`` shows :data:`PICTURE`."""
+    from services.agent.frames import Media
+    from services.agent.tools.base import OpenAlgoToolkit
+    from services.agent.viz_sink import emit, emit_frame, sink_of
+
+    class Drawing(OpenAlgoToolkit):
+        def __init__(self, context):
+            self._sink = sink_of(context)
+            super().__init__(context, name="viz", tools=[self.plot_stub, self.make_picture])
+
+        def plot_stub(self, symbol: str) -> str:
+            """Draw a stub chart.
+
+            Args:
+                symbol: The symbol.
+            """
+            emit(self._sink, tool="plot_stub", kind="candles", spec={"s": symbol}, title=symbol)
+            if symbol == "SLOW":
+                drawn.set()
+                assert hold.wait(30)
+            return "Drew it."
+
+        def make_picture(self, prompt: str) -> str:
+            """Make a stub picture.
+
+            Args:
+                prompt: What to draw.
+            """
+            emit_frame(self._sink, tool="make_picture", frame=Media(items=(PICTURE,)))
+            return "Made it."
+
+    return Drawing

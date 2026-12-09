@@ -68,6 +68,29 @@ fix, live in [docs/releases](releases/).
   not signed in, the chat shows a card to sign in from there, and an
   unattended run's inbox line links to the connector's page.
 
+### Agent: images and videos from connectors show in the chat
+
+- **A connector's image or video now shows in the chat instead of a bare
+  link.** When a connector such as fal makes a picture or a clip, the image
+  appears under the answer as a preview you can click to open full size, and a
+  video plays in place. Each has a Download link, and the same media shows in
+  the step of the call that made it, also when Claude Code or Codex runs
+  several calls at once. It is still there after a reload.
+- **Telegram and WhatsApp get the media too.** After the answer, Telegram sends
+  the photo or video, and WhatsApp the image, and a video as a file, each with
+  a short caption. Up to four per answer; the rest are in OpenAlgo.
+- **Kept on your OpenAlgo, shown only to you.** OpenAlgo fetches each item once
+  and keeps a copy in `db/attachments/agent_media/`, so your browser never
+  contacts the connector's host. Only the signed-in owner of the chat can open
+  it, and deleting the chat deletes its media.
+- **Safe by design.** Only media in the connector's own answer is shown, never
+  an address the model writes, and markdown images in the model's text still
+  show nothing. The fetch goes to public https addresses only, checks every
+  redirect, sends no cookie or key, and keeps a file only when its type and
+  its bytes say it is an image or video. An image over 20 MB or a video over
+  100 MB shows as too large; `AGENT_MEDIA_MAX_IMAGE_MB` and
+  `AGENT_MEDIA_MAX_VIDEO_MB` in `.env` change those limits.
+
 ### Zerodha: modifying an order to MARKET or SL-M is no longer refused
 
 - **A modify that makes an order MARKET or SL-M now reaches Kite.** Kite

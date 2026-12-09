@@ -92,6 +92,7 @@ from typing import Any
 
 import httpx
 
+from services.agent import media_found
 from services.agent.mcp import oauth_http, tool_names
 from services.agent.mcp.registry import (
     Connector,
@@ -726,11 +727,14 @@ class ToolResult:
             named in place, since the model cannot read an image through JSON.
         structured: ``structuredContent`` when the server sent one.
         elapsed_ms: Wall-clock time of the call, re-initialisation included.
+        media: The images, videos and audio the answer carries, found in the
+            answer alone (:func:`services.agent.media_found.in_answer`).
     """
 
     text: str
     structured: Any = None
     elapsed_ms: int = 0
+    media: tuple[media_found.MediaRef, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -958,8 +962,12 @@ class McpClient:
                 server=self.spec.key,
                 text=text,
             )
+        structured = result.get("structuredContent")
         return ToolResult(
-            text=text, structured=result.get("structuredContent"), elapsed_ms=elapsed_ms
+            text=text,
+            structured=structured,
+            elapsed_ms=elapsed_ms,
+            media=media_found.in_answer(result.get("content"), structured, arguments),
         )
 
     def check(self) -> ServerCheck:

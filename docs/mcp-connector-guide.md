@@ -120,8 +120,9 @@ connectors page. A slow server costs a trader one deadline, not one per call.
 - Keep arguments small. OpenAlgo refuses a call whose arguments, as JSON,
   exceed 4,000 characters.
 - Return results as `text` content, or as an embedded resource with `text`.
-  JSON text is best: OpenAlgo pages a large JSON array by rows. Images and binary
-  content are ignored. Results are paged at about 7,000 characters of text or
+  JSON text is best: OpenAlgo pages a large JSON array by rows. Other binary
+  content is ignored, and images, videos and audio are shown as described
+  below. Results are paged at about 7,000 characters of text or
   9,000 of JSON, up to 20 pages, and a body over 2,000,000 characters is refused.
   A reply is read as it arrives and abandoned when the call's deadline passes,
   so a `text/event-stream` that sends keep-alive comments or progress events
@@ -129,6 +130,29 @@ connectors page. A slow server costs a trader one deadline, not one per call.
 - Report a failed call with `isError: true` and a sentence a trader can
   understand. Use JSON-RPC error `-32602` for bad arguments, so the model can
   correct itself.
+
+**Images and videos.** A tool that makes media (a chart image, a generated
+picture or clip) has it shown in the trader's chat, under the answer and in the
+call's step. Return it in any of these ways:
+
+- an `image` or `audio` content item with base64 `data` and its `mimeType`;
+- a `resource` with a base64 `blob`, or a `resource_link`, whose `mimeType` is
+  an image or video type and whose `uri` is an https address;
+- an https address in your text or `structuredContent` whose path ends in
+  `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.mp4`, `.webm` or `.mov`.
+
+OpenAlgo fetches each address once, from the trader's own server, and keeps a
+copy there; the trader's browser never contacts your host. The fetch is https
+on port 443 to a public address only, follows at most three redirects, sends
+no cookie, key or header of yours, and refuses compressed bodies. What arrives
+must have an image or video `Content-Type` of the kind named, and its first
+bytes must match it: PNG, JPEG, WebP, GIF, MP4, QuickTime or WebM, and for
+audio blocks MP3, WAV or Ogg. SVG is never shown. An image over 20 MB or a
+video over 100 MB (the trader can change both) is shown as too large, and the
+model gives the link instead. At most eight items per answer are shown. An
+address your answer repeats from the call's own arguments, such as an input
+image, is not fetched. So a media address must be public and signed for long
+enough for one fetch, a few minutes at least.
 
 ---
 

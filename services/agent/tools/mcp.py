@@ -66,6 +66,16 @@ of every page.
 The full text is kept for :data:`RESULT_CACHE_TTL_S` so asking for page two or
 for a query does not call the server again; page one always does, so a live
 snapshot is never served from memory.
+
+Media
+-----
+
+Images, videos and audio an answer carries (a base64 block, a resource or
+resource link, or an https address ending in a known type) are kept on this
+server by :mod:`services.agent.media_store` and shown in the chat beside the
+call, as a ``media`` frame on the run's sink, never through the model. The
+model is told they are on screen. Only the answer is read, and an address the
+call's own arguments name is not taken back (:mod:`services.agent.media_found`).
 """
 
 from __future__ import annotations
@@ -78,12 +88,15 @@ from typing import TYPE_CHECKING, Any
 
 from agno.tools.function import get_entrypoint_docstring
 
+from services.agent import media_found, media_store, viz_sink
+from services.agent.frames import Media
 from services.agent.mcp import client as mcp_client
 from services.agent.mcp.registry import Connector, McpServerSpec, connectors_for_surface
 from services.agent.prompts import wrap_tool_result
 from services.agent.tools import mcp_query
-from services.agent.tools.base import OpenAlgoToolkit, strip_code_fence
+from services.agent.tools.base import OpenAlgoToolkit, call_on_hub, strip_code_fence
 from services.agent.viz_sink import emit, sink_of
+from utils import real_threading
 from utils.logging import get_logger
 from utils.thread_safe_cache import LockedTTLCache
 
@@ -132,6 +145,10 @@ MAX_PAGES = 20
 #: million characters, so a count of entries would not bound the memory.
 RESULT_CACHE_TTL_S = 300
 RESULT_CACHE_CHARS = 1_000_000
+
+#: Seconds past the media budget the agent's thread waits for the hub: one more
+#: connect and read timeout, since a fetch checks its deadline between reads.
+MEDIA_HUB_MARGIN_S = 30.0
 
 #: Ceiling on the serialised arguments the model may send.
 MAX_ARGUMENT_CHARS = 4000
@@ -436,10 +453,12 @@ class _Page:
 
 @dataclass(frozen=True)
 class _Fetched:
-    """A server's whole answer, and how long the call took."""
+    """A server's whole answer, how long the call took, and what the model is told
+    about the media it carried."""
 
     text: str
     elapsed_ms: int
+    media_note: str = ""
 
 
 def _query_hint(records: _Records) -> str:
@@ -871,7 +890,7 @@ class McpToolkit(OpenAlgoToolkit):
             fetched = self._fetch("call_mcp_tool", connector, name, args)
             if isinstance(fetched, str):
                 return fetched
-            return self._query_answer(spec, name, fetched.text, query)
+            return self._query_answer(spec, name, fetched.text, query, fetched.media_note)
         return self._run("call_mcp_tool", connector, name, args, page_number)[0]
 
     def request_mcp_action(
@@ -963,7 +982,46 @@ class McpToolkit(OpenAlgoToolkit):
         # of it calls the server again. cachetools raises on such an item.
         if len(text) <= RESULT_CACHE_CHARS:
             _results[_result_key(spec, name, args)] = text
-        return _Fetched(text, result.elapsed_ms)
+        return _Fetched(text, result.elapsed_ms, self._show_media(connector, args, result.media))
+
+    def _show_media(
+        self, connector: Connector, args: dict[str, Any], media: tuple[media_found.MediaRef, ...]
+    ) -> str:
+        """Keep the media an answer carries and send it to the chat beside the call.
+
+        The items travel on the run's sink as a :class:`~services.agent.frames.Media`
+        frame, never through the model. Kept on the hub, off any request thread.
+
+        Returns:
+            What the model is told about them; empty when nothing was shown.
+        """
+        sink = viz_sink.sink_of(self.context)
+        conversation_id = media_store.conversation_number(self.conversation_id)
+        if not media or sink is None or conversation_id is None:
+            return ""
+        title = connector.spec.title
+
+        def describe(kind: str) -> str:
+            return media_found.alt_text(args, kind, title)
+
+        try:
+            kept = call_on_hub(
+                media_store.keep,
+                media,
+                conversation_id=conversation_id,
+                describe=describe,
+                hub_wait=media_store.ANSWER_BUDGET_S + MEDIA_HUB_MARGIN_S,
+            )
+        except (real_threading.HubQueueFull, TimeoutError):
+            logger.warning("The media of a %s answer was not kept in time", connector.key)
+            return ""
+        except Exception:
+            logger.exception("Could not keep the media of a %s answer", connector.key)
+            return ""
+        if kept.items:
+            frame = Media(items=tuple(item.as_dict() for item in kept.items))
+            viz_sink.emit_frame(sink, tool=connector.key, frame=frame)
+        return media_store.note_for_model(kept)
 
     def _run(
         self, label: str, connector: Connector, name: str, args: dict[str, Any], page_number: int
@@ -977,11 +1035,19 @@ class McpToolkit(OpenAlgoToolkit):
         if isinstance(fetched, str):
             return fetched, False
         page = self._answer(
-            label, connector.spec, name, fetched.text, page_number, fetched.elapsed_ms
+            label,
+            connector.spec,
+            name,
+            fetched.text,
+            page_number,
+            fetched.elapsed_ms,
+            media_note=fetched.media_note,
         )
         return page, True
 
-    def _query_answer(self, spec: McpServerSpec, name: str, text: str, sql: str) -> str:
+    def _query_answer(
+        self, spec: McpServerSpec, name: str, text: str, sql: str, media_note: str = ""
+    ) -> str:
         """The rows one SELECT picks from the answer's list of records.
 
         Raises:
@@ -1009,12 +1075,17 @@ class McpToolkit(OpenAlgoToolkit):
             "columns": outcome.columns,
             "rows": outcome.rows,
         }
+        notes: list[str] = []
         if outcome.more:
             payload["more"] = True
-            payload["note"] = (
+            notes.append(
                 "More rows matched than fit here. Narrow the query with WHERE, or add "
                 "ORDER BY and LIMIT for the ones that matter."
             )
+        if media_note:
+            notes.append(media_note)
+        if notes:
+            payload["note"] = " ".join(notes)
         logger.info(
             "call_mcp_tool %s.%s query rows=%d of %d sql_chars=%d",
             spec.key,
@@ -1039,8 +1110,9 @@ class McpToolkit(OpenAlgoToolkit):
         text: str,
         page_number: int,
         elapsed_ms: int,
+        media_note: str = "",
     ) -> str:
-        """One page of an answer, wrapped as third-party text."""
+        """One page of an answer as third-party text; ``media_note`` joins its notes."""
         pages, truncated = _pages(text)
         if page_number > len(pages):
             self.invalid_argument(
@@ -1073,6 +1145,8 @@ class McpToolkit(OpenAlgoToolkit):
             )
             if current.table is not None:
                 notes.append(_query_hint(current.table))
+        if media_note:
+            notes.append(media_note)
         if notes:
             payload["note"] = " ".join(notes)
         if truncated:

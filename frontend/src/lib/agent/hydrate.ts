@@ -65,6 +65,7 @@ import {
   compactionMessage,
   createAgentMessage,
 } from './useAgentStream'
+import { readMedia } from './media'
 import { isMessageOrigin } from './openings'
 import { type AgentQuestionSet, readQuestionSet } from './questions'
 import { type AgentVizItem, OPENUI_VIZ, openUiSpec } from './viz'
@@ -184,6 +185,7 @@ function toTools(stored: ChatMessage['tools']): ToolCall[] {
   const tools: ToolCall[] = []
   for (const entry of stored) {
     if (!entry) continue
+    const media = readMedia(entry.media)
     tools.push({
       id: toText(entry.id),
       name: toText(entry.name),
@@ -191,6 +193,7 @@ function toTools(stored: ChatMessage['tools']): ToolCall[] {
       ok: typeof entry.ok === 'boolean' ? entry.ok : undefined,
       result: entry.result,
       duration: toMeasure(entry.duration),
+      ...(media.length > 0 ? { media } : {}),
     })
   }
   return tools
