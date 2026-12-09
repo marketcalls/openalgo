@@ -7,6 +7,7 @@ import type { RenderSpec } from './plan.ts'
 export interface RenderViolation {
   rule: Rule
   sel: string
+  owners?: string[]
   detail: string
   box: Box
   widths: number[]
@@ -40,7 +41,8 @@ export interface RenderResult {
   violations: RenderViolation[]
   signatures: RenderSamples[]
   axe: AxeFinding[]
-  visual?: VisualCheck
+  /** Each approved baseline of the page, at the widths and themes it was approved in. */
+  visual: VisualCheck[]
   shots: string[]
   gallery?: string
   /** Whether the page was laid out in the pinned DejaVu faces rather than the system's fonts. */

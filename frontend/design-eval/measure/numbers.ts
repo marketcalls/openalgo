@@ -1,6 +1,6 @@
 import { colourOf, type Rgba, sameRgb, toOklch } from './colour.ts'
 import type { ElementSnap } from './snapshot.ts'
-import { type RenderInput, readsAsText, type Violation, violation } from './violation.ts'
+import { type RenderInput, readsAsText, type Violation, violation, wholePage } from './violation.ts'
 
 export interface Figure {
   sign: '+' | '-' | ''
@@ -156,10 +156,7 @@ export function densityRows(input: RenderInput, minimum: number): Violation[] {
   )
   const visible = rows.filter((row) => row.box.y + row.box.h <= snapshot.height + 0.5).length
   if (visible >= minimum) return []
-  const first = rows[0] ?? {
-    sel: 'main',
-    box: { x: 0, y: 0, w: snapshot.width, h: snapshot.height },
-  }
+  const first = rows[0] ?? wholePage(snapshot)
   return [
     violation(
       'density.rows',

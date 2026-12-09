@@ -1,6 +1,6 @@
 import type { Box, ElementSnap } from './snapshot.ts'
 import { area, intersect, type Tree } from './tree.ts'
-import { type RenderInput, readsAsText, type Violation, violation } from './violation.ts'
+import { type RenderInput, readsAsText, type Violation, violation, wholePage } from './violation.ts'
 
 const SCROLLS = new Set(['auto', 'scroll'])
 const MIN_OVERLAP_PX = 4
@@ -22,7 +22,11 @@ export function layoutScroll({ snapshot, tree }: RenderInput): Violation[] {
     return [
       violation(
         'layout.scroll',
-        { sel: 'html', box: { x: 0, y: 0, w: snapshot.docScrollWidth, h: snapshot.height } },
+        {
+          ...wholePage(snapshot),
+          sel: 'html',
+          box: { x: 0, y: 0, w: snapshot.docScrollWidth, h: snapshot.height },
+        },
         detail
       ),
     ]
@@ -138,6 +142,7 @@ export function layoutOverlap({ snapshot, tree }: RenderInput): Violation[] {
       found.push({
         rule: 'layout.overlap',
         sel: first.el.sel,
+        owners: first.el.owners,
         box: shared,
         detail: `${describe(first.el)} overlaps ${describe(second.el)}`,
       })

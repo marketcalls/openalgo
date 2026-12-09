@@ -17,6 +17,7 @@ export interface FocusLook {
 /** One Tab stop: the element's look before it had focus and with keyboard focus, and the surface it sits on. */
 export interface FocusStep {
   sel: string
+  owners?: string[]
   box: Box
   before: FocusLook
   after: FocusLook

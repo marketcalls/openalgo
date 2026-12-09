@@ -20,7 +20,13 @@ export default defineConfig({
     browserName: 'chromium',
     launchOptions: {
       executablePath: chromiumExecutable(),
-      args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'],
+      args: [
+        '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+        // Headless Chromium on Linux hints glyphs fully by default, which rounds
+        // advances to whole pixels; Windows lays text out unhinted. "none" gives
+        // Linux the same fractional widths, so a wrap or overflow counts alike.
+        '--font-render-hinting=none',
+      ],
     },
   },
 })

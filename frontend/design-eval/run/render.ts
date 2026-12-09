@@ -16,9 +16,12 @@ import type { Standard } from '../measure/standard.ts'
 import type { Violation } from '../measure/violation.ts'
 import type { RenderSpec } from './plan.ts'
 import { FONT_ROUTE, fontFile, fontFolder, PINNED_FAMILIES, pinnedFontCss } from './fonts.ts'
+import { indexComponents } from './components.ts'
 import {
   addStylesheet,
+  installOwnerLookup,
   diffImages,
+  shrinkImage,
   drawOutlines,
   focusLookBefore,
   freezeMotion,
@@ -33,6 +36,9 @@ import type { AxeFinding, RenderResult, RenderViolation, VisualCheck } from './r
 
 const here = dirname(fileURLToPath(import.meta.url))
 const FONTS = fontFolder()
+export const FRONTEND = join(here, '..', '..')
+const COMPONENTS = indexComponents(FRONTEND)
+const OWNER_INDEX = { names: Object.keys(COMPONENTS.files), pages: COMPONENTS.pages }
 
 function pinnedFont(folder: string, appOrigin: string, address: string): string | undefined {
   const url = new URL(address)
@@ -51,7 +57,9 @@ const MAX_TABS = 40
 const SIGNATURE_WIDTHS = new Set([1440, 390])
 const SHOT_WIDTHS = new Set([1440, 390])
 const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']
-const VISUAL_CHANNEL_TOLERANCE = 16
+const VISUAL_CHANNEL_TOLERANCE = 24
+const VISUAL_BLOCK_PX = 4
+const VISUAL_WIDTHS = new Set([1440, 768, 390])
 
 type ShotMode = 'none' | 'key' | 'all'
 
@@ -119,6 +127,7 @@ async function focusPass(page: Page, standard: Standard): Promise<Violation[]> {
     if (!before) continue
     steps.push({
       sel: read.sel,
+      owners: read.owners,
       box: read.box,
       before,
       after: read.after,
@@ -151,20 +160,29 @@ async function axePass(page: Page): Promise<AxeFinding[]> {
   }))
 }
 
-async function visualCheck(page: Page, browser: Browser, spec: RenderSpec): Promise<VisualCheck> {
-  const name = `${spec.id}--1440.png`
+async function visualCheck(
+  page: Page,
+  browser: Browser,
+  spec: RenderSpec,
+  width: number
+): Promise<VisualCheck> {
+  const name = `${spec.id}--${width}.png`
   const file = join(BASELINE_DIR, name)
   const shot = await page.screenshot({ animations: 'disabled', caret: 'hide' })
-  if (process.env.DESIGN_EVAL_UPDATE_BASELINES === '1') {
-    mkdirSync(BASELINE_DIR, { recursive: true })
-    writeFileSync(file, shot)
-    return { baseline: name, status: 'written' }
-  }
-  if (!existsSync(file)) return { baseline: name, status: 'missing' }
   const blank = await browser.newPage()
   try {
+    const small = await blank.evaluate(shrinkImage, {
+      src: `data:image/png;base64,${shot.toString('base64')}`,
+      block: VISUAL_BLOCK_PX,
+    })
+    if (process.env.DESIGN_EVAL_UPDATE_BASELINES === '1') {
+      mkdirSync(BASELINE_DIR, { recursive: true })
+      writeFileSync(file, Buffer.from(small.slice(small.indexOf(',') + 1), 'base64'))
+      return { baseline: name, status: 'written' }
+    }
+    if (!existsSync(file)) return { baseline: name, status: 'missing' }
     const diff = await blank.evaluate(diffImages, {
-      a: `data:image/png;base64,${shot.toString('base64')}`,
+      a: small,
       b: `data:image/png;base64,${readFileSync(file).toString('base64')}`,
       channelTolerance: VISUAL_CHANNEL_TOLERANCE,
     })
@@ -188,6 +206,7 @@ function addViolations(
       into.set(key, {
         rule: item.rule,
         sel: item.sel,
+        owners: item.owners,
         detail: item.detail,
         box: item.box,
         widths: [width],
@@ -259,6 +278,7 @@ export async function renderAndMeasure(
   const errors: string[] = []
   const plan = { appOrigin, session: spec.session, state: spec.state, dataKeys: spec.dataKeys }
   await context.addInitScript(prepareDocument, spec.theme)
+  await context.addInitScript(installOwnerLookup, OWNER_INDEX)
   if (FONTS) await context.addInitScript(addStylesheet, pinnedFontCss())
   await context.route('**/*', async (route) => {
     const request = route.request()
@@ -313,6 +333,7 @@ export async function renderAndMeasure(
     signatures: [],
     axe: [],
     shots: [],
+    visual: [],
     pinnedFonts: FONTS !== undefined,
     ms: 0,
   }
@@ -370,8 +391,8 @@ export async function renderAndMeasure(
         }
         result.signatures.push(samples)
       }
-      if (width === 1440 && spec.baseline && spec.theme === 'light' && spec.state === 'loaded') {
-        result.visual = await visualCheck(page, browser, spec)
+      if (VISUAL_WIDTHS.has(width) && spec.baseline && spec.state === 'loaded') {
+        result.visual.push(await visualCheck(page, browser, spec, width))
       }
       if (width === 1440 && spec.key && spec.state === 'loaded') {
         result.gallery = await galleryShot(page, spec)

@@ -26,6 +26,7 @@ export interface FocusRead {
   id: string | null
   tag: string
   sel: string
+  owners?: string[]
   box: Box
   after: PageFocusLook
   backgrounds: string[]
@@ -124,6 +125,9 @@ export function readFocus(): FocusRead | null {
     id: el.getAttribute('data-design-eval-focus'),
     tag: el.tagName.toLowerCase(),
     sel: parts.join(' > '),
+    owners: (
+      window as unknown as { __designEvalOwners?: (el: Element) => string[] }
+    ).__designEvalOwners?.(el),
     box: {
       x: Math.round(rect.left + window.scrollX),
       y: Math.round(rect.top + window.scrollY),
@@ -170,6 +174,60 @@ export function removeOutlines(): void {
 }
 
 /** The share of pixels that differ between two PNGs given as data URLs, or 1 when their sizes differ. */
+/**
+ * Shrinks a screenshot to the mean colour of each `block` x `block` square, as
+ * a PNG data URL. Font smoothing differs between Windows and Linux at the
+ * edge of every glyph; averaged over a block it nearly cancels, while a moved,
+ * resized or recoloured element still changes whole blocks.
+ */
+export async function shrinkImage(args: { src: string; block: number }): Promise<string> {
+  const image = new Image()
+  await new Promise<void>((resolve, reject) => {
+    image.onload = () => resolve()
+    image.onerror = () => reject(new Error('image did not decode'))
+    image.src = args.src
+  })
+  const { naturalWidth: width, naturalHeight: height } = image
+  const source = document.createElement('canvas')
+  source.width = width
+  source.height = height
+  const context = source.getContext('2d', { willReadFrequently: true })
+  if (!context) throw new Error('no 2d canvas')
+  context.drawImage(image, 0, 0)
+  const pixels = context.getImageData(0, 0, width, height).data
+  const columns = Math.ceil(width / args.block)
+  const rows = Math.ceil(height / args.block)
+  const target = document.createElement('canvas')
+  target.width = columns
+  target.height = rows
+  const output = target.getContext('2d')
+  if (!output) throw new Error('no 2d canvas')
+  const small = output.createImageData(columns, rows)
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      const sum = [0, 0, 0]
+      let count = 0
+      for (let y = row * args.block; y < Math.min(height, (row + 1) * args.block); y++) {
+        for (let x = column * args.block; x < Math.min(width, (column + 1) * args.block); x++) {
+          const at = (y * width + x) * 4
+          sum[0] += pixels[at]
+          sum[1] += pixels[at + 1]
+          sum[2] += pixels[at + 2]
+          count++
+        }
+      }
+      const at = (row * columns + column) * 4
+      small.data[at] = Math.round(sum[0] / count)
+      small.data[at + 1] = Math.round(sum[1] / count)
+      small.data[at + 2] = Math.round(sum[2] / count)
+      small.data[at + 3] = 255
+    }
+  }
+  output.putImageData(small, 0, 0)
+  return target.toDataURL('image/png')
+}
+
+/** The share of pixels that differ by more than `channelTolerance` in any colour channel; 1 when the sizes differ. */
 export async function diffImages(args: {
   a: string
   b: string
@@ -227,4 +285,49 @@ export function addStylesheet(css: string): void {
   }
   if (document.head) add()
   else document.addEventListener('DOMContentLoaded', add, { once: true })
+}
+
+/**
+ * Installs `window.__designEvalOwners(element)`: the app components that
+ * rendered an element, nearest first, read from the React fiber React 19
+ * keeps on every DOM node under a `__reactFiber$` key. Only names the app
+ * declares count, so library wrappers are skipped; the outermost page
+ * component closes the list and is also its `page`.
+ */
+export function installOwnerLookup(index: { names: string[]; pages: string[] }): void {
+  const names = new Set(index.names)
+  const pages = new Set(index.pages)
+  type Fiber = { type?: unknown; return?: Fiber | null }
+  const nameOf = (type: unknown): string | undefined => {
+    const read = (value: unknown): string | undefined => {
+      if (typeof value === 'function') {
+        const fn = value as { displayName?: string; name?: string }
+        return fn.displayName || fn.name
+      }
+      if (value && typeof value === 'object') {
+        const wrapped = value as { displayName?: string; render?: unknown; type?: unknown }
+        return wrapped.displayName || read(wrapped.render) || read(wrapped.type)
+      }
+      return undefined
+    }
+    return read(type)?.replace(/\$\d+$/, '')
+  }
+  const owners = (el: Element): string[] => {
+    const key = Object.keys(el).find((name) => name.startsWith('__reactFiber$'))
+    let fiber = key ? (el as unknown as Record<string, Fiber | undefined>)[key] : undefined
+    const found: string[] & { page?: string } = []
+    let page: string | undefined
+    for (let depth = 0; fiber && depth < 600; depth += 1) {
+      const name = nameOf(fiber.type)
+      if (name && names.has(name)) {
+        if (found.length < 3 && !found.includes(name)) found.push(name)
+        if (pages.has(name)) page = name
+      }
+      fiber = fiber.return ?? undefined
+    }
+    if (page && !found.includes(page)) found.push(page)
+    if (page) found.page = page
+    return found
+  }
+  ;(window as unknown as { __designEvalOwners: typeof owners }).__designEvalOwners = owners
 }

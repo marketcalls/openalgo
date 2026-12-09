@@ -1,6 +1,6 @@
 import { parseFigure } from './numbers.ts'
 import type { ElementSnap } from './snapshot.ts'
-import { type RenderInput, type Violation, violation } from './violation.ts'
+import { type RenderInput, type Violation, violation, wholePage } from './violation.ts'
 
 export type DesignedState = 'loaded' | 'empty' | 'loading' | 'error'
 
@@ -52,10 +52,7 @@ function controlName(el: ElementSnap): string {
  */
 export function stateDesigned(input: RenderInput, state: DesignedState): Violation[] {
   const body = pageElements(input)
-  const page = {
-    sel: 'main',
-    box: { x: 0, y: 0, w: input.snapshot.width, h: input.snapshot.height },
-  }
+  const page = wholePage(input.snapshot)
   const found: Violation[] = []
   if (state === 'loading') {
     if (!body.some(isSkeleton)) {

@@ -8,6 +8,7 @@ export interface Violation {
   sel: string
   box: Box
   detail: string
+  owners?: string[]
 }
 
 /** What every per-render measurement is handed. */
@@ -19,10 +20,21 @@ export interface RenderInput {
 
 export function violation(
   rule: Rule,
-  el: Pick<ElementSnap, 'sel' | 'box'>,
+  el: Pick<ElementSnap, 'sel' | 'box' | 'owners'>,
   detail: string
 ): Violation {
-  return { rule, sel: el.sel, box: el.box, detail }
+  return el.owners
+    ? { rule, sel: el.sel, box: el.box, detail, owners: el.owners }
+    : { rule, sel: el.sel, box: el.box, detail }
+}
+
+/** A stand-in element for a finding about the whole view, charged to its page component. */
+export function wholePage(snapshot: Snapshot): Pick<ElementSnap, 'sel' | 'box' | 'owners'> {
+  return {
+    sel: 'main',
+    box: { x: 0, y: 0, w: snapshot.width, h: snapshot.height },
+    owners: snapshot.page ? [snapshot.page] : undefined,
+  }
 }
 
 /** An element that carries text a trader reads, outside the exempt layers. */

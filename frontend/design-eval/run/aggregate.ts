@@ -1,3 +1,4 @@
+import { type ComponentIndex, ownerFiles } from './components.ts'
 import { type Drift, signatureDrift } from '../measure/signature.ts'
 import { RULES, type Rule } from '../measure/standard.ts'
 import type { StaticAudit } from '../static/audit.ts'
@@ -8,6 +9,10 @@ export interface Example {
   theme: string
   state: string
   sel: string
+  /** The app components that rendered it, nearest first, the page last. */
+  owners: string[]
+  /** The source file of each owner, in the same order. */
+  files: string[]
   detail: string
   widths: number[]
 }
@@ -62,7 +67,19 @@ export interface FlatViolation extends Example {
   key: boolean
 }
 
-function flatten(renders: RenderResult[], drift: Drift[]): FlatViolation[] {
+function where(
+  owners: string[] | undefined,
+  index: ComponentIndex | undefined
+): Pick<Example, 'owners' | 'files'> {
+  const names = owners ?? []
+  return { owners: names, files: index ? ownerFiles(index, names) : [] }
+}
+
+function flatten(
+  renders: RenderResult[],
+  drift: Drift[],
+  index: ComponentIndex | undefined
+): FlatViolation[] {
   const flat: FlatViolation[] = []
   for (const render of renders) {
     const { route, theme, state, key } = render.spec
@@ -74,6 +91,7 @@ function flatten(renders: RenderResult[], drift: Drift[]): FlatViolation[] {
         theme,
         state,
         sel: item.sel,
+        ...where(item.owners, index),
         detail: item.detail,
         widths: item.widths,
       })
@@ -90,6 +108,7 @@ function flatten(renders: RenderResult[], drift: Drift[]): FlatViolation[] {
       theme: item.theme,
       state: item.state,
       sel: item.sel,
+      ...where(item.owners, index),
       detail: item.detail,
       widths: [item.width],
     })
@@ -134,10 +153,11 @@ function summariseStatic(audit: StaticAudit): StaticSummary {
 /** Folds every render's findings into one result, signature drift across pages included. */
 export function aggregate(
   renders: RenderResult[],
-  audit?: StaticAudit
+  audit?: StaticAudit,
+  index?: ComponentIndex
 ): { results: Results; flat: FlatViolation[] } {
   const drift = signatureDrift(renders.flatMap((render) => render.signatures))
-  const flat = flatten(renders, drift)
+  const flat = flatten(renders, drift, index)
   const unmocked = new Map<string, Set<string>>()
   for (const render of renders) {
     for (const endpoint of render.unmocked) {
@@ -191,7 +211,7 @@ export function aggregate(
         findings: render.axe,
       })),
     visual: renders.flatMap((render) =>
-      render.visual ? [{ ...render.visual, route: render.spec.route }] : []
+      render.visual.map((check) => ({ ...check, route: render.spec.route }))
     ),
     shots: Object.fromEntries(
       renders

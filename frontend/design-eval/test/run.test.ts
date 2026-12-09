@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { RouteTable } from '../fixtures/load.ts'
 import { aggregate } from '../run/aggregate.ts'
+import { componentsIn, fileOf, importsIn, ownerFiles } from '../run/components.ts'
 import { concreteUrl, planRenders, type RenderSpec, routeSlug } from '../run/plan.ts'
 import type { RenderResult } from '../run/result.ts'
 import type { RouteEntry } from '../static/routes.ts'
@@ -99,6 +100,7 @@ describe('aggregate', () => {
     signatures: [],
     axe: [],
     shots: [],
+    visual: [],
     pinnedFonts: true,
     ms: 1000,
     ...extra,
@@ -135,5 +137,60 @@ describe('aggregate', () => {
       blocked: ['ws://127.0.0.1:9'],
     })
     expect(flat).toHaveLength(3)
+  })
+})
+
+describe('the component index', () => {
+  it('finds function and arrow components, and skips hooks and helpers', () => {
+    const text = [
+      'export default function Positions() {}',
+      'function StatCard({ label }: Props) {}',
+      'export const Badge = ({ className }: BadgeProps) => null',
+      'const Row = memo((props: RowProps) => null)',
+      'export function useQuote() {}',
+      'const formatPnl = (value: number) => value',
+      'const COLUMNS = ["a"]',
+    ].join('\n')
+    expect(componentsIn(text).sort()).toEqual(['Badge', 'Positions', 'Row', 'StatCard'])
+  })
+
+  it('resolves a component declared twice through the file that renders it', () => {
+    const index = {
+      files: {
+        Card: ['src/components/agent/rows.tsx', 'src/components/ui/card.tsx'],
+        Section: ['src/components/a/Section.tsx', 'src/pages/agent/Section.tsx'],
+        Positions: ['src/pages/Positions.tsx'],
+        AgentConfig: ['src/pages/agent/AgentConfig.tsx'],
+      },
+      pages: ['AgentConfig', 'Positions'],
+      imports: {
+        'src/pages/Positions.tsx': importsIn(
+          'src/pages/Positions.tsx',
+          "import { Card, type CardProps } from '@/components/ui/card'"
+        ),
+      },
+    }
+    expect(ownerFiles(index, ['Card', 'Positions'])).toEqual([
+      'src/components/ui/card.tsx',
+      'src/pages/Positions.tsx',
+    ])
+    expect(ownerFiles(index, ['Section', 'AgentConfig'])).toEqual([
+      'src/pages/agent/Section.tsx',
+      'src/pages/agent/AgentConfig.tsx',
+    ])
+    expect(fileOf(index, 'Missing')).toBeUndefined()
+  })
+
+  it('reads aliased, relative and type imports', () => {
+    const text = [
+      "import { Badge, type BadgeProps as Props } from '@/components/ui/badge'",
+      "import { Row } from '../shared/Row'",
+      "import { useState } from 'react'",
+    ].join('\n')
+    expect(importsIn('src/pages/agent/AgentConfig.tsx', text)).toEqual({
+      Badge: 'src/components/ui/badge',
+      Props: 'src/components/ui/badge',
+      Row: 'src/pages/shared/Row',
+    })
   })
 })

@@ -19,6 +19,7 @@ export type CollectedPage = Pick<
   | 'elements'
   | 'animations'
   | 'truncatedAt'
+  | 'page'
 >
 
 /**
@@ -36,6 +37,17 @@ export function collectPage(options: CollectOptions): CollectedPage {
       .map((part) => part.trim())
       .filter((part) => !hidden.has(part.replace(/^"|"$/g, '')))
       .join(', ')
+  const lookup = (
+    window as unknown as {
+      __designEvalOwners?: (el: Element) => string[] & { page?: string }
+    }
+  ).__designEvalOwners
+  const pageVotes = new Map<string, number>()
+  const ownersOf = (el: Element): string[] | undefined => {
+    const found = lookup?.(el)
+    if (found?.page) pageVotes.set(found.page, (pageVotes.get(found.page) ?? 0) + 1)
+    return found?.length ? [...found] : undefined
+  }
   const px = (value: string): number => {
     const parsed = Number.parseFloat(value)
     return Number.isFinite(parsed) ? parsed : 0
@@ -226,6 +238,7 @@ export function collectPage(options: CollectOptions): CollectedPage {
         p: context.parent,
         tag,
         sel: describe(el),
+        owners: ownersOf(el),
         box: docBox(rect),
         fixed,
         interactive,
@@ -307,6 +320,7 @@ export function collectPage(options: CollectOptions): CollectedPage {
       infinite: timing.iterations === Number.POSITIVE_INFINITY,
       properties: [...properties],
       sel: describe(target),
+      owners: ownersOf(target),
       box: docBox(target.getBoundingClientRect()),
     })
   }
@@ -322,5 +336,6 @@ export function collectPage(options: CollectOptions): CollectedPage {
     elements,
     animations,
     truncatedAt,
+    page: [...pageVotes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0],
   }
 }

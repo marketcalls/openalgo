@@ -47,6 +47,7 @@ export interface SignatureSample {
   key: string
   values: Record<string, string>
   sel: string
+  owners?: string[]
   box: Box
 }
 
@@ -84,7 +85,7 @@ export function signatureSamples({ snapshot, tree }: RenderInput): SignatureSamp
     const key = [el.slot, el.variant ?? '', el.size ?? '', el.dataState ?? '', icon].join('|')
     const values: Record<string, string> = {}
     for (const property of properties) values[property] = read(el, property)
-    samples.push({ key, values, sel: el.sel, box: el.box })
+    samples.push({ key, values, sel: el.sel, owners: el.owners, box: el.box })
   }
   return samples
 }
@@ -104,6 +105,7 @@ export interface Drift {
   state: string
   width: number
   sel: string
+  owners?: string[]
   box: Box
   detail: string
 }
@@ -148,6 +150,7 @@ export function signatureDrift(renders: RenderSamples[]): Drift[] {
         state: render.state,
         width: render.width,
         sel: sample.sel,
+        owners: sample.owners,
         box: sample.box,
         detail: `${sample.key.split('|').filter(Boolean).join(' ')}: ${differs.join('; ')}`,
       })

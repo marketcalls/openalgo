@@ -54,6 +54,8 @@ export interface ElementSnap {
   p: number
   tag: string
   sel: string
+  /** The app components that rendered it, nearest first, the page last. */
+  owners?: string[]
   slot?: string
   variant?: string
   size?: string
@@ -88,6 +90,7 @@ export interface RunningAnimation {
   infinite: boolean
   properties: string[]
   sel: string
+  owners?: string[]
   box: Box
 }
 
@@ -107,4 +110,6 @@ export interface Snapshot {
   elements: ElementSnap[]
   animations: RunningAnimation[]
   truncatedAt?: number
+  /** The page component most of the view was rendered by. */
+  page?: string
 }
