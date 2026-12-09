@@ -21,7 +21,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from agent_engines_harness import wait_until
+from agent_engines_harness import PICTURE, drawing_toolkit, wait_until
 
 from services.agent.tools import TOOLKITS, ToolContext, agno_available
 
@@ -35,7 +35,7 @@ from services.agent.engines import bridge_child, bridge_host, bridge_tools  # no
 from services.agent.engines.approvals import RequestKind  # noqa: E402
 from services.agent.engines.bridge_tools import ExtraTool, ToolOutcome  # noqa: E402
 from services.agent.engines.claude import SPEC as CLAUDE_SPEC  # noqa: E402
-from services.agent.frames import Viz  # noqa: E402
+from services.agent.frames import Media, ToolEnd, Viz  # noqa: E402
 
 
 def _bridge_threads():
@@ -595,16 +595,122 @@ def test_a_viz_call_reaches_the_runs_sink_and_a_failed_one_draws_nothing(bridge,
         try:
             client.initialize()
             assert client.call_tool("plot_stub", {"symbol": "NIFTY"})["isError"] is False
-            frames = session.take_frames()
+            frames = session.take_frames("plot_stub", {"symbol": "NIFTY"})
             assert len(frames) == 1 and isinstance(frames[0], Viz)
             assert frames[0].spec == {"s": "NIFTY"} and frames[0].title == "NIFTY"
-            assert session.take_frames() == []
+            assert session.take_frames("plot_stub", {"symbol": "NIFTY"}) == []
 
             assert client.call_tool("plot_broken", {"symbol": "X"})["isError"] is True
-            assert session.take_frames() == []
+            assert session.take_frames("plot_broken", {"symbol": "X"}) == []
         finally:
             client.close()
     assert sink == []
+
+
+def test_two_calls_of_one_tool_are_told_apart_by_their_arguments(bridge, monkeypatch):
+    spec = next(spec for spec in TOOLKITS if spec.key == "viz")
+    monkeypatch.setattr(spec, "cls", drawing_toolkit())
+    with bridge.open_session(_context()) as session:
+        client = _client(session)
+        try:
+            client.initialize()
+            for symbol in ("NIFTY", "INFY"):
+                assert client.call_tool("plot_stub", {"symbol": symbol})["isError"] is False
+        finally:
+            client.close()
+        assert session.take_frames("plot_stub", {"symbol": "BANKNIFTY"}) == []
+        [infy] = session.take_frames("plot_stub", {"symbol": "INFY"})
+        [nifty] = session.take_frames("plot_stub", {"symbol": "NIFTY"})
+    assert isinstance(infy, Viz) and isinstance(nifty, Viz)
+    assert (infy.spec, nifty.spec) == ({"s": "INFY"}, {"s": "NIFTY"})
+
+
+def _claude_turn(session):
+    from services.agent.engines.claude_stream import ClaudeStream
+    from services.agent.engines.turn import TurnRequest
+
+    request = TurnRequest(
+        engine_kind="claude_code",
+        conversation_id=7,
+        message="hi",
+        system_prompt="S",
+        bridge=session,
+    )
+    stream = ClaudeStream(CLAUDE_SPEC, request)
+    init = {
+        "type": "system",
+        "subtype": "init",
+        "session_id": "s-1",
+        "model": "claude-sonnet-5-5",
+        "tools": list(session.allowed_tools),
+        "mcp_servers": [{"name": session.name, "status": "connected"}],
+    }
+    assert stream.on_line(json.dumps(init).encode()).violation is None
+    return stream
+
+
+def _claude_message(role: str, blocks: list[dict[str, Any]]) -> bytes:
+    kind = "assistant" if role == "assistant" else "user"
+    return json.dumps({"type": kind, "message": {"role": role, "content": blocks}}).encode()
+
+
+def test_two_calls_done_before_either_result_each_keep_their_own_frames(bridge, monkeypatch):
+    """The chart call is still running when the picture call ends, and Claude reports
+    both results only once both are done: the picture lands on the second call."""
+    from blueprints.agent import _TurnRecorder
+
+    drawn, hold = threading.Event(), threading.Event()
+    spec = next(spec for spec in TOOLKITS if spec.key == "viz")
+    monkeypatch.setattr(spec, "cls", drawing_toolkit(drawn, hold))
+    chart_args, picture_args = {"symbol": "SLOW"}, {"prompt": "a cat"}
+    with bridge.open_session(_context()) as session:
+        client = _client(session)
+        try:
+            client.initialize()
+            chart = client.send_request(
+                "tools/call", {"name": "plot_stub", "arguments": chart_args}
+            )
+            assert drawn.wait(30)
+            assert client.call_tool("make_picture", picture_args)["isError"] is False
+            hold.set()
+            assert client.wait_for(chart)["result"]["isError"] is False
+        finally:
+            client.close()
+
+        stream = _claude_turn(session)
+        prefix = f"mcp__{session.name}__"
+        calls = [
+            {
+                "type": "tool_use",
+                "id": "toolu_1",
+                "name": f"{prefix}plot_stub",
+                "input": chart_args,
+            },
+            {
+                "type": "tool_use",
+                "id": "toolu_2",
+                "name": f"{prefix}make_picture",
+                "input": picture_args,
+            },
+        ]
+        started = stream.on_line(_claude_message("assistant", calls)).frames
+        results = [
+            {"type": "tool_result", "tool_use_id": call_id, "content": "done"}
+            for call_id in ("toolu_1", "toolu_2")
+        ]
+        ended = stream.on_line(_claude_message("user", results)).frames
+
+    assert [type(frame) for frame in ended] == [ToolEnd, Viz, ToolEnd, Media]
+    first, chart_frame, second, media = ended
+    assert (first.id, chart_frame.spec, second.id) == ("toolu_1", {"s": "SLOW"}, "toolu_2")
+    assert media.tool_id == "toolu_2" and media.items == (PICTURE,)
+    assert session.take_frames("make_picture", picture_args) == []
+
+    recorder = _TurnRecorder()
+    for frame in [*started, *ended]:
+        recorder.observe(frame.to_dict())
+    chart_call, picture_call = recorder.tools
+    assert "media" not in chart_call and picture_call["media"] == [PICTURE]
 
 
 def test_the_hooks_see_every_call_and_an_extra_tool_answers(bridge):

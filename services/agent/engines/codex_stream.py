@@ -101,6 +101,7 @@ from services.agent.frames import (
     ToolEnd,
     ToolStart,
     Usage,
+    for_call,
 )
 from services.agent.safety.audit import redact
 from utils import real_threading
@@ -662,6 +663,8 @@ class CodexStream:
         self._answer_items: set[str] = set()
         #: Bridge calls started and not answered yet: item id to bare name and start.
         self._calls: dict[str, tuple[str, float]] = {}
+        #: Bridge calls not answered yet: item id to the arguments sent.
+        self._arguments: dict[str, object] = {}
         self._not_offered: set[str] = set()
         #: Web searches started and not finished: item id to start. A search
         #: is shown once it ends, when its query is known.
@@ -1199,6 +1202,7 @@ class CodexStream:
             name = bounded_text(str(tool), MAX_NAME_CHARS)
             self._not_offered.add(call_id)
         self._calls[call_id] = (name, time.monotonic())
+        self._arguments[call_id] = item.get("arguments")
         return Step(
             [ToolStart(id=call_id, name=name, args=agent_stream._safe_args(item.get("arguments")))]
         )
@@ -1245,8 +1249,10 @@ class CodexStream:
                 duration=round(time.monotonic() - began, 3),
             )
         )
+        arguments = self._arguments.pop(str(call_id), None)
         if ok and self._bridge is not None:
-            frames.extend(self._bridge.take_frames())
+            own = self._bridge.take_frames(name, arguments)
+            frames.extend(for_call(own, str(call_id)))
         return Step(frames)
 
     @staticmethod

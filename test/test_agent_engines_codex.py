@@ -23,8 +23,10 @@ from typing import Any
 
 import pytest
 from agent_engines_harness import (
+    PICTURE,
     bound_marker_walk,
     calls,
+    drawing_toolkit,
     isolate,
     scratch_agent_db,
     set_knobs,
@@ -86,7 +88,7 @@ class StubBridge:
         tool = qualified[len(prefix) :] if qualified.startswith(prefix) else None
         return tool if tool in self.tool_names else None
 
-    def take_frames(self) -> list[Any]:
+    def take_frames(self, tool: str, arguments: object) -> list[Any]:
         return []
 
     def attach(self, run_id: str, engine_kind: str) -> None:
@@ -279,6 +281,17 @@ def mounted(engines, monkeypatch):
     yield session
     session.close()
     bridge_host.stop()
+
+
+@pytest.fixture
+def drawing(monkeypatch):
+    """The ``viz`` toolkit swapped for :func:`agent_engines_harness.drawing_toolkit`;
+    request it before ``mounted``, which builds the session's tools."""
+    pytest.importorskip("agno")
+    from services.agent.tools import TOOLKITS
+
+    spec = next(spec for spec in TOOLKITS if spec.key == "viz")
+    monkeypatch.setattr(spec, "cls", drawing_toolkit())
 
 
 class Recorder:
@@ -752,6 +765,33 @@ class TestBridge:
         (argv,) = starts(engines.home)
         assert f'mcp_servers.{mounted.name}.env_vars=["OA_BRIDGE_ADDR", "OA_BRIDGE_TOKEN"]' in argv
         assert mounted.mcp_server["env"]["OA_BRIDGE_TOKEN"] not in json.dumps(argv)
+
+    def test_two_calls_done_before_either_result_each_keep_their_own_frames(
+        self, engines, drawing, mounted
+    ):
+        from blueprints.agent import _TurnRecorder
+
+        pair = [
+            {"tool": "plot_stub", "args": {"symbol": "NIFTY"}},
+            {"tool": "make_picture", "args": {"prompt": "a cat"}},
+        ]
+        set_knobs(engines.home, "codex", turn="bridge-pair", pair=pair)
+
+        frames, _ = play(request(bridge=mounted))
+
+        steps = [frame for frame in frames if frame["type"] in ("tool_end", "viz", "media")]
+        assert [(frame["type"], frame.get("id") or frame.get("tool_id")) for frame in steps] == [
+            ("tool_end", "call-1"),
+            ("viz", None),
+            ("tool_end", "call-2"),
+            ("media", "call-2"),
+        ]
+        assert steps[1]["spec"] == {"s": "NIFTY"} and list(steps[3]["items"]) == [PICTURE]
+        recorder = _TurnRecorder()
+        for frame in frames:
+            recorder.observe(frame)
+        chart_call, picture_call = recorder.tools
+        assert "media" not in chart_call and picture_call["media"] == [PICTURE]
 
     def test_the_turn_waits_for_the_bridge_reported_before_the_thread(self, engines, mounted):
         set_knobs(engines.home, "codex", turn="bridge-call", bridge_start="early")
