@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from evals.common import baseline as baselines
-from evals.common import cli, registry, scorecard, thresholds, world
+from evals.common import case_where, cli, registry, scorecard, thresholds, world
 from evals.common.issues import bug_classes
 from evals.common.node import playwright_cases, vitest_cases
 from evals.common.redact import find, scrub
@@ -385,6 +385,77 @@ class TestRedaction:
 
     def test_a_credential_shape_is_scrubbed_with_no_value_known(self):
         assert "sk-" not in scrub("key sk-abcdefghijklmnopqrstu end", {})
+
+
+class TestCaseWhere:
+    def test_where_names_each_file_with_its_functions_and_drops_notes(self):
+        where = "a/b.py Kit.one, two and three (a note); c.py"
+        assert case_where.places(where) == [("a/b.py", ["Kit.one", "two", "three"]), ("c.py", [])]
+
+    def test_a_missing_file_or_function_is_named(self, tmp_path):
+        (tmp_path / "m.py").write_text("class Kit:\n    async def run(self):\n        pass\n")
+        assert case_where.problems("m.py Kit.run and Kit", tmp_path) == []
+        assert case_where.problems("m.py gone; n.py", tmp_path) == [
+            "m.py has no gone",
+            "n.py does not exist",
+        ]
+
+    def test_only_a_failing_case_ends_with_where_to_look(self):
+        case = {"where": "m.py run"}
+        assert case_where.with_where(case, []) == []
+        assert case_where.with_where(case, ["sent twice"]) == [
+            "sent twice",
+            "where to look: m.py run",
+        ]
+
+    def test_the_failure_report_lists_failing_cases_and_thresholds_not_known_ones(self, tmp_path):
+        card = {
+            "suites": [
+                {
+                    "suite": "demo",
+                    "outcomes": [
+                        {"kind": "gate", "subject": "case a", "passed": False, "reason": "r"},
+                        {
+                            "kind": "budget",
+                            "subject": "x max",
+                            "passed": False,
+                            "reason": "slow",
+                            "note": "",
+                            "counted": True,
+                        },
+                        {
+                            "kind": "known_failure",
+                            "subject": "k",
+                            "passed": False,
+                            "reason": "bug",
+                            "counted": False,
+                        },
+                    ],
+                    "result": {
+                        "cases": [
+                            {
+                                "id": "a",
+                                "passed": False,
+                                "misses": ["sent twice", "where to look: m.py run"],
+                                "why": "once",
+                            },
+                            {"id": "k", "passed": False, "misses": ["known"], "why": "w"},
+                        ]
+                    },
+                }
+            ]
+        }
+        path = tmp_path / "scorecard.json"
+        path.write_text(json.dumps(card))
+        assert case_where.failure_report(path, "printed").splitlines() == [
+            "demo: budget x max",
+            "  rule: slow",
+            "demo: case a failed",
+            "  sent twice",
+            "  where to look: m.py run",
+            "  rule: once",
+        ]
+        assert case_where.failure_report(tmp_path / "none.json", "printed") == "printed"
 
 
 class TestNetworkGuard:
