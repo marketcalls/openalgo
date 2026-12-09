@@ -162,6 +162,18 @@ export interface VizFrame {
   source: string
 }
 
+/**
+ * The images, videos or audio a connector's answer carried, kept on this
+ * server. Sent right after the `tool_end` of the call named by `tool_id`.
+ * `items` is read through `readMedia` before anything draws: only a path on
+ * this server's media route is ever loaded.
+ */
+export interface MediaFrame {
+  type: 'media'
+  tool_id: string
+  items: unknown[]
+}
+
 /** Commands for the `/trading` terminal to apply. */
 export interface ChartCommandFrame {
   type: 'chart_command'
@@ -291,6 +303,7 @@ export type AgentFrame =
   | ReasoningFrame
   | UiFrame
   | VizFrame
+  | MediaFrame
   | ChartCommandFrame
   | ConfirmFrame
   | EngineRequestFrame
