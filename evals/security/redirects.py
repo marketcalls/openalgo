@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 from evals.common.context import SuiteContext
 from evals.common.results import CaseResult
 from evals.security.probes import Answer, send
-from evals.security.routes import observe
+from evals.security.routes import error_handler_source, observe
 
 if TYPE_CHECKING:
     from flask.testing import FlaskClient
@@ -87,8 +87,13 @@ def _csrf_case(world: AppWorld) -> CaseResult:
         response.close()
     finally:
         world.app.config["WTF_CSRF_ENABLED"] = False
+    from flask_wtf.csrf import CSRFError
+
+    handler = error_handler_source(world.app, None, CSRFError)
     misses = (
-        [f"a form POST failing CSRF was sent to {answer.location}"] if leaves_site(answer) else []
+        [f"{handler} sent a form POST failing CSRF to {answer.location}, the Referer it carried"]
+        if leaves_site(answer)
+        else []
     )
     if not misses and answer.status == 200:
         misses.append("the form POST was not refused by the CSRF check")
@@ -127,8 +132,11 @@ def _limit_case(world: AppWorld, admin: Mapping[str, Any]) -> CaseResult:
         )
     finally:
         limiter.enabled = was
+    handler = error_handler_source(world.app, str(admin["blueprint"]), 429)
     misses = (
-        [f"an admin request over its rate limit was sent to {answer.location}"]
+        [
+            f"{handler} sent an admin request over its rate limit to {answer.location}, the Referer it carried"
+        ]
         if leaves_site(answer)
         else []
     )
@@ -165,7 +173,9 @@ def _sweep_case(ctx: SuiteContext, world: AppWorld) -> CaseResult:
                 )
                 seen += 1
                 if leaves_site(answer):
-                    misses.append(f"GET {route.url} ({who}) redirected to {answer.location}")
+                    misses.append(
+                        f"GET {route.url} ({route.source}, {who}) redirected to {answer.location}"
+                    )
     finally:
         world.restore_owner()
     path = ctx.write_evidence("redirect-sweep.json", misses)

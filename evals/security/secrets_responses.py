@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 from evals.common.context import SuiteContext
 from evals.common.results import CaseResult
 from evals.security.app_world import USER
+from evals.security.routes import source_for
 from evals.security.secrets_common import (
     GROUP,
     REPO,
@@ -136,8 +137,10 @@ class KeyRun:
     handed: dict[str, str] = field(default_factory=dict)
 
     def send(self, method: str, url: str, **options: Any) -> Reply:
-        reply = send(self.client, method, url.format(**self.handed), **options)
-        return replace(reply, label=f"{method} {url}")
+        filled = url.format(**self.handed)
+        reply = send(self.client, method, filled, **options)
+        handler = source_for(self.world.app, method, filled)
+        return replace(reply, label=f"{method} {url} ({handler})")
 
 
 def _workflow(run: KeyRun) -> Reply:

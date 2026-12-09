@@ -10,6 +10,7 @@
     "app.py"
   ],
   "admin_limit": {
+    "blueprint": "admin_bp",
     "method": "POST",
     "url": "/admin/api/freeze/upload",
     "tries": 12

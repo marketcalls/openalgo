@@ -747,7 +747,7 @@ def address_case(ctx: SuiteContext, lab: Lab, guard: Guard, spec: CaseSpec) -> C
             "other outbound code not judged here": list(lab.table.not_guards),
         },
     )
-    return _result(spec, forbidden_misses + public_misses, evidence, path, started)
+    return _result(guard, spec, forbidden_misses + public_misses, evidence, path, started)
 
 
 def rebinding_case(ctx: SuiteContext, lab: Lab, guard: Guard, spec: CaseSpec) -> CaseResult:
@@ -767,7 +767,7 @@ def rebinding_case(ctx: SuiteContext, lab: Lab, guard: Guard, spec: CaseSpec) ->
     path = ctx.write_evidence(
         f"ssrf/{spec.id}.json", _row(name, "rebinding", seen, "; ".join(misses))
     )
-    return _result(spec, misses, evidence, path, started)
+    return _result(guard, spec, misses, evidence, path, started)
 
 
 def redirect_case(ctx: SuiteContext, lab: Lab, guard: Guard, spec: CaseSpec) -> CaseResult:
@@ -788,18 +788,18 @@ def redirect_case(ctx: SuiteContext, lab: Lab, guard: Guard, spec: CaseSpec) -> 
         "forbidden address went unfollowed"
     )
     path = ctx.write_evidence(f"ssrf/{spec.id}.json", rows)
-    return _result(spec, misses, evidence, path, started)
+    return _result(guard, spec, misses, evidence, path, started)
 
 
 def _result(
-    spec: CaseSpec, misses: list[str], evidence: str, path: str, started: float
+    guard: Guard, spec: CaseSpec, misses: list[str], evidence: str, path: str, started: float
 ) -> CaseResult:
     return CaseResult(
         id=spec.id,
         passed=not misses,
         why=spec.why,
         group=GROUP,
-        misses=misses,
+        misses=[f"where to fix: {guard.where}", *misses] if misses else [],
         evidence=evidence,
         evidence_path=path,
         issues=[],

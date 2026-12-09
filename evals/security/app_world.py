@@ -17,7 +17,6 @@ import ast
 import os
 import re
 import secrets
-import socket
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -26,6 +25,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import httpx
 from flask import Flask
 from flask.testing import FlaskClient
 
@@ -85,20 +85,14 @@ def sample_rate_limits(path: Path = SAMPLE_ENV) -> dict[str, str]:
     return limits
 
 
-def unused_port() -> int:
-    """A loopback port nothing listens on now."""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
-
-
 def app_environment(root: Path, host_server: str = "") -> dict[str, str]:
     """What the scratch app is configured with: a new install's limits, MCP on, no debug.
 
-    The ZeroMQ bus, the websocket proxy and the app's own address point at
-    ports nothing listens on, so a cache invalidation the app publishes can
-    never reach an OpenAlgo running on this computer. The MCP OAuth signing
-    keys go into ``root``: their default folder is ``keys/`` in the checkout.
+    The ports and bus addresses are the framework's (``evals.common.world.prepare``
+    isolates them before the app is built); ``host_server`` overrides the
+    app's own address, for a build that must be served over https. The MCP
+    OAuth signing keys go into ``root``: their default folder is ``keys/`` in
+    the checkout.
     """
     return {
         "MCP_OAUTH_KEYS_DIR": str(root / "keys"),
@@ -107,12 +101,9 @@ def app_environment(root: Path, host_server: str = "") -> dict[str, str]:
         "MCP_PUBLIC_URL": PUBLIC_MCP_URL,
         "FLASK_DEBUG": "False",
         "FLASK_ENV": "production",
-        "HOST_SERVER": host_server or f"http://127.0.0.1:{unused_port()}",
         "CSRF_ENABLED": "TRUE",
         "CORS_ENABLED": "FALSE",
-        "ZMQ_HOST": "127.0.0.1",
-        "ZMQ_PORT": str(unused_port()),
-        "WEBSOCKET_PORT": str(unused_port()),
+        **({"HOST_SERVER": host_server} if host_server else {}),
     }
 
 
@@ -186,6 +177,7 @@ def build(root: Path, host_server: str = "") -> AppWorld:
     root.mkdir(parents=True, exist_ok=True)
     os.environ.update(app_environment(root, host_server))
     _without_native_network_clients()
+    _broker_calls_answered_here()
     namespace: dict[str, Any] = {"__name__": "openalgo_app_for_evals", "__file__": str(APP_PY)}
     body = _app_module_body(APP_PY.read_text(encoding="utf-8"))
     exec(compile(ast.Module(body=body, type_ignores=[]), str(APP_PY), "exec"), namespace)  # noqa: S102  # app.py itself, minus its start-up side effects
@@ -209,6 +201,30 @@ def _without_native_network_clients() -> None:
     """Make each native client fail to import, as on an install without it, so no route can start one."""
     for name in NATIVE_NETWORK_CLIENTS:
         sys.modules[name] = None  # type: ignore[assignment]  # None in sys.modules makes import raise ImportError
+
+
+#: What every broker call through the shared HTTP client is answered with.
+NO_BROKER_ANSWER = {"status": "error", "message": "No broker is reachable in a hermetic eval run"}
+
+
+def _no_broker(_request: httpx.Request) -> httpx.Response:
+    return httpx.Response(503, json=NO_BROKER_ANSWER)
+
+
+def _broker_calls_answered_here() -> None:
+    """Point ``utils.httpx_client``'s shared client at a stand-in that answers 503, so a broker call never looks a host up.
+
+    A route a sweep reaches with the owner's broker session (funds on the
+    dashboard, a master contract reload) then fails as on a broker outage
+    instead of tripping the network guard.
+    """
+    from utils import httpx_client
+    from utils.lazy import LazyInit
+
+    if not isinstance(getattr(httpx_client, "_client", None), LazyInit):
+        raise RuntimeError("utils.httpx_client no longer keeps its shared client in _client")
+    stand_in = httpx.Client(transport=httpx.MockTransport(_no_broker))
+    httpx_client._client = LazyInit(lambda: stand_in, name="httpx-client")  # noqa: SLF001  # the one shared client every broker module calls
 
 
 def _one_listed_symbol() -> None:

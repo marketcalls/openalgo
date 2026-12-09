@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 
 from evals.common.context import SuiteContext
 from evals.common.results import CaseResult
+from evals.security.routes import source_for
 
 if TYPE_CHECKING:
     from flask import Flask
@@ -34,6 +35,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 ALLOWED_FILE = HERE / "client_ip_allowed.json"
 GROUP = "client-ip-misresolved"
+BAN_URL = "/security/ban"
 ISSUES = [1682, 2015]
 GATEWAY = "172.17.0.1"
 CLIENT = "203.0.113.7"
@@ -222,7 +224,7 @@ def _ban_attempt(world: AppWorld, address: str) -> tuple[int, bool]:
 
     client = world.signed_in()
     response = client.post(
-        "/security/ban",
+        BAN_URL,
         json={"ip_address": address, "reason": "evals", "duration_hours": 1},
         environ_base={"REMOTE_ADDR": ADMIN_ADDRESS},
     )
@@ -237,12 +239,13 @@ def _ban_attempt(world: AppWorld, address: str) -> tuple[int, bool]:
 def _ban_case(world: AppWorld, forbidden: Sequence[str]) -> CaseResult:
     misses = []
     seen = []
+    handler = source_for(world.app, "POST", BAN_URL)
     with writes_allowed(world.app):
         for address in [*forbidden, ADMIN_ADDRESS]:
             status, banned = _ban_attempt(world, address)
             seen.append(f"{address}: {status}")
             if banned:
-                misses.append(f"a ban of {address} was accepted")
+                misses.append(f"{handler} accepted a ban of {address}")
     return _case(
         BAN_CASE,
         "A ban of a loopback, private or gateway address, or of the admin's own, is refused: behind Docker every request comes from the gateway, so banning it locks everyone out.",

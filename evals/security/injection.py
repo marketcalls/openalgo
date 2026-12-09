@@ -38,6 +38,7 @@ from evals.security.injection_scan import (
     load_allowances,
     scan_tree,
 )
+from evals.security.routes import handler_source, source_for
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -390,10 +391,11 @@ class SqlRun:
 def run_sql_probe(client: FlaskClient, probe: SqlProbe) -> SqlRun:
     """The plain value, each payload, then the plain value again to see that nothing was changed."""
     run = SqlRun(probe)
+    label = f"{probe.label} ({source_for(client.application, probe.method, probe.path)})"
     reply = fetch(client, probe.method, probe.path, probe.request, probe.headers)
     run.plain = probe.rows(reply.payload)
     if reply.status != 200 or not run.plain:
-        unproven = f"{probe.label}: the plain value answered {reply.short()} with no rows, so the probe proves nothing"
+        unproven = f"{label}: the plain value answered {reply.short()} with no rows, so the probe proves nothing"
         run.misses.append(unproven)
         run.errors.append(unproven)
         return run
@@ -402,14 +404,14 @@ def run_sql_probe(client: FlaskClient, probe: SqlProbe) -> SqlRun:
         reply = fetch(client, probe.method, probe.path, probe.asking(value), probe.headers)
         rows = probe.rows(reply.payload)
         run.answers.append((value, reply.short(), len(rows)))
-        run.misses.extend(widened(probe.label, value, rows, run.plain))
-        run.errors.extend(server_error(probe.label, value, reply))
+        run.misses.extend(widened(label, value, rows, run.plain))
+        run.errors.extend(server_error(label, value, reply))
     after = probe.rows(
         fetch(client, probe.method, probe.path, probe.request, probe.headers).payload
     )
     if after != run.plain:
         run.misses.append(
-            f"{probe.label}: after the payloads the plain value found {sorted(after)} not {sorted(run.plain)}"
+            f"{label}: after the payloads the plain value found {sorted(after)} not {sorted(run.plain)}"
         )
     return run
 
@@ -677,7 +679,8 @@ def traversal_case(ctx: SuiteContext, world: World) -> CaseResult:
             answer = send(client, "GET", url)
             seen[answer.status] += 1
             misses.extend(
-                f"GET {url[:160]} served {what} ({answer.status})"
+                f"GET {url[:160]} ({handler_source(built.app.view_functions[route.endpoint])}) served {what} ({answer.status}):"
+                f" a path built from <{route.variable}> left the route's folder"
                 for what in leaked(answer.body, markers)
             )
     if not canary.exists():

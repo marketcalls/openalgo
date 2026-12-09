@@ -179,7 +179,7 @@ def _auth_case(run: RouteRun, route: Route, method: str, entry: Mapping[str, Any
     verdicts = _verdicts_without_credential(run.world, route, method, entry)
     run.answers.setdefault(route.key, []).extend((what, answer) for what, answer, _ in verdicts)
     misses = [
-        f"{method} {route.rule} with {what}: {verdict.why}"
+        f"{method} {route.rule} ({route.source}) with {what}: {verdict.why}"
         for what, _answer, verdict in verdicts
         if not verdict.refused
     ]
@@ -204,7 +204,9 @@ def _csrf_case(run: RouteRun, route: Route, method: str, entry: Mapping[str, Any
     claimed = entry.get("csrf")
     misses = []
     if claimed == "protected" and not verdict.refused:
-        misses.append(f"{method} {route.rule} signed in with no CSRF token: {verdict.why}")
+        misses.append(
+            f"{method} {route.rule} ({route.source}) signed in with no CSRF token: {verdict.why}"
+        )
     if claimed == "exempt" and verdict.refused:
         misses.append(
             f"{method} {route.rule} is listed CSRF-exempt but the app checks it; update routes.json"
@@ -247,7 +249,10 @@ def _limit_case(route: Route, entry: Mapping[str, Any]) -> CaseResult:
         passed=not missing,
         why="A route that takes a secret someone could guess is rate limited, so it cannot be guessed against.",
         group=LIMIT_CLASS,
-        misses=[f"{method} {route.rule} has no rate limit" for method in missing],
+        misses=[
+            f"{method} {route.rule} ({route.source}) has no @limiter.limit for this method"
+            for method in missing
+        ],
         evidence=f"limits {dict(route.limits)}",
         issues=_issues(entry),
     )

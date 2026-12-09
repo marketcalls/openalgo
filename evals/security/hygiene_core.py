@@ -140,7 +140,7 @@ class Recorder:
             passed=not misses,
             why=str(meta["why"]),
             group=str(meta["group"]),
-            misses=_capped(misses),
+            misses=_capped([f"where to fix: {meta['where']}", *misses] if misses else []),
             measurements=[
                 Measurement(name, float(value), "count") for name, value in counts.items()
             ],

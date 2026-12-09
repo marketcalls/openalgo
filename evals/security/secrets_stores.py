@@ -128,7 +128,10 @@ def _replacement_misses(
     for index, (variable, value, source) in enumerate(values):
         start = {**fresh_values(data["fresh_hex_bytes"]), variable: value}
         if kept_after_start(folder / f"published-{index}", start, variable):
-            misses.append(f"{variable} published in {source} was kept at start")
+            misses.append(
+                f"{variable} published in {source} was kept at start: utils/env_check.py"
+                " COMPROMISED_APP_KEYS and COMPROMISED_PEPPERS do not list it"
+            )
     for variable in data["variables"]:
         start = fresh_values(data["fresh_hex_bytes"])
         if not kept_after_start(folder / f"fresh-{variable}", start, variable):

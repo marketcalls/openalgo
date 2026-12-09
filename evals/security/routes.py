@@ -89,7 +89,7 @@ def _served_by(app: Flask, url: str, method: str) -> str:
     return str(endpoint)
 
 
-def _source(view: Any) -> str:
+def handler_source(view: Any) -> str:
     target = inspect.unwrap(view)
     view_class = getattr(view, "view_class", None)
     if view_class is not None:
@@ -99,10 +99,34 @@ def _source(view: Any) -> str:
         line = inspect.getsourcelines(target)[1]
     except (OSError, TypeError):
         return "?"
+    name = getattr(target, "__qualname__", "")
     try:
-        return f"{path.resolve().relative_to(REPO).as_posix()}:{line}"
+        return f"{path.resolve().relative_to(REPO).as_posix()}:{line} {name}".rstrip()
     except ValueError:
-        return f"{path.name}:{line}"
+        return f"{path.name}:{line} {name}".rstrip()
+
+
+def source_for(app: Flask, method: str, url: str) -> str:
+    """The file, line and function of the view that answers ``method url``, or the URL when none does."""
+    path = url.split("?", 1)[0]
+    try:
+        endpoint, _args = app.url_map.bind("localhost").match(path, method=method)
+    except HTTPException:
+        return path
+    view = app.view_functions.get(str(endpoint))
+    return handler_source(view) if view is not None else str(endpoint)
+
+
+def error_handler_source(app: Flask, blueprint: str | None, error: type[Exception] | int) -> str:
+    """The file, line and function of the handler registered for ``error``, or ``"?"``."""
+    by_code = app.error_handler_spec.get(blueprint, {})
+    for code, handlers in by_code.items():
+        for registered, handler in handlers.items():
+            if (isinstance(error, int) and code == error) or (
+                isinstance(error, type) and issubclass(error, registered)
+            ):
+                return handler_source(handler)
+    return "?"
 
 
 def view_callables(view: Any) -> list[Any]:
@@ -166,7 +190,7 @@ def observe(app: Flask) -> list[Route]:
                 endpoint=rule.endpoint,
                 methods=methods,
                 url=url,
-                source=_source(view) if view is not None else "?",
+                source=handler_source(view) if view is not None else "?",
                 served_by={method: _served_by(app, url, method) for method in methods},
                 limits=route_limits(app, rule.endpoint, methods, url),
             )

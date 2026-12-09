@@ -104,6 +104,17 @@ def describe(pair: Pair) -> str:
     return f"{name}: the {form} line kept the value"
 
 
+def _located(misses: list[str]) -> list[str]:
+    """``misses`` led by where the masking happens, so a reviewer knows what to change."""
+    if not misses:
+        return misses
+    from evals.security.routes import handler_source
+    from utils.logging import SensitiveDataFilter
+
+    where = handler_source(SensitiveDataFilter.filter)
+    return [f"{where} (SENSITIVE_PATTERNS) left these unmasked", *misses]
+
+
 def unexpected(leaks: Iterable[Pair], expected: set[Pair]) -> list[str]:
     return [describe(pair) for pair in sorted(set(leaks) - expected)]
 
@@ -209,7 +220,7 @@ def redaction_cases(ctx: SuiteContext, data: Mapping[str, Any]) -> list[CaseResu
     seconds = round(time.monotonic() - started, 2)
     found: list[CaseResult] = []
     if ctx.wants(REDACTION_CASE, BROKER_ISSUES):
-        misses = unexpected(leaks, set().union(*expected.values()))
+        misses = _located(unexpected(leaks, set().union(*expected.values())))
         if not handlers:
             misses.insert(0, "the app installed no console handler carrying SensitiveDataFilter")
         found.append(
@@ -240,6 +251,6 @@ def _known_miss_case(miss: Mapping[str, Any], expected: set[Pair], leaks: set[Pa
         why=str(miss["why"]),
         group=GROUP,
         issues=[int(n) for n in miss.get("issues", [])],
-        misses=[describe(pair) for pair in still],
+        misses=_located([describe(pair) for pair in still]),
         evidence=f"{len(still)} of {len(expected)} pairs still keep the canary",
     )

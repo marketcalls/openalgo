@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 from evals.common.context import SuiteContext
 from evals.common.results import CaseResult
 from evals.security.probes import send
-from evals.security.routes import UNSAFE_METHODS, observe
+from evals.security.routes import UNSAFE_METHODS, observe, source_for
 
 if TYPE_CHECKING:
     from evals.security.app_world import AppWorld
@@ -83,10 +83,10 @@ def _add_other_account(world: AppWorld) -> str:
     return key
 
 
-def _other_state() -> tuple[str | None, str | None]:
+def _other_state() -> tuple[str | None, str]:
     from database.auth_db import get_api_key_for_tradingview, get_order_mode
 
-    return get_api_key_for_tradingview(OTHER), get_order_mode(OTHER)
+    return get_api_key_for_tradingview(OTHER), get_order_mode(OTHER).value
 
 
 def _apikey_case(world: AppWorld) -> CaseResult:
@@ -111,7 +111,14 @@ def _apikey_case(world: AppWorld) -> CaseResult:
         why="A signed-in browser that names another account in the body must not rotate that account's key or switch its order mode.",
         group=GROUP,
         misses=misses
-        or ([] if before == (key, "semi_auto") else ["the second account was not set up"]),
+        or (
+            []
+            if before == (key, "semi_auto")
+            else [
+                f"the second account was not set up: its key {'reads back' if before[0] == key else 'does not read back'}"
+                f" and its order mode reads {before[1]}, not semi_auto"
+            ]
+        ),
         evidence="; ".join(seen),
     )
 
@@ -199,8 +206,10 @@ def _sweep_case(ctx: SuiteContext, world: AppWorld) -> CaseResult:
         after = account_rows(files, needles, skipped)
         if after != before:
             changed = sorted({table for table, _row in after ^ before})
+            handler = source_for(world.app, route.method, route.url)
             misses.append(
-                f"{route.method} {route.url} changed {OTHER}'s rows in {', '.join(changed)}"
+                f"{route.method} {route.url} ({handler}) changed {OTHER}'s rows in"
+                f" {', '.join(changed)}: it acted on the account the body named, not the signed-in one"
             )
             before = after
     path = ctx.write_evidence("identity-sweep.json", answers)
