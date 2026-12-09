@@ -5,6 +5,7 @@ from broker.zebu.api.data import BrokerData
 from database.token_db import get_br_symbol
 from utils.logging import get_logger
 from utils.mpp_slab import calculate_protected_price, get_instrument_type_from_symbol
+from utils.order_fields import OrderField, map_or_refuse
 
 logger = get_logger(__name__)
 
@@ -104,7 +105,7 @@ def transform_data(data, token, auth_token=None):
         "trgprc": str(data.get("trigger_price", "0")),
         "dscqty": str(data.get("disclosed_quantity", "0")),
         "prd": map_product_type(data["product"]),
-        "trantype": "B" if action == "BUY" else "S",
+        "trantype": map_action(action),
         "prctyp": order_type,
         "mkt_protection": "0",
         "ret": "DAY",
@@ -148,7 +149,7 @@ def map_order_type(pricetype):
     Maps the new pricetype to the existing order type.
     """
     order_type_mapping = {"MARKET": "MKT", "LIMIT": "LMT", "SL": "SL-LMT", "SL-M": "SL-MKT"}
-    return order_type_mapping.get(pricetype, "MARKET")  # Default to MARKET if not found
+    return map_or_refuse(order_type_mapping, pricetype, OrderField.PRICE_TYPE)
 
 
 def map_product_type(product):
@@ -160,7 +161,12 @@ def map_product_type(product):
         "NRML": "M",
         "MIS": "I",
     }
-    return product_type_mapping.get(product, "I")  # Default to DELIVERY if not found
+    return map_or_refuse(product_type_mapping, product, OrderField.PRODUCT)
+
+
+def map_action(action):
+    """Map OpenAlgo BUY/SELL to the broker's B/S, or refuse the order."""
+    return map_or_refuse({"BUY": "B", "SELL": "S"}, action, OrderField.ACTION)
 
 
 def reverse_map_product_type(product):

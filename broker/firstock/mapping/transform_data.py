@@ -12,6 +12,7 @@ from utils.mpp_slab import (
     get_instrument_type_from_symbol,
     get_mpp_percentage,
 )
+from utils.order_fields import OrderField, map_or_refuse
 
 logger = get_logger(__name__)
 
@@ -204,7 +205,7 @@ def transform_data(data, token, auth_token=None):
                 f"Exchange={data['exchange']}, Error={str(e)}. Proceeding with regular {original_type} order."
             )
 
-    transaction_type = "B" if action == "BUY" else "S"
+    transaction_type = map_action(action)
 
     transformed = {
         "userId": userid,
@@ -358,7 +359,7 @@ def map_order_type(pricetype):
     Maps the OpenAlgo pricetype to Firstock's order type.
     """
     order_type_mapping = {"MARKET": "MKT", "LIMIT": "LMT", "SL": "SL-LMT", "SL-M": "SL-MKT"}
-    return order_type_mapping.get(pricetype, "MKT")  # Default to MKT if not found
+    return map_or_refuse(order_type_mapping, pricetype, OrderField.PRICE_TYPE)
 
 
 def map_product_type(product):
@@ -366,7 +367,12 @@ def map_product_type(product):
     Maps the OpenAlgo product type to Firstock's product type.
     """
     product_type_mapping = {"CNC": "C", "NRML": "M", "MIS": "I"}
-    return product_type_mapping.get(product, "I")  # Default to I (MIS) if not found
+    return map_or_refuse(product_type_mapping, product, OrderField.PRODUCT)
+
+
+def map_action(action):
+    """Map OpenAlgo BUY/SELL to the broker's B/S, or refuse the order."""
+    return map_or_refuse({"BUY": "B", "SELL": "S"}, action, OrderField.ACTION)
 
 
 def reverse_map_product_type(product):
