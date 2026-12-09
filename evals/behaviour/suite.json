@@ -6,6 +6,7 @@
       "tier": "hermetic",
       "entry": "evals.behaviour.suite:run",
       "timeout_s": 900,
+      "cases": "cases.json",
       "why": "What a trader sets up (a chat app, a routine, a webhook, a connector, a check-back, a watch) does what its page promises: it runs once, reports where it says, and asks before it acts."
     }
   ]

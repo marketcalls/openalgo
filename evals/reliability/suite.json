@@ -6,6 +6,7 @@
       "tier": "hermetic",
       "entry": "evals.reliability.suite:run",
       "timeout_s": 900,
+      "cases": "cases.json",
       "why": "When a connector, a broker, an engine or a model fails, the Agent says so plainly, never repeats a side effect, and is never left busy."
     }
   ]
