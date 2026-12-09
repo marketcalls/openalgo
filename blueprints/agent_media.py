@@ -15,10 +15,9 @@ Security invariants
 * **The file cannot run as a page.** It is sent with its kept type, ``nosniff``
   and ``Content-Security-Policy: default-src 'none'; sandbox``, and only image,
   video and audio types are ever kept (no SVG).
-* **No other site embeds it.** ``Cross-Origin-Resource-Policy: same-site`` lets
-  the chat load it when its page comes from another port or subdomain of the
-  same site (``VITE_API_URL``); a page on any other site is refused it. Chrome
-  149 also refused it between two ports of ``127.0.0.1``.
+* **No other origin embeds it.** ``Cross-Origin-Resource-Policy: same-origin``,
+  so a page on a sibling subdomain or another port cannot load a trader's chat
+  media either. The Agent chat runs only on OpenAlgo's own origin.
 """
 
 from __future__ import annotations
@@ -81,6 +80,6 @@ def get_media(conversation_id: int, media_id: str) -> ResponseReturnValue:
         return _not_found()
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
-    response.headers["Cross-Origin-Resource-Policy"] = "same-site"
+    response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
     response.headers["Cache-Control"] = f"private, max-age={MEDIA_CACHE_SECONDS}"
     return response

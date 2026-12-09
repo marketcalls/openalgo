@@ -437,8 +437,17 @@ class TestServing:
         assert answer.headers["Content-Type"] == "image/png"
         assert answer.headers["X-Content-Type-Options"] == "nosniff"
         assert answer.headers["Content-Security-Policy"] == "default-src 'none'; sandbox"
-        assert answer.headers["Cross-Origin-Resource-Policy"] == "same-site"
+        assert answer.headers["Cross-Origin-Resource-Policy"] == "same-origin"
         assert answer.headers["Cache-Control"].startswith("private")
+
+    def test_no_other_origin_may_load_the_file_inline_or_as_a_download(self, chats):
+        media_id = _keep_in(chats.mine)
+        client = signed_in(_media_app(), ALICE)
+        path = f"/agent/api/media/{chats.mine}/{media_id}"
+
+        for answer in (client.get(path), client.get(f"{path}?download=1")):
+            assert answer.status_code == 200
+            assert answer.headers["Cross-Origin-Resource-Policy"] == "same-origin"
 
     def test_another_users_chat_is_not_found(self, chats):
         theirs = _keep_in(chats.theirs)

@@ -15,8 +15,7 @@ fix, live in [docs/releases](releases/).
   appears under the answer as a preview you can click to open full size, and a
   video plays in place. Each has a Download link, and the same media shows in
   the step of the call that made it, also when Claude Code or Codex runs
-  several calls at once. It is still there after a reload, and it loads from
-  the server set in `VITE_API_URL` when the frontend is served from elsewhere.
+  several calls at once. It is still there after a reload.
 - **Telegram and WhatsApp get the media too.** After the answer, Telegram sends
   the photo or video, and WhatsApp the image, and a video as a file, each with
   a short caption. Up to four per answer; the rest are in OpenAlgo.

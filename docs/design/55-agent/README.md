@@ -2481,22 +2481,20 @@ again while reading; an item over its cap is shown as too large. A deadline of
 conversation up with the signed-in user's name (another user's chat is a 404,
 like a missing one), checks the id against the store's pattern before building
 a path, and sends the kept type with `nosniff`, `default-src 'none'; sandbox`,
-`Cross-Origin-Resource-Policy: same-site` and private caching. Range requests
+`Cross-Origin-Resource-Policy: same-origin` and private caching. Range requests
 work, so a video seeks; `?download=1` saves the file. The page's CSP is
 unchanged: `img-src` and `media-src` already allow `'self'`.
 
-**A page served from elsewhere.** The chat loads each item from the server its
-requests go to: the path is checked against the media route first, then put
-after `API_BASE_URL` (`VITE_API_URL`, or empty on OpenAlgo's own pages) in
-`lib/agent/stream.ts`. An `<img>` or `<video>` sends the session cookie to
-another port or subdomain of the same site (it is `SameSite=Lax`), and
-`same-site` lets the page use the answer. Checked in headless Chrome 149 with
-the page on one `localhost` port and the route on another: the image loads with
-the cookie and the video's range request answers 206. With both on
-`127.0.0.1` and two ports, Chrome refused it as `NotSameSite`. A page whose
-own CSP names only `'self'` blocks them, as it blocks the chat requests: add the
-API origin to `CSP_IMG_SRC` and `CSP_MEDIA_SRC` beside `CSP_CONNECT_SRC`. A page
-on another site gets no cookie and no file.
+**One origin only.** The chat loads each item from the server its requests go
+to: the path is checked against the media route first, then put after
+`API_BASE_URL` (`VITE_API_URL`, or empty on OpenAlgo's own pages) in
+`lib/agent/stream.ts`. The route stays `same-origin` on purpose: a trader's
+private media must not load on any other origin, a sibling subdomain or another
+port included. Running the Agent chat from a separate origin is not supported:
+`/agent/api` sends no CORS headers (`cors.py` covers `/api/*` only) and the
+default CSP allows `'self'` alone. Headless Chrome 149, with the page and the
+route on two `localhost` ports, blocks the media with
+`ERR_BLOCKED_BY_RESPONSE.NotSameOrigin`, as intended.
 
 **In the chat.** `MediaItems.tsx` shows an image as a preview that opens full
 size in a dialog, a video in a `<video controls preload="metadata">` player and
