@@ -9,6 +9,7 @@ import subprocess
 import sys
 from datetime import date
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
@@ -16,7 +17,7 @@ from evals.common import baseline as baselines
 from evals.common import cli, registry, scorecard, thresholds
 from evals.common.issues import bug_classes
 from evals.common.node import playwright_cases, vitest_cases
-from evals.common.redact import find, scrub
+from evals.common.redact import find, forms, marker, scrub
 from evals.common.results import CaseResult, Measurement, SuiteResult, Total, suite_from_dict
 from evals.common.timing import measure, percentile
 
@@ -380,7 +381,14 @@ class TestRedaction:
         secret = "canary-Zx81+/kQ=secret"
         text = f"raw {secret} url canary-Zx81%2B%2FkQ%3Dsecret b64 {base64.b64encode(secret.encode()).decode()}"
         assert [f.secret for f in find(text, {"vault": secret}, "logs")] == ["vault"]
-        assert scrub(text, {"vault": secret}).count("[secret:vault]") == 3
+        assert scrub(text, {"vault": secret}).count(marker("vault")) == 3
+
+    def test_the_marker_survives_the_apps_own_log_redaction(self):
+        from utils.logging import redact_text
+
+        assert redact_text(f"refused {marker('ANTHROPIC_API_KEY')}") == (
+            "refused [secret ANTHROPIC_API_KEY]"
+        )
 
     def test_a_credential_shape_is_scrubbed_with_no_value_known(self):
         assert "sk-" not in scrub("key sk-abcdefghijklmnopqrstu end", {})
@@ -550,6 +558,28 @@ class TestWorker:
         assert result["error"] is None
         calls = suite_from_dict(result).measured()["tool_calls"]
         assert [metric.value for metric in calls] == [8.0, 6.0]
+
+
+class TestSecretsInLogs:
+    def test_a_secret_registered_mid_run_and_raised_reaches_no_log_stderr_or_result(self, tmp_path):
+        from evals.fixtures.suites import CANARY
+
+        result = _worker(tmp_path, f"{FIXTURES}:leaking_suite", env={"LOG_TO_FILE": "True"})
+        log_dir = tmp_path / "root" / "log"
+        written = {
+            "stdout and stderr": (tmp_path / "worker-output.txt").read_text(encoding="utf-8"),
+            "errors.jsonl": (log_dir / "errors.jsonl").read_text(encoding="utf-8"),
+            "log file": "".join(p.read_text(encoding="utf-8") for p in log_dir.glob("*.log")),
+            "result": (tmp_path / "result.json").read_text(encoding="utf-8"),
+        }
+        assert forms(CANARY) >= {CANARY, quote(CANARY, safe=""), json.dumps(CANARY)[1:-1]}
+        leaked = {where: [f for f in forms(CANARY) if f in text] for where, text in written.items()}
+        assert leaked == {where: [] for where in written}
+        assert "refused [secret canary]" in written["stdout and stderr"]
+        assert "thread refused [secret canary]" in written["stdout and stderr"]
+        assert written["errors.jsonl"].count("[secret canary]") == 4
+        assert "in a body" in written["log file"]
+        assert result["error"].startswith("RuntimeError: refused [secret canary]")
 
 
 class TestCaseFilter:

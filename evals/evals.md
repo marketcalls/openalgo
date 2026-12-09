@@ -205,7 +205,11 @@ have a structural guard, an eval, or neither.
   processes inherit the same ports. A credential is read from an
   environment variable name with `ctx.credential(name)` and is never logged or
   written. Canaries are generated per run. Every report and evidence file is
-  scrubbed of registered secrets before it is written.
+  scrubbed of registered secrets before it is written, and so is everything
+  the worker logs (the console, the log file and `errors.jsonl`) and every
+  uncaught exception, from before the suite is imported, including a secret
+  the suite registers part way through. A scrubbed secret reads
+  `[secret <name>]`.
 - **Readable.** Small functions whose names say what they check, type hints
   throughout, comments only for what the code cannot say, and a `why` sentence
   on every case and suite.
