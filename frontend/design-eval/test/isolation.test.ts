@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { type FixtureSet, fixtureKey, type RenderPlan, reply } from '../fixtures/responder.ts'
+import { FONT_ROUTE, fontFile, pinnedFontCss } from '../run/fonts.ts'
 import { type BuildServer, buildFile, startBuildServer } from '../server/serve.ts'
 
 const fixtures: FixtureSet = {
@@ -135,5 +136,21 @@ describe('the build server', () => {
     expect((await fetchText('/api/v1/positionbook.json')).status).toBe(404)
     expect(buildFile(root, '/%2e%2e/%2e%2e/index.html')).toBeUndefined()
     expect(buildFile(root, '/index.html')).toBe(join(root, 'index.html'))
+  })
+})
+
+describe('the pinned fonts', () => {
+  it('serve only the four DejaVu faces, whatever the path asks for', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'design-eval-fonts-'))
+    expect(fontFile(folder, `${FONT_ROUTE}DejaVuSans.ttf`)).toBe(join(folder, 'DejaVuSans.ttf'))
+    expect(fontFile(folder, `${FONT_ROUTE}../../.env`)).toBeUndefined()
+    expect(fontFile(folder, `${FONT_ROUTE}Arial.ttf`)).toBeUndefined()
+  })
+
+  it('put DejaVu first in both of the theme font stacks', () => {
+    const css = pinnedFontCss()
+    expect(css).toMatch(/--font-sans: 'DesignEvalSans'/)
+    expect(css).toMatch(/--font-mono: 'DesignEvalMono'/)
+    expect(css.match(/@font-face/g)).toHaveLength(4)
   })
 })

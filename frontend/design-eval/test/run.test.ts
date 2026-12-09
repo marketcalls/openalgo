@@ -99,6 +99,7 @@ describe('aggregate', () => {
     signatures: [],
     axe: [],
     shots: [],
+    pinnedFonts: true,
     ms: 1000,
     ...extra,
   })

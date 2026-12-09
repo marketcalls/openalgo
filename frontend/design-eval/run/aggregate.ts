@@ -42,6 +42,8 @@ export interface Results {
     unmocked: { endpoint: string; routes: string[] }[]
     blocked: string[]
     ms: { total: number; max: number; mean: number }
+    /** Every render laid out in the pinned DejaVu faces, so its layout counts hold on any machine. */
+    pinnedFonts: boolean
   }
   rules: Record<Rule, RuleTally>
   axe: { route: string; theme: string; findings: AxeFinding[] }[]
@@ -151,6 +153,7 @@ export function aggregate(
     version: 1,
     renders: {
       planned: renders.length,
+      pinnedFonts: renders.every((render) => render.pinnedFonts),
       measured: renders.filter((render) => render.measured).length,
       redirected: unique(
         renders

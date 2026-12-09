@@ -24,7 +24,7 @@
     "e2e:debug": "playwright test --debug",
     "e2e:codegen": "playwright codegen http://localhost:5173",
     "design:build": "vite build --outDir design-eval/.build --emptyOutDir --logLevel warn",
-    "design:audit": "node design-eval/static/audit.ts",
+    "design:audit": "node design-eval/static/audit-cli.ts",
     "design:test": "vitest run --config design-eval/vitest.config.ts",
     "design:typecheck": "tsc --noEmit -p tsconfig.design.json",
     "design:eval": "playwright test --config design-eval/playwright.config.ts"

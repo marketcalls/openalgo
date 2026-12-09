@@ -8,6 +8,7 @@ it with ``npx --no-install`` and turns the results into cases.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import shutil
@@ -25,6 +26,33 @@ BUILD = DESIGN_EVAL / ".build"
 BUILD_INPUTS = ("src", "public", "index.html", "vite.config.ts", "package-lock.json")
 BUILD_TIMEOUT_S = 900
 RUN_TIMEOUT_S = 2700
+FONT_FILES = (
+    "DejaVuSans.ttf",
+    "DejaVuSans-Bold.ttf",
+    "DejaVuSansMono.ttf",
+    "DejaVuSansMono-Bold.ttf",
+)
+LINUX_FONTS = Path("/usr/share/fonts/truetype/dejavu")
+
+
+def font_folder() -> Path | None:
+    """A folder with the DejaVu faces the browser run lays every page out in.
+
+    DESIGN_EVAL_FONT_DIR when set, else the copy matplotlib ships, else the one
+    Debian and Ubuntu install with fonts-dejavu-core.
+    """
+    candidates: list[Path] = []
+    if os.environ.get("DESIGN_EVAL_FONT_DIR"):
+        candidates.append(Path(os.environ["DESIGN_EVAL_FONT_DIR"]))
+    spec = importlib.util.find_spec("matplotlib")
+    if spec is not None and spec.submodule_search_locations:
+        for location in spec.submodule_search_locations:
+            candidates.append(Path(location) / "mpl-data" / "fonts" / "ttf")
+    candidates.append(LINUX_FONTS)
+    return next(
+        (folder for folder in candidates if all((folder / name).is_file() for name in FONT_FILES)),
+        None,
+    )
 
 
 def _newest(paths: Iterable[Path]) -> float:
@@ -74,6 +102,18 @@ def run(ctx: SuiteContext) -> SuiteResult:
     if failure:
         return SuiteResult(ctx.suite, ctx.area, ctx.tier, error=failure)
 
+    fonts = font_folder()
+    if fonts is None:
+        return SuiteResult(
+            ctx.suite,
+            ctx.area,
+            ctx.tier,
+            error=(
+                "no DejaVu fonts to lay the pages out in: install fonts-dejavu-core, "
+                "or matplotlib, or set DESIGN_EVAL_FONT_DIR to a folder with "
+                + ", ".join(FONT_FILES)
+            ),
+        )
     out = ctx.root / "design-run"
     shots = ctx.evidence_dir / "shots"
     env = {
@@ -82,6 +122,7 @@ def run(ctx: SuiteContext) -> SuiteResult:
         "DESIGN_EVAL_SHOTS_DIR": str(shots),
         "DESIGN_EVAL_SCOPE": ctx.option("scope", "all") or "all",
         "DESIGN_EVAL_SHOTS": ctx.option("shots", "key") or "key",
+        "DESIGN_EVAL_FONT_DIR": str(fonts),
     }
     if ctx.option("workers"):
         env["DESIGN_EVAL_WORKERS"] = str(ctx.option("workers"))

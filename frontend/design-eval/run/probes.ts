@@ -52,10 +52,18 @@ export function pageFacts(): { pathname: string; crash?: string } {
   const heading = [...document.querySelectorAll('h1')].find(
     (node) => node.textContent?.trim() === 'Something went wrong'
   )
-  const crash = heading
-    ? (heading.nextElementSibling?.textContent ?? '').trim() || 'error boundary'
-    : undefined
-  return { pathname: location.pathname, crash }
+  if (heading) {
+    const message = (heading.nextElementSibling?.textContent ?? '').trim() || 'no message'
+    return { pathname: location.pathname, crash: `page: ${message}` }
+  }
+  const section = [...document.querySelectorAll('[role=alert], [data-slot=alert]')].find((node) =>
+    /could not be shown\. The error has been logged/.test(node.textContent ?? '')
+  )
+  if (section) {
+    const text = (section.textContent ?? '').trim()
+    return { pathname: location.pathname, crash: `section: ${text}` }
+  }
+  return { pathname: location.pathname }
 }
 
 /** Stops transitions and animations so a computed style is the final one, not a frame of a fade. */
@@ -207,4 +215,16 @@ export async function diffImages(args: {
     }
   }
   return { ratio: differ / (width * height), width, height, sameSize: true }
+}
+
+/** Adds the suite's stylesheet as soon as the document has a head. */
+export function addStylesheet(css: string): void {
+  const add = () => {
+    const style = document.createElement('style')
+    style.id = 'design-eval-fonts'
+    style.textContent = css
+    document.head.appendChild(style)
+  }
+  if (document.head) add()
+  else document.addEventListener('DOMContentLoaded', add, { once: true })
 }

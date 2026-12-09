@@ -15,7 +15,9 @@ import type { RunningAnimation, Snapshot } from '../measure/snapshot.ts'
 import type { Standard } from '../measure/standard.ts'
 import type { Violation } from '../measure/violation.ts'
 import type { RenderSpec } from './plan.ts'
+import { FONT_ROUTE, fontFile, fontFolder, PINNED_FAMILIES, pinnedFontCss } from './fonts.ts'
 import {
+  addStylesheet,
   diffImages,
   drawOutlines,
   focusLookBefore,
@@ -30,6 +32,13 @@ import {
 import type { AxeFinding, RenderResult, RenderViolation, VisualCheck } from './result.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
+const FONTS = fontFolder()
+
+function pinnedFont(folder: string, appOrigin: string, address: string): string | undefined {
+  const url = new URL(address)
+  if (url.origin !== appOrigin || !url.pathname.startsWith(FONT_ROUTE)) return undefined
+  return fontFile(folder, url.pathname)
+}
 
 export const OUT_DIR = resolve(process.env.DESIGN_EVAL_OUT ?? join(here, '..', 'reports', 'run'))
 export const SHOTS_DIR = resolve(process.env.DESIGN_EVAL_SHOTS_DIR ?? join(OUT_DIR, 'shots'))
@@ -250,8 +259,12 @@ export async function renderAndMeasure(
   const errors: string[] = []
   const plan = { appOrigin, session: spec.session, state: spec.state, dataKeys: spec.dataKeys }
   await context.addInitScript(prepareDocument, spec.theme)
+  if (FONTS) await context.addInitScript(addStylesheet, pinnedFontCss())
   await context.route('**/*', async (route) => {
     const request = route.request()
+    const font = FONTS ? pinnedFont(FONTS, appOrigin, request.url()) : undefined
+    if (font)
+      return route.fulfill({ status: 200, contentType: 'font/ttf', body: readFileSync(font) })
     const answer = reply(
       fixtures,
       {
@@ -300,6 +313,7 @@ export async function renderAndMeasure(
     signatures: [],
     axe: [],
     shots: [],
+    pinnedFonts: FONTS !== undefined,
     ms: 0,
   }
   try {
@@ -312,7 +326,7 @@ export async function renderAndMeasure(
     result.boundary = facts.crash !== undefined
     if (facts.crash) errors.unshift(`error boundary: ${facts.crash.slice(0, 240)}`)
     result.redirected = facts.pathname !== spec.url.split('?')[0]
-    if (result.redirected || result.boundary) return result
+    if (result.redirected || facts.crash?.startsWith('page:')) return result
 
     const found = new Map<string, RenderViolation>()
     const widths = [1440, ...standard.widths.filter((width) => width !== 1440)]
@@ -323,7 +337,11 @@ export async function renderAndMeasure(
         await page.setViewportSize({ width, height })
         await settle(page, traffic, 250, 3000)
       }
-      const collected = await page.evaluate(collectPage, { tokens, maxElements: MAX_ELEMENTS })
+      const collected = await page.evaluate(collectPage, {
+        tokens,
+        maxElements: MAX_ELEMENTS,
+        hiddenFamilies: PINNED_FAMILIES,
+      })
       const snapshot: Snapshot = {
         ...collected,
         route: spec.route,

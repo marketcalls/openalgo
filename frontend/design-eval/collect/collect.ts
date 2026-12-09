@@ -3,6 +3,8 @@ import type { Box, ElementSnap, RunningAnimation, Snapshot, Styles } from '../me
 export interface CollectOptions {
   tokens: string[]
   maxElements: number
+  /** Families the suite put in front of the page's own, left out of what is reported. */
+  hiddenFamilies?: string[]
 }
 
 export type CollectedPage = Pick<
@@ -27,6 +29,13 @@ export type CollectedPage = Pick<
  * inside it.
  */
 export function collectPage(options: CollectOptions): CollectedPage {
+  const hidden = new Set(options.hiddenFamilies ?? [])
+  const ownFamily = (value: string): string =>
+    value
+      .split(',')
+      .map((part) => part.trim())
+      .filter((part) => !hidden.has(part.replace(/^"|"$/g, '')))
+      .join(', ')
   const px = (value: string): number => {
     const parsed = Number.parseFloat(value)
     return Number.isFinite(parsed) ? parsed : 0
@@ -146,7 +155,7 @@ export function collectPage(options: CollectOptions): CollectedPage {
     outlineColor: cs.outlineColor,
     fontSize: px(cs.fontSize),
     fontWeight: px(cs.fontWeight),
-    fontFamily: cs.fontFamily,
+    fontFamily: ownFamily(cs.fontFamily),
     lineHeight: maybePx(cs.lineHeight),
     fontVariantNumeric: cs.fontVariantNumeric,
     fontFeatureSettings: cs.fontFeatureSettings,

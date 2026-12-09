@@ -43,5 +43,7 @@ export interface RenderResult {
   visual?: VisualCheck
   shots: string[]
   gallery?: string
+  /** Whether the page was laid out in the pinned DejaVu faces rather than the system's fonts. */
+  pinnedFonts: boolean
   ms: number
 }

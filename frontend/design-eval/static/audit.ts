@@ -252,9 +252,3 @@ export function writeAudit(out: string = join(here, '..', 'reports')): StaticAud
   writeFileSync(join(out, 'static-audit.json'), `${JSON.stringify(report, null, 2)}\n`)
   return report
 }
-
-if (import.meta.main) {
-  const report = writeAudit(process.argv[2])
-  const { files, routes, totals } = report
-  process.stdout.write(`${JSON.stringify({ files, routes, totals }, null, 2)}\n`)
-}
