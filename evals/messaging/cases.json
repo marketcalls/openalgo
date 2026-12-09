@@ -330,7 +330,7 @@
       1577
     ],
     "why": "Every function of OpenAlgo that sends to the Telegram Bot API, found by reading the code, with whether it checks the bot's switch itself. The counts are ratcheted toward one sender that checks the switch, so a new sender that forgets it shows.",
-    "where": "services/telegram_alert_service.py send_alert_sync; services/agent/telegram_chat.py TelegramMessenger._call",
+    "where": "services/telegram_alert_service.py send_alert_sync; services/agent/telegram_chat.py TelegramMessenger._call, TelegramMessenger._upload",
     "expect": {
       "at_least": {
         "senders": 1

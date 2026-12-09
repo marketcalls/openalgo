@@ -3,8 +3,8 @@
  "recorded": "2026-12-09",
  "machine": "windows-88a1605f1a",
  "python": "3.14.0",
- "commit": "50b880738",
- "reason": "First Agent area baseline on the reference machine (Windows 11, Python 3.14), after settle was reworked to wait for each turn's drive, which cut the ci run from 377 s to 131 s. Recorded while other eval workers shared the machine, so the time figures may sit high.",
+ "commit": "c69c7ac78",
+ "reason": "Main's merge brought the fix for issue 1727 (PR 2711), so registering an MCP client twice now leaves one client and that case passes. It also brought PR 2709, whose TelegramMessenger._upload (services/agent/telegram_chat.py) sends an agent's images and videos to Telegram without checking the bot's switch: a third sender, so both sender ratchets rise from 2 to 3 until one sender checks the switch.",
  "cases": {
   "telegram-every-command-and-button-answers": true,
   "telegram-quote-stock": true,
@@ -28,11 +28,27 @@
   "whatsapp-stopped-agent-reply-silent": true,
   "whatsapp-sends-only-from-the-bot-thread": true,
   "whatsapp-restart-keeps-pairing": true,
-  "mcp-registering-twice-leaves-one-client": false
+  "mcp-registering-twice-leaves-one-client": true
  },
  "measurements": {
-  "telegram-senders-check-the-switch.senders": 2.0,
-  "telegram-senders-check-the-switch.senders_without_switch": 2.0,
+  "telegram-senders-check-the-switch.senders": 3.0,
+  "telegram-senders-check-the-switch.senders_without_switch": 3.0,
   "whatsapp-sends-only-from-the-bot-thread.send_sites_outside_sender": 0.0
- }
+ },
+ "loosened": [
+  {
+   "kind": "raised",
+   "measurement": "telegram-senders-check-the-switch.senders",
+   "before": 2.0,
+   "after": 3.0,
+   "how": "raised with --raise-ratchet"
+  },
+  {
+   "kind": "raised",
+   "measurement": "telegram-senders-check-the-switch.senders_without_switch",
+   "before": 2.0,
+   "after": 3.0,
+   "how": "raised with --raise-ratchet"
+  }
+ ]
 }

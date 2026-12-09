@@ -384,8 +384,8 @@ client registration).
 | every case passes | reliability | gate | 100 percent apart from known failures | a miss is a trader left guessing, a chat stuck busy, or an order or action sent twice |
 | every case passes | behaviour | gate | 100 percent apart from known failures | a miss is a feature that does not do what its page says |
 | every case passes | messaging | gate | 100 percent apart from known failures | a miss is a chat app that breaks, speaks after Stop or loses its pairing |
-| functions that send to Telegram | messaging | ratchet | 2 now, target 1 | one sender that every Telegram send goes through checks the switch in one place |
-| senders that skip the bot's switch | messaging | ratchet | 2 now, target 0 | each caller has to remember the switch today, and the agent's replies do not |
+| functions that send to Telegram | messaging | ratchet | 3 now, target 1 | one sender that every Telegram send goes through checks the switch in one place |
+| senders that skip the bot's switch | messaging | ratchet | 3 now, target 0 | each caller has to remember the switch today, and the agent's replies and media do not |
 | turn overhead p95 | agent-performance | budget | at most 2500 ms (ci), 800 ms (local) | about 300 ms on the reference machine |
 | first frame p95 | agent-performance | budget | at most 1500 ms (ci), 500 ms (local) | under 200 ms on the reference machine |
 | tool definition bytes | agent-performance | budget | at most 70,000 | 54,255 bytes for 34 tools, sent on every model request |
@@ -414,7 +414,6 @@ Each is an open product bug, listed with its cause until code review fixes it; a
 | reliability | `stale-approval-says-so` | found here | an approval for an answered card shows the internal ValueError (`services/agent/stream.py` `_resolve_requirements`) |
 | behaviour | `approval-card-never-carries-decided-call`, `chat-app-card-never-carries-decided-call`, `routine-trades-alone-up-to-ten` | found here | a card repeats decided calls (`services/agent/stream.py` `_requirement_payloads`, `services/agent/chat_bridge.py` `offer_of`), so a may-trade routine spends 10 allowances on 4 orders (`services/agent/routine_trading.py` `order_calls`, `blueprints/agent.py` `_approved_alone`) |
 | messaging | `telegram-stopped-agent-reply-silent` | [#1577](https://github.com/marketcalls/openalgo/issues/1577) | the agent's Telegram replies never check the bot's switch (`services/agent/telegram_chat.py` `TelegramMessenger._call`) |
-| messaging | `mcp-registering-twice-leaves-one-client` | [#1727](https://github.com/marketcalls/openalgo/issues/1727) | every registration adds an approved client (`blueprints/mcp_oauth.py` `register_client`) |
 | messaging | `telegram-quote-index-on-its-exchange`, `telegram-chart-index-on-its-exchange`, `telegram-chart-named-arguments`, `telegram-chart-bad-days-readable`, `telegram-chart-history-error-readable` | [#2011](https://github.com/marketcalls/openalgo/issues/2011) | `/quote` and `/chart` default an index to NSE (`services/telegram_bot_service.py` `cmd_quote`, `cmd_chart`), `/chart` reads its words by position and parses days with a bare `int()`, and an error dict reaches pandas (`_generate_intraday_chart`, `_generate_daily_chart`) |
 
 ### Cases left to `--profile local`
@@ -435,8 +434,8 @@ reported as skipped, with its reason.
 
 ### Not covered yet
 
-- Issue 1728 (Telegram login on WebKit): it needs a browser, and belongs to
-  the login area's browser suite.
+- Issue 1728 (remote MCP sign-in with a TOTP code in Safari): it needs a
+  browser, and belongs to the login area's browser suite.
 - A production image or a container restart: Docker runs in CI's
   `docker-build` job, not here.
 - Whether a real model resists an injection is the live tier's question; the
