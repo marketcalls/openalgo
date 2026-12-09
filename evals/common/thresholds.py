@@ -6,6 +6,7 @@ Seven kinds, each carrying a written ``reason``::
       "suite": "orders-performance",
       "gate": {"hard": true, "reason": "..."},
       "pass_rate": {"min": 0.9, "reason": "..."},
+      (either may take "groups": ["harness"] to judge only the cases of those groups)
       "tolerance": [{"measurement": "rsi.*", "abs": 0.01, "rel": 0.0, "reason": "..."}],
       "budget": [{"measurement": "place.p95", "max": 40, "reason": "..."}],
       "regression": [{"measurement": "place.p95", "max_percent": 15,
@@ -165,6 +166,16 @@ def _ratchet(item: Any, suite: str) -> Mapping[str, Any]:
     return entry
 
 
+def _groups(entry: Mapping[str, Any], kind: str, suite: str) -> None:
+    groups = entry.get("groups")
+    if groups is not None and (
+        not isinstance(groups, list)
+        or not groups
+        or not all(isinstance(group, str) and group for group in groups)
+    ):
+        raise ThresholdError(f"{suite}: {kind} groups is a list of case group names")
+
+
 def _known(item: Any, suite: str) -> KnownFailure:
     entry = _reasoned(item, "known_failures", suite)
     if not isinstance(entry.get("id"), str) or not str(entry.get("issue", "")).strip():
@@ -177,11 +188,14 @@ def parse(raw: Mapping[str, Any], suite: str) -> Thresholds:
     if raw.get("suite") != suite:
         raise ThresholdError(f"thresholds for {suite} name suite {raw.get('suite')!r}")
     gate = _reasoned(raw["gate"], "gate", suite) if raw.get("gate") is not None else None
+    if gate is not None:
+        _groups(gate, "gate", suite)
     rate = raw.get("pass_rate")
     if rate is not None:
         rate = _reasoned(rate, "pass_rate", suite)
         if not isinstance(rate.get("min"), int | float) or not 0 <= rate["min"] <= 1:
             raise ThresholdError(f"{suite}: pass_rate min is a fraction from 0 to 1")
+        _groups(rate, "pass_rate", suite)
     return Thresholds(
         suite=suite,
         gate=gate,
@@ -211,16 +225,25 @@ def matching(pattern: str, values: Mapping[str, Measurement]) -> list[tuple[str,
     return [(name, values[name]) for name in sorted(values) if fnmatch.fnmatchcase(name, pattern)]
 
 
-def _counted_cases(result: SuiteResult) -> list[Any]:
-    return [case for case in result.cases if case.skipped is None]
+def _counted_cases(result: SuiteResult, entry: Mapping[str, Any] | None = None) -> list[Any]:
+    """The cases that ran, within the entry's ``groups`` when it names some."""
+    groups = None if entry is None else entry.get("groups")
+    return [
+        case
+        for case in result.cases
+        if case.skipped is None and (groups is None or case.group in groups)
+    ]
 
 
 def check_gate(result: SuiteResult, thresholds: Thresholds) -> list[Outcome]:
-    """Every case passes, a known failure aside; one outcome per failing case and one summary."""
+    """Every case passes, a known failure aside; one outcome per failing case and one summary.
+
+    With ``groups``, only the cases of those groups are judged.
+    """
     if thresholds.gate is None:
         return []
     reason = str(thresholds.gate["reason"])
-    cases = _counted_cases(result)
+    cases = _counted_cases(result, thresholds.gate)
     failing = [c for c in cases if not c.passed and thresholds.known(c.id) is None]
     outcomes = [
         Outcome("gate", f"case {case.id}", False, reason, note="; ".join(case.misses)[:300])
@@ -269,7 +292,7 @@ def check_known_failures(result: SuiteResult, thresholds: Thresholds) -> list[Ou
 def check_pass_rate(result: SuiteResult, thresholds: Thresholds) -> list[Outcome]:
     if thresholds.pass_rate is None:
         return []
-    cases = _counted_cases(result)
+    cases = _counted_cases(result, thresholds.pass_rate)
     rate = sum(1 for case in cases if case.passed) / len(cases) if cases else 0.0
     floor = float(thresholds.pass_rate["min"])
     return [

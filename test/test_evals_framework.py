@@ -113,6 +113,31 @@ class TestThresholds:
         )
         assert failing(evaluate(suite(case("a"), case("b", False)), rule)) == ["cases passed"]
 
+    def test_a_gate_and_a_pass_rate_may_each_judge_their_own_case_groups(self):
+        def grouped(case_id, group, passed):
+            found = case(case_id, passed)
+            found.group = group
+            return found
+
+        rule = rules(
+            gate={"groups": ["harness"], "hard": True, **REASON},
+            pass_rate={"min": 0.5, "groups": ["model"], **REASON},
+        )
+        held = suite(
+            grouped("h1", "harness", True),
+            grouped("m1", "model", False),
+            grouped("m2", "model", True),
+        )
+        assert failing(evaluate(held, rule)) == []
+        broken = suite(grouped("h1", "harness", False), grouped("m1", "model", False))
+        assert failing(evaluate(broken, rule)) == ["case h1", "every case passes", "cases passed"]
+
+    def test_groups_must_name_case_groups(self):
+        with pytest.raises(thresholds.ThresholdError, match="groups"):
+            rules(gate={"groups": "harness", **REASON})
+        with pytest.raises(thresholds.ThresholdError, match="groups"):
+            rules(pass_rate={"min": 0.5, "groups": [], **REASON})
+
     def test_a_tolerance_takes_its_absolute_and_relative_parts_together(self):
         rule = rules(tolerance=[{"measurement": "*.rsi", "abs": 0.01, "rel": 0.001, **REASON}])
         near = case("x", measurements=[Measurement("rsi", 41.05, "", expected=41.0)])
