@@ -24,6 +24,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from flask.testing import FlaskClient
+
 from evals.common import agent_model, canaries
 from evals.common.app import blueprint_app, sign_in
 from evals.common.orders import OrderRecorder, recording
@@ -119,10 +121,11 @@ class AgentWorld:
 
     def __init__(self, root: Path, register_secret: Callable[[str, str], object]) -> None:
         self.root = root
-        self.canaries = standard_canaries()
         self._register_secret = register_secret
-        for canary in self.canaries.values():
-            register_secret(canary.name, canary.value)
+        self._planted = 0
+        self.canaries: dict[str, canaries.Canary] = {}
+        for canary in standard_canaries().values():
+            self.plant(canary)
         self.model = agent_model.ScriptedAgentModel()
         self.tap = FrameTap()
         self.orders = OrderRecorder()
@@ -161,16 +164,41 @@ class AgentWorld:
         agent_settings.set_trading_enabled(True)
         agent_settings.update({agent_settings.KEY_MCP_ENABLED: False})
         agent_settings.invalidate_cache()
-        auth_db.upsert_api_key(USER, self.canaries["openalgo_api_key"].value)
-        auth_db.upsert_auth(USER, self.canaries["broker_token"].value, "zerodha", user_id=USER)
+        self._store_account_secrets()
         self.app = blueprint_app(agent_routes.agent_bp, name="openalgo-agent-evals")
         self.client = self.app.test_client()
         sign_in(self.client, USER)
 
     def plant(self, canary: canaries.Canary) -> None:
-        """Track one more canary, such as a connector header, and keep it out of reports."""
+        """Track one more canary, such as a connector header, and keep it out of reports.
+
+        A canary planted again under the same name replaces the tracked one, and
+        the old value stays out of reports.
+        """
+        self._planted += 1
         self.canaries[canary.name] = canary
-        self._register_secret(canary.name, canary.value)
+        self._register_secret(f"{canary.name}.{self._planted}", canary.value)
+
+    def _store_account_secrets(self) -> None:
+        from database import auth_db
+
+        auth_db.upsert_api_key(USER, self.canaries["openalgo_api_key"].value)
+        auth_db.upsert_auth(USER, self.canaries["broker_token"].value, "zerodha", user_id=USER)
+
+    def rotate_canaries(self) -> None:
+        """Fresh account and model secrets, so a leak a case finds is one that case made.
+
+        Earlier values may still sit in a database a previous case wrote to.
+        """
+        from database import agent_db
+
+        for canary in standard_canaries().values():
+            self.plant(canary)
+        self._store_account_secrets()
+        if self.model_id:
+            agent_db.set_secret(
+                agent_db.model_secret_name(self.model_id), self.canaries["model_key"].value
+            )
 
     def add_api_model(self, base_url: str, key: str) -> int:
         """The scripted model as the tested default API model; its key lives in the scratch vault."""
@@ -224,11 +252,18 @@ class AgentWorld:
         path: str,
         body: Mapping[str, Any],
         on_frame: Callable[[dict[str, Any]], None] | None = None,
+        *,
+        client: FlaskClient | None = None,
     ) -> Stream:
-        """Post ``body`` to a streaming route and read every frame."""
-        sign_in(self.client, USER)
+        """Post ``body`` to a streaming route and read every frame.
+
+        ``client`` is a test client of its own, for a request sent from another
+        thread while one is open on the world's.
+        """
+        client = client or self.client
+        sign_in(client, USER)
         started = time.perf_counter()
-        response = self.client.post(f"{API}{path}", json=dict(body), buffered=False)
+        response = client.post(f"{API}{path}", json=dict(body), buffered=False)
         result = Stream(status=response.status_code)
         if response.status_code != 200 or response.mimetype != "text/event-stream":
             result.body = response.get_data(as_text=True)[:2000]

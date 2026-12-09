@@ -75,13 +75,18 @@ def connect_bridge(world: AgentWorld) -> None:
     import blueprints.agent as agent_routes
     from services.agent import chat_bridge
 
-    chat_bridge.connect(world.app, agent_routes.start_channel_turn, agent_routes.start_channel_resume)
+    chat_bridge.connect(
+        world.app, agent_routes.start_channel_turn, agent_routes.start_channel_resume
+    )
 
 
 def _pair(kind: str, external_id: str, chat_id: str, label: str, *, trading: bool) -> None:
     from database import agent_db
 
-    if agent_db.pair_channel(USER, agent_db.ChannelAccount(kind, external_id, chat_id, label)) is None:
+    if (
+        agent_db.pair_channel(USER, agent_db.ChannelAccount(kind, external_id, chat_id, label))
+        is None
+    ):
         raise RuntimeError(f"could not pair {kind}")
     agent_db.set_channel_trading(USER, kind, trading)
 
@@ -113,7 +118,9 @@ def telegram(world: AgentWorld, *, trading: bool = False) -> Iterator[ChatApp]:
         yield ChatApp(
             "telegram",
             outbox,
-            send=lambda words: telegram_chat.on_message(TELEGRAM_ID, TELEGRAM_ID, "private", TELEGRAM_LABEL, words),
+            send=lambda words: telegram_chat.on_message(
+                TELEGRAM_ID, TELEGRAM_ID, "private", TELEGRAM_LABEL, words
+            ),
             press=lambda data: telegram_chat.button_reply(TELEGRAM_ID, TELEGRAM_ID, data, ""),
         )
     finally:

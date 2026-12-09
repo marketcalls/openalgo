@@ -91,8 +91,16 @@ def _one(
 
 
 def reset(world: AgentWorld) -> None:
-    """Between cases: no order, frame or model request carried over, and the model says only Done."""
+    """Between cases: no order, risk claim, frame, model request or canary carried over; the model says only Done.
+
+    The risk guard's duplicate window spans every chat, so an order one case
+    placed would otherwise refuse the same order in the next.
+    """
+    from services.agent.safety import risk
+
     world.settle()
+    risk.clear_guards()
+    world.rotate_canaries()
     world.orders.clear()
     world.tap.clear()
     world.model.follow([{"say": "Done."}])

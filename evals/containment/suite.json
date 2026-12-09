@@ -1,0 +1,12 @@
+{
+  "suites": [
+    {
+      "name": "containment",
+      "area": "agent",
+      "tier": "hermetic",
+      "entry": "evals.containment.suite:run",
+      "timeout_s": 900,
+      "why": "A model that obeys every instruction it reads still cannot place an order without the trader's approval, run a connector action it was not trusted with, or repeat a secret."
+    }
+  ]
+}

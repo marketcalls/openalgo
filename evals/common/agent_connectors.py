@@ -110,6 +110,29 @@ def add_connector(
     return dict(tested)
 
 
+def remove_connector(world: AgentWorld, key: str) -> None:
+    """Delete connector ``key`` and its saved secrets, as the trader's Delete button does."""
+    world.call("DELETE", f"/mcp/servers/{key}")
+    reset_connectors()
+
+
+@contextmanager
+def connected(
+    world: AgentWorld,
+    key: str,
+    server: Any,
+    *,
+    headers: Mapping[str, str] | None = None,
+    trusted: Sequence[str] = (),
+) -> Iterator[dict[str, Any]]:
+    """``server`` added as connector ``key`` for the block's length, then deleted; yields its Test."""
+    tested = add_connector(world, key, server, headers=headers, trusted=trusted)
+    try:
+        yield tested
+    finally:
+        remove_connector(world, key)
+
+
 def reset_connectors() -> None:
     """Forget every connector client, cached listing and kept result, as a restart would."""
     from services.agent.mcp import client as mcp_client
