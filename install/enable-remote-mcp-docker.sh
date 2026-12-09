@@ -246,7 +246,7 @@ allow_oauth_discovery_in_nginx() {
     fi
     backup="$site.pre-mcp.$(date +%Y%m%d-%H%M%S)"
     cp -p "$site" "$backup" || return 1
-    if ! sed -i 's#^\([[:space:]]*\)location ~ /\\\. {[[:space:]]*$#\1location ~ /\\.(?!well-known/) {#' "$site" \
+    if ! sed 's#^\([[:space:]]*\)location ~ /\\\. {[[:space:]]*$#\1location ~ /\\.(?!well-known/) {#' "$backup" > "$site" \
         || ! nginx -t >/dev/null 2>&1; then
         cp -p "$backup" "$site"
         log "nginx refused the change, so $site is restored unchanged." "$RED"
