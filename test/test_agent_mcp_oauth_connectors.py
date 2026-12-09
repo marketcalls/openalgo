@@ -1101,6 +1101,18 @@ class TestAutoConnect:
             assert fake.counts["client_credentials"] == 0
             assert _nothing_saved()
 
+    def test_a_browser_sign_in_where_there_is_none_points_to_auto_connect(self, browser) -> None:
+        with fakes.FakeOAuthServer(client_credentials=True, browser=False) as fake:
+            assert _add_with(browser, fake.url, "auto", client=_machine(fake))[0] == 201
+
+            status, body = ask(
+                browser, "PUT", f"{MCP}/servers/{KEY}/auth", {"auth_method": "oauth"}
+            )
+
+            assert (status, body["message"]) == (409, oauth.NOT_BROWSER)
+            assert row(browser)["auth_method"] == "auto"
+            assert row(browser)["oauth"]["state"] == "signed_in"
+
     def test_an_edit_adds_no_key_header(self, browser) -> None:
         from services.agent.mcp import store
 

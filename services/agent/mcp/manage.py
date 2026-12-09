@@ -895,6 +895,8 @@ def _switch_to_oauth(connector: Connector, body: Mapping[str, Any]) -> dict[str,
     row = connector.row
     assert row is not None
     found, meta = adding.look(row.url)
+    if found["detected"] == store.AUTH_AUTO:
+        raise StoreError(oauth.NOT_BROWSER, 409)
     if found["detected"] != store.AUTH_OAUTH or meta is None:
         raise StoreError(
             f"{connector.title} did not ask for a sign-in OpenAlgo can start. Keep its key or "
