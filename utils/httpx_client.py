@@ -4,7 +4,7 @@ with automatic protocol negotiation (HTTP/2 when available, HTTP/1.1 fallback)
 """
 
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import Optional
 
@@ -30,6 +30,45 @@ UNANSWERED_ORDER_MESSAGE = (
     "The connection to the broker dropped after the order was sent, so it may "
     "have been placed. Check the order book before placing it again."
 )
+
+# Where a multi-order result carries its orders: a basket's, a split's and an
+# options order's legs in "results", an options leg's own splits in "split_results".
+_LEG_KEYS = ("results", "split_results")
+
+
+def order_may_have_been_placed(result: object) -> bool:
+    """Whether a service result says an order was sent and its reply was lost.
+
+    The order services put :data:`UNANSWERED_ORDER_MESSAGE` on the result for
+    a single order, and on the leg for a basket, a split or an options order,
+    which still answer success overall. Such an order may be live at the
+    broker, so sending it again before the order book is checked can place it
+    twice. A status code never says so on its own: 502 also answers failures
+    where nothing was sent.
+
+    Args:
+        result: A service's ``(success, response, status)`` tuple, or the
+            response itself.
+
+    Returns:
+        True when the response, or any of its legs, carries the message.
+    """
+    response = result[1] if isinstance(result, tuple) and len(result) > 1 else result
+    return _carries_unanswered_message(response)
+
+
+def _carries_unanswered_message(response: object) -> bool:
+    if not isinstance(response, Mapping):
+        return False
+    message = response.get("message")
+    if isinstance(message, str) and UNANSWERED_ORDER_MESSAGE in message:
+        return True
+    for key in _LEG_KEYS:
+        legs = response.get(key)
+        if isinstance(legs, list) and any(_carries_unanswered_message(leg) for leg in legs):
+            return True
+    return False
+
 
 # A read can simply be sent again: it changes nothing at the broker, and the
 # connection that failed has been dropped, so the second try opens a new one.
@@ -62,7 +101,9 @@ def watch_for_unanswered_writes():
     broker (issues #2067, #2293): on Windows a read on the shared HTTP/2
     connection can fail with WinError 10035 after the broker accepted it.
     Brokers handle that error in different ways, some returning an error
-    response and some raising, so the service layer asks here instead.
+    response and some raising, so the service layer asks here instead. A
+    service that watches puts :data:`UNANSWERED_ORDER_MESSAGE` on its result,
+    where :func:`order_may_have_been_placed` finds it.
 
     Yields:
         list[str]: "METHOD host" for each write sent and not answered.
