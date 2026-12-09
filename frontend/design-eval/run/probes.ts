@@ -291,8 +291,9 @@ export function addStylesheet(css: string): void {
  * Installs `window.__designEvalOwners(element)`: the app components that
  * rendered an element, nearest first, read from the React fiber React 19
  * keeps on every DOM node under a `__reactFiber$` key. Only names the app
- * declares count, so library wrappers are skipped; the outermost page
- * component closes the list and is also its `page`.
+ * declares count, so library wrappers are skipped. With a page component
+ * above it: up to two components, then the outermost page component, also
+ * marked as `page`. Without one: the nearest component alone.
  */
 export function installOwnerLookup(index: { names: string[]; pages: string[] }): void {
   const names = new Set(index.names)
@@ -315,18 +316,19 @@ export function installOwnerLookup(index: { names: string[]; pages: string[] }):
   const owners = (el: Element): string[] => {
     const key = Object.keys(el).find((name) => name.startsWith('__reactFiber$'))
     let fiber = key ? (el as unknown as Record<string, Fiber | undefined>)[key] : undefined
-    const found: string[] & { page?: string } = []
-    let page: string | undefined
+    const chain: string[] = []
+    let page = -1
     for (let depth = 0; fiber && depth < 600; depth += 1) {
       const name = nameOf(fiber.type)
-      if (name && names.has(name)) {
-        if (found.length < 3 && !found.includes(name)) found.push(name)
-        if (pages.has(name)) page = name
+      if (name && names.has(name) && chain[chain.length - 1] !== name) {
+        chain.push(name)
+        if (pages.has(name)) page = chain.length - 1
       }
       fiber = fiber.return ?? undefined
     }
-    if (page && !found.includes(page)) found.push(page)
-    if (page) found.page = page
+    if (page < 0) return chain.slice(0, 1)
+    const found: string[] & { page?: string } = [...chain.slice(0, Math.min(page, 2)), chain[page]]
+    found.page = chain[page]
     return found
   }
   ;(window as unknown as { __designEvalOwners: typeof owners }).__designEvalOwners = owners

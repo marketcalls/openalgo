@@ -1,5 +1,12 @@
 import type { ElementSnap } from './snapshot.ts'
-import { near, type RenderInput, readsAsText, type Violation, violation } from './violation.ts'
+import {
+  near,
+  type RenderInput,
+  readsAsText,
+  type Violation,
+  violation,
+  wholePage,
+} from './violation.ts'
 
 /** The first family of a computed `font-family`, unquoted. */
 export function firstFamily(fontFamily: string): string {
@@ -41,7 +48,7 @@ export function sizesPerView(input: RenderInput): Violation[] {
   return [
     violation(
       'type.sizes-per-view',
-      { sel: 'body', box: { x: 0, y: 0, w: input.snapshot.width, h: input.snapshot.height } },
+      { ...wholePage(input.snapshot), sel: 'body' },
       `${sizes.size} sizes: ${sorted.join(', ')}px`
     ),
   ]

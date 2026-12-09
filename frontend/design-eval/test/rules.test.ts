@@ -167,6 +167,20 @@ describe('layout', () => {
     expect(found[0].detail).toContain('NIFTY 24,812.35')
   })
 
+  it('does not read the box of inline text that wraps as the place its glyphs are', () => {
+    const snap = page([
+      {
+        tag: 'span',
+        text: '"2026-12-07"',
+        textBox: box(300, 10, 340, 36),
+        textLines: 2,
+        s: { display: 'inline' },
+      },
+      { tag: 'span', text: ',', textBox: box(320, 30, 6, 18), s: { display: 'inline' } },
+    ])
+    expect(layoutOverlap(input(snap))).toHaveLength(0)
+  })
+
   it('flags cards in a row with different tops and a table offset from its card header', () => {
     const snap = page([
       { box: box(0, 0, 1000, 300), s: { display: 'grid' } },

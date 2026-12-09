@@ -109,6 +109,11 @@ interface Piece {
   box: Box
 }
 
+/** Inline text that wraps has a bounding box across both lines, which is not where its glyphs are. */
+function wrapsInline(el: ElementSnap): boolean {
+  return (el.textLines ?? 1) > 1 && el.s.display.startsWith('inline')
+}
+
 function isBadge(el: ElementSnap): boolean {
   return el.s.position === 'absolute' && el.box.w <= BADGE_MAX_PX && el.box.h <= BADGE_MAX_PX
 }
@@ -117,7 +122,7 @@ function isBadge(el: ElementSnap): boolean {
 export function layoutOverlap({ snapshot, tree }: RenderInput): Violation[] {
   const pieces: Piece[] = []
   for (const el of snapshot.elements) {
-    if (el.fixed || el.inChart || el.inToaster || isBadge(el)) continue
+    if (el.fixed || el.inChart || el.inToaster || isBadge(el) || wrapsInline(el)) continue
     const box = readsAsText(el)
       ? tree.visibleText(el)
       : el.interactive

@@ -63,6 +63,8 @@ export interface ElementSnap {
   box: Box
   text?: string
   textBox?: Box
+  /** The lines its own text wraps onto, when more than one. */
+  textLines?: number
   title?: string
   label?: string
   /** `data-state` of a Radix control, such as `active` on a selected tab. */

@@ -87,8 +87,9 @@ export function collectPage(options: CollectOptions): CollectedPage {
     }
     return parts.join(' > ')
   }
-  const ownText = (el: Element): { text: string; box?: Box } => {
+  const ownText = (el: Element): { text: string; box?: Box; lines?: number } => {
     let text = ''
+    const tops = new Set<number>()
     let left = Number.POSITIVE_INFINITY
     let top = Number.POSITIVE_INFINITY
     let right = Number.NEGATIVE_INFINITY
@@ -102,6 +103,7 @@ export function collectPage(options: CollectOptions): CollectedPage {
       range.selectNodeContents(child)
       for (const rect of range.getClientRects()) {
         if (rect.width === 0 || rect.height === 0) continue
+        tops.add(Math.round(rect.top))
         left = Math.min(left, rect.left)
         top = Math.min(top, rect.top)
         right = Math.max(right, rect.right)
@@ -112,6 +114,7 @@ export function collectPage(options: CollectOptions): CollectedPage {
     if (!trimmed || !Number.isFinite(left)) return { text: trimmed }
     return {
       text: trimmed.slice(0, 160),
+      lines: tops.size,
       box: {
         x: round(left + window.scrollX),
         y: round(top + window.scrollY),
@@ -228,7 +231,7 @@ export function collectPage(options: CollectOptions): CollectedPage {
         return
       }
       const role = el.getAttribute('role')
-      const { text, box: textBox } = ownText(el)
+      const { text, box: textBox, lines } = ownText(el)
       const parentText = el.parentElement ? ownText(el.parentElement).text : ''
       const interactive = isInteractive(el, role)
       const styles = styleOf(cs)
@@ -264,6 +267,7 @@ export function collectPage(options: CollectOptions): CollectedPage {
       if (role) snap.role = role
       if (text) snap.text = text
       if (textBox) snap.textBox = textBox
+      if (lines && lines > 1) snap.textLines = lines
       if (title) snap.title = title
       const label = el.getAttribute('aria-label')
       if (label) snap.label = label
