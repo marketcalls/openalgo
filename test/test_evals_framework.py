@@ -11,10 +11,11 @@ import sys
 from datetime import date
 from pathlib import Path
 
+import httpx
 import pytest
 
 from evals.common import baseline as baselines
-from evals.common import case_where, cli, registry, scorecard, thresholds, world
+from evals.common import case_where, cli, fake_wars, offline, registry, scorecard, thresholds, world
 from evals.common.issues import bug_classes
 from evals.common.node import playwright_cases, vitest_cases
 from evals.common.redact import find, scrub
@@ -481,6 +482,44 @@ class TestCaseWhere:
             "  rule: once",
         ]
         assert case_where.failure_report(tmp_path / "none.json", "printed") == "printed"
+
+
+class TestOffline:
+    def test_the_whatsapp_client_cannot_be_imported_and_the_fake_leaves_it_blocked(
+        self, monkeypatch
+    ):
+        monkeypatch.delitem(sys.modules, "wars", raising=False)
+        offline.without_native_network_clients()
+        with pytest.raises(ImportError):
+            import wars  # noqa: F401
+        with fake_wars.served_by(fake_wars.WhatsAppServer()):
+            import wars
+
+            assert wars.WhatsApp is fake_wars.ServedWhatsApp
+        assert sys.modules["wars"] is None
+
+    def test_a_broker_call_is_answered_503_and_loopback_reaches_the_apps_transport(
+        self, monkeypatch
+    ):
+        from utils import httpx_client
+        from utils.lazy import LazyInit
+
+        def app_client():
+            return httpx.Client(
+                transport=httpx.MockTransport(lambda _: httpx.Response(200, text="app"))
+            )
+
+        monkeypatch.setattr(httpx_client, "_build_client", app_client)
+        monkeypatch.setattr(httpx_client, "_client", LazyInit(app_client, name="httpx-client"))
+        offline.broker_calls_answered_here()
+        offline.broker_calls_answered_here()
+        client = httpx_client.get_httpx_client()
+        broker = client.get("https://broker.invalid/funds")
+        assert broker.status_code == 503
+        assert broker.json() == offline.NO_BROKER_ANSWER
+        for url in ("http://127.0.0.1:9/mcp", "http://localhost:9/mcp", "http://[::1]:9/mcp"):
+            assert client.post(url).text == "app"
+        httpx_client.cleanup_httpx_client()
 
 
 class TestNetworkGuard:

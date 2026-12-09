@@ -28,7 +28,7 @@ from typing import Any
 
 from flask.testing import FlaskClient
 
-from evals.common import agent_model, canaries
+from evals.common import agent_model, canaries, offline
 from evals.common.app import blueprint_app, sign_in
 from evals.common.orders import OrderRecorder, recording
 
@@ -135,6 +135,7 @@ class AgentWorld:
         self._stack = ExitStack()
 
     def __enter__(self) -> AgentWorld:
+        offline.seal()
         self._initialise()
         self._stack.enter_context(_tapped(self.tap))
         self.orders = self._stack.enter_context(recording())

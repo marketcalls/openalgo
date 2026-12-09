@@ -179,6 +179,7 @@ def served_by(server: WhatsAppServer) -> Iterator[type[ServedWhatsApp]]:
     """``import wars`` gives clients of ``server`` until the block ends."""
     module = types.ModuleType("wars")
     module.WhatsApp = ServedWhatsApp  # type: ignore[attr-defined]
+    had = "wars" in sys.modules
     saved = sys.modules.get("wars")
     ServedWhatsApp.server = server
     ServedWhatsApp.created = []
@@ -187,7 +188,7 @@ def served_by(server: WhatsAppServer) -> Iterator[type[ServedWhatsApp]]:
         yield ServedWhatsApp
     finally:
         ServedWhatsApp.server = None
-        if saved is None:
-            sys.modules.pop("wars", None)
+        if had:
+            sys.modules["wars"] = saved  # type: ignore[assignment]  # None here keeps the real client blocked
         else:
-            sys.modules["wars"] = saved
+            sys.modules.pop("wars", None)
