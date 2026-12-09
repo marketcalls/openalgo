@@ -141,20 +141,6 @@ def frames_of(chunks: Iterable[str]) -> Iterator[dict[str, Any]]:
             yield frame
 
 
-def pieces(text: str, limit: int) -> list[str]:
-    """``text`` cut into messages of at most ``limit`` characters, at line breaks where it can."""
-    rest = text.strip()
-    out: list[str] = []
-    while len(rest) > limit:
-        cut = rest.rfind("\n", 0, limit)
-        cut = cut if cut > limit // 2 else limit
-        out.append(rest[:cut].rstrip())
-        rest = rest[cut:].lstrip("\n")
-    if rest:
-        out.append(rest)
-    return out
-
-
 def question_lines(frame: dict[str, Any]) -> str:
     """The questions the bot asked, with their options numbered, to answer in a reply."""
     lines: list[str] = []

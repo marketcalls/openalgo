@@ -18,7 +18,7 @@ from typing import Any
 
 from database import agent_db, whatsapp_db
 from database.agent_db import ChannelAccount
-from services.agent import chat_bridge, chat_tables
+from services.agent import chat_bridge, chat_markdown
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -115,7 +115,7 @@ def _send_to_self(text: str) -> bool:
 
 
 class WhatsAppMessenger:
-    """Sends a bot's words to the trader's chat with themselves, each table laid out for a phone.
+    """Sends a bot's words to the trader's chat with themselves, in WhatsApp's own formatting.
 
     The latest call it offers is the one a typed approve or deny answers.
 
@@ -138,7 +138,7 @@ class WhatsAppMessenger:
         return self._send(text)
 
     def say(self, text: str) -> None:
-        for piece in chat_tables.messages(text, MESSAGE_CHARS, chat_tables.WHATSAPP):
+        for piece in chat_markdown.messages(text, MESSAGE_CHARS, chat_markdown.WHATSAPP):
             self._deliver(piece)
 
     def working(self) -> None:
@@ -151,7 +151,7 @@ class WhatsAppMessenger:
         typed approve never answers a call whose words did not all arrive.
         """
         reply = REPLY_EITHER if can_approve else REPLY_DENY
-        *before, last = chat_bridge.pieces(f"{text}\n\n{reply}", MESSAGE_CHARS) or [reply]
+        *before, last = chat_markdown.pieces(f"{text}\n\n{reply}", MESSAGE_CHARS) or [reply]
         if not all(self._deliver(piece) for piece in before):
             last, can_approve = PART_LOST, False
         _hold_offer(self.owner, _Offer(token, can_approve=False))
