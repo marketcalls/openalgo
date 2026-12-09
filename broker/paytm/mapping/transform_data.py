@@ -4,6 +4,7 @@
 import math
 
 from database.token_db import get_token
+from utils.order_fields import OrderField, map_or_refuse
 
 # OpenAlgo price type -> Paytm order_type (MKT, LMT, SL, SLM in Paytm's pyPMClient)
 ORDER_TYPE_MAP = {
@@ -14,6 +15,18 @@ ORDER_TYPE_MAP = {
 }
 
 STOP_ORDER_TYPES = ("SL", "SLM")
+
+ACTION_MAP = {"BUY": "B", "SELL": "S"}
+
+# OpenAlgo product -> Paytm product code
+PRODUCT_MAP = {"CNC": "C", "MIS": "I"}
+
+UNSUPPORTED_PRODUCTS = {
+    "NRML": (
+        "OpenAlgo does not send carry-forward (NRML) orders to Paytm Money yet. "
+        "Place this order in the Paytm Money app."
+    ),
+}
 
 
 class OrderRejected(ValueError):
@@ -38,11 +51,12 @@ def transform_data(data):
     Transforms the OpenAlgo API request structure to Paytm v2 API structure.
 
     Raises:
-        OrderRejected: For a price type Paytm cannot take, or an SL or SL-M
-            order without a trigger price.
+        UnsupportedOrderField: For an order type, product, action or exchange
+            Paytm cannot take.
+        OrderRejected: For an SL or SL-M order without a trigger price.
     """
     symbol = get_token(data["symbol"], data["exchange"])
-    txn_type = "B" if data["action"].upper() == "BUY" else "S"
+    txn_type = map_action(data["action"].upper())
     # Source from which the order is placed
     # Website - W, mWeb - M, Android - N, iOS - I, Exe - R, OperatorWorkStation - O
     source = "M"
@@ -56,7 +70,7 @@ def transform_data(data):
         "txn_type": txn_type,
         "order_type": reverse_map_order_type(data["pricetype"]),
         "quantity": data["quantity"],
-        "product": reverse_map_product_type(data["product"]),
+        "product": map_order_product(data["product"]),
         "price": data.get("price", "0"),
         # "disclosed_quantity": data.get("disclosed_quantity", "0"),
         "validity": "DAY",
@@ -82,7 +96,7 @@ def transform_data(data):
 
 def transform_modify_order_data(data):
     return {
-        "product": reverse_map_product_type(data["product"]),
+        "product": map_order_product(data["product"]),
         "quantity": data["quantity"],
         "price": data["price"],
         "validity": "DAY",
@@ -126,20 +140,25 @@ def reverse_map_product_type(product):
     return exchange_mapping.get(product)
 
 
+def map_action(action):
+    """Map OpenAlgo BUY/SELL to Paytm's B/S, or refuse the order."""
+    return map_or_refuse(ACTION_MAP, action, OrderField.ACTION)
+
+
+def map_order_product(product):
+    """Map an OpenAlgo product (CNC, MIS) to Paytm's product code, or refuse the order."""
+    return map_or_refuse(PRODUCT_MAP, product, OrderField.PRODUCT, UNSUPPORTED_PRODUCTS)
+
+
 def reverse_map_order_type(order_type):
     """
     Maps an OpenAlgo price type (MARKET, LIMIT, SL, SL-M) to Paytm's order_type.
 
     Raises:
-        OrderRejected: For a price type Paytm cannot take. It is never sent
-            as a market order instead.
+        UnsupportedOrderField: For a price type Paytm cannot take. It is never
+            sent as a market order instead.
     """
-    paytm_order_type = ORDER_TYPE_MAP.get((order_type or "").upper())
-    if paytm_order_type is None:
-        raise OrderRejected(
-            f"Paytm does not accept the price type {order_type!r}. Use MARKET, LIMIT, SL or SL-M."
-        )
-    return paytm_order_type
+    return map_or_refuse(ORDER_TYPE_MAP, (order_type or "").upper(), OrderField.PRICE_TYPE)
 
 
 def map_exchange(exchange):
@@ -151,6 +170,5 @@ def map_exchange(exchange):
         "BSE": "BSE",
         "NFO": "NSE",
         "BFO": "BSE",
-        "EXCHANGE": "EXCHANGE",
     }
-    return exchange_mapping.get(exchange, "EXCHANGE")
+    return map_or_refuse(exchange_mapping, exchange, OrderField.EXCHANGE)

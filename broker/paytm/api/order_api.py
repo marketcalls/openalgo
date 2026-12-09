@@ -10,6 +10,7 @@ from broker.paytm.mapping.transform_data import (
     STOP_ORDER_TYPES,
     OrderRejected,
     map_exchange,
+    map_order_product,
     map_product_type,
     require_trigger_price,
     reverse_map_order_type,
@@ -686,7 +687,9 @@ def modify_order(data, auth):
                 "price": "0" if order_type in ("MKT", "SLM") else data.get("price", order["price"]),
                 "trigger_price": trigger_price,
                 "validity": "DAY",
-                "product": reverse_map_product_type(data.get("product", order["product"])),
+                "product": map_order_product(data["product"])
+                if data.get("product")
+                else order["product"],
                 "order_type": order_type,
                 "txn_type": order["txn_type"],
                 "source": "N",
