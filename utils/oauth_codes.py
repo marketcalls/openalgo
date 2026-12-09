@@ -125,6 +125,12 @@ class _CodeStore:
         with self._lock:
             self._codes.pop(code, None)
 
+    def outstanding_for(self, client_id: str) -> bool:
+        """Whether ``client_id`` holds a code that is still unexpired and unredeemed."""
+        with self._lock:
+            self._purge(time.time())
+            return any(e.client_id == client_id and not e.used for e in self._codes.values())
+
     def __len__(self) -> int:  # for tests / observability
         with self._lock:
             return len(self._codes)
@@ -166,6 +172,10 @@ def consume(code: str) -> AuthorizationCode | None:
 
 def discard(code: str) -> None:
     _store.discard(code)
+
+
+def outstanding_for(client_id: str) -> bool:
+    return _store.outstanding_for(client_id)
 
 
 def size() -> int:

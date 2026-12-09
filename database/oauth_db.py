@@ -8,6 +8,7 @@ See docs/prd/remote-mcp.md for the schema rationale and threat model.
 """
 
 import os
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import List, Optional
 
@@ -229,6 +230,39 @@ def revoke_client(client_id: str, reason: str) -> int:
     db_session.commit()
     logger.warning(f"Revoked client_id={client_id} ({rows} tokens) reason={reason}")
     return rows
+
+
+def forget_unused_twins(client: OAuthClient, keep: Callable[[str], bool]) -> list[str]:
+    """Delete the registrations ``client``'s app made before it and never used.
+
+    A twin was registered earlier than ``client`` with the same name, redirect
+    URIs, scopes and kind (public or confidential), has never redeemed a code
+    and is not revoked. ``keep`` spares a twin by client_id, such as one that
+    holds an unredeemed authorization code. Returns the client_ids deleted.
+    """
+    is_public = client.client_secret_hash is None
+    twins = OAuthClient.query.filter(
+        OAuthClient.id < client.id,
+        OAuthClient.client_name == client.client_name,
+        OAuthClient.redirect_uris == client.redirect_uris,
+        OAuthClient.scopes_requested == client.scopes_requested,
+        OAuthClient.last_used_at.is_(None),
+        OAuthClient.revoked_at.is_(None),
+    ).all()
+    doomed = [
+        twin.client_id
+        for twin in twins
+        if (twin.client_secret_hash is None) == is_public and not keep(twin.client_id)
+    ]
+    if not doomed:
+        return []
+    OAuthClient.query.filter(
+        OAuthClient.client_id.in_(doomed),
+        OAuthClient.last_used_at.is_(None),
+        OAuthClient.revoked_at.is_(None),
+    ).delete(synchronize_session=False)
+    db_session.commit()
+    return doomed
 
 
 def revoke_all_tokens(reason: str) -> int:
