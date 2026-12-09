@@ -19,20 +19,19 @@ The Action Center is a centralized order approval system for semi-automated trad
 │                          Order Router Service                                │
 │                                                                              │
 │  ┌─────────────────────────────────────────────────────────────────────┐   │
-│  │  should_route_to_pending(api_key, api_type)                          │   │
+│  │  hold_for_approval(api_key, order_data, api_type)                    │   │
 │  │                                                                      │   │
-│  │  Check 1: Is user in semi_auto mode?                                │   │
-│  │  Check 2: Is this a restricted operation?                           │   │
+│  │  Reads the order mode once: auto, semi_auto or unknown              │   │
+│  │  (unknown: the read failed, no key row, or neither mode stored)     │   │
 │  └─────────────────────────────────────────────────────────────────────┘   │
 │                                    │                                         │
-│              ┌─────────────────────┴─────────────────────┐                  │
-│              │                                           │                   │
-│         Auto Mode                                   Semi-Auto Mode           │
-│         or Restricted                               (Queue Order)            │
-│              │                                           │                   │
-│              ▼                                           ▼                   │
-│      Execute Immediately                        Create Pending Order         │
-│      with Broker                                in Action Center             │
+│        ┌───────────────────────────┼───────────────────────────┐            │
+│        │                           │                           │            │
+│    Auto Mode                  Unknown Mode               Semi-Auto Mode     │
+│        │                           │                           │            │
+│        ▼                           ▼                           ▼            │
+│  Execute Immediately       Refuse with a reason       Create Pending Order  │
+│  with Broker               (nothing is sent)          in Action Center      │
 └─────────────────────────────────────────────────────────────────────────────┘
                                                            │
                                                            ▼
@@ -361,13 +360,25 @@ Click chevron to view raw order data:
 ### Order Router
 
 ```python
-def should_route_to_pending(api_key, api_type=None):
-    """Return True only for queue-eligible requests in semi-auto mode."""
-    if api_type in IMMEDIATE_EXECUTION_OPERATIONS:
-        return False
-    user_id = verify_api_key(api_key)
-    return bool(user_id and get_order_mode(user_id) == 'semi_auto')
+def hold_for_approval(api_key, order_data, api_type):
+    """Queue in semi-auto mode, refuse when the mode cannot be read, None to send now."""
+    mode = order_mode_for_api_key(api_key)  # None when the key belongs to no account
+    if mode is OrderMode.AUTO:
+        return None
+    if mode is OrderMode.SEMI_AUTO:
+        return queue_order(api_key, order_data, api_type)
+    if mode is None:
+        return False, {"status": "error", "message": "Invalid openalgo apikey"}, 403
+    return False, {"status": "error", "message": ORDER_MODE_UNREADABLE_MESSAGE}, 503
 ```
+
+Place, smart, basket, split, options, options multi-leg and place GTT call
+`hold_for_approval`. Modify, cancel, cancel all, close, modify GTT, cancel GTT
+and the analyzer toggle call `refuse_unless_auto`, which refuses in semi-auto
+mode (403) and when the mode cannot be read (503). The order mode is read
+through these two helpers only, keyed by the user the API key belongs to, and
+a test fails if any other module reads it. An unreadable mode is never queued
+(the queue needs the same database) and never cached.
 
 ### Queue Order
 
