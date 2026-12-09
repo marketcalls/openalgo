@@ -78,8 +78,10 @@ fix, live in [docs/releases](releases/).
   tab of a connector that signs in with OAuth, takes a new client for a
   rotated secret or a new service without deleting the connector: OpenAlgo
   signs out with the old client first, and you sign in again with the new
-  one. A connector that signs in with OAuth takes no key header: switch it to
-  API key on its Configuration tab instead.
+  one. The extra headers in that form, such as a workspace header, are saved
+  as you edit them, there and when you switch to Browser sign-in. A
+  connector that signs in with OAuth takes no key header: remove it there, or
+  switch to API key on its Configuration tab instead.
 - **OpenAlgo never connects a connector to a cloud metadata address.** An
   address that is, or resolves to, a link-local, multicast or reserved
   address, however it is written, is refused when you add, edit, test or
@@ -91,6 +93,45 @@ fix, live in [docs/releases](releases/).
   expired with a Reconnect button. When the agent needs a connector that is
   not signed in, the chat shows a card to sign in from there, and an
   unattended run's inbox line links to the connector's page.
+
+### Zerodha: modifying an order to MARKET or SL-M is no longer refused
+
+- **A modify that makes an order MARKET or SL-M now reaches Kite.** Kite
+  refuses a MARKET or SL-M order sent through the API without market
+  protection, and new orders already sent it. A modify did not, so changing a
+  pending order to MARKET, changing it to SL-M, or moving the trigger of an
+  SL-M order failed with "Market orders without market protection are not
+  allowed via API". A modify to MARKET or SL-M now asks Kite for its automatic
+  market protection, the same setting a new order uses.
+- **Not changed:** a modify that leaves the order LIMIT or SL sends no market
+  protection, as before. A modify Kite refuses for another reason still comes
+  back as an error with Kite's message.
+
+### Semi-Auto mode: an order is never sent because the mode could not be read
+
+- **An order mode OpenAlgo cannot read now refuses the order.** In Semi-Auto
+  mode every order from your API key waits in the Action Center for your
+  approval. When OpenAlgo could not read the mode (the database was busy or
+  failed, or the stored mode was missing or neither Auto nor Semi-Auto), it
+  took the account for Auto and sent the order straight to the broker. It now
+  refuses the request with "OpenAlgo could not read whether this account needs
+  your approval for orders, so nothing was sent. Try again in a moment.", HTTP
+  status 503. Nothing reaches the broker and nothing is queued, so sending it
+  again is safe. This covers placing, smart, basket, split, options, multi-leg
+  options and GTT orders, and modify, cancel, cancel all, close position,
+  modify GTT and cancel GTT. In analyzer mode modify, cancel and close still
+  run in the sandbox without reading the mode, as before.
+- **The API can no longer switch analyzer mode in Semi-Auto mode.** The check
+  looked the mode up by the wrong key, never found it, and let the switch
+  through. It now answers 403 with "Analyzer mode cannot be switched through
+  the API while Semi-Auto mode is on. Switch it yourself from the top bar in
+  OpenAlgo." A script or platform that switches analyzer mode through the API
+  on a Semi-Auto account stops working, as Semi-Auto mode always intended.
+- **A scalping stop whose exit is refused this way stays in place** and tries
+  the exit again on the next price that crosses it.
+- **Not changed:** in Semi-Auto mode a scalping stop's exit still waits in the
+  Action Center for your approval, and Strategy Module runs still send their
+  orders without it.
 
 ### API Key: Regenerate and the order mode change only your own account
 

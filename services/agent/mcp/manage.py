@@ -795,8 +795,10 @@ def change_auth(key: str, body: Mapping[str, Any]) -> dict[str, Any]:
         key: The connector key.
         body: ``{auth_method, headers?, client?, client_id_metadata_document?}``.
             ``headers`` maps a header to a new value or ``true`` to keep the
-            saved one, as an edit does; with ``none`` they are the extra
-            headers the server needs. ``client`` is the trader's own OAuth
+            saved one, as an edit does; with ``none`` and ``oauth`` they are
+            the extra headers the server needs, and with ``oauth`` none of
+            them may carry a key. ``oauth`` without ``headers`` keeps the saved
+            ones that carry no key. ``client`` is the trader's own OAuth
             client, which ``auto`` needs with its secret; ``oauth`` without
             one or ``client_id_metadata_document`` registers.
 
@@ -891,9 +893,29 @@ def _switch_to_auto(connector: Connector, body: Mapping[str, Any]) -> dict[str, 
     return _fresh(connector.key)
 
 
+def _extra_headers_for_oauth(row: store.ConnectorRow, raw: Any) -> Mapping[str, Any]:
+    """The headers a connector keeps as it moves to OAuth: those sent, else its saved keyless ones.
+
+    Raises:
+        StoreError: A header is refused as an edit refuses it, or carries a key.
+    """
+    if raw is None:
+        return _plain_headers(row)
+    checked = store.check_headers(raw, saved=row.header_names)
+    keyed = next((name for name in checked if registry.is_credential_header(name)), None)
+    if keyed is not None:
+        raise StoreError(
+            f"A connector that signs in with OAuth sends no key of its own. Remove the {keyed} "
+            "header, or choose API key to keep using it.",
+            409,
+        )
+    return raw
+
+
 def _switch_to_oauth(connector: Connector, body: Mapping[str, Any]) -> dict[str, Any]:
     row = connector.row
     assert row is not None
+    headers = _extra_headers_for_oauth(row, body.get("headers"))
     found, meta = adding.look(row.url)
     if found["detected"] == store.AUTH_AUTO:
         raise StoreError(oauth.NOT_BROWSER, 409)
@@ -909,14 +931,13 @@ def _switch_to_oauth(connector: Connector, body: Mapping[str, Any]) -> dict[str,
         raise StoreError("Choose one OAuth client.")
     if document and public_origin() is None:
         raise StoreError(NEEDS_PUBLIC_ADDRESS, 409)
-    plain = _plain_headers(row)
     store.update_custom(
         connector.key,
         title=row.title,
         url=row.url,
         description=row.description,
         use_for=row.use_for,
-        headers=plain,
+        headers=headers,
         auth_method=store.AUTH_OAUTH,
     )
     try:

@@ -829,6 +829,7 @@ describe('the Configuration tab', () => {
     await waitFor(() =>
       expect(api.changeMcpSignIn).toHaveBeenCalledWith('acme', {
         auth_method: 'oauth',
+        headers: {},
         client: { id: 'desk-client-2', secret },
       })
     )
@@ -836,6 +837,64 @@ describe('the Configuration tab', () => {
     expect(screen.getByRole('switch', { name: 'Browser sign-in' })).not.toBeChecked()
     expect(document.body.innerHTML).not.toContain(secret)
     expect(storedText()).not.toContain(secret)
+  })
+
+  it('sends the extra headers of a Browser sign-in as the trader edited them', async () => {
+    const user = userEvent.setup()
+    serve([
+      customConnector({
+        auth_method: 'oauth',
+        headers: [{ name: 'X-Workspace', set: true, fingerprint: null }],
+        oauth: { state: 'signed_in', ended_at: null },
+      }),
+    ])
+    renderAt(page('custom', 'acme', 'configuration'))
+
+    await screen.findByRole('switch', { name: 'Browser sign-in' })
+    const browserSignIn = screen.getByText('In use').closest('div.px-4') as HTMLElement
+    await user.click(within(browserSignIn).getByRole('button', { name: 'Replace client' }))
+    await user.click(within(browserSignIn).getByRole('button', { name: 'Remove X-Workspace' }))
+    await user.click(within(browserSignIn).getByRole('button', { name: 'Add header' }))
+    await user.type(within(browserSignIn).getByLabelText('Header name'), 'X-Desk')
+    await user.type(within(browserSignIn).getByLabelText('Value for X-Desk'), 'blue-desk')
+    await user.type(within(browserSignIn).getByLabelText('Client ID'), 'desk-client-2')
+    await user.click(within(browserSignIn).getByRole('button', { name: 'Save' }))
+
+    await waitFor(() =>
+      expect(api.changeMcpSignIn).toHaveBeenCalledWith('acme', {
+        auth_method: 'oauth',
+        headers: { 'X-Desk': 'blue-desk' },
+        client: { id: 'desk-client-2' },
+      })
+    )
+    expect(await screen.findByText('Sign-in required.')).toBeInTheDocument()
+    expect(document.body.innerHTML).not.toContain('blue-desk')
+  })
+
+  it('asks for the key header to go before it switches to a Browser sign-in', async () => {
+    const user = userEvent.setup()
+    serve([customConnector()])
+    renderAt(page('custom', 'acme', 'configuration'))
+
+    await screen.findByRole('heading', { name: 'How OpenAlgo connects to Acme research' })
+    const browserSignIn = screen.getByText('Browser sign-in').closest('div.px-4') as HTMLElement
+    await user.click(within(browserSignIn).getByRole('button', { name: 'Use this' }))
+    await user.click(within(browserSignIn).getByRole('button', { name: 'Save' }))
+
+    expect(
+      await within(browserSignIn).findByText(/Remove the X-Api-Key header/)
+    ).toBeInTheDocument()
+    expect(screen.getByText('In use').closest('p')).toHaveTextContent('API key')
+
+    await user.click(within(browserSignIn).getByRole('button', { name: 'Remove X-Api-Key' }))
+    await user.click(within(browserSignIn).getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(api.changeMcpSignIn).toHaveBeenLastCalledWith('acme', {
+        auth_method: 'oauth',
+        headers: {},
+      })
+    )
+    expect(await screen.findByText('Sign-in required.')).toBeInTheDocument()
   })
 
   it('keeps the details in step with a new way of connecting, and what the trader typed', async () => {
