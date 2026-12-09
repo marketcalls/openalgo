@@ -9,7 +9,8 @@ answer success overall. A refusal, an order that never left, an answered order
 and a 502 for any other reason must not count.
 
 Only the network under the shared transport, the broker module lookup, the
-analyzer toggle and the option symbol lookup are replaced: the services, the
+analyzer toggle, the event bus, the pacing delay between split orders, the
+underlying quote and the option symbol lookup are replaced: the services, the
 transport and the watch are real, and nothing reaches a broker.
 """
 
