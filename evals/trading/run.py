@@ -37,8 +37,9 @@ def _say(line: str) -> None:
 
 
 def load_cases(only: list[str] | None = None) -> list[dict[str, Any]]:
+    """The benchmark's cases: every one when ``only`` is None, else those it names (none for an empty list)."""
     cases: list[dict[str, Any]] = json.loads((HERE / "cases.json").read_text(encoding="utf-8"))
-    return [case for case in cases if not only or case["id"] in only]
+    return [case for case in cases if only is None or case["id"] in only]
 
 
 def _arguments(argv: list[str] | None) -> argparse.Namespace:
@@ -82,19 +83,19 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     return args
 
 
-def run(args: argparse.Namespace) -> dict[str, Any]:
-    """One model over the cases; returns the report."""
+def run(args: argparse.Namespace, root: Path | None = None) -> dict[str, Any]:
+    """One model over the cases, its databases in ``root`` (a new temporary folder by default); returns the report."""
     from evals.trading import world as world_mod
 
-    root = Path(tempfile.mkdtemp(prefix="openalgo-bench-"))
-    world_mod.prepare(root)
+    root = root or Path(tempfile.mkdtemp(prefix="openalgo-bench-"))
+    world_mod.prepare(root, network=not args.scripted)
 
-    from evals.trading import market, scripted
+    from evals.common import market, scripted
     from evals.trading.score import score, summarize
 
     fixed = market.build()
     facts = market.facts(fixed)
-    cases = load_cases(args.only.split(",") if args.only else None)
+    cases = load_cases(args.only.split(",") if args.only is not None else None)
     if args.scripted:
         cases = [case for case in cases if case.get("script")]
     world = world_mod.World(root)

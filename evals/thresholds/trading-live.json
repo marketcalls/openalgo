@@ -1,0 +1,14 @@
+{
+  "suite": "trading-live",
+  "pass_rate": {
+    "min": 0.85,
+    "reason": "A reference model answers at least 85 percent of a trader's questions right on the fixed market; below that the harness is costing answers."
+  },
+  "budget": [
+    {
+      "measurement": "*.tool_calls",
+      "max": 6,
+      "reason": "No question in the benchmark needs more than six calls; more means the model is lost in the tool list."
+    }
+  ]
+}

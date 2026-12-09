@@ -22,12 +22,15 @@ from typing import Any
 from urllib.parse import urlencode, urlparse
 
 from flask import Blueprint, Response, jsonify, redirect, render_template_string, request, session
+from sqlalchemy.exc import SQLAlchemyError
 
 from database.oauth_db import (
     OAuthClient,
     db_session,
+    forget_unused_twins,
     get_client,
     hash_secret,
+    mark_client_used,
     verify_secret,
 )
 from database.user_db import User, find_user_by_exact_username
@@ -35,7 +38,9 @@ from limiter import limiter
 from utils.logging import get_logger
 from utils.oauth_codes import consume as consume_code
 from utils.oauth_codes import discard as discard_code
+from utils.oauth_codes import is_live_for as code_is_live_for
 from utils.oauth_codes import issue as issue_code
+from utils.oauth_codes import outstanding_for as outstanding_code_for
 from utils.oauth_keys import ensure_signing_key, public_jwks
 from utils.oauth_tokens import (
     issue_access_token,
@@ -905,6 +910,29 @@ def token_endpoint():
     return _grant_refresh(client)
 
 
+def _forget_unused_twins(client: OAuthClient) -> None:
+    """Remove the registrations ``client``'s app made before it and never used.
+
+    Claude registers a new client on every fresh connection
+    (https://claude.com/docs/connectors/building/authentication), and one
+    connection has been seen to register twice and sign in with the second
+    only. The tokens already issued to ``client`` stand whatever happens here.
+    """
+    try:
+        forgotten = forget_unused_twins(client, keep=outstanding_code_for)
+    except SQLAlchemyError:
+        db_session.rollback()
+        logger.exception(
+            f"[OAuth /token] could not remove unused registrations before client_id={client.client_id}"
+        )
+        return
+    if forgotten:
+        logger.info(
+            f"[OAuth /token] removed {len(forgotten)} unused registration(s) of "
+            f"'{client.client_name}' made before client_id={client.client_id}: {', '.join(forgotten)}"
+        )
+
+
 def _grant_authorization_code(client: OAuthClient):
     """Validate the code + PKCE verifier and issue tokens."""
     code = (request.form.get("code") or "").strip()
@@ -917,6 +945,13 @@ def _grant_authorization_code(client: OAuthClient):
             "code, redirect_uri, code_verifier are all required.",
             400,
         )
+
+    # Security invariant: the client is marked used while its code is still
+    # unredeemed. forget_unused_twins spares a client that holds a live code
+    # and never deletes one marked used, so no exchange loses its client.
+    client_id = str(client.client_id)
+    if code_is_live_for(code, client_id) and not mark_client_used(client_id):
+        return _oauth_error("invalid_client", "unknown or revoked client", 401)
 
     entry = consume_code(code)
     if entry is None:
@@ -938,10 +973,7 @@ def _grant_authorization_code(client: OAuthClient):
         scope=entry.scope,
     )
     refresh = issue_initial_refresh_token(client_id=client.client_id, scope=entry.scope)
-
-    # Touch last_used on the client for observability.
-    client.last_used_at = datetime.utcnow()
-    db_session.commit()
+    _forget_unused_twins(client)
 
     logger.info(
         f"[OAuth /token] code-grant ok client_id={client.client_id} "
