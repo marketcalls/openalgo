@@ -1,0 +1,73 @@
+{
+  "params": {
+    "broker": "zerodha",
+    "strategyId": "1",
+    "conversationId": "41",
+    "symbol": "NSE:SBIN",
+    "id": "1"
+  },
+  "routes": {
+    "/": { "session": "anonymous" },
+    "/faq": { "session": "anonymous" },
+    "/setup": { "session": "anonymous" },
+    "/login": { "session": "anonymous", "key": true, "baseline": true },
+    "/reset-password": { "session": "anonymous" },
+    "/download": { "session": "anonymous" },
+    "/error": { "session": "anonymous" },
+    "/rate-limited": { "session": "anonymous" },
+    "/device": { "session": "anonymous" },
+    "/broker": { "session": "user" },
+    "/broker/config": { "session": "user" },
+    "/broker/:broker/totp": { "session": "user" },
+    "/broker/samco/auth": { "session": "user" },
+    "/:broker/auth": { "session": "user" },
+    "/dashboard": {
+      "key": true,
+      "baseline": true,
+      "states": ["loaded", "empty", "loading", "error"],
+      "dataKeys": ["GET /auth/dashboard-data"]
+    },
+    "/positions": {
+      "key": true,
+      "baseline": true,
+      "minRows": 12,
+      "states": ["loaded", "empty", "loading", "error"],
+      "dataKeys": ["POST /api/v1/positionbook"]
+    },
+    "/orderbook": {
+      "key": true,
+      "baseline": true,
+      "minRows": 12,
+      "states": ["loaded", "empty", "loading", "error"],
+      "dataKeys": ["POST /api/v1/orderbook"]
+    },
+    "/tradebook": {
+      "key": true,
+      "minRows": 12,
+      "states": ["loaded", "empty", "loading", "error"],
+      "dataKeys": ["POST /api/v1/tradebook"]
+    },
+    "/holdings": {
+      "key": true,
+      "minRows": 12,
+      "states": ["loaded", "empty", "loading", "error"],
+      "dataKeys": ["POST /api/v1/holdings"]
+    },
+    "/optionchain": {
+      "key": true,
+      "baseline": true,
+      "minRows": 15,
+      "states": ["loaded", "empty", "loading", "error"],
+      "dataKeys": ["POST /api/v1/optionchain"]
+    },
+    "/trading": { "key": true },
+    "/agent": { "key": true },
+    "/tools": { "key": true },
+    "/flow": { "key": true },
+    "/python/:strategyId/edit": { "url": "/python/ema_crossover_20261201091500/edit" },
+    "/python/:strategyId/logs": { "url": "/python/ema_crossover_20261201091500/logs" },
+    "/python/:strategyId/schedule": { "url": "/python/supertrend_banknifty_20261202101500/schedule" },
+    "/strategy/:strategyId/edit": { "url": "/strategy/2/edit" },
+    "/historify/charts/:symbol": { "url": "/historify/charts/SBIN?exchange=NSE&interval=5m" }
+  }
+}

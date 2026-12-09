@@ -1,0 +1,4247 @@
+{
+  "GET /api/broker/capabilities": {
+    "loaded": {
+      "status": "success",
+      "data": {
+        "broker_name": "zerodha",
+        "broker_type": "IN_stock",
+        "supported_exchanges": [
+          "NSE",
+          "BSE",
+          "NFO",
+          "BFO",
+          "CDS",
+          "MCX",
+          "NCO",
+          "NSE_INDEX",
+          "BSE_INDEX",
+          "MCX_INDEX",
+          "GLOBAL_INDEX"
+        ],
+        "leverage_config": false
+      }
+    }
+  },
+  "GET /auth/analyzer-mode": {
+    "loaded": {
+      "status": "success",
+      "data": {
+        "mode": "live",
+        "analyze_mode": false
+      }
+    }
+  },
+  "GET /auth/app-info": {
+    "loaded": {
+      "status": "success",
+      "version": "2.0.4.1",
+      "name": "OpenAlgo"
+    }
+  },
+  "GET /auth/csrf-token": {
+    "loaded": {
+      "csrf_token": "design-eval-csrf-token-not-a-secret"
+    }
+  },
+  "GET /api/master-contract/status": {
+    "loaded": {
+      "broker": "zerodha",
+      "status": "success",
+      "message": "Master contract download completed successfully",
+      "last_updated": "2026-12-07T08:31:12.418230",
+      "total_symbols": "118642",
+      "is_ready": true,
+      "last_download_time": "2026-12-07T08:31:12.418230",
+      "download_date": "2026-12-07",
+      "exchange_stats": {
+        "NSE": 9184,
+        "BSE": 12873,
+        "NFO": 74512,
+        "BFO": 9640,
+        "CDS": 6218,
+        "MCX": 5932,
+        "NSE_INDEX": 139,
+        "BSE_INDEX": 144
+      },
+      "download_duration_seconds": 41.7
+    }
+  },
+  "GET /auth/dashboard-data": {
+    "loaded": {
+      "status": "success",
+      "data": {
+        "availablecash": "12345678.90",
+        "collateral": "4823150.00",
+        "m2munrealized": "-99714.00",
+        "m2mrealized": "40660.00",
+        "utiliseddebits": "3187465.35"
+      }
+    },
+    "empty": {
+      "status": "success",
+      "data": {
+        "availablecash": "0.00",
+        "collateral": "0.00",
+        "m2munrealized": "0.00",
+        "m2mrealized": "0.00",
+        "utiliseddebits": "0.00"
+      }
+    }
+  },
+  "POST /api/v1/positionbook": {
+    "loaded": {
+      "status": "success",
+      "data": [
+        {
+          "symbol": "NIFTY15DEC2624800CE",
+          "exchange": "NFO",
+          "product": "NRML",
+          "quantity": -650,
+          "pnl": -27755,
+          "average_price": "148.35",
+          "ltp": 191.05
+        },
+        {
+          "symbol": "NIFTY15DEC2624800PE",
+          "exchange": "NFO",
+          "product": "NRML",
+          "quantity": -650,
+          "pnl": 6597.5,
+          "average_price": "171.60",
+          "ltp": 161.45
+        },
+        {
+          "symbol": "NIFTY15DEC2625200CE",
+          "exchange": "NFO",
+          "product": "MIS",
+          "quantity": 1300,
+          "pnl": 1170,
+          "average_price": "52.40",
+          "ltp": 53.3
+        },
+        {
+          "symbol": "NIFTY29DEC2624800CE",
+          "exchange": "NFO",
+          "product": "NRML",
+          "quantity": -975,
+          "pnl": 2730,
+          "average_price": "352.40",
+          "ltp": 349.6
+        },
+        {
+          "symbol": "NIFTY29DEC26FUT",
+          "exchange": "NFO",
+          "product": "NRML",
+          "quantity": 650,
+          "pnl": -35912.5,
+          "average_price": "24958.40",
+          "ltp": 24903.15
+        },
+        {
+          "symbol": "BANKNIFTY29DEC2654000CE",
+          "exchange": "NFO",
+          "product": "NRML",
+          "quantity": -300,
+          "pnl": -145980,
+          "average_price": "412.30",
+          "ltp": 898.9
+        },
+        {
+          "symbol": "BANKNIFTY29DEC2653500PE",
+          "exchange": "NFO",
+          "product": "NRML",
+          "quantity": 300,
+          "pnl": -6000,
+          "average_price": "395.70",
+          "ltp": 375.7
+        },
+        {
+          "symbol": "BANKNIFTY29DEC26FUT",
+          "exchange": "NFO",
+          "product": "NRML",
+          "quantity": -60,
+          "pnl": 6936,
+          "average_price": "54488.20",
+          "ltp": 54372.6
+        },
+        {
+          "symbol": "MIDCPNIFTY29DEC2613250PE",
+          "exchange": "NFO",
+          "product": "NRML",
+          "quantity": -1200,
+          "pnl": -17460,
+          "average_price": "176.45",
+          "ltp": 191
+        },
+        {
+          "symbol": "FINNIFTY29DEC2626000CE",
+          "exchange": "NFO",
+          "product": "MIS",
+          "quantity": 0,
+          "pnl": 18240,
+          "average_price": "0.00",
+          "ltp": 385.5
+        },
+        {
+          "symbol": "NIFTY15DEC2624500PE",
+          "exchange": "NFO",
+          "product": "MIS",
+          "quantity": 0,
+          "pnl": 27170,
+          "average_price": "0.00",
+          "ltp": 66
+        },
+        {
+          "symbol": "CRUDEOIL16DEC265300CE",
+          "exchange": "MCX",
+          "product": "NRML",
+          "quantity": -500,
+          "pnl": 17875,
+          "average_price": "142.60",
+          "ltp": 106.85
+        },
+        {
+          "symbol": "CRUDEOIL18DEC26FUT",
+          "exchange": "MCX",
+          "product": "NRML",
+          "quantity": 100,
+          "pnl": 1500,
+          "average_price": "5236.00",
+          "ltp": 5251
+        },
+        {
+          "symbol": "RELIANCE",
+          "exchange": "NSE",
+          "product": "CNC",
+          "quantity": 6000,
+          "pnl": 104700,
+          "average_price": "1528.75",
+          "ltp": 1546.2
+        },
+        {
+          "symbol": "HDFCBANK",
+          "exchange": "NSE",
+          "product": "MIS",
+          "quantity": -1500,
+          "pnl": 8475,
+          "average_price": "1009.45",
+          "ltp": 1003.8
+        },
+        {
+          "symbol": "TATAMOTORS",
+          "exchange": "NSE",
+          "product": "MIS",
+          "quantity": 2500,
+          "pnl": -14625,
+          "average_price": "718.30",
+          "ltp": 712.45
+        },
+        {
+          "symbol": "SBIN",
+          "exchange": "NSE",
+          "product": "MIS",
+          "quantity": 0,
+          "pnl": -4750,
+          "average_price": "0.00",
+          "ltp": 968.35
+        },
+        {
+          "symbol": "INFY",
+          "exchange": "NSE",
+          "product": "CNC",
+          "quantity": 400,
+          "pnl": 0,
+          "average_price": "1612.00",
+          "ltp": 1612
+        },
+        {
+          "symbol": "ICICIBANK",
+          "exchange": "BSE",
+          "product": "CNC",
+          "quantity": 300,
+          "pnl": -1965,
+          "average_price": "1395.20",
+          "ltp": 1388.65
+        }
+      ]
+    },
+    "empty": {
+      "status": "success",
+      "data": []
+    }
+  },
+  "POST /api/v1/orderbook": {
+    "loaded": {
+      "status": "success",
+      "data": {
+        "orders": [
+          {
+            "symbol": "NIFTY29DEC26FUT",
+            "exchange": "NFO",
+            "action": "BUY",
+            "quantity": 650,
+            "price": 0,
+            "trigger_price": 0,
+            "pricetype": "MARKET",
+            "product": "NRML",
+            "orderid": "2612070000123",
+            "order_status": "complete",
+            "timestamp": "2026-12-07 09:15:08"
+          },
+          {
+            "symbol": "NIFTY15DEC2624800CE",
+            "exchange": "NFO",
+            "action": "SELL",
+            "quantity": 650,
+            "price": 148.35,
+            "trigger_price": 0,
+            "pricetype": "LIMIT",
+            "product": "NRML",
+            "orderid": "2612070000160",
+            "order_status": "complete",
+            "timestamp": "2026-12-07 09:16:31"
+          },
+          {
+            "symbol": "NIFTY15DEC2624800PE",
+            "exchange": "NFO",
+            "action": "SELL",
+            "quantity": 650,
+            "price": 171.6,
+            "trigger_price": 0,
+            "pricetype": "LIMIT",
+            "product": "NRML",
+            "orderid": "2612070000197",
+            "order_status": "complete",
+            "timestamp": "2026-12-07 09:16:33"
+          },
+          {
+            "symbol": "BANKNIFTY29DEC2654000CE",
+            "exchange": "NFO",
+            "action": "SELL",
+            "quantity": 300,
+            "price": 412.3,
+            "trigger_price": 0,
+            "pricetype": "LIMIT",
+            "product": "NRML",
+            "orderid": "2612070000234",
+            "order_status": "complete",
+            "timestamp": "2026-12-07 09:21:47"
+          },
+          {
+            "symbol": "BANKNIFTY29DEC2653500PE",
+            "exchange": "NFO",
+            "action": "BUY",
+            "quantity": 300,
+            "price": 0,
+            "trigger_price": 0,
+            "pricetype": "MARKET",
+            "product": "NRML",
+            "orderid": "2612070000271",
+            "order_status": "complete",
+            "timestamp": "2026-12-07 09:22:05"
+          },
+          {
+            "symbol": "TATAMOTORS",
+            "exchange": "NSE",
+            "action": "BUY",
+            "quantity": 2500,
+            "price": 718.3,
+            "trigger_price": 0,
+            "pricetype": "LIMIT",
+            "product": "MIS",
+            "orderid": "2612070000308",
+            "order_status": "complete",
+            "timestamp": "2026-12-07 09:34:12"
+          },
+          {
+            "symbol": "HDFCBANK",
+            "exchange": "NSE",
+            "action": "SELL",
+            "quantity": 1500,
+            "price": 0,
+            "trigger_price": 0,
+            "pricetype": "MARKET",
+            "product": "MIS",
+            "orderid": "2612070000345",
+            "order_status": "complete",
+            "timestamp": "2026-12-07 09:41:56"
+          },
+          {
+            "symbol": "RELIANCE",
+            "exchange": "NSE",
+            "action": "BUY",
+            "quantity": 6000,
+            "price": 1528.75,
+            "trigger_price": 0,
+            "pricetype": "LIMIT",
+            "product": "CNC",
+            "orderid": "2612070000382",
+            "order_status": "complete",
+            "timestamp": "2026-12-07 09:52:20"
+          },
+          {
+            "symbol": "MIDCPNIFTY29DEC2613250PE",
+            "exchange": "NFO",
+            "action": "SELL",
+            "quantity": 1200,
+            "price": 176.45,
+            "trigger_price": 0,
+            "pricetype": "LIMIT",
+            "product": "NRML",
+            "orderid": "2612070000419",
+            "order_status": "complete",
+            "timestamp": "2026-12-07 10:05:44"
+          },
+          {
+            "symbol": "SBIN",
+            "exchange": "NSE",
+            "action": "BUY",
+            "quantity": 5000,
+            "price": 0,
+            "trigger_price": 0,
+            "pricetype": "MARKET",
+            "product": "MIS",
+            "orderid": "2612070000456",
+            "order_status": "complete",
+            "timestamp": "2026-12-07 10:18:09"
+          },
+          {
+            "symbol": "INFY",
+            "exchange": "NSE",
+            "action": "BUY",
+            "quantity": 400,
+            "price": 1612,
+            "trigger_price": 0,
+            "pricetype": "LIMIT",
+            "product": "CNC",
+            "orderid": "2612070000493",
+            "order_status": "complete",
+            "timestamp": "2026-12-07 10:26:51"
+          },
+          {
+            "symbol": "CRUDEOIL16DEC265300CE",
+            "exchange": "MCX",
+            "action": "SELL",
+            "quantity": 500,
+            "price": 142.6,
+            "trigger_price": 0,
+            "pricetype": "LIMIT",
+            "product": "NRML",
+            "orderid": "2612070000530",
+            "order_status": "complete",
+            "timestamp": "2026-12-07 10:47:03"
+          },
+          {
+            "symbol": "SBIN",
+            "exchange": "NSE",
+            "action": "SELL",
+            "quantity": 5000,
+            "price": 966,
+            "trigger_price": 966.5,
+            "pricetype": "SL",
+            "product": "MIS",
+            "orderid": "2612070000567",
+            "order_status": "complete",
+            "timestamp": "2026-12-07 11:02:37"
+          },
+          {
+            "symbol": "ICICIBANK",
+            "exchange": "BSE",
+            "action": "BUY",
+            "quantity": 300,
+            "price": 1395.2,
+            "trigger_price": 0,
+            "pricetype": "LIMIT",
+            "product": "CNC",
+            "orderid": "2612070000604",
+            "order_status": "complete",
+            "timestamp": "2026-12-07 11:15:29"
+          },
+          {
+            "symbol": "TATAMOTORS",
+            "exchange": "NSE",
+            "action": "SELL",
+            "quantity": 2500,
+            "price": 0,
+            "trigger_price": 704.9,
+            "pricetype": "SL-M",
+            "product": "MIS",
+            "orderid": "2612070000641",
+            "order_status": "trigger pending",
+            "timestamp": "2026-12-07 11:48:12"
+          },
+          {
+            "symbol": "NIFTY15DEC2624800CE",
+            "exchange": "NFO",
+            "action": "BUY",
+            "quantity": 650,
+            "price": 262,
+            "trigger_price": 258.5,
+            "pricetype": "SL",
+            "product": "NRML",
+            "orderid": "2612070000678",
+            "order_status": "trigger pending",
+            "timestamp": "2026-12-07 12:03:40"
+          },
+          {
+            "symbol": "HDFCBANK",
+            "exchange": "NSE",
+            "action": "BUY",
+            "quantity": 1500,
+            "price": 995.5,
+            "trigger_price": 0,
+            "pricetype": "LIMIT",
+            "product": "MIS",
+            "orderid": "2612070000715",
+            "order_status": "open",
+            "timestamp": "2026-12-07 12:20:18"
+          },
+          {
+            "symbol": "BANKNIFTY29DEC2654500CE",
+            "exchange": "NFO",
+            "action": "BUY",
+            "quantity": 600,
+            "price": 455.35,
+            "trigger_price": 0,
+            "pricetype": "LIMIT",
+            "product": "NRML",
+            "orderid": "2612070000752",
+            "order_status": "rejected",
+            "timestamp": "2026-12-07 12:41:55"
+          },
+          {
+            "symbol": "CRUDEOIL16DEC265300CE",
+            "exchange": "MCX",
+            "action": "SELL",
+            "quantity": 200,
+            "price": 175,
+            "trigger_price": 0,
+            "pricetype": "LIMIT",
+            "product": "NRML",
+            "orderid": "2612070000789",
+            "order_status": "cancelled",
+            "timestamp": "2026-12-07 13:02:27"
+          },
+          {
+            "symbol": "MIDCPNIFTY29DEC2613250PE",
+            "exchange": "NFO",
+            "action": "BUY",
+            "quantity": 1200,
+            "price": 165.25,
+            "trigger_price": 0,
+            "pricetype": "LIMIT",
+            "product": "NRML",
+            "orderid": "2612070000826",
+            "order_status": "open",
+            "timestamp": "2026-12-07 13:18:06"
+          }
+        ],
+        "statistics": {
+          "total_buy_orders": 11,
+          "total_sell_orders": 9,
+          "total_completed_orders": 14,
+          "total_open_orders": 4,
+          "total_rejected_orders": 1
+        }
+      }
+    },
+    "empty": {
+      "status": "success",
+      "data": {
+        "orders": [],
+        "statistics": {
+          "total_buy_orders": 0,
+          "total_sell_orders": 0,
+          "total_completed_orders": 0,
+          "total_open_orders": 0,
+          "total_rejected_orders": 0
+        }
+      }
+    }
+  },
+  "POST /api/v1/tradebook": {
+    "loaded": {
+      "status": "success",
+      "data": [
+        {
+          "symbol": "NIFTY29DEC26FUT",
+          "exchange": "NFO",
+          "product": "NRML",
+          "action": "BUY",
+          "quantity": 325,
+          "average_price": 24958.3,
+          "trade_value": 8111447.5,
+          "orderid": "2612070000123",
+          "tradeid": "71840220",
+          "timestamp": "2026-12-07 09:15:09"
+        },
+        {
+          "symbol": "NIFTY29DEC26FUT",
+          "exchange": "NFO",
+          "product": "NRML",
+          "action": "BUY",
+          "quantity": 325,
+          "average_price": 24958.5,
+          "trade_value": 8111512.5,
+          "orderid": "2612070000123",
+          "tradeid": "71840228",
+          "timestamp": "2026-12-07 09:15:11"
+        },
+        {
+          "symbol": "NIFTY15DEC2624800CE",
+          "exchange": "NFO",
+          "product": "NRML",
+          "action": "SELL",
+          "quantity": 650,
+          "average_price": 148.35,
+          "trade_value": 96427.5,
+          "orderid": "2612070000160",
+          "tradeid": "71840235",
+          "timestamp": "2026-12-07 09:16:32"
+        },
+        {
+          "symbol": "NIFTY15DEC2624800PE",
+          "exchange": "NFO",
+          "product": "NRML",
+          "action": "SELL",
+          "quantity": 390,
+          "average_price": 171.6,
+          "trade_value": 66924,
+          "orderid": "2612070000197",
+          "tradeid": "71840242",
+          "timestamp": "2026-12-07 09:16:34"
+        },
+        {
+          "symbol": "NIFTY15DEC2624800PE",
+          "exchange": "NFO",
+          "product": "NRML",
+          "action": "SELL",
+          "quantity": 260,
+          "average_price": 171.6,
+          "trade_value": 44616,
+          "orderid": "2612070000197",
+          "tradeid": "71840250",
+          "timestamp": "2026-12-07 09:16:36"
+        },
+        {
+          "symbol": "BANKNIFTY29DEC2654000CE",
+          "exchange": "NFO",
+          "product": "NRML",
+          "action": "SELL",
+          "quantity": 300,
+          "average_price": 412.3,
+          "trade_value": 123690,
+          "orderid": "2612070000234",
+          "tradeid": "71840257",
+          "timestamp": "2026-12-07 09:21:48"
+        },
+        {
+          "symbol": "BANKNIFTY29DEC2653500PE",
+          "exchange": "NFO",
+          "product": "NRML",
+          "action": "BUY",
+          "quantity": 300,
+          "average_price": 395.7,
+          "trade_value": 118710,
+          "orderid": "2612070000271",
+          "tradeid": "71840264",
+          "timestamp": "2026-12-07 09:22:06"
+        },
+        {
+          "symbol": "TATAMOTORS",
+          "exchange": "NSE",
+          "product": "MIS",
+          "action": "BUY",
+          "quantity": 1500,
+          "average_price": 718.3,
+          "trade_value": 1077450,
+          "orderid": "2612070000308",
+          "tradeid": "71840271",
+          "timestamp": "2026-12-07 09:34:13"
+        },
+        {
+          "symbol": "TATAMOTORS",
+          "exchange": "NSE",
+          "product": "MIS",
+          "action": "BUY",
+          "quantity": 1000,
+          "average_price": 718.3,
+          "trade_value": 718300,
+          "orderid": "2612070000308",
+          "tradeid": "71840279",
+          "timestamp": "2026-12-07 09:34:15"
+        },
+        {
+          "symbol": "HDFCBANK",
+          "exchange": "NSE",
+          "product": "MIS",
+          "action": "SELL",
+          "quantity": 1500,
+          "average_price": 1009.45,
+          "trade_value": 1514175,
+          "orderid": "2612070000345",
+          "tradeid": "71840286",
+          "timestamp": "2026-12-07 09:41:57"
+        },
+        {
+          "symbol": "RELIANCE",
+          "exchange": "NSE",
+          "product": "CNC",
+          "action": "BUY",
+          "quantity": 3500,
+          "average_price": 1528.75,
+          "trade_value": 5350625,
+          "orderid": "2612070000382",
+          "tradeid": "71840293",
+          "timestamp": "2026-12-07 09:52:21"
+        },
+        {
+          "symbol": "RELIANCE",
+          "exchange": "NSE",
+          "product": "CNC",
+          "action": "BUY",
+          "quantity": 2500,
+          "average_price": 1528.75,
+          "trade_value": 3821875,
+          "orderid": "2612070000382",
+          "tradeid": "71840301",
+          "timestamp": "2026-12-07 09:52:23"
+        },
+        {
+          "symbol": "MIDCPNIFTY29DEC2613250PE",
+          "exchange": "NFO",
+          "product": "NRML",
+          "action": "SELL",
+          "quantity": 1200,
+          "average_price": 176.45,
+          "trade_value": 211740,
+          "orderid": "2612070000419",
+          "tradeid": "71840308",
+          "timestamp": "2026-12-07 10:05:45"
+        },
+        {
+          "symbol": "SBIN",
+          "exchange": "NSE",
+          "product": "MIS",
+          "action": "BUY",
+          "quantity": 3000,
+          "average_price": 967.45,
+          "trade_value": 2902350,
+          "orderid": "2612070000456",
+          "tradeid": "71840315",
+          "timestamp": "2026-12-07 10:18:10"
+        },
+        {
+          "symbol": "SBIN",
+          "exchange": "NSE",
+          "product": "MIS",
+          "action": "BUY",
+          "quantity": 2000,
+          "average_price": 967.45,
+          "trade_value": 1934900,
+          "orderid": "2612070000456",
+          "tradeid": "71840323",
+          "timestamp": "2026-12-07 10:18:12"
+        },
+        {
+          "symbol": "INFY",
+          "exchange": "NSE",
+          "product": "CNC",
+          "action": "BUY",
+          "quantity": 400,
+          "average_price": 1612,
+          "trade_value": 644800,
+          "orderid": "2612070000493",
+          "tradeid": "71840330",
+          "timestamp": "2026-12-07 10:26:52"
+        },
+        {
+          "symbol": "CRUDEOIL16DEC265300CE",
+          "exchange": "MCX",
+          "product": "NRML",
+          "action": "SELL",
+          "quantity": 300,
+          "average_price": 142.6,
+          "trade_value": 42780,
+          "orderid": "2612070000530",
+          "tradeid": "71840337",
+          "timestamp": "2026-12-07 10:47:04"
+        },
+        {
+          "symbol": "CRUDEOIL16DEC265300CE",
+          "exchange": "MCX",
+          "product": "NRML",
+          "action": "SELL",
+          "quantity": 200,
+          "average_price": 142.6,
+          "trade_value": 28520,
+          "orderid": "2612070000530",
+          "tradeid": "71840345",
+          "timestamp": "2026-12-07 10:47:06"
+        },
+        {
+          "symbol": "SBIN",
+          "exchange": "NSE",
+          "product": "MIS",
+          "action": "SELL",
+          "quantity": 5000,
+          "average_price": 966.5,
+          "trade_value": 4832500,
+          "orderid": "2612070000567",
+          "tradeid": "71840352",
+          "timestamp": "2026-12-07 11:02:38"
+        },
+        {
+          "symbol": "ICICIBANK",
+          "exchange": "BSE",
+          "product": "CNC",
+          "action": "BUY",
+          "quantity": 300,
+          "average_price": 1395.2,
+          "trade_value": 418560,
+          "orderid": "2612070000604",
+          "tradeid": "71840359",
+          "timestamp": "2026-12-07 11:15:30"
+        }
+      ]
+    },
+    "empty": {
+      "status": "success",
+      "data": []
+    }
+  },
+  "POST /api/v1/holdings": {
+    "loaded": {
+      "status": "success",
+      "data": {
+        "holdings": [
+          {
+            "symbol": "RELIANCE",
+            "exchange": "NSE",
+            "quantity": 3200,
+            "product": "CNC",
+            "average_price": 1248.6,
+            "ltp": 1546.2,
+            "pnl": 952320,
+            "pnlpercent": 23.83
+          },
+          {
+            "symbol": "HDFCBANK",
+            "exchange": "NSE",
+            "quantity": 4800,
+            "product": "CNC",
+            "average_price": 812.35,
+            "ltp": 1003.8,
+            "pnl": 918960,
+            "pnlpercent": 23.57
+          },
+          {
+            "symbol": "ICICIBANK",
+            "exchange": "NSE",
+            "quantity": 2600,
+            "product": "CNC",
+            "average_price": 942.1,
+            "ltp": 1388.65,
+            "pnl": 1161030,
+            "pnlpercent": 47.4
+          },
+          {
+            "symbol": "INFY",
+            "exchange": "NSE",
+            "quantity": 2100,
+            "product": "CNC",
+            "average_price": 1732.4,
+            "ltp": 1612,
+            "pnl": -252840,
+            "pnlpercent": -6.95
+          },
+          {
+            "symbol": "TCS",
+            "exchange": "NSE",
+            "quantity": 900,
+            "product": "CNC",
+            "average_price": 3912.75,
+            "ltp": 3184.3,
+            "pnl": -655605,
+            "pnlpercent": -18.62
+          },
+          {
+            "symbol": "SBIN",
+            "exchange": "NSE",
+            "quantity": 6500,
+            "product": "CNC",
+            "average_price": 598.25,
+            "ltp": 968.35,
+            "pnl": 2405650,
+            "pnlpercent": 61.86
+          },
+          {
+            "symbol": "TATAMOTORS",
+            "exchange": "NSE",
+            "quantity": 5200,
+            "product": "CNC",
+            "average_price": 884.9,
+            "ltp": 712.45,
+            "pnl": -896740,
+            "pnlpercent": -19.49
+          },
+          {
+            "symbol": "LT",
+            "exchange": "NSE",
+            "quantity": 700,
+            "product": "CNC",
+            "average_price": 3398.15,
+            "ltp": 4021.7,
+            "pnl": 436485,
+            "pnlpercent": 18.35
+          },
+          {
+            "symbol": "ITC",
+            "exchange": "NSE",
+            "quantity": 12000,
+            "product": "CNC",
+            "average_price": 412.8,
+            "ltp": 406.15,
+            "pnl": -79800,
+            "pnlpercent": -1.61
+          },
+          {
+            "symbol": "BHARTIARTL",
+            "exchange": "NSE",
+            "quantity": 1500,
+            "product": "CNC",
+            "average_price": 1286.4,
+            "ltp": 2093.55,
+            "pnl": 1210725,
+            "pnlpercent": 62.74
+          },
+          {
+            "symbol": "AXISBANK",
+            "exchange": "NSE",
+            "quantity": 1800,
+            "product": "CNC",
+            "average_price": 1127.65,
+            "ltp": 1271.9,
+            "pnl": 259650,
+            "pnlpercent": 12.79
+          },
+          {
+            "symbol": "KOTAKBANK",
+            "exchange": "NSE",
+            "quantity": 900,
+            "product": "CNC",
+            "average_price": 2150,
+            "ltp": 2150,
+            "pnl": 0,
+            "pnlpercent": 0
+          },
+          {
+            "symbol": "MARUTI",
+            "exchange": "NSE",
+            "quantity": 120,
+            "product": "CNC",
+            "average_price": 11842.3,
+            "ltp": 16218.45,
+            "pnl": 525138,
+            "pnlpercent": 36.95
+          },
+          {
+            "symbol": "ASIANPAINT",
+            "exchange": "NSE",
+            "quantity": 650,
+            "product": "CNC",
+            "average_price": 3124.95,
+            "ltp": 2846.1,
+            "pnl": -181252.5,
+            "pnlpercent": -8.92
+          },
+          {
+            "symbol": "SUNPHARMA",
+            "exchange": "BSE",
+            "quantity": 1100,
+            "product": "CNC",
+            "average_price": 1214.55,
+            "ltp": 1792.4,
+            "pnl": 635635,
+            "pnlpercent": 47.58
+          },
+          {
+            "symbol": "TITAN",
+            "exchange": "NSE",
+            "quantity": 400,
+            "product": "CNC",
+            "average_price": 3289.7,
+            "ltp": 3884.25,
+            "pnl": 237820,
+            "pnlpercent": 18.07
+          },
+          {
+            "symbol": "NTPC",
+            "exchange": "NSE",
+            "quantity": 9000,
+            "product": "CNC",
+            "average_price": 238.45,
+            "ltp": 331.8,
+            "pnl": 840150,
+            "pnlpercent": 39.15
+          },
+          {
+            "symbol": "HINDUNILVR",
+            "exchange": "BSE",
+            "quantity": 800,
+            "product": "CNC",
+            "average_price": 2618.3,
+            "ltp": 2421.65,
+            "pnl": -157320,
+            "pnlpercent": -7.51
+          },
+          {
+            "symbol": "BAJFINANCE",
+            "exchange": "NSE",
+            "quantity": 2500,
+            "product": "CNC",
+            "average_price": 712.4,
+            "ltp": 1021.35,
+            "pnl": 772375,
+            "pnlpercent": 43.37
+          }
+        ],
+        "statistics": {
+          "totalholdingvalue": 59478804,
+          "totalinvvalue": 51346423.5,
+          "totalprofitandloss": 8132380.5,
+          "totalpnlpercentage": 15.84
+        }
+      }
+    },
+    "empty": {
+      "status": "success",
+      "data": {
+        "holdings": [],
+        "statistics": {
+          "totalholdingvalue": 0,
+          "totalinvvalue": 0,
+          "totalprofitandloss": 0,
+          "totalpnlpercentage": 0
+        }
+      }
+    }
+  },
+  "GET /search/api/underlyings": {
+    "loaded": {
+      "status": "success",
+      "underlyings": [
+        "ABB",
+        "ADANIENT",
+        "ADANIPORTS",
+        "APOLLOHOSP",
+        "ASIANPAINT",
+        "AXISBANK",
+        "BAJAJ-AUTO",
+        "BAJFINANCE",
+        "BANKNIFTY",
+        "BHARTIARTL",
+        "BPCL",
+        "CIPLA",
+        "COALINDIA",
+        "DLF",
+        "DRREDDY",
+        "EICHERMOT",
+        "FINNIFTY",
+        "GRASIM",
+        "HCLTECH",
+        "HDFCBANK",
+        "HDFCLIFE",
+        "HEROMOTOCO",
+        "HINDALCO",
+        "HINDUNILVR",
+        "ICICIBANK",
+        "INDUSINDBK",
+        "INFY",
+        "ITC",
+        "JSWSTEEL",
+        "KOTAKBANK",
+        "LT",
+        "M&M",
+        "MARUTI",
+        "MIDCPNIFTY",
+        "NESTLEIND",
+        "NIFTY",
+        "NIFTYNXT50",
+        "NTPC",
+        "ONGC",
+        "POWERGRID",
+        "RELIANCE",
+        "SBILIFE",
+        "SBIN",
+        "SUNPHARMA",
+        "TATAMOTORS",
+        "TATASTEEL",
+        "TCS",
+        "TECHM",
+        "TITAN",
+        "ULTRACEMCO",
+        "WIPRO"
+      ]
+    },
+    "empty": {
+      "status": "success",
+      "underlyings": []
+    }
+  },
+  "GET /search/api/expiries": {
+    "loaded": {
+      "status": "success",
+      "expiries": [
+        "15-DEC-26",
+        "22-DEC-26",
+        "29-DEC-26",
+        "05-JAN-27",
+        "12-JAN-27",
+        "19-JAN-27",
+        "25-JAN-27",
+        "23-FEB-27",
+        "30-MAR-27",
+        "29-JUN-27",
+        "28-SEP-27",
+        "28-DEC-27"
+      ]
+    },
+    "empty": {
+      "status": "success",
+      "expiries": []
+    }
+  },
+  "POST /api/v1/expiry": {
+    "loaded": {
+      "status": "success",
+      "message": "Found 12 expiry dates for NIFTY options in NFO",
+      "data": [
+        "15-DEC-26",
+        "22-DEC-26",
+        "29-DEC-26",
+        "05-JAN-27",
+        "12-JAN-27",
+        "19-JAN-27",
+        "25-JAN-27",
+        "23-FEB-27",
+        "30-MAR-27",
+        "29-JUN-27",
+        "28-SEP-27",
+        "28-DEC-27"
+      ]
+    }
+  },
+  "POST /api/v1/optionchain": {
+    "loaded": {
+      "status": "success",
+      "underlying": "NIFTY",
+      "underlying_symbol": "NIFTY",
+      "underlying_exchange": "NSE_INDEX",
+      "underlying_ltp": 24812.35,
+      "underlying_prev_close": 24743.2,
+      "expiry_date": "15DEC26",
+      "expiry_ts": 1797328800,
+      "server_ts": 1796628930,
+      "atm_strike": 24800,
+      "quotes_included": true,
+      "greeks_included": true,
+      "forward_price": 24829.6,
+      "chain": [
+        {
+          "strike": 24050,
+          "ce": {
+            "symbol": "NIFTY15DEC2624050CE",
+            "label": "ITM15",
+            "ltp": 793.45,
+            "bid": 793.3,
+            "ask": 793.6,
+            "bid_qty": 1625,
+            "ask_qty": 520,
+            "open": 762.3,
+            "high": 918.15,
+            "low": 641.7,
+            "prev_close": 733.95,
+            "volume": 6759415,
+            "oi": 593060,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 13.97,
+            "delta": 0.9386,
+            "gamma": 0.000235,
+            "theta": -3.87,
+            "vega": 4.49
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2624050PE",
+            "label": "OTM15",
+            "ltp": 13.85,
+            "bid": 13.8,
+            "ask": 13.9,
+            "bid_qty": 1040,
+            "ask_qty": 910,
+            "open": 17.5,
+            "high": 26.85,
+            "low": 11.75,
+            "prev_close": 23.5,
+            "volume": 7493915,
+            "oi": 1748110,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 13.97,
+            "delta": -0.0614,
+            "gamma": 0.000235,
+            "theta": -3.87,
+            "vega": 4.49
+          }
+        },
+        {
+          "strike": 24100,
+          "ce": {
+            "symbol": "NIFTY15DEC2624100CE",
+            "label": "ITM14",
+            "ltp": 746.2,
+            "bid": 746.05,
+            "ask": 746.35,
+            "bid_qty": 2470,
+            "ask_qty": 910,
+            "open": 709.15,
+            "high": 807.4,
+            "low": 565.45,
+            "prev_close": 688.1,
+            "volume": 8823555,
+            "oi": 1072760,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 13.83,
+            "delta": 0.9276,
+            "gamma": 0.000269,
+            "theta": -4.35,
+            "vega": 5.1
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2624100PE",
+            "label": "OTM14",
+            "ltp": 16.6,
+            "bid": 16.55,
+            "ask": 16.65,
+            "bid_qty": 2730,
+            "ask_qty": 1235,
+            "open": 25.25,
+            "high": 30.45,
+            "low": 14.35,
+            "prev_close": 27.65,
+            "volume": 6751225,
+            "oi": 2317250,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 13.83,
+            "delta": -0.0724,
+            "gamma": 0.000269,
+            "theta": -4.35,
+            "vega": 5.1
+          }
+        },
+        {
+          "strike": 24150,
+          "ce": {
+            "symbol": "NIFTY15DEC2624150CE",
+            "label": "ITM13",
+            "ltp": 699.5,
+            "bid": 699.35,
+            "ask": 699.65,
+            "bid_qty": 910,
+            "ask_qty": 1755,
+            "open": 649.7,
+            "high": 755.9,
+            "low": 554.2,
+            "prev_close": 642.9,
+            "volume": 10556910,
+            "oi": 854165,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 13.68,
+            "delta": 0.9149,
+            "gamma": 0.000308,
+            "theta": -4.86,
+            "vega": 5.76
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2624150PE",
+            "label": "OTM13",
+            "ltp": 19.9,
+            "bid": 19.85,
+            "ask": 19.95,
+            "bid_qty": 2470,
+            "ask_qty": 2600,
+            "open": 29.5,
+            "high": 35.4,
+            "low": 16,
+            "prev_close": 32.45,
+            "volume": 9788285,
+            "oi": 2308215,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 13.68,
+            "delta": -0.0851,
+            "gamma": 0.000308,
+            "theta": -4.86,
+            "vega": 5.76
+          }
+        },
+        {
+          "strike": 24200,
+          "ce": {
+            "symbol": "NIFTY15DEC2624200CE",
+            "label": "ITM12",
+            "ltp": 653.4,
+            "bid": 653.25,
+            "ask": 653.55,
+            "bid_qty": 1040,
+            "ask_qty": 1365,
+            "open": 641.25,
+            "high": 759.1,
+            "low": 528.05,
+            "prev_close": 598.45,
+            "volume": 13217945,
+            "oi": 1175980,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 13.54,
+            "delta": 0.9004,
+            "gamma": 0.00035,
+            "theta": -5.41,
+            "vega": 6.47
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2624200PE",
+            "label": "OTM12",
+            "ltp": 23.8,
+            "bid": 23.75,
+            "ask": 23.85,
+            "bid_qty": 2730,
+            "ask_qty": 1040,
+            "open": 28.2,
+            "high": 43.9,
+            "low": 21.3,
+            "prev_close": 38,
+            "volume": 11471525,
+            "oi": 2955225,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 13.54,
+            "delta": -0.0996,
+            "gamma": 0.00035,
+            "theta": -5.41,
+            "vega": 6.47
+          }
+        },
+        {
+          "strike": 24250,
+          "ce": {
+            "symbol": "NIFTY15DEC2624250CE",
+            "label": "ITM11",
+            "ltp": 608,
+            "bid": 607.85,
+            "ask": 608.15,
+            "bid_qty": 390,
+            "ask_qty": 1430,
+            "open": 638.9,
+            "high": 732.5,
+            "low": 467.1,
+            "prev_close": 554.9,
+            "volume": 17427800,
+            "oi": 1072045,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 13.4,
+            "delta": 0.8837,
+            "gamma": 0.000395,
+            "theta": -5.98,
+            "vega": 7.24
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2624250PE",
+            "label": "OTM11",
+            "ltp": 28.4,
+            "bid": 28.35,
+            "ask": 28.45,
+            "bid_qty": 1365,
+            "ask_qty": 1365,
+            "open": 41.85,
+            "high": 51.4,
+            "low": 23.45,
+            "prev_close": 44.45,
+            "volume": 15226705,
+            "oi": 2432170,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 13.4,
+            "delta": -0.1163,
+            "gamma": 0.000395,
+            "theta": -5.98,
+            "vega": 7.24
+          }
+        },
+        {
+          "strike": 24300,
+          "ce": {
+            "symbol": "NIFTY15DEC2624300CE",
+            "label": "ITM10",
+            "ltp": 563.4,
+            "bid": 563.25,
+            "ask": 563.55,
+            "bid_qty": 1040,
+            "ask_qty": 1560,
+            "open": 578.4,
+            "high": 641.3,
+            "low": 445.8,
+            "prev_close": 512.3,
+            "volume": 17866940,
+            "oi": 1398280,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 13.25,
+            "delta": 0.8647,
+            "gamma": 0.000443,
+            "theta": -6.58,
+            "vega": 8.04
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2624300PE",
+            "label": "OTM10",
+            "ltp": 33.8,
+            "bid": 33.75,
+            "ask": 33.85,
+            "bid_qty": 1820,
+            "ask_qty": 1560,
+            "open": 50.05,
+            "high": 63.05,
+            "low": 26.95,
+            "prev_close": 51.85,
+            "volume": 17649970,
+            "oi": 3819010,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 13.25,
+            "delta": -0.1353,
+            "gamma": 0.000443,
+            "theta": -6.58,
+            "vega": 8.04
+          }
+        },
+        {
+          "strike": 24350,
+          "ce": {
+            "symbol": "NIFTY15DEC2624350CE",
+            "label": "ITM9",
+            "ltp": 519.75,
+            "bid": 519.6,
+            "ask": 519.9,
+            "bid_qty": 2080,
+            "ask_qty": 1430,
+            "open": 455.7,
+            "high": 577.55,
+            "low": 385.15,
+            "prev_close": 470.8,
+            "volume": 29083860,
+            "oi": 1240330,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 13.11,
+            "delta": 0.8433,
+            "gamma": 0.000495,
+            "theta": -7.19,
+            "vega": 8.88
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2624350PE",
+            "label": "OTM9",
+            "ltp": 40.15,
+            "bid": 40.1,
+            "ask": 40.2,
+            "bid_qty": 2275,
+            "ask_qty": 260,
+            "open": 50.8,
+            "high": 65.4,
+            "low": 34.4,
+            "prev_close": 60.35,
+            "volume": 29107065,
+            "oi": 3770455,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 13.11,
+            "delta": -0.1567,
+            "gamma": 0.000495,
+            "theta": -7.19,
+            "vega": 8.88
+          }
+        },
+        {
+          "strike": 24400,
+          "ce": {
+            "symbol": "NIFTY15DEC2624400CE",
+            "label": "ITM8",
+            "ltp": 477.15,
+            "bid": 477,
+            "ask": 477.3,
+            "bid_qty": 195,
+            "ask_qty": 715,
+            "open": 454.45,
+            "high": 558.55,
+            "low": 385.05,
+            "prev_close": 430.5,
+            "volume": 27467375,
+            "oi": 2058875,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.98,
+            "delta": 0.8192,
+            "gamma": 0.000548,
+            "theta": -7.79,
+            "vega": 9.73
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2624400PE",
+            "label": "OTM8",
+            "ltp": 47.55,
+            "bid": 47.5,
+            "ask": 47.6,
+            "bid_qty": 2080,
+            "ask_qty": 2470,
+            "open": 56.75,
+            "high": 84,
+            "low": 42.6,
+            "prev_close": 70.05,
+            "volume": 29157570,
+            "oi": 4614025,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.98,
+            "delta": -0.1808,
+            "gamma": 0.000548,
+            "theta": -7.79,
+            "vega": 9.73
+          }
+        },
+        {
+          "strike": 24450,
+          "ce": {
+            "symbol": "NIFTY15DEC2624450CE",
+            "label": "ITM7",
+            "ltp": 435.7,
+            "bid": 435.55,
+            "ask": 435.85,
+            "bid_qty": 1365,
+            "ask_qty": 1885,
+            "open": 436.3,
+            "high": 488.5,
+            "low": 330.5,
+            "prev_close": 391.55,
+            "volume": 35907495,
+            "oi": 1295060,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.84,
+            "delta": 0.7925,
+            "gamma": 0.000603,
+            "theta": -8.39,
+            "vega": 10.59
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2624450PE",
+            "label": "OTM7",
+            "ltp": 56.1,
+            "bid": 56.05,
+            "ask": 56.15,
+            "bid_qty": 2470,
+            "ask_qty": 1235,
+            "open": 73.65,
+            "high": 92.7,
+            "low": 49,
+            "prev_close": 81.1,
+            "volume": 37235705,
+            "oi": 4611035,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.84,
+            "delta": -0.2075,
+            "gamma": 0.000603,
+            "theta": -8.39,
+            "vega": 10.59
+          }
+        },
+        {
+          "strike": 24500,
+          "ce": {
+            "symbol": "NIFTY15DEC2624500CE",
+            "label": "ITM6",
+            "ltp": 395.6,
+            "bid": 395.5,
+            "ask": 395.7,
+            "bid_qty": 260,
+            "ask_qty": 2470,
+            "open": 411.4,
+            "high": 463.1,
+            "low": 298.3,
+            "prev_close": 354.1,
+            "volume": 57060510,
+            "oi": 3046810,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.7,
+            "delta": 0.7629,
+            "gamma": 0.000657,
+            "theta": -8.96,
+            "vega": 11.42
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2624500PE",
+            "label": "OTM6",
+            "ltp": 66,
+            "bid": 65.95,
+            "ask": 66.05,
+            "bid_qty": 1755,
+            "ask_qty": 325,
+            "open": 87,
+            "high": 103.7,
+            "low": 56.25,
+            "prev_close": 93.65,
+            "volume": 49082930,
+            "oi": 11470810,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.7,
+            "delta": -0.2371,
+            "gamma": 0.000657,
+            "theta": -8.96,
+            "vega": 11.42
+          }
+        },
+        {
+          "strike": 24550,
+          "ce": {
+            "symbol": "NIFTY15DEC2624550CE",
+            "label": "ITM5",
+            "ltp": 357,
+            "bid": 356.9,
+            "ask": 357.1,
+            "bid_qty": 2665,
+            "ask_qty": 1950,
+            "open": 338,
+            "high": 428.9,
+            "low": 255.3,
+            "prev_close": 318.25,
+            "volume": 54279485,
+            "oi": 2147860,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.57,
+            "delta": 0.7304,
+            "gamma": 0.000711,
+            "theta": -9.48,
+            "vega": 12.22
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2624550PE",
+            "label": "OTM5",
+            "ltp": 77.4,
+            "bid": 77.35,
+            "ask": 77.45,
+            "bid_qty": 455,
+            "ask_qty": 130,
+            "open": 83.95,
+            "high": 117.2,
+            "low": 64.8,
+            "prev_close": 107.8,
+            "volume": 54019355,
+            "oi": 5926505,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.57,
+            "delta": -0.2696,
+            "gamma": 0.000711,
+            "theta": -9.48,
+            "vega": 12.22
+          }
+        },
+        {
+          "strike": 24600,
+          "ce": {
+            "symbol": "NIFTY15DEC2624600CE",
+            "label": "ITM4",
+            "ltp": 320,
+            "bid": 319.9,
+            "ask": 320.1,
+            "bid_qty": 260,
+            "ask_qty": 1040,
+            "open": 279.1,
+            "high": 357.15,
+            "low": 231.5,
+            "prev_close": 284.1,
+            "volume": 66667965,
+            "oi": 2822625,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.44,
+            "delta": 0.6952,
+            "gamma": 0.000761,
+            "theta": -9.95,
+            "vega": 12.95
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2624600PE",
+            "label": "OTM4",
+            "ltp": 90.4,
+            "bid": 90.35,
+            "ask": 90.45,
+            "bid_qty": 1885,
+            "ask_qty": 1365,
+            "open": 95.3,
+            "high": 141.2,
+            "low": 71.4,
+            "prev_close": 123.65,
+            "volume": 76326055,
+            "oi": 8027500,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.44,
+            "delta": -0.3048,
+            "gamma": 0.000761,
+            "theta": -9.95,
+            "vega": 12.95
+          }
+        },
+        {
+          "strike": 24650,
+          "ce": {
+            "symbol": "NIFTY15DEC2624650CE",
+            "label": "ITM3",
+            "ltp": 284.75,
+            "bid": 284.65,
+            "ask": 284.85,
+            "bid_qty": 1625,
+            "ask_qty": 1885,
+            "open": 265.9,
+            "high": 323.75,
+            "low": 204.2,
+            "prev_close": 251.8,
+            "volume": 85193810,
+            "oi": 2123485,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.31,
+            "delta": 0.6573,
+            "gamma": 0.000807,
+            "theta": -10.33,
+            "vega": 13.59
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2624650PE",
+            "label": "OTM3",
+            "ltp": 105.15,
+            "bid": 105.1,
+            "ask": 105.2,
+            "bid_qty": 650,
+            "ask_qty": 2275,
+            "open": 109.1,
+            "high": 153.3,
+            "low": 89.25,
+            "prev_close": 141.35,
+            "volume": 78901420,
+            "oi": 5933915,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.31,
+            "delta": -0.3427,
+            "gamma": 0.000807,
+            "theta": -10.33,
+            "vega": 13.59
+          }
+        },
+        {
+          "strike": 24700,
+          "ce": {
+            "symbol": "NIFTY15DEC2624700CE",
+            "label": "ITM2",
+            "ltp": 251.45,
+            "bid": 251.35,
+            "ask": 251.55,
+            "bid_qty": 2275,
+            "ask_qty": 195,
+            "open": 249,
+            "high": 294.85,
+            "low": 175.3,
+            "prev_close": 221.45,
+            "volume": 93495220,
+            "oi": 3357510,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.18,
+            "delta": 0.617,
+            "gamma": 0.000847,
+            "theta": -10.61,
+            "vega": 14.12
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2624700PE",
+            "label": "OTM2",
+            "ltp": 121.85,
+            "bid": 121.8,
+            "ask": 121.9,
+            "bid_qty": 1430,
+            "ask_qty": 2145,
+            "open": 163.25,
+            "high": 186.7,
+            "low": 108.65,
+            "prev_close": 161,
+            "volume": 114639525,
+            "oi": 10883080,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.18,
+            "delta": -0.383,
+            "gamma": 0.000847,
+            "theta": -10.61,
+            "vega": 14.12
+          }
+        },
+        {
+          "strike": 24750,
+          "ce": {
+            "symbol": "NIFTY15DEC2624750CE",
+            "label": "ITM1",
+            "ltp": 220.15,
+            "bid": 220.05,
+            "ask": 220.25,
+            "bid_qty": 2665,
+            "ask_qty": 1950,
+            "open": 213.4,
+            "high": 241.1,
+            "low": 164.95,
+            "prev_close": 193.2,
+            "volume": 139120085,
+            "oi": 2598960,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.05,
+            "delta": 0.5745,
+            "gamma": 0.000879,
+            "theta": -10.78,
+            "vega": 14.5
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2624750PE",
+            "label": "OTM1",
+            "ltp": 140.55,
+            "bid": 140.5,
+            "ask": 140.6,
+            "bid_qty": 260,
+            "ask_qty": 2535,
+            "open": 181.85,
+            "high": 221.7,
+            "low": 126.05,
+            "prev_close": 182.75,
+            "volume": 137090005,
+            "oi": 9043970,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.05,
+            "delta": -0.4255,
+            "gamma": 0.000879,
+            "theta": -10.78,
+            "vega": 14.5
+          }
+        },
+        {
+          "strike": 24800,
+          "ce": {
+            "symbol": "NIFTY15DEC2624800CE",
+            "label": "ATM",
+            "ltp": 191.05,
+            "bid": 190.95,
+            "ask": 191.15,
+            "bid_qty": 1820,
+            "ask_qty": 1690,
+            "open": 168.25,
+            "high": 208.8,
+            "low": 145.35,
+            "prev_close": 167,
+            "volume": 193265475,
+            "oi": 11605880,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 11.92,
+            "delta": 0.5303,
+            "gamma": 0.000902,
+            "theta": -10.83,
+            "vega": 14.71
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2624800PE",
+            "label": "ATM",
+            "ltp": 161.45,
+            "bid": 161.35,
+            "ask": 161.55,
+            "bid_qty": 455,
+            "ask_qty": 2145,
+            "open": 181.95,
+            "high": 233.05,
+            "low": 128.5,
+            "prev_close": 206.55,
+            "volume": 151306480,
+            "oi": 11234730,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 11.92,
+            "delta": -0.4697,
+            "gamma": 0.000902,
+            "theta": -10.83,
+            "vega": 14.71
+          }
+        },
+        {
+          "strike": 24850,
+          "ce": {
+            "symbol": "NIFTY15DEC2624850CE",
+            "label": "OTM1",
+            "ltp": 165.2,
+            "bid": 165.1,
+            "ask": 165.3,
+            "bid_qty": 1105,
+            "ask_qty": 1170,
+            "open": 139.25,
+            "high": 198.6,
+            "low": 113.7,
+            "prev_close": 144.1,
+            "volume": 139624875,
+            "oi": 7377305,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 11.87,
+            "delta": 0.485,
+            "gamma": 0.000908,
+            "theta": -10.8,
+            "vega": 14.75
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2624850PE",
+            "label": "ITM1",
+            "ltp": 185.6,
+            "bid": 185.5,
+            "ask": 185.7,
+            "bid_qty": 585,
+            "ask_qty": 195,
+            "open": 184.55,
+            "high": 254.65,
+            "low": 152.4,
+            "prev_close": 233.65,
+            "volume": 127699325,
+            "oi": 2678065,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 11.87,
+            "delta": -0.515,
+            "gamma": 0.000908,
+            "theta": -10.8,
+            "vega": 14.75
+          }
+        },
+        {
+          "strike": 24900,
+          "ce": {
+            "symbol": "NIFTY15DEC2624900CE",
+            "label": "OTM2",
+            "ltp": 143.05,
+            "bid": 143,
+            "ask": 143.1,
+            "bid_qty": 1950,
+            "ask_qty": 130,
+            "open": 148.85,
+            "high": 173.9,
+            "low": 104.55,
+            "prev_close": 124.8,
+            "volume": 136424600,
+            "oi": 10242570,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 11.91,
+            "delta": 0.4401,
+            "gamma": 0.000895,
+            "theta": -10.73,
+            "vega": 14.59
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2624900PE",
+            "label": "ITM2",
+            "ltp": 213.45,
+            "bid": 213.35,
+            "ask": 213.55,
+            "bid_qty": 455,
+            "ask_qty": 1820,
+            "open": 226.95,
+            "high": 286.35,
+            "low": 166.85,
+            "prev_close": 264.35,
+            "volume": 117072085,
+            "oi": 3662685,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 11.91,
+            "delta": -0.5599,
+            "gamma": 0.000895,
+            "theta": -10.73,
+            "vega": 14.59
+          }
+        },
+        {
+          "strike": 24950,
+          "ce": {
+            "symbol": "NIFTY15DEC2624950CE",
+            "label": "OTM3",
+            "ltp": 123.15,
+            "bid": 123.1,
+            "ask": 123.2,
+            "bid_qty": 1365,
+            "ask_qty": 2145,
+            "open": 113.6,
+            "high": 134.85,
+            "low": 88.2,
+            "prev_close": 107.5,
+            "volume": 75440495,
+            "oi": 6833775,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 11.96,
+            "delta": 0.3964,
+            "gamma": 0.000871,
+            "theta": -10.52,
+            "vega": 14.26
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2624950PE",
+            "label": "ITM3",
+            "ltp": 243.55,
+            "bid": 243.45,
+            "ask": 243.65,
+            "bid_qty": 2405,
+            "ask_qty": 1430,
+            "open": 276.75,
+            "high": 359.2,
+            "low": 202,
+            "prev_close": 297.05,
+            "volume": 108083690,
+            "oi": 2157480,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 11.96,
+            "delta": -0.6036,
+            "gamma": 0.000871,
+            "theta": -10.52,
+            "vega": 14.26
+          }
+        },
+        {
+          "strike": 25000,
+          "ce": {
+            "symbol": "NIFTY15DEC2625000CE",
+            "label": "OTM4",
+            "ltp": 105.35,
+            "bid": 105.3,
+            "ask": 105.4,
+            "bid_qty": 1950,
+            "ask_qty": 2145,
+            "open": 101.2,
+            "high": 120.4,
+            "low": 81.35,
+            "prev_close": 92.1,
+            "volume": 71423495,
+            "oi": 12654980,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12,
+            "delta": 0.3544,
+            "gamma": 0.000838,
+            "theta": -10.2,
+            "vega": 13.76
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2625000PE",
+            "label": "ITM4",
+            "ltp": 275.75,
+            "bid": 275.65,
+            "ask": 275.85,
+            "bid_qty": 1690,
+            "ask_qty": 2470,
+            "open": 326.4,
+            "high": 377,
+            "low": 233.4,
+            "prev_close": 331.65,
+            "volume": 64063870,
+            "oi": 4436120,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12,
+            "delta": -0.6456,
+            "gamma": 0.000838,
+            "theta": -10.2,
+            "vega": 13.76
+          }
+        },
+        {
+          "strike": 25050,
+          "ce": {
+            "symbol": "NIFTY15DEC2625050CE",
+            "label": "OTM5",
+            "ltp": 89.65,
+            "bid": 89.6,
+            "ask": 89.7,
+            "bid_qty": 1560,
+            "ask_qty": 455,
+            "open": 83.5,
+            "high": 109.25,
+            "low": 62.7,
+            "prev_close": 78.5,
+            "volume": 61299615,
+            "oi": 5177705,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.05,
+            "delta": 0.3144,
+            "gamma": 0.000796,
+            "theta": -9.77,
+            "vega": 13.13
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2625050PE",
+            "label": "ITM5",
+            "ltp": 310.05,
+            "bid": 309.95,
+            "ask": 310.15,
+            "bid_qty": 780,
+            "ask_qty": 1820,
+            "open": 356.55,
+            "high": 445.1,
+            "low": 247.1,
+            "prev_close": 368.05,
+            "volume": 66819090,
+            "oi": 1637935,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.05,
+            "delta": -0.6856,
+            "gamma": 0.000796,
+            "theta": -9.77,
+            "vega": 13.13
+          }
+        },
+        {
+          "strike": 25100,
+          "ce": {
+            "symbol": "NIFTY15DEC2625100CE",
+            "label": "OTM6",
+            "ltp": 75.8,
+            "bid": 75.75,
+            "ask": 75.85,
+            "bid_qty": 2535,
+            "ask_qty": 585,
+            "open": 76.25,
+            "high": 87.7,
+            "low": 59.75,
+            "prev_close": 66.6,
+            "volume": 46059650,
+            "oi": 7206615,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.1,
+            "delta": 0.277,
+            "gamma": 0.000748,
+            "theta": -9.25,
+            "vega": 12.39
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2625100PE",
+            "label": "ITM6",
+            "ltp": 346.2,
+            "bid": 346.1,
+            "ask": 346.3,
+            "bid_qty": 2145,
+            "ask_qty": 1625,
+            "open": 397.2,
+            "high": 472.65,
+            "low": 307.2,
+            "prev_close": 406.15,
+            "volume": 44568875,
+            "oi": 2360930,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.1,
+            "delta": -0.723,
+            "gamma": 0.000748,
+            "theta": -9.25,
+            "vega": 12.39
+          }
+        },
+        {
+          "strike": 25150,
+          "ce": {
+            "symbol": "NIFTY15DEC2625150CE",
+            "label": "OTM7",
+            "ltp": 63.75,
+            "bid": 63.7,
+            "ask": 63.8,
+            "bid_qty": 780,
+            "ask_qty": 2210,
+            "open": 62.05,
+            "high": 71.45,
+            "low": 50.55,
+            "prev_close": 56.2,
+            "volume": 42801785,
+            "oi": 4274725,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.15,
+            "delta": 0.2422,
+            "gamma": 0.000695,
+            "theta": -8.67,
+            "vega": 11.56
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2625150PE",
+            "label": "ITM7",
+            "ltp": 384.15,
+            "bid": 384.05,
+            "ask": 384.25,
+            "bid_qty": 2535,
+            "ask_qty": 650,
+            "open": 394.7,
+            "high": 494.05,
+            "low": 343.5,
+            "prev_close": 445.75,
+            "volume": 39261365,
+            "oi": 1345045,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.15,
+            "delta": -0.7578,
+            "gamma": 0.000695,
+            "theta": -8.67,
+            "vega": 11.56
+          }
+        },
+        {
+          "strike": 25200,
+          "ce": {
+            "symbol": "NIFTY15DEC2625200CE",
+            "label": "OTM8",
+            "ltp": 53.3,
+            "bid": 53.25,
+            "ask": 53.35,
+            "bid_qty": 2145,
+            "ask_qty": 260,
+            "open": 52.05,
+            "high": 57.85,
+            "low": 39.1,
+            "prev_close": 47.2,
+            "volume": 34494135,
+            "oi": 5661305,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.2,
+            "delta": 0.2103,
+            "gamma": 0.000639,
+            "theta": -8.04,
+            "vega": 10.67
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2625200PE",
+            "label": "ITM8",
+            "ltp": 423.7,
+            "bid": 423.55,
+            "ask": 423.85,
+            "bid_qty": 2340,
+            "ask_qty": 1365,
+            "open": 468.2,
+            "high": 555.05,
+            "low": 341.15,
+            "prev_close": 486.75,
+            "volume": 29476395,
+            "oi": 1599455,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.2,
+            "delta": -0.7897,
+            "gamma": 0.000639,
+            "theta": -8.04,
+            "vega": 10.67
+          }
+        },
+        {
+          "strike": 25250,
+          "ce": {
+            "symbol": "NIFTY15DEC2625250CE",
+            "label": "OTM9",
+            "ltp": 44.3,
+            "bid": 44.25,
+            "ask": 44.35,
+            "bid_qty": 2145,
+            "ask_qty": 2015,
+            "open": 44.25,
+            "high": 52.75,
+            "low": 35.1,
+            "prev_close": 39.45,
+            "volume": 26161395,
+            "oi": 3695380,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.26,
+            "delta": 0.1813,
+            "gamma": 0.000581,
+            "theta": -7.38,
+            "vega": 9.75
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2625250PE",
+            "label": "ITM9",
+            "ltp": 464.7,
+            "bid": 464.55,
+            "ask": 464.85,
+            "bid_qty": 2470,
+            "ask_qty": 260,
+            "open": 536.65,
+            "high": 611.15,
+            "low": 395,
+            "prev_close": 529,
+            "volume": 25760280,
+            "oi": 1276080,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.26,
+            "delta": -0.8187,
+            "gamma": 0.000581,
+            "theta": -7.38,
+            "vega": 9.75
+          }
+        },
+        {
+          "strike": 25300,
+          "ce": {
+            "symbol": "NIFTY15DEC2625300CE",
+            "label": "OTM10",
+            "ltp": 36.65,
+            "bid": 36.6,
+            "ask": 36.7,
+            "bid_qty": 1690,
+            "ask_qty": 390,
+            "open": 35.7,
+            "high": 42.05,
+            "low": 25.75,
+            "prev_close": 32.8,
+            "volume": 23652395,
+            "oi": 4246905,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.31,
+            "delta": 0.1553,
+            "gamma": 0.000524,
+            "theta": -6.71,
+            "vega": 8.82
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2625300PE",
+            "label": "ITM10",
+            "ltp": 507.05,
+            "bid": 506.9,
+            "ask": 507.2,
+            "bid_qty": 455,
+            "ask_qty": 390,
+            "open": 522.3,
+            "high": 621.2,
+            "low": 446.1,
+            "prev_close": 572.35,
+            "volume": 16491995,
+            "oi": 1337440,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.31,
+            "delta": -0.8447,
+            "gamma": 0.000524,
+            "theta": -6.71,
+            "vega": 8.82
+          }
+        },
+        {
+          "strike": 25350,
+          "ce": {
+            "symbol": "NIFTY15DEC2625350CE",
+            "label": "OTM11",
+            "ltp": 30.15,
+            "bid": 30.1,
+            "ask": 30.2,
+            "bid_qty": 1885,
+            "ask_qty": 2665,
+            "open": 30.95,
+            "high": 35.15,
+            "low": 23.3,
+            "prev_close": 27.2,
+            "volume": 17345510,
+            "oi": 2463175,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.37,
+            "delta": 0.1321,
+            "gamma": 0.000468,
+            "theta": -6.04,
+            "vega": 7.91
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2625350PE",
+            "label": "ITM11",
+            "ltp": 550.55,
+            "bid": 550.4,
+            "ask": 550.7,
+            "bid_qty": 2470,
+            "ask_qty": 975,
+            "open": 595.65,
+            "high": 743.75,
+            "low": 481.05,
+            "prev_close": 616.75,
+            "volume": 15360345,
+            "oi": 939770,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.37,
+            "delta": -0.8679,
+            "gamma": 0.000468,
+            "theta": -6.04,
+            "vega": 7.91
+          }
+        },
+        {
+          "strike": 25400,
+          "ce": {
+            "symbol": "NIFTY15DEC2625400CE",
+            "label": "OTM12",
+            "ltp": 24.7,
+            "bid": 24.65,
+            "ask": 24.75,
+            "bid_qty": 1950,
+            "ask_qty": 2600,
+            "open": 23.4,
+            "high": 30.05,
+            "low": 18.5,
+            "prev_close": 22.4,
+            "volume": 10444785,
+            "oi": 3046225,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.43,
+            "delta": 0.1117,
+            "gamma": 0.000414,
+            "theta": -5.39,
+            "vega": 7.03
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2625400PE",
+            "label": "ITM12",
+            "ltp": 595.1,
+            "bid": 594.95,
+            "ask": 595.25,
+            "bid_qty": 325,
+            "ask_qty": 2210,
+            "open": 653.9,
+            "high": 749.8,
+            "low": 511.35,
+            "prev_close": 661.95,
+            "volume": 13913380,
+            "oi": 1198730,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.43,
+            "delta": -0.8883,
+            "gamma": 0.000414,
+            "theta": -5.39,
+            "vega": 7.03
+          }
+        },
+        {
+          "strike": 25450,
+          "ce": {
+            "symbol": "NIFTY15DEC2625450CE",
+            "label": "OTM13",
+            "ltp": 20.1,
+            "bid": 20.05,
+            "ask": 20.15,
+            "bid_qty": 845,
+            "ask_qty": 2340,
+            "open": 19.9,
+            "high": 24.35,
+            "low": 15.35,
+            "prev_close": 18.45,
+            "volume": 9619285,
+            "oi": 2083120,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.49,
+            "delta": 0.0939,
+            "gamma": 0.000363,
+            "theta": -4.78,
+            "vega": 6.2
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2625450PE",
+            "label": "ITM13",
+            "ltp": 640.5,
+            "bid": 640.35,
+            "ask": 640.65,
+            "bid_qty": 780,
+            "ask_qty": 650,
+            "open": 747.9,
+            "high": 863.1,
+            "low": 568.95,
+            "prev_close": 708,
+            "volume": 10163985,
+            "oi": 822770,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.49,
+            "delta": -0.9061,
+            "gamma": 0.000363,
+            "theta": -4.78,
+            "vega": 6.2
+          }
+        },
+        {
+          "strike": 25500,
+          "ce": {
+            "symbol": "NIFTY15DEC2625500CE",
+            "label": "OTM14",
+            "ltp": 16.3,
+            "bid": 16.25,
+            "ask": 16.35,
+            "bid_qty": 1365,
+            "ask_qty": 1560,
+            "open": 16.1,
+            "high": 18.15,
+            "low": 12.55,
+            "prev_close": 15.1,
+            "volume": 8915985,
+            "oi": 4252690,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.55,
+            "delta": 0.0784,
+            "gamma": 0.000315,
+            "theta": -4.19,
+            "vega": 5.42
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2625500PE",
+            "label": "ITM14",
+            "ltp": 686.7,
+            "bid": 686.55,
+            "ask": 686.85,
+            "bid_qty": 2340,
+            "ask_qty": 2340,
+            "open": 711.75,
+            "high": 885.55,
+            "low": 596.2,
+            "prev_close": 754.65,
+            "volume": 6889025,
+            "oi": 1443130,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.55,
+            "delta": -0.9216,
+            "gamma": 0.000315,
+            "theta": -4.19,
+            "vega": 5.42
+          }
+        },
+        {
+          "strike": 25550,
+          "ce": {
+            "symbol": "NIFTY15DEC2625550CE",
+            "label": "OTM15",
+            "ltp": 13.15,
+            "bid": 13.1,
+            "ask": 13.2,
+            "bid_qty": 2535,
+            "ask_qty": 260,
+            "open": 14.15,
+            "high": 15.85,
+            "low": 10.65,
+            "prev_close": 12.3,
+            "volume": 7177885,
+            "oi": 1692470,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.61,
+            "delta": 0.0651,
+            "gamma": 0.000272,
+            "theta": -3.66,
+            "vega": 4.7
+          },
+          "pe": {
+            "symbol": "NIFTY15DEC2625550PE",
+            "label": "ITM15",
+            "ltp": 733.55,
+            "bid": 733.4,
+            "ask": 733.7,
+            "bid_qty": 2210,
+            "ask_qty": 2145,
+            "open": 817,
+            "high": 901.25,
+            "low": 636.75,
+            "prev_close": 801.85,
+            "volume": 7623850,
+            "oi": 661895,
+            "lotsize": 65,
+            "tick_size": 0.05,
+            "implied_volatility": 12.61,
+            "delta": -0.9349,
+            "gamma": 0.000272,
+            "theta": -3.66,
+            "vega": 4.7
+          }
+        }
+      ]
+    },
+    "empty": {
+      "status": "success",
+      "underlying": "NIFTY",
+      "underlying_symbol": "NIFTY",
+      "underlying_exchange": "NSE_INDEX",
+      "underlying_ltp": 24812.35,
+      "underlying_prev_close": 24743.2,
+      "expiry_date": "15DEC26",
+      "expiry_ts": 1797328800,
+      "server_ts": 1796628930,
+      "atm_strike": 24800,
+      "quotes_included": true,
+      "greeks_included": true,
+      "forward_price": 24829.6,
+      "chain": []
+    }
+  },
+  "POST /api/v1/quotes": {
+    "loaded": {
+      "status": "success",
+      "data": {
+        "ask": 24903.2,
+        "bid": 24903.15,
+        "ask_qty": 1250,
+        "bid_qty": 875,
+        "high": 25057.55,
+        "low": 24690.15,
+        "ltp": 24903.15,
+        "open": 24844.45,
+        "prev_close": 24836.7,
+        "volume": 4812350,
+        "oi": 15642075
+      }
+    }
+  },
+  "POST /api/v1/multiquotes": {
+    "loaded": {
+      "status": "success",
+      "results": [
+        {
+          "symbol": "NIFTY",
+          "exchange": "NSE_INDEX",
+          "data": {
+            "ask": 0,
+            "bid": 0,
+            "ask_qty": 0,
+            "bid_qty": 0,
+            "high": 24868.9,
+            "low": 24701.55,
+            "ltp": 24812.35,
+            "open": 24760.1,
+            "prev_close": 24743.2,
+            "volume": 0,
+            "oi": 0
+          }
+        },
+        {
+          "symbol": "BANKNIFTY",
+          "exchange": "NSE_INDEX",
+          "data": {
+            "ask": 0,
+            "bid": 0,
+            "ask_qty": 0,
+            "bid_qty": 0,
+            "high": 54236.8,
+            "low": 53872.15,
+            "ltp": 54120.45,
+            "open": 53941.3,
+            "prev_close": 53904.6,
+            "volume": 0,
+            "oi": 0
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624800CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 191.1,
+            "bid": 191.05,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 205.15,
+            "low": 189.9,
+            "ltp": 191.05,
+            "open": 196.3,
+            "prev_close": 203.9,
+            "volume": 1845200,
+            "oi": 4872300
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624800PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 161.5,
+            "bid": 161.45,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 173.35,
+            "low": 160.5,
+            "ltp": 161.45,
+            "open": 165.9,
+            "prev_close": 172.3,
+            "volume": 1845200,
+            "oi": 4872300
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2625200CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 53.35,
+            "bid": 53.3,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 57.25,
+            "low": 53,
+            "ltp": 53.3,
+            "open": 54.8,
+            "prev_close": 56.9,
+            "volume": 1845200,
+            "oi": 4872300
+          }
+        },
+        {
+          "symbol": "NIFTY29DEC2624800CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 349.65,
+            "bid": 349.6,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 375.4,
+            "low": 347.55,
+            "ltp": 349.6,
+            "open": 359.25,
+            "prev_close": 373.1,
+            "volume": 1845200,
+            "oi": 4872300
+          }
+        },
+        {
+          "symbol": "NIFTY29DEC26FUT",
+          "exchange": "NFO",
+          "data": {
+            "ask": 24903.2,
+            "bid": 24903.15,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 26742.35,
+            "low": 24756.2,
+            "ltp": 24903.15,
+            "open": 25590.4,
+            "prev_close": 26577.55,
+            "volume": 1845200,
+            "oi": 4872300
+          }
+        },
+        {
+          "symbol": "BANKNIFTY29DEC2654000CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 898.95,
+            "bid": 898.9,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 965.3,
+            "low": 893.6,
+            "ltp": 898.9,
+            "open": 923.7,
+            "prev_close": 959.35,
+            "volume": 1845200,
+            "oi": 4872300
+          }
+        },
+        {
+          "symbol": "BANKNIFTY29DEC2653500PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 375.75,
+            "bid": 375.7,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 403.45,
+            "low": 373.5,
+            "ltp": 375.7,
+            "open": 386.1,
+            "prev_close": 400.95,
+            "volume": 1845200,
+            "oi": 4872300
+          }
+        },
+        {
+          "symbol": "BANKNIFTY29DEC26FUT",
+          "exchange": "NFO",
+          "data": {
+            "ask": 54372.65,
+            "bid": 54372.6,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 58388.2,
+            "low": 54051.8,
+            "ltp": 54372.6,
+            "open": 55873.1,
+            "prev_close": 58028.4,
+            "volume": 1845200,
+            "oi": 4872300
+          }
+        },
+        {
+          "symbol": "MIDCPNIFTY29DEC2613250PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 191.05,
+            "bid": 191,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 205.1,
+            "low": 189.85,
+            "ltp": 191,
+            "open": 196.25,
+            "prev_close": 203.85,
+            "volume": 1845200,
+            "oi": 4872300
+          }
+        },
+        {
+          "symbol": "FINNIFTY29DEC2626000CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 385.55,
+            "bid": 385.5,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 413.95,
+            "low": 383.25,
+            "ltp": 385.5,
+            "open": 396.15,
+            "prev_close": 411.4,
+            "volume": 1845200,
+            "oi": 4872300
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624500PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 66.05,
+            "bid": 66,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 70.9,
+            "low": 65.6,
+            "ltp": 66,
+            "open": 67.85,
+            "prev_close": 70.45,
+            "volume": 1845200,
+            "oi": 4872300
+          }
+        },
+        {
+          "symbol": "CRUDEOIL16DEC265300CE",
+          "exchange": "MCX",
+          "data": {
+            "ask": 106.9,
+            "bid": 106.85,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 114.75,
+            "low": 106.2,
+            "ltp": 106.85,
+            "open": 109.8,
+            "prev_close": 114.05,
+            "volume": 1845200,
+            "oi": 4872300
+          }
+        },
+        {
+          "symbol": "CRUDEOIL18DEC26FUT",
+          "exchange": "MCX",
+          "data": {
+            "ask": 5252,
+            "bid": 5251,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 5639,
+            "low": 5220,
+            "ltp": 5251,
+            "open": 5396,
+            "prev_close": 5604,
+            "volume": 1845200,
+            "oi": 4872300
+          }
+        },
+        {
+          "symbol": "RELIANCE",
+          "exchange": "NSE",
+          "data": {
+            "ask": 1546.25,
+            "bid": 1546.2,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 1555.8,
+            "low": 1524.25,
+            "ltp": 1546.2,
+            "open": 1537.5,
+            "prev_close": 1533.3,
+            "volume": 1845200,
+            "oi": 0
+          }
+        },
+        {
+          "symbol": "HDFCBANK",
+          "exchange": "NSE",
+          "data": {
+            "ask": 1003.85,
+            "bid": 1003.8,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 1010,
+            "low": 989.6,
+            "ltp": 1003.8,
+            "open": 998.15,
+            "prev_close": 995.45,
+            "volume": 1845200,
+            "oi": 0
+          }
+        },
+        {
+          "symbol": "TATAMOTORS",
+          "exchange": "NSE",
+          "data": {
+            "ask": 712.5,
+            "bid": 712.45,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 716.85,
+            "low": 702.35,
+            "ltp": 712.45,
+            "open": 708.45,
+            "prev_close": 706.5,
+            "volume": 1845200,
+            "oi": 0
+          }
+        },
+        {
+          "symbol": "SBIN",
+          "exchange": "NSE",
+          "data": {
+            "ask": 968.4,
+            "bid": 968.35,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 974.35,
+            "low": 954.65,
+            "ltp": 968.35,
+            "open": 962.9,
+            "prev_close": 960.3,
+            "volume": 1845200,
+            "oi": 0
+          }
+        },
+        {
+          "symbol": "INFY",
+          "exchange": "NSE",
+          "data": {
+            "ask": 1612.05,
+            "bid": 1612,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 1622,
+            "low": 1589.1,
+            "ltp": 1612,
+            "open": 1602.9,
+            "prev_close": 1598.55,
+            "volume": 1845200,
+            "oi": 0
+          }
+        },
+        {
+          "symbol": "ICICIBANK",
+          "exchange": "BSE",
+          "data": {
+            "ask": 1388.7,
+            "bid": 1388.65,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 1397.25,
+            "low": 1369,
+            "ltp": 1388.65,
+            "open": 1380.85,
+            "prev_close": 1377.1,
+            "volume": 1845200,
+            "oi": 0
+          }
+        },
+        {
+          "symbol": "ICICIBANK",
+          "exchange": "NSE",
+          "data": {
+            "ask": 1388.7,
+            "bid": 1388.65,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 1397.25,
+            "low": 1371.95,
+            "ltp": 1388.65,
+            "open": 1382.6,
+            "prev_close": 1380.1,
+            "volume": 3184620,
+            "oi": 0
+          }
+        },
+        {
+          "symbol": "TCS",
+          "exchange": "NSE",
+          "data": {
+            "ask": 3184.35,
+            "bid": 3184.3,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 3204.05,
+            "low": 3146.05,
+            "ltp": 3184.3,
+            "open": 3170.4,
+            "prev_close": 3164.7,
+            "volume": 3184620,
+            "oi": 0
+          }
+        },
+        {
+          "symbol": "LT",
+          "exchange": "NSE",
+          "data": {
+            "ask": 4021.75,
+            "bid": 4021.7,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 4046.65,
+            "low": 3973.3,
+            "ltp": 4021.7,
+            "open": 4004.1,
+            "prev_close": 3996.9,
+            "volume": 3184620,
+            "oi": 0
+          }
+        },
+        {
+          "symbol": "ITC",
+          "exchange": "NSE",
+          "data": {
+            "ask": 406.2,
+            "bid": 406.15,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 408.65,
+            "low": 401.25,
+            "ltp": 406.15,
+            "open": 404.35,
+            "prev_close": 403.65,
+            "volume": 3184620,
+            "oi": 0
+          }
+        },
+        {
+          "symbol": "BHARTIARTL",
+          "exchange": "NSE",
+          "data": {
+            "ask": 2093.6,
+            "bid": 2093.55,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 2106.55,
+            "low": 2068.35,
+            "ltp": 2093.55,
+            "open": 2084.4,
+            "prev_close": 2080.65,
+            "volume": 3184620,
+            "oi": 0
+          }
+        },
+        {
+          "symbol": "AXISBANK",
+          "exchange": "NSE",
+          "data": {
+            "ask": 1271.95,
+            "bid": 1271.9,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 1279.8,
+            "low": 1256.6,
+            "ltp": 1271.9,
+            "open": 1266.35,
+            "prev_close": 1264.05,
+            "volume": 3184620,
+            "oi": 0
+          }
+        },
+        {
+          "symbol": "KOTAKBANK",
+          "exchange": "NSE",
+          "data": {
+            "ask": 2150.05,
+            "bid": 2150,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 2163.35,
+            "low": 2124.15,
+            "ltp": 2150,
+            "open": 2140.6,
+            "prev_close": 2136.75,
+            "volume": 3184620,
+            "oi": 0
+          }
+        },
+        {
+          "symbol": "MARUTI",
+          "exchange": "NSE",
+          "data": {
+            "ask": 16218.5,
+            "bid": 16218.45,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 16319,
+            "low": 16023.4,
+            "ltp": 16218.45,
+            "open": 16147.55,
+            "prev_close": 16118.5,
+            "volume": 3184620,
+            "oi": 0
+          }
+        },
+        {
+          "symbol": "ASIANPAINT",
+          "exchange": "NSE",
+          "data": {
+            "ask": 2846.15,
+            "bid": 2846.1,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 2863.75,
+            "low": 2811.85,
+            "ltp": 2846.1,
+            "open": 2833.65,
+            "prev_close": 2828.55,
+            "volume": 3184620,
+            "oi": 0
+          }
+        },
+        {
+          "symbol": "SUNPHARMA",
+          "exchange": "BSE",
+          "data": {
+            "ask": 1792.45,
+            "bid": 1792.4,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 1803.5,
+            "low": 1770.85,
+            "ltp": 1792.4,
+            "open": 1784.55,
+            "prev_close": 1781.35,
+            "volume": 3184620,
+            "oi": 0
+          }
+        },
+        {
+          "symbol": "TITAN",
+          "exchange": "NSE",
+          "data": {
+            "ask": 3884.3,
+            "bid": 3884.25,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 3908.35,
+            "low": 3837.5,
+            "ltp": 3884.25,
+            "open": 3867.25,
+            "prev_close": 3860.3,
+            "volume": 3184620,
+            "oi": 0
+          }
+        },
+        {
+          "symbol": "NTPC",
+          "exchange": "NSE",
+          "data": {
+            "ask": 331.85,
+            "bid": 331.8,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 333.85,
+            "low": 327.8,
+            "ltp": 331.8,
+            "open": 330.35,
+            "prev_close": 329.75,
+            "volume": 3184620,
+            "oi": 0
+          }
+        },
+        {
+          "symbol": "HINDUNILVR",
+          "exchange": "BSE",
+          "data": {
+            "ask": 2421.7,
+            "bid": 2421.65,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 2436.65,
+            "low": 2392.55,
+            "ltp": 2421.65,
+            "open": 2411.05,
+            "prev_close": 2406.75,
+            "volume": 3184620,
+            "oi": 0
+          }
+        },
+        {
+          "symbol": "BAJFINANCE",
+          "exchange": "NSE",
+          "data": {
+            "ask": 1021.4,
+            "bid": 1021.35,
+            "ask_qty": 1250,
+            "bid_qty": 875,
+            "high": 1027.7,
+            "low": 1009.05,
+            "ltp": 1021.35,
+            "open": 1016.9,
+            "prev_close": 1015.05,
+            "volume": 3184620,
+            "oi": 0
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624050CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 793.6,
+            "bid": 793.3,
+            "ask_qty": 520,
+            "bid_qty": 1625,
+            "high": 918.15,
+            "low": 641.7,
+            "ltp": 793.45,
+            "open": 762.3,
+            "prev_close": 733.95,
+            "volume": 6759415,
+            "oi": 593060
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624050PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 13.9,
+            "bid": 13.8,
+            "ask_qty": 910,
+            "bid_qty": 1040,
+            "high": 26.85,
+            "low": 11.75,
+            "ltp": 13.85,
+            "open": 17.5,
+            "prev_close": 23.5,
+            "volume": 7493915,
+            "oi": 1748110
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624100CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 746.35,
+            "bid": 746.05,
+            "ask_qty": 910,
+            "bid_qty": 2470,
+            "high": 807.4,
+            "low": 565.45,
+            "ltp": 746.2,
+            "open": 709.15,
+            "prev_close": 688.1,
+            "volume": 8823555,
+            "oi": 1072760
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624100PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 16.65,
+            "bid": 16.55,
+            "ask_qty": 1235,
+            "bid_qty": 2730,
+            "high": 30.45,
+            "low": 14.35,
+            "ltp": 16.6,
+            "open": 25.25,
+            "prev_close": 27.65,
+            "volume": 6751225,
+            "oi": 2317250
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624150CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 699.65,
+            "bid": 699.35,
+            "ask_qty": 1755,
+            "bid_qty": 910,
+            "high": 755.9,
+            "low": 554.2,
+            "ltp": 699.5,
+            "open": 649.7,
+            "prev_close": 642.9,
+            "volume": 10556910,
+            "oi": 854165
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624150PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 19.95,
+            "bid": 19.85,
+            "ask_qty": 2600,
+            "bid_qty": 2470,
+            "high": 35.4,
+            "low": 16,
+            "ltp": 19.9,
+            "open": 29.5,
+            "prev_close": 32.45,
+            "volume": 9788285,
+            "oi": 2308215
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624200CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 653.55,
+            "bid": 653.25,
+            "ask_qty": 1365,
+            "bid_qty": 1040,
+            "high": 759.1,
+            "low": 528.05,
+            "ltp": 653.4,
+            "open": 641.25,
+            "prev_close": 598.45,
+            "volume": 13217945,
+            "oi": 1175980
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624200PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 23.85,
+            "bid": 23.75,
+            "ask_qty": 1040,
+            "bid_qty": 2730,
+            "high": 43.9,
+            "low": 21.3,
+            "ltp": 23.8,
+            "open": 28.2,
+            "prev_close": 38,
+            "volume": 11471525,
+            "oi": 2955225
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624250CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 608.15,
+            "bid": 607.85,
+            "ask_qty": 1430,
+            "bid_qty": 390,
+            "high": 732.5,
+            "low": 467.1,
+            "ltp": 608,
+            "open": 638.9,
+            "prev_close": 554.9,
+            "volume": 17427800,
+            "oi": 1072045
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624250PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 28.45,
+            "bid": 28.35,
+            "ask_qty": 1365,
+            "bid_qty": 1365,
+            "high": 51.4,
+            "low": 23.45,
+            "ltp": 28.4,
+            "open": 41.85,
+            "prev_close": 44.45,
+            "volume": 15226705,
+            "oi": 2432170
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624300CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 563.55,
+            "bid": 563.25,
+            "ask_qty": 1560,
+            "bid_qty": 1040,
+            "high": 641.3,
+            "low": 445.8,
+            "ltp": 563.4,
+            "open": 578.4,
+            "prev_close": 512.3,
+            "volume": 17866940,
+            "oi": 1398280
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624300PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 33.85,
+            "bid": 33.75,
+            "ask_qty": 1560,
+            "bid_qty": 1820,
+            "high": 63.05,
+            "low": 26.95,
+            "ltp": 33.8,
+            "open": 50.05,
+            "prev_close": 51.85,
+            "volume": 17649970,
+            "oi": 3819010
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624350CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 519.9,
+            "bid": 519.6,
+            "ask_qty": 1430,
+            "bid_qty": 2080,
+            "high": 577.55,
+            "low": 385.15,
+            "ltp": 519.75,
+            "open": 455.7,
+            "prev_close": 470.8,
+            "volume": 29083860,
+            "oi": 1240330
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624350PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 40.2,
+            "bid": 40.1,
+            "ask_qty": 260,
+            "bid_qty": 2275,
+            "high": 65.4,
+            "low": 34.4,
+            "ltp": 40.15,
+            "open": 50.8,
+            "prev_close": 60.35,
+            "volume": 29107065,
+            "oi": 3770455
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624400CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 477.3,
+            "bid": 477,
+            "ask_qty": 715,
+            "bid_qty": 195,
+            "high": 558.55,
+            "low": 385.05,
+            "ltp": 477.15,
+            "open": 454.45,
+            "prev_close": 430.5,
+            "volume": 27467375,
+            "oi": 2058875
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624400PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 47.6,
+            "bid": 47.5,
+            "ask_qty": 2470,
+            "bid_qty": 2080,
+            "high": 84,
+            "low": 42.6,
+            "ltp": 47.55,
+            "open": 56.75,
+            "prev_close": 70.05,
+            "volume": 29157570,
+            "oi": 4614025
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624450CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 435.85,
+            "bid": 435.55,
+            "ask_qty": 1885,
+            "bid_qty": 1365,
+            "high": 488.5,
+            "low": 330.5,
+            "ltp": 435.7,
+            "open": 436.3,
+            "prev_close": 391.55,
+            "volume": 35907495,
+            "oi": 1295060
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624450PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 56.15,
+            "bid": 56.05,
+            "ask_qty": 1235,
+            "bid_qty": 2470,
+            "high": 92.7,
+            "low": 49,
+            "ltp": 56.1,
+            "open": 73.65,
+            "prev_close": 81.1,
+            "volume": 37235705,
+            "oi": 4611035
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624500CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 395.7,
+            "bid": 395.5,
+            "ask_qty": 2470,
+            "bid_qty": 260,
+            "high": 463.1,
+            "low": 298.3,
+            "ltp": 395.6,
+            "open": 411.4,
+            "prev_close": 354.1,
+            "volume": 57060510,
+            "oi": 3046810
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624550CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 357.1,
+            "bid": 356.9,
+            "ask_qty": 1950,
+            "bid_qty": 2665,
+            "high": 428.9,
+            "low": 255.3,
+            "ltp": 357,
+            "open": 338,
+            "prev_close": 318.25,
+            "volume": 54279485,
+            "oi": 2147860
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624550PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 77.45,
+            "bid": 77.35,
+            "ask_qty": 130,
+            "bid_qty": 455,
+            "high": 117.2,
+            "low": 64.8,
+            "ltp": 77.4,
+            "open": 83.95,
+            "prev_close": 107.8,
+            "volume": 54019355,
+            "oi": 5926505
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624600CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 320.1,
+            "bid": 319.9,
+            "ask_qty": 1040,
+            "bid_qty": 260,
+            "high": 357.15,
+            "low": 231.5,
+            "ltp": 320,
+            "open": 279.1,
+            "prev_close": 284.1,
+            "volume": 66667965,
+            "oi": 2822625
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624600PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 90.45,
+            "bid": 90.35,
+            "ask_qty": 1365,
+            "bid_qty": 1885,
+            "high": 141.2,
+            "low": 71.4,
+            "ltp": 90.4,
+            "open": 95.3,
+            "prev_close": 123.65,
+            "volume": 76326055,
+            "oi": 8027500
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624650CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 284.85,
+            "bid": 284.65,
+            "ask_qty": 1885,
+            "bid_qty": 1625,
+            "high": 323.75,
+            "low": 204.2,
+            "ltp": 284.75,
+            "open": 265.9,
+            "prev_close": 251.8,
+            "volume": 85193810,
+            "oi": 2123485
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624650PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 105.2,
+            "bid": 105.1,
+            "ask_qty": 2275,
+            "bid_qty": 650,
+            "high": 153.3,
+            "low": 89.25,
+            "ltp": 105.15,
+            "open": 109.1,
+            "prev_close": 141.35,
+            "volume": 78901420,
+            "oi": 5933915
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624700CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 251.55,
+            "bid": 251.35,
+            "ask_qty": 195,
+            "bid_qty": 2275,
+            "high": 294.85,
+            "low": 175.3,
+            "ltp": 251.45,
+            "open": 249,
+            "prev_close": 221.45,
+            "volume": 93495220,
+            "oi": 3357510
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624700PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 121.9,
+            "bid": 121.8,
+            "ask_qty": 2145,
+            "bid_qty": 1430,
+            "high": 186.7,
+            "low": 108.65,
+            "ltp": 121.85,
+            "open": 163.25,
+            "prev_close": 161,
+            "volume": 114639525,
+            "oi": 10883080
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624750CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 220.25,
+            "bid": 220.05,
+            "ask_qty": 1950,
+            "bid_qty": 2665,
+            "high": 241.1,
+            "low": 164.95,
+            "ltp": 220.15,
+            "open": 213.4,
+            "prev_close": 193.2,
+            "volume": 139120085,
+            "oi": 2598960
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624750PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 140.6,
+            "bid": 140.5,
+            "ask_qty": 2535,
+            "bid_qty": 260,
+            "high": 221.7,
+            "low": 126.05,
+            "ltp": 140.55,
+            "open": 181.85,
+            "prev_close": 182.75,
+            "volume": 137090005,
+            "oi": 9043970
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624850CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 165.3,
+            "bid": 165.1,
+            "ask_qty": 1170,
+            "bid_qty": 1105,
+            "high": 198.6,
+            "low": 113.7,
+            "ltp": 165.2,
+            "open": 139.25,
+            "prev_close": 144.1,
+            "volume": 139624875,
+            "oi": 7377305
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624850PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 185.7,
+            "bid": 185.5,
+            "ask_qty": 195,
+            "bid_qty": 585,
+            "high": 254.65,
+            "low": 152.4,
+            "ltp": 185.6,
+            "open": 184.55,
+            "prev_close": 233.65,
+            "volume": 127699325,
+            "oi": 2678065
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624900CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 143.1,
+            "bid": 143,
+            "ask_qty": 130,
+            "bid_qty": 1950,
+            "high": 173.9,
+            "low": 104.55,
+            "ltp": 143.05,
+            "open": 148.85,
+            "prev_close": 124.8,
+            "volume": 136424600,
+            "oi": 10242570
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624900PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 213.55,
+            "bid": 213.35,
+            "ask_qty": 1820,
+            "bid_qty": 455,
+            "high": 286.35,
+            "low": 166.85,
+            "ltp": 213.45,
+            "open": 226.95,
+            "prev_close": 264.35,
+            "volume": 117072085,
+            "oi": 3662685
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624950CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 123.2,
+            "bid": 123.1,
+            "ask_qty": 2145,
+            "bid_qty": 1365,
+            "high": 134.85,
+            "low": 88.2,
+            "ltp": 123.15,
+            "open": 113.6,
+            "prev_close": 107.5,
+            "volume": 75440495,
+            "oi": 6833775
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2624950PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 243.65,
+            "bid": 243.45,
+            "ask_qty": 1430,
+            "bid_qty": 2405,
+            "high": 359.2,
+            "low": 202,
+            "ltp": 243.55,
+            "open": 276.75,
+            "prev_close": 297.05,
+            "volume": 108083690,
+            "oi": 2157480
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2625000CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 105.4,
+            "bid": 105.3,
+            "ask_qty": 2145,
+            "bid_qty": 1950,
+            "high": 120.4,
+            "low": 81.35,
+            "ltp": 105.35,
+            "open": 101.2,
+            "prev_close": 92.1,
+            "volume": 71423495,
+            "oi": 12654980
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2625000PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 275.85,
+            "bid": 275.65,
+            "ask_qty": 2470,
+            "bid_qty": 1690,
+            "high": 377,
+            "low": 233.4,
+            "ltp": 275.75,
+            "open": 326.4,
+            "prev_close": 331.65,
+            "volume": 64063870,
+            "oi": 4436120
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2625050CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 89.7,
+            "bid": 89.6,
+            "ask_qty": 455,
+            "bid_qty": 1560,
+            "high": 109.25,
+            "low": 62.7,
+            "ltp": 89.65,
+            "open": 83.5,
+            "prev_close": 78.5,
+            "volume": 61299615,
+            "oi": 5177705
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2625050PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 310.15,
+            "bid": 309.95,
+            "ask_qty": 1820,
+            "bid_qty": 780,
+            "high": 445.1,
+            "low": 247.1,
+            "ltp": 310.05,
+            "open": 356.55,
+            "prev_close": 368.05,
+            "volume": 66819090,
+            "oi": 1637935
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2625100CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 75.85,
+            "bid": 75.75,
+            "ask_qty": 585,
+            "bid_qty": 2535,
+            "high": 87.7,
+            "low": 59.75,
+            "ltp": 75.8,
+            "open": 76.25,
+            "prev_close": 66.6,
+            "volume": 46059650,
+            "oi": 7206615
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2625100PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 346.3,
+            "bid": 346.1,
+            "ask_qty": 1625,
+            "bid_qty": 2145,
+            "high": 472.65,
+            "low": 307.2,
+            "ltp": 346.2,
+            "open": 397.2,
+            "prev_close": 406.15,
+            "volume": 44568875,
+            "oi": 2360930
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2625150CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 63.8,
+            "bid": 63.7,
+            "ask_qty": 2210,
+            "bid_qty": 780,
+            "high": 71.45,
+            "low": 50.55,
+            "ltp": 63.75,
+            "open": 62.05,
+            "prev_close": 56.2,
+            "volume": 42801785,
+            "oi": 4274725
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2625150PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 384.25,
+            "bid": 384.05,
+            "ask_qty": 650,
+            "bid_qty": 2535,
+            "high": 494.05,
+            "low": 343.5,
+            "ltp": 384.15,
+            "open": 394.7,
+            "prev_close": 445.75,
+            "volume": 39261365,
+            "oi": 1345045
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2625200PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 423.85,
+            "bid": 423.55,
+            "ask_qty": 1365,
+            "bid_qty": 2340,
+            "high": 555.05,
+            "low": 341.15,
+            "ltp": 423.7,
+            "open": 468.2,
+            "prev_close": 486.75,
+            "volume": 29476395,
+            "oi": 1599455
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2625250CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 44.35,
+            "bid": 44.25,
+            "ask_qty": 2015,
+            "bid_qty": 2145,
+            "high": 52.75,
+            "low": 35.1,
+            "ltp": 44.3,
+            "open": 44.25,
+            "prev_close": 39.45,
+            "volume": 26161395,
+            "oi": 3695380
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2625250PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 464.85,
+            "bid": 464.55,
+            "ask_qty": 260,
+            "bid_qty": 2470,
+            "high": 611.15,
+            "low": 395,
+            "ltp": 464.7,
+            "open": 536.65,
+            "prev_close": 529,
+            "volume": 25760280,
+            "oi": 1276080
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2625300CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 36.7,
+            "bid": 36.6,
+            "ask_qty": 390,
+            "bid_qty": 1690,
+            "high": 42.05,
+            "low": 25.75,
+            "ltp": 36.65,
+            "open": 35.7,
+            "prev_close": 32.8,
+            "volume": 23652395,
+            "oi": 4246905
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2625300PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 507.2,
+            "bid": 506.9,
+            "ask_qty": 390,
+            "bid_qty": 455,
+            "high": 621.2,
+            "low": 446.1,
+            "ltp": 507.05,
+            "open": 522.3,
+            "prev_close": 572.35,
+            "volume": 16491995,
+            "oi": 1337440
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2625350CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 30.2,
+            "bid": 30.1,
+            "ask_qty": 2665,
+            "bid_qty": 1885,
+            "high": 35.15,
+            "low": 23.3,
+            "ltp": 30.15,
+            "open": 30.95,
+            "prev_close": 27.2,
+            "volume": 17345510,
+            "oi": 2463175
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2625350PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 550.7,
+            "bid": 550.4,
+            "ask_qty": 975,
+            "bid_qty": 2470,
+            "high": 743.75,
+            "low": 481.05,
+            "ltp": 550.55,
+            "open": 595.65,
+            "prev_close": 616.75,
+            "volume": 15360345,
+            "oi": 939770
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2625400CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 24.75,
+            "bid": 24.65,
+            "ask_qty": 2600,
+            "bid_qty": 1950,
+            "high": 30.05,
+            "low": 18.5,
+            "ltp": 24.7,
+            "open": 23.4,
+            "prev_close": 22.4,
+            "volume": 10444785,
+            "oi": 3046225
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2625400PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 595.25,
+            "bid": 594.95,
+            "ask_qty": 2210,
+            "bid_qty": 325,
+            "high": 749.8,
+            "low": 511.35,
+            "ltp": 595.1,
+            "open": 653.9,
+            "prev_close": 661.95,
+            "volume": 13913380,
+            "oi": 1198730
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2625450CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 20.15,
+            "bid": 20.05,
+            "ask_qty": 2340,
+            "bid_qty": 845,
+            "high": 24.35,
+            "low": 15.35,
+            "ltp": 20.1,
+            "open": 19.9,
+            "prev_close": 18.45,
+            "volume": 9619285,
+            "oi": 2083120
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2625450PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 640.65,
+            "bid": 640.35,
+            "ask_qty": 650,
+            "bid_qty": 780,
+            "high": 863.1,
+            "low": 568.95,
+            "ltp": 640.5,
+            "open": 747.9,
+            "prev_close": 708,
+            "volume": 10163985,
+            "oi": 822770
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2625500CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 16.35,
+            "bid": 16.25,
+            "ask_qty": 1560,
+            "bid_qty": 1365,
+            "high": 18.15,
+            "low": 12.55,
+            "ltp": 16.3,
+            "open": 16.1,
+            "prev_close": 15.1,
+            "volume": 8915985,
+            "oi": 4252690
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2625500PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 686.85,
+            "bid": 686.55,
+            "ask_qty": 2340,
+            "bid_qty": 2340,
+            "high": 885.55,
+            "low": 596.2,
+            "ltp": 686.7,
+            "open": 711.75,
+            "prev_close": 754.65,
+            "volume": 6889025,
+            "oi": 1443130
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2625550CE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 13.2,
+            "bid": 13.1,
+            "ask_qty": 260,
+            "bid_qty": 2535,
+            "high": 15.85,
+            "low": 10.65,
+            "ltp": 13.15,
+            "open": 14.15,
+            "prev_close": 12.3,
+            "volume": 7177885,
+            "oi": 1692470
+          }
+        },
+        {
+          "symbol": "NIFTY15DEC2625550PE",
+          "exchange": "NFO",
+          "data": {
+            "ask": 733.7,
+            "bid": 733.4,
+            "ask_qty": 2145,
+            "bid_qty": 2210,
+            "high": 901.25,
+            "low": 636.75,
+            "ltp": 733.55,
+            "open": 817,
+            "prev_close": 801.85,
+            "volume": 7623850,
+            "oi": 661895
+          }
+        }
+      ]
+    }
+  },
+  "GET /api/websocket/config": {
+    "loaded": {
+      "status": "success",
+      "websocket_url": "ws://127.0.0.1:9/ws",
+      "is_secure": false,
+      "original_url": "ws://127.0.0.1:9/ws"
+    }
+  },
+  "GET /api/websocket/apikey": {
+    "loaded": {
+      "status": "success",
+      "api_key": "design-eval-fixture-key-not-a-secret"
+    }
+  }
+}
