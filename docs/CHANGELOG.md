@@ -8,6 +8,36 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent connectors: Auto-connect, and OpenAlgo's own published client
+
+- **Auto-connect: no one signs in.** A service that gives an app its own
+  access with a client ID and secret (the OAuth client credentials grant) can
+  be connected that way. Create the client at the service, choose Auto-connect
+  when you add the connector or on its Configuration tab, and enter the client
+  ID and secret. OpenAlgo gets access with them, tests the connector with that
+  access, and saves both only when it answers. When the access runs out,
+  OpenAlgo gets new access with the same client on its own. If the service
+  stops giving it access, the connector says so, and Reconnect asks again at
+  once. Replace client takes a new client ID and secret.
+- **The client's secret stays with its service.** OpenAlgo remembers which
+  service the client was created at and never sends the secret anywhere
+  else: if the connector later names another sign-in service, Reconnect asks
+  you to enter a client for that service on its Configuration tab. A
+  connector on Auto-connect takes no key header.
+- **Sign in as OpenAlgo's own client.** A service that identifies apps by a
+  client ID metadata document can sign you in as OpenAlgo's published client,
+  so you register nothing there. OpenAlgo publishes the document at
+  `/agent/mcp/oauth/client.json` only while `HOST_SERVER` is a public https
+  address, which the service can reach. The document names OpenAlgo and its
+  sign-in return address, and holds no secret. At such an address, OpenAlgo's
+  client (CIMD) is the OAuth client chosen by default for a service that takes
+  it; elsewhere it is listed but cannot be chosen, and says it needs OpenAlgo
+  at a public https address. Open OpenAlgo at that address to sign in this
+  way. Signing out keeps the choice for the next sign-in.
+- **A service with no browser sign-in** is offered Auto-connect when you add
+  it. A browser sign-in there, whether started or chosen on the Configuration
+  tab, is refused with a sentence that says to choose Auto-connect.
+
 ### Agent connectors: a page for each connector, and a permission for each tool
 
 - **Connectors have their own pages.** Agent settings, Connectors lists every
@@ -30,8 +60,9 @@ fix, live in [docs/releases](releases/).
   now on starts with the default on Allow.
 - **Adding a connector takes two steps and saves nothing that does not work.**
   You enter the address, OpenAlgo looks at it, and you choose how it signs in:
-  OAuth (automatic registration, or your own OAuth client), a key in a
-  header, or no sign-in. OpenAlgo tests it with exactly those settings
+  OAuth (OpenAlgo's published client, automatic registration, or your own
+  OAuth client), Auto-connect with a client ID and secret, a key in a header,
+  or no sign-in. OpenAlgo tests it with exactly those settings
   and saves it switched on only when it answers; a connector that signs in is
   saved once the sign-in finishes. Sign in when needed saves it now and asks
   for the sign-in the first time the agent needs it. The new connector's page
@@ -117,12 +148,14 @@ fix, live in [docs/releases](releases/).
   sign-in only when the server itself refuses a request, and never for a
   connector you saved with a key or token header such as `X-Api-Key` or
   `Authorization`.
-- **Not yet covered:** a server that identifies apps by a client ID metadata
-  document is refused with a sentence saying so; add its token as a header
-  instead. A server that only signs in apps registered with it in advance
-  takes your own OAuth client, created at the service. The sign-in returns to
-  the address in `HOST_SERVER` (or to OpenAlgo on this computer), so open
-  OpenAlgo at that address before pressing Sign in.
+- **Not yet covered:** OpenAlgo signs in as its own published client only
+  while `HOST_SERVER` is a public https address. Elsewhere, a server that
+  identifies apps only by a client ID metadata document takes your own OAuth
+  client or a token header, and says so. A server that only signs in apps
+  registered with it in advance takes your own OAuth client, created at the
+  service. The sign-in returns to the address in `HOST_SERVER` (or to
+  OpenAlgo on this computer), so open OpenAlgo at that address before
+  pressing Sign in.
 
 ### Agent: WhatsApp, Telegram and routines answer on the model you last picked
 
