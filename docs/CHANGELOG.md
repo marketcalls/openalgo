@@ -8,7 +8,7 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
-### Tests: a test run takes ports of its own
+### Tests: a test run keeps away from the OpenAlgo you have running
 
 For people working on OpenAlgo; nothing changes in the app.
 
@@ -19,6 +19,15 @@ For people working on OpenAlgo; nothing changes in the app.
   broker login no longer publishes a cache invalidation into the OpenAlgo you
   have running, which could drop that app's cached session, and with it the
   live feed, of a user with the same name.
+- **No connection to a running OpenAlgo.** For the whole session, a connection
+  to the app's ports on this computer (5000, 8765, 5555 and 5655, and any port
+  your shell names for it) is refused, whether it comes through a socket,
+  `requests`, `httpx`, asyncio or ZeroMQ. The test fails with its name and the
+  port even if it catches the error, and the run lists every refusal at the
+  end. A test that starts its own server on a free port is unaffected. The
+  option, Telegram alert, strategy editor and mstock scripts that post to
+  `127.0.0.1:5000` are no longer collected; run them directly against an
+  instance you mean them to reach.
 
 ### Agent: a scheduled routine can trade on its own
 

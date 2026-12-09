@@ -28,18 +28,62 @@ import dotenv
 dotenv.load_dotenv = lambda *args, **kwargs: False
 dotenv.main.load_dotenv = dotenv.load_dotenv
 
-# Every port and bus address on a fresh loopback port of this session's own.
+# Every port and bus address on a fresh loopback port of this session's own,
+# and no connection to the ports a running OpenAlgo holds.
 #
 # A running OpenAlgo's websocket proxy binds the ZeroMQ bus on ZMQ_PORT and
 # every publisher connects to it. A test that stores or revokes a broker login
 # publishes CACHE_INVALIDATE_* for its user, and on the default port that
 # reaches a developer's running app and drops the cached session of any user
-# with the same name. HOST_SERVER and FLASK_PORT name the running app itself.
-# Set before the first app import, since most of these are read at import, and
+# with the same name. HOST_SERVER and FLASK_PORT name the running app itself,
+# which holds the developer's broker session, so a test that posts to it
+# places real orders. The ports the starting environment names are read
+# before they are replaced, and the session's own never land on one. Set
+# before the first app import, since most of these are read at import, and
 # inherited by every child process a test starts.
-from utils.isolated_ports import isolate  # noqa: E402
+from live_app_guard import install, named_ports  # noqa: E402
 
-isolate()
+from utils.isolated_ports import DEFAULT_PORTS, isolate  # noqa: E402
+
+
+def _guard_the_running_app():
+    named = named_ports(os.environ)
+    own = isolate()
+    while {int(own[name]) for name in DEFAULT_PORTS} & named:
+        own = isolate()
+    return install(named)
+
+
+_live_app_guard = _guard_the_running_app()
+
+
+def _fail_on_refusal(report) -> None:
+    refused = _live_app_guard.take_unreported()
+    if refused and not report.failed:
+        report.outcome = "failed"
+        report.longrepr = "\n".join(refused)
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_make_collect_report(collector):
+    """A module that reached for a running OpenAlgo while it was imported fails, even if it caught the refusal."""
+    outcome = yield
+    _fail_on_refusal(outcome.get_result())
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    """A test that reached for a running OpenAlgo fails, even if it caught the refusal."""
+    outcome = yield
+    _fail_on_refusal(outcome.get_result())
+
+
+def pytest_terminal_summary(terminalreporter):
+    if _live_app_guard.refusals:
+        terminalreporter.section("connections refused to a running OpenAlgo")
+        for refusal in _live_app_guard.refusals:
+            terminalreporter.write_line(refusal)
+
 
 # Bind ``openalgo`` to the installed SDK before pytest sets up the repository
 # root. The root carries an ``__init__.py``, so pytest imports it as a package
@@ -151,7 +195,10 @@ def _free_the_broker_login_slot():
 # ordinary arguments rather than fixtures. The order scripts place real orders,
 # or switch analyzer mode, on the running instance with the operator's
 # OPENALGO_API_KEY, and the Telegram chart script writes a linked user, so a
-# pytest run must never start them.
+# pytest run must never start them. The option, Telegram alert and strategy
+# editor scripts post to the running instance at 127.0.0.1:5000, and the mstock
+# script places orders there whenever OPENALGO_API_KEY is set; the guard above
+# refuses each of those connections.
 #
 # Keep the scripts runnable directly while preventing collection from starting
 # external services or misclassifying their function parameters as fixtures.
@@ -159,7 +206,14 @@ collect_ignore = [
     "test_all_order_types_execution.py",
     "test_analyzer_toggle_restriction.py",
     "test_bot_web.py",
+    "test_mstock.py",
+    "test_multi_option_greeks_api.py",
+    "test_option_greeks_api.py",
+    "test_option_symbol_api.py",
     "test_options_multiorder_api.py",
+    "test_options_order_api.py",
+    "test_python_editor.py",
+    "test_telegram_alert_api.py",
     "test_telegram_charts.py",
     "test_websocket.py",
     "test_websocket_service.py",

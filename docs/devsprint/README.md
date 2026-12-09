@@ -324,7 +324,7 @@ The wider CI-safe set, if you want to be thorough:
 
 ```bash
 uv run pytest test/test_log_location.py test/test_navigation_update.py \
-  test/test_python_editor.py test/test_rate_limits_simple.py \
+  test/test_rate_limits_simple.py \
   test/test_logout_csrf.py test/test_auth_logout.py \
   test/test_auth_resume.py test/test_auth_upsert_multisession.py \
   test/sandbox/test_execution_backlog.py test/test_event_bus_bounded.py -v

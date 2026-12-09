@@ -1227,8 +1227,10 @@ an extracted function, one shared helper.
   network is skipped unless explicitly enabled.
 - Tests never reach an OpenAlgo running on the same computer. `test/conftest.py`
   puts every port and bus address on loopback ports of the session's own
-  (`utils/isolated_ports.py`); a test that starts a server of its own binds a
-  free loopback port (`free_ports`), never a default one.
+  (`utils/isolated_ports.py`) and refuses every connection to the app's ports
+  on this computer (`test/live_app_guard.py`); a test that starts a server of
+  its own binds a free loopback port (`free_ports`), never a default one. A
+  script that talks to a running instance goes into `collect_ignore`.
 - A test's name states the behaviour it checks
   (`test_order_refused_when_market_closed`), not the function it calls.
 
