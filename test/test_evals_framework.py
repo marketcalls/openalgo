@@ -9,6 +9,7 @@ import subprocess
 import sys
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -393,7 +394,7 @@ class TestStaging:
             "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
         )
         session = scoped_session(sessionmaker(bind=engine))
-        base = declarative_base()
+        base: Any = declarative_base()
         base.query = session.query_property()
 
         class Row(base):
