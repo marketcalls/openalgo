@@ -1,1 +1,224 @@
-[]
+[
+  {
+    "id": "stale-fill.auth-token",
+    "run": "evals.cache.stale_fill:probe",
+    "probe": "auth-token",
+    "cache": "database/auth_db.py:auth_cache",
+    "bug_class": "stale-cache-after-change",
+    "why": "A re-login that lands while a token read is in flight must not leave the superseded broker token cached: every order after it would carry a dead token.",
+    "issues": [
+      851,
+      431
+    ]
+  },
+  {
+    "id": "stale-fill.api-key-token",
+    "run": "evals.cache.stale_fill:probe",
+    "probe": "api-key-token",
+    "cache": "database/auth_db.py:auth_cache",
+    "bug_class": "stale-cache-after-change",
+    "why": "The API-key path to the broker token (every /api/v1 order) must not cache the token a re-login replaced while it read.",
+    "issues": [
+      851
+    ]
+  },
+  {
+    "id": "stale-fill.feed-token",
+    "run": "evals.cache.stale_fill:probe",
+    "probe": "feed-token",
+    "cache": "database/auth_db.py:feed_token_cache",
+    "bug_class": "stale-cache-after-change",
+    "why": "The feed token read while a re-login lands must not be cached over the new one, or the market data feed fails with the old token.",
+    "issues": [
+      765
+    ]
+  },
+  {
+    "id": "stale-fill.broker-name",
+    "run": "evals.cache.stale_fill:probe",
+    "probe": "broker-name",
+    "cache": "database/auth_db.py:broker_cache",
+    "bug_class": "stale-cache-after-change",
+    "why": "A broker switch landing during a broker-name read must not leave the old broker cached: orders would be routed to the wrong broker module.",
+    "issues": [
+      851
+    ]
+  },
+  {
+    "id": "stale-fill.verified-api-key",
+    "run": "evals.cache.stale_fill:probe",
+    "probe": "verified-api-key",
+    "cache": "database/auth_db.py:verified_api_key_cache",
+    "bug_class": "stale-cache-after-change",
+    "why": "A key verified while it is being rotated must not be cached as valid after the rotation: the rotated key must stop working at once."
+  },
+  {
+    "id": "stale-fill.invalid-api-key",
+    "run": "evals.cache.stale_fill:probe",
+    "probe": "invalid-api-key",
+    "cache": "database/auth_db.py:invalid_api_key_cache",
+    "bug_class": "stale-cache-after-change",
+    "why": "A new key checked just before it is stored must not be cached as invalid after it is stored, or the trader's new key is refused for five minutes."
+  },
+  {
+    "id": "stale-fill.order-mode",
+    "run": "evals.cache.stale_fill:probe",
+    "probe": "order-mode",
+    "cache": "database/auth_db.py:order_mode_cache",
+    "bug_class": "stale-cache-after-change",
+    "why": "A switch to semi-auto landing during an order-mode read must not be undone: orders would skip the Action Center."
+  },
+  {
+    "id": "stale-fill.session-revocation",
+    "run": "evals.cache.stale_fill:probe",
+    "probe": "session-revocation",
+    "cache": "database/auth_db.py:_session_revocation_cache",
+    "bug_class": "stale-cache-after-change",
+    "why": "Ending every session must not be undone by a revocation read in flight: a stolen cookie would keep working for the TTL."
+  },
+  {
+    "id": "stale-fill.analyzer-mode",
+    "run": "evals.cache.stale_fill:probe",
+    "probe": "analyzer-mode",
+    "cache": "database/settings_db.py:_settings_cache",
+    "bug_class": "stale-cache-after-change",
+    "why": "Turning analyzer mode on during a mode read must not be undone: live orders would reach the broker while the trader believes they are simulated."
+  },
+  {
+    "id": "stale-fill.password",
+    "run": "evals.cache.stale_fill:probe",
+    "probe": "password",
+    "cache": "database/user_db.py:username_cache",
+    "bug_class": "stale-cache-after-change",
+    "why": "A password change must end the old password at once, including for a login read in flight."
+  },
+  {
+    "id": "stale-fill.ip-ban",
+    "run": "evals.cache.stale_fill:probe",
+    "probe": "ip-ban",
+    "cache": "database/traffic_db.py:_ip_ban_cache",
+    "bug_class": "stale-cache-after-change",
+    "why": "A ban landing during a ban check must not be undone by caching 'not banned' over it."
+  },
+  {
+    "id": "stale-fill.agent-settings",
+    "run": "evals.cache.stale_fill:probe",
+    "probe": "agent-settings",
+    "cache": "services/agent/settings.py:_settings_cache",
+    "bug_class": "stale-cache-after-change",
+    "why": "Lowering the Agent's monthly spend limit during a settings read must not be undone by caching the old snapshot."
+  },
+  {
+    "id": "invalidation.delivered-from-first-publish",
+    "run": "evals.cache.events:delivered",
+    "count": 11,
+    "issues": [
+      1374,
+      765
+    ],
+    "bug_class": "stale-cache-after-change",
+    "why": "A Flask process that has just started must reach the proxy with its first invalidation and every one after it, or the proxy keeps a dead session."
+  },
+  {
+    "id": "invalidation.delivered-after-proxy-restart",
+    "run": "evals.cache.events:delivered",
+    "count": 11,
+    "restart": true,
+    "issues": [
+      1374,
+      765
+    ],
+    "bug_class": "stale-cache-after-change",
+    "why": "No invalidation may be lost when the websocket proxy restarts: the next re-login must still reach it."
+  },
+  {
+    "id": "invalidation.logout",
+    "run": "evals.cache.events:event",
+    "event": "logout",
+    "bug_class": "stale-cache-after-change",
+    "why": "After a logout no process may hand out the broker token: not Flask, not the proxy.",
+    "issues": [
+      431,
+      765
+    ]
+  },
+  {
+    "id": "invalidation.relogin",
+    "run": "evals.cache.events:event",
+    "event": "relogin",
+    "bug_class": "stale-cache-after-change",
+    "why": "After a re-login every reader in Flask and in the proxy answers the new broker token.",
+    "issues": [
+      851,
+      765
+    ]
+  },
+  {
+    "id": "invalidation.rollover",
+    "run": "evals.cache.events:event",
+    "event": "rollover",
+    "bug_class": "stale-cache-after-change",
+    "why": "After the daily rollover revokes the session, no process may hand out yesterday's token.",
+    "issues": [
+      431,
+      765
+    ]
+  },
+  {
+    "id": "invalidation.analyzer-mode",
+    "run": "evals.cache.events:event",
+    "event": "analyzer-mode",
+    "bug_class": "stale-cache-after-change",
+    "why": "Turning analyzer mode on is seen by the next read, or orders reach the broker the trader thinks is simulated."
+  },
+  {
+    "id": "invalidation.order-mode",
+    "run": "evals.cache.events:event",
+    "event": "order-mode",
+    "bug_class": "stale-cache-after-change",
+    "why": "A switch to semi-auto is seen by the next order, or it skips the Action Center."
+  },
+  {
+    "id": "invalidation.api-key-rotation",
+    "run": "evals.cache.events:event",
+    "event": "api-key-rotation",
+    "bug_class": "stale-cache-after-change",
+    "why": "A rotated API key stops working at once in every process, the websocket proxy included.",
+    "issues": [
+      765
+    ]
+  },
+  {
+    "id": "invalidation.password-change",
+    "run": "evals.cache.events:event",
+    "event": "password-change",
+    "bug_class": "stale-cache-after-change",
+    "why": "A changed password stops working at once."
+  },
+  {
+    "id": "invalidation.second-device",
+    "run": "evals.cache.events:event",
+    "event": "second-device",
+    "bug_class": "stale-cache-after-change",
+    "why": "A second device signing in to the same broker session clears no live feed: the shared feed is never torn down and nothing is published.",
+    "issues": [
+      2533
+    ]
+  },
+  {
+    "id": "invalidation.publishes",
+    "run": "evals.cache.events:publishes",
+    "silent": [
+      "analyzer-mode",
+      "order-mode",
+      "password-change",
+      "second-device"
+    ],
+    "issues": [
+      765,
+      1374
+    ],
+    "bug_class": "stale-cache-after-change",
+    "why": "Lists the events that publish nothing over ZeroMQ; only those whose change no other process holds may stay silent."
+  }
+]
