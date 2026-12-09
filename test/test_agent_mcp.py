@@ -30,6 +30,7 @@ from typing import Any
 
 import httpx
 import pytest
+from agent_connector_fakes import connector
 
 from services.agent import prompts
 from services.agent.mcp import client as mcp_client
@@ -1485,22 +1486,11 @@ class TestThePrompt:
     def test_a_run_that_cannot_ask_for_approval_is_told_not_to_call_such_tools(
         self, monkeypatch, approvals
     ):
-        from types import SimpleNamespace
-
         from services.agent.mcp import prompt
 
-        spec = SimpleNamespace(
-            key="custom_desk",
-            title="Desk",
-            use_for="desk data",
-            description="",
-            caveats="",
-            provider="",
-        )
+        desk = connector("custom_desk", asks_approval=True, title="Desk")
         monkeypatch.setattr(
-            prompt,
-            "connectors_for_surface",
-            lambda _surface, _allowed=None: (SimpleNamespace(spec=spec, asks_approval=True),),
+            prompt, "connectors_for_surface", lambda _surface, _allowed=None: (desk,)
         )
 
         body = mcp_prompt_section(SURFACE_CHAT, approvals=approvals).body

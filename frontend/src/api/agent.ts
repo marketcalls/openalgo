@@ -1799,6 +1799,8 @@ export interface InboxLine {
   text: string
   created_at: string
   read_at: string | null
+  /** An OpenAlgo page the line points to, such as a connector that needs a sign-in; else null. */
+  link?: string | null
 }
 
 export interface InboxView {

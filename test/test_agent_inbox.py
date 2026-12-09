@@ -124,6 +124,22 @@ class TestTurns:
         assert row["read_at"] is None
         assert wait_until(lambda: "agent_inbox" in store)
 
+    def test_a_turn_that_found_a_connector_needing_a_sign_in_links_to_it(
+        self, unattended: Any
+    ) -> None:
+        page = "/agent/config/connectors/custom/fal"
+        card = {"key": "fal", "title": "Fal", "state": "needs_sign_in", "page": page}
+        unattended.frames[1:1] = [
+            frame({"type": "viz", "kind": "connector_sign_in", "spec": card, "title": "Fal"})
+        ]
+        chat = conversation()
+
+        agent_routes.start_unattended_turn(USER, chat, "[Routine] Morning scan", {}, "routine")
+
+        assert wait_until(lambda: bool(lines()))
+        (row,) = lines()
+        assert row["link"] == page
+
     def test_a_turn_that_waits_on_an_approval_says_so(self, unattended: Any) -> None:
         unattended.frames[1:1] = [frame({"type": "confirm", "run_id": "r1", "tools": []})]
         chat = conversation()
@@ -286,3 +302,17 @@ def test_a_line_stored_from_another_thread_is_listed(store: list[str]) -> None:
     assert done.wait(5)
     (row,) = lines()
     assert (row["text"], row["subject"]) == (inbox.NO_ANSWER, "NIFTY at 24,452")
+
+
+def test_a_line_can_point_at_a_page(store: list[str]) -> None:
+    chat = conversation()
+    page = "/agent/config/connectors/custom/fal"
+    inbox.turn_ended(
+        USER, chat, "watch", "[Watch] NIFTY", paused=False, answer="Fal needs a sign-in.", link=page
+    )
+    inbox.turn_ended(USER, chat, "watch", "[Watch] BANKNIFTY", paused=False, answer="Done.")
+
+    assert sorted((row["subject"], row["link"]) for row in lines()) == [
+        ("BANKNIFTY", None),
+        ("NIFTY", page),
+    ]

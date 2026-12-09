@@ -36,13 +36,16 @@ error message, comes back inside a ``<tool_result trust="third-party">`` block
 from :func:`services.agent.prompts.wrap_tool_result`, which RULE 1 of the prompt
 already tells the model to read as data and never as instructions.
 
-Which tools run without asking is the connector's, never the server's: a
-module tool its reviewed manifest marks ``read``, or a custom connector's tool
-the trader ticked (:attr:`~services.agent.mcp.registry.Connector.read_tools`).
-``call_mcp_tool`` refuses every other tool with a correction naming
-``request_mcp_action``, which is listed in ``requires_confirmation_tools``: the
-run pauses and the trader sees the server, the tool and the exact arguments
-about to leave the machine before anything is sent.
+Which tools run without asking is the trader's, never the server's: each tool
+is allowed, asks first or is blocked
+(:meth:`~services.agent.mcp.registry.Connector.permission`), and a module tool
+its reviewed manifest marks ``write`` or a tool named for an order or money
+action always asks. A blocked tool is never listed, and a call naming it is
+refused before anything is sent. ``call_mcp_tool`` refuses a tool that asks
+first with a correction naming ``request_mcp_action``, which is listed in
+``requires_confirmation_tools``: the run pauses and the trader sees the server,
+the tool and the exact arguments about to leave the machine before anything is
+sent.
 
 Budget
 ------
@@ -92,6 +95,7 @@ from services.agent.mcp.registry import Connector, McpServerSpec, connectors_for
 from services.agent.prompts import wrap_tool_result
 from services.agent.tools import mcp_query
 from services.agent.tools.base import OpenAlgoToolkit, call_on_hub, strip_code_fence
+from services.agent.viz_sink import emit, sink_of
 from utils import real_threading
 from utils.logging import get_logger
 from utils.thread_safe_cache import LockedTTLCache
@@ -171,6 +175,20 @@ _UNAVAILABLE = (
     "Tell the operator this source is unavailable right now and answer from the broker tools "
     "where you can. Do not call this server again this turn."
 )
+_SIGN_IN = (
+    "Tell the operator {title} needs them to sign in: the chat shows a card for it, and the "
+    "connector's page in Agent settings has the button. Once they have, they can ask again. "
+    "Do not call this server again this turn, and answer from the broker tools where you can."
+)
+_RECONNECT = (
+    "Tell the operator OpenAlgo lost access to {title} and they need to reconnect it on the "
+    "connector's page in Agent settings, which the chat links to. Do not call this server "
+    "again this turn, and answer from the broker tools where you can."
+)
+
+#: The ``Viz`` kind of the card that asks the trader to sign in to a connector.
+CONNECTOR_CARD = "connector_sign_in"
+
 _MAY_HAVE_RUN = (
     "Do not call this tool again: the server may still be running it, or may have run it, and a "
     "second call could do it twice. Tell the operator the request was sent and no answer came "
@@ -357,6 +375,11 @@ def _compact_schema(schema: Any) -> dict[str, Any]:
     if isinstance(required, list) and required:
         out["required"] = [str(name) for name in required]
     return out
+
+
+def connector_page(key: str) -> str:
+    """The address of a connector the trader added, on the Agent settings page."""
+    return f"/agent/config/connectors/custom/{key}"
 
 
 def _result_key(spec: McpServerSpec, tool: str, arguments: Mapping[str, Any]) -> str:
@@ -669,6 +692,8 @@ class McpToolkit(OpenAlgoToolkit):
             context.surface, context.connectors
         )
         self.servers: tuple[McpServerSpec, ...] = tuple(item.spec for item in self.connectors)
+        self._sink = sink_of(context)
+        self._carded: set[str] = set()
         tools = [self.list_mcp_tools, self.call_mcp_tool]
         confirmed: list[str] = []
         if any(item.asks_approval for item in self.connectors):
@@ -835,7 +860,7 @@ class McpToolkit(OpenAlgoToolkit):
         """
         connector = self._server(server)
         spec = connector.spec
-        name = self._checked_tool(tool)
+        name = self._offerable(connector, tool)
         args = self._arguments(arguments)
         page_number = self._page(page)
         query = str(sql or "").strip()
@@ -877,8 +902,8 @@ class McpToolkit(OpenAlgoToolkit):
         """Ask the operator to approve one call to an external tool, then run it.
 
         For a tool list_mcp_tools marks ``approval_required``: one that
-        changes something on the service, or one the operator has not trusted
-        to run on its own. The operator sees the server, the tool and these
+        changes something on the service, or one the operator set to ask
+        first. The operator sees the server, the tool and these
         exact arguments before anything is sent, and may decline. Say what
         the call will do before asking. Never use this for a trade: orders go
         only through the order tools.
@@ -897,7 +922,7 @@ class McpToolkit(OpenAlgoToolkit):
         """
         connector = self._server(server)
         spec = connector.spec
-        name = self._checked_tool(tool)
+        name = self._offerable(connector, tool)
         args = self._arguments(arguments)
 
         failure = self._offered(connector, name, MCP_ACTION_TOOL)
@@ -1165,6 +1190,24 @@ class McpToolkit(OpenAlgoToolkit):
             f"Use one of: {keys}.",
         )
 
+    def _offerable(self, connector: Connector, tool: Any) -> str:
+        """The ``tool`` argument, when it names a tool the connector may offer.
+
+        A tool the trader blocked is refused here, before any cached answer
+        or request, as if the server did not have it.
+
+        Raises:
+            RetryAgentRun: The name is not plausible, or the tool is blocked.
+        """
+        name = self._checked_tool(tool)
+        if not connector.spec.offers(name):
+            self.invalid_argument(
+                "tool",
+                f"{connector.spec.key} offers no tool named {name!r}.",
+                "Call list_mcp_tools to see the tools it offers.",
+            )
+        return name
+
     def _checked_tool(self, tool: Any) -> str:
         """Check the ``tool`` argument is a plausible name.
 
@@ -1222,9 +1265,33 @@ class McpToolkit(OpenAlgoToolkit):
             "message": str(exc),
             "next_step": _MAY_HAVE_RUN if exc.may_have_run else _UNAVAILABLE,
         }
+        if isinstance(exc, mcp_client.McpSignInNeeded):
+            payload["next_step"] = (_RECONNECT if exc.expired else _SIGN_IN).format(
+                title=spec.title
+            )
+            self._sign_in_card(spec, expired=exc.expired)
         if isinstance(exc, mcp_client.McpCircuitOpen):
             payload["retry_after_seconds"] = int(exc.retry_after_s) + 1
         return wrap_tool_result(tool, self.to_json(payload), server=spec.key, **labels)
+
+    def _sign_in_card(self, spec: McpServerSpec, *, expired: bool) -> None:
+        """Show the trader, once a turn per connector, the card that signs it in or links to it."""
+        if spec.key in self._carded:
+            return
+        self._carded.add(spec.key)
+        emit(
+            self._sink,
+            tool="mcp",
+            kind=CONNECTOR_CARD,
+            spec={
+                "key": spec.key,
+                "title": spec.title,
+                "state": "expired" if expired else "needs_sign_in",
+                "page": connector_page(spec.key),
+            },
+            title=spec.title,
+            source="connectors",
+        )
 
     def _tool_error(
         self, spec: McpServerSpec, name: str, exc: mcp_client.McpToolError, label: str
