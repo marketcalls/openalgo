@@ -55,10 +55,11 @@ ORDER = {
 }
 
 
-class Network:
-    """The pooled connection under _BrokerTransport: answers by the symbol sent."""
+class Network(httpx.HTTPTransport):
+    """The connection under the broker transport: answers by the symbol sent."""
 
     def __init__(self):
+        super().__init__()
         self.sent = []
 
     def handle_request(self, request):
@@ -73,13 +74,13 @@ class Network:
         return httpx.Response(200, json={"status": "success", "orderid": str(len(self.sent))})
 
 
-@pytest.fixture
-def network(monkeypatch):
-    fake = Network()
-    monkeypatch.setattr(
-        httpx.HTTPTransport, "handle_request", lambda self, request: fake.handle_request(request)
-    )
-    return fake
+class BrokerOverNetwork(_BrokerTransport, Network):
+    """The real broker transport, whose ``super().handle_request`` reaches Network, not a socket.
+
+    Only requests sent on this transport reach Network. Every other HTTP client
+    in the test process keeps the real connection, such as the telemetry POST
+    agno 3.0.5 sends from its own thread some time after another test's run.
+    """
 
 
 def broker(client, *, catches):
@@ -100,9 +101,10 @@ def broker(client, *, catches):
 
 
 @pytest.fixture(params=["raises", "catches"])
-def live(request, network, monkeypatch):
+def live(request, monkeypatch):
     """Every order service in live mode on one fake broker."""
-    client = httpx.Client(transport=_BrokerTransport())
+    network = BrokerOverNetwork()
+    client = httpx.Client(transport=network)
     request.addfinalizer(client.close)
     plugin = broker(client, catches=request.param == "catches")
     monkeypatch.setattr(bus, "publish", lambda event: None)

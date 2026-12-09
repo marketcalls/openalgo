@@ -43,10 +43,11 @@ BROKER_URL = "https://broker.example/orders"
 ServiceResult = tuple[bool, dict[str, Any], int]
 
 
-class Network:
-    """The pooled connection under the shared transport: no write is answered."""
+class Network(httpx.HTTPTransport):
+    """The connection under the broker transport: it counts each request and answers none."""
 
     def __init__(self) -> None:
+        super().__init__()
         self.writes = 0
         self.answer: Callable[[httpx.Request], httpx.Response] | None = None
 
@@ -55,6 +56,15 @@ class Network:
         if self.answer is None:
             raise httpx.ReadError("[WinError 10035]", request=request)
         return self.answer(request)
+
+
+class BrokerOverNetwork(_BrokerTransport, Network):
+    """The real broker transport, whose ``super().handle_request`` reaches Network, not a socket.
+
+    Only requests sent on this transport reach Network. Every other HTTP client
+    in the test process keeps the real connection, such as the telemetry POST
+    agno 3.0.5 sends from its own thread some time after another test's run.
+    """
 
 
 @dataclass
@@ -112,11 +122,8 @@ def desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Desk]:
         kill_switch_file=str(tmp_path / "kill-switch"),
     )
     guard = RiskGuard(session_id="chat", limits=limits)
-    network = Network()
-    monkeypatch.setattr(
-        httpx.HTTPTransport, "handle_request", lambda self, request: network.handle_request(request)
-    )
-    client = httpx.Client(transport=_BrokerTransport())
+    network = BrokerOverNetwork()
+    client = httpx.Client(transport=network)
     kit = orders_mod.OrdersToolkit.__new__(orders_mod.OrdersToolkit)
     kit.strategy = orders_mod.AGENT_STRATEGY
     kit.api_key = "k"
