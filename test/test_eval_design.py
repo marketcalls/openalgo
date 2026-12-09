@@ -206,7 +206,7 @@ class TestCatalogue:
 
 class TestJudge:
     def answer(self, value, **overrides):
-        scores = {dimension: value for dimension in judge.DIMENSIONS} | overrides
+        scores = dict.fromkeys(judge.DIMENSIONS, value) | overrides
         return json.dumps({"scores": scores, "notes": "fine"})
 
     def test_the_rubric_and_prompt_are_pinned(self):
