@@ -454,3 +454,66 @@ class TestScratchWorldFolders:
             check=True,
         )
         assert Path(finished.stdout.strip().splitlines()[-1]) == (world / "oauth-keys").resolve()
+
+
+def _world_facts(out: str, port: str) -> None:
+    """A child's target: what it sees of the world, then a port held until it is stopped."""
+    import os
+    import socket
+    import time
+
+    try:
+        socket.create_connection(("203.0.113.9", 80), timeout=1).close()
+        outside = "open"
+    except OSError as exc:
+        outside = str(exc)
+    import dotenv
+
+    facts = {
+        "database": os.environ.get("DATABASE_URL"),
+        "pepper": os.environ.get("API_KEY_PEPPER"),
+        "outside": outside,
+        "dotenv_loads": bool(dotenv.load_dotenv()),
+    }
+    Path(out).write_text(json.dumps(facts), encoding="utf-8")
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", int(port)))
+    listener.listen()
+    while True:
+        time.sleep(0.2)
+
+
+def _free_port() -> int:
+    import socket
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+
+
+class TestChildWorld:
+    def test_a_child_shares_the_world_and_has_no_network_or_dotenv(self, tmp_path, monkeypatch):
+        from evals.common.child import child_world
+
+        monkeypatch.setenv("DATABASE_URL", f"sqlite:///{(tmp_path / 'shared.db').as_posix()}")
+        monkeypatch.setenv("API_KEY_PEPPER", "p" * 64)
+        out, port = tmp_path / "facts.json", _free_port()
+        target = "test.test_evals_framework:_world_facts"
+        with child_world(
+            target, tmp_path, name="facts", args=(str(out), str(port)), port=port
+        ) as child:
+            assert child.running()
+            facts = json.loads(out.read_text(encoding="utf-8"))
+        assert not child.running()
+        assert facts["database"].endswith("shared.db") and facts["pepper"] == "p" * 64
+        assert "the network is closed" in facts["outside"]
+        assert facts["dotenv_loads"] is False
+
+    def test_a_child_that_exits_before_its_port_opens_is_a_failure_with_its_output(self, tmp_path):
+        from evals.common.child import ChildFailed, child_world
+
+        with pytest.raises(ChildFailed, match="No module named"):
+            with child_world(
+                "evals.no_such_module:run", tmp_path, name="broken", port=_free_port()
+            ):
+                pass
