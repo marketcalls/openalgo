@@ -317,6 +317,10 @@ def live_session(monkeypatch):
             lambda *_args, **_kwargs: ("broker-token", "fakebroker"),
             raising=False,
         )
+    # The scalping sender resolves the session through auth_db when it sends.
+    monkeypatch.setattr(
+        auth_db, "get_auth_token_broker", lambda *_args, **_kwargs: ("broker-token", "fakebroker")
+    )
     monkeypatch.setattr(order_router_service, "emit_from_any_thread", lambda *_a, **_k: None)
     monkeypatch.setattr(
         place_options_order_service,
@@ -596,22 +600,18 @@ STOP_BREACHING_TICK = {
 }
 
 
-def test_a_stop_loss_exit_refused_for_an_unreadable_mode_keeps_the_stop_for_the_next_tick(
+def test_a_stop_loss_exit_is_sent_even_when_the_order_mode_cannot_be_read(
     scalping_monitor, monkeypatch, sends
 ):
-    """A refused exit leaves the position open, so its stop stays and fires on the next tick."""
+    """A stop exit never waits on the Action Center, so the order mode is not consulted.
+
+    Refusing it would leave the position open with its stop still waiting for a
+    tick, which is the failure this exit exists to prevent.
+    """
     with monkeypatch.context() as locked:
         _fail_mode_reads(locked)
         scalping_monitor.monitor._on_tick(dict(STOP_BREACHING_TICK))
         assert scalping_monitor.exit_done.wait(10)
-
-    assert sends == []
-    assert scalping_monitor.key in scalping_monitor.monitor._states
-    assert scalping_monitor.deleted == []
-
-    scalping_monitor.exit_done.clear()
-    scalping_monitor.monitor._on_tick(dict(STOP_BREACHING_TICK))
-    assert scalping_monitor.exit_done.wait(10)
 
     assert [name for name, _args, _kwargs in sends] == ["placeorder"]
     assert scalping_monitor.key not in scalping_monitor.monitor._states
