@@ -97,6 +97,7 @@ __all__ = [
     "Attachment",
     "AttachmentError",
     "has_image",
+    "image_type",
     "images_for_run",
     "parse_attachments",
     "prompt_block",
@@ -339,6 +340,24 @@ def _clean_mime(value: Any) -> str:
     return _MIME_ALIASES.get(text, text)
 
 
+def image_type(data: bytes) -> str | None:
+    """The image type a file's first bytes show, from its signature alone.
+
+    Args:
+        data: The file, or at least its first twelve bytes.
+
+    Returns:
+        ``image/png``, ``image/jpeg``, ``image/gif`` or ``image/webp``, or None
+        when the bytes are none of them.
+    """
+    for signature, mime in _IMAGE_SIGNATURES:
+        if data.startswith(signature):
+            return mime
+    if len(data) >= 12 and data[:4] == _WEBP_HEAD and data[8:12] == _WEBP_TAG:
+        return "image/webp"
+    return None
+
+
 def _sniff(data: bytes) -> tuple[str, str]:
     """Decide what a file is from its bytes alone.
 
@@ -354,11 +373,9 @@ def _sniff(data: bytes) -> tuple[str, str]:
         AttachmentError: The bytes are neither an allowed image, a PDF, text nor
             a zip-based file, or they are an encrypted PDF.
     """
-    for signature, mime in _IMAGE_SIGNATURES:
-        if data.startswith(signature):
-            return "image", mime
-    if len(data) >= 12 and data[:4] == _WEBP_HEAD and data[8:12] == _WEBP_TAG:
-        return "image", "image/webp"
+    image = image_type(data)
+    if image is not None:
+        return "image", image
     if data.startswith(_PDF_SIGNATURE):
         if _PDF_ENCRYPTED in data:
             raise AttachmentError(

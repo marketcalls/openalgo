@@ -1160,7 +1160,7 @@ any other `permission_denied` is still one.
 | `reasoning` | `thinking_delta` | `item/reasoning/textDelta` | `agent_thought_chunk` |
 | `tool_start` | `assistant` `tool_use` block | `item/started` `mcpToolCall` | `tool_call` |
 | `tool_end` | `user` `tool_result` | `item/completed` `mcpToolCall` | `tool_call_update` completed or failed |
-| `viz` | written by the bridge through the run's viz sink | same | same |
+| `viz`, `ui`, `media` | written by the bridge through the run's viz sink, kept with the call that made them and sent after that call's `tool_end` | same | same |
 | `usage` | `result.usage` | `thread/tokenUsage/updated` | `usage_update` |
 | `error` | `result.is_error`; not signed in -> kind `config` with the sign-in command | `error` notification | JSON-RPC error, classified by the spec |
 | `done` | `result` (`stop`); killed -> `cancelled` | `turn/completed` | `session/prompt` result |

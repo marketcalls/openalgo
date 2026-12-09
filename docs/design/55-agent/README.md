@@ -849,6 +849,7 @@ We do not use `arun`. There is no asyncio anywhere in this module.
 | `tool_end` | `id`, `name`, `ok`, `result`, `duration` |
 | `reasoning` | `delta` |
 | `viz` | `kind`, `spec`, `title`, `source` (tool-built, see **Visualization**) |
+| `media` | `tool_id`, `items: [{id, kind, mime, alt, state, url, bytes, limit_bytes?}]` (a connector's images and videos, kept on this server; see **Media in an answer**) |
 | `ui` | `delta` (OpenUI Lang text, see below) |
 | `chart_command` | `commands: [...]` |
 | `confirm` | `run_id`, `session_id`, `requirements: [...]` |
@@ -1804,6 +1805,14 @@ An agent that loops is a cost and a risk, not merely a bug.
 
 - Markdown only, with no raw-HTML plugin. Nothing the model emits is trusted as
   markup.
+- A markdown image renders nothing (`img: () => null` in `Message.tsx`). An
+  image address in the model's text is an exfiltration channel: injected text
+  steers the model to put a secret in an address the browser would fetch with
+  no click. The only images, videos and audio a chat shows are the ones a
+  connector's answer carried, kept on this server and loaded from
+  `/agent/api/media/...` (see **Media in an answer**). Nothing builds a `media`
+  frame but the connector toolkit, and `readMedia` in `lib/agent/media.ts`
+  admits no other address.
 - OpenUI Lang renders through a fixed component library. The model chooses among
   known components and cannot introduce new ones at runtime.
 - Generated code is displayed in a code block, never evaluated in the browser.
@@ -2425,6 +2434,79 @@ opt-in live check (`uv run python scripts/mcp_live_check.py --server <key>`):
 it initialises, lists and makes one read-only call per server through the same
 client, and is never run by the test suite. `test/test_agent_mcp.py` covers the
 client, breaker, caches, paging and wiring without the network.
+
+### Media in an answer
+
+A connector that makes images or video (fal's models, a chart service) answers
+with the media itself or an address for it. Before this, the model passed the
+address on as a bare link, and fal's own viewer tool is an MCP Apps UI tool the
+Agent cannot host. Now the chat shows the media inline.
+
+**Found in the answer, never in the model's words.** `mcp/client.py:call_tool`
+hands the raw result to `media_found.in_answer`: `image` and `audio` blocks with
+base64 data, a `resource` blob or `resource_link` with an image or video type,
+and https addresses in text items and `structuredContent` whose path ends in a
+known media extension. An address whose scheme, host and path appear in the
+call's own arguments is dropped, whatever its query, because those are the
+model's words echoed back. At most eight items per answer.
+
+**Kept on this server.** `McpToolkit._show_media` hands them to
+`media_store.keep` through `call_on_hub`, so the fetch runs on the hub, never on
+a request thread, and the agent's thread waits at most the answer's budget (90 s)
+plus a margin. Files go to `db/attachments/agent_media/<conversation id>/<id>.<ext>`
+with a `<id>.json` sidecar (type, size, description, a digest of the source so
+the same item is kept once per chat). Items go to the chat as a `media` frame on
+the run's viz sink, addressed to the call by `frames.for_call` in `stream.py`
+and both engine streams, and the model is told they are on screen and not to
+repeat their links. An engine's calls run on several bridge workers at once, so
+the bridge keeps every frame (chart, ui, media) with the worker, and so the
+call, that queued it, and holds each finished call's frames by tool and
+arguments. When Claude or Codex reports a call's result, the stream takes that
+call's frames alone; a call that finished first but is reported later keeps its
+own until then. `_TurnRecorder` keeps the items on the call's entry in
+`ag_message.tools` (at most 24 per turn), so a reload shows them with no new
+column. Deleting a conversation removes its folder.
+
+**The fetch is guarded** (`media_store.download`): https on port 443 only, every
+host resolved and every address checked public on every hop, the checked
+address being the one dialled (`page_reader.GuardedBackend`), at most three
+redirects, no cookie jar, no credential and none of the connector's headers,
+only `User-Agent` and `Accept`. The answer must be 200, uncompressed, with an
+image or video `Content-Type` of the kind named, and its first bytes must match
+it. Size caps: `AGENT_MEDIA_MAX_IMAGE_MB` (20, at most 50) and
+`AGENT_MEDIA_MAX_VIDEO_MB` (100, at most 500), checked on `Content-Length` and
+again while reading; an item over its cap is shown as too large. A deadline of
+45 s per item and 90 s per answer; at most 200 items per chat.
+
+**Served to the owner only.** `blueprints/agent_media.py`,
+`GET /agent/api/media/<conversation id>/<id>`, checks the session, looks the
+conversation up with the signed-in user's name (another user's chat is a 404,
+like a missing one), checks the id against the store's pattern before building
+a path, and sends the kept type with `nosniff`, `default-src 'none'; sandbox`,
+`Cross-Origin-Resource-Policy: same-origin` and private caching. Range requests
+work, so a video seeks; `?download=1` saves the file. The page's CSP is
+unchanged: `img-src` and `media-src` already allow `'self'`.
+
+**One origin only.** The chat loads each item from the server its requests go
+to: the path is checked against the media route first, then put after
+`API_BASE_URL` (`VITE_API_URL`, or empty on OpenAlgo's own pages) in
+`lib/agent/stream.ts`. The route stays `same-origin` on purpose: a trader's
+private media must not load on any other origin, a sibling subdomain or another
+port included. Running the Agent chat from a separate origin is not supported:
+`/agent/api` sends no CORS headers (`cors.py` covers `/api/*` only) and the
+default CSP allows `'self'` alone. Headless Chrome 149, with the page and the
+route on two `localhost` ports, blocks the media with
+`ERR_BLOCKED_BY_RESPONSE.NotSameOrigin`, as intended.
+
+**In the chat.** `MediaItems.tsx` shows an image as a preview that opens full
+size in a dialog, a video in a `<video controls preload="metadata">` player and
+audio in an `<audio>` player, each with its description (the call's prompt, else
+"Image from <connector>") and a Download link, plus loading, failed and too
+large states. They show under the answer and in the call's step. Telegram gets
+a photo (a file over 10 MB as a document), an animation, a video or an audio
+clip; WhatsApp gets an image, and a video or clip as a document, since its
+linked-device library sends no video. Both send at most four per answer, after
+the words.
 
 ## Visualization
 
@@ -3185,6 +3267,9 @@ which `services/whatsapp_bot_service.py` does).
   can answer on the page instead: either way, a run has one resume at a time
   (`stream.claim_resume`, given back when the resumed stream ends), so the
   second answer gets 409, and once resumed a run has nothing left to approve.
+- **Media**: the images and videos a connector made in the turn (see **Media
+  in an answer**) follow the answer, read back from the turn's own chat: at
+  most four, then a line saying the rest are in OpenAlgo.
 - **Commands**: `/bots` offers one button per bot (the built-in one first,
   archived ones left out), and the pressed bot gets the next message, in a new
   chat. `/new` starts a new chat with the same bot, and `/stop` stops the

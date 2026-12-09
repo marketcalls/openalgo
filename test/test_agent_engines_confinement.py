@@ -115,7 +115,7 @@ class StubBridge:
         tool = qualified[len(prefix) :]
         return tool if tool in self.tool_names else None
 
-    def take_frames(self) -> list[Any]:
+    def take_frames(self, tool: str, arguments: object) -> list[Any]:
         frames, self.frames = self.frames, []
         return frames
 
