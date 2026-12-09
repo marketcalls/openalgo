@@ -21,6 +21,32 @@ fix, live in [docs/releases](releases/).
   counted the orders a card repeated again, so it stopped after 4 and left
   the fifth for you. Each order now counts once.
 
+### Semi-Auto mode: an order is never sent because the mode could not be read
+
+- **An order mode OpenAlgo cannot read now refuses the order.** In Semi-Auto
+  mode every order from your API key waits in the Action Center for your
+  approval. When OpenAlgo could not read the mode (the database was busy or
+  failed, or the stored mode was missing or neither Auto nor Semi-Auto), it
+  took the account for Auto and sent the order straight to the broker. It now
+  refuses the request with "OpenAlgo could not read whether this account needs
+  your approval for orders, so nothing was sent. Try again in a moment.", HTTP
+  status 503. Nothing reaches the broker and nothing is queued, so sending it
+  again is safe. This covers placing, smart, basket, split, options, multi-leg
+  options and GTT orders, and modify, cancel, cancel all, close position,
+  modify GTT and cancel GTT. In analyzer mode modify, cancel and close still
+  run in the sandbox without reading the mode, as before.
+- **The API can no longer switch analyzer mode in Semi-Auto mode.** The check
+  looked the mode up by the wrong key, never found it, and let the switch
+  through. It now answers 403 with "Analyzer mode cannot be switched through
+  the API while Semi-Auto mode is on. Switch it yourself from the top bar in
+  OpenAlgo." A script or platform that switches analyzer mode through the API
+  on a Semi-Auto account stops working, as Semi-Auto mode always intended.
+- **A scalping stop whose exit is refused this way stays in place** and tries
+  the exit again on the next price that crosses it.
+- **Not changed:** in Semi-Auto mode a scalping stop's exit still waits in the
+  Action Center for your approval, and Strategy Module runs still send their
+  orders without it.
+
 ### API Key: Regenerate and the order mode change only your own account
 
 - **The account comes from your sign-in, never from the request.** Regenerate

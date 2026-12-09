@@ -265,10 +265,13 @@ Common status codes are:
 | 500 | Unhandled internal or broker error |
 | 502 | Place/smart order may have been sent but its broker response was lost; reconcile before retrying |
 | 501 | Active broker does not support the operation (for example live GTT) |
+| 503 | The account's order mode (Auto or Semi-Auto) could not be read; nothing was sent or queued |
 
 ### Order outcomes and retries
 
 A successful placement acknowledgement is not proof of a fill. Check the order book/status and trade book or order-update stream for execution. A transport failure after a write may mean the broker accepted the order: `/placeorder` and `/placesmartorder` return `502` with a message asking you to check the order book when the shared transport detects a lost response. Do not automatically resend that order. Basket and split calls report that message on the affected child result; inspect every child even when the batch request itself returns `200`.
+
+An order mode that cannot be read is refused before anything happens. Every order placement, modify, cancel, cancel-all, close-position and GTT request, and `/analyzer/toggle`, first reads whether the account is in Auto or Semi-Auto mode (in analyzer mode the modify, cancel and close requests skip that read). When the read fails, or the stored mode is neither, the request returns `503` with "OpenAlgo could not read whether this account needs your approval for orders, so nothing was sent. Try again in a moment." Nothing was sent to the broker or queued in the Action Center, so sending it again is safe.
 
 A gthread broker queue refusal is different: the request was refused before sending and returns `429`. The same status can also originate from a rate limiter or broker, so use the response message and endpoint context. No blanket retry guarantee or universal idempotency key is provided by this API.
 
