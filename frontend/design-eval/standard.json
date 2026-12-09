@@ -1,47 +1,191 @@
 {
-  "widths": [360, 390, 768, 1024, 1440, 1920],
+  "widths": [
+    360,
+    390,
+    768,
+    1024,
+    1440,
+    1920
+  ],
   "viewportHeight": 900,
   "touchMaxWidth": 767,
-  "typeScalePx": [12, 14, 16, 18, 24, 30],
-  "displaySizesPx": [36, 48],
-  "displayRoutes": ["/", "/faq", "/download", "/login", "/setup", "/reset-password"],
+  "typeScalePx": [
+    12,
+    14,
+    16,
+    18,
+    24,
+    30
+  ],
+  "displaySizesPx": [
+    36,
+    48
+  ],
+  "displayRoutes": [
+    "/",
+    "/faq",
+    "/download",
+    "/login",
+    "/setup",
+    "/reset-password"
+  ],
   "minFontPx": 12,
   "maxDistinctSizesPerView": 5,
-  "weights": [400, 500, 600],
-  "lineHeight": { "minRatio": 1, "maxRatio": 1.75, "proseMinRatio": 1.4 },
-  "fontFamilies": {
-    "sans": ["ui-sans-serif", "system-ui", "sans-serif"],
-    "mono": ["ui-monospace", "SFMono-Regular", "SF Mono", "Menlo", "Consolas", "monospace"]
+  "weights": [
+    400,
+    500,
+    600
+  ],
+  "lineHeight": {
+    "minRatio": 1,
+    "maxRatio": 1.75,
+    "proseMinRatio": 1.4
   },
-  "spacingPx": [0, 2, 4, 8, 12, 16, 20, 24, 32, 40, 48, 64, 80, 96, 128],
-  "radiiPx": [0, 4, 6, 8, 12],
-  "shadows": {
-    "none": [],
-    "xs": [[0, 1, 2, 0]],
-    "sm": [
-      [0, 1, 3, 0],
-      [0, 1, 2, -1]
+  "fontFamilies": {
+    "sans": [
+      "ui-sans-serif",
+      "system-ui",
+      "sans-serif"
     ],
-    "md": [
-      [0, 4, 6, -1],
-      [0, 2, 4, -2]
-    ],
-    "lg": [
-      [0, 10, 15, -3],
-      [0, 4, 6, -4]
+    "mono": [
+      "ui-monospace",
+      "SFMono-Regular",
+      "SF Mono",
+      "Menlo",
+      "Consolas",
+      "monospace"
     ]
   },
-  "zIndex": [0, 10, 20, 30, 40, 50],
-  "motionMs": { "min": 100, "max": 300 },
-  "targets": { "minPx": 24, "touchPrimaryPx": 44 },
-  "contrast": { "text": 4.5, "largeText": 3, "nonText": 3 },
-  "largeTextPx": { "regular": 24, "bold": 18.66 },
+  "spacingPx": [
+    0,
+    2,
+    4,
+    8,
+    12,
+    16,
+    20,
+    24,
+    32,
+    40,
+    48,
+    64,
+    80,
+    96,
+    128
+  ],
+  "radiiPx": [
+    0,
+    4,
+    6,
+    8,
+    12
+  ],
+  "shadows": {
+    "none": [],
+    "xs": [
+      [
+        0,
+        1,
+        2,
+        0
+      ]
+    ],
+    "sm": [
+      [
+        0,
+        1,
+        3,
+        0
+      ],
+      [
+        0,
+        1,
+        2,
+        -1
+      ]
+    ],
+    "md": [
+      [
+        0,
+        4,
+        6,
+        -1
+      ],
+      [
+        0,
+        2,
+        4,
+        -2
+      ]
+    ],
+    "lg": [
+      [
+        0,
+        10,
+        15,
+        -3
+      ],
+      [
+        0,
+        4,
+        6,
+        -4
+      ]
+    ]
+  },
+  "zIndex": [
+    0,
+    10,
+    20,
+    30,
+    40,
+    50
+  ],
+  "motionMs": {
+    "min": 100,
+    "max": 300,
+    "reducedFadeMax": 150
+  },
+  "targets": {
+    "minPx": 24,
+    "touchPrimaryPx": 44
+  },
+  "contrast": {
+    "text": 4.5,
+    "largeText": 3,
+    "nonText": 3,
+    "focus": 3
+  },
+  "largeTextPx": {
+    "regular": 24,
+    "bold": 18.66,
+    "boldWeight": 600
+  },
   "proseMaxCh": 80,
   "density": {
-    "viewport": { "width": 1440, "height": 900 },
-    "minTableRowsVisible": 12,
-    "rowHeightPx": { "compact": 32, "default": 36, "max": 40 }
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "rowHeightPx": {
+      "compact": 32,
+      "default": 36,
+      "max": 40
+    }
   },
+  "iconSizesPx": [
+    16,
+    20,
+    24
+  ],
+  "tokenOpacities": [
+    1,
+    0.9,
+    0.5,
+    0.2,
+    0.1,
+    0.05
+  ],
   "semanticColours": [
     "background",
     "foreground",

@@ -122,7 +122,10 @@ function stripOpacity(value: string): string {
   return slash === -1 ? value : value.slice(0, slash)
 }
 
-function classifyColour(value: string, semantic: ReadonlySet<string>): Utility['colour'] | undefined {
+function classifyColour(
+  value: string,
+  semantic: ReadonlySet<string>
+): Utility['colour'] | undefined {
   const bare = stripOpacity(value)
   if (bare.startsWith('[')) {
     const inner = bare.slice(1, -1)
@@ -149,15 +152,21 @@ export function classifyUtility(token: string, semantic: ReadonlySet<string>): U
   const utility: Utility = { raw: token, base, variants, kind: 'other', arbitrary }
 
   const sizeMatch = /^text-(xs|sm|base|lg|xl|[2-9]xl)(?:\/.+)?$/.exec(base)
-  if (sizeMatch) return { ...utility, kind: 'fontSize', name: sizeMatch[1], px: FONT_SIZE_PX[sizeMatch[1]] }
+  if (sizeMatch)
+    return { ...utility, kind: 'fontSize', name: sizeMatch[1], px: FONT_SIZE_PX[sizeMatch[1]] }
   const arbitrarySize = /^text-\[(?:length:)?(\d+(?:\.\d+)?(?:px|rem|em))\]$/.exec(base)
-  if (arbitrarySize) return { ...utility, kind: 'fontSize', name: base, px: lengthPx(arbitrarySize[1]) }
+  if (arbitrarySize)
+    return { ...utility, kind: 'fontSize', name: base, px: lengthPx(arbitrarySize[1]) }
 
-  const weight = /^font-(thin|extralight|light|normal|medium|semibold|bold|extrabold|black)$/.exec(base)
+  const weight = /^font-(thin|extralight|light|normal|medium|semibold|bold|extrabold|black)$/.exec(
+    base
+  )
   if (weight) return { ...utility, kind: 'fontWeight', name: weight[1], px: WEIGHTS[weight[1]] }
   const arbitraryWeight = /^font-\[(\d{3})\]$/.exec(base)
-  if (arbitraryWeight) return { ...utility, kind: 'fontWeight', name: base, px: Number(arbitraryWeight[1]) }
-  if (/^font-(sans|serif|mono|\[.+\])$/.test(base)) return { ...utility, kind: 'fontFamily', name: base }
+  if (arbitraryWeight)
+    return { ...utility, kind: 'fontWeight', name: base, px: Number(arbitraryWeight[1]) }
+  if (/^font-(sans|serif|mono|\[.+\])$/.test(base))
+    return { ...utility, kind: 'fontFamily', name: base }
 
   if (/^leading-(.+)$/.test(base)) return { ...utility, kind: 'lineHeight', name: base }
   if (base === 'tabular-nums') return { ...utility, kind: 'tabular', name: base }
@@ -167,7 +176,8 @@ export function classifyUtility(token: string, semantic: ReadonlySet<string>): U
     const value = spacing[2]
     if (value === 'auto' || value === 'reverse') return utility
     if (value === 'px') return { ...utility, kind: 'spacing', name: base, px: 1 }
-    if (/^\d+(\.\d+)?$/.test(value)) return { ...utility, kind: 'spacing', name: base, px: Number(value) * 4 }
+    if (/^\d+(\.\d+)?$/.test(value))
+      return { ...utility, kind: 'spacing', name: base, px: Number(value) * 4 }
     const bracket = /^\[(.+)\]$/.exec(value)
     if (bracket) return { ...utility, kind: 'spacing', name: base, px: lengthPx(bracket[1]) }
     return utility
@@ -185,7 +195,12 @@ export function classifyUtility(token: string, semantic: ReadonlySet<string>): U
   const z = /^-?z-(\d+|auto|\[.+\])$/.exec(base)
   if (z) {
     const value = z[1].replace(/[[\]]/g, '')
-    return { ...utility, kind: 'zIndex', name: base, px: value === 'auto' ? undefined : Number(value) }
+    return {
+      ...utility,
+      kind: 'zIndex',
+      name: base,
+      px: value === 'auto' ? undefined : Number(value),
+    }
   }
 
   if (/^(animate|transition|duration|ease|delay)(-.+)?$/.test(base)) {

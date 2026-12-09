@@ -21,7 +21,14 @@ export interface FileFacts {
   explicitSign: boolean
   inlineStyleProps: string[]
   imports: string[]
-  stateMarkers: { loading: boolean; empty: boolean; error: boolean; retry: boolean; toastError: boolean; readsData: boolean }
+  stateMarkers: {
+    loading: boolean
+    empty: boolean
+    error: boolean
+    retry: boolean
+    toastError: boolean
+    readsData: boolean
+  }
   tabularNums: boolean
   variantUses: { component: string; variant: string; size: string }[]
   text: string[]
@@ -35,23 +42,65 @@ interface Node {
 const HEX = /#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b/g
 const CLASS_TOKEN = /^[!-]?[a-z0-9@[\]_:/.%#()\-',=*&>~+]+$/i
 const SIGN_COLOUR = /\b(green|red|emerald|rose|profit|loss)\b|-(green|red|emerald|rose)-/
-const LOADING = /<Skeleton\b|<Loader2\b|<LoaderCircle\b|<PageLoader\b|animate-spin|animate-pulse|>\s*Loading/
-const EMPTY = /<EmptyState\b|\.length === 0|!\w+(\?)?\.length\b|>\s*No [a-zA-Z]|>\s*Nothing\b|['"`]No [a-z]+ [a-z]/
-const ERROR = /\bisError\b|\berror \?|\berror &&|\{error\}|variant="destructive"|role="alert"|<Alert\b|ErrorState|loadError/
+const LOADING =
+  /<Skeleton\b|<Loader2\b|<LoaderCircle\b|<PageLoader\b|animate-spin|animate-pulse|>\s*Loading/
+const EMPTY =
+  /<EmptyState\b|\.length === 0|!\w+(\?)?\.length\b|>\s*No [a-zA-Z]|>\s*Nothing\b|['"`]No [a-z]+ [a-z]/
+const ERROR =
+  /\bisError\b|\berror \?|\berror &&|\{error\}|variant="destructive"|role="alert"|<Alert\b|ErrorState|loadError/
 const RETRY = /\brefetch\(|>\s*Retry\b|>\s*Try again\b|['"]Try again|['"]Retry/
 const PNL_WORDS = /pnl|p&l|m2m|profit|realized|realised|netchange|\bchange\b|\bchg\b/i
-const READS_DATA = /\buseQuery\b|\bfetch\(|\baxios\b|\bapiClient\b|\bwebClient\b|Api\.\w+\(|\bapi\.(get|post)\(|from '@\/api\//
+const READS_DATA =
+  /\buseQuery\b|\bfetch\(|\baxios\b|\bapiClient\b|\bwebClient\b|Api\.\w+\(|\bapi\.(get|post)\(|from '@\/api\//
 const TOAST_ERROR = /toast\.error\(/
 const TABULAR = /\btabular-nums\b|\bmono-data\b|fontVariantNumeric/
 
-const VARIANT_COMPONENTS = new Set(['Button', 'Badge', 'Alert', 'Tabs', 'TabsList', 'Sheet', 'SheetContent', 'Dialog', 'AlertDialog', 'Card', 'Table', 'Select', 'Input', 'Switch', 'Checkbox', 'Tooltip', 'Popover', 'DropdownMenu', 'Skeleton', 'EmptyState', 'Textarea', 'Progress'])
-const CLICKABLE_TAGS = new Set(['div', 'span', 'li', 'td', 'tr', 'img', 'p', 'section', 'label', 'svg'])
+const VARIANT_COMPONENTS = new Set([
+  'Button',
+  'Badge',
+  'Alert',
+  'Tabs',
+  'TabsList',
+  'Sheet',
+  'SheetContent',
+  'Dialog',
+  'AlertDialog',
+  'Card',
+  'Table',
+  'Select',
+  'Input',
+  'Switch',
+  'Checkbox',
+  'Tooltip',
+  'Popover',
+  'DropdownMenu',
+  'Skeleton',
+  'EmptyState',
+  'Textarea',
+  'Progress',
+])
+const CLICKABLE_TAGS = new Set([
+  'div',
+  'span',
+  'li',
+  'td',
+  'tr',
+  'img',
+  'p',
+  'section',
+  'label',
+  'svg',
+])
 
 function isNode(value: unknown): value is Node {
   return typeof value === 'object' && value !== null && typeof (value as Node).type === 'string'
 }
 
-function walk(node: Node, visit: (node: Node, parent: Node | undefined) => void, parent?: Node): void {
+function walk(
+  node: Node,
+  visit: (node: Node, parent: Node | undefined) => void,
+  parent?: Node
+): void {
   visit(node, parent)
   for (const key of Object.keys(node)) {
     const value = node[key]
@@ -66,7 +115,8 @@ function walk(node: Node, visit: (node: Node, parent: Node | undefined) => void,
 function jsxName(node: Node): string {
   const name = node.name as Node
   if (name.type === 'JSXIdentifier') return String(name.name)
-  if (name.type === 'JSXMemberExpression') return `${jsxName({ type: 'x', name: name.object })}.${String((name.property as Node).name)}`
+  if (name.type === 'JSXMemberExpression')
+    return `${jsxName({ type: 'x', name: name.object })}.${String((name.property as Node).name)}`
   return ''
 }
 
@@ -82,7 +132,8 @@ function literalStrings(node: Node | undefined): string[] {
   const found: string[] = []
   walk(node, (inner) => {
     if (inner.type === 'Literal' && typeof inner.value === 'string') found.push(inner.value)
-    if (inner.type === 'TemplateElement') found.push(String((inner.value as { cooked?: string }).cooked ?? ''))
+    if (inner.type === 'TemplateElement')
+      found.push(String((inner.value as { cooked?: string }).cooked ?? ''))
   })
   return found
 }
@@ -95,7 +146,8 @@ function numericAttribute(opening: Node, attr: string): number | undefined {
   if (value.type === 'Literal' && typeof value.value === 'string') return Number(value.value)
   if (value.type === 'JSXExpressionContainer') {
     const expression = value.expression as Node
-    if (expression.type === 'Literal' && typeof expression.value === 'number') return expression.value
+    if (expression.type === 'Literal' && typeof expression.value === 'number')
+      return expression.value
   }
   return undefined
 }
@@ -129,7 +181,8 @@ function tokensOf(text: string, semantic: ReadonlySet<string>): Utility[] {
   for (const token of text.split(/\s+/)) {
     if (!token || token.length > 120 || !CLASS_TOKEN.test(token)) continue
     const utility = classifyUtility(token, semantic)
-    if (utility.kind !== 'other' || (utility.arbitrary && /-\[/.test(utility.base))) utilities.push(utility)
+    if (utility.kind !== 'other' || (utility.arbitrary && /-\[/.test(utility.base)))
+      utilities.push(utility)
   }
   return utilities
 }
@@ -150,7 +203,14 @@ export function scanSource(path: string, code: string, semantic: ReadonlySet<str
     explicitSign: false,
     inlineStyleProps: [],
     imports: [],
-    stateMarkers: { loading: false, empty: false, error: false, retry: false, toastError: false, readsData: false },
+    stateMarkers: {
+      loading: false,
+      empty: false,
+      error: false,
+      retry: false,
+      toastError: false,
+      readsData: false,
+    },
     tabularNums: false,
     variantUses: [],
     text: [],
@@ -163,10 +223,13 @@ export function scanSource(path: string, code: string, semantic: ReadonlySet<str
     if (node.type === 'ImportDeclaration') {
       const source = String((node.source as Node).value)
       facts.imports.push(source)
-      if (/^(lucide-react|react-icons|@heroicons|@radix-ui\/react-icons|@tabler\/icons)/.test(source)) {
+      if (
+        /^(lucide-react|react-icons|@heroicons|@radix-ui\/react-icons|@tabler\/icons)/.test(source)
+      ) {
         facts.iconLibraries.push(source)
         if (source === 'lucide-react') {
-          for (const spec of node.specifiers as Node[]) lucideNames.add(String((spec.local as Node).name))
+          for (const spec of node.specifiers as Node[])
+            lucideNames.add(String((spec.local as Node).name))
         }
       }
     }
@@ -193,13 +256,22 @@ export function scanSource(path: string, code: string, semantic: ReadonlySet<str
     }
     if (node.type === 'Identifier' && node.name === 'signDisplay') facts.explicitSign = true
     if (node.type === 'IfStatement' && comparesWithZero(node.test as Node)) {
-      if (literalStrings(node.consequent as Node).some((text) => SIGN_COLOUR.test(text))) facts.colourBySign += 1
+      if (literalStrings(node.consequent as Node).some((text) => SIGN_COLOUR.test(text)))
+        facts.colourBySign += 1
     }
-    if (node.type === 'LogicalExpression' && node.operator === '&&' && comparesWithZero(node.left as Node)) {
-      if (literalStrings(node.right as Node).some((text) => SIGN_COLOUR.test(text))) facts.colourBySign += 1
+    if (
+      node.type === 'LogicalExpression' &&
+      node.operator === '&&' &&
+      comparesWithZero(node.left as Node)
+    ) {
+      if (literalStrings(node.right as Node).some((text) => SIGN_COLOUR.test(text)))
+        facts.colourBySign += 1
     }
     if (node.type === 'ConditionalExpression' && comparesWithZero(node.test as Node)) {
-      const branches = [...literalStrings(node.consequent as Node), ...literalStrings(node.alternate as Node)]
+      const branches = [
+        ...literalStrings(node.consequent as Node),
+        ...literalStrings(node.alternate as Node),
+      ]
       if (branches.some((text) => SIGN_COLOUR.test(text))) facts.colourBySign += 1
       if (branches.some((text) => text === '+' || text === '+ ')) facts.explicitSign = true
     }
@@ -214,7 +286,8 @@ export function scanSource(path: string, code: string, semantic: ReadonlySet<str
       if (name === 'Button') facts.sharedButtons += 1
       if (name === 'table' || name === 'Table') facts.tables += 1
       if (CLICKABLE_TAGS.has(name) && attribute(node, 'onClick')) facts.nonSemanticClickables += 1
-      if (name === 'a' && attribute(node, 'onClick') && !attribute(node, 'href')) facts.nonSemanticClickables += 1
+      if (name === 'a' && attribute(node, 'onClick') && !attribute(node, 'href'))
+        facts.nonSemanticClickables += 1
       if (lucideNames.has(name)) {
         const classes = literalStrings(attribute(node, 'className'))
         facts.icons.push({

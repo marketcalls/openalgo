@@ -62,13 +62,21 @@ function bracketPx(utility: Utility): number | undefined {
 }
 
 /** Whether a font size utility is on the type scale, display sizes counting only on display routes. */
-export function fontSizeOnScale(px: number | undefined, standard: Standard, displayAllowed: boolean): boolean {
+export function fontSizeOnScale(
+  px: number | undefined,
+  standard: Standard,
+  displayAllowed: boolean
+): boolean {
   if (px === undefined) return false
   if (standard.typeScalePx.includes(px)) return true
   return displayAllowed && standard.displaySizesPx.includes(px)
 }
 
-export function utilityViolations(utility: Utility, standard: Standard, displayAllowed: boolean): Partial<Violations> {
+export function utilityViolations(
+  utility: Utility,
+  standard: Standard,
+  displayAllowed: boolean
+): Partial<Violations> {
   const found: Partial<Violations> = {}
   if (utility.arbitrary) found.arbitrary = 1
   switch (utility.kind) {
@@ -77,11 +85,14 @@ export function utilityViolations(utility: Utility, standard: Standard, displayA
       if (utility.px !== undefined && utility.px < standard.minFontPx) found.fontSizeBelowMin = 1
       break
     case 'fontWeight':
-      if (utility.px === undefined || !standard.weights.includes(utility.px)) found.weightOffScale = 1
+      if (utility.px === undefined || !standard.weights.includes(utility.px))
+        found.weightOffScale = 1
       break
     case 'radius': {
       const px = bracketPx(utility)
-      const onScale = utility.arbitrary ? px !== undefined && standard.radiiPx.includes(px) : RADIUS_NAMES_ON_SCALE.has(utility.name ?? '')
+      const onScale = utility.arbitrary
+        ? px !== undefined && standard.radiiPx.includes(px)
+        : RADIUS_NAMES_ON_SCALE.has(utility.name ?? '')
       if (!onScale) found.radiusOffScale = 1
       break
     }
@@ -89,10 +100,12 @@ export function utilityViolations(utility: Utility, standard: Standard, displayA
       if (!SHADOW_NAMES_ON_SCALE.has(utility.name ?? '')) found.shadowOffScale = 1
       break
     case 'spacing':
-      if (utility.px === undefined || !standard.spacingPx.includes(Math.abs(utility.px))) found.spacingOffScale = 1
+      if (utility.px === undefined || !standard.spacingPx.includes(Math.abs(utility.px)))
+        found.spacingOffScale = 1
       break
     case 'zIndex':
-      if (utility.px !== undefined && !standard.zIndex.includes(utility.px)) found.zIndexOffScale = 1
+      if (utility.px !== undefined && !standard.zIndex.includes(utility.px))
+        found.zIndexOffScale = 1
       break
     case 'motion':
       if (
@@ -107,7 +120,8 @@ export function utilityViolations(utility: Utility, standard: Standard, displayA
     case 'colour':
       if (utility.colour?.source === 'palette') {
         found.rawPalette = 1
-        if (utility.colour.hue && standard.paletteRoles[utility.colour.hue]) found.rawPaletteWithToken = 1
+        if (utility.colour.hue && standard.paletteRoles[utility.colour.hue])
+          found.rawPaletteWithToken = 1
       }
       break
     default:
@@ -121,9 +135,14 @@ function add(into: Violations, from: Partial<Violations>): void {
 }
 
 /** Counts every violation in one file's facts against the standard. */
-export function fileViolations(facts: FileFacts, standard: Standard, displayAllowed: boolean): Violations {
+export function fileViolations(
+  facts: FileFacts,
+  standard: Standard,
+  displayAllowed: boolean
+): Violations {
   const total = emptyViolations()
-  for (const utility of facts.utilities) add(total, utilityViolations(utility, standard, displayAllowed))
+  for (const utility of facts.utilities)
+    add(total, utilityViolations(utility, standard, displayAllowed))
   total.hexColours = facts.hexColours.length
   total.rawClickables = facts.rawButtons + facts.nonSemanticClickables
   total.tablesWithoutTabular = facts.tables > 0 && !facts.tabularNums ? facts.tables : 0

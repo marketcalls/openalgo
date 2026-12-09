@@ -98,7 +98,12 @@ export function parseRoutes(appSource: string): RouteEntry[] {
       }
       if (path && element) {
         if (elementName === 'Navigate') {
-          entries.push({ path, component: 'Navigate', layout, redirectTo: stringAttr(element, 'to') })
+          entries.push({
+            path,
+            component: 'Navigate',
+            layout,
+            redirectTo: stringAttr(element, 'to'),
+          })
         } else {
           const component = guards.get(elementName) ?? elementName
           entries.push({ path, component, module: lazyModules.get(component), layout })

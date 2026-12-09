@@ -1,0 +1,29 @@
+{
+  "sessions": {
+    "broker": {
+      "status": "success",
+      "authenticated": true,
+      "logged_in": true,
+      "user": "trader",
+      "broker": "zerodha",
+      "api_key": "design-eval-fixture-key-not-a-secret",
+      "active_sessions": 1
+    },
+    "user": {
+      "status": "success",
+      "authenticated": true,
+      "logged_in": false,
+      "user": "trader"
+    },
+    "anonymous": {
+      "status": "error",
+      "authenticated": false,
+      "logged_in": false,
+      "message": "Not logged in"
+    }
+  },
+  "errorBody": {
+    "status": "error",
+    "message": "Zerodha did not answer in time, so this list could not be read. Try again in a moment."
+  }
+}

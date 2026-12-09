@@ -55,7 +55,9 @@ function routeTable(rows: RouteRow[]): string {
     rows
       .map((row) => {
         const v = row.violations
-        const states = row.states.readsData ? `${flag(row.states.loading, 'L')}${flag(row.states.empty, 'E')}${flag(row.states.error, 'X')}${flag(row.states.retry, 'R')}` : 'static'
+        const states = row.states.readsData
+          ? `${flag(row.states.loading, 'L')}${flag(row.states.empty, 'E')}${flag(row.states.error, 'X')}${flag(row.states.retry, 'R')}`
+          : 'static'
         return `| \`${row.path}\` | ${row.files.length} | ${v.arbitrary} | ${v.hexColours} | ${v.rawPalette} | ${v.fontSizeOffScale} | ${v.fontSizeBelowMin} | ${v.weightOffScale} | ${v.spacingOffScale} | ${v.radiusOffScale + v.shadowOffScale} | ${v.rawClickables} | ${v.tablesWithoutTabular} | ${v.colourOnlyPnl} | ${states} |`
       })
       .join('\n')
@@ -80,7 +82,9 @@ const worstFiles = [...audit.filesReport]
   .sort((a, b) => offenceScore(b.violations) - offenceScore(a.violations))
   .slice(0, 25)
 const worstRoutes = [...audit.routesReport]
-  .filter((row, index, rows) => rows.findIndex((other) => other.component === row.component) === index)
+  .filter(
+    (row, index, rows) => rows.findIndex((other) => other.component === row.component) === index
+  )
   .sort((a, b) => offenceScore(b.violations) - offenceScore(a.violations))
   .slice(0, 15)
 

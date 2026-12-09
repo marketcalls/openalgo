@@ -13,7 +13,10 @@
       "src/**/*.js",
       "src/**/*.jsx",
       "!src/lib/trading/chromeIcons.ts",
-      "!src/lib/trading/drawingToolMetadata.ts"
+      "!src/lib/trading/drawingToolMetadata.ts",
+      "design-eval/**/*.ts",
+      "!design-eval/.build",
+      "!design-eval/reports"
     ]
   },
   "formatter": {
