@@ -14,7 +14,7 @@ from dataclasses import dataclass
 import httpx
 
 from database.agent_db import ChannelAccount
-from services.agent import channels, chat_bridge
+from services.agent import channels, chat_bridge, chat_tables
 from utils.db_sessions import session_cleanup
 from utils.logging import get_logger
 
@@ -101,7 +101,7 @@ def _bot_token() -> str | None:
 
 
 class TelegramMessenger:
-    """Sends a bot's words to one Telegram chat, as plain text."""
+    """Sends a bot's words to one Telegram chat as plain text, each table laid out for a phone."""
 
     def __init__(self, chat_id: str, client: httpx.Client | None = None) -> None:
         self.chat_id = chat_id
@@ -123,7 +123,7 @@ class TelegramMessenger:
         return True
 
     def say(self, text: str) -> None:
-        for piece in chat_bridge.pieces(text, MESSAGE_CHARS):
+        for piece in chat_tables.messages(text, MESSAGE_CHARS, chat_tables.PLAIN):
             self._call("sendMessage", {"chat_id": self.chat_id, "text": piece})
 
     def working(self) -> None:

@@ -18,7 +18,7 @@ from typing import Any
 
 from database import agent_db, whatsapp_db
 from database.agent_db import ChannelAccount
-from services.agent import chat_bridge
+from services.agent import chat_bridge, chat_tables
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -115,7 +115,7 @@ def _send_to_self(text: str) -> bool:
 
 
 class WhatsAppMessenger:
-    """Sends a bot's words to the trader's chat with themselves.
+    """Sends a bot's words to the trader's chat with themselves, each table laid out for a phone.
 
     The latest call it offers is the one a typed approve or deny answers.
 
@@ -138,7 +138,7 @@ class WhatsAppMessenger:
         return self._send(text)
 
     def say(self, text: str) -> None:
-        for piece in chat_bridge.pieces(text, MESSAGE_CHARS):
+        for piece in chat_tables.messages(text, MESSAGE_CHARS, chat_tables.WHATSAPP):
             self._deliver(piece)
 
     def working(self) -> None:
