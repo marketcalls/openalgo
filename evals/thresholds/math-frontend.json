@@ -1,0 +1,120 @@
+{
+  "suite": "math-frontend",
+  "gate": {
+    "hard": false,
+    "reason": "The browser's Greeks, payoffs and formatting inform a decision; the live P&L case is the P&L hard gate's concern, and its known failure is listed here with that severity in its reason."
+  },
+  "tolerance": [
+    {
+      "measurement": "frontend-norm-cdf.max_error",
+      "abs": 1e-15,
+      "reason": "Hart's algorithm is accurate to double precision; the option chain chose it over 7.1.26 so IV agrees with the server."
+    },
+    {
+      "measurement": "frontend-strategy-norm-cdf.max_error",
+      "abs": 7.5e-8,
+      "reason": "Abramowitz and Stegun 7.1.26 bounds the erf error by 1.5e-7, so the normal CDF built on it is within 7.5e-8; more means the formula was copied wrong."
+    },
+    {
+      "measurement": "frontend-black76-*.iv",
+      "abs": 1e-5,
+      "reason": "The solver stops when the price is within 1e-8, which on the lowest-vega vector is under 1e-6 of a percent of IV."
+    },
+    {
+      "measurement": "frontend-black76-*.delta",
+      "abs": 1e-9,
+      "rel": 1e-7,
+      "reason": "Greeks are priced at the solved IV, so they carry its 1e-8 price error; one part in ten million covers it."
+    },
+    {
+      "measurement": "frontend-black76-*.gamma",
+      "abs": 1e-12,
+      "rel": 1e-7,
+      "reason": "Greeks are priced at the solved IV, so they carry its 1e-8 price error."
+    },
+    {
+      "measurement": "frontend-black76-*.theta",
+      "abs": 1e-9,
+      "rel": 1e-7,
+      "reason": "Greeks are priced at the solved IV, so they carry its 1e-8 price error."
+    },
+    {
+      "measurement": "frontend-black76-*.vega",
+      "abs": 1e-9,
+      "rel": 1e-7,
+      "reason": "Greeks are priced at the solved IV, so they carry its 1e-8 price error."
+    },
+    {
+      "measurement": "frontend-put-call-parity.iv_gap_max",
+      "abs": 1e-5,
+      "reason": "Each side's IV is solved to a price within 1e-8; two solves may differ by that, not by a visible amount."
+    },
+    {
+      "measurement": "frontend-put-call-parity.delta_gap_max",
+      "abs": 1e-7,
+      "reason": "Call less put delta is the discount factor exactly at one volatility; the solver error moves it far less than 1e-7."
+    },
+    {
+      "measurement": "frontend-iv-round-trip.iv_error_max",
+      "abs": 1e-5,
+      "reason": "The solver stops when the price is within 1e-8, about 1e-6 of a percent of IV on the lowest-vega point."
+    },
+    {
+      "measurement": "frontend-template-*.breakevens",
+      "abs": 0,
+      "reason": "The number of breakevens is a count."
+    },
+    {
+      "measurement": "frontend-template-*.breakeven_*",
+      "abs": 1e-6,
+      "reason": "An expiry payoff is piecewise linear, so a breakeven is an exact root; a millionth of a point is float noise."
+    },
+    {
+      "measurement": "frontend-template-*.max_*",
+      "abs": 1e-6,
+      "reason": "Maximum profit and loss at expiry are sums of premiums and strike widths times quantity, exact to float noise; the unbounded flags are 0 or 1."
+    },
+    {
+      "measurement": "frontend-template-*.probability_of_profit",
+      "abs": 3e-7,
+      "reason": "The Strategy Builder integrates with its 7.1.26 CDF, within 7.5e-8 per evaluation, and a payoff region adds up to four evaluations."
+    },
+    {
+      "measurement": "frontend-indian-format.mismatches",
+      "abs": 0,
+      "reason": "A count of strings that differ from how Indian numbering writes them."
+    },
+    {
+      "measurement": "frontend-tick-snap-*",
+      "abs": 1e-9,
+      "reason": "A snapped price must be the nearest tick multiple; 1e-9 only absorbs the binary form of a decimal price."
+    },
+    {
+      "measurement": "frontend-live-pnl-*.total_*",
+      "abs": 0.01,
+      "reason": "Every fill is a whole quantity at a price in paise, so the total is exact to the paisa."
+    }
+  ],
+  "known_failures": [
+    {
+      "id": "frontend-live-pnl-broker",
+      "issue": "#1631, #2266: frontend/src/hooks/useLivePrice.ts:289 sets pnl to today_realized_pnl plus unrealized, and a live broker sends no today_realized_pnl",
+      "reason": "A P&L hard-gate failure shown on the positions page: a partly closed live position loses its realized P&L the moment a tick arrives (BUY 100 at 100, SELL 50 at 110, mark 120 shows 1000, not 1500)."
+    },
+    {
+      "id": "frontend-black76-iv-above-500-percent",
+      "issue": "no issue yet: frontend/src/lib/optionGreeks.ts:50 MAX_VOL = 5.0 and the bisection returns the bracket edge",
+      "reason": "An IV above 500 percent reads exactly 500 with Greeks priced at 500, the same cap the server has."
+    },
+    {
+      "id": "frontend-indian-format",
+      "issue": "no issue yet: frontend/src/lib/trading/format.ts:60 keeps the minus sign of a value that rounds to zero",
+      "reason": "-0.004 at 2 decimals reads -0.00, -0.001 percent reads -0.00%, and -0.4 at 0 decimals reads -0."
+    },
+    {
+      "id": "frontend-tick-snap-below-paise",
+      "issue": "no issue yet: frontend/src/lib/trading/format.ts:19 falls back to a 0.05 tick when the tick is over 1 percent of the price",
+      "reason": "A currency option at 0.0175 on a 0.0025 tick snaps to 0, and 0.0725 to 0.05."
+    }
+  ]
+}

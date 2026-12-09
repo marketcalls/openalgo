@@ -35,6 +35,8 @@ TICK_ROWS: tuple[tuple[float, float], ...] = (
     (1.23456, 0.0005),
     (0.072624, 0.0001),
     (0.123456, 0.0001),
+    (0.0725, 0.0025),
+    (0.0175, 0.0025),
 )
 
 PROTECTED_ROWS: tuple[tuple[float, str, str, float], ...] = (

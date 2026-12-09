@@ -12,7 +12,15 @@ import json
 import random
 from typing import Any
 
-from evals.math import chain, fills, indicators_data, orders_data, portfolio_data, reference
+from evals.math import (
+    chain,
+    fills,
+    formatting,
+    indicators_data,
+    orders_data,
+    portfolio_data,
+    reference,
+)
 from evals.math.cases import DATA
 from evals.math.strategies import template_table
 
@@ -152,6 +160,7 @@ def tables() -> dict[str, Any]:
         "indicators": indicators_data.table(),
         "portfolio": portfolio_data.table(),
         "orders": orders_data.table(),
+        "formatting": formatting.table(),
     }
 
 

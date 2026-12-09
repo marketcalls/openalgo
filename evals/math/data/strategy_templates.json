@@ -15,6 +15,11 @@
    "upper": 25012.696671472037
   }
  },
+ "multiExpiry": [
+  "call_calendar",
+  "put_calendar",
+  "diagonal_calendar"
+ ],
  "templates": [
   {
    "id": "long_call",

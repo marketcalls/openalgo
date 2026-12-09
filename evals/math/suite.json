@@ -39,6 +39,14 @@
       "entry": "evals.math.indicators:run",
       "timeout_s": 300,
       "why": "SMA, EMA, RSI, ATR, Supertrend and VWAP match TradingView's definitions bar for bar, directly and through Flow."
+    },
+    {
+      "name": "math-frontend",
+      "area": "math",
+      "tier": "hermetic",
+      "entry": "evals.math.frontend:run",
+      "timeout_s": 900,
+      "why": "The browser's Black-76, Strategy Builder payoffs, Indian formatting, tick snapping and live P&L match the same reference the server is held to."
     }
   ]
 }

@@ -252,5 +252,6 @@ def template_table() -> dict[str, Any]:
         "days": DAYS,
         "ivPct": SIGMA * 100,
         "bands": {"1": price_band(1.0), "2": price_band(2.0)},
+        "multiExpiry": list(MULTI_EXPIRY),
         "templates": rows,
     }

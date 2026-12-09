@@ -93,6 +93,20 @@
    "nearest": [
     0.1235
    ]
+  },
+  {
+   "price": 0.0725,
+   "tick": 0.0025,
+   "nearest": [
+    0.0725
+   ]
+  },
+  {
+   "price": 0.0175,
+   "tick": 0.0025,
+   "nearest": [
+    0.0175
+   ]
   }
  ],
  "protected_price": [
