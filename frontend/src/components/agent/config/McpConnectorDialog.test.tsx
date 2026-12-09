@@ -395,6 +395,25 @@ describe('signing in before saving', () => {
     expect(onAdded).not.toHaveBeenCalled()
   })
 
+  it('lets go of a sign-in that did not finish on the server too, so it can start again', async () => {
+    const user = userEvent.setup()
+    server.probeFinds = 'oauth'
+    const dialog = renderDialog()
+
+    await lookAt(user, dialog)
+    await user.click(within(dialog).getByRole('button', { name: 'Sign in and add' }))
+    await waitFor(() => expect(window.open).toHaveBeenCalled())
+    server.denySignIn('flow-1', 'Acme refused the sign-in.')
+    await within(dialog).findByText('Acme refused the sign-in.', undefined, { timeout: 4000 })
+
+    expect(api.cancelNewMcpSignIn).toHaveBeenCalledWith('flow-1')
+    await user.click(within(dialog).getByRole('button', { name: 'Sign in and add' }))
+    await waitFor(() => expect(api.startNewMcpSignIn).toHaveBeenCalledTimes(2))
+    expect(
+      await within(dialog).findByText(/press Connect on OpenAlgo's last check/)
+    ).toBeInTheDocument()
+  })
+
   it('cancels a sign-in still waiting', async () => {
     const user = userEvent.setup()
     server.probeFinds = 'oauth'

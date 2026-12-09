@@ -33,9 +33,10 @@ fix, live in [docs/releases](releases/).
   OAuth (automatic registration, or your own OAuth client), a key in a
   header, or no sign-in. OpenAlgo tests it with exactly those settings
   and saves it switched on only when it answers; a connector that signs in is
-  saved once the sign-in finishes. Sign in when needed saves it now and asks
-  for the sign-in the first time the agent needs it. The new connector's page
-  opens on its Permissions tab.
+  saved once the sign-in finishes, and a sign-in that was refused, failed or
+  ran out can be started again at once. Sign in when needed saves it now and
+  asks for the sign-in the first time the agent needs it. The new connector's
+  page opens on its Permissions tab.
 - **One last check before a sign-in counts.** After you sign in at the
   service, OpenAlgo shows which OpenAlgo account, connector and sign-in
   provider it is about to link, and links them only when you press Connect.

@@ -21,11 +21,12 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+import time
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit
 
 import pytest
 import pytz
@@ -1210,6 +1211,111 @@ class TestNothingLingersInMemory:
             assert adding._pending == {}
             assert store_row(KEY) is None
             assert oauth_store.load(KEY, fake.url) is None
+
+
+def _start_new(browser: Any, url: str) -> dict[str, Any]:
+    body = {"title": "Fal", "url": url, "auth_method": "oauth"}
+    status, started = ask(browser, "POST", f"{MCP}/sign-ins", body)
+    assert status == 200, started
+    return started["data"]["sign_in"]
+
+
+def _spoiled(callback: str) -> str:
+    """The callback with a code the authorization server never issued."""
+    parts = urlsplit(callback)
+    query = [
+        (name, "not-a-code" if name == "code" else value) for name, value in parse_qsl(parts.query)
+    ]
+    return f"{parts.path}?{urlencode(query)}"
+
+
+class TestANewConnectorsEndedSignInFreesItsName:
+    """The browser only reads the end; the next attempt starts whatever it did after."""
+
+    def test_after_the_trader_refused_it(self, browser) -> None:
+        with fakes.FakeOAuthServer(deny=True) as fake:
+            first = _start_new(browser, fake.url)
+            back = browser.get(fake.authorize(first["authorization_url"])[len(ORIGIN) :])
+            assert back.status_code == 400
+
+            again = _start_new(browser, fake.url)
+            assert again["flow_id"] != first["flow_id"]
+            assert _nothing_saved()
+
+    def test_after_the_server_refused_the_code(self, browser) -> None:
+        with fakes.FakeOAuthServer() as fake:
+            first = _start_new(browser, fake.url)
+            callback = fake.authorize(first["authorization_url"])[len(ORIGIN) :]
+            assert complete(browser, _spoiled(callback)).status_code == 400
+
+            assert _start_new(browser, fake.url)["flow_id"] != first["flow_id"]
+            assert _nothing_saved()
+
+    def test_after_its_time_ran_out(self, browser) -> None:
+        from services.agent.mcp import adding
+
+        with fakes.FakeOAuthServer() as fake:
+            first = _start_new(browser, fake.url)
+            oauth._flows[KEY].expires_at = 0.0
+            assert adding._pending[first["flow_id"]].expires_at > time.monotonic()
+
+            assert _start_new(browser, fake.url)["flow_id"] != first["flow_id"]
+
+    def test_after_the_connector_failed_its_test(self, browser, monkeypatch) -> None:
+        from services.agent.mcp import adding
+
+        with fakes.FakeOAuthServer() as fake:
+            first = _start_new(browser, fake.url)
+            location = fake.authorize(first["authorization_url"])
+            assert complete(browser, location[len(ORIGIN) :]).status_code == 200
+            real_check = adding._check
+            monkeypatch.setattr(
+                adding,
+                "_check",
+                lambda key, title, *_a, **_k: mcp_client.ServerCheck(
+                    key=key, title=title, ok=False, latency_ms=0, message="Fal did not answer."
+                ),
+            )
+            assert ask(browser, "POST", f"{MCP}/sign-ins/{first['flow_id']}")[0] == 422
+            monkeypatch.setattr(adding, "_check", real_check)
+
+            assert _start_new(browser, fake.url)["flow_id"] != first["flow_id"]
+            assert _nothing_saved()
+
+    def test_after_its_end_was_dropped_from_memory(self, browser) -> None:
+        with fakes.FakeOAuthServer(deny=True) as fake:
+            first = _start_new(browser, fake.url)
+            browser.get(fake.authorize(first["authorization_url"])[len(ORIGIN) :])
+            oauth._flows[KEY].finished_at -= oauth.FINISHED_KEPT_S + 1
+
+            assert _start_new(browser, fake.url)["flow_id"] != first["flow_id"]
+
+    def test_a_sign_in_that_signed_in_keeps_its_name_until_it_is_saved(self, browser) -> None:
+        with fakes.FakeOAuthServer() as fake:
+            first = _start_new(browser, fake.url)
+            location = fake.authorize(first["authorization_url"])
+            assert complete(browser, location[len(ORIGIN) :]).status_code == 200
+            oauth._flows[KEY].finished_at -= oauth.FINISHED_KEPT_S + 1
+
+            body = {"title": "Fal", "url": fake.url, "auth_method": "oauth"}
+            assert ask(browser, "POST", f"{MCP}/sign-ins", body)[0] == 409
+            status, saved = ask(browser, "POST", f"{MCP}/sign-ins/{first['flow_id']}")
+            assert status == 201, saved
+
+    def test_a_sign_in_still_running_keeps_its_name(self, browser) -> None:
+        with fakes.FakeOAuthServer() as fake:
+            _start_new(browser, fake.url)
+            body = {"title": "Fal", "url": fake.url, "auth_method": "oauth"}
+            status, refused = ask(browser, "POST", f"{MCP}/sign-ins", body)
+            assert (status, "is waiting" in refused["message"]) == (409, True)
+
+    def test_an_ended_sign_in_can_still_be_cancelled_by_its_browser(self, app, browser) -> None:
+        with fakes.FakeOAuthServer(deny=True) as fake:
+            first = _start_new(browser, fake.url)
+            browser.get(fake.authorize(first["authorization_url"])[len(ORIGIN) :])
+            path = f"{MCP}/sign-ins/{first['flow_id']}"
+            assert ask(_browser(app), "DELETE", path)[0] == 404
+            assert ask(browser, "DELETE", path)[0] == 200
 
 
 def test_a_new_sign_in_waits_while_another_under_that_name_is_saved(browser, monkeypatch) -> None:

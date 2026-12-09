@@ -235,12 +235,17 @@ function useNewSignIn(
     },
   })
 
+  const letGo = (current: Waiting) => {
+    void cancelNewMcpSignIn(current.flow.flow_id).catch(() => undefined)
+    setWaiting(null)
+  }
+
   const settle = (current: Waiting, next: McpSignInStatus) => {
     if (next.state === 'succeeded') {
       if (!finish.isPending) finish.mutate(current.flow.flow_id)
       return
     }
-    setWaiting(null)
+    letGo(current)
     onProblem(endedSentence(next, title))
   }
 
@@ -258,7 +263,7 @@ function useNewSignIn(
         if (next.state !== 'waiting') settle(waiting, next)
         return next
       } catch (cause) {
-        setWaiting(null)
+        letGo(waiting)
         onProblem(
           mcpErrorMessage(cause, 'OpenAlgo lost track of this sign-in, so nothing was saved.')
         )
@@ -272,8 +277,7 @@ function useNewSignIn(
   })
 
   const cancel = () => {
-    if (waiting) void cancelNewMcpSignIn(waiting.flow.flow_id).catch(() => undefined)
-    setWaiting(null)
+    if (waiting) letGo(waiting)
   }
 
   return { waiting, setWaiting, finish, cancel }

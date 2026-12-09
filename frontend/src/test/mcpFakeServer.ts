@@ -162,8 +162,19 @@ export class FakeMcpServer {
     return clone(this.saved(body, this.keyFor(body.title), true))
   }
 
+  /** As the server does, a sign-in under the same name holds it until it ends, is finished or is cancelled. */
   startNewSignIn(body: McpConnectorAdd): McpNewSignIn {
     const key = this.keyFor(body.title)
+    const signsIn = (flowId: string) => {
+      const state = this.flows.get(flowId)?.state
+      return state === 'waiting' || state === 'succeeded'
+    }
+    const held = [...this.drafts].some(([flowId, draft]) => draft.key === key && signsIn(flowId))
+    if (held)
+      throw serverRefusal(
+        409,
+        'A sign-in for a connector with that name is waiting. Finish or cancel it first.'
+      )
     this.#flowCount += 1
     const flow: McpSignInStatus = {
       flow_id: `flow-${this.#flowCount}`,

@@ -89,6 +89,7 @@ __all__ = [
     "replace_client",
     "require_sign_in",
     "reset",
+    "sign_in_phase",
     "sign_out",
     "start",
     "status",
@@ -702,6 +703,14 @@ def status(key: str, flow_id: str, owner: str) -> dict[str, Any]:
     """
     with _lock:
         return _owned_flow_locked(key, flow_id, owner).status()
+
+
+def sign_in_phase(key: str, flow_id: str) -> str | None:
+    """Where sign-in ``flow_id`` of connector ``key`` stands, whoever started it; None once gone."""
+    with _lock:
+        _expire_locked(_now())
+        flow = _flows.get(key)
+        return flow.phase if flow is not None and _same(flow.flow_id, flow_id) else None
 
 
 def cancel(key: str, flow_id: str, owner: str) -> dict[str, Any]:
