@@ -582,8 +582,12 @@ def build_sdk_client():
 def fetch_history_candles(client: Any, interval: str, history_days: int):
     end = datetime.now(IST)
     start = end - timedelta(days=history_days)
-    # Broker history APIs typically start at 1m; use 1m for sub-minute warmup.
-    hist_interval = "1m" if interval.endswith("s") else interval
+    # Ask for the interval the strategy runs on. OpenAlgo serves seconds bars
+    # from the seconds recorder when the broker has none, and a broker that
+    # refuses the interval answers with nothing. Reading 1m bars into a 5s
+    # strategy instead produced a signal on another cadence than the one the
+    # strategy declares, and nothing said so.
+    hist_interval = interval
     try:
         resp = client.history(
             symbol="NIFTY",
@@ -595,6 +599,28 @@ def fetch_history_candles(client: Any, interval: str, history_days: int):
         return candles_from(resp)
     except Exception:
         return []
+
+
+def collect_closed_bars(
+    feed: Any,
+    client: Any,
+    interval: str,
+    bar_seconds: int,
+    last_history_at: int,
+    now_ms: int,
+) -> tuple[list[Any], int]:
+    """The closed bars to act on this cycle, and when history was last read.
+
+    The feed is the source whenever it is up: it says a bar closed the moment
+    it does. Only a run whose feed never came up reads history, at most once per
+    bar, because asking on every poll meant a broker history call every couple
+    of seconds.
+    """
+    if getattr(feed, "live", False):
+        return feed.closed(now_ms), last_history_at
+    if now_ms - last_history_at < max(1, bar_seconds) * 1000:
+        return [], last_history_at
+    return fetch_history_candles(client, interval, 2), now_ms
 
 
 def main() -> int:
@@ -626,6 +652,7 @@ def main() -> int:
     bar_sec = interval_seconds(cfg["interval"])
     feed = LiveBars(client, "NIFTY", "NSE_INDEX", bar_sec, say)
     feed.start()
+    last_history_at = 0
 
     stopping = False
 
@@ -681,11 +708,22 @@ def main() -> int:
                         bar_sec = interval_seconds(cfg["interval"])
                         feed = LiveBars(client, "NIFTY", "NSE_INDEX", bar_sec, say)
                         feed.start()
+                        last_history_at = 0
 
-            # Check closed bars from LiveBars or history
-            latest_bars = fetch_history_candles(client, cfg["interval"], 2)
+            # A bar is acted on once it has closed. The feed says so the moment
+            # it does; history is only read by a run whose feed never came up,
+            # and then once per bar rather than once per poll.
+            now_ms = int(time.time() * 1000)
+            fresh, last_history_at = collect_closed_bars(
+                feed,
+                client,
+                cfg["interval"],
+                bar_sec,
+                last_history_at,
+                now_ms,
+            )
             last_seen = controller.state.get("last_bar_time") or 0
-            for candle in latest_bars:
+            for candle in fresh:
                 if int(candle.time) > int(last_seen):
                     new_stance = signal_engine.step_bar(candle, is_realtime=True)
                     controller.handle_stance_transition(prev_stance, new_stance, cfg, int(candle.time))

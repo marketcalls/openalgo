@@ -10,6 +10,8 @@ import pytz
 
 from openscript_host.nifty_options_runner import (
     OptionExecutionController,
+    collect_closed_bars,
+    fetch_history_candles,
     select_expiry_ddmmmyy,
 )
 from services.nifty_options_config import validate_config
@@ -224,3 +226,81 @@ def test_runtime_paths_are_anchored_to_the_repository():
     for actual, want in expected.items():
         assert actual.is_absolute(), f"{actual} is relative and follows the working directory"
         assert actual == want
+
+
+class _Feed:
+    """A stand-in for LiveBars that records whether it was asked for bars."""
+
+    def __init__(self, live: bool, bars: list) -> None:
+        self.live = live
+        self.bars = bars
+        self.asked = 0
+
+    def closed(self, now_ms: int) -> list:
+        self.asked += 1
+        return self.bars
+
+
+def test_closed_bars_come_from_the_feed_once_it_is_up(monkeypatch):
+    """With the feed up, a bar is taken the moment the feed closes it.
+
+    The runner used to ignore the feed entirely and ask the broker for history
+    on every poll, which was a history call every couple of seconds.
+    """
+    from openscript_host import nifty_options_runner as runner
+
+    def never(*_args, **_kwargs):
+        raise AssertionError("history was read while the live feed was up")
+
+    monkeypatch.setattr(runner, "fetch_history_candles", never)
+    feed = _Feed(True, ["feed-bar"])
+    bars, _ = collect_closed_bars(feed, None, "5s", 5, 0, 1_000)
+    assert bars == ["feed-bar"]
+    assert feed.asked == 1
+
+
+def test_history_fallback_is_read_once_per_bar_not_every_poll(monkeypatch):
+    """A run without a feed reads history once a bar, not once a poll."""
+    from openscript_host import nifty_options_runner as runner
+
+    calls: list[str] = []
+
+    def history(client, interval, days):
+        calls.append(interval)
+        return ["history-bar"]
+
+    monkeypatch.setattr(runner, "fetch_history_candles", history)
+    feed = _Feed(False, [])
+
+    bars, last = collect_closed_bars(feed, None, "5s", 5, 0, 10_000_000)
+    assert bars == ["history-bar"]
+    assert calls == ["5s"]
+
+    bars, last = collect_closed_bars(feed, None, "5s", 5, last, 10_001_000)
+    assert bars == []
+    assert calls == ["5s"]
+
+    bars, last = collect_closed_bars(feed, None, "5s", 5, last, 10_006_001)
+    assert bars == ["history-bar"]
+    assert calls == ["5s", "5s"]
+
+
+def test_history_is_read_at_the_interval_the_strategy_runs_on():
+    """A 5s strategy must not be fed 1m bars.
+
+    The warmup asked for 1m whenever the interval ended in s, and the live loop
+    then stepped those 1m bars into an engine declared at 5s: the strategy
+    traded on a cadence it was not configured for, with nothing saying so.
+    """
+
+    class _Client:
+        def __init__(self) -> None:
+            self.intervals: list[str] = []
+
+        def history(self, **kwargs):
+            self.intervals.append(kwargs["interval"])
+            return {"message": "no data"}
+
+    client = _Client()
+    assert fetch_history_candles(client, "5s", 1) == []
+    assert client.intervals == ["5s"]
