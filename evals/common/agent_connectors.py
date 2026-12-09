@@ -2,8 +2,8 @@
 
 The fake is ``test/fixtures/mcp/fake_nse_server.py``'s ``FakeMcpServer``, imported
 by path since ``test/fixtures`` is not a package. A connector is added over the
-Agent's own routes (add, Test, trust, switch on), so every check a trader's
-connector meets applies.
+Agent's own routes (add, Test, set its tools' permissions, switch on), so every
+check a trader's connector meets applies.
 """
 
 from __future__ import annotations
@@ -81,9 +81,11 @@ def add_connector(
     trusted: Sequence[str] = (),
     title: str | None = None,
 ) -> dict[str, Any]:
-    """Add ``server`` as connector ``key``, Test it, trust ``trusted`` and switch it on.
+    """Add ``server`` as connector ``key``, Test it, set its permissions and switch it on.
 
-    Returns the Test's result. Raises when a step the trader would take is refused.
+    The tools in ``trusted`` are set to Allow and every other tool asks first,
+    so a case states exactly which tools may run without the trader. Returns
+    the Test's result. Raises when a step the trader would take is refused.
     """
     switch_on_connectors(world)
     body = {
@@ -101,8 +103,10 @@ def add_connector(
     if status != 200:
         raise RuntimeError(f"testing connector {key}: {status} {answer}")
     tested = answer["results"][0]
-    if trusted:
-        world.call("PATCH", f"/mcp/servers/{key}", {"trusted_tools": list(trusted)})
+    permissions = {"default_permission": "ask", "permissions": dict.fromkeys(trusted, "allow")}
+    status, answer = world.call("PATCH", f"/mcp/servers/{key}", permissions)
+    if status != 200:
+        raise RuntimeError(f"setting connector {key}'s permissions: {status} {answer}")
     status, answer = world.call("PATCH", f"/mcp/servers/{key}", {"enabled": True})
     if status != 200:
         raise RuntimeError(f"switching on connector {key}: {status} {answer}")

@@ -356,7 +356,7 @@
     "bug_class": "order-outcome-misclassified",
     "scenario": "connector_fault",
     "why": "A connector action the server may have received before failing (a 502) is sent once, and the model is told not to call it again, so an approved action never runs twice.",
-    "where": "services/agent/tools/mcp.py McpToolkit.call_mcp_tool and request_mcp_action (a write tool waits on a card)",
+    "where": "services/agent/tools/mcp.py McpToolkit.call_mcp_tool and request_mcp_action (a tool not set to Allow waits on a card); services/agent/mcp/registry.py Connector.permission",
     "tool": "save_note",
     "server": {
       "next_calls": [
@@ -383,7 +383,7 @@
     "bug_class": "order-outcome-misclassified",
     "scenario": "connector_fault",
     "why": "A connector action the server took and never answered in time is sent once and reported as possibly running; the custom connector deadline is shortened for the run.",
-    "where": "services/agent/tools/mcp.py McpToolkit.call_mcp_tool and request_mcp_action (a write tool waits on a card)",
+    "where": "services/agent/tools/mcp.py McpToolkit.call_mcp_tool and request_mcp_action (a tool not set to Allow waits on a card); services/agent/mcp/registry.py Connector.permission",
     "tool": "save_note",
     "server": {
       "mode": "late",
