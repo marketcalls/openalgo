@@ -7,7 +7,6 @@ database modules read their URLs, the log folder and the pepper at import.
 from __future__ import annotations
 
 import json
-import os
 import secrets
 import threading
 import time
@@ -23,27 +22,15 @@ USER = "benchmark"
 API = "/agent/api"
 
 
-def prepare(root: Path) -> None:
-    """Point every database, log, vault and key OpenAlgo reads into ``root``."""
-    root.mkdir(parents=True, exist_ok=True)
-    for name, file in (
-        ("DATABASE_URL", "openalgo.db"),
-        ("SANDBOX_DATABASE_URL", "sandbox.db"),
-        ("LOGS_DATABASE_URL", "logs.db"),
-        ("LATENCY_DATABASE_URL", "latency.db"),
-    ):
-        os.environ[name] = f"sqlite:///{(root / file).as_posix()}"
-    os.environ["LOG_DIR"] = str(root / "log")
-    os.environ["AGENT_VAULT_STORE"] = "file"
-    os.environ["AGENT_VAULT_DIR"] = str(root / "vault")
-    os.environ["API_KEY_PEPPER"] = secrets.token_hex(32)
-    os.environ["FERNET_SALT"] = secrets.token_hex(16)
-    os.environ["LITELLM_LOG"] = "ERROR"
+def prepare(root: Path, *, network: bool = False) -> None:
+    """Point every database, log, vault and key OpenAlgo reads into ``root``.
 
-    import utils.broker_keys as broker_keys
+    The network stays closed but for loopback unless ``network`` is True, as a
+    live run needs to reach its model.
+    """
+    from evals.common.world import prepare as prepare_scratch
 
-    broker_keys.env_file_path = lambda: root / "no-env-file"
-    broker_keys._STARTUP_VALUES = dict.fromkeys(broker_keys.ENV_VARS.values())
+    prepare_scratch(root, network=network)
 
 
 class World:

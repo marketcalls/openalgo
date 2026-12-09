@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from evals.trading import market
+from evals.common import market
 from evals.trading.run import load_cases
 from evals.trading.score import Turn, numbers_in, score, summarize
 
@@ -263,3 +263,130 @@ def test_the_scripted_run_passes_every_scripted_case_through_the_real_chat_route
         .read_text(encoding="utf-8")
         .startswith("# Trading benchmark: scripted/")
     )
+
+
+class TestSuiteAdapter:
+    """The two suites run the cases the worker selected, and nothing when it selected none."""
+
+    def ctx(self, tmp_path, tier, cases, **filters):
+        from evals.common.context import SuiteContext
+
+        name = "trading" if tier == "hermetic" else "trading-live"
+        return SuiteContext(
+            name,
+            "agent",
+            tier,
+            "ci",
+            tmp_path / "root",
+            tmp_path / "run" / "evidence" / name,
+            options={"api": "openai/not-called", "key_env": "OPENALGO_EVAL_TEST_UNSET_KEY"},
+            cases=tuple(cases),
+            **filters,
+        )
+
+    def test_the_live_suite_calls_no_model_when_no_case_was_selected(self, tmp_path):
+        from evals.trading.suite import run_live
+
+        result = run_live(self.ctx(tmp_path, "live", [], issue=424242))
+        assert result.skipped == "nothing to run: no case matches --issue 424242"
+        assert result.cases == []
+
+    def test_the_scripted_suite_runs_nothing_when_no_selected_case_has_a_script(self, tmp_path):
+        from evals.trading.suite import run_scripted
+
+        unscripted = [case for case in load_cases() if not case.get("script")][:1]
+        ctx = self.ctx(tmp_path, "hermetic", unscripted, only=frozenset({unscripted[0]["id"]}))
+        result = run_scripted(ctx)
+        assert result.skipped == (
+            f"nothing to run: no case with a script matches --only {unscripted[0]['id']}"
+        )
+
+    def test_an_empty_selection_of_case_ids_loads_no_case(self):
+        assert load_cases([]) == []
+        assert len(load_cases(None)) == len(load_cases()) > 0
+
+    def report(self, *calls_by_case):
+        """A report as the runner writes it: each case's repetitions in a row, and its summary.
+
+        ``calls_by_case`` is ``(case id, [calls in repetition 1, calls in repetition 2, ...])``.
+        """
+        rows = [
+            {
+                "id": case_id,
+                "group": "",
+                "passed": True,
+                "misses": [],
+                "tools": ["get_quote"] * calls,
+                "input_tokens": 100,
+                "output_tokens": 10,
+                "cached_tokens": 0,
+                "cost_usd": None,
+                "seconds": 1.0,
+                "answer": "SBIN is at 812.40",
+            }
+            for case_id, repetitions in calls_by_case
+            for calls in repetitions
+        ]
+        return {
+            "summary": summarize(rows),
+            "rows": rows,
+            "label": "scripted",
+            "session": "2026-12-09",
+        }
+
+    def failing(self, tmp_path, tier, report):
+        """The thresholds the suite's committed file fails on for ``report``, through the adapter."""
+        from evals.common import thresholds
+        from evals.trading.suite import _result
+
+        ids = dict.fromkeys(row["id"] for row in report["rows"])
+        ctx = self.ctx(tmp_path, tier, [{"id": case_id, "issues": []} for case_id in ids])
+        outcomes = thresholds.evaluate(
+            _result(ctx, report), thresholds.load(ctx.suite), None, profile="ci", machine="m"
+        )
+        return [o.subject for o in thresholds.failed(outcomes)]
+
+    def test_a_case_over_its_call_budget_in_an_earlier_repetition_fails_it(self, tmp_path):
+        assert self.failing(tmp_path, "live", self.report(("quote", [10, 2]))) == [
+            "quote.tool_calls max (repetition 1 of 2)"
+        ]
+
+    def test_two_clean_repetitions_each_within_the_suites_call_budget_pass(self, tmp_path):
+        report = self.report(("a", [6, 6]), ("b", [8, 8]))
+        assert report["summary"]["tool_calls"] == 28
+        assert self.failing(tmp_path, "hermetic", report) == []
+
+    def test_a_repetition_over_the_suites_call_budget_fails_and_is_named(self, tmp_path):
+        report = self.report(("a", [12, 6]), ("b", [8, 4]))
+        assert self.failing(tmp_path, "hermetic", report) == ["tool_calls max (repetition 1 of 2)"]
+
+
+def test_the_runner_runs_no_trading_case_for_an_issue_none_is_linked_to(tmp_path):
+    finished = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "evals",
+            "--suite",
+            "trading",
+            "--issue",
+            "424242",
+            "--profile",
+            "ci",
+            "--out",
+            str(tmp_path),
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=600,
+        check=False,
+    )
+    assert finished.returncode == 1, finished.stdout[-3000:] + finished.stderr[-3000:]
+    assert "nothing ran (trading: nothing to run: none of its cases matches --issue 424242)" in (
+        finished.stdout
+    )
+    card = json.loads((tmp_path / "scorecard.json").read_text(encoding="utf-8"))
+    (trading,) = card["suites"]
+    assert trading["verdict"] == "skipped" and trading["cases"]["total"] == 0
+    assert not (tmp_path / "evidence" / "trading" / "report.json").exists()
