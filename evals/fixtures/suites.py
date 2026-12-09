@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from evals.common.context import SuiteContext
-from evals.common.results import CaseResult, SuiteResult
+from evals.common.results import CaseResult, Measurement, SuiteResult, Total
 from utils.isolated_ports import CLEARED, DEFAULT_PORTS, HOST_VARIABLES
 
 CASES = Path(__file__).resolve().parent / "cases.json"
@@ -52,6 +52,30 @@ def selected_cases_suite(ctx: SuiteContext) -> SuiteResult:
     return _result(
         ctx, [CaseResult(str(c["id"]), True, issues=list(c.get("issues", []))) for c in ctx.cases]
     )
+
+
+def _two_repetitions(ctx: SuiteContext) -> list[CaseResult]:
+    return [
+        CaseResult(str(c["id"]), True, measurements=[Measurement("tool_calls", calls, "calls")])
+        for c in ctx.cases
+        for calls in (4.0, 3.0)
+    ]
+
+
+def summed_repetitions_suite(ctx: SuiteContext) -> SuiteResult:
+    """Runs each case twice and adds every repetition's calls into one metric, as an adapter must not."""
+    cases = _two_repetitions(ctx)
+    calls = sum(m.value for case in cases for m in case.measurements)
+    result = _result(ctx, cases)
+    result.metrics = [Measurement("tool_calls", calls, "calls")]
+    return result
+
+
+def totalled_repetitions_suite(ctx: SuiteContext) -> SuiteResult:
+    """Runs each case twice and declares its calls a total, judged for each repetition."""
+    result = _result(ctx, _two_repetitions(ctx))
+    result.totals = [Total("tool_calls", "tool_calls", "sum", "calls")]
+    return result
 
 
 def every_case_suite(ctx: SuiteContext) -> SuiteResult:

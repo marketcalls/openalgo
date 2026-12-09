@@ -12,7 +12,7 @@ from typing import Any
 
 from evals.common.issues import bug_classes, link
 from evals.common.registry import AREAS
-from evals.common.results import SuiteResult, each_attempt, grouped, suite_from_dict
+from evals.common.results import SuiteResult, each_repetition, grouped, suite_from_dict
 from evals.common.thresholds import Outcome, Thresholds, failed
 
 
@@ -263,7 +263,7 @@ def _issue_lines(card: Mapping[str, Any]) -> list[str]:
 
 def _measurements(suite: Mapping[str, Any]) -> dict[str, tuple[float, str]]:
     result = suite_from_dict(suite["result"])
-    return {name: (m.value, m.unit) for name, m in each_attempt(result.measured())}
+    return {name: (m.value, m.unit) for name, m in each_repetition(result.measured())}
 
 
 def _movement(before: float, after: float) -> str:
@@ -303,7 +303,7 @@ def _cases(suite: Mapping[str, Any] | None) -> str:
 
 def _moved_cases(name: str, left: Mapping[str, Any], right: Mapping[str, Any]) -> list[str]:
     before, after = (
-        dict(each_attempt(grouped((c["id"], c["passed"]) for c in side["result"]["cases"])))
+        dict(each_repetition(grouped((c["id"], c["passed"]) for c in side["result"]["cases"])))
         for side in (left, right)
     )
     moved = [

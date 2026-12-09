@@ -3,15 +3,28 @@
 A suite's ``run(ctx)`` returns one :class:`SuiteResult`. It travels from the
 worker process to the runner as JSON, so every field here is a plain value.
 
-A case run more than once (``--repeat``) appears once per attempt, under the
-same id. Every attempt is kept and judged: nothing here keeps only the last.
+A run with ``--repeat N`` runs the suite's cases N times: repetition k is the
+k-th run of each case, and a case appears once per repetition under the same
+id. Every repetition is kept and judged on its own: nothing here keeps only
+the last, and nothing adds one repetition to another. A figure made from the
+cases, such as the tool calls of the whole run, is a :class:`Total`, worked out
+for each repetition here rather than by the suite.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+import math
+import statistics
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
-from typing import Any
+from typing import Any, Literal
+
+Combine = Literal["sum", "median"]
+_COMBINES: dict[str, Combine] = {"sum": "sum", "median": "median"}
+_COMBINE: dict[Combine, Callable[[Sequence[float]], float]] = {
+    "sum": math.fsum,
+    "median": statistics.median,
+}
 
 
 @dataclass(frozen=True)
@@ -54,13 +67,31 @@ class CaseResult:
     skipped: str | None = None
 
 
+@dataclass(frozen=True)
+class Total:
+    """A suite measurement made from one measurement of its cases, once per repetition.
+
+    ``name`` is what thresholds call it, ``of`` the case measurement it is made
+    from, and ``combine`` how: ``sum`` or ``median`` over the cases of one
+    repetition.
+    """
+
+    name: str
+    of: str
+    combine: Combine
+    unit: str
+
+
 @dataclass
 class SuiteResult:
-    """A suite's cases, its own metrics and the time it took.
+    """A suite's cases, its own metrics, its totals and the time it took.
 
-    ``error`` is set when the suite could not run to its end; the runner then
-    fails it whatever its cases say. ``skipped`` is set when it did not run at
-    all, such as a live suite without the live switch.
+    ``metrics`` are figures no case makes, such as a performance run's
+    percentiles; a figure made from the cases' own measurements is one of
+    ``totals``, so a repeated run judges each repetition on its own. ``error``
+    is set when the suite could not run to its end; the runner then fails it
+    whatever its cases say. ``skipped`` is set when it did not run at all, such
+    as a live suite without the live switch.
     """
 
     suite: str
@@ -72,17 +103,41 @@ class SuiteResult:
     skipped: str | None = None
     error: str | None = None
     notes: list[str] = field(default_factory=list)
+    totals: list[Total] = field(default_factory=list)
 
-    def case_attempts(self) -> dict[str, list[CaseResult]]:
-        """Every run of each case by id, in the order they ran."""
+    def case_repetitions(self) -> dict[str, list[CaseResult]]:
+        """Every run of each case by id, one per repetition, in the order they ran."""
         return grouped((case.id, case) for case in self.cases)
 
-    def measured(self) -> dict[str, list[Measurement]]:
-        """Every measurement by name, each attempt in the order it ran.
+    def repetitions(self) -> list[list[CaseResult]]:
+        """The cases of each repetition: the k-th run of every case is in the k-th."""
+        found: list[list[CaseResult]] = []
+        for runs in self.case_repetitions().values():
+            for number, case in enumerate(runs):
+                if number == len(found):
+                    found.append([])
+                found[number].append(case)
+        return found
 
-        A suite metric goes by its own name, a case's by ``<case id>.<name>``.
+    def total_values(self) -> list[tuple[str, Measurement]]:
+        """Each total, once for each repetition that measured it, in repetition order."""
+        found = []
+        for total in self.totals:
+            for cases in self.repetitions():
+                values = [m.value for c in cases for m in c.measurements if m.name == total.of]
+                if values:
+                    value = round(_COMBINE[total.combine](values), 6)
+                    found.append((total.name, Measurement(total.name, value, total.unit)))
+        return found
+
+    def measured(self) -> dict[str, list[Measurement]]:
+        """Every measurement by name, one per repetition in the order they ran.
+
+        A suite metric or total goes by its own name, a case's by
+        ``<case id>.<name>``.
         """
         named = [(metric.name, metric) for metric in self.metrics]
+        named += self.total_values()
         named += [
             (f"{case.id}.{metric.name}", metric)
             for case in self.cases
@@ -92,7 +147,7 @@ class SuiteResult:
 
     def repeated(self) -> list[str]:
         """The cases and measurements that ran more than once."""
-        counts = [(name, len(runs)) for name, runs in self.case_attempts().items()]
+        counts = [(name, len(runs)) for name, runs in self.case_repetitions().items()]
         counts += [(name, len(runs)) for name, runs in self.measured().items()]
         return sorted(name for name, count in counts if count > 1)
 
@@ -108,17 +163,17 @@ def grouped[T](named: Iterable[tuple[str, T]]) -> dict[str, list[T]]:
     return found
 
 
-def attempt_name(name: str, attempt: int, attempts: int) -> str:
-    """``name`` for something run once, numbered for one run more often."""
-    return name if attempts == 1 else f"{name} (attempt {attempt} of {attempts})"
+def repetition_name(name: str, number: int, repetitions: int) -> str:
+    """``name`` for something run once, with its repetition for one run more often."""
+    return name if repetitions == 1 else f"{name} (repetition {number} of {repetitions})"
 
 
-def each_attempt[T](runs: Mapping[str, Sequence[T]]) -> list[tuple[str, T]]:
-    """Every attempt under its own name, from :func:`grouped`."""
+def each_repetition[T](runs: Mapping[str, Sequence[T]]) -> list[tuple[str, T]]:
+    """Every repetition under its own name, from :func:`grouped`."""
     return [
-        (attempt_name(name, attempt, len(items)), item)
+        (repetition_name(name, number, len(items)), item)
         for name, items in runs.items()
-        for attempt, item in enumerate(items, 1)
+        for number, item in enumerate(items, 1)
     ]
 
 
@@ -149,6 +204,13 @@ def _case(raw: Mapping[str, Any]) -> CaseResult:
     )
 
 
+def _total(raw: Mapping[str, Any]) -> Total:
+    combine = _COMBINES.get(str(raw["combine"]))
+    if combine is None:
+        raise ValueError(f"a total combines by {' or '.join(_COMBINES)}, not {raw['combine']!r}")
+    return Total(str(raw["name"]), str(raw["of"]), combine, str(raw.get("unit", "")))
+
+
 def suite_from_dict(raw: Mapping[str, Any]) -> SuiteResult:
     """A :class:`SuiteResult` read back from its JSON form."""
     return SuiteResult(
@@ -161,4 +223,5 @@ def suite_from_dict(raw: Mapping[str, Any]) -> SuiteResult:
         skipped=raw.get("skipped"),
         error=raw.get("error"),
         notes=[str(note) for note in raw.get("notes", [])],
+        totals=[_total(item) for item in raw.get("totals", [])],
     )
