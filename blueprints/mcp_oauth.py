@@ -21,7 +21,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import urlencode, urlparse
 
-from flask import Blueprint, jsonify, redirect, render_template_string, request, session
+from flask import Blueprint, Response, jsonify, redirect, render_template_string, request, session
 from sqlalchemy.exc import SQLAlchemyError
 
 from database.oauth_db import (
@@ -519,7 +519,7 @@ _CONSENT_TEMPLATE = """\
       color: #111827;
     }
     .scope-desc { font-size: 12.5px; color: #4b5563; margin-top: 2px; line-height: 1.45; }
-    .row { display: flex; gap: 12px; margin-top: 24px; }
+    .row { display: flex; flex-direction: row-reverse; gap: 12px; margin-top: 24px; }
     button { flex: 1; padding: 12px; border-radius: 8px; border: 0;
              font-size: 14px; font-weight: 600; cursor: pointer;
              font-family: inherit; }
@@ -595,9 +595,15 @@ _CONSENT_TEMPLATE = """\
              placeholder="123456" autofocus required>
       {% endif %}
 
+      <!--
+        Approve comes first in the markup: Return in the code field, or a
+        password manager that fills the code and submits, clicks the form's
+        first submit button (HTML implicit submission). The row is reversed
+        so Deny still shows on the left.
+      -->
       <div class="row">
-        <button type="submit" name="decision" value="deny" class="deny">Deny</button>
         <button type="submit" name="decision" value="approve" class="approve">Approve</button>
+        <button type="submit" name="decision" value="deny" class="deny" formnovalidate>Deny</button>
       </div>
     </form>
 
@@ -751,8 +757,7 @@ def authorize_endpoint():
         write_requested and user.is_totp_required_for("mcp")
     )
 
-    # ---- GET = render consent screen ----
-    if request.method == "GET":
+    def consent_page(error: str | None = None) -> Response:
         return _render_consent(
             client_id=client_id,
             client_name=client.client_name,
@@ -763,41 +768,31 @@ def authorize_endpoint():
             code_challenge_method=code_challenge_method,
             scopes=requested_scopes,
             requires_fresh_totp=requires_fresh_totp,
-            error=None,
+            error=error,
         )
 
-    # ---- POST = decision ----
-    # The consent form has exactly two submit buttons:
-    #   <button name="decision" value="deny">  and  value="approve">.
-    # Anything else — missing field, value="" from a bot, mistyped — is
-    # treated as a hostile/malformed POST. The previous code only
-    # branched on decision == "deny" and silently approved the rest.
+    if request.method == "GET":
+        return consent_page()
+
+    # Only an explicit Approve grants. A form sent without a choice (a script
+    # or an AutoFill that submits it) grants nothing and shows the page again.
     decision = request.form.get("decision")
     if decision == "deny":
+        logger.info(f"[OAuth /authorize] DENY client_id={client.client_id} user={user.username}")
         return _redirect_with_error(
             redirect_uri, "access_denied", "User denied the request.", state
         )
     if decision != "approve":
-        return _redirect_with_error(
-            redirect_uri, "invalid_request", "Invalid decision.", state
+        logger.info(
+            f"[OAuth /authorize] no choice sent client_id={client.client_id} "
+            f"user={user.username}; consent shown again"
         )
+        return consent_page("Nothing was chosen, so nothing was granted. Choose Approve or Deny.")
 
-    # Approve path: enforce fresh TOTP if required for this scope set.
     if requires_fresh_totp:
         totp_code = (request.form.get("totp_code") or "").strip()
         if not totp_code or not user.verify_totp(totp_code):
-            return _render_consent(
-                client_id=client_id,
-                client_name=client.client_name,
-                redirect_uri=redirect_uri,
-                scope=scope,
-                state=state or "",
-                code_challenge=code_challenge,
-                code_challenge_method=code_challenge_method,
-                scopes=requested_scopes,
-                requires_fresh_totp=True,
-                error="Invalid TOTP code. Please try again.",
-            )
+            return consent_page("Invalid TOTP code. Please try again.")
         # Successful TOTP refreshes the session marker so a follow-up
         # OAuth dance with another client doesn't re-prompt unnecessarily.
         from datetime import datetime as _dt
