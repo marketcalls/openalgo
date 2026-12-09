@@ -165,6 +165,7 @@ from utils.logging import (  # Import centralized logging
     log_startup_banner,
 )
 from utils.plugin_loader import load_broker_auth_functions, load_broker_capabilities
+from utils.redirects import safe_redirect_target  # Keep error-path redirects local
 from utils.security_middleware import init_security_middleware  # Import security middleware
 from utils.socketio_error_handler import (
     init_socketio_error_handling,  # Import Socket.IO error handler
@@ -630,7 +631,7 @@ def create_app():
                 ), 400
             else:
                 flash("Security token expired. Please try again.", "error")
-                return redirect(request.referrer or url_for("auth.login"))
+                return redirect(safe_redirect_target(request.referrer, url_for("auth.login")))
 
         # For other 400 errors
         return str(error), 400
