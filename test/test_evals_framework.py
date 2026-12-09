@@ -9,6 +9,7 @@ import os
 import socket
 import subprocess
 import sys
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from urllib.parse import quote
@@ -60,6 +61,20 @@ def failing(outcomes) -> list[str]:
 
 
 REASON = {"reason": "a written reason"}
+
+
+def update(result, rule, before, reason="a long enough reason", **flags):
+    return baselines.updated(result, rule, before, baselines.Update(reason, "abc", "ci", **flags))
+
+
+def violations(**counts) -> SuiteResult:
+    return suite(
+        *(case(name, measurements=[Measurement("violations", n, "")]) for name, n in counts.items())
+    )
+
+
+EACH_CASE = rules(ratchet=[{"measurement": "*.violations", "target": 0, **REASON}])
+P95 = rules(regression=[{"measurement": "p95", "max_percent": 10, "direction": "lower", **REASON}])
 
 
 class TestRegistry:
@@ -194,6 +209,21 @@ class TestThresholds:
         assert failing(evaluate(suite(), rule, before)) == [subject]
         assert failing(evaluate(suite(notes=["only: a"]), rule, before)) == []
 
+    def test_a_full_run_fails_each_bound_its_baseline_holds_and_it_no_longer_measures(self):
+        each_p95 = rules(
+            regression=[{"measurement": "*.p95", "max_percent": 10, "direction": "lower", **REASON}]
+        )
+        before = base(**{"a.violations": 3.0, "b.violations": 9.0, "a.p95": 10.0, "b.p95": 10.0})
+        run = suite(
+            case(
+                "a", measurements=[Measurement("violations", 3.0, ""), Measurement("p95", 10.0, "")]
+            )
+        )
+        assert failing(evaluate(run, EACH_CASE, before)) == ["b.violations"]
+        assert failing(evaluate(run, each_p95, before)) == ["b.p95"]
+        partial = suite(*run.cases, notes=["only: a"])
+        assert failing(evaluate(partial, EACH_CASE, before)) == []
+
     def test_a_known_failure_whose_case_was_skipped_is_reported_without_failing(self):
         rule = rules(known_failures=[{"id": "b", "issue": "#12", **REASON}])
         skipped = CaseResult("b", False, skipped="needs a browser")
@@ -324,47 +354,119 @@ class TestEveryRepetition:
 
     def test_a_baseline_is_never_set_from_a_run_with_repeated_cases(self):
         with pytest.raises(baselines.BaselineRefused, match="more than once"):
-            baselines.updated(
-                suite(*calls(10, 2)),
-                rules(gate=REASON),
-                None,
-                reason="a long enough reason",
-                commit="abc",
-            )
+            update(suite(*calls(10, 2)), rules(gate=REASON), None)
 
 
 class TestBaselines:
+    @pytest.fixture
+    def cli_update(self, tmp_path, monkeypatch):
+        """``--update-baseline`` as the CLI runs it, with the suite's baseline kept in ``tmp_path``."""
+        load, write = baselines.load, baselines.write
+        monkeypatch.setattr(cli, "REPO", tmp_path)
+        monkeypatch.setattr(baselines, "load", lambda name, folder=tmp_path: load(name, folder))
+        monkeypatch.setattr(baselines, "write", lambda data, folder=tmp_path: write(data, folder))
+
+        def run(results, rule, *flags):
+            monkeypatch.setattr(thresholds, "load", lambda name: rule)
+            args = cli._parser().parse_args(
+                ["--update-baseline", "--reason", "a long enough reason", "--profile", "ci", *flags]
+            )
+            return cli._update_baselines(results, args, "abc")
+
+        return run
+
     def test_a_baseline_moves_only_with_a_reason_and_from_a_whole_run(self):
         rule = rules(gate=REASON)
         with pytest.raises(baselines.BaselineRefused, match="reason"):
-            baselines.updated(suite(case("a")), rule, None, reason="", commit="abc")
+            update(suite(case("a")), rule, None, reason="")
         with pytest.raises(baselines.BaselineRefused, match="some of its cases"):
-            baselines.updated(
-                suite(case("a"), notes=["only: a"]),
-                rule,
-                None,
-                reason="a long enough reason",
-                commit="abc",
-            )
+            update(suite(case("a"), notes=["only: a"]), rule, None)
 
     def test_a_ratchet_is_raised_only_when_asked_and_the_update_says_so(self):
         rule = rules(ratchet=[{"measurement": "violations", "target": 0, **REASON}])
         result = suite(metrics=[Measurement("violations", 10.0, "")])
         with pytest.raises(baselines.BaselineRefused, match="raise-ratchet"):
-            baselines.updated(
-                result, rule, base(violations=9.0), reason="a long enough reason", commit="abc"
-            )
-        payload = baselines.updated(
-            result,
-            rule,
-            base(violations=9.0),
-            reason="a long enough reason",
-            commit="abc",
-            raise_ratchet=True,
-        )
+            update(result, rule, base(violations=9.0))
+        payload = update(result, rule, base(violations=9.0), raise_ratchet=True)
         assert payload["measurements"] == {"violations": 10.0}
-        assert baselines.raised_in([payload]) == ["demo: violations 9 to 10"]
+        assert baselines.loosened_in([payload]) == [
+            "demo: violations 9 to 10, raised with --raise-ratchet"
+        ]
         assert payload["machine"] == baselines.machine_id() and payload["python"]
+
+    def test_an_update_that_stops_measuring_a_ratchet_writes_nothing_and_the_bound_holds(
+        self, cli_update, tmp_path
+    ):
+        rule = rules(ratchet=[{"measurement": "violations", "target": 0, **REASON}])
+        baselines.write({"suite": "demo", "measurements": {"violations": 9.0}})
+        with pytest.raises(baselines.BaselineRefused, match="violations"):
+            cli_update([suite(case("a"))], rule)
+        kept = baselines.load("demo")
+        assert kept is not None and kept.measurements == {"violations": 9.0}
+        later = suite(case("a"), metrics=[Measurement("violations", 10.0, "")])
+        assert failing(evaluate(later, rule, kept)) == ["violations"]
+
+    def test_an_update_keeps_every_bound_unless_drop_baseline_names_it(self):
+        before = base(**{"a.violations": 3.0, "b.violations": 9.0})
+        with pytest.raises(baselines.BaselineRefused, match=r"b\.violations.*--drop-baseline"):
+            update(violations(a=3.0), EACH_CASE, before)
+        payload = update(violations(a=3.0), EACH_CASE, before, drop={"b.violations"})
+        assert payload["measurements"] == {"a.violations": 3.0}
+        assert baselines.loosened_in([payload]) == [
+            "demo: b.violations 9 dropped with --drop-baseline (no longer measured)"
+        ]
+
+    def test_raise_ratchet_raises_a_ratchet_but_lets_none_go(self):
+        before = base(**{"a.violations": 3.0, "b.violations": 9.0})
+        with pytest.raises(baselines.BaselineRefused, match=r"b\.violations"):
+            update(violations(a=4.0), EACH_CASE, before, raise_ratchet=True)
+
+    def test_drop_baseline_names_a_bound_the_update_loses_or_nothing_is_written(self, cli_update):
+        baselines.write({"suite": "demo", "measurements": {"a.violations": 3.0}})
+        with pytest.raises(baselines.BaselineRefused, match=r"--drop-baseline a\.violation:"):
+            cli_update([violations(a=3.0)], EACH_CASE, "--drop-baseline", "a.violation")
+        kept = baselines.load("demo")
+        assert kept is not None and kept.recorded == ""
+
+    def test_a_run_that_fails_its_thresholds_sets_no_baseline(self):
+        with pytest.raises(baselines.BaselineRefused, match="case b"):
+            update(suite(case("a"), case("b", False)), rules(gate=REASON), None)
+        over = rules(budget=[{"measurement": "calls", "max": 6, **REASON}])
+        with pytest.raises(baselines.BaselineRefused, match="calls max"):
+            update(suite(case("a"), metrics=[Measurement("calls", 10.0, "")]), over, None)
+
+    def test_an_update_on_another_machine_does_not_carry_off_its_timings(self):
+        elsewhere = base(p95=10.0)
+        run = suite(case("a"), metrics=[Measurement("p95", 10.0, "ms")])
+        with pytest.raises(baselines.BaselineRefused, match=f"p95.*{MACHINE}"):
+            update(run, P95, elsewhere)
+        payload = update(run, P95, elsewhere, drop={"p95"})
+        assert payload["machine"] == baselines.machine_id()
+        assert baselines.loosened_in([payload]) == [
+            f"demo: p95 10 dropped with --drop-baseline (a timing from machine {MACHINE})"
+        ]
+        here = replace(elsewhere, machine=baselines.machine_id())
+        assert baselines.loosened_in([update(run, P95, here)]) == []
+
+    def test_a_regression_past_its_limit_moves_the_baseline_flagged(self):
+        here = replace(base(p95=10.0), machine=baselines.machine_id())
+        slower = suite(case("a"), metrics=[Measurement("p95", 14.0, "ms")])
+        assert baselines.loosened_in([update(slower, P95, here)]) == [
+            "demo: p95 10 to 14, past its 10% regression limit"
+        ]
+
+    def test_a_baseline_is_replaced_whole_or_left_as_it_was(self, tmp_path, monkeypatch):
+        baselines.write({"suite": "demo", "measurements": {"violations": 9.0}}, tmp_path)
+
+        def interrupted(*_):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(os, "replace", interrupted)
+        with pytest.raises(OSError, match="disk full"):
+            baselines.write({"suite": "demo", "measurements": {}}, tmp_path)
+        kept = baselines.load("demo", tmp_path)
+        assert kept is not None and kept.measurements == {"violations": 9.0}
+        assert [path.name for path in tmp_path.iterdir()] == ["demo.json"]
 
 
 class TestScorecard:
@@ -411,6 +513,24 @@ class TestScorecard:
         )
         text = scorecard.compare(first, second)
         assert "- a: fail to pass" in text and "| p95 | 10 ms | 12 ms | +20.0% |" in text
+
+    def test_compare_shows_a_measurement_that_one_side_lacks(self):
+        first, second = (
+            scorecard.build(
+                [self.score(suite(case("a"), metrics=[metric]), gate=REASON)], self.info()
+            )
+            for metric in (Measurement("violations", 9.0, ""), Measurement("rows", 3.0, ""))
+        )
+        text = scorecard.compare(first, second)
+        assert "| violations | 9 | - | gone |" in text and "| rows | - | 3 | new |" in text
+
+    def test_the_scorecard_flags_each_bound_an_update_loosened(self):
+        loosened = ("demo: b.violations 9 dropped with --drop-baseline",)
+        info = replace(self.info(), loosened=loosened)
+        text = scorecard.markdown(
+            scorecard.build([self.score(suite(case("a")), gate=REASON)], info)
+        )
+        assert "> - demo: b.violations 9 dropped with --drop-baseline" in text
 
     def test_compare_keeps_each_repetition_of_a_repeated_case_apart(self):
         first, second = (

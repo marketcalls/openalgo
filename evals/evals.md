@@ -109,9 +109,10 @@ Each suite has `evals/thresholds/<suite>.json`. Every entry carries a written
   never rise above its baseline value. A run that measures it lower says so,
   and `--update-baseline` locks the lower value in. It carries a `target`
   (usually 0) and an optional `by` date, and the scorecard shows how far it has
-  to go. Raising one takes `--raise-ratchet` with a reason, and the scorecard
-  flags it. This is how existing code reaches a hard gate without blocking
-  every pull request on the first day.
+  to go. Raising one takes `--raise-ratchet` with a reason, letting one go
+  takes `--drop-baseline <name>`, and the scorecard flags both. This is how
+  existing code reaches a hard gate without blocking every pull request on
+  the first day.
 - **known_failures**: case ids, each with a reason and an issue link. They are
   reported without failing the run, and a known failure that starts passing
   fails the run until it is removed from the list, as does one whose case the
@@ -122,10 +123,11 @@ A `measurement` may be a glob (`*.p95`). A suite's own metrics are named as the
 suite names them; a case's are `<case id>.<name>`.
 
 A rule that finds nothing to check fails, whatever its kind: a gate or a pass
-rate with no case run, a known failure whose case is gone, or a tolerance,
-budget, regression or ratchet whose measurement the run did not make. A run
-filtered with `--only` or `--issue` is exempt, since it left cases out on
-purpose.
+rate with no case run, a known failure whose case is gone, a tolerance,
+budget, regression or ratchet whose measurement the run did not make, or a
+regression or ratchet measurement that the baseline holds and the run no
+longer makes. A run filtered with `--only` or `--issue` is exempt, since it
+left cases out on purpose.
 
 `--repeat N` runs a suite's cases N times; repetition k is the k-th run of
 each case. Every suite is judged on every repetition: a budget, a tolerance, a
@@ -144,6 +146,22 @@ the name), the Python version, the commit, the date and the reason. A baseline
 moves only with `--update-baseline --reason "<why>"`, in the same commit as the
 change that moved it, and never from a partial run or one that ran a case more
 than once.
+
+An update never loosens a bound in silence. It checks every suite before it
+writes any file, and writes nothing when one of them:
+
+- fails a threshold when scored against the baseline it would write, such as
+  a failing case, a budget breach or a rule whose measurement it did not make;
+- raises a ratchet without `--raise-ratchet`;
+- would let go of a ratchet or regression measurement of the old baseline that
+  `--drop-baseline <name>` does not name, one for each. A regression timing
+  belongs to the machine that recorded it, so an update on another machine
+  lets go of it too: update on that machine, or name it.
+
+The new file lists under `loosened` each ratchet the update raised, each
+measurement it let go of and each regression it took past its limit, and the
+scorecard flags them. The file is replaced in one step, so a write that fails
+leaves the old one whole.
 
 ## Performance noise
 
@@ -170,7 +188,8 @@ within a run (`evals/common/timing.py`).
    issue.
 5. **Add a case for every real-world failure**: a bug a trader reported, a
    chat that went wrong, an incident. Link its issue in the case's `issues`.
-6. **Rerun and compare**: `python -m evals --compare <before> <after>`.
+6. **Rerun and compare**: `python -m evals --compare <before> <after>`. A
+   measurement that only one of the two runs made shows as `new` or `gone`.
 7. **Update a baseline only with a written reason** in the same commit.
 
 ## Cadence
