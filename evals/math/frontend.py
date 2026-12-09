@@ -13,7 +13,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from evals.common.context import SuiteContext
-from evals.common.node import NodeUnavailable, read_report, run_npx, vitest_cases
+from evals.common.node import FRONTEND, NodeUnavailable, read_report, run_npx, vitest_cases
 from evals.common.results import CaseResult, SuiteResult
 from evals.common.world import prepare
 from evals.math.cases import Check, Tolerances, load
@@ -25,6 +25,7 @@ PNL = "pnl-engine-divergent"
 NUMERIC = "numeric-edge-unguarded"
 VITEST_TIMEOUT_S = 600
 NODE_OPTIONS = "--no-experimental-webstorage"
+NOT_INSTALLED = "the frontend dependencies are not installed; run npm ci in frontend/"
 
 
 @dataclass(frozen=True)
@@ -165,21 +166,12 @@ def run(ctx: SuiteContext) -> SuiteResult:
     wanted = [case for case in expected_cases() if ctx.wants(case.id, case.issues)]
     if not wanted:
         return SuiteResult(ctx.suite, ctx.area, ctx.tier, cases=[])
+    if not any((FRONTEND / "node_modules" / ".bin").glob("vitest*")):
+        return SuiteResult(ctx.suite, ctx.area, ctx.tier, skipped=NOT_INSTALLED)
     try:
         found = _vitest(ctx)
     except NodeUnavailable as exc:
-        skipped = [
-            CaseResult(
-                id=case.id,
-                passed=False,
-                why=case.why,
-                group=case.bug_class,
-                issues=list(case.issues),
-                skipped=str(exc),
-            )
-            for case in wanted
-        ]
-        return SuiteResult(ctx.suite, ctx.area, ctx.tier, cases=skipped)
+        return SuiteResult(ctx.suite, ctx.area, ctx.tier, skipped=str(exc))
     tolerances = Tolerances.of(ctx.suite)
     return SuiteResult(
         ctx.suite,
