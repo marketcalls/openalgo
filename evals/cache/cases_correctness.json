@@ -1,1 +1,70 @@
-[]
+[
+  {
+    "id": "symbol-cache-every-row-reachable",
+    "run": "evals.cache.composite_keys:every_row_reachable",
+    "bug_class": "composite-key-incomplete",
+    "issues": [1774, 1778],
+    "why": "Brokers reuse a token across exchanges; every public lookup of the symbol cache, and its database fallback after the 03:00 reset, must find every row of a master contract with shared tokens, or an NSE equity vanishes behind a CDS contract (#1774).",
+    "per_exchange": 100,
+    "seed": 1774,
+    "fallback_sample": 60,
+    "search": {"query": "RELIANCE", "first": ["NSE", "2885"]},
+    "exempt": {
+      "extract_underlying_from_symbol": "parses a symbol string; it looks nothing up"
+    }
+  },
+  {
+    "id": "symbol-cache-load-invariant",
+    "run": "evals.cache.composite_keys:load_invariant",
+    "bug_class": "composite-key-incomplete",
+    "issues": [1778, 1774],
+    "why": "After a load every per-instrument index of the symbol cache holds one entry per row read and none is keyed by a token alone, so no lookup added later can lose a row the way unfiltered search did (#1778).",
+    "rows": 12
+  },
+  {
+    "id": "position-keys-carry-product",
+    "run": "evals.cache.composite_keys:position_keys_carry_product",
+    "bug_class": "composite-key-incomplete",
+    "issues": [2180],
+    "why": "A carried NRML position and an MIS round trip on one contract are two positions; a container of positions, trades or holdings keyed by symbol and exchange alone merges them and draws the wrong P&L curve (#2180). Scanned over every runtime module, so the next aggregation cannot repeat it."
+  },
+  {
+    "id": "ltp-age-limit",
+    "run": "evals.cache.quotes:ltp_age_limit",
+    "group": "quotes",
+    "why": "Trade management, the sandbox engine and position MTM read LTPs from the quote cache; one older than the service's own 60 s staleness limit (MarketDataValidator.MAX_DATA_AGE_SECONDS) must not be answered as the current price.",
+    "max_age_s": 60,
+    "ages_s": [30, 61, 600, 3599]
+  },
+  {
+    "id": "market-data-cache-bounded",
+    "run": "evals.cache.quotes:cache_bounded_after_unsubscribe",
+    "bug_class": "resource-lifecycle-leak",
+    "why": "Every tick the proxy relays lands in the quote cache; symbols browsed and left (an option chain, a scanner) must leave it once their last tick is past the staleness limit, or it grows with every symbol seen.",
+    "rounds": 20,
+    "symbols_per_round": 100,
+    "max_age_s": 60,
+    "max_entries_kept": 0
+  },
+  {
+    "id": "depth-tick-feeds-ltp-consumers",
+    "run": "evals.cache.quotes:depth_tick_feeds_ltp_consumers",
+    "bug_class": "ws-subscription-state-drift",
+    "issues": [1453],
+    "why": "When a symbol is pooled in depth mode, its depth packets must still move the cached LTP and reach LTP consumers such as stop-loss monitoring (#1453).",
+    "ltp_tick": 148.0,
+    "depth_tick": 150.0
+  },
+  {
+    "id": "mode-superset-fan-out",
+    "run": "evals.cache.quotes:mode_superset_fan_out",
+    "bug_class": "ws-subscription-state-drift",
+    "issues": [1453],
+    "why": "Depth includes quote includes LTP: a packet of one mode must reach every subscriber of that mode and of every lower mode, through both subscription registries, so a consumer never starves when another raises the pooled mode (the class guard of #1453).",
+    "expected": {
+      "1": ["ltp", "all"],
+      "2": ["ltp", "quote", "all"],
+      "3": ["ltp", "quote", "depth", "all"]
+    }
+  }
+]
