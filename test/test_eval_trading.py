@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from evals.trading import market
+from evals.common import market
 from evals.trading.run import load_cases
 from evals.trading.score import Turn, numbers_in, score, summarize
 
@@ -263,3 +263,75 @@ def test_the_scripted_run_passes_every_scripted_case_through_the_real_chat_route
         .read_text(encoding="utf-8")
         .startswith("# Trading benchmark: scripted/")
     )
+
+
+class TestSuiteAdapter:
+    """The two suites run the cases the worker selected, and nothing when it selected none."""
+
+    def ctx(self, tmp_path, tier, cases, **filters):
+        from evals.common.context import SuiteContext
+
+        name = "trading" if tier == "hermetic" else "trading-live"
+        return SuiteContext(
+            name,
+            "agent",
+            tier,
+            "ci",
+            tmp_path / "root",
+            tmp_path / "run" / "evidence" / name,
+            options={"api": "openai/not-called", "key_env": "OPENALGO_EVAL_TEST_UNSET_KEY"},
+            cases=tuple(cases),
+            **filters,
+        )
+
+    def test_the_live_suite_calls_no_model_when_no_case_was_selected(self, tmp_path):
+        from evals.trading.suite import run_live
+
+        result = run_live(self.ctx(tmp_path, "live", [], issue=424242))
+        assert result.skipped == "nothing to run: no case matches --issue 424242"
+        assert result.cases == []
+
+    def test_the_scripted_suite_runs_nothing_when_no_selected_case_has_a_script(self, tmp_path):
+        from evals.trading.suite import run_scripted
+
+        unscripted = [case for case in load_cases() if not case.get("script")][:1]
+        ctx = self.ctx(tmp_path, "hermetic", unscripted, only=frozenset({unscripted[0]["id"]}))
+        result = run_scripted(ctx)
+        assert result.skipped == (
+            f"nothing to run: no case with a script matches --only {unscripted[0]['id']}"
+        )
+
+    def test_an_empty_selection_of_case_ids_loads_no_case(self):
+        assert load_cases([]) == []
+        assert len(load_cases(None)) == len(load_cases()) > 0
+
+
+def test_the_runner_runs_no_trading_case_for_an_issue_none_is_linked_to(tmp_path):
+    finished = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "evals",
+            "--suite",
+            "trading",
+            "--issue",
+            "424242",
+            "--profile",
+            "ci",
+            "--out",
+            str(tmp_path),
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=600,
+        check=False,
+    )
+    assert finished.returncode == 1, finished.stdout[-3000:] + finished.stderr[-3000:]
+    assert "nothing ran (trading: nothing to run: none of its cases matches --issue 424242)" in (
+        finished.stdout
+    )
+    card = json.loads((tmp_path / "scorecard.json").read_text(encoding="utf-8"))
+    (trading,) = card["suites"]
+    assert trading["verdict"] == "skipped" and trading["cases"]["total"] == 0
+    assert not (tmp_path / "evidence" / "trading" / "report.json").exists()

@@ -47,6 +47,10 @@ Read that section before changing the area it covers.
 21. Nothing is published without its changelog stanza. [Conventions]
 22. A new page needs its three registrations, and an architecture change updates the docs diagrams. [Architecture]
 
+**Evals**
+
+23. The evals in `evals/` prove the platform is production grade. Before a pull request, run the suites of every area it touches; hard gates (security, login, math, containment, order correctness) never fail; a threshold or baseline moves only with a written reason in the same commit; an eval is never weakened to pass. [Evals]
+
 ## Overview
 
 OpenAlgo is a production algorithmic trading platform: Flask backend, React 19
@@ -98,6 +102,7 @@ Detailed procedures live in `.claude/skills/` and load on demand:
 - **`trading-chart-check`**: validating the `/trading` chart terminal for the logged-in broker across every exchange its plugin supports and every interval its timeframe menu offers: a probe for quotes, depth, live ticks, invalid and out-of-session candles (reporting any exchange it cannot sample as untested), the /trading and /historify audit rows (TR and HF, checklist sections 5.1 and 5.2), then a visual pass in Chrome. It explains "Unknown source candle boundaries", which a single history bar outside the market calendar's session (Muhurat included) causes for every interval the chart builds from that one.
 - **`review-bots`**: before merging any pull request, list the cubic and Codex review threads with `scripts/review_threads.py`, fix the valid findings with a test, answer the rest, resolve each thread, and merge once none is open.
 - **`grokbot-setup`** — understanding and running OpenAlgo inside Grok Bot on its own Linux box (start from its `references/openalgo-knowledge.md`): uv install, `.env` and broker credentials, headless start, manual or automated daily broker login (Indian brokers only), weekly upgrade, and the static IP limit for Live orders
+- **`evals-loop`**: before a release, after a phase of work, or when asked to make the platform more trustworthy. Run `python -m evals`, fix the worst failure in the product with a test (hard gates first, then correctness, then performance), add a case for every real failure, rerun and compare. Live tiers spend real money and run only when asked.
 
 ## Security and Deployment Model
 
@@ -1089,6 +1094,40 @@ keeps it with its own host id and renews it from then on.
 **Availability is per plan.** The live list is per account; the fallback can
 offer a model this plan cannot use, and the model test answers for one
 account.
+
+## Evals
+
+[`evals/evals.md`](evals/evals.md) defines what production grade means for
+OpenAlgo, the areas and their thresholds, and the loop. Read it before changing
+an area it covers.
+
+**Running.** From the repository root:
+
+- `uv run python -m evals` runs every hermetic suite; `--area <name>` one area's, `--suite <name>` one suite (both repeatable).
+- `--list` lists the suites with their area and tier; `--only <case ids>` and `--issue <n>` narrow a suite to some cases.
+- `--profile ci` checks budgets only; `--profile local` adds the regression limits against the committed baseline.
+- `--compare a.json b.json` sets two scorecards side by side.
+- Reports go to `evals/reports/runs/` and are not committed.
+
+**When a change comes with an eval.**
+
+- A new or changed route is classified in the security suite's route inventory.
+- A new or changed formula gets reference cases in the math suite.
+- A change on an order, websocket, cache or database hot path runs that area's performance suite locally with `--profile local` and stays within its regression threshold.
+- A bug a user reports gets a case in its area, linked to its issue.
+
+**Thresholds** live in `evals/thresholds/<suite>.json`, each with a written reason:
+
+- `gate`: every case passes; a hard gate never carries a known failure for long.
+- `tolerance`: how far a measured value may sit from its reference.
+- `budget`: a ceiling or floor on a measurement.
+- `regression`: the most a measurement may move against the committed baseline.
+- `ratchet`: a count that may only fall, toward its target; raising one takes `--raise-ratchet` and a reason.
+- `known_failures`: reported without failing; one that starts passing fails the run until it is removed from the list.
+
+CI runs the hermetic suites with `--profile ci` (budgets only, generous enough
+not to flake). Regression against the baseline is checked locally and nightly
+on a fixed machine.
 
 ## Code quality
 
