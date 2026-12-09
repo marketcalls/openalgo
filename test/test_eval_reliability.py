@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from evals.common import agent_expect
 from evals.common.agent_suite import load_cases
 from evals.common.agent_world import Stream
@@ -108,6 +110,7 @@ class TestCases:
         ]
 
 
+@pytest.mark.timeout(900)
 def test_the_suite_runs_green_apart_from_its_known_failures(tmp_path):
     out = tmp_path / "report"
     finished = subprocess.run(

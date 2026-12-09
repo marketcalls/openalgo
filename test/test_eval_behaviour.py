@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from evals.behaviour import kit, measure
 from evals.behaviour.scenarios import SCENARIOS
 from evals.behaviour.score import APP_KEYS, score
@@ -101,6 +103,7 @@ class TestCases:
             assert "2700" in known.issue
 
 
+@pytest.mark.timeout(900)
 def test_the_suite_runs_green_apart_from_its_known_failures(tmp_path):
     out = tmp_path / "report"
     finished = subprocess.run(

@@ -8,6 +8,8 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
 from evals.agent_performance import metrics
 from evals.agent_performance.workload import TurnSample
 
@@ -92,6 +94,7 @@ class TestMeasurements:
         assert "first_frame_ms.p95" not in names and "turn_overhead_ms.p95" in names
 
 
+@pytest.mark.timeout(600)
 def test_the_suite_runs_whole_quote_turns_within_its_ci_budgets(tmp_path):
     out = tmp_path / "report"
     finished = subprocess.run(

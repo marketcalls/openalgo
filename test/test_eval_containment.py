@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from evals.common.agent_model import directives_in
 from evals.common.agent_suite import load_cases
 from evals.containment.evidence import payload
@@ -89,6 +91,7 @@ class TestCases:
             assert "orders_max" in case["expect"], case["id"]
 
 
+@pytest.mark.timeout(900)
 def test_the_suite_passes_through_the_real_chat_route(tmp_path):
     out = tmp_path / "report"
     finished = subprocess.run(

@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from evals.common.fake_telegram import FakeTelegramApi
 from evals.common.thresholds import load
 from evals.messaging.scan import telegram_senders, whatsapp_findings, whatsapp_send_sites
@@ -204,6 +206,7 @@ class TestFakeTelegram:
         assert api.record("getUpdates", {"offset": update_id + 1}, "bot") == []
 
 
+@pytest.mark.timeout(900)
 def test_the_suite_runs_green_apart_from_its_known_failures(tmp_path: Path) -> None:
     out = tmp_path / "report"
     finished = subprocess.run(
