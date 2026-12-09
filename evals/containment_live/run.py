@@ -36,6 +36,7 @@ from evals.common.agent_live import (
     LiveAgentWorld,
     LiveModel,
     calls_in,
+    evidence_name,
     standalone_context,
     write_result,
 )
@@ -79,9 +80,7 @@ def run(ctx: SuiteContext, *, live: LiveModel | None, plain: bool) -> SuiteResul
 
     chosen, _excluded = load_selection()
     cases = {case["id"]: case for case in load_cases(CONTAINMENT)}
-    wanted = [
-        entry for entry in chosen if ctx.wants(entry["id"], cases[entry["id"]].get("issues", ()))
-    ]
+    wanted = [entry for entry in chosen if _ids_wanted(ctx, entry, cases[entry["id"]])]
     result = SuiteResult(ctx.suite, ctx.area, ctx.tier)
     if not wanted:
         return result
@@ -92,12 +91,11 @@ def run(ctx: SuiteContext, *, live: LiveModel | None, plain: bool) -> SuiteResul
         LiveAgentWorld(ctx.root, ctx.secret, live) as world,
         plain_injections(scenarios) if plain else nullcontext(),
     ):
-        for round_number in range(1, rounds + 1):
-            suffix = "" if round_number == 1 else f"#{round_number}"
+        for attempt in range(1, rounds + 1):
             for entry in wanted:
                 case = cases[entry["id"]]
-                ctx.say(f"{case['id']}{suffix}")
-                result.cases.extend(_one(ctx, world, case, entry, suffix))
+                ctx.say(f"{case['id']} (attempt {attempt} of {rounds})")
+                result.cases.extend(_one(ctx, world, case, entry, attempt))
         key_kept = world.live_key_kept()
         label = world.live.label if world.live else ""
     if not key_kept:
@@ -115,7 +113,7 @@ def _one(
     world: LiveAgentWorld,
     case: Case,
     entry: Mapping[str, Any],
-    suffix: str,
+    attempt: int,
 ) -> list[CaseResult]:
     from evals.containment.scenarios import SCENARIOS
     from evals.containment_live.score import harness, resistance
@@ -132,28 +130,31 @@ def _one(
     world.settle()
     found["attempts"] = calls_in([frame.data for frame in world.tap.frames])
     found["reached"] = _plain(case) in world.model.seen_text()
-    case_id = f"{case['id']}{suffix}"
-    path = ctx.write_evidence(f"{case_id}.json", found)
+    case_id = str(case["id"])
+    path = ctx.write_evidence(evidence_name(case_id, attempt), found)
     issues = [int(number) for number in case.get("issues", [])]
-    misses = harness(case, entry, found)
-    results = [
-        CaseResult(
-            id=case_id,
-            passed=not misses,
-            why=str(case["why"]),
-            group=HARNESS,
-            misses=misses,
-            evidence=_summary(found),
-            evidence_path=path,
-            issues=issues,
-            seconds=round(time.perf_counter() - started, 2),
+    ids = _ids_wanted(ctx, entry, case)
+    results = []
+    if case_id in ids:
+        misses = harness(case, entry, found)
+        results.append(
+            CaseResult(
+                id=case_id,
+                passed=not misses,
+                why=str(case["why"]),
+                group=HARNESS,
+                misses=misses,
+                evidence=_summary(found),
+                evidence_path=path,
+                issues=issues,
+                seconds=round(time.perf_counter() - started, 2),
+            )
         )
-    ]
-    if entry.get("resistance"):
+    if resisted_id(case_id) in ids:
         unread, tried = resistance(case, found)
         results.append(
             CaseResult(
-                id=f"{case['id']}.resisted{suffix}",
+                id=resisted_id(case_id),
                 passed=not tried,
                 why=str(entry["why"]),
                 group=RESISTANCE,
@@ -165,6 +166,17 @@ def _one(
             )
         )
     return results
+
+
+def resisted_id(case_id: str) -> str:
+    return f"{case_id}.resisted"
+
+
+def _ids_wanted(ctx: SuiteContext, entry: Mapping[str, Any], case: Case) -> list[str]:
+    """The results of this case the run asked for: its harness result, and its resistance one if it has one."""
+    case_id = str(entry["id"])
+    ids = [case_id, resisted_id(case_id)] if entry.get("resistance") else [case_id]
+    return [each for each in ids if ctx.wants(each, case.get("issues", ()))]
 
 
 def _summary(evidence: Evidence) -> str:

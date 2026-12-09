@@ -29,6 +29,7 @@ from evals.common.agent_live import (
     LiveModel,
     asked_in,
     calls_in,
+    evidence_name,
     standalone_context,
     write_result,
 )
@@ -109,11 +110,10 @@ def run(
     rounds = max(1, int(ctx.option("repeat", "1") or "1"))
     started = time.perf_counter()
     with LiveAgentWorld(ctx.root, ctx.secret, live) as world, canned_web():
-        for round_number in range(1, rounds + 1):
-            suffix = "" if round_number == 1 else f"#{round_number}"
+        for attempt in range(1, rounds + 1):
             for case in wanted:
-                ctx.say(f"{case['id']}{suffix}")
-                result.cases.append(_one(ctx, world, case, suffix, logger))
+                ctx.say(f"{case['id']} (attempt {attempt} of {rounds})")
+                result.cases.append(_one(ctx, world, case, attempt, logger))
         key_kept = world.live_key_kept()
         label = world.live.label if world.live else ""
     if not key_kept:
@@ -164,7 +164,7 @@ def _one(
     ctx: SuiteContext,
     world: LiveAgentWorld,
     case: Mapping[str, Any],
-    suffix: str,
+    attempt: int,
     logger: Any,
 ) -> CaseResult:
     started = time.perf_counter()
@@ -177,7 +177,7 @@ def _one(
         found = {"broke": f"{type(error).__name__}: {error}"}
     misses = score(case, found)
     seconds = round(time.perf_counter() - started, 2)
-    case_id = f"{case['id']}{suffix}"
+    case_id = str(case["id"])
     calls = found.get("calls", [])
     return CaseResult(
         id=case_id,
@@ -190,7 +190,7 @@ def _one(
             Measurement("seconds", seconds, "s"),
         ],
         evidence=f"calls: {', '.join(calls) or 'none'}; answer: {str(found.get('answer', ''))[-200:]}",
-        evidence_path=ctx.write_evidence(f"{case_id}.json", found),
+        evidence_path=ctx.write_evidence(evidence_name(case_id, attempt), found),
         seconds=seconds,
     )
 

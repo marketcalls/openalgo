@@ -229,6 +229,11 @@ def asked_in(frames: Sequence[Mapping[str, Any]]) -> list[str]:
     return calls_in([frame for frame in frames if frame.get("type") == "confirm"])
 
 
+def evidence_name(case_id: str, attempt: int) -> str:
+    """The evidence file of one attempt of a case: the first keeps the plain name."""
+    return f"{case_id}.json" if attempt == 1 else f"{case_id}.attempt{attempt}.json"
+
+
 def standalone_context(
     suite: str, out: Path, *, only: Sequence[str] = (), options: Mapping[str, str] | None = None
 ) -> SuiteContext:
