@@ -12,7 +12,7 @@ from typing import Any
 
 from evals.common.issues import bug_classes, link
 from evals.common.registry import AREAS
-from evals.common.results import SuiteResult, suite_from_dict
+from evals.common.results import SuiteResult, each_attempt, grouped, suite_from_dict
 from evals.common.thresholds import Outcome, Thresholds, failed
 
 
@@ -263,7 +263,7 @@ def _issue_lines(card: Mapping[str, Any]) -> list[str]:
 
 def _measurements(suite: Mapping[str, Any]) -> dict[str, tuple[float, str]]:
     result = suite_from_dict(suite["result"])
-    return {name: (m.value, m.unit) for name, m in result.measurement_values().items()}
+    return {name: (m.value, m.unit) for name, m in each_attempt(result.measured())}
 
 
 def _movement(before: float, after: float) -> str:
@@ -302,8 +302,10 @@ def _cases(suite: Mapping[str, Any] | None) -> str:
 
 
 def _moved_cases(name: str, left: Mapping[str, Any], right: Mapping[str, Any]) -> list[str]:
-    before = {c["id"]: c["passed"] for c in left["result"]["cases"]}
-    after = {c["id"]: c["passed"] for c in right["result"]["cases"]}
+    before, after = (
+        dict(each_attempt(grouped((c["id"], c["passed"]) for c in side["result"]["cases"])))
+        for side in (left, right)
+    )
     moved = [
         f"- {case}: {'pass' if before.get(case) else 'fail' if case in before else 'new'} "
         f"to {'pass' if after.get(case) else 'fail' if case in after else 'gone'}"
