@@ -51,6 +51,9 @@ export class FakeMcpServer {
   /** What a probe of an address finds; `null` refuses it as not an MCP server. */
   probeFinds: McpAuthMethod | null = 'none'
   probeRegistration = true
+  probeClientDocument = false
+  probeClientDocumentReady = false
+  probeClientCredentials = false
   /** New connectors whose sign-in started before they were saved, by flow. */
   drafts = new Map<string, McpConnectorAdd & { key: string }>()
   #flowCount = 0
@@ -98,7 +101,9 @@ export class FakeMcpServer {
       host,
       detected: this.probeFinds,
       registration: this.probeRegistration,
-      client_id_metadata_document: false,
+      client_id_metadata_document: this.probeClientDocument,
+      client_credentials: this.probeClientCredentials,
+      client_document_ready: this.probeClientDocumentReady,
       name: 'Acme MCP',
       server_info: {
         name: 'acme-mcp',
@@ -142,7 +147,10 @@ export class FakeMcpServer {
       test_current: enabled,
       last_test_ok: enabled ? true : null,
       tools: enabled ? clone(this.testTools) : [],
-      oauth: body.auth_method === 'oauth' ? { state: 'signed_in', ended_at: null } : null,
+      oauth:
+        body.auth_method === 'oauth' || body.auth_method === 'auto'
+          ? { state: 'signed_in', ended_at: null }
+          : null,
     })
     this.rows.push(row)
     return row
@@ -158,6 +166,8 @@ export class FakeMcpServer {
       row.oauth = { state: 'needs_sign_in', ended_at: null }
       return clone(row)
     }
+    if (body.auth_method === 'auto' && !body.client?.secret)
+      throw serverRefusal(400, 'Enter the client secret too.')
     if (!this.testOk) throw serverRefusal(422, `${body.title} did not answer.`)
     return clone(this.saved(body, this.keyFor(body.title), true))
   }
@@ -210,6 +220,10 @@ export class FakeMcpServer {
     if (body.auth_method === 'oauth') {
       row.oauth = { state: 'needs_sign_in', ended_at: null }
       row.headers = []
+    } else if (body.auth_method === 'auto') {
+      if (!body.client?.secret) throw serverRefusal(400, 'Enter the client secret too.')
+      row.oauth = { state: 'signed_in', ended_at: null }
+      row.headers = row.headers.filter((header) => !CREDENTIAL_HEADER.test(header.name))
     } else {
       row.oauth = null
       row.headers = Object.keys(body.headers ?? {}).map((name) => ({
@@ -322,6 +336,16 @@ export class FakeMcpServer {
   startSignIn(key: string): McpSignInStatus {
     const row = this.find(key)
     if (!row.oauth) throw serverRefusal(409, `${row.title} does not sign in from here.`)
+    if (row.auth_method === 'auto') {
+      row.oauth = { state: 'signed_in', ended_at: null }
+      return {
+        flow_id: '',
+        state: 'succeeded',
+        authorization_url: null,
+        expires_at: '2026-12-08T10:05:00+00:00',
+        message: null,
+      }
+    }
     this.#flowCount += 1
     const flow: McpSignInStatus = {
       flow_id: `flow-${this.#flowCount}`,

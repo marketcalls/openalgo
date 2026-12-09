@@ -382,6 +382,8 @@ def _asks_for_sign_in(connector: Connector, check: mcp_client.ServerCheck) -> bo
 def _test(connector: Connector) -> dict[str, Any]:
     """Test one connector now, record the outcome on its row, and describe it."""
     missing = _missing_key(connector)
+    if missing is None and connector.source == SOURCE_CUSTOM:
+        missing = store.address_refusal(connector.spec.url)
     if missing is not None:
         check = mcp_client.ServerCheck(
             key=connector.key, title=connector.title, ok=False, latency_ms=0, message=missing
@@ -707,6 +709,7 @@ def start_sign_in(key: str, *, owner: str, browser_origin: str | None) -> dict[s
         oauth.SignInError: The server cannot be signed in to.
     """
     connector = _signing_in(key)
+    store.check_address(connector.spec.url)
     if connector.row is not None and connector.row.auth_method == store.AUTH_AUTO:
         return _reconnect_auto(connector)
     origin = sign_in_origin(browser_origin)
@@ -811,6 +814,7 @@ def change_auth(key: str, body: Mapping[str, Any]) -> dict[str, Any]:
     method = body.get("auth_method")
     if method not in store.AUTH_METHODS:
         raise StoreError("Choose how OpenAlgo signs in: oauth, header or none.")
+    store.check_address(row.url)
     if method == store.AUTH_OAUTH:
         return _switch_to_oauth(connector, body)
     if method == store.AUTH_AUTO:
@@ -873,8 +877,8 @@ def _switch_to_auto(connector: Connector, body: Mapping[str, Any]) -> dict[str, 
         description=row.description,
         use_for=row.use_for,
         headers=plain,
+        auth_method=store.AUTH_AUTO,
     )
-    store.set_auth_method(connector.key, store.AUTH_AUTO)
     try:
         oauth.save_client_access(connector.key, access)
     except (StoreUnavailable, TimeoutError):

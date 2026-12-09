@@ -347,6 +347,84 @@ describe('signing in before saving', () => {
     })
   })
 
+  it("signs in as OpenAlgo's own client when the server takes it and OpenAlgo is public", async () => {
+    const user = userEvent.setup()
+    server.probeFinds = 'oauth'
+    server.probeClientDocument = true
+    server.probeClientDocumentReady = true
+    const dialog = renderDialog()
+
+    await lookAt(user, dialog)
+    expect(within(dialog).getByRole('combobox', { name: 'OAuth client' })).toHaveTextContent(
+      "OpenAlgo's client (CIMD)"
+    )
+    await user.click(within(dialog).getByRole('button', { name: 'Sign in and add' }))
+
+    await waitFor(() =>
+      expect(api.startNewMcpSignIn).toHaveBeenCalledWith({
+        url: ADDRESS,
+        title: 'Acme MCP',
+        use_for: '',
+        headers: {},
+        auth_method: 'oauth',
+        client_id_metadata_document: true,
+      })
+    )
+  })
+
+  it("offers OpenAlgo's client only once OpenAlgo is at a public https address", async () => {
+    const user = userEvent.setup()
+    server.probeFinds = 'oauth'
+    server.probeClientDocument = true
+    server.probeClientDocumentReady = false
+    const dialog = renderDialog()
+
+    await lookAt(user, dialog)
+    const client = within(dialog).getByRole('combobox', { name: 'OAuth client' })
+    expect(client).toHaveTextContent('Automatic registration (DCR)')
+    await user.click(client)
+    const cimd = await screen.findByRole('option', { name: /OpenAlgo's client \(CIMD\)/ })
+    expect(cimd).toHaveAttribute('aria-disabled', 'true')
+    expect(cimd).toHaveTextContent('Needs OpenAlgo at a public https address')
+  })
+
+  it('adds an Auto-connect server with its client ID and secret, no sign-in page', async () => {
+    const user = userEvent.setup()
+    const secret = 'machine-secret-9e8d7c'
+    server.probeFinds = 'auto'
+    server.probeClientCredentials = true
+    const dialog = renderDialog()
+
+    await lookAt(user, dialog)
+    expect(within(dialog).getByRole('combobox', { name: 'Sign-in method' })).toHaveTextContent(
+      'Auto-connect'
+    )
+    await user.click(within(dialog).getByRole('button', { name: 'Test and add' }))
+    expect(
+      within(dialog).getByText('Enter the client ID and secret you created at the service.')
+    ).toBeInTheDocument()
+
+    await user.type(within(dialog).getByLabelText('Client ID'), 'desk-machine')
+    await user.type(within(dialog).getByLabelText('Client secret'), secret)
+    await user.click(within(dialog).getByRole('button', { name: 'Test and add' }))
+
+    await waitFor(() =>
+      expect(api.addMcpConnector).toHaveBeenCalledWith({
+        url: ADDRESS,
+        title: 'Acme MCP',
+        use_for: '',
+        headers: {},
+        auth_method: 'auto',
+        client: { id: 'desk-machine', secret },
+      })
+    )
+    await waitFor(() => expect(onAdded).toHaveBeenCalled())
+    expect(api.startNewMcpSignIn).not.toHaveBeenCalled()
+    expect(window.open).not.toHaveBeenCalled()
+    expect(document.body.innerHTML).not.toContain(secret)
+    expect(storedText()).not.toContain(secret)
+  })
+
   it("asks for the trader's own client when the server takes no registration, and never shows its secret", async () => {
     const user = userEvent.setup()
     const secret = 'client-secret-7f6e5d4c'

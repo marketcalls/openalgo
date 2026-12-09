@@ -48,6 +48,7 @@ from sqlalchemy.orm.attributes import flag_modified
 from database import agent_db
 from database.agent_vault import VaultUnavailable
 from services.agent.mcp import modules as mcp_modules
+from services.agent.mcp import oauth_http
 from services.agent.mcp import permissions as perms
 from services.agent.mcp.registry import (
     SOURCE_BUILTIN,
@@ -78,6 +79,8 @@ __all__ = [
     "SeedReport",
     "StoreError",
     "check_custom",
+    "address_refusal",
+    "check_address",
     "check_url",
     "convert_legacy_permissions",
     "create_custom",
@@ -459,6 +462,32 @@ def check_url(raw: Any) -> str:
     return url
 
 
+def address_refusal(url: str) -> str | None:
+    """Why OpenAlgo does not connect to a connector at ``url``, else None.
+
+    Security invariant: a host written as a number is read as the address it
+    means, and a name is resolved now; a link-local, multicast or reserved
+    address is refused. Private and loopback addresses are allowed.
+    """
+    return oauth_http.ADDRESS_REFUSED if oauth_http.refuses_connector(url) else None
+
+
+def check_address(raw: Any) -> str:
+    """A connector address, checked as :func:`check_url` does and by what it resolves to now.
+
+    Every path that saves a connector address, or sends to a saved one at the
+    trader's request, calls this first.
+
+    Raises:
+        StoreError: The address is refused.
+    """
+    url = check_url(raw)
+    refusal = address_refusal(url)
+    if refusal is not None:
+        raise StoreError(refusal)
+    return url
+
+
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
@@ -549,16 +578,22 @@ def _check_header_value(name: str, value: Any) -> str:
     return value
 
 
-#: Why a connector that signs in with OAuth takes no header that carries a key.
+#: Why a connector that sends OAuth access takes no header that carries a key.
 KEY_WITH_OAUTH = (
     "This connector signs in with OAuth, so it sends no key of its own. To use an API key "
     "instead, switch to API key on its Configuration tab."
 )
+KEY_WITH_AUTO = (
+    "This connector gets its own access with Auto-connect, so it sends no key of its own. To "
+    "use an API key instead, switch to API key on its Configuration tab."
+)
 
 
 def _refuse_key_with_oauth(method: str | None, names: Iterable[str]) -> None:
-    if method == AUTH_OAUTH and any(is_credential_header(name) for name in names):
-        raise StoreError(KEY_WITH_OAUTH, 409)
+    if method not in (AUTH_OAUTH, AUTH_AUTO):
+        return
+    if any(is_credential_header(name) for name in names):
+        raise StoreError(KEY_WITH_OAUTH if method == AUTH_OAUTH else KEY_WITH_AUTO, 409)
 
 
 def check_headers(raw: Any, *, saved: Sequence[str] = ()) -> dict[str, str | None]:
@@ -805,7 +840,7 @@ def check_custom(
             :data:`MAX_CUSTOM` connectors is reached.
     """
     checked_key = _check_key(key)
-    checked_url = check_url(url)
+    checked_url = check_address(url)
     clean_title = _line(title, "title", MAX_TITLE_CHARS, required=True)
     clean_description = _line(description, "description", MAX_DESCRIPTION_CHARS)
     clean_use_for = _line(use_for, "note on when to use it", MAX_USE_FOR_CHARS)
@@ -962,7 +997,7 @@ def update_custom(
             refused, or a header carries a key while it signs in with OAuth.
     """
     model = _require_custom(str(key), "edited")
-    checked_url = check_url(url)
+    checked_url = check_address(url)
     clean_title = _line(title, "title", MAX_TITLE_CHARS, required=True)
     clean_description = _line(description, "description", MAX_DESCRIPTION_CHARS)
     clean_use_for = _line(use_for, "note on when to use it", MAX_USE_FOR_CHARS)

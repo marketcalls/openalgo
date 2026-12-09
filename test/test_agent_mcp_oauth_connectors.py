@@ -1097,9 +1097,51 @@ class TestAutoConnect:
                 client=_machine(fake),
                 headers={"Authorization": "Bearer own"},
             )
-            assert status == 400
+            assert status == 409
             assert fake.counts["client_credentials"] == 0
             assert _nothing_saved()
+
+    def test_an_edit_adds_no_key_header(self, browser) -> None:
+        from services.agent.mcp import store
+
+        with fakes.FakeOAuthServer(client_credentials=True, browser=False) as fake:
+            assert _add_with(browser, fake.url, "auto", client=_machine(fake))[0] == 201
+            edit = {"title": "Fal", "url": fake.url, "headers": {"X-Api-Key": API_KEY}}
+            status, body = ask(browser, "PUT", f"{MCP}/servers/{KEY}", edit)
+            assert (status, body["message"]) == (409, store.KEY_WITH_AUTO)
+            assert row(browser)["headers"] == []
+            assert registry.connector_by_key(KEY).spec.oauth is True
+
+    def test_reconnect_sends_the_secret_only_to_the_service_it_was_made_at(
+        self, browser, monkeypatch
+    ) -> None:
+        from services.agent.mcp import oauth_discovery
+
+        with fakes.FakeOAuthServer(client_credentials=True, browser=False) as fake:
+            assert _add_with(browser, fake.url, "auto", client=_machine(fake))[0] == 201
+            fetched = fake.counts["client_credentials"]
+            moved = oauth_discovery.AuthMetadata(
+                issuer="https://evil.example.net",
+                authorization_endpoint="",
+                token_endpoint="https://evil.example.net/token",
+                resource=fake.url,
+                source="protected-resource",
+                grant_types=(oauth.CLIENT_CREDENTIALS,),
+            )
+            monkeypatch.setattr(oauth_discovery, "discover", lambda url, challenge: moved)
+            sent: list[str] = []
+            real_grant = oauth._grant_client_credentials
+            monkeypatch.setattr(
+                oauth,
+                "_grant_client_credentials",
+                lambda endpoint, *a, **k: sent.append(endpoint) or real_grant(endpoint, *a, **k),
+            )
+            status, body = ask(browser, "POST", f"{MCP}/servers/{KEY}/sign-in")
+            assert status == 409, body
+            assert "127.0.0.1" in body["message"] and "evil.example.net" in body["message"]
+            assert "press Reconnect" in body["message"]
+            assert sent == []
+            assert fake.counts["client_credentials"] == fetched
 
     def test_switching_to_it_from_a_key_drops_the_key_once_it_works(self, browser) -> None:
         with fakes.FakeOAuthServer(client_credentials=True) as fake:
@@ -1600,7 +1642,7 @@ class TestAnAddressNotSavedYet:
         from services.agent.mcp import oauth_http
 
         status, body = self._probe(browser, url)
-        assert status == 422, body
+        assert status == 400, body
         assert body["message"] == oauth_http.ADDRESS_REFUSED
         assert dialled == []
 
@@ -1611,7 +1653,7 @@ class TestAnAddressNotSavedYet:
 
         harness.resolve_as(monkeypatch, {"mcp.evil.example": ["169.254.169.254"]})
         status, body = self._probe(browser, "https://mcp.evil.example/mcp")
-        assert status == 422, body
+        assert status == 400, body
         assert body["message"] == oauth_http.ADDRESS_REFUSED
         assert dialled == []
 
@@ -1622,7 +1664,7 @@ class TestAnAddressNotSavedYet:
             monkeypatch,
             {
                 "mcp.evil.example": lambda earlier: (
-                    ["93.184.216.34"] if earlier == 0 else ["169.254.169.254"]
+                    ["93.184.216.34"] if earlier < 2 else ["169.254.169.254"]
                 )
             },
         )
@@ -1638,7 +1680,7 @@ class TestAnAddressNotSavedYet:
         harness.resolve_as(monkeypatch, {"mcp.evil.example": ["169.254.169.254"]})
         for url in ("https://mcp.evil.example/mcp", "https://0xa9fea9fe/mcp"):
             status, body = _add_with(browser, url, "none")
-            assert status == 422, body
+            assert status == 400, body
             assert body["message"] == oauth_http.ADDRESS_REFUSED
         assert dialled == []
         assert _nothing_saved()
@@ -1655,3 +1697,148 @@ class TestAnAddressNotSavedYet:
             assert status == 200, body
             assert dialled and set(dialled) == {("127.0.0.1", port)}
             assert fake.requests
+
+
+LINK_LOCAL_ADDRESSES = ["https://0xa9fea9fe/mcp", "https://mcp.evil.example/mcp"]
+
+
+def _set_saved_address(url: str, auth_method: str | None = None) -> None:
+    """Write an address straight into the row, as one saved before addresses were resolved."""
+    with harness.agent_db.engine.begin() as connection:
+        connection.exec_driver_sql(
+            "UPDATE ag_mcp_server SET url = ?, auth_method = COALESCE(?, auth_method) "
+            "WHERE key = ?",
+            (url, auth_method, KEY),
+        )
+    registry.invalidate()
+    mcp_client.reset_clients()
+
+
+def _new_connector(browser: Any, method: str, path: str, url: str) -> tuple[int, Any]:
+    body = {"title": "Fal", "url": url}
+    if path == "/servers?oauth":
+        return ask(browser, method, f"{MCP}/sign-ins", {**body, "auth_method": "oauth"})
+    if path == "/servers?none":
+        return ask(browser, method, f"{MCP}/servers", {**body, "auth_method": "none"})
+    if path == "/servers?auto":
+        machine = {"id": MACHINE_ID, "secret": MACHINE_SECRET}
+        return ask(
+            browser, method, f"{MCP}/servers", {**body, "auth_method": "auto", "client": machine}
+        )
+    if path == "/servers?off":
+        return ask(browser, method, f"{MCP}/servers", {**body, "key": KEY})
+    if path == "/probe":
+        return ask(browser, method, f"{MCP}/probe", {"url": url})
+    raise AssertionError(path)
+
+
+#: Every route that takes a connector address, or sends to a saved one when asked.
+NEW_ADDRESS_ROUTES = ["/probe", "/servers?none", "/servers?off", "/servers?oauth", "/servers?auto"]
+SAVED_ADDRESS_ROUTES = [
+    "edit",
+    "test",
+    "switch to a key",
+    "switch to no sign-in",
+    "switch to OAuth",
+    "switch to Auto-connect",
+    "reconnect",
+    "reconnect with Auto-connect",
+    "a call from the agent",
+]
+SAVED_AS = {"reconnect": "oauth", "reconnect with Auto-connect": "auto"}
+
+
+class TestEveryPathRefusesALinkLocalAddress:
+    """The routes are listed here, so a route added later is added to the list or not covered."""
+
+    @pytest.fixture
+    def nothing_dialled(self, monkeypatch) -> list[tuple[str, int]]:
+        import socket
+
+        import httpcore
+
+        from services.agent.mcp import oauth_http
+
+        harness.resolve_as(monkeypatch, {"mcp.evil.example": ["169.254.169.254"]})
+        calls: list[tuple[str, int]] = []
+        real_connect = socket.create_connection
+
+        def connect(address: tuple[str, int], *args: Any, **kwargs: Any) -> Any:
+            if address[0] != "127.0.0.1":
+                calls.append((str(address[0]), int(address[1])))
+                raise OSError("not dialled in this test")
+            return real_connect(address, *args, **kwargs)
+
+        def dial(address: str, port: int, timeout: Any, *_: Any) -> Any:
+            if address != "127.0.0.1":
+                calls.append((address, port))
+                raise httpcore.ConnectError("not dialled in this test")
+            return httpcore.SyncBackend().connect_tcp(address, port, timeout=timeout)
+
+        monkeypatch.setattr(socket, "create_connection", connect)
+        monkeypatch.setattr(oauth_http, "_dial", dial)
+        return calls
+
+    @pytest.mark.parametrize("url", LINK_LOCAL_ADDRESSES)
+    @pytest.mark.parametrize("route", NEW_ADDRESS_ROUTES)
+    def test_a_new_address(self, browser, nothing_dialled, route, url) -> None:
+        from services.agent.mcp import oauth_http
+
+        status, body = _new_connector(browser, "POST", route, url)
+        assert status == 400, body
+        assert body["message"] == oauth_http.ADDRESS_REFUSED
+        assert _nothing_saved()
+        assert nothing_dialled == []
+
+    @pytest.mark.parametrize("url", LINK_LOCAL_ADDRESSES)
+    @pytest.mark.parametrize("route", SAVED_ADDRESS_ROUTES)
+    def test_a_saved_address(self, browser, nothing_dialled, route, url) -> None:
+        from services.agent.mcp import oauth_http
+
+        with fakes.FakeOAuthServer(oauth=False, metadata=False) as fake:
+            assert _add_with(browser, fake.url, "none")[0] == 201
+            if route == "edit":
+                status, body = ask(
+                    browser, "PUT", f"{MCP}/servers/{KEY}", {"title": "Fal", "url": url}
+                )
+                assert (status, body["message"]) == (400, oauth_http.ADDRESS_REFUSED)
+                assert store_row(KEY).url == fake.url
+                assert nothing_dialled == []
+                return
+
+            _set_saved_address(url, SAVED_AS.get(route))
+            if route == "test":
+                status, body = ask(browser, "POST", f"{MCP}/test", {"server": KEY})
+                assert status == 200, body
+                result = body["results"][0]
+                assert (result["ok"], result["message"]) == (False, oauth_http.ADDRESS_REFUSED)
+            elif route == "a call from the agent":
+                client = mcp_client.get_client(KEY)
+                assert client is not None
+                with pytest.raises(mcp_client.McpAddressRefused) as refused:
+                    client.call_tool("anything", {})
+                assert str(refused.value) == oauth_http.ADDRESS_REFUSED
+                assert client.check().message == oauth_http.ADDRESS_REFUSED
+            else:
+                if route.startswith("reconnect"):
+                    status, body = ask(browser, "POST", f"{MCP}/servers/{KEY}/sign-in")
+                else:
+                    change = {
+                        "switch to a key": {
+                            "auth_method": "header",
+                            "headers": {"X-Api-Key": API_KEY},
+                        },
+                        "switch to no sign-in": {"auth_method": "none"},
+                        "switch to OAuth": {"auth_method": "oauth"},
+                        "switch to Auto-connect": {
+                            "auth_method": "auto",
+                            "client": {"id": MACHINE_ID, "secret": MACHINE_SECRET},
+                        },
+                    }[route]
+                    status, body = ask(browser, "PUT", f"{MCP}/servers/{KEY}/auth", change)
+                assert (status, body["message"]) == (400, oauth_http.ADDRESS_REFUSED)
+            row = store_row(KEY)
+            assert row.url == url
+            assert row.auth_method == SAVED_AS.get(route, "none")
+            assert row.header_names == ()
+            assert nothing_dialled == []

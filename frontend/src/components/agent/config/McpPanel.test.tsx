@@ -737,6 +737,69 @@ describe('the Configuration tab', () => {
     await waitFor(() => expect(api.signOutMcpConnector).toHaveBeenCalledWith('acme'))
   })
 
+  it('sets up Auto-connect with a client ID and secret, never showing the secret', async () => {
+    const user = userEvent.setup()
+    const secret = 'machine-secret-41c9a0'
+    serve([customConnector()])
+    renderAt(page('custom', 'acme', 'configuration'))
+
+    await screen.findByRole('heading', { name: 'How OpenAlgo connects to Acme research' })
+    const auto = screen.getByText('Auto-connect').closest('div.px-4') as HTMLElement
+    expect(
+      within(auto).getByText(
+        'OpenAlgo gets its own access with a client ID and secret you created at the service. No one signs in.'
+      )
+    ).toBeInTheDocument()
+    await user.click(within(auto).getByRole('button', { name: 'Set up' }))
+    await user.click(within(auto).getByRole('button', { name: 'Save' }))
+    expect(
+      within(auto).getByText('Enter the client ID and secret you created at the service.')
+    ).toBeInTheDocument()
+    expect(api.changeMcpSignIn).not.toHaveBeenCalled()
+
+    await user.type(within(auto).getByLabelText('Client ID'), 'desk-machine')
+    await user.type(within(auto).getByLabelText('Client secret'), secret)
+    expect(document.body.innerHTML).not.toContain(secret)
+    await user.click(within(auto).getByRole('button', { name: 'Save' }))
+
+    await waitFor(() =>
+      expect(api.changeMcpSignIn).toHaveBeenCalledWith('acme', {
+        auth_method: 'auto',
+        client: { id: 'desk-machine', secret },
+      })
+    )
+    await waitFor(() =>
+      expect(screen.getByText('In use').closest('p')).toHaveTextContent('Auto-connect')
+    )
+    expect(screen.getByText('Connected with its own client ID.')).toBeInTheDocument()
+    expect(document.body.innerHTML).not.toContain(secret)
+    expect(storedText()).not.toContain(secret)
+  })
+
+  it('reconnects Auto-connect at once, opening no sign-in page', async () => {
+    const user = userEvent.setup()
+    serve([
+      customConnector({
+        auth_method: 'auto',
+        headers: [],
+        oauth: { state: 'expired', ended_at: '2026-12-08T10:00:00+00:00' },
+      }),
+    ])
+    renderAt(page('custom', 'acme', 'configuration'))
+
+    await screen.findByRole('heading', { name: 'How OpenAlgo connects to Acme research' })
+    expect(
+      screen.getByText('OpenAlgo lost access. Reconnect to get new access with the saved client.')
+    ).toBeInTheDocument()
+    const auto = screen.getByText('In use').closest('div.px-4') as HTMLElement
+    expect(auto).toHaveTextContent('Auto-connect')
+    await user.click(within(auto).getByRole('button', { name: 'Reconnect' }))
+
+    await waitFor(() => expect(api.startMcpSignIn).toHaveBeenCalledWith('acme'))
+    expect(await screen.findByText('Connected with its own client ID.')).toBeInTheDocument()
+    expect(window.open).not.toHaveBeenCalled()
+  })
+
   it("saves a module's key once and never shows it again", async () => {
     const user = userEvent.setup()
     serve([builtinConnector(), moduleConnector()])

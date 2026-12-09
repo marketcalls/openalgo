@@ -298,7 +298,9 @@ def _same_issuer(a: str | None, b: str | None) -> bool:
     return bool(a) and bool(b) and str(a).rstrip("/") == str(b).rstrip("/")
 
 
-def _refuse_moved_client(saved: _SavedClient, meta: AuthMetadata) -> None:
+def _refuse_moved_client(
+    saved: _SavedClient, meta: AuthMetadata, *, then: str = "sign in again"
+) -> None:
     """Security invariant: a saved client's secret goes only to the service it was created at."""
     if _same_issuer(saved.issuer, meta.issuer):
         return
@@ -307,11 +309,11 @@ def _refuse_moved_client(saved: _SavedClient, meta: AuthMetadata) -> None:
         raise SignInError(
             f"Your OAuth client was created at {_host_of(saved.issuer)}, but this connector now "
             f"signs in at {now}. Enter your OAuth client for {now} on its Configuration tab, then "
-            "sign in again."
+            f"{then}."
         )
     raise SignInError(
         f"This connector signs in at {now}. Enter your OAuth client again on its Configuration "
-        "tab, then sign in again."
+        f"tab, then {then}."
     )
 
 
@@ -1485,11 +1487,17 @@ def fetch_client_access(url: str, client: OwnClient) -> ClientAccess:
         SignInError: The client has no secret (400), the server does not say
             where to get access, or it refused the client.
     """
+    return _fetch_client_access(url, client, None)
+
+
+def _fetch_client_access(url: str, client: OwnClient, saved: _SavedClient | None) -> ClientAccess:
     if not client.secret:
         raise SignInError(NEEDS_SECRET, 400)
     meta = oauth_discovery.discover(url, _challenge(url))
     if meta is None:
         raise SignInError(NOT_OAUTH_AUTO)
+    if saved is not None:
+        _refuse_moved_client(saved, meta, then="press Reconnect")
     own = _own(client, meta)
     scope = " ".join(meta.scopes) or None
     try:
@@ -1549,7 +1557,8 @@ def reconnect_client(key: str, url: str) -> None:
         or not record.client_secret
     ):
         raise SignInError(NO_SAVED_CLIENT)
-    access = fetch_client_access(url, OwnClient(id=record.client_id, secret=record.client_secret))
+    client = OwnClient(id=record.client_id, secret=record.client_secret)
+    access = _fetch_client_access(url, client, _SavedClient(client, record.issuer))
     save_client_access(key, access)
 
 
