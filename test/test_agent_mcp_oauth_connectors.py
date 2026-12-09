@@ -1603,6 +1603,84 @@ class TestReplacingTheClient:
             assert fake.counts["register"] == 1
 
 
+def _saved_headers() -> dict[str, str]:
+    from services.agent.mcp import store
+
+    saved = store.get_row(KEY)
+    assert saved is not None
+    return store.header_values(KEY, saved.header_names)
+
+
+def _to_oauth(browser: Any, **body: Any) -> tuple[int, dict[str, Any]]:
+    return ask(browser, "PUT", f"{MCP}/servers/{KEY}/auth", {"auth_method": "oauth", **body})
+
+
+class TestTheExtraHeadersOfABrowserSignIn:
+    """What the Browser sign-in form sends as extra headers is what the connector keeps."""
+
+    def test_switching_to_it_saves_them_as_edited(self, browser) -> None:
+        with fakes.FakeOAuthServer() as fake:
+            add(browser, fake.url, {"X-Workspace": "desk-1", "X-Region": "eu"})
+
+            status, body = _to_oauth(browser, headers={"X-Workspace": "desk-2", "X-Trace": "on"})
+
+            assert status == 200, body
+            assert _saved_headers() == {"X-Workspace": "desk-2", "X-Trace": "on"}
+            assert "desk-2" not in json.dumps(body)
+
+    def test_replacing_the_client_saves_them_as_edited(self, browser) -> None:
+        with fakes.FakeOAuthServer(no_registration=True) as fake:
+            fake.add_client(OLD_CLIENT["id"], CALLBACK, OLD_CLIENT["secret"])
+            fake.add_client(NEW_CLIENT["id"], CALLBACK, NEW_CLIENT["secret"])
+            _signed_in_as(browser, fake, OLD_CLIENT)
+
+            status, body = _to_oauth(browser, client=NEW_CLIENT, headers={"X-Workspace": "desk-2"})
+            assert status == 200, body
+            assert _saved_headers() == {"X-Workspace": "desk-2"}
+
+            assert _to_oauth(browser, client=NEW_CLIENT, headers={"X-Workspace": True})[0] == 200
+            assert _saved_headers() == {"X-Workspace": "desk-2"}
+
+            assert _to_oauth(browser, client=NEW_CLIENT, headers={})[0] == 200
+            assert _saved_headers() == {}
+
+    @pytest.mark.parametrize(
+        "headers",
+        [{"Authorization": "Bearer typed-in"}, {"X-Api-Key": True}, {"X-Session": "s-1"}],
+    )
+    def test_a_header_that_carries_a_key_is_refused_before_anything_changes(
+        self, browser, headers
+    ) -> None:
+        with fakes.FakeOAuthServer(api_key=API_KEY) as fake:
+            add(browser, fake.url, {"X-Api-Key": API_KEY, "X-Workspace": "desk-1"})
+            sent = len(fake.requests)
+
+            status, body = _to_oauth(browser, headers={"X-Workspace": True, **headers})
+
+            assert status == 409, body
+            assert next(iter(headers)) in body["message"]
+            assert len(fake.requests) == sent
+            assert row(browser)["auth_method"] != "oauth"
+            assert _saved_headers() == {"X-Api-Key": API_KEY, "X-Workspace": "desk-1"}
+
+    def test_a_header_the_server_would_refuse_is_refused_as_an_edit_is(self, browser) -> None:
+        with fakes.FakeOAuthServer() as fake:
+            add(browser, fake.url, {"X-Workspace": "desk-1"})
+
+            status, _ = _to_oauth(browser, headers={"Bad Name": "value"})
+
+            assert status == 400
+            assert row(browser)["auth_method"] != "oauth"
+            assert _saved_headers() == {"X-Workspace": "desk-1"}
+
+    def test_without_headers_it_keeps_the_extra_ones_and_drops_the_key(self, browser) -> None:
+        with fakes.FakeOAuthServer(api_key=API_KEY) as fake:
+            add(browser, fake.url, {"X-Api-Key": API_KEY, "X-Workspace": "desk-1"})
+
+            assert _to_oauth(browser)[0] == 200
+            assert _saved_headers() == {"X-Workspace": "desk-1"}
+
+
 class TestAnAddressNotSavedYet:
     """The probe and the add flow's test reach a typed address as a sign-in does."""
 

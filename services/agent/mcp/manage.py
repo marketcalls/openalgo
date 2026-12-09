@@ -724,7 +724,9 @@ def change_auth(key: str, body: Mapping[str, Any]) -> dict[str, Any]:
         key: The connector key.
         body: ``{auth_method, headers?, client?}``. ``headers`` maps a header to
             a new value or ``true`` to keep the saved one, as an edit does; with
-            ``none`` they are the extra headers the server needs. ``client`` is
+            ``none`` and ``oauth`` they are the extra headers the server needs,
+            and with ``oauth`` none of them may carry a key. ``oauth`` without
+            ``headers`` keeps the saved ones that carry no key. ``client`` is
             the trader's own OAuth client; without one OpenAlgo registers.
 
     Returns:
@@ -773,9 +775,29 @@ def change_auth(key: str, body: Mapping[str, Any]) -> dict[str, Any]:
     return _fresh(connector.key)
 
 
+def _extra_headers_for_oauth(row: store.ConnectorRow, raw: Any) -> Mapping[str, Any]:
+    """The headers a connector keeps as it moves to OAuth: those sent, else its saved keyless ones.
+
+    Raises:
+        StoreError: A header is refused as an edit refuses it, or carries a key.
+    """
+    if raw is None:
+        return {name: True for name in row.header_names if not registry.is_credential_header(name)}
+    checked = store.check_headers(raw, saved=row.header_names)
+    keyed = next((name for name in checked if registry.is_credential_header(name)), None)
+    if keyed is not None:
+        raise StoreError(
+            f"A connector that signs in with OAuth sends no key of its own. Remove the {keyed} "
+            "header, or choose API key to keep using it.",
+            409,
+        )
+    return raw
+
+
 def _switch_to_oauth(connector: Connector, body: Mapping[str, Any]) -> dict[str, Any]:
     row = connector.row
     assert row is not None
+    headers = _extra_headers_for_oauth(row, body.get("headers"))
     found, meta = adding.look(row.url)
     if found["detected"] != store.AUTH_OAUTH or meta is None:
         raise StoreError(
@@ -784,14 +806,13 @@ def _switch_to_oauth(connector: Connector, body: Mapping[str, Any]) -> dict[str,
             409,
         )
     client = oauth.own_client(body.get("client"))
-    plain = {name: True for name in row.header_names if not registry.is_credential_header(name)}
     store.update_custom(
         connector.key,
         title=row.title,
         url=row.url,
         description=row.description,
         use_for=row.use_for,
-        headers=plain,
+        headers=headers,
         auth_method=store.AUTH_OAUTH,
     )
     try:

@@ -38,6 +38,13 @@ export const SIGN_IN_PAGE = 'https://auth.fal.example/authorize?client_id=c1&sta
  * saved off, an edit clears the test, enabling needs a current passing test,
  * and nothing it answers carries a header value.
  */
+/** The server's test for a header that carries a key, such as `X-Api-Key`. */
+function carriesKey(name: string): boolean {
+  return /authorization|key|token|auth|secret|session|cookie|password|signature|credential/i.test(
+    name
+  )
+}
+
 export class FakeMcpServer {
   rows: McpConnector[]
   mcpEnabled = true
@@ -211,24 +218,25 @@ export class FakeMcpServer {
     this.flows.delete(flowId)
   }
 
+  /** As the server does, OAuth keeps the extra headers sent and refuses one that carries a key. */
   changeSignIn(key: string, body: McpSignInChange): McpConnector {
     const row = this.find(key)
     if (row.source !== 'custom')
       throw serverRefusal(409, `${row.title} signs in as OpenAlgo set it up.`)
-    if (body.auth_method !== 'oauth' && !this.testOk)
-      throw serverRefusal(422, `${row.title} refused the connection.`)
+    const oauth = body.auth_method === 'oauth'
+    const names = body.headers
+      ? Object.keys(body.headers)
+      : row.headers.map((header) => header.name).filter((name) => !oauth || !carriesKey(name))
+    const keyed = oauth ? names.find(carriesKey) : undefined
+    if (keyed)
+      throw serverRefusal(
+        409,
+        `A connector that signs in with OAuth sends no key of its own. Remove the ${keyed} header, or choose API key to keep using it.`
+      )
+    if (!oauth && !this.testOk) throw serverRefusal(422, `${row.title} refused the connection.`)
     row.auth_method = body.auth_method
-    if (body.auth_method === 'oauth') {
-      row.oauth = { state: 'needs_sign_in', ended_at: null }
-      row.headers = []
-    } else {
-      row.oauth = null
-      row.headers = Object.keys(body.headers ?? {}).map((name) => ({
-        name,
-        set: true,
-        fingerprint: SAFE_FINGERPRINT,
-      }))
-    }
+    row.oauth = oauth ? { state: 'needs_sign_in', ended_at: null } : null
+    row.headers = names.map((name) => ({ name, set: true, fingerprint: SAFE_FINGERPRINT }))
     return clone(row)
   }
 
