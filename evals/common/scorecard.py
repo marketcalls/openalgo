@@ -317,8 +317,7 @@ def _moved_cases(name: str, left: Mapping[str, Any], right: Mapping[str, Any]) -
 
 def _moved_measurements(name: str, left: Mapping[str, Any], right: Mapping[str, Any]) -> list[str]:
     before, after = _measurements(left), _measurements(right)
-    shared = sorted(set(before) & set(after))
-    if not shared:
+    if not before and not after:
         return []
     lines = [
         "",
@@ -327,7 +326,12 @@ def _moved_measurements(name: str, left: Mapping[str, Any], right: Mapping[str, 
         "| measurement | A | B | change |",
         "|---|---|---|---|",
     ]
-    for key in shared:
-        (old, unit), (new, _) = before[key], after[key]
-        lines.append(f"| {key} | {old:.4g} {unit} | {new:.4g} {unit} | {_movement(old, new)} |")
+    for key in sorted(set(before) | set(after)):
+        old, new = before.get(key), after.get(key)
+        change = "new" if old is None else "gone" if new is None else _movement(old[0], new[0])
+        lines.append(f"| {key} | {_shown(old)} | {_shown(new)} | {change} |")
     return lines
+
+
+def _shown(measured: tuple[float, str] | None) -> str:
+    return "-" if measured is None else f"{measured[0]:.4g} {measured[1]}".rstrip()

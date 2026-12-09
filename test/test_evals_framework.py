@@ -384,6 +384,16 @@ class TestScorecard:
         text = scorecard.compare(first, second)
         assert "- a: fail to pass" in text and "| p95 | 10 ms | 12 ms | +20.0% |" in text
 
+    def test_compare_shows_a_measurement_that_one_side_lacks(self):
+        first, second = (
+            scorecard.build(
+                [self.score(suite(case("a"), metrics=[metric]), gate=REASON)], self.info()
+            )
+            for metric in (Measurement("violations", 9.0, ""), Measurement("rows", 3.0, ""))
+        )
+        text = scorecard.compare(first, second)
+        assert "| violations | 9 | - | gone |" in text and "| rows | - | 3 | new |" in text
+
     def test_compare_keeps_each_repetition_of_a_repeated_case_apart(self):
         first, second = (
             scorecard.build([self.score(suite(*calls(*counts)), gate=REASON)], self.info())

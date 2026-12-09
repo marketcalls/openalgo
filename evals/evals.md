@@ -170,7 +170,8 @@ within a run (`evals/common/timing.py`).
    issue.
 5. **Add a case for every real-world failure**: a bug a trader reported, a
    chat that went wrong, an incident. Link its issue in the case's `issues`.
-6. **Rerun and compare**: `python -m evals --compare <before> <after>`.
+6. **Rerun and compare**: `python -m evals --compare <before> <after>`. A
+   measurement that only one of the two runs made shows as `new` or `gone`.
 7. **Update a baseline only with a written reason** in the same commit.
 
 ## Cadence
