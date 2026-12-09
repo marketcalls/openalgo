@@ -42,7 +42,8 @@ from limiter import limiter
 from services.agent import chat_bridge, media_found, media_store, telegram_chat, whatsapp_chat
 from services.agent.frames import FRAME_CLASSES, Media, Token, ToolEnd, for_call
 from services.agent.media_found import MediaRef
-from services.agent.media_store import MediaReach, MediaRefused, MediaTooLarge
+from services.agent.media_store import MediaReach, MediaRefused, MediaTooLarge, Stored
+from services.agent.unattended import FollowedTurn, TurnStart
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -186,6 +187,15 @@ class TestOnlyTheConnectorMakesMedia:
 # ---------------------------------------------------------------------------
 
 
+class _MediaServer(ThreadingHTTPServer):
+    """A local media host that keeps every request's headers."""
+
+    def __init__(self) -> None:
+        super().__init__(("127.0.0.1", 0), _Media)
+        self.seen: list[dict[str, str]] = []
+        self.port = int(self.server_address[1])
+
+
 class _Media(BaseHTTPRequestHandler):
     """Scripted answers by path; every request's headers are kept on the server."""
 
@@ -203,8 +213,10 @@ class _Media(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self) -> None:  # noqa: N802 - the stdlib's name
-        self.server.seen.append(dict(self.headers))
-        port = self.server.server_address[1]
+        host = self.server
+        assert isinstance(host, _MediaServer)
+        host.seen.append(dict(self.headers))
+        port = host.port
         big = PNG + b"\x00" * (2 * MB)
         answers = {
             "/cat.png": lambda: self._send(200, "image/png", PNG),
@@ -230,11 +242,10 @@ class _Media(BaseHTTPRequestHandler):
 
 @pytest.fixture(scope="module")
 def media_host() -> Iterator[tuple[str, MediaReach, list[dict[str, str]]]]:
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _Media)
-    server.seen = []
+    server = _MediaServer()
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    port = server.server_address[1]
+    port = server.port
     reach = MediaReach(
         address=lambda address: address == "127.0.0.1",
         ports=frozenset({port}),
@@ -390,6 +401,7 @@ def chats(monkeypatch, tmp_path, media_root, rollover_half_a_day_away):
     monkeypatch.setattr(limiter, "enabled", False)
     mine, _ = agent_db.create_conversation(ALICE, title="mine")
     theirs, _ = agent_db.create_conversation(BOB, title="theirs")
+    assert mine is not None and theirs is not None
     yield SimpleNamespace(mine=int(mine["id"]), theirs=int(theirs["id"]))
     cleanup()
 
@@ -408,6 +420,12 @@ def _media_app() -> Flask:
 
 def _keep_in(chat: int) -> str:
     return media_store.keep([_png_ref()], conversation_id=chat, describe=_describe).items[0].id
+
+
+def _stored(chat: int, media_id: str) -> Stored:
+    found = media_store.stored(chat, media_id)
+    assert found is not None
+    return found
 
 
 class TestServing:
@@ -545,8 +563,8 @@ class TestChatApps:
         ]
         turn = chat_bridge.Turn("alice", 11, trading=False)
         messenger = _Messenger()
-        followed = SimpleNamespace(
-            frames=[f"data: {json.dumps(frame)}\n\n" for frame in frames], start=None
+        followed = FollowedTurn(
+            TurnStart(started=True), [f"data: {json.dumps(frame)}\n\n" for frame in frames]
         )
         chat_bridge.follow(followed, messenger, turn)
 
@@ -570,11 +588,11 @@ class TestChatApps:
 
     def test_telegram_sends_a_photo_and_a_video(self, monkeypatch, media_root):
         messenger, posted = self._telegram(monkeypatch)
-        photo = media_store.stored(13, _keep_in(13))
+        photo = _stored(13, _keep_in(13))
         clip = media_store.keep(
             [MediaRef("video", "video/mp4", data=MP4)], conversation_id=13, describe=_describe
         )
-        video = media_store.stored(13, clip.items[0].id)
+        video = _stored(13, clip.items[0].id)
 
         assert messenger.show(photo) and messenger.show(video)
         assert [request.url.path for request in posted] == [
@@ -587,35 +605,42 @@ class TestChatApps:
     def test_telegram_sends_a_large_image_as_a_file(self, monkeypatch, media_root):
         messenger, posted = self._telegram(monkeypatch)
         monkeypatch.setattr(telegram_chat, "PHOTO_BYTES", 10)
-        assert messenger.show(media_store.stored(14, _keep_in(14)))
+        assert messenger.show(_stored(14, _keep_in(14)))
         assert [request.url.path for request in posted] == ["/bot123:abc/sendDocument"]
 
     def test_whatsapp_sends_an_image_and_a_video_as_a_document(self, monkeypatch, media_root):
         from services import whatsapp_bot_service as wbs
 
         sent: list[dict[str, Any]] = []
-        monkeypatch.setattr(
-            wbs.whatsapp_bot_service,
-            "send_sync",
-            lambda to, **kw: sent.append(kw) or {"sent": ["me"]},
-        )
-        photo = media_store.stored(15, _keep_in(15))
+
+        def send_sync(to: Any, **kw: Any) -> dict[str, Any]:
+            assert to is None
+            sent.append(kw)
+            return {"sent": ["me"]}
+
+        monkeypatch.setattr(wbs.whatsapp_bot_service, "send_sync", send_sync)
+        photo = _stored(15, _keep_in(15))
         clip = media_store.keep(
             [MediaRef("video", "video/mp4", data=MP4)], conversation_id=15, describe=_describe
         )
-        video = media_store.stored(15, clip.items[0].id)
+        video = _stored(15, clip.items[0].id)
 
         assert whatsapp_chat._send_file_to_self(photo) and whatsapp_chat._send_file_to_self(video)
         assert sent[0] == {"image": str(photo.path), "caption": "image for a test"}
         assert sent[1]["document"] == str(video.path) and sent[1]["filename"].endswith(".mp4")
 
     def test_whatsapp_sends_nothing_once_linked_again(self, monkeypatch, media_root):
-        shown: list[Any] = []
+        shown: list[Stored] = []
+
+        def send_file(media: Stored) -> bool:
+            shown.append(media)
+            return True
+
         monkeypatch.setattr(whatsapp_chat, "_pairing", lambda: (ALICE, "first"))
         messenger = whatsapp_chat.WhatsAppMessenger(
-            ALICE, send=lambda _t: True, send_file=lambda m: shown.append(m) or True
+            ALICE, send=lambda _t: True, send_file=send_file
         )
-        photo = media_store.stored(16, _keep_in(16))
+        photo = _stored(16, _keep_in(16))
 
         assert messenger.show(photo) is True
         monkeypatch.setattr(whatsapp_chat, "_pairing", lambda: (ALICE, "second"))

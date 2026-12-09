@@ -4560,7 +4560,6 @@ class _TurnRecorder:
 
     __slots__ = (
         "_calls",
-        "_media",
         "_open",
         "_ui",
         "_usage",
@@ -4586,7 +4585,6 @@ class _TurnRecorder:
         self.confirm: dict[str, Any] | None = None
         self._open: dict[str, dict[str, Any]] = {}
         self._calls: dict[str, dict[str, Any]] = {}
-        self._media = 0
         self._ui: list[str] = []
         self._usage: dict[str, Any] | None = None
         self.spent: dict[str, Any] | None = None
@@ -4656,11 +4654,11 @@ class _TurnRecorder:
         items = payload.get("items")
         if entry is None or not isinstance(items, (list, tuple)):
             return
-        for item in items:
-            if not isinstance(item, dict) or self._media >= MAX_STORED_MEDIA:
-                continue
-            entry.setdefault("media", []).append(item)
-            self._media += 1
+        stored = sum(len(call.get("media", ())) for call in self._calls.values())
+        room = max(MAX_STORED_MEDIA - stored, 0)
+        new = [item for item in items if isinstance(item, dict)][:room]
+        if new:
+            entry.setdefault("media", []).extend(new)
 
     def content(self) -> str:
         """The assistant's prose for this turn."""
@@ -4676,7 +4674,6 @@ class _TurnRecorder:
         self._usage = None
         self._open = {}
         self._calls = {}
-        self._media = 0
 
     def sidecar(self) -> list[dict[str, Any]]:
         """Everything that belongs beside the prose, in the order it happened."""

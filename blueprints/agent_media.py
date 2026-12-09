@@ -21,6 +21,7 @@ Security invariants
 from __future__ import annotations
 
 from flask import Blueprint, Response, jsonify, request, send_file, session
+from flask.typing import ResponseReturnValue
 
 from database import agent_db
 from limiter import limiter
@@ -55,7 +56,7 @@ def _download_name(item: media_store.Stored, media_id: str) -> str:
 @agent_media_bp.route("/<int:conversation_id>/<media_id>", methods=["GET"])
 @check_session_validity
 @_media_limit
-def get_media(conversation_id: int, media_id: str):
+def get_media(conversation_id: int, media_id: str) -> ResponseReturnValue:
     """One kept file of the signed-in user's chat; ``?download=1`` saves it."""
     username = session.get("user")
     if not username or agent_db.get_conversation(conversation_id, username) is None:
