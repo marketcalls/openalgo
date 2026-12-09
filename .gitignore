@@ -51,6 +51,9 @@ db/strategy_encryption.key
 # The agent's own secret key (database/agent_vault.py)
 db/agent-vault/
 
+# Chat attachments and the media Agent connectors made (services/agent/media_store.py)
+db/attachments/
+
 # DB backup files (created by upgrade/rotate_pepper.py and other migrations)
 db/backups/
 
