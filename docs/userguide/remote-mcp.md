@@ -325,6 +325,7 @@ For the implementation boundaries behind these controls, see [MCP Architecture](
 | `unauthorized_client` after Create / Add          | DCR client not approved yet                            | Approve at `/admin/remote-mcp`                                                    |
 | `invalid_client` on retry                         | Client revoked or DB reset; old `client_id` cached     | Disconnect + re-add to force fresh DCR                                            |
 | _"Server doesn't implement OAuth"_                | Old build                                              | Update to 2.0.1.0+                                                                |
+| _"Server doesn't implement OAuth"_ on Docker      | nginx answers 403 on `/.well-known/`                   | See "Docker: OAuth discovery answers 403" in `install/Remote-MCP-readme.md`       |
 | _"CIMD is unavailable"_ in ChatGPT                | OpenAlgo advertises DCR, not CIMD                      | Expected — pick **DCR**                                                           |
 | Tools missing from chat                           | Connector not toggled on for that chat                 | `+` menu (ChatGPT) or Tools menu (Claude)                                         |
 | `bad_arguments` on a tool call                    | Hosted client guessed parameter names                  | Update OpenAlgo (newer builds expose strict tool schemas)                         |

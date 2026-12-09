@@ -19,7 +19,10 @@
 #   3. Backs up the per-instance .env
 #   4. Adds / updates MCP_* keys in .env
 #   5. docker compose restart for the picked instance
-#   6. Smoke-probes the OAuth + MCP endpoints over the public domain
+#   6. Lets /.well-known/ through the nginx site of that domain if the
+#      site still denies it (backup, nginx -t, rolled back on failure)
+#   7. Smoke-probes the OAuth + MCP endpoints over the public domain;
+#      the two discovery documents must answer 200
 #
 # Defaults:
 #   * MCP_OAUTH_REQUIRE_APPROVAL = True
@@ -134,9 +137,9 @@ if [[ -z "$DEFAULT_URL" ]]; then
 fi
 
 log "Same-domain mode: hosted MCP clients reach the server via the same" "$YELLOW"
-log "  hostname as the dashboard. The existing nginx config that fronts" "$YELLOW"
-log "  this Docker container already proxies /mcp, /oauth, and" "$YELLOW"
-log "  /.well-known/oauth-* — no extra config required." "$YELLOW"
+log "  hostname as the dashboard. The nginx site that fronts this Docker" "$YELLOW"
+log "  container proxies /mcp and /oauth; if it still denies /.well-known/," "$YELLOW"
+log "  this script opens that path after the restart." "$YELLOW"
 read -rp "Public MCP URL [$DEFAULT_URL]: " MCP_URL
 MCP_URL="${MCP_URL:-$DEFAULT_URL}"
 MCP_URL="${MCP_URL%/}"
@@ -145,6 +148,8 @@ if [[ ! "$MCP_URL" =~ ^https://[A-Za-z0-9.\-]+(/.*)?$ ]]; then
     fail "MCP URL must be HTTPS. Got: $MCP_URL"
 fi
 log "MCP_PUBLIC_URL = $MCP_URL" "$GREEN"
+MCP_HOST="${MCP_URL#https://}"
+MCP_HOST="${MCP_HOST%%/*}"
 
 
 # ---------------------------------------------------------------------------
@@ -224,6 +229,41 @@ fi
 
 
 # ---------------------------------------------------------------------------
+# nginx: let /.well-known/ through
+# ---------------------------------------------------------------------------
+# Hosted clients read the RFC 9728 and RFC 8414 metadata under /.well-known/
+# before they sign in. Some sites written by install-docker.sh carry a
+# "location ~ /\. { deny all; }" rule that answers 403 there, and ChatGPT then
+# reports that the server does not implement OAuth. Only the site named after
+# this domain is touched.
+NGINX_SITES_DIR="${NGINX_SITES_DIR:-/etc/nginx/sites-available}"
+
+allow_oauth_discovery_in_nginx() {
+    local site="$NGINX_SITES_DIR/$1"
+    local backup
+    if [[ ! -f "$site" ]] || ! grep -qE '^[[:space:]]*location ~ /\\\. \{[[:space:]]*$' "$site"; then
+        return 0
+    fi
+    backup="$site.pre-mcp.$(date +%Y%m%d-%H%M%S)"
+    cp -p "$site" "$backup" || return 1
+    if ! sed -i 's#^\([[:space:]]*\)location ~ /\\\. {[[:space:]]*$#\1location ~ /\\.(?!well-known/) {#' "$site" \
+        || ! nginx -t >/dev/null 2>&1; then
+        cp -p "$backup" "$site"
+        log "nginx refused the change, so $site is restored unchanged." "$RED"
+        return 1
+    fi
+    systemctl reload nginx || return 1
+    log "nginx: $site now lets /.well-known/ through (backup: $backup)" "$GREEN"
+}
+
+log "\nChecking the nginx site for $MCP_HOST..." "$BLUE"
+if ! allow_oauth_discovery_in_nginx "$MCP_HOST"; then
+    log "Could not open /.well-known/ in $NGINX_SITES_DIR/$MCP_HOST." "$RED"
+    log "See 'Docker: OAuth discovery answers 403' in install/Remote-MCP-readme.md." "$RED"
+fi
+
+
+# ---------------------------------------------------------------------------
 # Smoke checks
 # ---------------------------------------------------------------------------
 log "\nVerifying endpoints..." "$BLUE"
@@ -234,12 +274,13 @@ PROBE_FAILURES=0
 probe() {
     local label="$1"
     local url="$2"
+    local expected="${3:-^(200|401|403)$}"
     local code
     # Drop -k so an invalid TLS cert is reported as a smoke-probe failure
     # rather than a silent pass. The whole point of probing the public
     # URL is to validate that the deployment is reachable from outside.
     code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "$url" 2>/dev/null || echo "000")
-    if [[ "$code" =~ ^(200|401|403)$ ]]; then
+    if [[ "$code" =~ $expected ]]; then
         log "${label}  → ${code}" "$GREEN"
     else
         log "${label}  → ${code}" "$RED"
@@ -247,8 +288,8 @@ probe() {
     fi
 }
 
-probe "OAuth discovery" "$MCP_URL/.well-known/oauth-authorization-server"
-probe "Resource metadata" "$MCP_URL/.well-known/oauth-protected-resource"
+probe "OAuth discovery" "$MCP_URL/.well-known/oauth-authorization-server" '^200$'
+probe "Resource metadata" "$MCP_URL/.well-known/oauth-protected-resource" '^200$'
 probe "JWKS"             "$MCP_URL/oauth/jwks.json"
 probe "MCP healthz"      "$MCP_URL/mcp/healthz"
 probe "MCP (no token)"   "$MCP_URL/mcp"  # expect 401
@@ -263,6 +304,7 @@ if (( PROBE_FAILURES > 0 )); then
     log "  - DNS for $MCP_URL not yet resolving (or wrong hostname)" "$RED"
     log "  - HTTPS certificate not yet issued / not trusted from this host" "$RED"
     log "  - Reverse proxy not yet routing /mcp + /oauth/* + /.well-known/*" "$RED"
+    log "  - nginx answering 403 on /.well-known/ (see install/Remote-MCP-readme.md)" "$RED"
     log "  - Container still booting; retry in a few seconds" "$RED"
     log "Roll back .env with: cp '$BACKUP' '$ENV_FILE' && cd $STACK_DIR && docker compose restart" "$YELLOW"
     exit 1

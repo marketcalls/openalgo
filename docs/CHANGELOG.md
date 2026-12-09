@@ -8,6 +8,23 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Remote MCP on Docker: ChatGPT finds the OAuth sign-in
+
+- **The nginx site `install-docker.sh` writes lets `/.well-known/` through.**
+  Its rule that hides dot files (`location ~ /\.`) also answered 403 on
+  `/.well-known/oauth-protected-resource` and
+  `/.well-known/oauth-authorization-server`, where ChatGPT and Claude look for
+  the sign-in before they connect, so ChatGPT said the server does not
+  implement OAuth. The rule now skips `/.well-known/` and nothing else:
+  `/.env`, `/.git` and every other dot path are still denied.
+- **`enable-remote-mcp-docker.sh` fixes a site that still has the old rule.**
+  For the nginx site named after the MCP domain, it backs the file up, changes
+  that one rule, checks it with `nginx -t` and reloads nginx, or puts the
+  backup back if nginx refuses the change. Its smoke check now needs 200 from
+  both discovery documents, where a 403 used to pass.
+- **Not changed:** sites written by the native installers and by
+  `install-docker-multi-custom-ssl.sh`, which never had the rule.
+
 ### Zerodha: modifying an order to MARKET or SL-M is no longer refused
 
 - **A modify that makes an order MARKET or SL-M now reaches Kite.** Kite
