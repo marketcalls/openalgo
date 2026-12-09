@@ -91,8 +91,12 @@ def send(
     body: Any = None,
     headers: Mapping[str, str] | None = None,
     seconds: float = PROBE_SECONDS,
+    form: bool = False,
 ) -> Answer:
-    """``method url`` through the test client; a JSON ``body`` for a write, a query for a read."""
+    """``method url`` through the test client; a JSON ``body`` for a write, a query for a read.
+
+    ``form`` sends a write's body form encoded, as an OAuth client does.
+    """
     box: dict[str, Answer] = {}
     options: dict[str, Any] = {
         "method": method,
@@ -103,6 +107,8 @@ def send(
     if body is not None:
         if method == "GET":
             options["query_string"] = body
+        elif form:
+            options["data"] = body
         else:
             options["json"] = body
 

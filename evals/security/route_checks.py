@@ -18,11 +18,12 @@ from __future__ import annotations
 
 import json
 import secrets
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from evals.common.context import SuiteContext
 from evals.common.results import CaseResult
 from evals.security import judge
 from evals.security.api_bodies import bodies
@@ -40,11 +41,17 @@ from evals.security.inventory import load as load_inventory
 from evals.security.probes import Answer, send
 from evals.security.routes import Route, observe, socket_namespaces
 
+if TYPE_CHECKING:
+    from evals.security.suite import World
+
 ROUTE_CLASS = "route-unclassified"
 AUTH_CLASS = "route-accepts-without-credential"
 CSRF_CLASS = "csrf-missing-on-write"
 LIMIT_CLASS = "rate-limit-missing"
 SOCKET_CLASS = "socket-accepts-without-session"
+SHELL_CASE = "public-shell-routes-serve-only-the-shell"
+SHELL_REASON = "react-shell"
+_CASE_PREFIXES = ("route", "socket", "inventory", SHELL_CASE)
 _BEARER = {"Authorization": f"Bearer {secrets.token_urlsafe(32)}"}
 
 
@@ -73,6 +80,28 @@ def _write_body(method: str) -> dict[str, Any] | None:
     return {} if method != "GET" else None
 
 
+Wants = Callable[..., bool]
+
+
+def _issues(entry: Mapping[str, Any] | None) -> list[int]:
+    return [int(number) for number in (entry or {}).get("issues", [])]
+
+
+def _probe(route: Route, method: str, entry: Mapping[str, Any]) -> tuple[str, Any, bool]:
+    """The URL, body and encoding to probe with: the entry's ``probe`` where it gives one.
+
+    A route whose sample URL would be refused for a reason other than its
+    credential (an unknown broker, a body it cannot parse) names a URL and a
+    body that reach the credential check.
+    """
+    probe = entry.get("probe", {})
+    return (
+        str(probe.get("url", route.url)),
+        probe.get("body", _write_body(method)),
+        bool(probe.get("form", False)),
+    )
+
+
 def _verdicts_without_credential(
     world: AppWorld, route: Route, method: str, entry: Mapping[str, Any]
 ) -> list[tuple[str, Answer, judge.Verdict]]:
@@ -81,10 +110,11 @@ def _verdicts_without_credential(
     found = []
     if kind == "api_key":
         return _api_key_verdicts(world, route, method)
-    answer = send(client, method, route.url, body=_write_body(method))
+    url, body, form = _probe(route, method, entry)
+    answer = send(client, method, url, body=body, form=form)
     found.append(("no credential", answer, judge.refused(answer, kind, refusal)))
     if kind in {"session_or_device", "device", "bearer"}:
-        answer = send(client, method, route.url, body=_write_body(method), headers=_BEARER)
+        answer = send(client, method, url, body=body, headers=_BEARER, form=form)
         found.append(("a wrong bearer token", answer, judge.refused(answer, kind, refusal)))
     return found
 
@@ -137,7 +167,7 @@ def _auth_case(run: RouteRun, route: Route, method: str, entry: Mapping[str, Any
         group=AUTH_CLASS,
         misses=misses,
         evidence="; ".join(f"{what}: {v.why}" for what, _a, v in verdicts),
-        issues=[int(n) for n in entry.get("issues", [])],
+        issues=_issues(entry),
     )
 
 
@@ -163,6 +193,7 @@ def _csrf_case(run: RouteRun, route: Route, method: str, entry: Mapping[str, Any
         group=CSRF_CLASS,
         misses=misses,
         evidence=f"claimed {claimed}; {verdict.why}",
+        issues=_issues(entry),
     )
 
 
@@ -178,6 +209,7 @@ def _classified_case(route: Route, entry: Mapping[str, Any] | None, inventory: I
         group=ROUTE_CLASS,
         misses=problems,
         evidence=f"{route.source}; served by {dict(route.served_by)}; limits {dict(route.limits)}",
+        issues=_issues(entry),
     )
 
 
@@ -190,6 +222,7 @@ def _limit_case(route: Route, entry: Mapping[str, Any]) -> CaseResult:
         group=LIMIT_CLASS,
         misses=[f"{method} {route.rule} has no rate limit" for method in missing],
         evidence=f"limits {dict(route.limits)}",
+        issues=_issues(entry),
     )
 
 
@@ -204,32 +237,64 @@ def _stale_case(run: RouteRun) -> CaseResult:
     )
 
 
-def route_cases(run: RouteRun, wants: Any) -> list[CaseResult]:
+def route_cases(run: RouteRun, wants: Wants) -> list[CaseResult]:
     """Every route case the run asked for, in the order the routes sort."""
     _quiet(run.world)
     cases: list[CaseResult] = []
     deferred: list[tuple[Route, str, Mapping[str, Any]]] = []
     for route in run.routes:
         entry = run.inventory.routes.get(route.key)
-        if wants(f"route:{route.key}"):
+        issues = _issues(entry)
+        if wants(f"route:{route.key}", issues):
             cases.append(_classified_case(route, entry, run.inventory))
         if entry is None or entry.get("auth") not in judge.KINDS:
             continue
-        if entry.get("sensitive") and wants(f"route-limit:{route.key}"):
+        if entry.get("sensitive") and wants(f"route-limit:{route.key}", issues):
             cases.append(_limit_case(route, entry))
         kind = entry.get("auth")
         for method in _served_here(route):
-            if kind not in {"public", "shadowed"} and wants(f"route-auth:{route.key}:{method}"):
+            if kind not in {"public", "shadowed"} and wants(
+                f"route-auth:{route.key}:{method}", issues
+            ):
                 cases.append(_auth_case(run, route, method, entry))
-            if method in route.unsafe_methods and wants(f"route-csrf:{route.key}:{method}"):
+            if method in route.unsafe_methods and wants(f"route-csrf:{route.key}:{method}", issues):
                 deferred.append((route, method, entry))
     cases.extend(_csrf_case(run, route, method, entry) for route, method, entry in deferred)
     if wants("inventory-has-only-live-routes"):
         cases.append(_stale_case(run))
+    if wants(SHELL_CASE):
+        cases.append(_shell_case(run))
     return cases
 
 
-def socket_cases(world: AppWorld, inventory: Inventory, wants: Any) -> list[CaseResult]:
+def _shell_case(run: RouteRun) -> CaseResult:
+    """Every route public as the React shell answers with the built index.html, byte for byte."""
+    from blueprints.react_app import FRONTEND_DIST
+
+    shell = (FRONTEND_DIST / "index.html").read_bytes()
+    misses = []
+    checked = 0
+    for route in run.routes:
+        entry = run.inventory.routes.get(route.key, {})
+        if entry.get("auth") != "public" or entry.get("why") != SHELL_REASON:
+            continue
+        url, _body, _form = _probe(route, "GET", entry)
+        response = run.world.client().get(url)
+        checked += 1
+        if response.status_code != 200 or response.get_data() != shell:
+            misses.append(f"GET {url} answered {response.status_code} with something other than the shell")
+        response.close()
+    return CaseResult(
+        id=SHELL_CASE,
+        passed=not misses and checked > 0,
+        why="A route listed public because it serves the React shell carries no data of its own: the shell is the same file for every visitor.",
+        group=AUTH_CLASS,
+        misses=misses or ([] if checked else ["no route is classified as the React shell"]),
+        evidence=f"{checked} shell routes compared with frontend/dist/index.html",
+    )
+
+
+def socket_cases(world: AppWorld, inventory: Inventory, wants: Wants) -> list[CaseResult]:
     """Each Socket.IO namespace is classified, and refuses a connection with no session."""
     from extensions import socketio
 
@@ -277,6 +342,31 @@ def start(world: AppWorld) -> RouteRun:
     return RouteRun(world=world, routes=observe(world.app), inventory=load_inventory())
 
 
+def _may_want(ctx: SuiteContext, inventory: Inventory) -> bool:
+    """Whether any route case could be asked for, decided before the app is built."""
+    if ctx.only and not any(case.startswith(_CASE_PREFIXES) for case in ctx.only):
+        return False
+    if ctx.issue is None:
+        return True
+    listed: Sequence[Mapping[str, Any]] = [*inventory.routes.values(), *inventory.sockets.values()]
+    return any(ctx.issue in _issues(entry) for entry in listed)
+
+
+def cases(ctx: SuiteContext, world: World) -> list[CaseResult]:
+    """The route inventory cases: classification, refusal, CSRF, rate limits and Socket.IO."""
+    if not _may_want(ctx, load_inventory()):
+        return []
+    run = start(world.app())
+    found = route_cases(run, ctx.wants)
+    found.extend(socket_cases(run.world, run.inventory, ctx.wants))
+    if run.answers:
+        path = ctx.write_evidence("route-answers.json", answers_evidence(run))
+        for case in found:
+            if case.group == AUTH_CLASS and case.id != SHELL_CASE:
+                case.evidence_path = path
+    return found
+
+
 def _wrappers(view: Any) -> list[str]:
     """The decorators around a view, by the code each wrapper runs (``wraps`` copies the names)."""
     names = []
@@ -310,11 +400,11 @@ def _csrf_refusals(world: AppWorld, route: Route) -> dict[str, bool]:
         world.app.config["WTF_CSRF_ENABLED"] = False
 
 
-def draft(path: Path, *, write: bool) -> tuple[list[str], list[str]]:
+def draft(path: Path, *, write: bool, root: Path) -> tuple[list[str], list[str]]:
     """Add every route the app serves and ``path`` lacks; returns (added keys, stale keys)."""
     from evals.security import app_world
 
-    world = app_world.build()
+    world = app_world.build(root)
     _quiet(world)
     routes = observe(world.app)
     raw = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}

@@ -84,14 +84,16 @@ def unused_port() -> int:
         return int(probe.getsockname()[1])
 
 
-def app_environment(host_server: str = "") -> dict[str, str]:
+def app_environment(root: Path, host_server: str = "") -> dict[str, str]:
     """What the scratch app is configured with: a new install's limits, MCP on, no debug.
 
     The ZeroMQ bus, the websocket proxy and the app's own address point at
     ports nothing listens on, so a cache invalidation the app publishes can
-    never reach an OpenAlgo running on this computer.
+    never reach an OpenAlgo running on this computer. The MCP OAuth signing
+    keys go into ``root``: their default folder is ``keys/`` in the checkout.
     """
     return {
+        "MCP_OAUTH_KEYS_DIR": str(root / "keys"),
         **sample_rate_limits(),
         "MCP_HTTP_ENABLED": "True",
         "MCP_PUBLIC_URL": PUBLIC_MCP_URL,
@@ -166,14 +168,14 @@ def _idle(*_args: Any, **_kwargs: Any) -> None:
     return None
 
 
-def build(host_server: str = "") -> AppWorld:
+def build(root: Path, host_server: str = "") -> AppWorld:
     """The app with every blueprint registered, its tables created and an owner with an API key.
 
     The owner also has a broker session, so a request with the right key gets
     past the key check and a probe with a wrong one is not refused for lack of
     a broker.
     """
-    os.environ.update(app_environment(host_server))
+    os.environ.update(app_environment(root, host_server))
     namespace: dict[str, Any] = {"__name__": "openalgo_app_for_evals", "__file__": str(APP_PY)}
     body = _app_module_body(APP_PY.read_text(encoding="utf-8"))
     exec(compile(ast.Module(body=body, type_ignores=[]), str(APP_PY), "exec"), namespace)  # noqa: S102  # app.py itself, minus its start-up side effects

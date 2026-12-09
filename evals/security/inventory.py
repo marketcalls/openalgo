@@ -167,7 +167,7 @@ def main(argv: list[str] | None = None) -> int:
         prepare(Path(scratch))
         from evals.security.route_checks import draft
 
-        added, gone = draft(INVENTORY, write="--check" not in args)
+        added, gone = draft(INVENTORY, write="--check" not in args, root=Path(scratch))
     sys.stdout.write(f"{len(added)} routes added, {len(gone)} stale\n")
     for key in added:
         sys.stdout.write(f"  added {key}\n")
