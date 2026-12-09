@@ -294,7 +294,7 @@ class TestAutoConnect:
             sent = connected(server).authorization.removeprefix("Bearer ")
             assert oauth.token_refused(KEY, server.url, sent) == "refreshed"
             again = oauth.access_token(KEY, server.url)
-            assert again != sent
+            assert again is not None and again != sent
             assert oauth.token_refused(KEY, server.url, again) == "ended"
             assert oauth.auth_state(KEY, server.url) == oauth.STATE_EXPIRED
 
