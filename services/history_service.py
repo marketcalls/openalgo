@@ -150,6 +150,21 @@ def get_history_with_auth(
             # Fallback to just auth token if we can't inspect
             data_handler = broker_module.BrokerData(auth_token)
 
+        # Serve seconds timeframes from local Historify DuckDB when the broker
+        # does not natively provide seconds history.
+        import re
+
+        timeframe_map = getattr(data_handler, "timeframe_map", {}) or {}
+        if re.match(r"^\d+s$", interval) and interval not in timeframe_map:
+            return get_history_from_db(
+                symbol=symbol,
+                exchange=exchange,
+                interval=interval,
+                start_date=start_date,
+                end_date=end_date,
+                empty_ok=True,
+            )
+
         # Call the broker's get_history method
         df = data_handler.get_history(symbol, exchange, interval, start_date, end_date)
 
@@ -169,7 +184,12 @@ def get_history_with_auth(
 
 
 def get_history_from_db(
-    symbol: str, exchange: str, interval: str, start_date: str, end_date: str
+    symbol: str,
+    exchange: str,
+    interval: str,
+    start_date: str,
+    end_date: str,
+    empty_ok: bool = False,
 ) -> tuple[bool, dict[str, Any], int]:
     """
     Get historical data from DuckDB/Historify database.
@@ -219,6 +239,8 @@ def get_history_from_db(
         )
 
         if df.empty:
+            if empty_ok:
+                return True, {"status": "success", "data": []}, 200
             return (
                 False,
                 {
@@ -299,6 +321,38 @@ def get_history(
         )
 
     # Source: 'api' (default) - Fetch from broker API
+    # Fast path for seconds intervals: brokers do not serve historical seconds bars,
+    # so serve directly from local Historify DuckDB after validating the API key
+    # without requiring a live intraday broker session or spending a broker rate-limit slot.
+    import re
+
+    if re.match(r"^\d+s$", interval or ""):
+        if api_key and not (auth_token and broker):
+            from database.auth_db import verify_api_key
+
+            if not verify_api_key(api_key):
+                return False, {"status": "error", "message": "Invalid openalgo apikey"}, 403
+        elif not (auth_token and broker):
+            return (
+                False,
+                {
+                    "status": "error",
+                    "message": "Either api_key or both auth_token and broker must be provided",
+                },
+                400,
+            )
+        is_valid, error_msg = validate_symbol_exchange(symbol, exchange)
+        if not is_valid:
+            return False, {"status": "error", "message": error_msg}, 400
+        return get_history_from_db(
+            symbol=symbol,
+            exchange=exchange,
+            interval=interval,
+            start_date=start_date,
+            end_date=end_date,
+            empty_ok=True,
+        )
+
     # Enforce 3 requests/second rate limit for broker history calls
     try:
         if background:

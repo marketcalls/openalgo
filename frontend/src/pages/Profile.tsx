@@ -19,6 +19,7 @@ import {
   Send,
   Shield,
   Sun,
+  Sunrise,
   User,
   Volume2,
   VolumeX,
@@ -77,18 +78,38 @@ const THEME_MODES: { value: ThemeMode; label: string; icon: typeof Sun; descript
     icon: Moon,
     description: 'Reduced eye strain for extended sessions',
   },
+  {
+    value: 'emerald',
+    label: 'Obsidian Green',
+    icon: Sunrise,
+    description: 'Deep black surface with subtle emerald green hues',
+  },
+  {
+    value: 'cobalt',
+    label: 'Midnight Blue',
+    icon: Moon,
+    description: 'Deep black surface with subtle cobalt blue hues',
+  },
 ]
 
 // Accent colors for customization
 const ACCENT_COLORS: { value: ThemeColor; label: string; color: string }[] = [
   { value: 'zinc', label: 'Zinc', color: 'bg-zinc-500' },
   { value: 'slate', label: 'Slate', color: 'bg-slate-500' },
+  { value: 'stone', label: 'Stone', color: 'bg-stone-500' },
   { value: 'gray', label: 'Gray', color: 'bg-gray-500' },
   { value: 'neutral', label: 'Neutral', color: 'bg-neutral-500' },
+  { value: 'emerald', label: 'Emerald', color: 'bg-emerald-500' },
   { value: 'green', label: 'Green', color: 'bg-green-500' },
+  { value: 'teal', label: 'Teal', color: 'bg-teal-500' },
+  { value: 'cyan', label: 'Cyan', color: 'bg-cyan-500' },
   { value: 'blue', label: 'Blue', color: 'bg-blue-500' },
+  { value: 'indigo', label: 'Indigo', color: 'bg-indigo-500' },
   { value: 'violet', label: 'Violet', color: 'bg-violet-500' },
+  { value: 'rose', label: 'Rose', color: 'bg-rose-500' },
+  { value: 'red', label: 'Red', color: 'bg-red-500' },
   { value: 'orange', label: 'Orange', color: 'bg-orange-500' },
+  { value: 'amber', label: 'Amber', color: 'bg-amber-500' },
 ]
 
 interface ProfileData {
@@ -1757,10 +1778,10 @@ export default function ProfilePage() {
           <Card className={isAnalyzerMode ? 'opacity-60' : ''}>
             <CardHeader>
               <CardTitle>Theme Mode</CardTitle>
-              <CardDescription>Choose between light and dark interface</CardDescription>
+              <CardDescription>Choose between light, dark, obsidian green, and midnight blue</CardDescription>
             </CardHeader>
             <CardContent>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 {THEME_MODES.map((themeOption) => {
                   const Icon = themeOption.icon
                   const isSelected = mode === themeOption.value && !isAnalyzerMode
@@ -1828,6 +1849,48 @@ export default function ProfilePage() {
                   )
                 })}
               </div>
+            </CardContent>
+          </Card>
+
+          {/* Custom Color Fine-Tuning */}
+          <Card className={isAnalyzerMode ? 'opacity-60' : ''}>
+            <CardHeader>
+              <CardTitle>Custom Color Fine-Tuning</CardTitle>
+              <CardDescription>Override primary accent or background tint with any hex color</CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-wrap items-center gap-6">
+              <label className="flex items-center gap-2 text-sm">
+                <span>Primary Accent</span>
+                <input
+                  type="color"
+                  disabled={isAnalyzerMode}
+                  value={useThemeStore.getState().customPrimary || '#10b981'}
+                  onChange={(e) => useThemeStore.getState().setCustomColors({ primary: e.target.value })}
+                  className="h-8 w-10 cursor-pointer rounded border bg-transparent"
+                />
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <span>Background</span>
+                <input
+                  type="color"
+                  disabled={isAnalyzerMode}
+                  value={useThemeStore.getState().customBg || '#060c0a'}
+                  onChange={(e) => useThemeStore.getState().setCustomColors({ bg: e.target.value })}
+                  className="h-8 w-10 cursor-pointer rounded border bg-transparent"
+                />
+              </label>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isAnalyzerMode}
+                onClick={() => {
+                  useThemeStore.getState().setCustomColors({ primary: null, bg: null })
+                  showToast.success('Custom color overrides cleared', 'system')
+                }}
+              >
+                Clear Custom
+              </Button>
             </CardContent>
           </Card>
 

@@ -15,6 +15,20 @@ export interface Tool {
 
 export const tools: Tool[] = [
   {
+    title: 'Backtest Archive',
+    description:
+      'Persistent archive of all OpenScript backtests with filtering by security, strategy, and profit/loss, equity curves, trades tables, and run comparisons',
+    href: '/backtest-archive',
+    color: 'bg-indigo-500',
+  },
+  {
+    title: 'Seconds Recorder',
+    description:
+      'Auto-record live 1s bars into DuckDB for NIFTY, BANKNIFTY, Futures & ATM options in a dedicated window',
+    href: '/historify/seconds-recorder',
+    color: 'bg-emerald-500',
+  },
+  {
     title: 'Strategy Builder',
     description:
       'Build multi-leg option strategies with live Greeks, payoff diagram and what-if simulators',

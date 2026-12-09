@@ -472,7 +472,6 @@ describe('reads the chart bars cannot answer', () => {
         instrument: 'AAA',
         exchange: 'XX',
         timeframe: '15',
-        interval: '5m',
         mode: 'confirmed',
         warmup: null,
       })
@@ -489,9 +488,11 @@ describe('reads the chart bars cannot answer', () => {
     const options = backtest.mock.calls[0][3] as {
       requestBars?: (q: unknown) => { bars: { time: number }[] } | undefined
     }
-    const served = options.requestBars?.({ instrument: 'AAA', exchange: 'XX', interval: '5m' })
+    const served = options.requestBars?.({ instrument: 'AAA', exchange: 'XX', timeframe: '15' })
     expect(served?.bars[0].time).toBe(1_700_000_000_000)
-    expect(options.requestBars?.({ instrument: 'AAA', exchange: 'XX', interval: '15' })).toBeUndefined()
+    expect(
+      options.requestBars?.({ instrument: 'AAA', exchange: 'XX', timeframe: '30' })
+    ).toBeUndefined()
   })
 
   it('fetches a finer read that is its own base, spelled with its unit', async () => {
@@ -509,7 +510,6 @@ describe('reads the chart bars cannot answer', () => {
         instrument: 'AAA',
         exchange: 'XX',
         timeframe: '15m',
-        interval: '15m',
         mode: 'confirmed',
         warmup: null,
       })
@@ -536,7 +536,6 @@ describe('reads the chart bars cannot answer', () => {
         instrument: 'AAA',
         exchange: 'XX',
         timeframe: '1h',
-        interval: '1h',
         mode: 'confirmed',
         warmup: null,
       })

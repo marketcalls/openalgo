@@ -228,4 +228,17 @@ describe('an unsaved edit', () => {
     expect(await screen.findByText(/the saved copy of alpha has changed since/)).toBeInTheDocument()
     expect((await editorFor(A)).value).toContain('// mine')
   })
+
+  it('calls onSaved with the script indicator id when saving a valid script', async () => {
+    const user = userEvent.setup()
+    const onSaved = vi.fn()
+    render(<ScriptPanel onAddToChart={() => true} onSaved={onSaved} openFile={B} />)
+    const area = await editorFor(B)
+    await user.click(area)
+    area.setSelectionRange(area.value.length, area.value.length)
+    await user.keyboard('\nplot(close, "C")')
+
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith('openscript:beta'))
+  })
 })

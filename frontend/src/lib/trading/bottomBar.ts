@@ -61,6 +61,8 @@ export interface TradingBottomBar {
   refresh(): void
   /** A pane finished loading: put its range back on the new bars. */
   paneLoaded(pane: BottomBarPane): void
+  /** Scroll and center `pane` (or the focused pane) on `timeSec` (Unix seconds). */
+  goToTime(timeSec: number, pane?: BottomBarPane | null): Promise<DateNavigationResult>
   setTheme(theme: ChartTheme, name: 'light' | 'dark'): void
   destroy(): void
 }
@@ -191,6 +193,19 @@ export async function placeRange(
     from: chart.dataLayer.indexToTime(Math.ceil(from + 0.5)) ?? result.from,
     to: last.time,
   }
+}
+
+/** Center `pane` on `timeSec` (Unix seconds), paging older history if needed. */
+export async function goToTime(
+  pane: BottomBarPane,
+  timeSec: number,
+  mine = bump(pane)
+): Promise<DateNavigationResult> {
+  const chart = pane.liveChart()
+  if (!chart || !Number.isFinite(timeSec)) return { status: 'invalid' }
+  const result = plainError(await navigatorFor(pane).goTo({ from: timeSec }))
+  if (mine !== requests.get(pane) || chart.isDestroyed) return cancelled
+  return result
 }
 
 /** Switch the pane to the range's interval, among those the broker offers, then place it. */
@@ -367,6 +382,17 @@ export function mountTradingBottomBar(
         if (ready && mine === requests.get(pane) && pane.activeRange() === range.id)
           void placeRange(pane, range, mine)
       })
+    },
+    goToTime: async (timeSec, explicitPane) => {
+      const target = explicitPane ?? options.pane()
+      if (!target) return { status: 'no-data' }
+      const result = await goToTime(target, timeSec)
+      if (result.status === 'no-data') {
+        options.notify('That trade timestamp is outside the chart history.', 'info')
+      } else if (result.status === 'error') {
+        options.notify(result.error?.message ?? 'Could not navigate to trade.', 'error')
+      }
+      return result
     },
     setTheme: (theme, name) => {
       root.dataset.theme = name

@@ -12,6 +12,7 @@ export const BOTTOM_BAR_PX = 28
 
 export interface BottomBarControl {
   paneLoaded(pane: BottomBarPane): void
+  goToTime(timeSec: number, target?: BottomBarPane | null): Promise<void>
 }
 
 /**
@@ -64,7 +65,12 @@ export function ChartBottomBar({
         bar.setTheme(buildChartTheme(m, a), isLightTheme(m, a) ? 'light' : 'dark')
         applyChartDialogMetrics(root)
         barRef.current = bar
-        control.current = { paneLoaded: (p) => bar.paneLoaded(p) }
+        control.current = {
+          paneLoaded: (p) => bar.paneLoaded(p),
+          goToTime: async (timeSec, target) => {
+            await bar.goToTime(timeSec, target)
+          },
+        }
         for (const p of panesRef.current()) bar.paneLoaded(p)
       })
       .catch(() => {

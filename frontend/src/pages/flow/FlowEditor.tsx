@@ -27,16 +27,15 @@ import {
   Keyboard,
   Loader2,
   LogOut,
-  Moon,
   MoreVertical,
   Pause,
   Play,
   Save,
-  Sun,
   Terminal,
   Zap,
 } from 'lucide-react'
 import { authApi } from '@/api/auth'
+import { ThemeModeToggle } from '@/components/layout/ThemeModeToggle'
 import {
   activateWorkflow,
   deactivateWorkflow,
@@ -148,7 +147,7 @@ function FlowEditorContent() {
   const [executionStatus, setExecutionStatus] = useState<ExecutionStatus>('idle')
 
   // Theme and auth stores
-  const { mode, appMode, toggleMode, toggleAppMode, isTogglingMode } = useThemeStore()
+  const { appMode, toggleAppMode, isTogglingMode } = useThemeStore()
   const { user, logout } = useAuthStore()
   // Filtered by broker capabilities (hides crypto-only Leverage on Indian brokers, issue #1480)
   const profileMenuItems = useProfileMenuItems()
@@ -692,17 +691,7 @@ function FlowEditorContent() {
           </Button>
 
           {/* Theme Toggle */}
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8"
-            onClick={toggleMode}
-            disabled={appMode !== 'live'}
-            title={mode === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
-            aria-label={mode === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
-          >
-            {mode === 'light' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </Button>
+          <ThemeModeToggle disabled={appMode !== 'live'} />
 
           <Button variant="ghost" size="sm" className="h-7 text-xs" asChild>
             <Link to="/dashboard">

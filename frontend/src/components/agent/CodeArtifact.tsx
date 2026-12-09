@@ -154,7 +154,7 @@ export function CodeArtifact({ code, language, streaming = false }: CodeArtifact
   const { mode, appMode } = useThemeStore()
   // Analyzer mode is always the dark purple theme, so it reads as dark here
   // regardless of the light and dark setting. This matches PythonEditor.
-  const isDark = mode === 'dark' || appMode === 'analyzer'
+  const isDark = mode === 'dark' || (mode === 'emerald' || mode === 'cobalt') || appMode === 'analyzer'
   const prism = prismLanguage(language)
   const label = language?.trim() || 'text'
 

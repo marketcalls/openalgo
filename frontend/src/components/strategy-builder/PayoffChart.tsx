@@ -70,7 +70,7 @@ export function PayoffChart({
   const regionHeadingId = useId()
   const { mode, appMode } = useThemeStore()
   const isAnalyzer = appMode === 'analyzer'
-  const isDark = mode === 'dark' || isAnalyzer
+  const isDark = mode === 'dark' || (mode === 'emerald' || mode === 'cobalt') || isAnalyzer
 
   const colors = useMemo(
     () => ({

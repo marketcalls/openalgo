@@ -12,6 +12,20 @@ openscript_run_configs.json
 openscript_runner_schedules.json
 openscript_running.json
 openscript_commands.json
+# The lock file an atomic write of the commands file leaves beside it, and the
+# settings file the older single-deployment runner kept.
+openscript_commands.json.lock
+openscript_runner_config.json
+
+# Nifty Two Options: the trader's own strategy choice, tuning, lot size and
+# product, the state of a run and the commands asked of it. Written by the
+# server, per install, never part of the repository.
+nifty_options_config.json
+nifty_options_state.json
+nifty_options_commands.json
+# The single-instance lock the runner holds for its lifetime. It is a runtime
+# name, not a trader's choice, but it is just as much not part of the repo.
+nifty_options_runner.lock
 
 # Where the test suite keeps its copies of the four above, so a suite run on a
 # machine with live strategies cannot touch a trader's own.

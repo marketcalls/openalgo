@@ -188,6 +188,11 @@ interface Props {
    */
   onAddToChart: (indicatorId: string) => boolean
   /**
+   * Called after saving a script that compiles cleanly, so any chart currently
+   * displaying it refreshes in place without removing or re-adding.
+   */
+  onSaved?: (indicatorId: string) => void
+  /**
    * Test this strategy over the chart's history and mark what it did.
    *
    * Answers a boolean for the same reason `onAddToChart` does: a button that
@@ -209,7 +214,13 @@ interface Props {
   onOpened?: () => void
 }
 
-export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpened }: Props) {
+export function ScriptPanel({
+  onAddToChart,
+  onSaved,
+  onBacktest,
+  openFile = null,
+  onOpened,
+}: Props) {
   const [scripts, setScripts] = useState<StoredScript[] | null>(null)
   const [listError, setListError] = useState<string | null>(null)
   const [open, setOpen] = useState<string | null>(null)
@@ -543,6 +554,7 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
       setSaved(source)
       setMovedUnder(false)
       await refresh()
+      if (compiled.ok) onSaved?.(idForScript(open))
     } catch (error) {
       setResult({
         ok: false,
@@ -552,7 +564,7 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
     } finally {
       setBusy(false)
     }
-  }, [open, source, busy, refresh])
+  }, [open, source, busy, refresh, onSaved])
 
   const remove = useCallback(async () => {
     if (open === null || busy) return

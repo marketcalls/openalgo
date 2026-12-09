@@ -367,6 +367,21 @@ def init_database():
             )
         """)
 
+        # Live Seconds Recorder persistent configuration
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS seconds_recorder_config (
+                id INTEGER PRIMARY KEY,
+                auto_enabled BOOLEAN DEFAULT FALSE,
+                market_hours_only BOOLEAN DEFAULT TRUE,
+                market_start VARCHAR DEFAULT '09:15',
+                market_end VARCHAR DEFAULT '15:30',
+                fill_empty_seconds BOOLEAN DEFAULT FALSE,
+                save_raw_ticks BOOLEAN DEFAULT FALSE,
+                symbols_json VARCHAR DEFAULT '[]',
+                updated_at TIMESTAMP DEFAULT current_timestamp
+            )
+        """)
+
         # These tables predate DuckDB sequences. Create each missing sequence at
         # the table's high-water mark, and move one that fell behind past it;
         # upgrade/migrate_historify_sequences.py applies the same step.
@@ -779,11 +794,14 @@ def upsert_market_data(df: pd.DataFrame, symbol: str, exchange: str, interval: s
         raise
 
 
-# Storage intervals - only these are physically stored
-STORAGE_INTERVALS = {"1m", "D"}
+# Storage intervals - physically stored resolutions
+STORAGE_INTERVALS = {"1s", "1m", "D"}
 
-# Standard computed intervals - these are aggregated from 1m data on-the-fly
-COMPUTED_INTERVALS = {"5m", "15m", "30m", "1h"}
+# Broker-downloadable storage intervals (brokers do not serve 1s historical bars)
+DOWNLOADABLE_STORAGE_INTERVALS = {"1m", "D"}
+
+# Standard computed intervals - these are aggregated on-the-fly
+COMPUTED_INTERVALS = {"5s", "10s", "15s", "30s", "45s", "5m", "15m", "30m", "1h"}
 
 # Interval to minutes mapping for standard intervals
 INTERVAL_MINUTES = {
@@ -800,6 +818,7 @@ def parse_interval(interval: str) -> dict[str, Any] | None:
     Parse an interval string into its components.
 
     Supports formats:
+    - Seconds: '1s', '5s', '10s', '15s', '30s', etc. (lowercase s)
     - Minutes: '1m', '5m', '25m', '45m', etc. (lowercase m)
     - Hours: '1h', '2h', '3h', '4h', etc. (lowercase h)
     - Days: 'D', '1D', '2D', '3D', etc.
@@ -809,10 +828,10 @@ def parse_interval(interval: str) -> dict[str, Any] | None:
     - Years: 'Y', '1Y', '2Y', etc.
 
     Args:
-        interval: Interval string (e.g., '25m', '2h', '3D', 'W', 'M', 'Q', 'Y')
+        interval: Interval string (e.g., '5s', '25m', '2h', '3D', 'W', 'M', 'Q', 'Y')
 
     Returns:
-        Dictionary with 'minutes' (for intraday), 'days' (for daily/weekly),
+        Dictionary with 'seconds' or 'minutes' (for intraday), 'days' (for daily/weekly),
         or 'months' (for monthly+), 'type', and 'value' (numeric value).
         Returns None if parsing fails.
     """
@@ -836,9 +855,9 @@ def parse_interval(interval: str) -> dict[str, Any] | None:
     if interval == "Y":
         return {"type": "yearly", "months": 12, "value": 1, "unit": "Y"}
 
-    # Parse format: number + unit (e.g., '25m', '2h', '3D', '2W', '2M', '2Q', '1Y')
-    # Case-sensitive: lowercase m/h for intraday, uppercase for higher timeframes
-    match = re.match(r"^(\d+)([mhDWMQY])$", interval)
+    # Parse format: number + unit (e.g., '5s', '25m', '2h', '3D', '2W', '2M', '2Q', '1Y')
+    # Case-sensitive: lowercase s/m/h for intraday, uppercase for higher timeframes
+    match = re.match(r"^(\d+)([smhDWMQY])$", interval)
     if not match:
         return None
 
@@ -848,7 +867,10 @@ def parse_interval(interval: str) -> dict[str, Any] | None:
     if value <= 0:
         return None
 
-    if unit == "m":
+    if unit == "s":
+        # Lowercase s = Seconds
+        return {"type": "intraday", "seconds": value, "value": value, "unit": "s"}
+    elif unit == "m":
         # Lowercase m = Minutes
         return {"type": "intraday", "minutes": value, "value": value, "unit": "m"}
     elif unit == "h":
@@ -969,7 +991,7 @@ def get_ohlcv(
                 end_timestamp=end_timestamp,
             )
 
-        # Standard query for stored intervals (1m, D)
+        # Standard query for stored intervals (1s, 1m, D)
         query = """
             SELECT timestamp, open, high, low, close, volume, oi
             FROM market_data
@@ -989,6 +1011,17 @@ def get_ohlcv(
 
         with get_connection() as conn:
             result = conn.execute(query, params).fetchdf()
+
+        # If 1m was requested directly and has no stored rows, derive from 1s if available
+        if result.empty and interval == "1m":
+            return _get_aggregated_ohlcv(
+                symbol=symbol,
+                exchange=exchange,
+                target_interval="1m",
+                start_timestamp=start_timestamp,
+                end_timestamp=end_timestamp,
+                source_interval="1s",
+            )
 
         return result
 
@@ -1047,38 +1080,33 @@ def _get_aggregated_ohlcv(
     target_interval: str,
     start_timestamp: int | None = None,
     end_timestamp: int | None = None,
+    source_interval: str | None = None,
 ) -> pd.DataFrame:
     """
-    Aggregate 1m data to higher timeframes using DuckDB SQL.
+    Aggregate 1m or 1s data to higher timeframes using DuckDB SQL.
     Aligns candle boundaries to exchange market open time.
 
     Example: For NSE (opens 9:15), hourly candles are 9:15-10:15, 10:15-11:15, etc.
     For MCX (opens 9:00), hourly candles are 9:00-10:00, 10:00-11:00, etc.
 
-    Supports custom intervals like 25m, 45m, 2h, 3h, etc.
-
-    Args:
-        symbol: Trading symbol
-        exchange: Exchange code (determines candle alignment)
-        target_interval: Target interval (5m, 15m, 30m, 1h, or custom like 25m, 2h)
-        start_timestamp: Start epoch timestamp (optional)
-        end_timestamp: End epoch timestamp (optional)
-
-    Returns:
-        DataFrame with aggregated OHLCV data
+    Supports seconds intervals (5s, 10s, 15s, 30s, etc. from 1s) as well as
+    minute/hour intervals (5m, 15m, 25m, 45m, 2h, 3h, etc. from 1m or 1s).
     """
     try:
-        # Try standard intervals first, then parse custom
-        minutes = INTERVAL_MINUTES.get(target_interval)
-        if minutes is None:
-            parsed = parse_interval(target_interval)
-            if parsed and parsed["type"] == "intraday":
-                minutes = parsed["minutes"]
-            else:
-                logger.error(f"Cannot aggregate to interval: {target_interval}")
-                return pd.DataFrame()
-
-        interval_seconds = minutes * 60
+        parsed = parse_interval(target_interval)
+        if parsed and parsed.get("unit") == "s":
+            interval_seconds = int(parsed["seconds"])
+            resolved_source = source_interval or "1s"
+        else:
+            minutes = INTERVAL_MINUTES.get(target_interval)
+            if minutes is None:
+                if parsed and parsed["type"] == "intraday":
+                    minutes = parsed["minutes"]
+                else:
+                    logger.error(f"Cannot aggregate to interval: {target_interval}")
+                    return pd.DataFrame()
+            interval_seconds = minutes * 60
+            resolved_source = source_interval or "1m"
 
         # Get market open time for this exchange (in seconds from midnight)
         market_open_seconds = _get_market_open_seconds(exchange)
@@ -1087,28 +1115,16 @@ def _get_aggregated_ohlcv(
         # We need this because timestamps are in UTC epoch
         ist_offset = 19800
 
-        # Candle alignment algorithm:
-        # 1. Convert UTC timestamp to IST by adding ist_offset
-        # 2. Get seconds from midnight: (timestamp + ist_offset) % 86400
-        # 3. Get trading seconds: seconds_from_midnight - market_open_seconds
-        # 4. Calculate bucket: (trading_seconds / interval_seconds) * interval_seconds
-        # 5. Candle start = day_start + market_open_seconds + bucket
-        #
-        # In SQL:
-        # day_start_utc = ((timestamp + ist_offset) / 86400) * 86400 - ist_offset
-        # seconds_from_midnight_ist = (timestamp + ist_offset) % 86400
-        # trading_seconds = seconds_from_midnight_ist - market_open_seconds
-        # bucket_offset = (trading_seconds / interval_seconds) * interval_seconds
-        # candle_timestamp = day_start_utc + market_open_seconds + bucket_offset
+        bucket_expr = (
+            f"CAST((FLOOR((timestamp + {ist_offset}) / 86400) * 86400 - {ist_offset}) + "
+            f"{market_open_seconds} + "
+            f"FLOOR((((timestamp + {ist_offset}) % 86400) - {market_open_seconds}) / {interval_seconds}) * {interval_seconds} "
+            f"AS BIGINT)"
+        )
 
-        # Use FLOOR() to ensure proper integer division for candle alignment
-        # Without FLOOR(), floating-point division can cause incorrect bucketing
         query = f"""
             SELECT
-                (FLOOR((timestamp + {ist_offset}) / 86400) * 86400 - {ist_offset}) +
-                {market_open_seconds} +
-                FLOOR((((timestamp + {ist_offset}) % 86400) - {market_open_seconds}) / {interval_seconds}) * {interval_seconds}
-                as timestamp,
+                {bucket_expr} as timestamp,
                 FIRST(open ORDER BY timestamp) as open,
                 MAX(high) as high,
                 MIN(low) as low,
@@ -1116,9 +1132,9 @@ def _get_aggregated_ohlcv(
                 SUM(volume) as volume,
                 LAST(oi ORDER BY timestamp) as oi
             FROM market_data
-            WHERE symbol = ? AND exchange = ? AND interval = '1m'
+            WHERE symbol = ? AND exchange = ? AND interval = ?
         """
-        params = [symbol.upper(), exchange.upper()]
+        params: list[Any] = [symbol.upper(), exchange.upper(), resolved_source]
 
         if start_timestamp:
             query += " AND timestamp >= ?"
@@ -1129,14 +1145,23 @@ def _get_aggregated_ohlcv(
             params.append(end_timestamp)
 
         query += f"""
-            GROUP BY (FLOOR((timestamp + {ist_offset}) / 86400) * 86400 - {ist_offset}) +
-                     {market_open_seconds} +
-                     FLOOR((((timestamp + {ist_offset}) % 86400) - {market_open_seconds}) / {interval_seconds}) * {interval_seconds}
+            GROUP BY {bucket_expr}
             ORDER BY timestamp ASC
         """
 
         with get_connection() as conn:
             result = conn.execute(query, params).fetchdf()
+
+        # If a minute/hour interval found no 1m rows, try deriving from 1s if available
+        if result.empty and resolved_source == "1m" and source_interval is None:
+            return _get_aggregated_ohlcv(
+                symbol=symbol,
+                exchange=exchange,
+                target_interval=target_interval,
+                start_timestamp=start_timestamp,
+                end_timestamp=end_timestamp,
+                source_interval="1s",
+            )
 
         return result
 
@@ -3638,3 +3663,98 @@ def get_active_schedules() -> list[dict[str, Any]]:
     except Exception as e:
         logger.exception(f"Error getting active schedules: {e}")
         return []
+
+
+# =============================================================================
+# Live Seconds Recorder Configuration
+# =============================================================================
+
+
+def _ensure_seconds_recorder_table(conn) -> None:
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS seconds_recorder_config (
+            id INTEGER PRIMARY KEY,
+            auto_enabled BOOLEAN DEFAULT FALSE,
+            market_hours_only BOOLEAN DEFAULT TRUE,
+            market_start VARCHAR DEFAULT '09:15',
+            market_end VARCHAR DEFAULT '15:30',
+            fill_empty_seconds BOOLEAN DEFAULT FALSE,
+            save_raw_ticks BOOLEAN DEFAULT FALSE,
+            symbols_json VARCHAR DEFAULT '[]',
+            updated_at TIMESTAMP DEFAULT current_timestamp
+        )
+    """)
+
+
+def get_seconds_recorder_config() -> dict[str, Any] | None:
+    """Load persisted live seconds recorder configuration, or None if not yet initialized."""
+    import json
+
+    try:
+        with get_connection() as conn:
+            _ensure_seconds_recorder_table(conn)
+            row = conn.execute("""
+                SELECT auto_enabled, market_hours_only, market_start, market_end,
+                       fill_empty_seconds, save_raw_ticks, symbols_json, updated_at
+                FROM seconds_recorder_config
+                WHERE id = 1
+            """).fetchone()
+
+        if not row:
+            return None
+
+        symbols = json.loads(row[6]) if row[6] else []
+        return {
+            "auto_enabled": bool(row[0]),
+            "market_hours_only": bool(row[1]),
+            "market_start": row[2] or "09:15",
+            "market_end": row[3] or "15:30",
+            "fill_empty_seconds": bool(row[4]),
+            "save_raw_ticks": bool(row[5]),
+            "symbols": symbols if isinstance(symbols, list) else [],
+            "updated_at": row[7].isoformat() if hasattr(row[7], "isoformat") else row[7],
+        }
+    except Exception as e:
+        logger.exception(f"Error loading seconds recorder config: {e}")
+        return None
+
+
+@_serialized_write
+def save_seconds_recorder_config(config: dict[str, Any]) -> dict[str, Any]:
+    """Persist live seconds recorder configuration in DuckDB."""
+    import json
+
+    symbols = config.get("symbols", [])
+    symbols_json = json.dumps(symbols if isinstance(symbols, list) else [])
+
+    with get_connection() as conn:
+        _ensure_seconds_recorder_table(conn)
+        conn.execute(
+            """
+            INSERT INTO seconds_recorder_config
+                (id, auto_enabled, market_hours_only, market_start, market_end,
+                 fill_empty_seconds, save_raw_ticks, symbols_json, updated_at)
+            VALUES (1, ?, ?, ?, ?, ?, ?, ?, current_timestamp)
+            ON CONFLICT (id) DO UPDATE SET
+                auto_enabled = EXCLUDED.auto_enabled,
+                market_hours_only = EXCLUDED.market_hours_only,
+                market_start = EXCLUDED.market_start,
+                market_end = EXCLUDED.market_end,
+                fill_empty_seconds = EXCLUDED.fill_empty_seconds,
+                save_raw_ticks = EXCLUDED.save_raw_ticks,
+                symbols_json = EXCLUDED.symbols_json,
+                updated_at = EXCLUDED.updated_at
+            """,
+            [
+                bool(config.get("auto_enabled", False)),
+                bool(config.get("market_hours_only", True)),
+                str(config.get("market_start") or "09:15"),
+                str(config.get("market_end") or "15:30"),
+                bool(config.get("fill_empty_seconds", False)),
+                bool(config.get("save_raw_ticks", False)),
+                symbols_json,
+            ],
+        )
+
+    return get_seconds_recorder_config() or dict(config)
+

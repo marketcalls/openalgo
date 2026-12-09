@@ -67,8 +67,13 @@ const WebSocketOrder = lazy(() => import('@/pages/WebSocketOrder'))
 const ChartTest = lazy(() => import('@/pages/ChartTest'))
 const Playground = lazy(() => import('@/pages/Playground'))
 const Trading = lazy(() => import('@/pages/Trading'))
+const BacktestArchive = lazy(() => import('@/pages/BacktestArchive'))
+const BacktestStress = lazy(() => import('@/pages/BacktestStress'))
+const NiftyOptions = lazy(() => import('@/pages/NiftyOptions'))
+const Homework = lazy(() => import('@/pages/Homework'))
 const Historify = lazy(() => import('@/pages/Historify'))
 const HistorifyCharts = lazy(() => import('@/pages/HistorifyCharts'))
+const SecondsRecorder = lazy(() => import('@/pages/SecondsRecorder'))
 
 // Tools & Option Chain
 const Tools = lazy(() => import('@/pages/Tools'))
@@ -335,6 +340,10 @@ function App() {
               <Route element={<FullWidthLayout />}>
                 <Route path="/playground" element={<Playground />} />
                 <Route path="/trading" element={<Trading />} />
+                <Route path="/backtest-archive" element={<BacktestArchive />} />
+                <Route path="/stress-test" element={<BacktestStress />} />
+                <Route path="/nifty-options" element={<NiftyOptions />} />
+                <Route path="/homework" element={<Homework />} />
                 {/* The agent is an application surface, not a document: the
                     thread scrolls inside a fixed viewport with the composer
                     pinned under it, and a conversation sidebar sits beside it.
@@ -351,6 +360,8 @@ function App() {
                 <Route path="/historify" element={<Historify />} />
                 <Route path="/historify/charts" element={<HistorifyCharts />} />
                 <Route path="/historify/charts/:symbol" element={<HistorifyCharts />} />
+                <Route path="/historify/seconds-recorder" element={<SecondsRecorder />} />
+                <Route path="/seconds-recorder" element={<SecondsRecorder />} />
                 {/* Flow Editor (full-width for canvas) */}
                 <Route path="/flow/editor/:id" element={<FlowEditor />} />
               </Route>

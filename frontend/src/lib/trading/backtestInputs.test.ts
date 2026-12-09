@@ -117,6 +117,30 @@ describe('what the form sends back', () => {
     })
   })
 
+  it('unwraps tagged option pairs for select inputs and heals legacy s, prefixed values', () => {
+    const withSelect = inputsOf({
+      inputs: [
+        {
+          key: 'crossMode',
+          kind: 'select',
+          label: 'Crossover Mode',
+          default: ['s', 'Two MAs'],
+          options: [
+            ['s', 'Two MAs'],
+            ['s', 'MA of MA'],
+          ],
+        },
+      ],
+    })
+    expect(withSelect[0].options).toEqual(['Two MAs', 'MA of MA'])
+    expect(settingsFromForm(withSelect, { crossMode: 'MA of MA' })).toEqual({
+      crossMode: 'MA of MA',
+    })
+    expect(settingsFromForm(withSelect, { crossMode: 's,MA of MA' })).toEqual({
+      crossMode: 'MA of MA',
+    })
+  })
+
   it('sends the bare value and never the language tagged form', () => {
     // THE DEFECT THIS FILE ONCE ASSERTED. A settings map looks like it should
     // carry the tagged value a compiled program writes a constant as, and every

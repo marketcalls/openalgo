@@ -60,6 +60,45 @@ export interface DeclaredSettings {
   closeOnSessionEnd: boolean
 }
 
+/** Unwrap a compiled constant entry (`["s", "x"]`, `{ value: "x" }`, or plain scalar). */
+export function unwrapConstant(raw: unknown): InputValue | null {
+  if (Array.isArray(raw) && raw.length >= 2) {
+    const value = raw[1]
+    if (typeof value === 'number' || typeof value === 'string' || typeof value === 'boolean') {
+      return value
+    }
+    return null
+  }
+  if (raw && typeof raw === 'object' && 'value' in (raw as Record<string, unknown>)) {
+    const value = (raw as { value: unknown }).value
+    if (typeof value === 'number' || typeof value === 'string' || typeof value === 'boolean') {
+      return value
+    }
+  }
+  if (typeof raw === 'number' || typeof raw === 'string' || typeof raw === 'boolean') return raw
+  return null
+}
+
+/**
+ * Resolve a stored select value against declared options, healing legacy
+ * `"s,MA of MA"` strings produced before `options` pairs were unwrapped.
+ */
+export function resolveSelectValue(
+  declared: InputDeclaration,
+  rawValue: string | undefined
+): string | undefined {
+  if (rawValue === undefined || rawValue === '') return undefined
+  const allowed = (declared.options ?? [])
+    .map((opt) => unwrapConstant(opt))
+    .filter((opt): opt is InputValue => opt !== null)
+    .map((opt) => String(opt))
+  if (allowed.length === 0) return rawValue
+  if (allowed.includes(rawValue)) return rawValue
+  const legacyTagged = /^[snb],(.+)$/.exec(rawValue)
+  if (legacyTagged && allowed.includes(legacyTagged[1])) return legacyTagged[1]
+  return rawValue
+}
+
 /**
  * The declarations a program carries, or nothing.
  *
@@ -80,7 +119,11 @@ export function inputsOf(program: unknown): InputDeclaration[] {
       min: typeof one.min === 'number' ? one.min : null,
       max: typeof one.max === 'number' ? one.max : null,
       step: typeof one.step === 'number' ? one.step : null,
-      options: Array.isArray(one.options) ? one.options : null,
+      options: Array.isArray(one.options)
+        ? one.options
+            .map((opt) => unwrapConstant(opt))
+            .filter((opt): opt is InputValue => opt !== null)
+        : null,
       group: String(one.group ?? ''),
       tooltip: one.tooltip === null || one.tooltip === undefined ? null : String(one.tooltip),
     }))
@@ -117,22 +160,7 @@ export function declaredOf(program: unknown): DeclaredSettings | null {
  * because a reader of this should not have to care which the compiler emitted.
  */
 export function defaultValueOf(declared: InputDeclaration): string | number | boolean | null {
-  const raw = declared.default
-  if (Array.isArray(raw) && raw.length >= 2) {
-    const value = raw[1]
-    if (typeof value === 'number' || typeof value === 'string' || typeof value === 'boolean') {
-      return value
-    }
-    return null
-  }
-  if (raw && typeof raw === 'object' && 'value' in (raw as Record<string, unknown>)) {
-    const value = (raw as { value: unknown }).value
-    if (typeof value === 'number' || typeof value === 'string' || typeof value === 'boolean') {
-      return value
-    }
-  }
-  if (typeof raw === 'number' || typeof raw === 'string' || typeof raw === 'boolean') return raw
-  return null
+  return unwrapConstant(declared.default)
 }
 
 /**
@@ -173,8 +201,75 @@ export function settingsFromForm(
       out[declared.key] = value
       continue
     }
+    if (declared.kind === 'select' || (declared.options && declared.options.length > 0)) {
+      const normalized = resolveSelectValue(declared, typed)
+      if (normalized !== undefined) out[declared.key] = normalized
+      continue
+    }
     out[declared.key] = typed
   }
 
   return out
+}
+
+const BACKTEST_INPUTS_KEY = 'trading.panel.backtest.inputs'
+const BACKTEST_FILE_KEY = 'trading.panel.backtest.file'
+const BACKTEST_REMEMBER_KEY = 'trading.panel.backtest.remember'
+
+export function loadRememberInputs(): boolean {
+  try {
+    return window.localStorage.getItem(BACKTEST_REMEMBER_KEY) !== 'off'
+  } catch {
+    return true
+  }
+}
+
+export function loadSavedFile(): string {
+  try {
+    return window.localStorage.getItem(BACKTEST_FILE_KEY) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+export function saveSelectedFile(file: string): void {
+  try {
+    if (file) window.localStorage.setItem(BACKTEST_FILE_KEY, file)
+  } catch {
+    // Preference still applies for this session.
+  }
+}
+
+export function loadSavedInputsMap(): Record<string, Record<string, string>> {
+  try {
+    const raw = window.localStorage.getItem(BACKTEST_INPUTS_KEY)
+    const parsed = raw ? (JSON.parse(raw) as unknown) : null
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    return parsed as Record<string, Record<string, string>>
+  } catch {
+    return {}
+  }
+}
+
+export function loadSavedInputsFor(file: string): Record<string, string> {
+  if (!file) return {}
+  const entry = loadSavedInputsMap()[file]
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return {}
+  const clean: Record<string, string> = {}
+  for (const [k, v] of Object.entries(entry)) {
+    if (typeof v === 'string') clean[k] = v
+  }
+  return clean
+}
+
+export function saveInputsFor(file: string, values: Record<string, string>): void {
+  if (!file) return
+  try {
+    const map = loadSavedInputsMap()
+    if (Object.keys(values).length === 0) delete map[file]
+    else map[file] = values
+    window.localStorage.setItem(BACKTEST_INPUTS_KEY, JSON.stringify(map))
+  } catch {
+    // Preference still applies for this session.
+  }
 }

@@ -74,6 +74,20 @@ const PAGE_TITLES: Record<string, string> = {
   '/playground': 'Playground',
   '/historify': 'Historify',
   '/historify/charts': 'Historify Charts',
+  '/historify/seconds-recorder': 'Seconds Recorder',
+  '/seconds-recorder': 'Seconds Recorder',
+  '/homework': 'Trading Homework',
+  '/trading': 'Charts',
+  '/backtest-archive': 'Backtest Archive',
+  '/stress-test': 'Stress Testing',
+  '/scalping': 'Scalping',
+  '/portfolio-backtester': 'Portfolio Backtester',
+  '/sip-backtester': 'SIP Backtester',
+  '/portfolio-analyzer': 'Portfolio Analyzer',
+  '/sector-rotation': 'Sector Rotation',
+  '/arbitrage': 'Arbitrage',
+  '/agent': 'Agent',
+  '/agent/config': 'Agent Config',
 }
 
 /** Dynamic route patterns for parameterized routes */
@@ -104,11 +118,17 @@ function getPageTitle(pathname: string): string {
   return 'OpenAlgo'
 }
 
+export function formatPageTitle(prefix?: string | null): string {
+  const clean = prefix?.trim()
+  if (!clean || clean === 'OpenAlgo') return 'OpenAlgo'
+  return `${clean} | OpenAlgo`
+}
+
 export function usePageTitle() {
   const { pathname } = useLocation()
 
   useEffect(() => {
     const title = getPageTitle(pathname)
-    document.title = title === 'OpenAlgo' ? 'OpenAlgo' : `${title} | OpenAlgo`
+    document.title = formatPageTitle(title)
   }, [pathname])
 }

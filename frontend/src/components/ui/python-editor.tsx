@@ -137,7 +137,7 @@ export function PythonEditor({
 }: PythonEditorProps) {
   const { mode, appMode } = useThemeStore()
   // Dark mode when: explicit dark theme OR analyzer mode (always dark purple theme)
-  const isDark = mode === 'dark' || appMode === 'analyzer'
+  const isDark = mode === 'dark' || (mode === 'emerald' || mode === 'cobalt') || appMode === 'analyzer'
 
   const extensions = useMemo(() => {
     return [python(), createPythonTheme(isDark), createBaseTheme(isDark), EditorView.lineWrapping]

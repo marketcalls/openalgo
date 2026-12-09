@@ -490,4 +490,20 @@ describe('hosting one study on several charts', () => {
       expect(emit).not.toHaveBeenCalled()
     })
   })
+
+  it('returns empty plot arrays on empty bars so sub-pane studies survive empty chart switches', () => {
+    const study = hostedStudy('openscript:probe', (facts) => ({
+      id: 'openscript:probe',
+      name: 'probe',
+      placement: 'pane',
+      inputs: [],
+      plots: [{ key: 'lot', title: 'Lot', type: 'line' }],
+      calc(bars) {
+        if (bars.length === 0) throw new Error('OS6010: no bars')
+        return { lot: bars.map(() => facts?.lotSize ?? null) }
+      },
+    }))
+    const values = study.calc([], {}, {}, context())
+    expect(values).toEqual({ lot: [] })
+  })
 })

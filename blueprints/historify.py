@@ -248,6 +248,27 @@ def get_catalog():
         return jsonify({"status": "error", "message": str(e)}), 500
 
 
+@historify_bp.route("/api/search-suggestions", methods=["GET"])
+@check_session_validity
+def get_search_suggestions():
+    """Return prioritized Historify catalog symbols and latest-expiry ATM options."""
+    try:
+        from services.historify_service import get_historify_search_suggestions
+
+        query = request.args.get("query", "")
+        include_atm = request.args.get("include_atm", "1").lower() in ("1", "true", "yes")
+        atm_range = int(request.args.get("atm_range", "3") or "3")
+        success, response, status_code = get_historify_search_suggestions(
+            query=query,
+            include_atm=include_atm,
+            atm_range=max(1, min(atm_range, 10)),
+        )
+        return jsonify(response), status_code
+    except Exception as e:
+        logger.exception(f"Error getting search suggestions: {e}")
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
 @historify_bp.route("/api/symbol-info", methods=["GET"])
 @check_session_validity
 def get_symbol_info():
@@ -1565,3 +1586,122 @@ def get_schedule_executions(schedule_id):
     except Exception as e:
         logger.exception(f"Error getting executions: {e}")
         return jsonify({"status": "error", "message": str(e)}), 500
+
+
+# =============================================================================
+# Live Seconds Recorder Endpoints
+# =============================================================================
+
+
+@historify_bp.route("/api/seconds-recorder/status", methods=["GET"])
+@check_session_validity
+def get_seconds_recorder_status():
+    """Get live seconds recorder status, telemetry, and configured symbols."""
+    try:
+        from services.seconds_recorder_service import get_seconds_recorder
+
+        return jsonify({"status": "success", "data": get_seconds_recorder().get_status()}), 200
+    except Exception as e:
+        logger.exception(f"Error getting seconds recorder status: {e}")
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
+@historify_bp.route("/api/seconds-recorder/config", methods=["GET"])
+@check_session_validity
+def get_seconds_recorder_config_route():
+    """Get persisted seconds recorder configuration."""
+    try:
+        from services.seconds_recorder_service import get_seconds_recorder
+
+        return jsonify({"status": "success", "data": get_seconds_recorder().get_config()}), 200
+    except Exception as e:
+        logger.exception(f"Error getting seconds recorder config: {e}")
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
+@historify_bp.route("/api/seconds-recorder/config", methods=["POST"])
+@check_session_validity
+def update_seconds_recorder_config_route():
+    """Update and persist seconds recorder configuration."""
+    try:
+        from services.seconds_recorder_service import get_seconds_recorder
+
+        payload = request.get_json(silent=True) or {}
+        saved = get_seconds_recorder().update_config(payload)
+        return jsonify({"status": "success", "data": saved}), 200
+    except Exception as e:
+        logger.exception(f"Error updating seconds recorder config: {e}")
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
+@historify_bp.route("/api/seconds-recorder/start", methods=["POST"])
+@check_session_validity
+def start_seconds_recorder_route():
+    """Manually start live seconds recording immediately."""
+    try:
+        from services.seconds_recorder_service import get_seconds_recorder
+
+        status = get_seconds_recorder().start_manual()
+        return jsonify({"status": "success", "data": status}), 200
+    except Exception as e:
+        logger.exception(f"Error starting seconds recorder: {e}")
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
+@historify_bp.route("/api/seconds-recorder/stop", methods=["POST"])
+@check_session_validity
+def stop_seconds_recorder_route():
+    """Stop live seconds recording and flush buffered bars to DuckDB."""
+    try:
+        from services.seconds_recorder_service import get_seconds_recorder
+
+        status = get_seconds_recorder().stop_manual()
+        return jsonify({"status": "success", "data": status}), 200
+    except Exception as e:
+        logger.exception(f"Error stopping seconds recorder: {e}")
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
+@historify_bp.route("/api/seconds-recorder/auto", methods=["POST"])
+@check_session_validity
+def auto_seconds_recorder_route():
+    """Clear manual override so recorder follows auto-enabled / market hours schedule."""
+    try:
+        from services.seconds_recorder_service import get_seconds_recorder
+
+        status = get_seconds_recorder().clear_manual_override()
+        return jsonify({"status": "success", "data": status}), 200
+    except Exception as e:
+        logger.exception(f"Error resetting seconds recorder auto mode: {e}")
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
+@historify_bp.route("/api/seconds-recorder/defaults", methods=["POST"])
+@check_session_validity
+def reset_seconds_recorder_defaults_route():
+    """Load the default 10-chart preset (NIFTY 50, BANKNIFTY, Futures, ATM Options)."""
+    try:
+        from services.seconds_recorder_service import get_seconds_recorder
+
+        recorder = get_seconds_recorder()
+        recorder.reset_defaults()
+        return jsonify({"status": "success", "data": recorder.get_status()}), 200
+    except Exception as e:
+        logger.exception(f"Error loading default seconds recorder symbols: {e}")
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
+@historify_bp.route("/api/seconds-recorder/resolve", methods=["POST"])
+@check_session_validity
+def resolve_seconds_recorder_route():
+    """Resolve dynamic ATM options and nearest-month futures symbols now."""
+    try:
+        from services.seconds_recorder_service import get_seconds_recorder
+
+        recorder = get_seconds_recorder()
+        resolved = recorder.resolve_all_entries()
+        return jsonify({"status": "success", "resolved": resolved, "data": recorder.get_status()}), 200
+    except Exception as e:
+        logger.exception(f"Error resolving seconds recorder symbols: {e}")
+        return jsonify({"status": "error", "message": str(e)}), 500
+

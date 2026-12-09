@@ -31,6 +31,7 @@ import { useEffect, useInsertionEffect, useRef, useState } from 'react'
 import { ensureCalendarIntervals, ensureInterval } from '@/lib/chart/intervalRegistry'
 import { buildChartTheme, volumeColor } from '@/lib/trading/chartTheme'
 import { loadCustomIndicators } from '@/lib/trading/customIndicators'
+import { loadOpenScriptStudies } from '@/lib/trading/openscriptStudies'
 import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
 
@@ -304,6 +305,11 @@ export function OpenAlgoChart({
         await loadCustomIndicators()
       } catch {
         // A user module that will not import must not cost the built-in tier.
+      }
+      try {
+        await loadOpenScriptStudies()
+      } catch {
+        // User OpenScript studies are optional; failure must not block chart mount.
       }
       if (cancelled) return
 

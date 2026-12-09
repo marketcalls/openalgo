@@ -77,8 +77,13 @@ def get_intervals_with_auth(auth_token: str, broker: str) -> tuple[bool, dict[st
                 ", ".join(sorted(dropped)),
             )
 
+        # Always include local seconds timeframes recorded by OpenAlgo's Live
+        # Seconds Recorder (backed by Historify DuckDB + live WebSocket ticks).
+        broker_seconds = [k for k in offered if k.endswith("s")]
+        seconds_list = sort_intervals(list(dict.fromkeys([*broker_seconds, "1s", "5s", "10s", "15s", "30s", "45s"])))
+
         intervals = {
-            "seconds": sort_intervals([k for k in offered if k.endswith("s")]),
+            "seconds": seconds_list,
             "minutes": sort_intervals([k for k in offered if k.endswith("m")]),
             "hours": sort_intervals([k for k in offered if k.endswith("h")]),
             "days": sorted([k for k in offered if k == "D"]),

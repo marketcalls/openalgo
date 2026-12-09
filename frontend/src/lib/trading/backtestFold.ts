@@ -79,15 +79,18 @@ export async function foldBacktest(message: BacktestMessage): Promise<BacktestRe
     // none, the engine is given no provider, so a read of another instrument is
     // refused at load by name rather than answered with nothing.
     const served = message.served ?? []
-    const requestBars =
+    type BacktestRequestBars = NonNullable<
+      NonNullable<Parameters<typeof engine.backtest>[3]>['requestBars']
+    >
+    const requestBars: BacktestRequestBars | undefined =
       served.length === 0
         ? undefined
-        : (query: { instrument: string | null; exchange: string | null; interval: string }) => {
+        : (query) => {
             const hit = served.find(
               (one) =>
                 one.instrument === query.instrument &&
                 one.exchange === query.exchange &&
-                one.interval === query.interval
+                one.interval === query.timeframe
             )
             return hit === undefined ? undefined : { bars: hit.bars }
           }
@@ -101,7 +104,7 @@ export async function foldBacktest(message: BacktestMessage): Promise<BacktestRe
         instrument: message.instrument,
         ...(requestBars === undefined
           ? {}
-          : { requestBars: requestBars as NonNullable<Parameters<typeof engine.backtest>[3]>['requestBars'] }),
+          : { requestBars }),
       }
     )
     const ranMs = performance.now() - started
@@ -119,6 +122,8 @@ export async function foldBacktest(message: BacktestMessage): Promise<BacktestRe
       // copying the rest would be paying the clone for data nobody uses.
       report: {
         summary: report.summary as unknown as Record<string, unknown>,
+        analysis: report.analysis as unknown as Record<string, unknown>,
+        monthly: report.monthly as unknown as Record<string, unknown>[],
         trades: report.trades as unknown as Record<string, unknown>[],
         equity: report.equity as unknown as Record<string, unknown>[],
         markers: report.markers as unknown as Record<string, unknown>[],

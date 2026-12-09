@@ -56,13 +56,20 @@ class MultiQuotesSchema(Schema):
     )
 
 
+def validate_history_interval(data: str) -> None:
+    """Allow standard SUPPORTED_INTERVALS as well as any custom positive seconds interval (e.g. 2s, 7s)."""
+    if data in SUPPORTED_INTERVALS or re.fullmatch(r"[1-9]\d*s", data or ""):
+        return
+    raise ValidationError(f"Unsupported interval '{data}'.")
+
+
 class HistorySchema(Schema):
     apikey = fields.Str(required=True, validate=validate.Length(min=1, max=256))
     symbol = fields.Str(required=True)
     exchange = fields.Str(required=True, validate=validate.OneOf(VALID_EXCHANGES))  # Exchange (e.g., NSE, BSE)
     interval = fields.Str(
         required=True,
-        validate=validate.OneOf(SUPPORTED_INTERVALS),
+        validate=validate_history_interval,
     )
     start_date = fields.Date(required=True, format="%Y-%m-%d")  # YYYY-MM-DD
     end_date = fields.Date(required=True, format="%Y-%m-%d")  # YYYY-MM-DD

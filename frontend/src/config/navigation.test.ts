@@ -10,7 +10,7 @@ import {
 describe('Navigation Config', () => {
   describe('navItems', () => {
     it('contains the expected main navigation items', () => {
-      expect(navItems).toHaveLength(10)
+      expect(navItems).toHaveLength(13)
 
       const labels = navItems.map((item) => item.label)
       expect(labels).toContain('Dashboard')
@@ -19,13 +19,15 @@ describe('Navigation Config', () => {
       expect(labels).toContain('Positions')
       expect(labels).toContain('Platforms')
       expect(labels).toContain('Trading')
+      expect(labels).toContain('Homework')
+      expect(labels).toContain('Agent')
       expect(labels).toContain('Strategies')
 
-      // Strategies sits directly after Platforms. Asserting the position, not
-      // just its presence, is the point: it is where the user expects to find
-      // it, and a later insertion that pushed it elsewhere should fail here.
+      // These entries sit together after Trading, before Platforms.
+      expect(labels.indexOf('Homework')).toBe(labels.indexOf('Trading') + 1)
+      expect(labels.indexOf('Agent')).toBe(labels.indexOf('Homework') + 1)
+      expect(labels.indexOf('Platforms')).toBe(labels.indexOf('Agent') + 1)
       expect(labels.indexOf('Strategies')).toBe(labels.indexOf('Platforms') + 1)
-      expect(labels.indexOf('Agent')).toBe(labels.indexOf('Trading') + 1)
     })
 
     it('all items have required properties', () => {

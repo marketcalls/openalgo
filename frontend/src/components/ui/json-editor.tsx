@@ -117,7 +117,7 @@ export function JsonEditor({
 }: JsonEditorProps) {
   const { mode, appMode } = useThemeStore()
   // Dark mode when: explicit dark theme OR analyzer mode (always dark purple theme)
-  const isDark = mode === 'dark' || appMode === 'analyzer'
+  const isDark = mode === 'dark' || (mode === 'emerald' || mode === 'cobalt') || appMode === 'analyzer'
 
   const extensions = useMemo(() => {
     const exts = [json(), createJsonTheme(isDark), createBaseTheme(isDark)]

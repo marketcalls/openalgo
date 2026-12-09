@@ -48,10 +48,11 @@ describe('parseInterval', () => {
     expect(parseInterval('3D')).toEqual({ unit: 'D', value: 3, source: 'D' })
   })
 
-  it('rejects seconds, which the store has no rows for', () => {
-    expect(parseInterval('1s')).toBeNull()
-    expect(parseInterval('30s')).toBeNull()
-    expect(parseInterval('45s')).toBeNull()
+  it('parses seconds intervals from stored 1s', () => {
+    expect(parseInterval('1s')).toEqual({ unit: 's', value: 1, source: '1s' })
+    expect(parseInterval('5s')).toEqual({ unit: 's', value: 5, source: '1s' })
+    expect(parseInterval('30s')).toEqual({ unit: 's', value: 30, source: '1s' })
+    expect(parseInterval('45s')).toEqual({ unit: 's', value: 45, source: '1s' })
   })
 
   it('honours case, because lowercase m is minutes and uppercase M is months', () => {
@@ -186,8 +187,8 @@ describe('availability against what has been downloaded', () => {
     expect(availableIntervals(stored)).toEqual(['D', 'W', 'M', 'Q', 'Y'])
   })
 
-  it('offers everything when both are stored', () => {
-    expect(availableIntervals(storedSources(['1m', 'D']))).toEqual([...STANDARD_INTERVALS])
+  it('offers everything when 1s, 1m, and D are stored', () => {
+    expect(availableIntervals(storedSources(['1s', '1m', 'D']))).toEqual([...STANDARD_INTERVALS])
   })
 })
 
@@ -195,6 +196,7 @@ describe('unavailableReason', () => {
   it('says nothing when the timeframe works', () => {
     expect(unavailableReason('5m', storedSources(['1m']))).toBeNull()
     expect(unavailableReason('W', storedSources(['D']))).toBeNull()
+    expect(unavailableReason('5s', storedSources(['1s']))).toBeNull()
   })
 
   it('names the missing download and the next action, not the mechanism', () => {
@@ -208,9 +210,9 @@ describe('unavailableReason', () => {
     expect(intraday).toContain('Download')
   })
 
-  it('explains an unusable token rather than reporting silence', () => {
+  it('explains missing 1s data rather than reporting silence', () => {
     const reason = unavailableReason('1s', storedSources(['1m', 'D']))
     expect(reason).toBeTruthy()
-    expect(reason).toContain('1s')
+    expect(reason).toContain('1 second data')
   })
 })

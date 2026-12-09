@@ -131,7 +131,7 @@ export default function StrategyChartTab({
 
   const colors = useMemo(() => {
     if (appMode === 'analyzer') return { underlying: '#fbbf24', combined: '#a78bfa' }
-    if (mode === 'dark') return { underlying: '#fbbf24', combined: '#a78bfa' }
+    if (mode === 'dark' || (mode === 'emerald' || mode === 'cobalt')) return { underlying: '#fbbf24', combined: '#a78bfa' }
     return { underlying: '#d97706', combined: '#7c3aed' }
   }, [mode, appMode])
 

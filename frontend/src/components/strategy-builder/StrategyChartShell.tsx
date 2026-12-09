@@ -161,6 +161,14 @@ function tooltipPalette(mode: string, appMode: string) {
       muted: '#a78bfa',
     }
   }
+  if (mode === 'warm') {
+    return {
+      background: 'rgba(42, 37, 32, 0.94)',
+      border: 'rgba(184, 170, 152, 0.28)',
+      text: '#ece5da',
+      muted: '#b2a799',
+    }
+  }
   if (mode === 'dark') {
     return {
       background: 'rgba(17, 24, 39, 0.92)',

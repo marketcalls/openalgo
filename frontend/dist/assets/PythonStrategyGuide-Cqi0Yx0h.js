@@ -1,4 +1,8 @@
+<<<<<<<< HEAD:frontend/dist/assets/PythonStrategyGuide-DNNGZzb4.js
+import{f as e,n as t}from"./react-vendor-DonmOD7c.js";import{t as n}from"./badge-C3BFb1Ad.js";import{t as r}from"./button-HTrZcQG6.js";import{t as i}from"./toast-BkwEjjDk.js";import{n as a,r as o,t as s}from"./alert-0S80sd6Q.js";import{a as c,i as l,n as u,r as d,t as f}from"./card-D1LPshfs.js";import{i as p,n as m,r as h,t as g}from"./accordion-6q3vJkdv.js";import{t as _}from"./useStrategyExchanges-CC7JpPgA.js";var v=e(),y=`"""
+========
 import{f as e,n as t}from"./react-vendor-D1w7Y-3k.js";import{t as n}from"./badge-EmSI6NYp.js";import{t as r}from"./button-B_oZCeF_.js";import{t as i}from"./toast-B1mLcALC.js";import{n as a,r as o,t as s}from"./alert-vscxyIKH.js";import{a as c,i as l,n as u,r as d,t as f}from"./card-BybFz12U.js";import{i as p,n as m,r as h,t as g}from"./accordion-Dof3f1lp.js";import{t as _}from"./useStrategyExchanges-BGvS6G4w.js";var v=e(),y=`"""
+>>>>>>>> origin/main:frontend/dist/assets/PythonStrategyGuide-Cqi0Yx0h.js
 ===============================================================================
                 EMA CROSSOVER WITH FIXED DATETIME HANDLING
                             OpenAlgo Trading Bot

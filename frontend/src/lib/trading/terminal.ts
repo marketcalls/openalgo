@@ -311,7 +311,11 @@ import {
   lotInfoText,
 } from './legend'
 import { fileForScriptId, isScriptInstance } from './openscriptFiles'
-import { loadOpenScriptStudies, SCRIPT_ALERT_EVENT } from './openscriptStudies'
+import {
+  forgetOpenScriptStudy,
+  loadOpenScriptStudies,
+  SCRIPT_ALERT_EVENT,
+} from './openscriptStudies'
 import { profileIntervalSupported, selectProfileInterval } from './profileIntervals'
 import { ProfileLayer, type ProfileMenuAction } from './profileLayer'
 import {
@@ -4628,7 +4632,7 @@ export class TradingTerminal {
           chart,
           draw: this.draw,
           alerts: this.alerts,
-          theme: this.getTheme().mode,
+          theme: this.getTheme().mode === 'light' ? 'light' : 'dark',
           chartTheme: this.chartTheme ?? undefined,
           onOpenChange: (open) => {
             if (this.alertUi) this.alertUi.root.dataset.tradingDialogOpen = String(open)
@@ -4674,31 +4678,38 @@ export class TradingTerminal {
       // half-applied chart and truncate it.
       this.applyingIndicators = true
       try {
+        let restored = false
+        let restoreReason: string | null = null
         if (this.activeIndicators.every((record) => record.paneIndex !== undefined)) {
-          const report = chart.restoreState({
-            version: 1,
-            indicators: this.activeIndicators as IndicatorState[],
-            drawings: this.draw?.toJSON() ?? this.drawJson,
-            alerts: this.alertJson,
-          })
-          // A study that cannot be rebuilt is refused, not thrown, and the
-          // chart is left without it. Failing here keeps the tracked studies:
-          // the sync below would otherwise save the bare chart over them.
-          if (!report.applied)
-            throw new Error(report.reason ?? 'The saved studies could not be applied')
-        } else {
-          // Legacy duplicate healing happens during migration. Modern templates
-          // may intentionally contain identical studies, including a shared pane.
+          try {
+            const report = chart.restoreState({
+              version: 1,
+              indicators: this.activeIndicators as IndicatorState[],
+              drawings: this.draw?.toJSON() ?? this.drawJson,
+              alerts: this.alertJson,
+            })
+            restored = report.applied === true
+            if (!restored) restoreReason = report.reason ?? null
+          } catch (error) {
+            restoreReason = this.cleanError(error)
+          }
+        }
+        if (!restored) {
+          // Restore per-study so one refusing script does not prevent the rest
+          // from returning. If any still fails, keep the saved list untouched.
+          let fallbackFailure: string | null = null
           for (const rec of this.activeIndicators) {
             try {
               const inst = this.chart.addIndicator(rec.indicatorId, rec.settings, {
                 paneIndex: rec.paneIndex,
+                ...(rec.barSource ? { barSource: rec.barSource } : {}),
               })
               inst.setVisible(rec.visible !== false)
-            } catch {
-              /* An unregistered legacy study must not prevent chart restoration. */
+            } catch (error) {
+              fallbackFailure ??= this.cleanError(error)
             }
           }
+          if (fallbackFailure) throw new Error(restoreReason ?? fallbackFailure)
         }
       } finally {
         this.applyingIndicators = false
@@ -4712,7 +4723,12 @@ export class TradingTerminal {
     } finally {
       if (this.restoringIndicatorsOn === chart) this.restoringIndicatorsOn = null
     }
-    this.syncIndicators()
+    // Preserve activeIndicators when an empty live seconds chart (0 bars) refuses studies
+    // while waiting for the first tick; otherwise reconcile refused studies via syncIndicators.
+    const awaitingFirstBar = Array.isArray(this.rawBars) && this.rawBars.length === 0
+    if (!awaitingFirstBar || this.chart.indicators().length > 0 || this.activeIndicators.length === 0) {
+      this.syncIndicators()
+    }
   }
 
   /** Gather a settings form for one live indicator and hand it to the host. */
@@ -5595,6 +5611,27 @@ export class TradingTerminal {
       this.syncIndicators()
       if (script) await this.scriptFactsSettled()
       if (this.chart === chart && chart.indicators().includes(inst)) this.warnIfStarved(inst)
+    } catch (e) {
+      this.toast(this.cleanError(e), 'err')
+    }
+  }
+
+  /**
+   * Recompile and reapply an OpenScript study in place on this chart when it is
+   * already active, so edits (plots, fills, background, levels) appear live on Save.
+   */
+  async refreshScriptIfActive(indicatorId: string): Promise<void> {
+    const chart = this.chart
+    if (this.destroyed || !chart) return
+    const file = fileForScriptId(indicatorId)
+    if (!file) return
+    if (!chart.indicators().some((one) => one.indicatorId === indicatorId)) return
+    forgetOpenScriptStudy(file)
+    await this.loadIndicators()
+    if (this.destroyed || this.chart !== chart) return
+    if (!chart.indicators().some((one) => one.indicatorId === indicatorId)) return
+    try {
+      await this.reapplyScript(chart, indicatorId)
     } catch (e) {
       this.toast(this.cleanError(e), 'err')
     }
@@ -7290,16 +7327,20 @@ export class TradingTerminal {
     // active session nor recreate a chart after its terminal was destroyed.
     if (this.destroyed || ticket !== this.loadTicket) return false
     this.rawBars = [...bars]
+    const ivSec = intervalSeconds(this.interval)
+    const isSecondsInterval = ivSec !== null && ivSec < 60
     if (!this.rawBars.length) {
-      if (!opts.silent) {
-        const error = this.data?.getState().error
-        this.loadOutcome = error
-          ? chartLoadFailed(this.sym.symbol, this.interval, this.cleanError(error))
-          : chartNoData(this.sym.symbol, this.interval)
+      const error = this.data?.getState().error
+      if (error || !isSecondsInterval) {
+        if (!opts.silent) {
+          this.loadOutcome = error
+            ? chartLoadFailed(this.sym.symbol, this.interval, this.cleanError(error))
+            : chartNoData(this.sym.symbol, this.interval)
+        }
+        return false
       }
-      return false
     }
-    this.lastLtp = this.rawBars[this.rawBars.length - 1].close
+    this.lastLtp = this.rawBars.length ? this.rawBars[this.rawBars.length - 1].close : null
     const key = this.dataKey({
       symbol: this.sym.symbol,
       exchange: this.sym.exchange,
@@ -7313,7 +7354,7 @@ export class TradingTerminal {
       this.setPriceData()
       this.installComparisons()
     }
-    this.cb.onLtp(this.lastLtp)
+    if (this.lastLtp !== null) this.cb.onLtp(this.lastLtp)
     this.cb.onSymbolLoaded(this.sym)
 
     // live subscription (swap the previous symbol's stream)
@@ -8055,7 +8096,10 @@ export class TradingTerminal {
     if (this.destroyed) return
     this.timeframes = createTradingTimeframes(this.cachedBars, {
       providerId: 'openalgo',
-      nativeIntervals: this.availableIntervals,
+      nativeIntervals: (request) =>
+        /^\d+s$/.test(request.interval) && this.availableIntervals.some((iv) => /^\d+s$/.test(iv))
+          ? [request.interval, ...this.availableIntervals]
+          : this.availableIntervals,
       calendar: (request) => (capabilitiesKnown ? sessionCalendar(request) : null),
       calendarRevision: sessionCalendarRevision,
       prepare: (request) => prepareSessionHours(this.apiKey, request),

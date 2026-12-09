@@ -30,7 +30,12 @@
  */
 
 import { Fragment, useId } from 'react'
-import { type InputDeclaration, defaultValueOf } from '@/lib/trading/backtestInputs'
+import {
+  type InputDeclaration,
+  defaultValueOf,
+  resolveSelectValue,
+  unwrapConstant,
+} from '@/lib/trading/backtestInputs'
 
 interface Props {
   declarations: readonly InputDeclaration[]
@@ -135,15 +140,18 @@ function InputRow({
       ) : one.options && one.options.length > 0 ? (
         <select
           className="h-7 w-28 rounded border border-border bg-background px-1 text-[11px]"
-          value={edited[one.key] ?? String(fallback ?? '')}
+          value={resolveSelectValue(one, edited[one.key]) ?? String(fallback ?? '')}
           onChange={(e) => onChange(one.key, e.target.value)}
           aria-describedby={helpId}
         >
-          {one.options.map((option) => (
-            <option key={String(option)} value={String(option)}>
-              {String(option)}
-            </option>
-          ))}
+          {one.options.map((option) => {
+            const plain = String(unwrapConstant(option) ?? option)
+            return (
+              <option key={plain} value={plain}>
+                {plain}
+              </option>
+            )
+          })}
         </select>
       ) : (
         <input

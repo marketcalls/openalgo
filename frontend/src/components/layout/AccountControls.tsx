@@ -1,4 +1,4 @@
-import { BarChart3, BookOpen, LogOut, Moon, Sun, Zap } from 'lucide-react'
+import { BarChart3, BookOpen, LogOut, Zap } from 'lucide-react'
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { authApi } from '@/api/auth'
@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { useProfileMenuItems } from '@/hooks/useProfileMenuItems'
 import { cn } from '@/lib/utils'
+import { ThemeModeToggle } from './ThemeModeToggle'
 import { useAuthStore } from '@/stores/authStore'
 import { useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
@@ -35,7 +36,7 @@ import { showToast } from '@/utils/toast'
 export function AccountControls({ variant = 'navbar' }: { variant?: 'navbar' | 'toolbar' }) {
   const navigate = useNavigate()
   const [showLogoutDialog, setShowLogoutDialog] = useState(false)
-  const { mode, appMode, toggleMode, toggleAppMode, isTogglingMode } = useThemeStore()
+  const { appMode, toggleAppMode, isTogglingMode } = useThemeStore()
   const { user, logout } = useAuthStore()
   const toolbar = variant === 'toolbar'
 
@@ -132,17 +133,11 @@ export function AccountControls({ variant = 'navbar' }: { variant?: 'navbar' | '
       </Button>
 
       {/* Theme Toggle */}
-      <Button
-        variant="ghost"
-        size="icon"
-        className={iconButton}
-        onClick={toggleMode}
+      <ThemeModeToggle
         disabled={appMode !== 'live'}
-        title={mode === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
-        aria-label={mode === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
-      >
-        {mode === 'light' ? <Sun className={glyph} /> : <Moon className={glyph} />}
-      </Button>
+        className={iconButton}
+        iconClassName={glyph}
+      />
 
       {/* Profile Dropdown */}
       <DropdownMenu>

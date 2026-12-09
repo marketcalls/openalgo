@@ -9,7 +9,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { BacktestMessage } from './backtestWorkerProtocol'
+import type { BacktestMessage, BacktestWorkerIncoming } from './backtestWorkerProtocol'
 
 const backtest = vi.fn()
 const settingsFor = vi.fn((contract: unknown) => ({ contract, inputs: {} }))
@@ -57,8 +57,10 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function deliver(message: BacktestMessage): Promise<void> {
-  const handler = self.onmessage as unknown as (event: { data: BacktestMessage }) => Promise<void>
+async function deliver(message: BacktestWorkerIncoming): Promise<void> {
+  const handler = self.onmessage as unknown as (event: {
+    data: BacktestWorkerIncoming
+  }) => Promise<void>
   await handler({ data: message })
 }
 
@@ -81,6 +83,39 @@ describe('the worker', () => {
 
     expect(posted).toHaveBeenCalledWith(
       expect.objectContaining({ ok: true, stopped: null, report: expect.any(Object) })
+    )
+  })
+
+  it('caches init payload and executes pooled run jobs with lightweight inputs', async () => {
+    backtest.mockReturnValue({ ok: true, record: { report, diagnostics: [] } })
+
+    await deliver({
+      type: 'init',
+      program: MESSAGE.program,
+      bars: MESSAGE.bars,
+      contract: MESSAGE.contract,
+      instrument: MESSAGE.instrument,
+    })
+
+    // init alone does not run backtest or post a run-result
+    expect(backtest).not.toHaveBeenCalled()
+    expect(posted).not.toHaveBeenCalled()
+
+    await deliver({
+      type: 'run',
+      jobId: 42,
+      inputs: { fast: 9, slow: 21 },
+    })
+
+    expect(backtest).toHaveBeenCalledTimes(1)
+    expect(settingsFor).toHaveBeenCalledWith(MESSAGE.contract)
+    expect(backtest.mock.calls[0][3]).toEqual({ instrument: MESSAGE.instrument })
+    expect(posted).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'run-result',
+        jobId: 42,
+        reply: expect.objectContaining({ ok: true, stopped: null }),
+      })
     )
   })
 })

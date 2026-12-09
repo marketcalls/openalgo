@@ -554,7 +554,7 @@ function ProfilePane({
 export default function StrikeProfile() {
   const { mode, appMode } = useThemeStore()
   const { toolsFnoExchanges, defaultToolsFnoExchange, defaultUnderlyings } = useSupportedExchanges()
-  const isDark = mode === 'dark' || appMode === 'analyzer'
+  const isDark = mode === 'dark' || (mode === 'emerald' || mode === 'cobalt') || appMode === 'analyzer'
 
   const [selectedExchange, setSelectedExchange] = useState(defaultToolsFnoExchange)
   const [underlyings, setUnderlyings] = useState<string[]>(

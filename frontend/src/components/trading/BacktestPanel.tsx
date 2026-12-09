@@ -16,7 +16,16 @@
  * offering a button that can only ever answer with a refusal.
  */
 
+import { Activity, Archive, Braces, Maximize2, Minimize2 } from 'lucide-react'
 import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react'
+import { type ArchivedBacktestDetail, backtestArchiveApi } from '@/api/backtestArchive'
+import { formatPageTitle } from '@/hooks/usePageTitle'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { type PriceableItem, useLivePrice } from '@/hooks/useLivePrice'
 import { cn } from '@/lib/utils'
 import {
@@ -28,9 +37,15 @@ import {
 import {
   declaredOf,
   inputsOf,
+  loadRememberInputs,
+  loadSavedFile,
+  loadSavedInputsFor,
+  saveInputsFor,
+  saveSelectedFile,
   settingsFromForm,
 } from '@/lib/trading/backtestInputs'
 import { chartMarkersFrom } from '@/lib/trading/backtestMarkers'
+import { scriptHref } from '@/lib/trading/chartLink'
 import {
   markToPrice,
   openCountOf,
@@ -46,7 +61,11 @@ import {
   readScript,
   type StoredScript,
 } from '@/lib/trading/openscriptFiles'
+import { computeBacktestMetrics } from '@/lib/trading/backtestMetrics'
+import { BacktestArchiveView } from './BacktestArchiveView'
+import { BacktestMetricsTable } from './BacktestMetricsTable'
 import { BacktestResultTabs } from './BacktestResultTabs'
+import { BacktestStressView } from './BacktestStressView'
 import { StrategyInputs } from './StrategyInputs'
 import { PANEL_HEADER, PanelShell } from './panelShell'
 
@@ -94,8 +113,12 @@ interface Props {
    * The chart is not a value this can depend on, so this stands in for one.
    */
   chartRevision?: number
+  /** Scroll the active chart to a clicked trade's timestamp (Unix seconds). */
+  onNavigateTrade?(timeSec: number): void
   runFile?: string | null
   onRan?(): void
+  /** Open a strategy's `.oscript` source file in the Scripts editor panel. */
+  onOpenScriptSource?(file: string): void
 }
 
 /**
@@ -126,6 +149,17 @@ function today(): string {
 
 /** Whether runs mark their trades on the chart, per browser. */
 const MARKS_KEY = 'trading.panel.backtest.marks'
+/** Whether edited strategy input values and strategy choice persist per browser. */
+const REMEMBER_KEY = 'trading.panel.backtest.remember'
+const AUTO_ARCHIVE_KEY = 'trading.panel.backtest.autoArchive'
+
+function loadAutoArchive(): boolean {
+  try {
+    return window.localStorage.getItem(AUTO_ARCHIVE_KEY) !== 'off'
+  } catch {
+    return true
+  }
+}
 
 function money(value: unknown, digits = 2): string {
   const n = Number(value)
@@ -137,11 +171,6 @@ function percent(value: unknown): string {
   const n = Number(value)
   if (!Number.isFinite(n)) return '-'
   return `${(n * 100).toFixed(2)}%`
-}
-
-/** A figure that is absent rather than zero is shown as absent, never as 0. */
-function orDash(value: unknown, render: (v: unknown) => string): string {
-  return value === null || value === undefined ? '-' : render(value)
 }
 
 /**
@@ -158,6 +187,7 @@ function barClock(time: number, zone: string | undefined): string {
     year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
+    second: '2-digit',
     hourCycle: 'h23',
   }
   try {
@@ -180,40 +210,15 @@ export function stoppedAt(
   return `This run stopped on bar ${bar}${of}${when}`
 }
 
-function Figure({
-  label,
-  value,
-  tone = 'plain',
-}: {
-  label: string
-  value: string
-  tone?: 'plain' | 'good' | 'bad'
-}) {
-  return (
-    <div className="flex flex-col gap-0.5 rounded border border-border px-2 py-1.5">
-      <span className="text-[10px] uppercase leading-none tracking-wide text-muted-foreground">
-        {label}
-      </span>
-      <span
-        className={cn(
-          'font-mono text-[13px] leading-none tabular-nums',
-          tone === 'good' && 'text-emerald-500',
-          tone === 'bad' && 'text-destructive'
-        )}
-      >
-        {value}
-      </span>
-    </div>
-  )
-}
-
 export function BacktestPanel({
   apiKey,
   getChartContext,
   onMarkChart,
+  onNavigateTrade,
   chartRevision = 0,
   runFile = null,
   onRan,
+  onOpenScriptSource,
 }: Props) {
   const [marked, setMarked] = useState<number | null>(null)
   // Whether a run marks its trades on the chart. Remembered in this browser:
@@ -258,6 +263,13 @@ export function BacktestPanel({
       setMarked(onMarkChart(marks, { file, onCleared: () => setMarked(0) }) ? marks.length : null)
     }
   }
+  const [rememberInputs, setRememberInputs] = useState<boolean>(loadRememberInputs)
+  const [autoArchive, setAutoArchive] = useState<boolean>(loadAutoArchive)
+  const [poppedOut, setPoppedOut] = useState(false)
+  const [popoutTab, setPopoutTab] = useState<'current' | 'stress' | 'archive'>('current')
+  const [archiveStressRun, setArchiveStressRun] = useState<ArchivedBacktestDetail | null>(null)
+  const [archivedState, setArchivedState] = useState<'none' | 'saved' | 'dedup'>('none')
+  const [archiveRevision, setArchiveRevision] = useState(0)
   /** What the trader typed into an input box, by key. Only what they changed. */
   const [edited, setEdited] = useState<Record<string, string>>({})
   /**
@@ -307,7 +319,17 @@ export function BacktestPanel({
         }
         if (!live) return
         setScripts(strategies)
-        setFile((held) => held || (strategies[0]?.file ?? ''))
+        const remembered = loadRememberInputs() ? loadSavedFile() : ''
+        const initial =
+          (remembered && strategies.some((s) => s.file === remembered) ? remembered : '') ||
+          (strategies[0]?.file ?? '')
+        setFile((held) => {
+          const chosen = held || initial
+          if (!held && chosen && loadRememberInputs()) {
+            setEdited(loadSavedInputsFor(chosen))
+          }
+          return chosen
+        })
       } catch {
         if (live) setScripts([])
       }
@@ -382,6 +404,12 @@ export function BacktestPanel({
   useEffect(() => {
     if (!runFile) return
     setFile(runFile)
+    if (rememberInputs) {
+      saveSelectedFile(runFile)
+      setEdited(loadSavedInputsFor(runFile))
+    } else {
+      setEdited({})
+    }
     // Handing over the strategy already selected must still run it: that press
     // is a trader asking for this strategy on this chart, and answering it with
     // nothing because the name matched reads as the button being broken.
@@ -439,6 +467,10 @@ export function BacktestPanel({
 
   const declarations = useMemo(() => inputsOf(shown), [shown])
   const declared = useMemo(() => declaredOf(shown), [shown])
+  const submittedInputs = useMemo(
+    () => settingsFromForm(declarations, edited),
+    [declarations, edited]
+  )
 
   // Where the order size comes from, which the language decides and this only
   // reports. See `strategyQuantity.ts`: what the script states, runs.
@@ -479,7 +511,11 @@ export function BacktestPanel({
   )
 
   const runNamed = useCallback(
-    async (which: string) => {
+    async (
+      which: string,
+      triggerSource: 'manual' | 'auto' = 'manual',
+      overrideEdited?: Record<string, string>
+    ) => {
     const chart = getChartContext()
     if (!which || !chart) return
 
@@ -489,8 +525,10 @@ export function BacktestPanel({
 
     setRunning(true)
     setOutcome(null)
+    setArchivedState('none')
     try {
       const source = await readScript(which, controller.signal)
+      const submittedInputs = settingsFromForm(declarations, overrideEdited ?? edited)
       const result = await runBacktest({
         file: which,
         source,
@@ -500,11 +538,47 @@ export function BacktestPanel({
         startDate: from,
         endDate: to,
         apiKey,
-        inputs: settingsFromForm(declarations, edited),
+        inputs: submittedInputs,
         signal: controller.signal,
       })
       if (controller.signal.aborted) return
       setOutcome(result)
+
+      if (result.ok && result.summary && autoArchive) {
+        const resultDeclared = declaredOf(result.program)
+        const metaName = (result.program as { meta?: { strategy?: { title?: string } } })?.meta
+          ?.strategy?.title
+        void backtestArchiveApi
+          .saveRun({
+            strategyFile: which,
+            strategyName: typeof metaName === 'string' && metaName ? metaName : which,
+            symbol: chart.symbol,
+            exchange: chart.exchange,
+            interval: chart.interval,
+            startDate: from,
+            endDate: to,
+            currency: result.contract?.currency ?? 'INR',
+            barCount: result.barCount ?? 0,
+            ranMs: result.ranMs ?? 0,
+            triggerSource,
+            summary: result.summary,
+            inputs: submittedInputs,
+            declared: (resultDeclared ?? {}) as Record<string, unknown>,
+            contract: (result.contract ?? {}) as unknown as Record<string, unknown>,
+            instrument: (result.instrument ?? {}) as unknown as Record<string, unknown>,
+            trades: result.trades ?? [],
+            equity: result.equity ?? [],
+          })
+          .then((saved) => {
+            if (!controller.signal.aborted) {
+              setArchivedState(saved?.deduplicated ? 'dedup' : 'saved')
+              setArchiveRevision((n) => n + 1)
+            }
+          })
+          .catch(() => {
+            // Archiving failure must never interrupt chart backtesting.
+          })
+      }
 
       // The fills go on the price as soon as they exist. A previous run's marks
       // are replaced rather than added to, and a run that produced none clears
@@ -529,10 +603,10 @@ export function BacktestPanel({
       if (!controller.signal.aborted) setRunning(false)
     }
     },
-    [apiKey, declarations, edited, from, getChartContext, onMarkChart, showMarks, to]
+    [apiKey, autoArchive, declarations, edited, from, getChartContext, onMarkChart, showMarks, to]
   )
 
-  const run = useCallback(() => runNamed(file), [file, runNamed])
+  const run = useCallback(() => runNamed(file, 'manual'), [file, runNamed])
 
   // -- the automatic run ----------------------------------------------------
   //
@@ -570,39 +644,65 @@ export function BacktestPanel({
   useEffect(() => {
     if (!automatic || ranAutomatically.current === automatic) return
     ranAutomatically.current = automatic
-    void latestRun.current(file)
+    void latestRun.current(file, 'auto')
     // `file` is part of `automatic`, so listing it adds no trigger of its own.
   }, [automatic, file])
 
   const summary = outcome?.summary
   const ready = Boolean(file && target) && !running
 
-  return (
-    <PanelShell
-      id="trading-backtest-panel"
-      label="Backtest"
-      storageKey="trading.panel.backtest.width"
-      defaultWidth={400}
-      minWidth={320}
-    >
-      <div className={PANEL_HEADER}>
-        <span className="text-xs font-medium">Backtest</span>
-        <span className="ml-auto truncate font-mono text-[11px] text-muted-foreground">
-          {target ? `${target.symbol} ${target.interval}` : 'No chart'}
-        </span>
-      </div>
+  useEffect(() => {
+    if (!poppedOut) return
+    const prev = document.title
+    const symPart = target ? `${target.symbol} (${target.interval})` : ''
+    const tabName =
+      popoutTab === 'stress'
+        ? symPart
+          ? `Stress Test · ${symPart}`
+          : 'Stress Test'
+        : popoutTab === 'archive'
+          ? 'Backtest Archive'
+          : symPart
+            ? `Backtest · ${symPart}`
+            : 'Backtest Workspace'
+    document.title = formatPageTitle(tabName)
+    return () => {
+      document.title = prev
+    }
+  }, [poppedOut, popoutTab, target])
 
-      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2">
-        <label className="flex flex-col gap-1">
-          <span className="text-[10px] uppercase tracking-wide text-muted-foreground">Strategy</span>
+  const handleOpenScriptSource = useCallback(
+    (scriptFile: string) => {
+      if (!scriptFile) return
+      if (onOpenScriptSource) {
+        setPoppedOut(false)
+        onOpenScriptSource(scriptFile)
+        return
+      }
+      window.location.assign(scriptHref(scriptFile, target))
+    },
+    [onOpenScriptSource, target]
+  )
+
+  const controlsSection = (
+    <>
+      <div className="flex flex-col gap-1">
+        <span className="text-[10px] uppercase tracking-wide text-muted-foreground">Strategy</span>
+        <div className="flex items-center gap-1">
           <select
-            className="h-8 rounded border border-border bg-background px-2 text-xs"
+            className="h-8 min-w-0 flex-1 rounded border border-border bg-background px-2 text-xs"
             value={file}
             onChange={(e) => {
-              setFile(e.target.value)
-              // The boxes belong to the script that declared them. Carrying
-              // them across would set one script's input from another's.
-              setEdited({})
+              const next = e.target.value
+              setFile(next)
+              // Load the next script's saved overrides (or clear when persistence is off)
+              // so one script's inputs never leak into another.
+              if (rememberInputs) {
+                saveSelectedFile(next)
+                setEdited(loadSavedInputsFor(next))
+              } else {
+                setEdited({})
+              }
             }}
             disabled={scripts.length === 0}
           >
@@ -613,308 +713,645 @@ export function BacktestPanel({
               </option>
             ))}
           </select>
-        </label>
-
-        <div className="grid grid-cols-2 gap-2">
-          <label className="flex flex-col gap-1">
-            <span className="text-[10px] uppercase tracking-wide text-muted-foreground">From</span>
-            <input
-              type="date"
-              className="h-8 rounded border border-border bg-background px-2 text-xs"
-              value={from}
-              max={to}
-              onChange={(e) => {
-                setDatesAreTheirs(true)
-                setFrom(e.target.value)
-              }}
-            />
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className="text-[10px] uppercase tracking-wide text-muted-foreground">To</span>
-            <input
-              type="date"
-              className="h-8 rounded border border-border bg-background px-2 text-xs"
-              value={to}
-              min={from}
-              onChange={(e) => {
-                setDatesAreTheirs(true)
-                setTo(e.target.value)
-              }}
-            />
-          </label>
+          <button
+            type="button"
+            disabled={!file}
+            onClick={() => handleOpenScriptSource(file)}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded border border-border text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
+            title="Open strategy source code in editor"
+            aria-label="Open strategy source code"
+          >
+            <Braces className="h-3.5 w-3.5" />
+          </button>
         </div>
+      </div>
 
-        <button
-          type="button"
-          className="h-8 rounded border border-border bg-accent/40 text-xs font-medium hover:bg-accent disabled:opacity-50"
-          onClick={() => void run()}
-          disabled={!ready}
-        >
-          {running ? 'Running' : 'Run backtest'}
-        </button>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="flex flex-col gap-1">
+          <span className="text-[10px] uppercase tracking-wide text-muted-foreground">From</span>
+          <input
+            type="date"
+            className="h-8 rounded border border-border bg-background px-2 text-xs"
+            value={from}
+            max={to}
+            onChange={(e) => {
+              setDatesAreTheirs(true)
+              setFrom(e.target.value)
+            }}
+          />
+        </label>
+        <label className="flex flex-col gap-1">
+          <span className="text-[10px] uppercase tracking-wide text-muted-foreground">To</span>
+          <input
+            type="date"
+            className="h-8 rounded border border-border bg-background px-2 text-xs"
+            value={to}
+            min={from}
+            onChange={(e) => {
+              setDatesAreTheirs(true)
+              setTo(e.target.value)
+            }}
+          />
+        </label>
+      </div>
 
-        {onMarkChart && (
-          <div className="flex items-center gap-2 text-[11px]">
-            <label className="flex cursor-pointer items-center gap-1.5 text-muted-foreground">
-              <input
-                type="checkbox"
-                className="h-3.5 w-3.5 accent-primary"
-                checked={showMarks}
-                onChange={(event) => toggleMarks(event.target.checked)}
-              />
-              Show trades on chart
-            </label>
-            {marked !== null && marked > 0 && (
-              <button
-                type="button"
-                className="ml-auto rounded border border-border px-2 py-0.5 hover:bg-accent"
-                onClick={clearMarks}
-              >
-                Clear marks ({marked})
-              </button>
-            )}
-          </div>
-        )}
+      <button
+        type="button"
+        className="h-8 rounded border border-border bg-accent/40 text-xs font-medium hover:bg-accent disabled:opacity-50"
+        onClick={() => void run()}
+        disabled={!ready}
+      >
+        {running ? 'Running' : 'Run backtest'}
+      </button>
 
-        {/* The results first: what a run found is what a trader opened the
-            panel to see, so it sits under the button, above the settings. */}
-        {summary && (
-          <>
-            <div className="grid grid-cols-2 gap-1.5">
-              <Figure
-                label="Net profit"
-                value={money(summary.netProfit)}
-                tone={Number(summary.netProfit) >= 0 ? 'good' : 'bad'}
-              />
-              <Figure label="Return" value={percent(summary.returnPercent)} />
-              <Figure label="Trades" value={String(summary.tradeCount ?? '-')} />
-              <Figure label="Win rate" value={orDash(summary.winRate, percent)} />
-              <Figure label="Profit factor" value={orDash(summary.profitFactor, (v) => money(v))} />
-              <Figure label="Expectancy" value={money(summary.expectancy)} />
-              <Figure label="Max drawdown" value={money(summary.maxDrawdown)} tone="bad" />
-              {/* Shown only when the engine reports it. The run-up is a newer
-                  figure than the pinned engine computes, so on that engine this
-                  tile was a dash on every run: an empty box beside real numbers
-                  reads as data that failed to arrive rather than as a figure
-                  this version does not have. Rendering it conditionally means it
-                  appears on its own the day the engine supplies it. */}
-              {summary.maxRunUp !== undefined && summary.maxRunUp !== null && (
-                <Figure label="Max run-up" value={money(summary.maxRunUp)} tone="good" />
-              )}
-            </div>
-
-            {outcome && <BacktestResultTabs outcome={outcome} money={money} />}
-
-            <p className="text-[10px] text-muted-foreground">
-              {marked !== null && marked > 0
-                ? `${marked} fills marked on the chart. `
-                : marked === null && onMarkChart
-                  ? 'The chart has no price series to mark yet. '
-                  : ''}
-              {outcome?.barCount?.toLocaleString()} bars, {Math.round(outcome?.ranMs ?? 0)}ms
-              {outcome?.contract?.usedFallback
-                ? '. This instrument has no stored tick or lot size, so the run used a tick of ' +
-                  `${outcome.contract.tickSize} and a lot of ${outcome.contract.lotSize}. Every figure in money rests on those.`
-                : `. Tick ${outcome?.contract?.tickSize}, lot ${outcome?.contract?.lotSize}.`}
-              {/* Said because the absence is otherwise invisible: a session
-                  strategy with no hours to read never trades, and its report
-                  looks like a strategy that found nothing to do. */}
-              {outcome?.instrument && !outcome.instrument.session
-                ? ' No trading hours were available for this instrument, so everything the script reads from its session was empty in this run.'
-                : ''}
-            </p>
-
-            {Number(summary.openTradeCount) > 0 && (
-              <p className="text-[10px] text-muted-foreground">
-                {String(summary.openTradeCount)} trade(s) were still open at the last bar. Their
-                charges are counted and their profit is not, because it has not been realised.
-              </p>
-            )}
-
-          </>
-        )}
-
-
-        {file !== '' && (declarations.length > 0 || declared) && (
-          <div className="rounded border border-border">
+      {onMarkChart && (
+        <div className="flex items-center gap-2 text-[11px]">
+          <label className="flex cursor-pointer items-center gap-1.5 text-muted-foreground">
+            <input
+              type="checkbox"
+              className="h-3.5 w-3.5 accent-primary"
+              checked={showMarks}
+              onChange={(event) => toggleMarks(event.target.checked)}
+            />
+            Show trades on chart
+          </label>
+          {marked !== null && marked > 0 && (
             <button
               type="button"
-              className="flex h-7 w-full items-center px-2 text-[10px] uppercase tracking-wide text-muted-foreground hover:bg-accent/50"
-              onClick={() => {
-                setControlsAreTheirs(true)
-                setShowControls((open) => !open)
-              }}
-              aria-expanded={showControls}
+              className="ml-auto rounded border border-border px-2 py-0.5 hover:bg-accent"
+              onClick={clearMarks}
             >
-              Settings
-              <span className="ml-auto">{showControls ? 'hide' : 'show'}</span>
+              Clear marks ({marked})
             </button>
+          )}
+        </div>
+      )}
+    </>
+  )
 
-            {showControls && (
-              <div className="flex flex-col gap-2 border-t border-border p-2">
-                {declarations.length === 0 ? (
-                  <p className="text-[10px] leading-relaxed text-muted-foreground">
-                    This script declares no settings, so there is nothing to change here. Its
-                    numbers are written into it: to make one adjustable, give it a name with
-                    input(), as in length = input(9, "Fast length", min = 1).
-                  </p>
-                ) : (
-                  <StrategyInputs
-                    declarations={declarations}
-                    edited={edited}
-                    onChange={(key, value) => setEdited((held) => ({ ...held, [key]: value }))}
-                    note="A box left empty uses the script's own default. Run again to apply a change. These are for testing on this chart only and never reach a strategy that is running live: set those under Strategies."
-                  />
-                )}
+  const metrics = useMemo(
+    () =>
+      summary
+        ? computeBacktestMetrics({
+            summary,
+            analysis: outcome?.analysis,
+            trades: outcome?.trades,
+            equity: outcome?.equity,
+            timeZone: outcome?.instrument?.timezone,
+          })
+        : null,
+    [summary, outcome]
+  )
 
-                {declared && (
-                  <div className="flex flex-col gap-1">
-                    <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
-                      Declared by the script
-                    </span>
-                    <dl className="grid grid-cols-2 gap-x-2 gap-y-0.5 font-mono text-[10px] text-muted-foreground">
-                      <dt>Capital</dt>
-                      <dd className="text-right">
-                        {declared.capital.toLocaleString()} {declared.currency}
-                      </dd>
-                      <dt>Order size</dt>
-                      <dd className="text-right">
-                        {sending === null ? `${declared.qty} ${declared.qtyType}` : `${sending} ${declared.qtyType}`}
-                        {quantity.kind === 'input' && ' (yours)'}
-                      </dd>
-                      <dt>Pyramiding</dt>
-                      <dd className="text-right">{declared.pyramiding}</dd>
-                      <dt>Commission</dt>
-                      <dd className="text-right">
-                        {declared.commission} {declared.commissionType}
-                      </dd>
-                      <dt>Slippage</dt>
-                      <dd className="text-right">{declared.slippage} ticks</dd>
-                      <dt>Fills on</dt>
-                      <dd className="text-right">{declared.fillOn}</dd>
-                    </dl>
-                    <p className="text-[10px] leading-relaxed text-muted-foreground">
-                      These are the script's own, set in its `strategy()` line, and are shown
-                      rather than offered: a commission supplied here beside a declared one
-                      describes the same money twice and is refused before the first bar. Edit
-                      the script to change them.
-                    </p>
-                  </div>
-                )}
+  const summaryGridSection = metrics ? <BacktestMetricsTable metrics={metrics} /> : null
+
+  const resultsTabsSection =
+    summary && outcome ? (
+      <BacktestResultTabs
+        outcome={outcome}
+        money={money}
+        onSelectTrade={onNavigateTrade}
+        title={target ? `${target.symbol} · ${file}` : file}
+        subtitle={target ? `${target.exchange} · ${target.interval} · ${from} → ${to}` : undefined}
+        exportContext={{ file, target, from, to, inputs: submittedInputs }}
+      />
+    ) : null
+
+  const settingsSection =
+    file !== '' && (declarations.length > 0 || declared) ? (
+      <div className="rounded border border-border">
+        <button
+          type="button"
+          className="flex h-7 w-full items-center px-2 text-[10px] uppercase tracking-wide text-muted-foreground hover:bg-accent/50"
+          onClick={() => {
+            setControlsAreTheirs(true)
+            setShowControls((open) => !open)
+          }}
+          aria-expanded={showControls}
+        >
+          Settings
+          <span className="ml-auto">{showControls ? 'hide' : 'show'}</span>
+        </button>
+
+        {showControls && (
+          <div className="flex flex-col gap-2 border-t border-border p-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+              <label className="flex cursor-pointer items-center gap-1.5 text-muted-foreground">
+                <input
+                  type="checkbox"
+                  className="h-3.5 w-3.5 accent-primary"
+                  checked={autoArchive}
+                  onChange={(e) => {
+                    const on = e.target.checked
+                    setAutoArchive(on)
+                    try {
+                      window.localStorage.setItem(AUTO_ARCHIVE_KEY, on ? 'on' : 'off')
+                    } catch {
+                      // Preference still applies for this session.
+                    }
+                  }}
+                />
+                Auto-save runs to archive
+              </label>
+            </div>
+            {declarations.length === 0 ? (
+              <p className="text-[10px] leading-relaxed text-muted-foreground">
+                This script declares no settings, so there is nothing to change here. Its
+                numbers are written into it: to make one adjustable, give it a name with
+                input(), as in length = input(9, "Fast length", min = 1).
+              </p>
+            ) : (
+              <>
+                <div className="flex items-center justify-between gap-2 text-[10px]">
+                  <label className="flex cursor-pointer items-center gap-1.5 text-muted-foreground">
+                    <input
+                      type="checkbox"
+                      className="h-3.5 w-3.5 accent-primary"
+                      checked={rememberInputs}
+                      onChange={(e) => {
+                        const on = e.target.checked
+                        setRememberInputs(on)
+                        try {
+                          window.localStorage.setItem(REMEMBER_KEY, on ? 'on' : 'off')
+                        } catch {
+                          // Preference still applies for this session.
+                        }
+                        if (on && file) {
+                          saveSelectedFile(file)
+                          saveInputsFor(file, edited)
+                        }
+                      }}
+                    />
+                    Save last settings
+                  </label>
+                  {Object.keys(edited).length > 0 && (
+                    <button
+                      type="button"
+                      className="rounded border border-border px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                      onClick={() => {
+                        setEdited({})
+                        saveInputsFor(file, {})
+                      }}
+                    >
+                      Reset defaults
+                    </button>
+                  )}
+                </div>
+                <StrategyInputs
+                  declarations={declarations}
+                  edited={edited}
+                  onChange={(key, value) =>
+                    setEdited((held) => {
+                      const next = { ...held, [key]: value }
+                      if (rememberInputs && file) saveInputsFor(file, next)
+                      return next
+                    })
+                  }
+                  note="A box left empty uses the script's own default. Run again to apply a change. These are for testing on this chart only and never reach a strategy that is running live: set those under Strategies."
+                />
+              </>
+            )}
+
+            {declared && (
+              <div className="flex flex-col gap-1">
+                <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                  Declared by the script
+                </span>
+                <dl className="grid grid-cols-2 gap-x-2 gap-y-0.5 font-mono text-[10px] text-muted-foreground">
+                  <dt>Capital</dt>
+                  <dd className="text-right">
+                    {declared.capital.toLocaleString()} {declared.currency}
+                  </dd>
+                  <dt>Order size</dt>
+                  <dd className="text-right">
+                    {sending === null ? `${declared.qty} ${declared.qtyType}` : `${sending} ${declared.qtyType}`}
+                    {quantity.kind === 'input' && ' (yours)'}
+                  </dd>
+                  <dt>Pyramiding</dt>
+                  <dd className="text-right">{declared.pyramiding}</dd>
+                  <dt>Commission</dt>
+                  <dd className="text-right">
+                    {declared.commission} {declared.commissionType}
+                  </dd>
+                  <dt>Slippage</dt>
+                  <dd className="text-right">{declared.slippage} ticks</dd>
+                  <dt>Fills on</dt>
+                  <dd className="text-right">{declared.fillOn}</dd>
+                </dl>
+                <p className="text-[10px] leading-relaxed text-muted-foreground">
+                  These are the script's own, set in its `strategy()` line, and are shown
+                  rather than offered: a commission supplied here beside a declared one
+                  describes the same money twice and is refused before the first bar. Edit
+                  the script to change them.
+                </p>
               </div>
             )}
           </div>
         )}
+      </div>
+    ) : null
 
-        {!target && (
-          <p className="text-[11px] text-muted-foreground">
-            Open a chart first. A run is of the instrument and interval on the chart beside it.
+  const noticesSection = (
+    <>
+      {summary && (
+        <>
+          <p className="text-[10px] text-muted-foreground">
+            {marked !== null && marked > 0
+              ? `${marked} fills marked on the chart. `
+              : marked === null && onMarkChart
+                ? 'The chart has no price series to mark yet. '
+                : ''}
+            {outcome?.barCount?.toLocaleString()} bars, {Math.round(outcome?.ranMs ?? 0)}ms
+            {outcome?.contract?.usedFallback
+              ? '. This instrument has no stored tick or lot size, so the run used a tick of ' +
+                `${outcome.contract.tickSize} and a lot of ${outcome.contract.lotSize}. Every figure in money rests on those.`
+              : `. Tick ${outcome?.contract?.tickSize}, lot ${outcome?.contract?.lotSize}.`}
+            {outcome?.instrument && !outcome.instrument.session
+              ? ' No trading hours were available for this instrument, so everything the script reads from its session was empty in this run.'
+              : ''}
           </p>
-        )}
 
-        {outcome?.problem && (
-          <p className="rounded border border-destructive/40 px-2 py-1.5 text-[11px] text-destructive">
-            {outcome.problem}
-          </p>
-        )}
+          {Number(summary.openTradeCount) > 0 && (
+            <p className="text-[10px] text-muted-foreground">
+              {String(summary.openTradeCount)} trade(s) were still open at the last bar. Their
+              charges are counted and their profit is not, because it has not been realised.
+            </p>
+          )}
+        </>
+      )}
 
-        {outcome?.diagnostics && outcome.diagnostics.length > 0 && (
-          <div className="flex flex-col gap-1 rounded border border-destructive/40 p-2">
-            <span className="text-[11px] font-medium text-destructive">
-              This script does not compile
+      {!target && (
+        <p className="text-[11px] text-muted-foreground">
+          Open a chart first. A run is of the instrument and interval on the chart beside it.
+        </p>
+      )}
+
+      {outcome?.problem && (
+        <p className="rounded border border-destructive/40 px-2 py-1.5 text-[11px] text-destructive">
+          {outcome.problem}
+        </p>
+      )}
+
+      {outcome?.diagnostics && outcome.diagnostics.length > 0 && (
+        <div className="flex flex-col gap-1 rounded border border-destructive/40 p-2">
+          <span className="text-[11px] font-medium text-destructive">
+            This script does not compile
+          </span>
+          {outcome.diagnostics.slice(0, 5).map((d) => (
+            <span key={`${d.code}-${d.line}-${d.column}`} className="font-mono text-[10px] text-muted-foreground">
+              {d.line}:{d.column} {d.code} {d.message}
             </span>
-            {outcome.diagnostics.slice(0, 5).map((d) => (
-              <span key={`${d.code}-${d.line}-${d.column}`} className="font-mono text-[10px] text-muted-foreground">
-                {d.line}:{d.column} {d.code} {d.message}
-              </span>
-            ))}
+          ))}
+        </div>
+      )}
+
+      {outcome?.stopped && (
+        <div className="flex flex-col gap-1 rounded border border-destructive/40 p-2">
+          <span className="text-[11px] font-medium text-destructive">
+            {stoppedAt(outcome.stopped, outcome.barCount, outcome.instrument?.timezone)}
+          </span>
+          {outcome.stopped.title && (
+            <span className="text-[11px] leading-relaxed">
+              {outcome.stopped.title}.{outcome.stopped.fix ? ` ${outcome.stopped.fix}` : ''}
+            </span>
+          )}
+          <span className="font-mono text-[10px] text-muted-foreground">
+            {outcome.stopped.line}:{outcome.stopped.column} {outcome.stopped.code}
+          </span>
+          <span className="text-[10px] leading-relaxed text-muted-foreground">
+            The figures below are of the run up to that bar. Correct the script and run it again
+            to test the whole range.
+          </span>
+        </div>
+      )}
+
+      {quantity.kind !== 'unknown' && (
+        <p className="rounded border border-border px-2 py-1.5 text-[10px] leading-relaxed text-muted-foreground">
+          <span className="font-medium text-foreground">
+            Order size {sending === null ? '' : sending}
+          </span>
+          {' - '}
+          {quantityNote(quantity)}
+        </p>
+      )}
+
+      {holding && (
+        <div className="flex flex-col gap-1 rounded border border-border p-2">
+          <div className="flex items-baseline gap-1.5">
+            <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
+              Position now
+            </span>
+            <span
+              className={cn(
+                'ml-auto text-[9px] uppercase tracking-wide',
+                isLive && livePrice !== null ? 'text-emerald-500' : 'text-muted-foreground'
+              )}
+            >
+              {livePrice === null ? 'No price yet' : isLive ? 'Live' : 'Last known'}
+            </span>
           </div>
-        )}
 
-        {/* A run the script stopped part way. It is not a refusal: the run
-            happened up to that bar and the figures below are of that part, so
-            without this the report reads as the whole range and a strategy that
-            failed on its first order reads as one that never traded. */}
-        {outcome?.stopped && (
-          <div className="flex flex-col gap-1 rounded border border-destructive/40 p-2">
-            <span className="text-[11px] font-medium text-destructive">
-              {stoppedAt(outcome.stopped, outcome.barCount, outcome.instrument?.timezone)}
+          <div className="flex items-baseline gap-2 font-mono text-[12px] tabular-nums">
+            <span className={holding.side === 'short' ? 'text-destructive' : 'text-emerald-500'}>
+              {holding.side === 'short' ? 'Short' : 'Long'} {holding.units}
             </span>
-            {outcome.stopped.title && (
-              <span className="text-[11px] leading-relaxed">
-                {outcome.stopped.title}.{outcome.stopped.fix ? ` ${outcome.stopped.fix}` : ''}
-              </span>
-            )}
-            <span className="font-mono text-[10px] text-muted-foreground">
-              {outcome.stopped.line}:{outcome.stopped.column} {outcome.stopped.code}
-            </span>
-            <span className="text-[10px] leading-relaxed text-muted-foreground">
-              The figures below are of the run up to that bar. Correct the script and run it again
-              to test the whole range.
-            </span>
-          </div>
-        )}
-
-        {quantity.kind !== 'unknown' && (
-          <p className="rounded border border-border px-2 py-1.5 text-[10px] leading-relaxed text-muted-foreground">
-            <span className="font-medium text-foreground">
-              Order size {sending === null ? '' : sending}
-            </span>
-            {' - '}
-            {quantityNote(quantity)}
-          </p>
-        )}
-
-        {holding && (
-          <div className="flex flex-col gap-1 rounded border border-border p-2">
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
-                Position now
-              </span>
+            <span className="text-muted-foreground">at {holding.entryPrice.toFixed(2)}</span>
+            {valued && (
               <span
                 className={cn(
-                  'ml-auto text-[9px] uppercase tracking-wide',
-                  isLive && livePrice !== null ? 'text-emerald-500' : 'text-muted-foreground'
+                  'ml-auto',
+                  valued.profit >= 0 ? 'text-emerald-500' : 'text-destructive'
                 )}
               >
-                {livePrice === null ? 'No price yet' : isLive ? 'Live' : 'Last known'}
+                {money(valued.profit)}
+                {valued.profitPercent !== null && ` (${percent(valued.profitPercent)})`}
               </span>
-            </div>
+            )}
+          </div>
 
-            <div className="flex items-baseline gap-2 font-mono text-[12px] tabular-nums">
-              <span className={holding.side === 'short' ? 'text-destructive' : 'text-emerald-500'}>
-                {holding.side === 'short' ? 'Short' : 'Long'} {holding.units}
-              </span>
-              <span className="text-muted-foreground">at {holding.entryPrice.toFixed(2)}</span>
-              {valued && (
-                <span
-                  className={cn(
-                    'ml-auto',
-                    valued.profit >= 0 ? 'text-emerald-500' : 'text-destructive'
-                  )}
-                >
-                  {money(valued.profit)}
-                  {valued.profitPercent !== null && ` (${percent(valued.profitPercent)})`}
-                </span>
-              )}
-            </div>
+          <p className="text-[10px] leading-relaxed text-muted-foreground">
+            {valued
+              ? `Marked at ${valued.price.toFixed(2)}. `
+              : 'No price has arrived for this instrument yet, so it is not valued. '}
+            {alsoOpen > 0 && `${alsoOpen} more open ${alsoOpen === 1 ? 'trade' : 'trades'}. `}
+            This strategy is on the chart, which draws and does not trade. Nothing is held at
+            your broker because of it. Add it under Strategies to trade it.
+          </p>
+        </div>
+      )}
+    </>
+  )
 
-            <p className="text-[10px] leading-relaxed text-muted-foreground">
-              {valued
-                ? `Marked at ${valued.price.toFixed(2)}. `
-                : 'No price has arrived for this instrument yet, so it is not valued. '}
-              {alsoOpen > 0 && `${alsoOpen} more open ${alsoOpen === 1 ? 'trade' : 'trades'}. `}
-              This strategy is on the chart, which draws and does not trade. Nothing is held at
-              your broker because of it. Add it under Strategies to trade it.
+  return (
+    <>
+      <PanelShell
+        id="trading-backtest-panel"
+        label="Backtest"
+        storageKey="trading.panel.backtest.width"
+        defaultWidth={400}
+        minWidth={320}
+      >
+        <div className={PANEL_HEADER}>
+          <span className="text-xs font-medium">Backtest</span>
+          {archivedState !== 'none' && (
+            <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-medium text-emerald-500">
+              {archivedState === 'dedup' ? 'Archived' : 'Saved'}
+            </span>
+          )}
+          <span className="ml-auto truncate font-mono text-[11px] text-muted-foreground">
+            {target ? `${target.symbol} ${target.interval}` : 'No chart'}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setPopoutTab('stress')
+              setPoppedOut(true)
+            }}
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+            title="Open stress testing"
+            aria-label="Open stress testing"
+          >
+            <Activity className="h-3.5 w-3.5" />
+            <span>Stress</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPopoutTab('archive')
+              setPoppedOut(true)
+            }}
+            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+            title="Open backtest archive"
+            aria-label="Open backtest archive"
+          >
+            <Archive className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPopoutTab('current')
+              setPoppedOut(true)
+            }}
+            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+            title="Pop out backtest panel"
+            aria-label="Pop out backtest panel"
+          >
+            <Maximize2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        {poppedOut ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-center text-xs text-muted-foreground">
+            <p>Backtest panel is open in a detached window.</p>
+            <button
+              type="button"
+              onClick={() => setPoppedOut(false)}
+              className="inline-flex items-center gap-1.5 rounded border border-border bg-accent/50 px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent"
+            >
+              <Minimize2 className="h-3.5 w-3.5" />
+              Dock back to side panel
+            </button>
+          </div>
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2">
+            {controlsSection}
+            {summaryGridSection}
+            {resultsTabsSection}
+            {noticesSection}
+            {settingsSection}
+            <p className="mt-auto text-[10px] leading-relaxed text-muted-foreground">
+              A run covers up to {MAX_BARS.toLocaleString()} bars and happens here in the browser, on
+              the same engine the platform runs a strategy with. Nothing is sent to a broker.
             </p>
           </div>
         )}
+      </PanelShell>
 
-        <p className="mt-auto text-[10px] leading-relaxed text-muted-foreground">
-          A run covers up to {MAX_BARS.toLocaleString()} bars and happens here in the browser, on
-          the same engine the platform runs a strategy with. Nothing is sent to a broker.
-        </p>
-      </div>
-    </PanelShell>
+      {poppedOut && (
+        <Dialog open={poppedOut} onOpenChange={setPoppedOut}>
+          <DialogContent
+            showCloseButton={false}
+            className="flex h-[92vh] w-[97vw] max-w-7xl flex-col gap-0 overflow-hidden p-0 sm:max-w-7xl"
+          >
+            <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-muted/40 px-3 py-1.5">
+              <div>
+                <DialogTitle className="text-xs font-semibold leading-tight">
+                  Backtest Workspace
+                  {target ? ` · ${target.symbol} (${target.interval})` : ''}
+                </DialogTitle>
+                <DialogDescription className="sr-only">
+                  Inspect the active run, run stress tests, pop out trades, or filter the backtest
+                  archive.
+                </DialogDescription>
+              </div>
+
+              <div className="ml-2 flex items-center gap-0.5 rounded border border-border bg-background p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setPopoutTab('current')}
+                  className={cn(
+                    'h-6 rounded px-2 text-[11px] transition-colors',
+                    popoutTab === 'current'
+                      ? 'bg-accent font-medium text-foreground'
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  Current Backtest
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPopoutTab('stress')}
+                  className={cn(
+                    'inline-flex h-6 items-center gap-1 rounded px-2 text-[11px] transition-colors',
+                    popoutTab === 'stress'
+                      ? 'bg-accent font-medium text-foreground'
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  <Activity className="h-3 w-3" />
+                  Stress Test
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPopoutTab('archive')}
+                  className={cn(
+                    'inline-flex h-6 items-center gap-1 rounded px-2 text-[11px] transition-colors',
+                    popoutTab === 'archive'
+                      ? 'bg-accent font-medium text-foreground'
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  <Archive className="h-3 w-3" />
+                  Backtest Archive
+                </button>
+              </div>
+
+              <div className="ml-auto flex items-center gap-1.5">
+                <a
+                  href="/stress-test"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-6 items-center gap-1 rounded border border-border px-2 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                  Open Stress Lab ↗
+                </a>
+                <a
+                  href="/backtest-archive"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-6 items-center gap-1 rounded border border-border px-2 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                  Open Archive ↗
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setPoppedOut(false)}
+                  className="inline-flex h-6 items-center gap-1 rounded border border-border bg-accent/50 px-2 text-[11px] font-medium hover:bg-accent"
+                >
+                  <Minimize2 className="h-3 w-3" />
+                  Dock
+                </button>
+              </div>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-hidden p-2.5">
+              {popoutTab === 'current' ? (
+                <div className="grid h-full min-h-0 grid-cols-1 gap-2.5 lg:grid-cols-12">
+                  <div className="flex min-h-0 flex-col gap-1.5 overflow-y-auto pr-1 lg:col-span-4">
+                    {controlsSection}
+                    {summaryGridSection}
+                    {settingsSection}
+                    {noticesSection}
+                  </div>
+                  <div className="flex min-h-0 flex-col gap-2 overflow-y-auto rounded border border-border bg-card/30 p-2.5 lg:col-span-8">
+                    {resultsTabsSection ?? (
+                      <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
+                        Run a backtest to view its equity curve, drawdown, and trades table.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : popoutTab === 'stress' ? (
+                <BacktestStressView
+                  file={file}
+                  target={target}
+                  from={from}
+                  to={to}
+                  apiKey={apiKey}
+                  declarations={declarations}
+                  edited={edited}
+                  inputs={submittedInputs}
+                  capital={declared?.capital && declared.capital > 0 ? declared.capital : 100000}
+                  outcome={outcome}
+                  runningBacktest={running}
+                  seededRun={archiveStressRun}
+                  onOpenScriptSource={handleOpenScriptSource}
+                  onApplyInputs={(patch, runNow, openChart, context) => {
+                    const nextFile = context?.file || file
+                    const nextFrom = context?.from || from
+                    const nextTo = context?.to || to
+                    const nextEdited = context?.edited ?? { ...edited, ...patch }
+                    if (context?.file && context.file !== file) {
+                      setFile(context.file)
+                      if (rememberInputs) saveSelectedFile(context.file)
+                    }
+                    if (context?.from && context.from !== from) {
+                      setFrom(context.from)
+                      setDatesAreTheirs(true)
+                    }
+                    if (context?.to && context.to !== to) {
+                      setTo(context.to)
+                      setDatesAreTheirs(true)
+                    }
+                    setEdited(nextEdited)
+                    if (rememberInputs && nextFile) saveInputsFor(nextFile, nextEdited)
+                    if (openChart) {
+                      setShowMarks(true)
+                      const sameTarget =
+                        context?.target &&
+                        target &&
+                        context.target.symbol === target.symbol &&
+                        context.target.exchange === target.exchange &&
+                        context.target.interval === target.interval
+                      if (context?.target && !sameTarget) {
+                        const qs = new URLSearchParams({
+                          symbol: context.target.symbol,
+                          exchange: context.target.exchange,
+                          interval: context.target.interval,
+                          openPanel: 'backtest',
+                          btFile: nextFile,
+                          btFrom: nextFrom,
+                          btTo: nextTo,
+                          btInputs: JSON.stringify(nextEdited),
+                        })
+                        window.open(`/trading?${qs.toString()}`, '_blank', 'noopener,noreferrer')
+                        return
+                      }
+                      setPoppedOut(false)
+                    } else {
+                      setPopoutTab('current')
+                    }
+                    if (runNow && nextFile) void runNamed(nextFile, 'manual', nextEdited)
+                  }}
+                />
+              ) : (
+                <div className="flex h-full min-h-0 flex-col">
+                  <BacktestArchiveView
+                    compact
+                    refreshSignal={archiveRevision}
+                    onSelectTrade={onNavigateTrade}
+                    onOpenScriptSource={handleOpenScriptSource}
+                    onOpenStressTest={(run) => {
+                      setArchiveStressRun(run)
+                      setPopoutTab('stress')
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
+    </>
   )
 }

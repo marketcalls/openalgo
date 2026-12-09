@@ -351,7 +351,7 @@ export default function PnLTracker() {
       // exported PNG does not sit on a colour the app never shows. Reading the
       // computed style also keeps it correct for any future theme.
       const pageBackground =
-        getComputedStyle(document.body).backgroundColor || (mode === 'dark' ? '#1f2937' : '#ffffff')
+        getComputedStyle(document.body).backgroundColor || (mode === 'dark' || (mode === 'emerald' || mode === 'cobalt') ? '#25211d' : '#ffffff')
 
       // The chart goes into the image as the engine's own export of itself,
       // not as html2canvas' copy of its canvases. html2canvas copies a canvas

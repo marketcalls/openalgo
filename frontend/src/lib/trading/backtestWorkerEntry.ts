@@ -23,8 +23,49 @@
  */
 
 import { foldBacktest } from './backtestFold'
-import type { BacktestMessage } from './backtestWorkerProtocol'
+import type {
+  BacktestMessage,
+  BacktestPoolInitMessage,
+  BacktestWorkerIncoming,
+} from './backtestWorkerProtocol'
 
-self.onmessage = async (event: MessageEvent<BacktestMessage>) => {
-  self.postMessage(await foldBacktest(event.data))
+let initializedBase: BacktestPoolInitMessage | null = null
+
+self.onmessage = async (event: MessageEvent<BacktestWorkerIncoming>) => {
+  const msg = event.data
+  if (msg && typeof msg === 'object' && 'type' in msg) {
+    if (msg.type === 'init') {
+      initializedBase = msg
+      return
+    }
+    if (msg.type === 'run') {
+      if (!initializedBase) {
+        self.postMessage({
+          type: 'run-result',
+          jobId: msg.jobId,
+          reply: {
+            ok: false,
+            code: 'WORKER_NOT_INITIALIZED',
+            message: 'Worker pool was not initialized before running job.',
+          },
+        })
+        return
+      }
+      const reply = await foldBacktest({
+        program: msg.program ?? initializedBase.program,
+        bars: msg.bars ?? initializedBase.bars,
+        contract: msg.contract ?? initializedBase.contract,
+        inputs: msg.inputs,
+        instrument: msg.instrument ?? initializedBase.instrument,
+      })
+      self.postMessage({
+        type: 'run-result',
+        jobId: msg.jobId,
+        reply,
+      })
+      return
+    }
+  }
+
+  self.postMessage(await foldBacktest(msg as BacktestMessage))
 }

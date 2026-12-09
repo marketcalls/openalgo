@@ -54,4 +54,30 @@ describe('a strategy explains its inputs', () => {
       screen.getByRole('spinbutton', { name: 'Fast' }).getAttribute('aria-describedby')
     ).toBeNull()
   })
+
+  it('renders plain select option values when compiled program options are tagged pairs', () => {
+    const selectDecl = [
+      declared({
+        key: 'crossMode',
+        kind: 'select',
+        label: 'Crossover Mode',
+        default: ['s', 'Two MAs'],
+        options: [
+          ['s', 'Two MAs'],
+          ['s', 'MA of MA'],
+        ],
+      }),
+    ]
+    render(
+      <StrategyInputs
+        declarations={selectDecl}
+        edited={{ crossMode: 's,MA of MA' }}
+        onChange={vi.fn()}
+      />
+    )
+    const select = screen.getByRole('combobox', { name: 'Crossover Mode' }) as HTMLSelectElement
+    expect(select.value).toBe('MA of MA')
+    expect([...select.options].map((o) => o.value)).toEqual(['Two MAs', 'MA of MA'])
+    expect([...select.options].map((o) => o.textContent)).toEqual(['Two MAs', 'MA of MA'])
+  })
 })
