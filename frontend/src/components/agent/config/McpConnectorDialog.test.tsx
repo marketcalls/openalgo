@@ -49,8 +49,10 @@ function renderDialog() {
 
 type User = ReturnType<typeof userEvent.setup>
 
+/** On step two: open the paste box from the menu, paste, and fill in. */
 async function pasteText(user: User, dialog: HTMLElement, text: string) {
-  await user.click(within(dialog).getByText('Paste a configuration instead'))
+  await user.click(within(dialog).getByRole('button', { name: 'More options' }))
+  await user.click(await screen.findByRole('menuitem', { name: 'Paste a JSON config' }))
   await user.click(within(dialog).getByLabelText('Paste a connector'))
   await user.paste(text)
   await user.click(within(dialog).getByRole('button', { name: 'Fill in' }))
@@ -58,7 +60,7 @@ async function pasteText(user: User, dialog: HTMLElement, text: string) {
 
 /** Step one with an address typed, then on to step two. */
 async function lookAt(user: User, dialog: HTMLElement, address = ADDRESS) {
-  await user.type(within(dialog).getByLabelText('Server address'), address)
+  await user.type(within(dialog).getByLabelText('Server URL'), address)
   await user.click(within(dialog).getByRole('button', { name: 'Continue' }))
   await within(dialog).findByLabelText('Name')
 }
@@ -130,7 +132,7 @@ describe('step one: the address', () => {
     const user = userEvent.setup()
     const dialog = renderDialog()
 
-    await user.type(within(dialog).getByLabelText('Server address'), 'http://mcp.notes.example/mcp')
+    await user.type(within(dialog).getByLabelText('Server URL'), 'http://mcp.notes.example/mcp')
 
     expect(within(dialog).getByText(PASTE_MESSAGES.notHttps)).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'Continue' })).toBeDisabled()
@@ -146,67 +148,85 @@ describe('step one: the address', () => {
     expect(api.probeMcpServer).toHaveBeenCalledWith('http://127.0.0.1:8900/mcp')
   })
 
+  it('closes from step one with Cancel, saving nothing', async () => {
+    const user = userEvent.setup()
+    const dialog = renderDialog()
+
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(onClose).toHaveBeenCalled()
+    expect(api.probeMcpServer).not.toHaveBeenCalled()
+  })
+
   it('stays on step one and says why when the address is not an MCP server', async () => {
     const user = userEvent.setup()
     server.probeFinds = null
     const dialog = renderDialog()
 
-    await user.type(within(dialog).getByLabelText('Server address'), ADDRESS)
+    await user.type(within(dialog).getByLabelText('Server URL'), ADDRESS)
     await user.click(within(dialog).getByRole('button', { name: 'Continue' }))
 
     expect(
       await within(dialog).findByText('This address did not answer as an MCP server.')
     ).toBeInTheDocument()
-    expect(within(dialog).getByLabelText('Server address')).toHaveValue(ADDRESS)
+    expect(within(dialog).getByLabelText('Server URL')).toHaveValue(ADDRESS)
     expect(within(dialog).queryByLabelText('Name')).toBeNull()
   })
 })
 
-describe('pasting', () => {
+describe('pasting on step two', () => {
   it('refuses a stdio server with a sentence and fills nothing', async () => {
     const user = userEvent.setup()
     const dialog = renderDialog()
 
+    await lookAt(user, dialog)
     await pasteText(user, dialog, 'npx -y @modelcontextprotocol/server-github')
 
     expect(within(dialog).getByText(PASTE_MESSAGES.stdio)).toBeInTheDocument()
-    expect(within(dialog).getByLabelText('Server address')).toHaveValue('')
+    expect(within(dialog).getByLabelText('Name')).toHaveValue('Acme MCP')
   })
 
-  it("offers a choice for a vendor's connector.json, and carries the one chosen to step two", async () => {
+  it("takes the server of a vendor's connector.json at this address", async () => {
     const user = userEvent.setup()
     const dialog = renderDialog()
 
+    await lookAt(user, dialog, 'https://mcp.example.com/eod/mcp')
     await pasteText(user, dialog, MANIFEST)
-    expect(within(dialog).getByText(/That lists 2 servers/)).toBeInTheDocument()
-    await user.click(within(dialog).getByRole('button', { name: 'Example Data end-of-day' }))
-    expect(within(dialog).getByLabelText('Server address')).toHaveValue(
-      'https://mcp.example.com/eod/mcp'
-    )
-    await user.click(within(dialog).getByRole('button', { name: 'Continue' }))
 
-    expect(await within(dialog).findByLabelText('Name')).toHaveValue('Example Data end-of-day')
-    expect(within(dialog).getByLabelText('Describe when to use it (optional)')).toHaveValue(
-      'Fundamentals.'
-    )
+    expect(within(dialog).getByLabelText('Name')).toHaveValue('Example Data end-of-day')
+    expect(within(dialog).getByLabelText('Describe when to use it')).toHaveValue('Fundamentals.')
     expect(within(dialog).getByRole('combobox', { name: 'Sign-in method' })).toHaveTextContent(
       'API key or token in a header'
     )
     expect(within(dialog).getByLabelText('Header name')).toHaveValue('X-API-Key')
+    expect(within(dialog).queryByLabelText('Paste a connector')).toBeNull()
     expect(within(dialog).queryByRole('img')).toBeNull()
+  })
+
+  it('refuses a configuration for another address, and changes nothing', async () => {
+    const user = userEvent.setup()
+    const dialog = renderDialog()
+
+    await lookAt(user, dialog)
+    await pasteText(user, dialog, MANIFEST)
+
+    expect(within(dialog).getByText(/That lists 2 servers/)).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Example Data live' }))
+    expect(
+      within(dialog).getByText(/That configuration is for https:\/\/mcp\.example\.com\/live\/mcp/)
+    ).toBeInTheDocument()
+    expect(within(dialog).getByLabelText('Name')).toHaveValue('Acme MCP')
   })
 
   it('asks for a value a paste left as a variable, and keeps the text around it', async () => {
     const user = userEvent.setup()
     const dialog = renderDialog()
 
+    await lookAt(user, dialog, 'https://mcp.notes.example/mcp')
     await pasteText(
       user,
       dialog,
       'claude mcp add --transport http notes https://mcp.notes.example/mcp --header "Authorization: Bearer $NOTES_TOKEN"'
     )
-    await user.click(within(dialog).getByRole('button', { name: 'Continue' }))
-    await within(dialog).findByLabelText('Name')
     expect(within(dialog).getByText(/The paste had NOTES_TOKEN, a variable/)).toBeInTheDocument()
 
     await user.click(within(dialog).getByRole('button', { name: 'Test and add' }))
@@ -222,6 +242,24 @@ describe('pasting', () => {
           auth_method: 'header',
           headers: { Authorization: 'Bearer tok-abc-123456' },
         })
+      )
+    )
+  })
+
+  it('shows when to use it from the menu, and sends it', async () => {
+    const user = userEvent.setup()
+    const dialog = renderDialog()
+
+    await lookAt(user, dialog)
+    expect(within(dialog).queryByLabelText('Describe when to use it')).toBeNull()
+    await user.click(within(dialog).getByRole('button', { name: 'More options' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Describe when to use it' }))
+    await user.type(within(dialog).getByLabelText('Describe when to use it'), 'Research notes.')
+    await user.click(within(dialog).getByRole('button', { name: 'Test and add' }))
+
+    await waitFor(() =>
+      expect(api.addMcpConnector).toHaveBeenCalledWith(
+        expect.objectContaining({ use_for: 'Research notes.' })
       )
     )
   })
@@ -267,7 +305,7 @@ describe('step two: how it signs in', () => {
     await lookAt(user, dialog)
     await user.click(within(dialog).getByRole('button', { name: 'Back' }))
 
-    expect(within(dialog).getByLabelText('Server address')).toHaveValue(ADDRESS)
+    expect(within(dialog).getByLabelText('Server URL')).toHaveValue(ADDRESS)
   })
 })
 
@@ -282,7 +320,7 @@ describe('signing in before saving', () => {
       'Sign in (OAuth)'
     )
     expect(within(dialog).getByRole('combobox', { name: 'OAuth client' })).toHaveTextContent(
-      'OpenAlgo registers itself (DCR)'
+      'Automatic registration (DCR)'
     )
     await user.click(within(dialog).getByRole('button', { name: 'Sign in and add' }))
 

@@ -8,8 +8,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
@@ -72,16 +70,17 @@ function CardSection({
   label,
   entries,
   empty,
+  headingId,
 }: {
   label: string
   entries: ConnectorEntry[]
   empty: string | null
+  headingId: string
 }) {
-  const headingId = useId()
   if (entries.length === 0 && !empty) return null
   return (
     <section aria-labelledby={headingId} className="space-y-2">
-      <h3 id={headingId} className="px-1 text-sm font-medium">
+      <h3 id={headingId} tabIndex={-1} className="px-1 text-sm font-medium outline-none">
         {label}
       </h3>
       {entries.length === 0 ? (
@@ -98,15 +97,16 @@ function CardSection({
 }
 
 function AddMenu({
-  available,
+  canBrowse,
   atLimit,
   onCustom,
+  onBrowse,
 }: {
-  available: ConnectorEntry[]
+  canBrowse: boolean
   atLimit: boolean
   onCustom: () => void
+  onBrowse: () => void
 }) {
-  const navigate = useNavigate()
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -116,21 +116,11 @@ function AddMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         <DropdownMenuItem disabled={atLimit} onSelect={onCustom}>
-          Custom connector
+          Add custom connector
         </DropdownMenuItem>
-        {available.length > 0 ? (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-              Reviewed by OpenAlgo
-            </DropdownMenuLabel>
-            {available.map((entry) => (
-              <DropdownMenuItem key={entry.name} onSelect={() => navigate(entry.path)}>
-                {entry.title}
-              </DropdownMenuItem>
-            ))}
-          </>
-        ) : null}
+        <DropdownMenuItem disabled={!canBrowse} onSelect={onBrowse}>
+          Browse built-in connectors
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -140,6 +130,8 @@ function AddMenu({
 export function McpPanel() {
   const navigate = useNavigate()
   const searchId = useId()
+  const addedId = useId()
+  const availableId = useId()
   const [adding, setAdding] = useState(false)
   const [query, setQuery] = useState('')
   const listing = useQuery({
@@ -154,6 +146,14 @@ export function McpPanel() {
   const atLimit = listing.isSuccess && customs >= listing.data.max_custom
   const available = entries.filter((entry) => !entry.added)
   const searching = query.trim() !== ''
+  const browse = () => {
+    setQuery('')
+    requestAnimationFrame(() => {
+      const heading = document.getElementById(availableId)
+      heading?.scrollIntoView({ block: 'start' })
+      heading?.focus()
+    })
+  }
 
   return (
     <>
@@ -178,7 +178,12 @@ export function McpPanel() {
           onChange={(event) => setQuery(event.target.value)}
         />
         <div className="ml-auto">
-          <AddMenu available={available} atLimit={atLimit} onCustom={() => setAdding(true)} />
+          <AddMenu
+            canBrowse={available.length > 0}
+            atLimit={atLimit}
+            onCustom={() => setAdding(true)}
+            onBrowse={browse}
+          />
         </div>
       </div>
       {atLimit ? (
@@ -217,11 +222,13 @@ export function McpPanel() {
         <>
           <CardSection
             label="Added"
+            headingId={addedId}
             entries={shown.filter((entry) => entry.added)}
             empty={searching ? 'None of your connectors match.' : 'No connectors added yet.'}
           />
           <CardSection
             label="Available"
+            headingId={availableId}
             entries={shown.filter((entry) => !entry.added)}
             empty={null}
           />

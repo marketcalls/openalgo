@@ -210,8 +210,8 @@ export function McpSignInSection({
       <div className="flex flex-wrap items-center gap-2">
         <p className="min-w-0 flex-1 text-sm">
           {state === 'expired'
-            ? `OpenAlgo lost access to ${connector.title}: its sign-in stopped working. Reconnect in a new tab.`
-            : `${connector.title} asks you to sign in. Its sign-in page opens in a new tab.`}
+            ? 'OpenAlgo lost access. Reconnect to continue.'
+            : `Sign-in required. ${connector.title}'s sign-in page opens in a new tab.`}
         </p>
         <Button type="button" size="sm" disabled={busy} onClick={() => signIn.start.mutate()}>
           {signIn.start.isPending ? 'Starting' : state === 'expired' ? 'Reconnect' : 'Sign in'}

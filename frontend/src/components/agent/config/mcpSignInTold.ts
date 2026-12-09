@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useEffectEvent } from 'react'
 import { MCP_SIGN_IN_CHANNEL } from '@/api/agentMcp'
 
 /**
@@ -7,12 +7,11 @@ import { MCP_SIGN_IN_CHANNEL } from '@/api/agentMcp'
  * poll. The message carries no secret; the page still asks the server.
  */
 export function useSignInTold(active: boolean, onTold: () => void): void {
-  const latest = useRef(onTold)
-  latest.current = onTold
+  const told = useEffectEvent(onTold)
   useEffect(() => {
     if (!active || typeof BroadcastChannel === 'undefined') return
     const channel = new BroadcastChannel(MCP_SIGN_IN_CHANNEL)
-    channel.onmessage = () => latest.current()
+    channel.onmessage = () => told()
     return () => channel.close()
   }, [active])
 }

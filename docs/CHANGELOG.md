@@ -8,6 +8,42 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent connectors: a page for each connector, and a permission for each tool
+
+- **Connectors have their own pages.** Agent settings, Connectors lists every
+  connector as a card: the ones you added, and the reviewed ones you have not,
+  with a search box and an Add connector menu. A card opens the connector's
+  page, with an Overview (what it does, how it is connected, its address, the
+  vendor's terms and a Try in chat button), a Configuration tab (how it signs
+  in, its name and when the agent should use it) and a Permissions tab.
+- **Each tool is set to Allow, Ask first or Blocked.** A connector has a
+  default, and each tool can follow it or be set on its own. Tools are grouped
+  as read-only or write/delete, and a tool the server says deletes or
+  overwrites is marked. A tool named for placing, changing, cancelling or
+  exiting an order or moving money, and any tool a reviewed connector marks as
+  changing something, can never be set to Allow. A tool that reads as a
+  trading or money action has no setting at all: it is never offered to the
+  agent and is listed under Not available. On a connector where you ticked
+  tools as trusted, those tools are set to Allow and the others it listed to
+  Ask first. On one where you ticked none, every tool follows the default,
+  which is Allow: set it to Ask first on the Permissions tab to keep every
+  call waiting for you.
+- **Adding a connector takes two steps and saves nothing that does not work.**
+  You enter the address, OpenAlgo looks at it, and you choose how it signs in:
+  OAuth (automatic registration, or your own OAuth client), a key in a
+  header, or no sign-in. OpenAlgo tests it with exactly those settings
+  and saves it switched on only when it answers; a connector that signs in is
+  saved once the sign-in finishes. Sign in when needed saves it now and asks
+  for the sign-in the first time the agent needs it. The new connector's page
+  opens on its Permissions tab.
+- **One last check before a sign-in counts.** After you sign in at the
+  service, OpenAlgo shows which OpenAlgo account, connector and sign-in
+  provider it is about to link, and links them only when you press Connect.
+- **A sign-in that stops working says so.** The connector is marked Sign-in
+  expired with a Reconnect button. When the agent needs a connector that is
+  not signed in, the chat shows a card linking to its page, and an unattended
+  run's inbox line links there too.
+
 ### Agent connectors: slow tools are waited for and never sent twice
 
 - **A tool call is sent once.** A connector tool may generate an image, save a
@@ -16,8 +52,8 @@ fix, live in [docs/releases](releases/).
   took the call and the answer was lost, the connection dropped or the server
   failed, the agent is told the tool may have run, and not to call it again.
   A read-only tool of a connector OpenAlgo reviewed, such as NSE's, is still
-  tried again after a gateway error or a timeout, as before: a tool you ticked
-  as trusted, or one the server itself calls read-only, is not.
+  tried again after a gateway error or a timeout, as before: a tool you set to
+  Allow, or one the server itself calls read-only, is not.
 - **A connector you add waits up to two minutes for a tool.** An image or a
   video can take that long, and the answer is waited for however long the
   server stays silent, a streamed answer included. Listing a connector's tools

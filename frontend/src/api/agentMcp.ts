@@ -852,4 +852,5 @@ export const mcpQueryKeys = {
   list: () => agentQueryKeys.mcp(),
   signIn: (key: string, flowId: string) =>
     [...agentQueryKeys.all, 'mcp-sign-in', key, flowId] as const,
+  probe: (url: string) => [...agentQueryKeys.all, 'mcp-probe', url] as const,
 }

@@ -135,8 +135,30 @@ export function entryBadge(entry: ConnectorEntry): ConnectorBadge {
   const on = entry.servers.filter((server) => server.enabled)
   if (on.length === 0) return { tone: 'muted', text: entry.added ? 'Off' : 'Not added' }
   if (on.some((server) => server.status === 'unavailable'))
-    return { tone: 'attention', text: 'Not answering' }
-  return { tone: 'ready', text: 'On' }
+    return { tone: 'attention', text: 'Paused' }
+  if (on.some((server) => server.last_test_ok === false))
+    return { tone: 'attention', text: 'Failing' }
+  return { tone: 'ready', text: 'Added' }
+}
+
+/** Why Try in chat cannot be used yet, or null when it can. */
+export function notReadyReason(entry: ConnectorEntry): string | null {
+  const badge = entryBadge(entry)
+  switch (badge.text) {
+    case 'Sign-in expired':
+      return 'Reconnect it first: OpenAlgo lost access.'
+    case 'Needs sign-in':
+      return 'Sign in first.'
+    case 'Off':
+    case 'Not added':
+      return 'Switch it on first.'
+    case 'Paused':
+      return 'It is paused after not answering. Try again in a minute.'
+    case 'Failing':
+      return 'Its last test failed. Test it again first.'
+    default:
+      return null
+  }
 }
 
 /** The sentence a connector's page shows about its connection. */
@@ -162,4 +184,13 @@ export function connectionSentence(connector: McpConnector): string {
     )
   const tools = connector.tools.length === 1 ? '1 tool' : `${connector.tools.length} tools`
   return `On. The agent can use ${tools}, as the Permissions tab sets them.`
+}
+
+/** How OpenAlgo proves who it is to these servers, in a few words. */
+export function authorizationText(servers: McpConnector[]): string {
+  if (servers.some((server) => server.auth_method === 'oauth' || server.oauth))
+    return 'Sign-in required'
+  if (servers.some((server) => server.auth.type === 'header' || server.auth_method === 'header'))
+    return 'A key in a header'
+  return 'No sign-in needed'
 }

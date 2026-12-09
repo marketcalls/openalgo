@@ -151,7 +151,7 @@ describe('the connectors page', () => {
     const nse = within(added).getByRole('link', { name: /NSE India/ })
     expect(nse).toHaveAttribute('href', '/agent/config/connectors/module/nse')
     expect(nse).toHaveTextContent('By National Stock Exchange of India Limited')
-    expect(nse).toHaveTextContent('On')
+    expect(nse).toHaveTextContent('Added')
     expect(nse).not.toHaveTextContent('Reviewed by OpenAlgo')
     const acme = within(added).getByRole('link', { name: /Acme research/ })
     expect(acme).toHaveTextContent('Custom connector · mcp.acme.example')
@@ -209,14 +209,39 @@ describe('the connectors page', () => {
     expect(settingsApi.updateSettings).toHaveBeenCalledWith({ mcp_enabled: false })
   })
 
-  it('adds a reviewed module from the Add connector menu by opening its page', async () => {
+  it('browses the built-in connectors from the Add connector menu', async () => {
     const user = userEvent.setup()
     serve([builtinConnector(), moduleConnector()])
     renderAt()
 
     await user.click(await screen.findByRole('button', { name: 'Add connector' }))
-    await user.click(await screen.findByRole('menuitem', { name: 'Example Data' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Browse built-in connectors' }))
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Available' })).toHaveFocus())
+    await user.click(screen.getByRole('link', { name: /Example Data/ }))
     expect(await heading('Example Data')).toBeInTheDocument()
+  })
+
+  it('adds a module that needs no key from its page, and sends a module that does to its key', async () => {
+    const user = userEvent.setup()
+    serve([
+      builtinConnector({ enabled: false }),
+      nseCashMarket({ enabled: false }),
+      moduleConnector(),
+    ])
+    const first = renderAt(page('module', 'nse'))
+
+    await user.click(await screen.findByRole('button', { name: 'Add' }))
+    await waitFor(() =>
+      expect(api.patchMcpConnector).toHaveBeenCalledWith('nse_bhavcopy', { enabled: true })
+    )
+    expect(api.patchMcpConnector).toHaveBeenCalledWith('nse_cm_market', { enabled: true })
+    expect(await screen.findByText('Added')).toBeInTheDocument()
+    first.unmount()
+
+    renderAt(page('module', 'exampledata'))
+    await user.click(await screen.findByRole('button', { name: 'Add' }))
+    expect(await screen.findByLabelText(/Example Data API key/)).toBeInTheDocument()
+    expect(api.patchMcpConnector).not.toHaveBeenCalledWith('exampledata_eod', { enabled: true })
   })
 
   it('adds a custom connector and opens its Permissions tab', async () => {
@@ -224,9 +249,9 @@ describe('the connectors page', () => {
     renderAt()
 
     await user.click(await screen.findByRole('button', { name: 'Add connector' }))
-    await user.click(await screen.findByRole('menuitem', { name: 'Custom connector' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Add custom connector' }))
     const dialog = await screen.findByRole('dialog')
-    await user.type(within(dialog).getByLabelText('Server address'), 'https://mcp.acme.example/mcp')
+    await user.type(within(dialog).getByLabelText('Server URL'), 'https://mcp.acme.example/mcp')
     await user.click(within(dialog).getByRole('button', { name: 'Continue' }))
     await user.click(await within(dialog).findByRole('button', { name: 'Test and add' }))
 
@@ -251,7 +276,7 @@ describe('the connectors page', () => {
       await screen.findByText(/You have 1 custom connectors, the most OpenAlgo keeps/)
     ).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Add connector' }))
-    expect(await screen.findByRole('menuitem', { name: 'Custom connector' })).toHaveAttribute(
+    expect(await screen.findByRole('menuitem', { name: 'Add custom connector' })).toHaveAttribute(
       'aria-disabled',
       'true'
     )
@@ -275,7 +300,11 @@ describe("a connector's page", () => {
       screen.getByText('Example Data publishes end-of-day prices and fundamentals.')
     ).toBeInTheDocument()
     expect(screen.getByText('Quarterly results for every listed company.')).toBeInTheDocument()
-    expect(screen.getByText('https://mcp.example.com/eod/mcp')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Connects to' })).toBeInTheDocument()
+    expect(screen.queryByText('https://mcp.example.com/eod/mcp')).toBeNull()
+    expect(screen.getByText('Bundled with OpenAlgo, reviewed by OpenAlgo')).toBeInTheDocument()
+    expect(screen.getByText('A key in a header')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Terms of use' })).toHaveAttribute(
       'rel',
       'noopener noreferrer'
@@ -290,7 +319,8 @@ describe("a connector's page", () => {
     )
 
     await user.click(screen.getByRole('button', { name: 'More actions' }))
-    expect(await screen.findByRole('menuitem', { name: 'Test connection' })).toBeInTheDocument()
+    expect(await screen.findByRole('menuitem', { name: 'Test again' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Turn off' })).toBeNull()
     expect(screen.queryByRole('menuitem', { name: 'Remove' })).toBeNull()
   })
 
@@ -318,7 +348,7 @@ describe("a connector's page", () => {
     renderAt(page('module', 'nse'))
 
     await user.click(await screen.findByRole('button', { name: 'Try in chat' }))
-    expect(await screen.findByText('Chat with Using NSE India,')).toBeInTheDocument()
+    expect(await screen.findByText('Chat with What can you do with NSE India?')).toBeInTheDocument()
   })
 
   it('offers Try in chat only once a connector can answer', async () => {
@@ -326,9 +356,10 @@ describe("a connector's page", () => {
     renderAt(page('custom', 'acme'))
 
     expect(await screen.findByRole('button', { name: 'Try in chat' })).toBeDisabled()
-    expect(
-      screen.getByText(/Switch it on and sign in, if it asks, to try it in chat/)
-    ).toBeVisible()
+    expect(screen.getByText('Switch it on first.')).toBeVisible()
+    expect(screen.getByText('Custom connector · mcp.acme.example')).toBeInTheDocument()
+    expect(screen.getByText('https://mcp.acme.example/mcp')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument()
   })
 
   it('removes a custom connector once the trader confirms, then goes back to the list', async () => {
@@ -396,6 +427,16 @@ describe('the Permissions tab', () => {
       permissions: { search_notes: null },
     })
     await waitFor(() => expect(within(reads).getByText('Uses default')).toBeInTheDocument())
+  })
+
+  it('changes nothing when a tool on the default is set to what it already has', async () => {
+    const user = userEvent.setup()
+    serve([notes()])
+    renderAt(page('custom', 'acme', 'permissions'))
+
+    await screen.findByRole('region', { name: 'Read-only tools (1)' })
+    await user.click(choice('Permission for save_note', 'Allow'))
+    expect(api.patchMcpConnector).not.toHaveBeenCalled()
   })
 
   it('sets the default for every tool not set on its own', async () => {
@@ -479,14 +520,18 @@ describe('the Permissions tab', () => {
     ])
     const first = renderAt(page('custom', 'fresh', 'permissions'))
 
-    expect(await screen.findByText('Sign in to Fresh to see and set its tools.')).toBeVisible()
+    expect(
+      await screen.findByText(
+        "Sign in to load this connector's tools. Until then the agent cannot use it."
+      )
+    ).toBeVisible()
     expect(screen.queryByRole('group', { name: /^Default permission/ })).toBeNull()
     first.unmount()
 
     renderAt(page('custom', 'acme', 'permissions'))
     expect(
       await screen.findByText(
-        'OpenAlgo lost access to Acme research. Reconnect to see and set its tools.'
+        'OpenAlgo lost access to Acme research. Reconnect to load its tools. Until then the agent cannot use it.'
       )
     ).toBeVisible()
     expect(screen.getAllByRole('button', { name: 'Reconnect' }).length).toBeGreaterThan(0)
@@ -505,7 +550,7 @@ describe('signing in on the page', () => {
 
     await heading('Acme research')
     expect(screen.getByText('Needs sign-in')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    await user.click(within(screen.getByRole('banner')).getByRole('button', { name: 'Sign in' }))
     expect(api.startMcpSignIn).toHaveBeenCalledWith('acme')
     expect(window.open).toHaveBeenCalledWith(SIGN_IN_PAGE, '_blank', 'noopener,noreferrer')
     const fallback = await screen.findByRole('link', { name: 'open the sign-in page' })
@@ -526,7 +571,10 @@ describe('signing in on the page', () => {
 
     await heading('Acme research')
     expect(screen.getByText('Sign-in expired')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Reconnect' })).toBeEnabled()
+    expect(
+      within(screen.getByRole('banner')).getByRole('button', { name: 'Reconnect' })
+    ).toBeEnabled()
+    expect(screen.getByText('OpenAlgo lost access. Reconnect to continue.')).toBeInTheDocument()
     expect(
       screen.getByText(
         'OpenAlgo lost access to Acme research: its sign-in stopped working. Reconnect to use it again.'
@@ -539,7 +587,8 @@ describe('signing in on the page', () => {
     serve([signsIn('needs_sign_in')])
     renderAt(page('custom', 'acme'))
 
-    await user.click(await screen.findByRole('button', { name: 'Sign in' }))
+    await heading('Acme research')
+    await user.click(within(screen.getByRole('banner')).getByRole('button', { name: 'Sign in' }))
     await screen.findByRole('button', { name: 'Cancel' })
     server.denySignIn('flow-1', 'Sign-in was not approved. Press Sign in to try again.')
     expect(
@@ -553,10 +602,14 @@ describe('signing in on the page', () => {
     serve([signsIn('needs_sign_in')])
     renderAt(page('custom', 'acme'))
 
-    await user.click(await screen.findByRole('button', { name: 'Sign in' }))
+    await heading('Acme research')
+    const header = screen.getByRole('banner')
+    await user.click(within(header).getByRole('button', { name: 'Sign in' }))
     await user.click(await screen.findByRole('button', { name: 'Cancel' }))
     expect(api.cancelMcpSignIn).toHaveBeenCalledWith('acme', 'flow-1')
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled())
+    await waitFor(() =>
+      expect(within(header).getByRole('button', { name: 'Sign in' })).toBeEnabled()
+    )
     expect(screen.queryByRole('link', { name: 'open the sign-in page' })).toBeNull()
   })
 
@@ -569,7 +622,9 @@ describe('signing in on the page', () => {
     await user.click(screen.getByRole('button', { name: 'More actions' }))
     await user.click(await screen.findByRole('menuitem', { name: 'Sign out' }))
     expect(api.signOutMcpConnector).toHaveBeenCalledWith('acme')
-    expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument()
+    expect(
+      await within(screen.getByRole('banner')).findByRole('button', { name: 'Sign in' })
+    ).toBeInTheDocument()
   })
 })
 
@@ -603,17 +658,19 @@ describe('the Configuration tab', () => {
     ).toBeInTheDocument()
   })
 
-  it('changes how it signs in once the new way answers', async () => {
+  it('changes how it connects once the new way answers', async () => {
     const user = userEvent.setup()
     serve([customConnector()])
     renderAt(page('custom', 'acme', 'configuration'))
 
-    expect(await screen.findByText('API key or token in a header')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Change' }))
-    await user.click(screen.getByRole('combobox', { name: 'Sign-in method' }))
-    await user.click(await screen.findByRole('option', { name: 'No sign-in' }))
-    await user.click(screen.getByRole('button', { name: 'Remove X-Api-Key' }))
-    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(
+      await screen.findByRole('heading', { name: 'How OpenAlgo connects to Acme research' })
+    ).toBeInTheDocument()
+    expect(screen.getByText('In use').closest('p')).toHaveTextContent('API key')
+    const none = screen.getByText('No sign-in').closest('div.px-4') as HTMLElement
+    await user.click(within(none).getByRole('button', { name: 'Use this' }))
+    await user.click(within(none).getByRole('button', { name: 'Remove X-Api-Key' }))
+    await user.click(within(none).getByRole('button', { name: 'Save' }))
 
     await waitFor(() =>
       expect(api.changeMcpSignIn).toHaveBeenCalledWith('acme', {
@@ -621,8 +678,27 @@ describe('the Configuration tab', () => {
         headers: {},
       })
     )
-    expect(await screen.findByText('No sign-in')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+    await waitFor(() =>
+      expect(screen.getByText('In use').closest('p')).toHaveTextContent('No sign-in')
+    )
+  })
+
+  it('removes the API key once the trader confirms', async () => {
+    const user = userEvent.setup()
+    serve([customConnector()])
+    renderAt(page('custom', 'acme', 'configuration'))
+
+    await screen.findByRole('heading', { name: 'How OpenAlgo connects to Acme research' })
+    await user.click(screen.getByRole('button', { name: 'Remove' }))
+    const confirm = await screen.findByRole('dialog', { name: 'Remove the API key?' })
+    await user.click(within(confirm).getByRole('button', { name: 'Remove' }))
+
+    await waitFor(() =>
+      expect(api.changeMcpSignIn).toHaveBeenCalledWith('acme', {
+        auth_method: 'none',
+        headers: {},
+      })
+    )
   })
 
   it('keeps the current way when the new one is refused, and says why', async () => {
@@ -631,13 +707,34 @@ describe('the Configuration tab', () => {
     server.testOk = false
     renderAt(page('custom', 'acme', 'configuration'))
 
-    await user.click(await screen.findByRole('button', { name: 'Change' }))
-    await user.click(screen.getByRole('combobox', { name: 'Sign-in method' }))
-    await user.click(await screen.findByRole('option', { name: 'No sign-in' }))
-    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByRole('heading', { name: 'How OpenAlgo connects to Acme research' })
+    const none = screen.getByText('No sign-in').closest('div.px-4') as HTMLElement
+    await user.click(within(none).getByRole('button', { name: 'Use this' }))
+    await user.click(within(none).getByRole('button', { name: 'Save' }))
 
     expect(await screen.findByText('Acme research refused the connection.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument()
+    expect(screen.getByText('In use').closest('p')).toHaveTextContent('API key')
+  })
+
+  it('signs out of a browser sign-in from its switch, once the trader confirms', async () => {
+    const user = userEvent.setup()
+    serve([
+      customConnector({
+        auth_method: 'oauth',
+        headers: [],
+        oauth: { state: 'signed_in', ended_at: null },
+      }),
+    ])
+    renderAt(page('custom', 'acme', 'configuration'))
+
+    const toggle = await screen.findByRole('switch', { name: 'Browser sign-in' })
+    expect(toggle).toBeChecked()
+    expect(screen.getByText('Signed in.')).toBeInTheDocument()
+    await user.click(toggle)
+    const confirm = await screen.findByRole('dialog', { name: 'Sign out of Acme research?' })
+    await user.click(within(confirm).getByRole('button', { name: 'Sign out' }))
+
+    await waitFor(() => expect(api.signOutMcpConnector).toHaveBeenCalledWith('acme'))
   })
 
   it("saves a module's key once and never shows it again", async () => {

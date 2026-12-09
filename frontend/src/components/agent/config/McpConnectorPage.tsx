@@ -8,6 +8,7 @@ import {
   type McpConnector,
   mcpErrorMessage,
   mcpQueryKeys,
+  patchMcpConnector,
 } from '@/api/agentMcp'
 import {
   AlertDialog,
@@ -111,20 +112,138 @@ function RemoveDialog({
   )
 }
 
+function keyMissing(connector: McpConnector): boolean {
+  const auth = connector.auth
+  return (
+    auth.type === 'header' &&
+    !connector.headers.some(
+      (header) => header.name.toLowerCase() === auth.header_name.toLowerCase() && header.set
+    )
+  )
+}
+
+/** Switch every server of a connector on or off; the server tests each before it goes on. */
+function useEntrySwitch(entry: ConnectorEntry) {
+  const queryClient = useQueryClient()
+  const [error, setError] = useState<string | null>(null)
+  const change = useMutation({
+    mutationFn: (enabled: boolean) =>
+      Promise.all(
+        entry.servers
+          .filter((server) => server.enabled !== enabled)
+          .map((server) => patchMcpConnector(server.key, { enabled }))
+      ),
+    onMutate: () => setError(null),
+    onError: (cause) =>
+      setError(mcpErrorMessage(cause, `OpenAlgo could not switch ${entry.title}. Try again.`)),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: mcpQueryKeys.list() })
+    },
+  })
+  return { change, error }
+}
+
+type SignIn = ReturnType<typeof useMcpSignIn>
+type EntrySwitch = ReturnType<typeof useEntrySwitch>
+
+function MoreActions({
+  entry,
+  signIn,
+  actions,
+  switching,
+  onRemove,
+}: {
+  entry: ConnectorEntry
+  signIn: SignIn
+  actions: ServerActions
+  switching: EntrySwitch
+  onRemove: (() => void) | null
+}) {
+  const signedIn = entry.kind === 'custom' && entry.servers[0]?.oauth?.state === 'signed_in'
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" variant="outline" size="icon" aria-label="More actions">
+          <MoreHorizontal className="h-4 w-4" aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {entry.servers.length === 1 ? (
+          <DropdownMenuItem
+            disabled={actions.test.isPending}
+            onSelect={() => actions.test.mutate()}
+          >
+            Test again
+          </DropdownMenuItem>
+        ) : null}
+        {entry.servers.some((server) => server.enabled) ? (
+          <DropdownMenuItem
+            disabled={switching.change.isPending}
+            onSelect={() => switching.change.mutate(false)}
+          >
+            Turn off
+          </DropdownMenuItem>
+        ) : null}
+        {signedIn ? (
+          <DropdownMenuItem onSelect={() => signIn.signOut.mutate()}>Sign out</DropdownMenuItem>
+        ) : null}
+        {onRemove ? <DropdownMenuItem onSelect={onRemove}>Remove</DropdownMenuItem> : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+function PrimaryAction({
+  entry,
+  signIn,
+  switching,
+  onOpenTab,
+}: {
+  entry: ConnectorEntry
+  signIn: SignIn
+  switching: EntrySwitch
+  onOpenTab: (tab: Tab) => void
+}) {
+  const needs = entry.kind === 'custom' && entry.servers[0] ? signInNeeded(entry.servers[0]) : null
+  if (needs) {
+    return (
+      <Button
+        type="button"
+        size="sm"
+        disabled={signIn.start.isPending || signIn.flow?.state === 'waiting'}
+        onClick={() => signIn.start.mutate()}
+      >
+        {needs === 'expired' ? 'Reconnect' : 'Sign in'}
+      </Button>
+    )
+  }
+  if (entry.added) return null
+  const add = () => {
+    if (entry.servers.some(keyMissing)) onOpenTab('configuration')
+    else switching.change.mutate(true)
+  }
+  return (
+    <Button type="button" size="sm" disabled={switching.change.isPending} onClick={add}>
+      {switching.change.isPending ? 'Adding' : 'Add'}
+    </Button>
+  )
+}
+
 function Header({
   entry,
   signIn,
   actions,
+  onOpenTab,
 }: {
   entry: ConnectorEntry
-  signIn: ReturnType<typeof useMcpSignIn>
+  signIn: SignIn
   actions: ServerActions
+  onOpenTab: (tab: Tab) => void
 }) {
   const first = entry.servers[0] as McpConnector
   const custom = entry.kind === 'custom' ? first : null
   const [removing, setRemoving] = useState(false)
-  const needs = custom ? signInNeeded(custom) : null
-  const website = custom?.server_info?.website_url ?? entry.module?.homepage ?? null
+  const switching = useEntrySwitch(entry)
   return (
     <header className="space-y-3">
       <BackLink />
@@ -135,52 +254,31 @@ function Header({
           <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
             <span>{entry.subline}</span>
             {entry.reviewed ? <ReviewedBadge /> : null}
-            <ConnectorBadgeView badge={entryBadge(entry)} />
+            {entry.added ? <ConnectorBadgeView badge={entryBadge(entry)} /> : null}
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {needs ? (
-            <Button
-              type="button"
-              size="sm"
-              disabled={signIn.start.isPending || signIn.flow?.state === 'waiting'}
-              onClick={() => signIn.start.mutate()}
-            >
-              {needs === 'expired' ? 'Reconnect' : 'Sign in'}
-            </Button>
-          ) : null}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" variant="outline" size="icon" aria-label="More actions">
-                <MoreHorizontal className="h-4 w-4" aria-hidden />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {entry.servers.length === 1 ? (
-                <DropdownMenuItem onSelect={() => actions.test.mutate()}>
-                  Test connection
-                </DropdownMenuItem>
-              ) : null}
-              {website ? (
-                <DropdownMenuItem asChild>
-                  <a href={website} target="_blank" rel="noopener noreferrer">
-                    Open website
-                  </a>
-                </DropdownMenuItem>
-              ) : null}
-              {custom?.oauth?.state === 'signed_in' ? (
-                <DropdownMenuItem onSelect={() => signIn.signOut.mutate()}>
-                  Sign out
-                </DropdownMenuItem>
-              ) : null}
-              {custom ? (
-                <DropdownMenuItem onSelect={() => setRemoving(true)}>Remove</DropdownMenuItem>
-              ) : null}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <PrimaryAction
+            entry={entry}
+            signIn={signIn}
+            switching={switching}
+            onOpenTab={onOpenTab}
+          />
+          <MoreActions
+            entry={entry}
+            signIn={signIn}
+            actions={actions}
+            switching={switching}
+            onRemove={custom ? () => setRemoving(true) : null}
+          />
         </div>
       </div>
       <ServerOutcome actions={actions} />
+      {switching.error ? (
+        <p role="alert" className="text-sm text-destructive">
+          {switching.error}
+        </p>
+      ) : null}
       {custom ? <McpSignInProgress connector={custom} signIn={signIn} /> : null}
       {custom ? (
         <RemoveDialog connector={custom} open={removing} onOpenChange={setRemoving} />
@@ -195,22 +293,19 @@ function Loaded({ entry }: { entry: ConnectorEntry }) {
   const first = entry.servers[0] as McpConnector
   const actions = useServerActions(first)
   const signIn = useMcpSignIn(first, () => actions.test.mutate())
+  const openTab = (next: string) =>
+    setParams(next === 'overview' ? {} : { tab: next }, { replace: true })
   return (
     <div className="space-y-6">
-      <Header entry={entry} signIn={signIn} actions={actions} />
-      <Tabs
-        value={tab}
-        onValueChange={(next) =>
-          setParams(next === 'overview' ? {} : { tab: next }, { replace: true })
-        }
-      >
+      <Header entry={entry} signIn={signIn} actions={actions} onOpenTab={openTab} />
+      <Tabs value={tab} onValueChange={openTab}>
         <TabsList>
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="configuration">Configuration</TabsTrigger>
           <TabsTrigger value="permissions">Permissions</TabsTrigger>
         </TabsList>
         <TabsContent value="overview" className="pt-4">
-          <McpOverview entry={entry} />
+          <McpOverview entry={entry} signIn={signIn} />
         </TabsContent>
         <TabsContent value="configuration" className="pt-4">
           <McpConfiguration servers={entry.servers} signIn={signIn} />

@@ -143,7 +143,9 @@ function ToolRow({
         value={tool.permission}
         disabledReasons={tool.locked ? { allow: tool.locked } : {}}
         busy={busy}
-        onChange={onChange}
+        onChange={(next) => {
+          if (tool.own_permission !== null || next !== tool.permission) onChange(next)
+        }}
       />
     </li>
   )
@@ -270,9 +272,10 @@ function ServerPermissions({
       {heading ? <h3 className="text-sm font-medium">{heading}</h3> : null}
       <div className="flex items-center gap-3 rounded-lg border border-border px-4 py-3">
         <div className="min-w-0 flex-1">
-          <p className="text-sm">Default</p>
+          <p className="text-sm">Default for tools without their own setting</p>
           <p className="text-xs text-muted-foreground">
-            For every tool not set on its own, including tools the server adds later.
+            Applies to tools without their own setting below, including tools this connector adds
+            later.
           </p>
         </div>
         <PermissionChoice
@@ -313,8 +316,8 @@ function SignInFirst({
     <div className="space-y-3 rounded-lg border border-dashed border-border px-4 py-8 text-center">
       <p className="text-sm">
         {expired
-          ? `OpenAlgo lost access to ${connector.title}. Reconnect to see and set its tools.`
-          : `Sign in to ${connector.title} to see and set its tools.`}
+          ? `OpenAlgo lost access to ${connector.title}. Reconnect to load its tools. Until then the agent cannot use it.`
+          : "Sign in to load this connector's tools. Until then the agent cannot use it."}
       </p>
       <Button type="button" size="sm" disabled={signingIn} onClick={onSignIn}>
         {expired ? 'Reconnect' : 'Sign in'}

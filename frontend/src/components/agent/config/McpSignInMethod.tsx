@@ -1,5 +1,6 @@
+import { Info } from 'lucide-react'
 import { useId } from 'react'
-import type { McpAuthMethod, McpOwnClient } from '@/api/agentMcp'
+import type { McpAuthMethod } from '@/api/agentMcp'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -9,45 +10,32 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { McpHeaderRows, SecretInput } from './McpHeaderRows'
-import type { HeaderDraft } from './mcpHeaders'
+import {
+  CLIENT_LABEL,
+  METHOD_LABEL,
+  METHOD_TEXT,
+  type OAuthClientChoice,
+  type SignInDraft,
+} from './mcpSignInDraft'
 
-export const METHOD_LABEL: Record<McpAuthMethod, string> = {
-  oauth: 'Sign in (OAuth)',
-  header: 'API key or token in a header',
-  none: 'No sign-in',
-}
-
-export type OAuthClientChoice = 'register' | 'own'
-
-export const CLIENT_LABEL: Record<OAuthClientChoice, string> = {
-  register: 'OpenAlgo registers itself (DCR)',
-  own: 'Your own OAuth client',
-}
-
-/** The sign-in a form is about to save, before it is sent. */
-export interface SignInDraft {
-  method: McpAuthMethod
-  client: OAuthClientChoice
-  clientId: string
-  clientSecret: string
-  headers: HeaderDraft[]
-}
-
-/** The trader's own client to send, or undefined when OpenAlgo registers itself. */
-export function ownClientOf(draft: SignInDraft): McpOwnClient | undefined {
-  if (draft.method !== 'oauth' || draft.client !== 'own') return undefined
-  const secret = draft.clientSecret.trim()
-  return { id: draft.clientId.trim(), ...(secret ? { secret } : {}) }
-}
-
-/** Why the sign-in part of a form cannot be sent, or null. */
-export function signInDraftProblem(draft: SignInDraft): string | null {
-  if (draft.method === 'oauth' && draft.client === 'own' && !draft.clientId.trim())
-    return "Enter your OAuth client's ID, as the service shows it."
-  if (draft.method === 'header' && !draft.headers.some((row) => row.name.trim()))
-    return 'Add the header that carries the key, and its value.'
-  return null
+/** A small (i) that explains a field in a tooltip. */
+export function InfoTip({ text }: { text: string }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          aria-label={text}
+          className="inline-flex text-muted-foreground hover:text-foreground"
+        >
+          <Info className="h-3.5 w-3.5" aria-hidden />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-xs">{text}</TooltipContent>
+    </Tooltip>
+  )
 }
 
 /**
@@ -61,6 +49,8 @@ export function McpSignInMethodFields({
   host,
   registration,
   disabled,
+  showMethod = true,
+  detected,
 }: {
   draft: SignInDraft
   update: (patch: Partial<SignInDraft>) => void
@@ -69,6 +59,10 @@ export function McpSignInMethodFields({
   /** OpenAlgo can register itself with this server's sign-in. */
   registration: boolean
   disabled: boolean
+  /** False when the method was chosen elsewhere, as on the Configuration tab. */
+  showMethod?: boolean
+  /** The method the server asked for when OpenAlgo looked at it. */
+  detected?: McpAuthMethod
 }) {
   const methodId = useId()
   const clientId = useId()
@@ -76,35 +70,53 @@ export function McpSignInMethodFields({
   const secretId = useId()
   return (
     <div className="space-y-4">
-      <div className="space-y-1">
-        <Label htmlFor={methodId}>Sign-in method</Label>
-        <Select
-          value={draft.method}
-          disabled={disabled}
-          onValueChange={(value) => update({ method: value as McpAuthMethod })}
-        >
-          <SelectTrigger id={methodId} className="w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {(['oauth', 'header', 'none'] as const).map((method) => (
-              <SelectItem key={method} value={method}>
-                {METHOD_LABEL[method]}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {draft.method === 'oauth' && host ? (
-          <p className="text-xs text-muted-foreground">
-            You sign in at {host} in a new tab. OpenAlgo keeps the sign-in encrypted and renews it
-            on its own.
-          </p>
-        ) : null}
-      </div>
+      {showMethod ? (
+        <div className="space-y-1">
+          <div className="flex items-center gap-1">
+            <Label htmlFor={methodId}>Sign-in method</Label>
+            <InfoTip text="How OpenAlgo proves who it is to the server." />
+          </div>
+          <Select
+            value={draft.method}
+            disabled={disabled}
+            onValueChange={(value) => update({ method: value as McpAuthMethod })}
+          >
+            <SelectTrigger id={methodId} className="w-full">
+              <SelectValue>{METHOD_LABEL[draft.method]}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {(['oauth', 'header', 'none'] as const).map((method) => (
+                <SelectItem key={method} value={method} textValue={METHOD_LABEL[method]}>
+                  <span className="flex flex-col gap-0.5">
+                    <span className="flex items-center gap-2">
+                      {METHOD_LABEL[method]}
+                      {method === detected ? (
+                        <span className="rounded bg-muted px-1.5 text-[11px] text-muted-foreground">
+                          Detected
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className="text-xs text-muted-foreground">{METHOD_TEXT[method]}</span>
+                  </span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      ) : null}
+      {draft.method === 'oauth' && host ? (
+        <p className="text-xs text-muted-foreground">
+          You sign in at {host} in a new tab. OpenAlgo keeps the sign-in encrypted and renews it on
+          its own.
+        </p>
+      ) : null}
 
       {draft.method === 'oauth' ? (
         <div className="space-y-1">
-          <Label htmlFor={clientId}>OAuth client</Label>
+          <div className="flex items-center gap-1">
+            <Label htmlFor={clientId}>OAuth client</Label>
+            <InfoTip text="The app OpenAlgo signs in as: one it registers on its own, or one you created at the service." />
+          </div>
           <Select
             value={draft.client}
             disabled={disabled}

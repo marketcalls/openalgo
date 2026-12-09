@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router'
 import {
   type McpConnector,
   type McpConnectorCheck,
+  type McpModule,
   mcpErrorMessage,
   mcpQueryKeys,
   patchMcpConnector,
@@ -14,7 +15,16 @@ import { Switch } from '@/components/ui/switch'
 import { prefillComposerWhenOpen } from '@/lib/agent/composer'
 import { cn } from '@/lib/utils'
 import { CopyButton } from './CopyButton'
-import { type ConnectorEntry, connectionSentence, signInNeeded } from './mcpConnectors'
+import { McpSignInSection, type useMcpSignIn } from './McpSignIn'
+import {
+  authorizationText,
+  type ConnectorEntry,
+  connectionSentence,
+  notReadyReason,
+  signInNeeded,
+} from './mcpConnectors'
+
+type SignIn = ReturnType<typeof useMcpSignIn>
 
 const CATEGORY: Record<string, string> = {
   'market-data': 'Market data',
@@ -118,7 +128,15 @@ function testedWhen(connector: McpConnector): string | null {
 }
 
 /** One server's connection: its state, its last test, a Test button and its switch. */
-function ServerCard({ connector, titled }: { connector: McpConnector; titled: boolean }) {
+function ServerCard({
+  connector,
+  titled,
+  children,
+}: {
+  connector: McpConnector
+  titled: boolean
+  children?: ReactNode
+}) {
   const actions = useServerActions(connector)
   const tested = testedWhen(connector)
   return (
@@ -134,6 +152,7 @@ function ServerCard({ connector, titled }: { connector: McpConnector; titled: bo
         </div>
         <ServerSwitch connector={connector} actions={actions} />
       </div>
+      {children}
       <Button
         type="button"
         size="sm"
@@ -170,90 +189,127 @@ function ExternalLink({ href, children }: { href: string; children: ReactNode })
   )
 }
 
+function hostsOf(entry: ConnectorEntry): string[] {
+  const hosts = entry.module?.hosts.length
+    ? entry.module.hosts
+    : entry.servers.map((server) => server.host)
+  return [...new Set(hosts.filter(Boolean))]
+}
+
+function ModuleFacts({ module, reviewed }: { module: McpModule; reviewed: boolean }) {
+  return (
+    <>
+      <SideRow label="Developer">{module.vendor || module.name}</SideRow>
+      <SideRow label="From">
+        {reviewed ? 'Bundled with OpenAlgo, reviewed by OpenAlgo' : 'Bundled with OpenAlgo'}
+      </SideRow>
+      {module.category ? (
+        <SideRow label="Category">{CATEGORY[module.category] ?? module.category}</SideRow>
+      ) : null}
+      {module.version ? <SideRow label="Version">{module.version}</SideRow> : null}
+      {module.homepage ? (
+        <SideRow label="Website">
+          <ExternalLink href={module.homepage}>{new URL(module.homepage).hostname}</ExternalLink>
+        </SideRow>
+      ) : null}
+      {module.terms_url ? (
+        <SideRow label="Terms">
+          <ExternalLink href={module.terms_url}>Terms of use</ExternalLink>
+        </SideRow>
+      ) : null}
+      {module.privacy_url ? (
+        <SideRow label="Privacy">
+          <ExternalLink href={module.privacy_url}>Privacy policy</ExternalLink>
+        </SideRow>
+      ) : null}
+      {module.data_disclaimer ? (
+        <SideRow label="About the data">{module.data_disclaimer}</SideRow>
+      ) : null}
+      {module.has_logo && module.logo_notice ? (
+        <SideRow label="Logo">{module.logo_notice}</SideRow>
+      ) : null}
+    </>
+  )
+}
+
+function CustomFacts({ connector }: { connector: McpConnector }) {
+  const info = connector.server_info
+  return (
+    <>
+      <SideRow label="From">Added by you, Custom</SideRow>
+      {info?.name || info?.title ? (
+        <SideRow label="The server calls itself">{info.title || info.name}</SideRow>
+      ) : null}
+      {info?.version ? <SideRow label="Version">{info.version}</SideRow> : null}
+      {info?.website_url ? (
+        <SideRow label="Website">
+          <ExternalLink href={info.website_url}>
+            {info.website_host ?? info.website_url}
+          </ExternalLink>
+        </SideRow>
+      ) : null}
+    </>
+  )
+}
+
 function SideColumn({ entry }: { entry: ConnectorEntry }) {
-  const module = entry.module
   const custom = entry.kind === 'custom' ? entry.servers[0] : undefined
-  const info = custom?.server_info
   return (
     <dl className="space-y-3 rounded-lg border border-border px-4 py-3">
-      {module ? (
-        <>
-          <SideRow label="By">{module.vendor || module.name}</SideRow>
-          {entry.reviewed ? <SideRow label="Review">Reviewed by OpenAlgo</SideRow> : null}
-          {module.category ? (
-            <SideRow label="Category">{CATEGORY[module.category] ?? module.category}</SideRow>
-          ) : null}
-          {module.version ? <SideRow label="Version">{module.version}</SideRow> : null}
-          {module.homepage ? (
-            <SideRow label="Website">
-              <ExternalLink href={module.homepage}>
-                {new URL(module.homepage).hostname}
-              </ExternalLink>
-            </SideRow>
-          ) : null}
-          {module.terms_url ? (
-            <SideRow label="Terms">
-              <ExternalLink href={module.terms_url}>Terms of use</ExternalLink>
-            </SideRow>
-          ) : null}
-          {module.privacy_url ? (
-            <SideRow label="Privacy">
-              <ExternalLink href={module.privacy_url}>Privacy policy</ExternalLink>
-            </SideRow>
-          ) : null}
-          {module.data_disclaimer ? (
-            <SideRow label="About the data">{module.data_disclaimer}</SideRow>
-          ) : null}
-          {module.has_logo && module.logo_notice ? (
-            <SideRow label="Logo">{module.logo_notice}</SideRow>
-          ) : null}
-        </>
-      ) : null}
-      {custom ? (
-        <>
-          <SideRow label="Added by">You</SideRow>
-          <SideRow label="Host">
-            <span className="font-mono text-xs">{custom.host}</span>
-          </SideRow>
-          {info?.name || info?.title ? (
-            <SideRow label="The server calls itself">{info.title || info.name}</SideRow>
-          ) : null}
-          {info?.version ? <SideRow label="Server version">{info.version}</SideRow> : null}
-          {info?.website_url ? (
-            <SideRow label="Website">
-              <ExternalLink href={info.website_url}>
-                {info.website_host ?? info.website_url}
-              </ExternalLink>
-            </SideRow>
-          ) : null}
-        </>
-      ) : null}
+      {entry.module ? <ModuleFacts module={entry.module} reviewed={entry.reviewed} /> : null}
+      {custom ? <CustomFacts connector={custom} /> : null}
+      <SideRow label="Safety and access">
+        {hostsOf(entry).map((host) => (
+          <span key={host} className="block">
+            Can send data to <span className="font-mono text-xs">{host}</span>
+          </span>
+        ))}
+      </SideRow>
+      <SideRow label="Authorization">{authorizationText(entry.servers)}</SideRow>
     </dl>
   )
 }
 
-function ConnectorAddress({ servers }: { servers: McpConnector[] }) {
-  const addresses = servers.filter((server) => server.url)
-  if (addresses.length === 0) return null
+function ConnectorAddress({ entry }: { entry: ConnectorEntry }) {
+  const custom = entry.kind === 'custom' ? entry.servers[0] : undefined
+  if (custom?.url) {
+    return (
+      <section className="space-y-2">
+        <h3 className="text-sm font-medium">Connector URL</h3>
+        <div className="flex flex-wrap items-center gap-2">
+          <code className="min-w-0 flex-1 rounded-md bg-muted px-2 py-1.5 font-mono text-xs break-all">
+            {custom.url}
+          </code>
+          <CopyButton text={custom.url} label="Copy" />
+        </div>
+      </section>
+    )
+  }
+  const hosts = hostsOf(entry)
+  if (hosts.length === 0) return null
   return (
     <section className="space-y-2">
-      <h3 className="text-sm font-medium">
-        {addresses.length > 1 ? 'Connector URLs' : 'Connector URL'}
-      </h3>
-      {addresses.map((server) => (
-        <div key={server.key} className="flex flex-wrap items-center gap-2">
-          <code className="min-w-0 flex-1 rounded-md bg-muted px-2 py-1.5 font-mono text-xs break-all">
-            {server.url}
-          </code>
-          <CopyButton text={server.url} label="Copy" />
-        </div>
-      ))}
+      <h3 className="text-sm font-medium">Connects to</h3>
+      <ul className="space-y-1">
+        {hosts.map((host) => (
+          <li key={host} className="font-mono text-xs">
+            {host}
+          </li>
+        ))}
+      </ul>
     </section>
   )
 }
 
+/** For a custom server: how it signs in, with Sign in, Reconnect or Sign out. */
+function ConnectionAuth({ connector, signIn }: { connector: McpConnector; signIn: SignIn }) {
+  if (connector.oauth && connector.oauth.state !== 'none')
+    return <McpSignInSection connector={connector} signIn={signIn} />
+  return <p className="text-xs text-muted-foreground">{authorizationText([connector])}.</p>
+}
+
 /** The Overview tab: what the connector is, how it is connected, and a way to try it. */
-export function McpOverview({ entry }: { entry: ConnectorEntry }) {
+export function McpOverview({ entry, signIn }: { entry: ConnectorEntry; signIn: SignIn }) {
   const navigate = useNavigate()
   const module = entry.module
   const custom = entry.kind === 'custom' ? entry.servers[0] : undefined
@@ -263,9 +319,9 @@ export function McpOverview({ entry }: { entry: ConnectorEntry }) {
     custom?.server_info?.description ||
     entry.servers[0]?.description ||
     ''
-  const usable = entry.servers.some((server) => server.enabled && !signInNeeded(server))
+  const notReady = notReadyReason(entry)
   const tryInChat = () => {
-    prefillComposerWhenOpen(`Using ${entry.title}, `)
+    prefillComposerWhenOpen(`What can you do with ${entry.title}?`)
     navigate('/agent')
   }
 
@@ -290,21 +346,29 @@ export function McpOverview({ entry }: { entry: ConnectorEntry }) {
             {entry.servers.length > 1 ? 'Built-in servers' : 'Connection'}
           </h3>
           {entry.servers.map((server) => (
-            <ServerCard key={server.key} connector={server} titled={entry.servers.length > 1} />
+            <ServerCard key={server.key} connector={server} titled={entry.servers.length > 1}>
+              {entry.kind === 'custom' ? (
+                <ConnectionAuth connector={server} signIn={signIn} />
+              ) : null}
+            </ServerCard>
           ))}
         </section>
-        <ConnectorAddress servers={entry.servers} />
-        <div className="space-y-1">
-          <Button type="button" size="sm" variant="outline" disabled={!usable} onClick={tryInChat}>
+        <ConnectorAddress entry={entry} />
+        <section className="space-y-1">
+          <h3 className="text-sm font-medium">Try it</h3>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={notReady !== null}
+            onClick={tryInChat}
+          >
             Try in chat
           </Button>
-          {usable ? null : (
-            <p className="text-xs text-muted-foreground">
-              Switch it on{entry.kind === 'custom' ? ' and sign in, if it asks,' : ''} to try it in
-              chat.
-            </p>
-          )}
-        </div>
+          <p className="text-xs text-muted-foreground">
+            {notReady ?? 'Opens a new chat with a question about it, not sent.'}
+          </p>
+        </section>
       </div>
       <SideColumn entry={entry} />
     </div>
