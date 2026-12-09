@@ -117,11 +117,12 @@ fix, live in [docs/releases](releases/).
   sign-in only when the server itself refuses a request, and never for a
   connector you saved with a key or token header such as `X-Api-Key` or
   `Authorization`.
-- **Not yet covered:** a server that only signs in apps registered with it in
-  advance, or that identifies apps by a client ID metadata document, is
-  refused with a sentence saying so; add its token as a header instead. The
-  sign-in returns to the address in `HOST_SERVER` (or to OpenAlgo on this
-  computer), so open OpenAlgo at that address before pressing Sign in.
+- **Not yet covered:** a server that identifies apps by a client ID metadata
+  document is refused with a sentence saying so; add its token as a header
+  instead. A server that only signs in apps registered with it in advance
+  takes your own OAuth client, created at the service. The sign-in returns to
+  the address in `HOST_SERVER` (or to OpenAlgo on this computer), so open
+  OpenAlgo at that address before pressing Sign in.
 
 ### Agent: WhatsApp, Telegram and routines answer on the model you last picked
 
