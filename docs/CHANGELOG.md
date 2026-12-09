@@ -8,6 +8,29 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: replies on WhatsApp and Telegram read well on a phone
+
+- **Tables no longer arrive as rows of pipes.** On WhatsApp, a table narrow
+  enough for one line of a phone (32 characters) comes as an aligned table in
+  a monospace block, with numbers lined up on the right. A wider table, such
+  as quotes for several symbols or your positions, comes as one block per row:
+  the symbol in bold, then one `Header: value` line each. A two-column table
+  such as your funds becomes `Label: value` lines, its header kept above them
+  when it says something, such as the currency. No value is ever cut short,
+  and a long reply is split between rows, never inside one.
+- **Markdown shows as WhatsApp formatting.** Bold, headings, italics, strike
+  and code use WhatsApp's own marks instead of showing `**` and `#`; a link
+  shows as its text and its address.
+- **Telegram replies stay plain text,** now without markdown marks, and with
+  every table laid out as lines, since Telegram's font does not line columns
+  up.
+- **Bot reports** on your alert channels show a bot's answer the same way, as
+  plain lines, instead of a table squeezed onto one line. A long answer stops
+  between rows and says the rest is in the chat.
+- **Not changed:** a call waiting on your approval is still sent exactly as
+  written, so you approve what you read. The Agent page's inbox still shows
+  each answer on one line.
+
 ### Zerodha: modifying an order to MARKET or SL-M is no longer refused
 
 - **A modify that makes an order MARKET or SL-M now reaches Kite.** Kite

@@ -34,8 +34,10 @@ Alerts in analyze (sandbox) mode are sent too, marked
 
 A bot report is the same news as the line it leaves in the Agent's inbox: the
 bot's name, whether it came from a routine, a watch or a check-back, what it
-was asked, and its answer (up to 600 characters) or why it could not start. It
-has no mode banner, as it is not an order. Telegram sends it to the trader's
+was asked, and its answer or why it could not start. The answer comes as plain
+text with its tables as lines rather than rows of pipes, up to 600 characters
+cut between rows, ending with "The rest of the answer is in the chat in
+OpenAlgo." when it is longer. It has no mode banner, as it is not an order. Telegram sends it to the trader's
 own linked account, and WhatsApp to the paired device when the trader is its
 owner. A channel whose groups were saved before Bot reports existed (a Slack
 or Discord webhook included) keeps them: tick Bot reports on `/alerts` to add
