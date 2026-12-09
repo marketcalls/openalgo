@@ -25,6 +25,8 @@ from services.nifty_options_config import (
     read_config,
     validate_config,
 )
+from services.nifty_options_lock import LOCK_FILE as RUNNER_LOCK_FILE
+from services.nifty_options_lock import probe as probe_runner_lock
 from services.nifty_options_state import (
     CMD_CLOSE,
     CMD_CLOSED,
@@ -85,7 +87,17 @@ def _reap_locked() -> None:
 def _is_running() -> bool:
     with PROCESS_LOCK:
         _reap_locked()
-        return _PROCESS is not None
+        if _PROCESS is not None:
+            return True
+    return probe_runner_lock()[0]
+
+
+def _lock_started_at() -> str | None:
+    """When the runner holding the lock claimed it, for an adopted run."""
+    try:
+        return datetime.fromtimestamp(RUNNER_LOCK_FILE.stat().st_mtime, tz=IST).isoformat()
+    except OSError:
+        return None
 
 
 def list_logs(limit: int = 20) -> list[dict[str, Any]]:
@@ -154,8 +166,21 @@ def status() -> dict[str, Any]:
         log_name = _LOG_FILE.name if _LOG_FILE is not None else None
         busy = _STARTING or _STOPPING or _CLOSING
 
+    # A runner started before this server (or by one that has since crashed)
+    # holds the lock but has no Popen here. It is still running: saying it is
+    # not is how the Start button used to spawn a second copy.
+    adopted = False
+    if not running:
+        held, lock_pid = probe_runner_lock()
+        if held:
+            adopted = True
+            running = True
+            pid = lock_pid
+            started_at = _lock_started_at()
+
     return {
         "running": running,
+        "adopted": adopted,
         "busy": busy,
         "pid": pid,
         "started_at": started_at,
@@ -179,6 +204,12 @@ def start(user_id: str) -> tuple[bool, dict[str, Any], int]:
             return False, {"status": "error", "message": "Nifty Two Options is already running."}, 409
         if _STARTING or _STOPPING or _CLOSING:
             return False, {"status": "error", "message": "Nifty Two Options is busy transitioning."}, 409
+        # A runner started before this server is not in _PROCESS. The lock is
+        # the only thing that knows about it, and it outranks any remembered pid.
+        held, lock_pid = probe_runner_lock()
+        if held:
+            where = f" (pid {lock_pid})" if lock_pid else ""
+            return False, {"status": "error", "message": f"Nifty Two Options is already running{where}."}, 409
         _STARTING = True
 
     try:
@@ -213,6 +244,28 @@ def start(user_id: str) -> tuple[bool, dict[str, Any], int]:
             )
         finally:
             log_handle.close()
+
+        # The runner claims the lock at its first line. A copy that loses the
+        # race exits with code 3 within milliseconds, so check before telling
+        # the page a start succeeded.
+        deadline = monotonic() + 1.5
+        while monotonic() < deadline and proc.poll() is None:
+            sleep(0.05)
+        if proc.poll() is not None:
+            if proc.returncode == 3:
+                return (
+                    False,
+                    {"status": "error", "message": "Another Nifty Two Options runner is already running."},
+                    409,
+                )
+            return (
+                False,
+                {
+                    "status": "error",
+                    "message": f"The runner exited at startup (code {proc.returncode}). See {log_path.name}.",
+                },
+                500,
+            )
 
         with PROCESS_LOCK:
             _PROCESS = proc
@@ -249,19 +302,72 @@ def _terminate_proc(proc: subprocess.Popen, wait_sec: float = 10.0) -> bool:
     return proc.poll() is not None
 
 
+def _terminate_pid(pid: int | None, wait_sec: float = 10.0) -> bool:
+    """Stop a runner this server did not start, and wait for its lock to go.
+
+    The pid comes from the lock's holder, not from a remembered number, so it
+    is the process to stop. ``SIGTERM`` is TerminateProcess on Windows and the
+    graceful signal the runner already handles elsewhere.
+    """
+    if not pid:
+        return False
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError:
+        pass
+    deadline = monotonic() + wait_sec
+    while monotonic() < deadline:
+        if not probe_runner_lock()[0]:
+            return True
+        sleep(0.1)
+    return not probe_runner_lock()[0]
+
+
 def pause() -> tuple[bool, dict[str, Any], int]:
     global _PROCESS, _STARTED_AT, _LOG_FILE, _STOPPING
     with PROCESS_LOCK:
         _reap_locked()
         if _CLOSING:
             return False, {"status": "error", "message": "Stop & flatten is currently in progress."}, 409
-        if _PROCESS is None:
-            return True, {"status": "success", "message": "Already stopped."}, 200
         proc = _PROCESS
+        adopted_pid = None
+        if proc is None:
+            held, adopted_pid = probe_runner_lock()
+            if not held:
+                return True, {"status": "success", "message": "Already stopped."}, 200
         _STOPPING = True
 
     try:
+        if proc is None:
+            if not adopted_pid:
+                return (
+                    False,
+                    {
+                        "status": "error",
+                        "message": "A runner is holding the lock but recorded no pid. Stop it from the operating system.",
+                    },
+                    500,
+                )
+            if not _terminate_pid(adopted_pid, wait_sec=10.0):
+                return (
+                    False,
+                    {"status": "error", "message": "The runner did not stop. Check the process."},
+                    500,
+                )
+            return (
+                True,
+                {
+                    "status": "success",
+                    "message": "Paused the runner started before this server. Any open option leg was left untouched.",
+                },
+                200,
+            )
         _terminate_proc(proc, wait_sec=10.0)
+        # The Popen handle can be a launcher whose real interpreter is a child;
+        # the lock names whoever is still alive after the handle is gone.
+        held, leftover = probe_runner_lock()
+        if held:
+            _terminate_pid(leftover, wait_sec=5.0)
         with PROCESS_LOCK:
             _PROCESS = None
             _STARTED_AT = None
@@ -276,24 +382,36 @@ def stop_and_close() -> tuple[bool, dict[str, Any], int]:
     global _PROCESS, _STARTED_AT, _LOG_FILE, _CLOSING
     with PROCESS_LOCK:
         _reap_locked()
-        if _PROCESS is None:
-            return True, {"status": "success", "message": "Runner is already stopped."}, 200
+        proc = _PROCESS
+        adopted_pid = None
+        if proc is None:
+            held, adopted_pid = probe_runner_lock()
+            if not held:
+                return True, {"status": "success", "message": "Runner is already stopped."}, 200
         if _CLOSING or _STOPPING:
             return False, {"status": "error", "message": "Already stopping."}, 409
-        proc = _PROCESS
         _CLOSING = True
 
     try:
         ask_command(CMD_CLOSE)
         deadline = monotonic() + 25.0
         while monotonic() < deadline:
-            if proc.poll() is not None:
+            if proc is not None:
+                if proc.poll() is not None:
+                    break
+            elif not probe_runner_lock()[0]:
                 break
             sleep(0.2)
 
         confirmed = read_command() == CMD_CLOSED
-        if proc.poll() is None:
-            _terminate_proc(proc, wait_sec=5.0)
+        if proc is not None:
+            if proc.poll() is None:
+                _terminate_proc(proc, wait_sec=5.0)
+            held, leftover = probe_runner_lock()
+            if held:
+                _terminate_pid(leftover, wait_sec=5.0)
+        elif probe_runner_lock()[0]:
+            _terminate_pid(adopted_pid, wait_sec=5.0)
         clear_command()
 
         with PROCESS_LOCK:

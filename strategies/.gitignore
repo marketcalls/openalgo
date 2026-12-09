@@ -23,6 +23,9 @@ openscript_runner_config.json
 nifty_options_config.json
 nifty_options_state.json
 nifty_options_commands.json
+# The single-instance lock the runner holds for its lifetime. It is a runtime
+# name, not a trader's choice, but it is just as much not part of the repo.
+nifty_options_runner.lock
 
 # Where the test suite keeps its copies of the four above, so a suite run on a
 # machine with live strategies cannot touch a trader's own.

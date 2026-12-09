@@ -44,6 +44,15 @@ from services.nifty_options_config import (  # noqa: E402
     read_config,
     validate_config,
 )
+from services.nifty_options_lock import (
+    claim as claim_runner_lock,
+)
+from services.nifty_options_lock import (
+    probe as probe_runner_lock,
+)
+from services.nifty_options_lock import (
+    release as release_runner_lock,
+)
 from services.nifty_options_state import (  # noqa: E402
     CMD_CLOSE,
     CMD_CLOSED,
@@ -1128,6 +1137,27 @@ def collect_closed_bars(
 
 
 def main() -> int:
+    """One runner at a time, whichever server started it.
+
+    The lock is taken before the configuration is even read, so a second copy
+    refuses in milliseconds and the service's start can tell the difference
+    between "started" and "another one already is".
+    """
+    if claim_runner_lock() is None:
+        held, other = probe_runner_lock()
+        if not held:
+            say("The runner lock could not be taken; the strategies folder is not writable.")
+            return 3
+        where = f" (pid {other})" if other else ""
+        say(f"Another Nifty Two Options runner is already running{where}; this one will stop.")
+        return 3
+    try:
+        return run()
+    finally:
+        release_runner_lock()
+
+
+def run() -> int:
     cfg = read_config()
     valid, err = validate_config(cfg)
     if err or valid is None:
