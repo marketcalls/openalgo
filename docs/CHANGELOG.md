@@ -8,6 +8,18 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: a scheduled routine can trade on its own
+
+- **Turn on "May trade on its own"** for a scheduled routine on its bot's
+  Routines page, once it may offer orders. Its scheduled runs then place,
+  change and cancel orders without waiting for you, up to 10 order calls a run.
+- **Your risk limits still apply**, the agent's trading switch still has to be
+  on, every order is in the audit log under the routine, and order alerts reach
+  you as usual.
+- **Everything else still asks you**: a connector action, a run you start with
+  Run now, and any webhook or event routine. Changing the routine's task or
+  schedule from a chat turns trading on its own off until you turn it back on.
+
 ### Agent connectors: slow tools are waited for and never sent twice
 
 - **A tool call is sent once.** A connector tool may generate an image, save a

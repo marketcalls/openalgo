@@ -202,6 +202,43 @@ describe('RoutinesPage', () => {
     await waitFor(() => expect(screen.queryByRole('form')).toBeNull())
   })
 
+  it('offers trading on its own only to a scheduled routine that may offer orders', async () => {
+    renderPage('builtin')
+    expect(await screen.findByText(/Tasks Desk does on a schedule/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Add a routine' }))
+    const form = screen.getByRole('form', { name: 'New routine' })
+    const alone = () => within(form).queryByRole('switch', { name: 'May trade on its own' })
+    expect(alone()).toBeNull()
+
+    await userEvent.type(within(form).getByLabelText('Name'), 'Open buy')
+    await userEvent.type(within(form).getByLabelText('What to do each run'), 'Buy SBIN')
+    await userEvent.click(within(form).getByRole('switch', { name: 'May offer orders' }))
+    await userEvent.click(alone() as HTMLElement)
+    expect(within(form).getByText('Run now still asks you to approve each one')).toBeInTheDocument()
+    await userEvent.click(within(form).getByRole('button', { name: 'From a webhook' }))
+    expect(alone()).toBeNull()
+    await userEvent.click(within(form).getByRole('button', { name: 'On a schedule' }))
+    await userEvent.click(within(form).getByRole('button', { name: 'Add routine' }))
+
+    await waitFor(() => expect(server.created).toHaveLength(1))
+    expect(server.created[0][1].options).toEqual({
+      web_search: true,
+      trading_enabled: true,
+      may_trade: true,
+    })
+  })
+
+  it('says in the list which routine trades on its own', async () => {
+    server.routines = [
+      routine(3, { options: { web_search: true, trading_enabled: true, may_trade: true } }),
+    ]
+    renderPage()
+
+    expect(
+      await screen.findByText('Weekdays at 09:20 IST, on trading days. Trades on its own')
+    ).toBeInTheDocument()
+  })
+
   it("keeps the form open with the server's reason when it refuses", async () => {
     server.refuse = 'That time has passed: choose one ahead.'
     renderPage()
