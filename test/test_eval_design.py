@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
 
 from evals.common.registry import discover
 from evals.common.thresholds import load
-from evals.design import judge, score, suite
+from evals.design import gaps, judge, score, standard, suite
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = json.loads((ROOT / "evals" / "design" / "cases.json").read_text(encoding="utf-8"))
@@ -23,29 +25,32 @@ REVIEW_CASES = json.loads(
 CASE = {case["id"]: case for case in CASES}
 
 
-def tally(count=0, key_count=0, routes=(), key_routes=(), examples=()):
+def violation(
+    rule="layout.scroll",
+    route="/positions",
+    owners=("Badge", "Positions"),
+    files=("src/components/ui/badge.tsx", "src/pages/Positions.tsx"),
+    detail="wide",
+    theme="light",
+    state="loaded",
+    key=True,
+    widths=(360,),
+):
     return {
-        "count": count,
-        "keyCount": key_count,
-        "routes": list(routes),
-        "keyRoutes": list(key_routes),
-        "examples": list(examples),
-    }
-
-
-def example(route="/positions", sel="th", detail="wide", theme="light", state="loaded"):
-    return {
+        "rule": rule,
+        "key": key,
         "route": route,
         "theme": theme,
         "state": state,
-        "sel": sel,
+        "sel": "td > span",
+        "owners": list(owners),
+        "files": list(files),
         "detail": detail,
-        "widths": [360],
+        "widths": list(widths),
     }
 
 
-def results(**rules):
-    empty = {case["rule"]: tally() for case in CASES if "rule" in case}
+def results():
     return {
         "renders": {
             "planned": 4,
@@ -57,8 +62,8 @@ def results(**rules):
             "unmocked": [{"endpoint": "GET /api/x", "routes": ["/faq"]}],
             "blocked": ["ws://127.0.0.1:9"],
             "ms": {"total": 4000, "max": 1500, "mean": 1000},
+            "pinnedFonts": True,
         },
-        "rules": {**empty, **rules},
         "axe": [],
         "visual": [],
         "shots": {"/positions light loaded": ["positions--light--loaded--390.jpg"]},
@@ -75,40 +80,63 @@ def results(**rules):
     }
 
 
+RULES = standard.rule_texts(
+    "## Spacing and layout\n\n### Grid\n\n"
+    "- **[layout.scroll]** The page never scrolls sideways at any width. A wide table scrolls.\n"
+)
+
+
+def scored(case_id, flat=(), found=None, known=frozenset(), full=True):
+    run = score.Run(
+        results=found or results(),
+        flat=list(flat),
+        rules=RULES,
+        known_gaps=known,
+        full=full,
+        shots_prefix="evidence/design/shots",
+    )
+    (case,) = score.score(run, [CASE[case_id]])
+    return case
+
+
 class TestScore:
-    def test_a_gate_fails_on_any_violation_and_names_one_with_its_screenshot(self):
-        found = results(
-            **{"layout.scroll": tally(2, 1, ["/positions", "/faq"], ["/positions"], [example()])}
-        )
-        (case,) = score.score(found, [CASE["layout.scroll"]], shots_prefix="evidence/design/shots")
+    def test_a_rule_case_names_the_page_the_component_its_file_and_the_rule(self):
+        flat = [
+            violation(widths=(360, 390)),
+            violation(theme="dark", widths=(768,)),
+            violation(route="/faq", owners=(), files=(), key=False),
+        ]
+        case = scored("layout.scroll", flat)
         assert not case.passed
         assert case.misses == [
-            "2 violations on 2 pages, such as /positions light loaded at 360: th: wide"
+            "3 violations on 2 pages. The rule, DESIGN.md, Spacing and layout > Grid: "
+            "The page never scrolls sideways at any width.",
+            "Change /positions: Badge (src/components/ui/badge.tsx) in Positions "
+            "(src/pages/Positions.tsx), 2 times (dark, light, loaded, at 360 to 768px): wide",
+            "Change /faq: element td > span, 1 time (light, loaded, at 360px): wide",
         ]
         assert case.artifacts == ["evidence/design/shots/positions--light--loaded--390.jpg"]
         assert case.issues == [1507]
-        assert {m.name: m.value for m in case.measurements} == {"violations": 2.0, "pages": 2.0}
+        assert {m.name: m.value for m in case.measurements} == {"violations": 3.0, "pages": 2.0}
 
-    def test_a_gate_with_nothing_found_passes(self):
-        (case,) = score.score(results(), [CASE["contrast.text"]], shots_prefix="x")
+    def test_a_rule_case_with_nothing_found_passes(self):
+        case = scored("contrast.text", [violation()])
         assert case.passed and case.misses == []
 
-    def test_a_ratchet_passes_and_carries_its_count_for_the_threshold(self):
-        found = results(**{"space.scale": tally(40, 3, ["/a"], ["/positions"], [example()])})
-        (case,) = score.score(found, [CASE["space.scale"]], shots_prefix="x")
-        assert case.passed
-        assert case.measurements[0].value == 40
+    def test_a_case_without_a_design_md_sentence_quotes_its_own_why(self):
+        case = scored("optionchain.mirror", [violation(rule="optionchain.mirror")])
+        assert CASE["optionchain.mirror"]["why"] in case.misses[0]
 
     def test_a_key_page_rule_counts_key_pages_only(self):
-        examples = [example(route="/faq"), example(route="/positions")]
-        found = results(
-            **{"state.designed": tally(5, 2, ["/faq", "/positions"], ["/positions"], examples)}
-        )
-        (case,) = score.score(found, [CASE["state.designed"]], shots_prefix="x")
-        assert case.measurements[0].value == 2
+        flat = [
+            violation(rule="state.designed", route="/faq", key=False),
+            violation(rule="state.designed"),
+        ]
+        case = scored("state.designed", flat)
+        assert case.measurements[0].value == 1
         assert "/faq" not in case.evidence
 
-    def test_axe_counts_every_node_on_the_key_pages(self):
+    def test_axe_counts_each_finding_on_the_key_pages(self):
         found = results()
         found["axe"] = [
             {
@@ -125,30 +153,35 @@ class TestScore:
                 ],
             }
         ]
-        (case,) = score.score(found, [CASE["a11y.axe"]], shots_prefix="x")
+        case = scored("a11y.axe", found=found)
         assert not case.passed
-        assert case.measurements[0].value == 4
-        assert "button-name (critical)" in case.evidence
+        assert case.measurements[0].value == 1
+        assert "button-name (critical) on 4 elements" in case.evidence
 
     def test_coverage_names_redirects_and_unmocked_reads_and_fails_on_an_unfinished_render(self):
         found = results()
-        (case,) = score.score(found, [CASE["suite.coverage"]], shots_prefix="x")
+        case = scored("suite.coverage", found=found)
         assert case.passed
         assert "redirected: /leverage -> /dashboard" in case.evidence
         assert "unmocked: GET /api/x (/faq)" in case.evidence
         found["renders"]["unfinished"] = ["faq--dark--loaded"]
-        (case,) = score.score(found, [CASE["suite.coverage"]], shots_prefix="x")
-        assert not case.passed
+        assert not scored("suite.coverage", found=found).passed
 
-    def test_a_crash_fails_its_case(self):
+    def test_coverage_fails_when_a_page_was_laid_out_in_system_fonts(self):
+        found = results()
+        found["renders"]["pinnedFonts"] = False
+        case = scored("suite.coverage", found=found)
+        assert not case.passed and "pinned DejaVu" in case.misses[0]
+
+    def test_a_crash_fails_its_case_with_the_message(self):
         found = results()
         found["renders"]["boundaries"] = ["/sandbox"]
         found["renders"]["pageErrors"] = [
             {"route": "sandbox--light--loaded", "message": "error boundary: x is undefined"}
         ]
-        (case,) = score.score(found, [CASE["render.crash"]], shots_prefix="x")
+        case = scored("render.crash", found=found)
         assert not case.passed
-        assert "sandbox--light--loaded: error boundary: x is undefined" in case.evidence
+        assert "error boundary: x is undefined" in case.misses[0]
 
     def test_visual_reports_each_page_and_fails_without_a_baseline(self):
         found = results()
@@ -161,17 +194,108 @@ class TestScore:
             },
             {"route": "/login", "baseline": "login--light--loaded--1440.png", "status": "missing"},
         ]
-        (case,) = score.score(found, [CASE["visual-regression"]], shots_prefix="x")
+        case = scored("visual-regression", found=found)
         assert not case.passed
         assert case.measurements[0].name == "positions--light--loaded--1440.pixel_diff"
-        assert case.misses == ["login--light--loaded--1440 has no approved baseline"]
+        assert case.misses[0].startswith("login--light--loaded--1440 has no approved baseline")
 
     def test_the_static_audit_becomes_one_case_of_counts(self):
-        (case,) = score.score(results(), [CASE["static-audit"]], shots_prefix="x")
+        case = scored("static-audit")
         names = {m.name: m.value for m in case.measurements}
         assert case.passed
         assert names["colour-only-pnl"] == 3
         assert names["pages-missing-retry"] == 91
+
+
+class TestGaps:
+    KNOWN = frozenset({("layout.scroll", "/positions", "Badge")})
+
+    def test_a_gap_main_already_has_passes(self):
+        case = scored("new-gaps", [violation(), violation(theme="dark")], known=self.KNOWN)
+        assert case.passed
+        assert {m.name: m.value for m in case.measurements}["open_gaps"] == 1
+
+    def test_a_component_newly_breaking_a_rule_on_a_page_fails_with_where_and_the_rule(self):
+        flat = [
+            violation(),
+            violation(
+                owners=("StatCard", "Positions"),
+                files=("src/pages/Positions.tsx", "src/pages/Positions.tsx"),
+                detail="spills",
+            ),
+        ]
+        case = scored("new-gaps", flat, known=self.KNOWN)
+        assert not case.passed
+        assert case.misses == [
+            "layout.scroll is now broken on /positions by StatCard (src/pages/Positions.tsx) "
+            "in Positions (src/pages/Positions.tsx): spills. The rule, DESIGN.md, Spacing and layout > Grid: "
+            "The page never scrolls sideways at any width."
+        ]
+
+    def test_a_closed_gap_is_reported_so_the_list_can_shrink(self):
+        case = scored("new-gaps", [], known=self.KNOWN)
+        assert case.passed
+        assert {m.name: m.value for m in case.measurements}["closed_gaps"] == 1
+        assert "record the gaps again" in case.evidence
+
+    def test_a_partial_run_closes_nothing(self):
+        case = scored("new-gaps", [], known=self.KNOWN, full=False)
+        assert {m.name: m.value for m in case.measurements}["closed_gaps"] == 0
+
+    def test_without_a_recorded_list_the_case_fails_and_says_how_to_record_one(self):
+        case = scored("new-gaps", [violation()], known=None)
+        assert not case.passed and "python -m evals.design.gaps" in case.misses[0]
+
+    def test_the_ledger_round_trips_and_charges_axe_to_its_rule(self):
+        found = {("layout.scroll", "/positions", "Badge"), ("a11y.axe", "/login", "axe label")}
+        raw = gaps.ledger(found, reason="recorded from main", today=date(2026, 12, 9))
+        assert raw["gaps"]["layout.scroll"] == {"/positions": ["Badge"]}
+        assert gaps.parse(raw) == found
+        axe = gaps.axe_flat(
+            {
+                "axe": [
+                    {
+                        "route": "/login",
+                        "theme": "light",
+                        "findings": [
+                            {
+                                "id": "label",
+                                "impact": "critical",
+                                "help": "h",
+                                "nodes": 1,
+                                "targets": ["#a"],
+                            }
+                        ],
+                    }
+                ]
+            }
+        )
+        assert gaps.gap(axe[0]) == ("a11y.axe", "/login", "axe label")
+
+    def test_the_committed_list_covers_rules_the_suite_measures(self):
+        known = gaps.load()
+        assert known, "evals/design/gaps.json is missing or empty"
+        rules = {case["rule"] for case in CASES if "rule" in case}
+        assert {rule for rule, _, _ in known} <= rules
+
+
+class TestStandard:
+    def test_a_rule_is_quoted_from_its_definition_not_a_mention(self):
+        text = (
+            "## Intro\n\nNames such as **[type.min]** are rule names.\n\n"
+            "## Typography\n\n### Scale\n\n- **[type.min]** Nothing renders below 12px.\n"
+            "- Three sizes: 16px, 20px and 24px. **[icon.size]**\n"
+        )
+        rules = standard.rule_texts(text)
+        assert (
+            rules["type.min"].quote() == "DESIGN.md, Typography > Scale: Nothing renders below 12px"
+        )
+        assert rules["icon.size"].text == "Three sizes: 16px, 20px and 24px"
+
+    def test_every_rule_case_but_the_option_chain_has_a_sentence_in_design_md(self):
+        rules = standard.load_rules()
+        missing = {case["rule"] for case in CASES if "rule" in case and case["rule"] not in rules}
+        assert missing == {"optionchain.mirror"}
 
 
 class TestCatalogue:
@@ -193,10 +317,19 @@ class TestCatalogue:
 
     def test_each_gate_failing_today_is_a_known_failure_with_its_issue(self):
         thresholds = load("design")
-        gates = {case["id"] for case in CASES if case["kind"] in ("gate", "coverage")}
+        gates = {case["id"] for case in CASES if case["kind"] in ("gate", "coverage", "crash")}
         for known in thresholds.known_failures:
             assert known.id in gates or known.id == "visual-regression", known.id
             assert known.issue.strip()
+
+    def test_a_known_failure_names_the_page_the_component_and_the_rule(self):
+        for known in load("design").known_failures:
+            case = CASE[known.id]
+            if "rule" not in case:
+                continue
+            assert f"[{case['rule']}]" in known.reason, known.id
+            assert re.search(r"Worst: /", known.reason), known.id
+            assert "src/" in known.reason or case["rule"] == "a11y.axe", known.id
 
     def test_both_suites_are_registered(self):
         specs = {spec.name: spec for spec in discover(ROOT / "evals")}

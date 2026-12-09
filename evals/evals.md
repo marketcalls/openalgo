@@ -351,22 +351,91 @@ Intended targets, from Playwright and Vitest in `frontend/` (run with `run_npx`)
 
 ## Area: design
 
-Intended targets, against the design system spec:
+What it proves: every page follows [DESIGN.md](../DESIGN.md) in both themes
+at six widths (360, 390, 768, 1024, 1440 and 1920px), its key pages show each
+data state as designed, and a pull request cannot add a design gap that main
+does not already have.
 
-- Design system conformance: tokens, type scale, spacing grid, radii, shadows.
-- Layout integrity at six widths and both themes.
-- Contrast.
-- Interaction states.
-- Touch targets.
-- Trading data rules: tabular numbers, P&L colour plus sign, Indian grouping.
-- Component consistency across pages.
-- Designed empty, loading and error states.
-- Motion.
-- Visual regression.
-- An opt-in judged review of screenshots against a pinned rubric.
+| suite | tier | what it checks |
+|---|---|---|
+| `design` | hermetic | the built app, every route against a fake backend, measured in Chromium against each DESIGN.md rule |
+| `design-review` | live | opt-in: a model scores the key pages' screenshots against the pinned rubric, 3 runs per page and theme |
 
-Each case may list its screenshots, with the violations drawn on, as
-artifacts; the scorecard links them.
+How it runs: `evals/design/suite.py` builds the frontend into
+`frontend/design-eval/.build` (unminified, so components keep their names),
+serves it on a free loopback port and renders every route through Playwright
+(`frontend/design-eval/run/`). Every request goes to the fake backend in
+`frontend/design-eval/fixtures/` or is refused: no other host, no live
+OpenAlgo, no broker. Pages are laid out in pinned DejaVu faces, so a count
+means the same on Windows and on the Linux CI runner. Each element is charged
+to the React components that rendered it and their source files, read from
+the fiber React keeps on every DOM node. The rules themselves are pure
+functions in `frontend/design-eval/measure/` with their own unit tests
+(`npm run design:test`).
+
+### Cases
+
+| case | kind | bug class | issues |
+|---|---|---|---|
+| one per DESIGN.md rule: `layout.scroll`, `layout.overflow`, `layout.overlap`, `layout.align`, `contrast.text`, `contrast.non-text`, `focus.visible`, `target.min`, `target.touch`, `number.tabular`, `number.align`, `pnl.sign`, `motion.reduced`, `motion.duration`, `colour.token`, `radius.scale`, `shadow.scale`, `layer.scale`, `type.family`, `type.min`, `type.scale`, `type.sizes-per-view`, `type.weight`, `type.leading`, `type.measure`, `space.scale`, `icon.size`, `component.signature`, `action.primary` | gate, every page | design-consistency-gap | #427 #874 #1275 #1480 #1507 #1908 #2327 #2432 |
+| `state.designed`, `density.rows`, `a11y.axe`, `optionchain.mirror` | gate, key pages | design-consistency-gap | #888 #891 #1005 #2532 |
+| `new-gaps` | gate on the gaps list | design-consistency-gap | all nine of the class |
+| `render.crash` | gate | | |
+| `suite.coverage` | coverage | | |
+| `visual-regression` | budget per baseline | design-consistency-gap | all nine of the class |
+| `static-audit` | counts | design-consistency-gap | #874 #891 #1908 |
+
+A rule case fails at its first violation. Its message counts the violations
+and pages, quotes the rule from DESIGN.md and names the worst places, as a
+reviewer would write them: `Change /positions: Badge
+(src/components/ui/badge.tsx) in Positions (src/pages/Positions.tsx), 65 times
+(dark, light, loaded, at 360 to 1920px): "NFO" 2.62:1, needs 4.5:1`.
+
+The key pages are /login, /dashboard, /positions, /orderbook, /tradebook,
+/holdings, /optionchain, /trading, /agent, /tools and /flow; the six that read
+account data also render empty, loading and error.
+The visual baselines are /login, /dashboard, /positions, /orderbook and
+/optionchain at 1440, 768 and 390px in both themes
+(`frontend/design-eval/baselines/`), compared as 4px block means so font
+smoothing on another system does not count.
+
+### Known failures and gaps
+
+Every rule broken on main today is a known failure in
+`evals/thresholds/design.json`, its reason naming the worst pages, the
+components and the rule, with a date to fix it by. A known failure cannot see
+a new break of its own rule, so two more checks hold the line:
+
+- **`new-gaps`** fails when a component breaks a rule on a page where
+  `evals/design/gaps.json` does not list it, and names the component, its
+  file and the rule. The list is recorded from a full run with
+  `python -m evals.design.gaps` and only shrinks.
+- **The `*.violations` ratchets** hold each rule's count at the baseline.
+
+### Thresholds
+
+| threshold | kind | value | reason |
+|---|---|---|---|
+| every case passes, known failures aside | gate (not hard) | 100 percent | a design gap costs a trader time and trust, not money |
+| accessibility, trading data and layout counts | ratchet | target 0 by 2027-03-31 | contrast, focus, targets, axe, motion, numbers, P&L, states and layout first |
+| token, type, spacing, icon and component counts | ratchet | target 0 by 2027-06-30 | the rest of DESIGN.md |
+| `new-gaps.open_gaps` | ratchet | target 0 by 2027-06-30 | the gaps list only shrinks |
+| `static-audit.*` | ratchet | target 0 by 2027-06-30 | the source counts of docs/design/ui-audit.md |
+| `suite.coverage.unmocked_endpoints` | ratchet | target 0 | a page reading an endpoint with no fixture is measured half empty |
+| `visual-regression.*.pixel_diff` | budget | at most 0.05 under ci, 0.005 under local | a moved, resized or recoloured element on a key page |
+
+### Running it
+
+```bash
+uv run python -m evals --area design --profile ci     # what CI runs
+cd frontend && npm run design:test                    # the rules' unit tests
+DESIGN_EVAL_ONLY=positions npm run design:eval        # a few pages, from frontend/
+```
+
+CI runs it in the `design-eval` job on ubuntu-24.04 with Chromium and
+`fonts-dejavu-core`, and uploads the report. The judged review never runs in
+CI. The `design-loop` skill (`.claude/skills/design-loop/SKILL.md`) is the
+fix loop that uses it.
 
 ## Release checklist
 

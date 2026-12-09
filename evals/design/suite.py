@@ -18,8 +18,11 @@ from pathlib import Path
 
 from evals.common.context import SuiteContext
 from evals.common.node import FRONTEND, NodeUnavailable, run_npx
-from evals.common.results import Measurement, SuiteResult
-from evals.design.score import score
+from evals.common.results import SuiteResult
+from evals.design.gaps import load as load_gaps
+from evals.design.gaps import read_flat
+from evals.design.score import Run, score
+from evals.design.standard import load_rules
 
 DESIGN_EVAL = FRONTEND / "design-eval"
 BUILD = DESIGN_EVAL / ".build"
@@ -80,7 +83,17 @@ def _build(ctx: SuiteContext) -> str | None:
         return None
     ctx.say("building the frontend into design-eval/.build")
     finished = run_npx(
-        ["vite", "build", "--outDir", "design-eval/.build", "--emptyOutDir", "--logLevel", "warn"],
+        [
+            "vite",
+            "build",
+            "--outDir",
+            "design-eval/.build",
+            "--emptyOutDir",
+            "--minify",
+            "false",
+            "--logLevel",
+            "warn",
+        ],
         report=BUILD / "index.html",
         log=ctx.root / "build.log",
         timeout_s=BUILD_TIMEOUT_S,
@@ -115,12 +128,14 @@ def run(ctx: SuiteContext) -> SuiteResult:
             ),
         )
     out = ctx.root / "design-run"
+    scope = ctx.option("scope", "all") or "all"
+    known = load_gaps()
     shots = ctx.evidence_dir / "shots"
     env = {
         **os.environ,
         "DESIGN_EVAL_OUT": str(out),
         "DESIGN_EVAL_SHOTS_DIR": str(shots),
-        "DESIGN_EVAL_SCOPE": ctx.option("scope", "all") or "all",
+        "DESIGN_EVAL_SCOPE": scope,
         "DESIGN_EVAL_SHOTS": ctx.option("shots", "key") or "key",
         "DESIGN_EVAL_FONT_DIR": str(fonts),
     }
@@ -145,11 +160,17 @@ def run(ctx: SuiteContext) -> SuiteResult:
     if violations.exists():
         shutil.copyfile(violations, ctx.evidence_dir / "violations.jsonl")
 
-    shots_prefix = Path(results_path).parent.joinpath("shots").as_posix()
-    cases = score(results, ctx.cases, shots_prefix=shots_prefix)
+    run_seen = Run(
+        results=results,
+        flat=read_flat(violations),
+        rules=load_rules(),
+        known_gaps=None if known is None else frozenset(known),
+        full=scope == "all",
+        shots_prefix=Path(results_path).parent.joinpath("shots").as_posix(),
+    )
+    cases = score(run_seen, ctx.cases)
     for case in cases:
         case.evidence_path = results_path
-    renders = results["renders"]
     notes = []
     if finished.returncode != 0:
         notes.append(f"playwright exited {finished.returncode}: see playwright.log")
@@ -158,10 +179,6 @@ def run(ctx: SuiteContext) -> SuiteResult:
         area=ctx.area,
         tier=ctx.tier,
         cases=cases,
-        metrics=[
-            Measurement("renders", float(renders["planned"]), "renders"),
-            Measurement("render_seconds_mean", renders["ms"]["mean"] / 1000.0, "s"),
-        ],
         seconds=time.monotonic() - started,
         notes=notes,
     )

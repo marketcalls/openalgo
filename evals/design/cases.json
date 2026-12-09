@@ -147,7 +147,7 @@
  },
  {
   "id": "colour.token",
-  "kind": "ratchet",
+  "kind": "gate",
   "rule": "colour.token",
   "scope": "all",
   "class": "design-consistency-gap",
@@ -156,7 +156,7 @@
  },
  {
   "id": "radius.scale",
-  "kind": "ratchet",
+  "kind": "gate",
   "rule": "radius.scale",
   "scope": "all",
   "class": "design-consistency-gap",
@@ -165,7 +165,7 @@
  },
  {
   "id": "shadow.scale",
-  "kind": "ratchet",
+  "kind": "gate",
   "rule": "shadow.scale",
   "scope": "all",
   "class": "design-consistency-gap",
@@ -174,7 +174,7 @@
  },
  {
   "id": "layer.scale",
-  "kind": "ratchet",
+  "kind": "gate",
   "rule": "layer.scale",
   "scope": "all",
   "class": "design-consistency-gap",
@@ -183,7 +183,7 @@
  },
  {
   "id": "type.family",
-  "kind": "ratchet",
+  "kind": "gate",
   "rule": "type.family",
   "scope": "all",
   "class": "design-consistency-gap",
@@ -192,7 +192,7 @@
  },
  {
   "id": "type.min",
-  "kind": "ratchet",
+  "kind": "gate",
   "rule": "type.min",
   "scope": "all",
   "class": "design-consistency-gap",
@@ -201,7 +201,7 @@
  },
  {
   "id": "type.scale",
-  "kind": "ratchet",
+  "kind": "gate",
   "rule": "type.scale",
   "scope": "all",
   "class": "design-consistency-gap",
@@ -210,7 +210,7 @@
  },
  {
   "id": "type.sizes-per-view",
-  "kind": "ratchet",
+  "kind": "gate",
   "rule": "type.sizes-per-view",
   "scope": "all",
   "class": "design-consistency-gap",
@@ -219,7 +219,7 @@
  },
  {
   "id": "type.weight",
-  "kind": "ratchet",
+  "kind": "gate",
   "rule": "type.weight",
   "scope": "all",
   "class": "design-consistency-gap",
@@ -228,7 +228,7 @@
  },
  {
   "id": "type.leading",
-  "kind": "ratchet",
+  "kind": "gate",
   "rule": "type.leading",
   "scope": "all",
   "class": "design-consistency-gap",
@@ -237,7 +237,7 @@
  },
  {
   "id": "type.measure",
-  "kind": "ratchet",
+  "kind": "gate",
   "rule": "type.measure",
   "scope": "all",
   "class": "design-consistency-gap",
@@ -246,7 +246,7 @@
  },
  {
   "id": "number.align",
-  "kind": "ratchet",
+  "kind": "gate",
   "rule": "number.align",
   "scope": "all",
   "class": "design-consistency-gap",
@@ -255,7 +255,7 @@
  },
  {
   "id": "space.scale",
-  "kind": "ratchet",
+  "kind": "gate",
   "rule": "space.scale",
   "scope": "all",
   "class": "design-consistency-gap",
@@ -264,7 +264,7 @@
  },
  {
   "id": "icon.size",
-  "kind": "ratchet",
+  "kind": "gate",
   "rule": "icon.size",
   "scope": "all",
   "class": "design-consistency-gap",
@@ -273,7 +273,7 @@
  },
  {
   "id": "layout.align",
-  "kind": "ratchet",
+  "kind": "gate",
   "rule": "layout.align",
   "scope": "all",
   "class": "design-consistency-gap",
@@ -284,7 +284,7 @@
  },
  {
   "id": "density.rows",
-  "kind": "ratchet",
+  "kind": "gate",
   "rule": "density.rows",
   "scope": "key",
   "class": "design-consistency-gap",
@@ -293,7 +293,7 @@
  },
  {
   "id": "component.signature",
-  "kind": "ratchet",
+  "kind": "gate",
   "rule": "component.signature",
   "scope": "all",
   "class": "design-consistency-gap",
@@ -304,7 +304,7 @@
  },
  {
   "id": "action.primary",
-  "kind": "ratchet",
+  "kind": "gate",
   "rule": "action.primary",
   "scope": "all",
   "class": "design-consistency-gap",
@@ -313,7 +313,7 @@
  },
  {
   "id": "motion.duration",
-  "kind": "ratchet",
+  "kind": "gate",
   "rule": "motion.duration",
   "scope": "all",
   "class": "design-consistency-gap",
@@ -321,8 +321,26 @@
   "why": "Transitions and one-off animations last 100 to 300ms; continuous indicators are exempt."
  },
  {
+  "id": "new-gaps",
+  "kind": "gaps",
+  "scope": "all",
+  "class": "design-consistency-gap",
+  "issues": [
+   427,
+   874,
+   1057,
+   1275,
+   1480,
+   1507,
+   2327,
+   2432,
+   2532
+  ],
+  "why": "No pull request breaks a DESIGN.md rule in a component on a page where main does not already break it; the gaps main has are listed in evals/design/gaps.json and only shrink."
+ },
+ {
   "id": "render.crash",
-  "kind": "gate",
+  "kind": "crash",
   "scope": "all",
   "class": "design-consistency-gap",
   "issues": [],

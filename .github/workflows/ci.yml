@@ -145,6 +145,7 @@ jobs:
             test/test_agent_chatgpt_wiring.py \
             test/test_agent_litellm_tokenizers.py \
             test/test_eval_trading.py \
+            test/test_eval_design.py \
             test/test_evals_framework.py \
             test/test_chatgpt_sign_in_tool.py \
             test/test_agent_litellm_import_race.py \
@@ -473,6 +474,7 @@ jobs:
           test/test_agent_chatgpt_wiring.py
           test/test_agent_litellm_tokenizers.py
           test/test_eval_trading.py
+          test/test_eval_design.py
           test/test_evals_framework.py
           test/test_chatgpt_sign_in_tool.py
           test/test_migrate_chatgpt_plan_sign_in.py
@@ -723,6 +725,39 @@ jobs:
         with:
           name: playwright-report
           path: frontend/playwright-report/
+          retention-days: 7
+
+  # The design suite: every page in both themes at six widths, against DESIGN.md.
+  # Pinned to 24.04 for the same Playwright 1.58 reason as frontend-e2e.
+  design-eval:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          python-version: "3.12"
+      - run: uv sync
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          check-latest: true
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - name: The DejaVu faces every page is laid out in
+        run: sudo apt-get install -y --no-install-recommends fonts-dejavu-core
+      - name: Design suite
+        run: uv run python -m evals --area design --profile ci --out design-report
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: design-report
+          path: design-report/
           retention-days: 7
 
   # Security scanning

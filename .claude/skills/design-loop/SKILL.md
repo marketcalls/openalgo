@@ -34,22 +34,34 @@ draws outlined screenshots for every page instead of the key pages only.
 
 ## 2. Read the results
 
-- The scorecard: each rule is one case. A gate case fails at its first
-  violation; a ratchet case carries its count and fails only when the count
-  rose above the committed baseline.
+- The scorecard: each DESIGN.md rule is one gate case. Its failure says how
+  many violations on how many pages, quotes the rule from DESIGN.md, and names
+  the worst places: the page, the component that broke the rule there, its
+  file and the page component it sits in, for example
+  `Change /positions: Badge (src/components/ui/badge.tsx) in Positions
+  (src/pages/Positions.tsx), 65 times (...): "NFO" 2.62:1, needs 4.5:1`.
+- Gates that fail on main are listed under `known_failures` in
+  `evals/thresholds/design.json`, so they do not fail the run; their counts
+  are held by the `*.violations` ratchets, which may only fall.
+- `new-gaps`: the case a pull request trips. It fails when a component breaks
+  a rule on a page where `evals/design/gaps.json` does not already list it,
+  and names the component, its file and the rule.
 - `evidence/design/results.json`: per rule, the count, the pages and up to 25
-  examples (route, theme, state, widths, selector, detail).
-- `evidence/design/violations.jsonl`: every violation, one per line.
+  examples; `evidence/design/violations.jsonl`: every violation, one per line,
+  with its owners and their files.
 - `evidence/design/shots/`: the key pages with each violation outlined and
   labelled by rule, and `shots/gallery/` with clean full-page pictures of the
   key pages in both themes for the release review.
 
 ## 3. Fix, worst first
 
-1. Gates: no sideways scroll, nothing cut, clipped or overlapping, contrast,
-   visible focus, target sizes, tabular figures, P&L sign and token, designed
-   states on the key pages, reduced motion, axe on the key pages.
-2. Then the ratchets with the largest counts.
+1. `new-gaps` and any gate that is not a known failure: these fail the pull
+   request.
+2. Known failures, accessibility and trading data first: sideways scroll,
+   clipped or overlapping text, contrast, visible focus, target sizes,
+   tabular figures, P&L sign and token, designed states on the key pages,
+   reduced motion, axe.
+3. Then the rules with the largest counts.
 
 Fix in this order, so one change lands everywhere: the tokens in
 `frontend/src/index.css`, then the shared components in
@@ -64,13 +76,17 @@ loosening `standard.json` without a matching change to DESIGN.md.
 
 - A gate case that now passes: remove it from `known_failures` in
   `evals/thresholds/design.json` in the same change.
-- A ratchet that fell: record the new counts with
-  `uv run python -m evals --suite design --update-baseline --reason "<what fell and why>"`.
-- A page that changed on purpose: approve its new screenshot with
+- Counts that fell: record them with
+  `uv run python -m evals --suite design --update-baseline --reason "<what fell and why>"`,
+  and record the gaps from the same run, so a closed gap cannot come back:
+  `uv run python -m evals.design.gaps <report>/evidence/design/violations.jsonl --results <report>/evidence/design/results.json --reason "<what closed>"`.
+- A page that changed on purpose: approve its new baselines with
   `DESIGN_EVAL_ONLY=<route> DESIGN_EVAL_UPDATE_BASELINES=1 npm run design:eval`
-  from `frontend/`, look at the picture, and commit it with the reason.
-- Never raise a ratchet, a budget or a date without a written reason in the
-  threshold entry.
+  from `frontend/`. Each baseline is the viewport at 1440, 768 and 390px in
+  both themes, shrunk to 4px blocks so font smoothing on another system does
+  not count; look at every picture, then commit them with the reason.
+- Never raise a ratchet, a budget or a date, or add a gap to `gaps.json`,
+  without a written reason.
 
 ## 5. The judged review
 
