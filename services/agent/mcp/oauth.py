@@ -158,8 +158,8 @@ _NONE = "none"
 
 NOT_OAUTH = "This server does not offer an OAuth sign-in. Add its token as a header instead."
 NO_REGISTRATION = (
-    "This server only signs in apps registered with it in advance, so OpenAlgo cannot sign "
-    "in to it. Add its token as a header instead."
+    "This server only signs in apps registered with it in advance. Use your own OAuth client, "
+    "created at the service, or add its token as a header instead."
 )
 NO_REGISTRATION_CIMD = (
     "This server signs in apps by a published client ID. Choose OpenAlgo's client (CIMD), which "
