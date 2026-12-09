@@ -414,6 +414,31 @@ class TestStaging:
         session.remove()
 
 
+class TestChildWorld:
+    def test_a_child_keeps_the_parents_ports_and_reads_no_env_file(self, tmp_path):
+        script = (
+            "import json, os, sys\n"
+            "from pathlib import Path\n"
+            "from evals.common.world import enter_child_world\n"
+            "guard = enter_child_world(Path(sys.argv[1]))\n"
+            "import dotenv\n"
+            "print(json.dumps({'port': os.environ['ZMQ_PORT'], 'dotenv': dotenv.load_dotenv(),"
+            " 'guarded': guard is not None}))\n"
+        )
+        env = {**os.environ, "ZMQ_PORT": "41234"}
+        finished = subprocess.run(
+            [sys.executable, "-c", script, str(tmp_path)],
+            cwd=Path(__file__).resolve().parents[1],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=True,
+        )
+        seen = json.loads(finished.stdout.strip().splitlines()[-1])
+        assert seen == {"port": "41234", "dotenv": False, "guarded": True}
+
+
 class TestNodeReports:
     def test_a_playwright_report_becomes_cases_with_measurements_and_artifacts(self):
         report = {
