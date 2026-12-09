@@ -28,9 +28,12 @@ ROOT = Path(__file__).resolve().parents[1]
 def finish(owner: str | None, args: Any) -> tuple[int, str]:
     """Come back with ``args``, and confirm on the check page when it is shown."""
     returned = oauth.callback(owner, args)
-    if returned.flow_id:
+    if not returned.flow_id:
+        return returned.status, returned.text
+    try:
         return oauth.confirm(owner, returned.flow_id)
-    return returned.status, returned.text
+    except oauth.SignInError as ended:
+        return ended.status, str(ended)
 
 
 def _load(name: str, path: Path) -> Any:
@@ -368,7 +371,7 @@ def test_keeps_no_tokens_when_the_sign_in_ends_while_its_code_is_spent(db, endin
             oauth.cancel(KEY, started["flow_id"], ALICE)
         gate.set()
         worker.join(10)
-        assert answer == [(409, oauth.INVALID_OR_EXPIRED)]
+        assert answer == [(404, oauth.INVALID_OR_EXPIRED)]
         assert server.counts["token"] == 1
         assert oauth.auth_state(KEY, server.url) != oauth.STATE_SIGNED_IN
         _wait_for(lambda: server.counts["revoke"] == 1)

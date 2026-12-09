@@ -39,6 +39,15 @@ fix, live in [docs/releases](releases/).
 - **One last check before a sign-in counts.** After you sign in at the
   service, OpenAlgo shows which OpenAlgo account, connector and sign-in
   provider it is about to link, and links them only when you press Connect.
+- **Your own OAuth client stays with its service.** OpenAlgo remembers which
+  service your OAuth client was created at. If the connector later signs in
+  somewhere else, OpenAlgo asks you to enter a client for that service instead
+  of sending your client's secret there. A connector that signs in with OAuth
+  takes no key header: switch it to API key on its Configuration tab instead.
+- **A new address is checked as a sign-in is.** Looking at an address and
+  testing a connector before it is saved connect without a proxy or a
+  redirect, by the address that was checked, and never to a link-local,
+  multicast or reserved address such as a cloud metadata service.
 - **A sign-in that stops working says so.** The connector is marked Sign-in
   expired with a Reconnect button. When the agent needs a connector that is
   not signed in, the chat shows a card to sign in from there, and an

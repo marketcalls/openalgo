@@ -1854,10 +1854,12 @@ def mcp_sign_out(key: str) -> ResponseReturnValue:
     return _ok({"data": data})
 
 
-def _sign_in_page(body: str, status: int, *, html: bool = True) -> Response:
+def _sign_in_page(
+    body: str, status: int, *, html: bool = True, referrer: str = "no-referrer"
+) -> Response:
     response = Response(body, status=status, mimetype="text/html" if html else "text/plain")
     response.headers["Cache-Control"] = "no-store"
-    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Referrer-Policy"] = referrer
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     return response
@@ -1938,7 +1940,7 @@ def mcp_sign_in_check(flow_id: str) -> Response:
                 action=f"{oauth.CHECK_PATH}/{flow_id}",
                 csrf_token=_csrf_token_value(),
             )
-            return _sign_in_page(page, 200)
+            return _sign_in_page(page, 200, referrer=sign_in_page.CHECK_REFERRER_POLICY)
         status, text = oauth.confirm(owner, flow_id)
     except oauth.SignInError:
         page = sign_in_page.outcome_page(

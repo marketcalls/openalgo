@@ -1001,6 +1001,10 @@ class TestPermissions:
         before = listing(client)["acme"]
         assert before["default_permission"] == "ask"
         assert {tool["name"]: tool["permission"] for tool in before["tools"]} == kept
+        unconverted = known_connector("acme")
+        assert unconverted.needs_approval("save_note") is True
+        assert unconverted.needs_approval("a_tool_the_server_adds_later") is True
+        assert unconverted.needs_approval("search_notes") is not bool(ticked)
 
         assert "acme" in store.convert_legacy_permissions(agent_db.engine)
         registry.invalidate()

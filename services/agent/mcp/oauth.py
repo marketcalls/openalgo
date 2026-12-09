@@ -137,6 +137,9 @@ ENDED = "expired"
 UNREACHABLE = "unreachable"
 
 FLOW_LIFETIME_S = 300.0
+
+#: How long a finished sign-in's outcome is kept for the page that polls it.
+FINISHED_KEPT_S = 300.0
 REFRESH_MARGIN_S = 120.0
 REFUSED_RENEW_S = 60.0
 LOCK_WAIT_S = 15.0
@@ -265,7 +268,15 @@ def _own(client: OwnClient, meta: AuthMetadata) -> _Client:
     )
 
 
-def _saved_own_client(key: str, url: str) -> OwnClient | None:
+@dataclass(frozen=True)
+class _SavedClient:
+    """The trader's own client saved for a connector, and the service it was created at."""
+
+    client: OwnClient
+    issuer: str | None
+
+
+def _saved_own_client(key: str, url: str) -> _SavedClient | None:
     """The trader's own client saved for this connector, which a new sign-in uses again."""
     try:
         record = oauth_store.load(key, url)
@@ -273,7 +284,35 @@ def _saved_own_client(key: str, url: str) -> OwnClient | None:
         return None
     if record is None or not record.own_client or not record.client_id:
         return None
-    return OwnClient(id=record.client_id, secret=record.client_secret)
+    return _SavedClient(OwnClient(id=record.client_id, secret=record.client_secret), record.issuer)
+
+
+def _host_of(url: str | None) -> str:
+    try:
+        return urlsplit(url or "").hostname or ""
+    except ValueError:
+        return ""
+
+
+def _same_issuer(a: str | None, b: str | None) -> bool:
+    return bool(a) and bool(b) and str(a).rstrip("/") == str(b).rstrip("/")
+
+
+def _refuse_moved_client(saved: _SavedClient, meta: AuthMetadata) -> None:
+    """Security invariant: a saved client's secret goes only to the service it was created at."""
+    if _same_issuer(saved.issuer, meta.issuer):
+        return
+    now = _host_of(meta.issuer)
+    if saved.issuer:
+        raise SignInError(
+            f"Your OAuth client was created at {_host_of(saved.issuer)}, but this connector now "
+            f"signs in at {now}. Enter your OAuth client for {now} on its Configuration tab, then "
+            "sign in again."
+        )
+    raise SignInError(
+        f"This connector signs in at {now}. Enter your OAuth client again on its Configuration "
+        "tab, then sign in again."
+    )
 
 
 @dataclass
@@ -294,6 +333,7 @@ class _Flow:
     consumed: bool = False
     title: str = ""
     returned: Mapping[str, Sequence[str]] | None = field(default=None, repr=False)
+    finished_at: float | None = None
 
     def status(self) -> dict[str, Any]:
         return {
@@ -559,6 +599,13 @@ def _expire_locked(now: float) -> None:
     for flow in _flows.values():
         if flow.phase == WAITING and not flow.consumed and now >= flow.expires_at:
             _finish_locked(flow, EXPIRED, "Sign-in expired. Start again.")
+    done = [
+        key
+        for key, flow in _flows.items()
+        if flow.finished_at is not None and now >= flow.finished_at + FINISHED_KEPT_S
+    ]
+    for key in done:
+        del _flows[key]
 
 
 def _finish_locked(flow: _Flow, phase: str, message: str | None = None) -> None:
@@ -567,6 +614,9 @@ def _finish_locked(flow: _Flow, phase: str, message: str | None = None) -> None:
     flow.phase = phase
     flow.authorization_url = None
     flow.message = message
+    flow.returned = None
+    flow.verifier = ""
+    flow.finished_at = _now()
 
 
 def start(
@@ -615,9 +665,9 @@ def start(
         _starting[key] = starting
         if current is not None:
             _finish_locked(current, CANCELLED, "Sign-in cancelled.")
-    own = client if client is not None or client_document else _saved_own_client(key, url)
+    saved = None if client is not None or client_document else _saved_own_client(key, url)
     try:
-        return _begin(key, url, starting, origin, own, client_document, title or key)
+        return _begin(key, url, starting, origin, client, saved, client_document, title or key)
     finally:
         with _lock:
             if _starting.get(key) is starting:
@@ -641,7 +691,8 @@ def _begin(
     url: str,
     starting: _Starting,
     origin: str,
-    own: OwnClient | None,
+    given: OwnClient | None,
+    saved: _SavedClient | None,
     client_document: str | None,
     title: str,
 ) -> dict[str, Any]:
@@ -650,6 +701,9 @@ def _begin(
         raise SignInError(NOT_OAUTH)
     if not meta.browser:
         raise SignInError(NOT_BROWSER)
+    if saved is not None:
+        _refuse_moved_client(saved, meta)
+    own = given if given is not None else (saved.client if saved is not None else None)
     redirect_uri = f"{origin}{CALLBACK_PATH}"
     client = _client_for(meta, own, client_document, redirect_uri)
     state = secrets.token_urlsafe(32)
@@ -868,15 +922,15 @@ def confirm(owner: str | None, flow_id: str) -> tuple[int, str]:
 
     Raises:
         SignInError: There is no such sign-in for this session, or it ended
-            before the trader confirmed (404).
+            or was spent before this confirmation took it (404).
     """
     with _lock:
         flow = _returned_flow_locked(owner, flow_id)
         args = flow.returned or {}
     try:
         failure = _accept(flow, args)
-    except SignInError as exc:
-        return exc.status, INVALID_OR_EXPIRED
+    except SignInError:
+        raise SignInError(INVALID_OR_EXPIRED, 404) from None
     if failure:
         return 400, f"{failure} You can close this tab."
     return 200, SIGNED_IN_PAGE
@@ -894,6 +948,7 @@ def _accept(flow: _Flow, args: Mapping[str, Sequence[str]]) -> str | None:
                 "This sign-in answer does not belong to the current sign-in. Start again.", 400
             )
         flow.consumed = True
+        flow.returned = None
     failure: str | None = NOT_COMPLETED
     discarded = False
     try:
@@ -1012,7 +1067,13 @@ def auth_state(key: str, url: str) -> str:
 
 
 def require_sign_in(
-    key: str, url: str, client: OwnClient | None = None, *, client_document: bool = False
+    key: str,
+    url: str,
+    client: OwnClient | None = None,
+    *,
+    client_document: bool = False,
+    issuer: str | None = None,
+    token_endpoint: str | None = None,
 ) -> None:
     """Note that the server wants a sign-in this connector does not hold. Never touches one it holds.
 
@@ -1021,6 +1082,9 @@ def require_sign_in(
         url: Its saved address.
         client: The trader's own OAuth client, kept for the sign-in.
         client_document: Sign in as OpenAlgo's published client.
+        issuer: The authorization server ``client`` was created at, as
+            discovery named it now; a sign-in uses the client only there.
+        token_endpoint: That server's token endpoint.
 
     Raises:
         StoreUnavailable: Nothing was saved.
@@ -1044,6 +1108,8 @@ def require_sign_in(
                 client_id=client.id,
                 client_secret=client.secret,
                 own_client=True,
+                issuer=issuer,
+                token_endpoint=token_endpoint,
                 metadata_document=False,
                 grant=None,
             )
@@ -1097,6 +1163,8 @@ def sign_out(key: str, url: str) -> None:
                 client_secret=record.client_secret,
                 own_client=True,
                 grant=record.grant,
+                issuer=record.issuer,
+                token_endpoint=record.token_endpoint,
             )
         elif record is not None and record.metadata_document:
             kept = replace(kept, metadata_document=True)

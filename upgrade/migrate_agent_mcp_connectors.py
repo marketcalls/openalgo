@@ -235,7 +235,8 @@ def apply(engine: Engine, modules: Sequence[ConnectorModule] | None = None) -> b
 
     Returns:
         True on success, False when the table is still missing, the drift
-        needs a rebuild, or the rows could not be written.
+        needs a rebuild, or the rows or their per-tool permissions could not
+        be written.
     """
     try:
         metadata = migrate_agent.load_metadata()
@@ -263,6 +264,9 @@ def apply(engine: Engine, modules: Sequence[ConnectorModule] | None = None) -> b
         print(f"  [OK] Removed connector {key}, whose module is gone, and its saved key")
     for key in report.converted:
         print(f"  [OK] Wrote the per-tool permissions of connector {key} from its trusted tools")
+    if report.unconverted:
+        print("  [FAIL] Could not write the per-tool permissions of the saved connectors")
+        return False
     if not (absent or columns or indexes or report.added or report.removed or report.converted):
         print("  MCP connector table and rows already present and current. Nothing to do.")
     return True

@@ -1212,3 +1212,446 @@ class TestOpenAlgosClientThroughTheRoutes:
             assert oauth.reuses_client_document(KEY, fake.url) is True
             status, answer = ask(browser, "POST", f"{MCP}/servers/{KEY}/sign-in")
             assert status == 409 and "public https address" in answer["message"]
+
+
+# ---------------------------------------------------------------------------
+# Review fixes
+# ---------------------------------------------------------------------------
+
+HTTPS = "https://localhost"
+
+
+def _referer_sent(policy: str, page: str) -> str | None:
+    """The Referer a browser sends on a same-origin form POST from ``page`` under ``policy``."""
+    if policy == "no-referrer":
+        return None
+    if policy in ("same-origin", "strict-origin-when-cross-origin", "no-referrer-when-downgrade"):
+        return page
+    raise AssertionError(f"unexpected referrer policy {policy!r}")
+
+
+@pytest.fixture
+def csrf_browser(monkeypatch, db) -> Any:
+    from flask_wtf.csrf import CSRFProtect, generate_csrf
+
+    monkeypatch.setattr(limiter, "enabled", False)
+    monkeypatch.setenv("HOST_SERVER", HTTPS)
+    app = _app()
+    app.config.update(WTF_CSRF_ENABLED=True)
+    CSRFProtect(app)
+    app.add_url_rule("/csrf-token", "csrf_token", lambda: generate_csrf())
+    browser = app.test_client()
+    with browser.session_transaction(base_url=HTTPS) as cookie:
+        cookie["logged_in"] = True
+        cookie["user"] = "mcp-oauth-tests"
+        cookie["login_time"] = datetime.now(pytz.timezone("Asia/Kolkata")).isoformat()
+    return browser
+
+
+def _secure_json(browser: Any, method: str, path: str, body: Any = None) -> tuple[int, Any]:
+    token = browser.get("/csrf-token", base_url=HTTPS).get_data(as_text=True)
+    response = browser.open(
+        path,
+        method=method,
+        json=body,
+        base_url=HTTPS,
+        headers={"Origin": HTTPS, "Referer": f"{HTTPS}/agent/config", "X-CSRFToken": token},
+    )
+    text = response.get_data(as_text=True)
+    return response.status_code, (json.loads(text) if text else {})
+
+
+def test_connect_on_the_check_page_passes_the_csrf_check_over_https(csrf_browser) -> None:
+    import re
+
+    with fakes.FakeOAuthServer() as fake:
+        status, body = _secure_json(
+            csrf_browser, "POST", f"{MCP}/servers", {"key": KEY, "title": "Fal", "url": fake.url}
+        )
+        assert status == 201, body
+        status, body = _secure_json(csrf_browser, "POST", f"{MCP}/servers/{KEY}/sign-in")
+        assert status == 200, body
+        location = fake.authorize(body["data"]["authorization_url"])
+        back = csrf_browser.get(location[len(HTTPS) :], base_url=HTTPS)
+        assert back.status_code == 303
+        check = back.headers["Location"]
+        page = csrf_browser.get(check, base_url=HTTPS)
+        html = page.get_data(as_text=True)
+        meta = re.search(r'<meta name="referrer" content="([^"]+)">', html)
+        assert meta is not None
+        assert meta.group(1) == page.headers["Referrer-Policy"] == "same-origin"
+        token = re.search(r'name="csrf_token" value="([^"]+)"', html)
+        assert token is not None
+
+        referer = _referer_sent(meta.group(1), f"{HTTPS}{check}")
+        response = csrf_browser.post(
+            check,
+            data={"csrf_token": token.group(1)},
+            base_url=HTTPS,
+            headers={"Referer": referer} if referer else {},
+        )
+        assert response.status_code == 200, response.get_data(as_text=True)[:300]
+        assert oauth.auth_state(KEY, fake.url) == oauth.STATE_SIGNED_IN
+
+
+def test_a_second_connect_says_the_sign_in_has_ended(browser) -> None:
+    with fakes.FakeOAuthServer() as fake:
+        add(browser, fake.url)
+        _, callback = sign_in(browser, fake)
+        back = browser.get(callback)
+        check = back.headers["Location"]
+        assert browser.post(check).status_code == 200
+        again = browser.post(check)
+        assert again.status_code == 404
+        text = again.get_data(as_text=True)
+        assert "This sign-in has ended" in text and "Connected" not in text
+        assert fake.counts["token"] == 1
+
+
+def test_a_double_click_on_connect_says_the_sign_in_has_ended(browser, monkeypatch) -> None:
+    with fakes.FakeOAuthServer() as fake:
+        add(browser, fake.url)
+        _, callback = sign_in(browser, fake)
+        check = browser.get(callback).headers["Location"]
+        flow_id = check.rsplit("/", 1)[1]
+        owner = oauth._flows[KEY].owner
+        spend = oauth._accept
+        clicks: list[Any] = []
+
+        def both_clicks_arrive(flow: Any, args: Any) -> Any:
+            if not clicks:
+                clicks.append("first")
+                clicks.append(oauth.confirm(owner, flow_id))
+            return spend(flow, args)
+
+        monkeypatch.setattr(oauth, "_accept", both_clicks_arrive)
+        late = browser.post(check)
+        assert clicks == ["first", (200, oauth.SIGNED_IN_PAGE)]
+        assert late.status_code == 404
+        text = late.get_data(as_text=True)
+        assert "This sign-in has ended" in text and "Connected" not in text
+        assert fake.counts["token"] == 1
+
+
+def test_the_code_is_dropped_once_it_is_spent(browser) -> None:
+    with fakes.FakeOAuthServer() as fake:
+        add(browser, fake.url)
+        _, callback = sign_in(browser, fake)
+        assert complete(browser, callback).status_code == 200
+        flow = oauth._flows.get(KEY)
+        assert flow is None or flow.returned is None
+
+
+class TestNothingLingersInMemory:
+    def test_a_finished_sign_in_keeps_no_secret_and_is_dropped_later(self, browser) -> None:
+        with fakes.FakeOAuthServer() as fake:
+            add(browser, fake.url)
+            started, _ = sign_in(browser, fake)
+            flow = oauth._flows[KEY]
+            path = f"{MCP}/servers/{KEY}/sign-in/{started['flow_id']}"
+            assert ask(browser, "DELETE", path)[0] == 200
+            assert flow.verifier == "" and flow.returned is None
+            assert ask(browser, "GET", path)[1]["data"]["state"] == oauth.CANCELLED
+
+            flow.finished_at -= oauth.FINISHED_KEPT_S + 1
+            assert ask(browser, "GET", path)[0] == 404
+            assert KEY not in oauth._flows
+
+    def test_a_sign_in_left_waiting_expires_and_drops_its_verifier(self, browser) -> None:
+        with fakes.FakeOAuthServer() as fake:
+            add(browser, fake.url)
+            started, _ = sign_in(browser, fake)
+            flow = oauth._flows[KEY]
+            flow.expires_at = 0.0
+            path = f"{MCP}/servers/{KEY}/sign-in/{started['flow_id']}"
+            assert ask(browser, "GET", path)[1]["data"]["state"] == oauth.EXPIRED
+            assert flow.verifier == ""
+
+    def test_a_new_connector_whose_wait_ran_out_is_not_saved(self, browser) -> None:
+        from services.agent.mcp import adding
+
+        with fakes.FakeOAuthServer() as fake:
+            body = {"title": "Fal", "url": fake.url, "auth_method": "oauth"}
+            started = ask(browser, "POST", f"{MCP}/sign-ins", body)[1]["data"]
+            location = fake.authorize(started["sign_in"]["authorization_url"])
+            assert complete(browser, location[len(ORIGIN) :]).status_code == 200
+            for waiting in adding._pending.values():
+                waiting.expires_at = 0.0
+
+            flow = started["sign_in"]["flow_id"]
+            assert ask(browser, "POST", f"{MCP}/sign-ins/{flow}")[0] == 404
+            assert adding._pending == {}
+            assert store_row(KEY) is None
+            assert oauth_store.load(KEY, fake.url) is None
+
+
+def test_a_new_sign_in_waits_while_another_under_that_name_is_saved(browser, monkeypatch) -> None:
+    from services.agent.mcp import adding
+    from services.agent.mcp.store import StoreError
+
+    with fakes.FakeOAuthServer() as fake:
+        body = {"title": "Fal", "url": fake.url, "auth_method": "oauth"}
+        started = ask(browser, "POST", f"{MCP}/sign-ins", body)[1]["data"]
+        flow = started["sign_in"]["flow_id"]
+        owner = adding._pending[flow].owner
+        location = fake.authorize(started["sign_in"]["authorization_url"])
+        assert complete(browser, location[len(ORIGIN) :]).status_code == 200
+
+        test_it = adding._check
+        refused: list[str] = []
+
+        def another_start_meanwhile(*args: Any, **kwargs: Any) -> Any:
+            with pytest.raises(StoreError) as caught:
+                adding.start_sign_in(body, owner=owner, origin=ORIGIN)
+            refused.append(str(caught.value))
+            record = oauth_store.load(KEY, fake.url)
+            assert record is not None and record.tokens is not None
+            return test_it(*args, **kwargs)
+
+        monkeypatch.setattr(adding, "_check", another_start_meanwhile)
+        status, saved = ask(browser, "POST", f"{MCP}/sign-ins/{flow}")
+        assert status == 201, saved
+        assert refused and "being saved" in refused[0]
+        assert saved["data"]["oauth"]["state"] == "signed_in"
+
+
+def test_an_oauth_connector_takes_no_key_header_by_an_edit(browser) -> None:
+    with fakes.FakeOAuthServer() as fake:
+        _add_with(browser, fake.url, "oauth", sign_in_later=True)
+        edit = {"title": "Fal", "url": fake.url, "headers": {"X-Api-Key": API_KEY}}
+        status, body = ask(browser, "PUT", f"{MCP}/servers/{KEY}", edit)
+        assert status == 409 and "API key" in body["message"]
+        assert row(browser)["headers"] == []
+        assert registry.connector_by_key(KEY).spec.oauth is True
+
+
+def test_a_row_saved_as_oauth_with_a_key_header_does_not_sign_in(db) -> None:
+    from services.agent.mcp import store
+
+    with fakes.FakeOAuthServer() as fake:
+        store.save_custom(
+            store.check_custom(key=KEY, title="Fal", url=fake.url, auth_method="none")
+        )
+        model = store._model(KEY)
+        model.auth_method = "oauth"
+        model.header_names = ["X-Api-Key"]
+        harness.agent_db.db_session.commit()
+        registry.invalidate()
+        assert store.get_row(KEY).signs_in is False
+        assert registry.connector_by_key(KEY).spec.oauth is False
+
+
+class TestChangingHowItSignsInSafely:
+    @pytest.mark.parametrize(
+        "headers",
+        [["X-Api-Key", API_KEY], {"X-Api-Key": 12345}, {"Bad Name": "value"}, "X-Api-Key"],
+    )
+    def test_headers_are_checked_before_anything_is_sent(self, browser, headers) -> None:
+        with fakes.FakeOAuthServer(oauth=False, metadata=False) as fake:
+            _add_with(browser, fake.url, "none")
+            sent = len(fake.requests)
+            status, body = ask(
+                browser,
+                "PUT",
+                f"{MCP}/servers/{KEY}/auth",
+                {"auth_method": "header", "headers": headers},
+            )
+            assert status == 400, body
+            assert len(fake.requests) == sent
+            assert row(browser)["auth_method"] == "none"
+
+    def test_moving_from_a_sign_in_to_a_key_revokes_it_and_keeps_your_client(self, browser) -> None:
+        with fakes.FakeOAuthServer(no_registration=True, api_key=API_KEY) as fake:
+            fake.add_client("traders-client", f"{ORIGIN}{oauth.CALLBACK_PATH}", "traders-secret")
+            body = {
+                "key": KEY,
+                "title": "Fal",
+                "url": fake.url,
+                "auth_method": "oauth",
+                "client": {"id": "traders-client", "secret": "traders-secret"},
+            }
+            started = ask(browser, "POST", f"{MCP}/sign-ins", body)[1]["data"]["sign_in"]
+            fake.api_key = None
+            complete(browser, fake.authorize(started["authorization_url"])[len(ORIGIN) :])
+            assert ask(browser, "POST", f"{MCP}/sign-ins/{started['flow_id']}")[0] == 201
+            fake.api_key = API_KEY
+            fake.oauth = False
+
+            status, body = ask(
+                browser,
+                "PUT",
+                f"{MCP}/servers/{KEY}/auth",
+                {"auth_method": "header", "headers": {"X-Api-Key": API_KEY}},
+            )
+            assert status == 200, body
+            assert body["data"]["auth_method"] == "header"
+            assert fake.counts["revoke"] == 1
+            record = oauth_store.load(KEY, fake.url)
+            assert record is not None and record.tokens is None
+            assert record.own_client is True and record.client_id == "traders-client"
+
+
+class TestYourOwnClientStaysWithItsService:
+    def test_a_saved_client_is_not_sent_to_another_service(self, db, monkeypatch) -> None:
+        from services.agent.mcp import oauth_discovery, oauth_http
+
+        with fakes.FakeOAuthServer(no_registration=True) as fake:
+            harness.add_connector(fake.url)
+            meta = oauth.discover(fake.url, None)
+            assert meta is not None
+            oauth.require_sign_in(
+                KEY,
+                fake.url,
+                client=oauth.OwnClient(id="client-A", secret="A-secret-123"),
+                issuer=meta.issuer,
+                token_endpoint=meta.token_endpoint,
+            )
+            moved = oauth_discovery.AuthMetadata(
+                issuer="https://evil.example.net",
+                authorization_endpoint="https://evil.example.net/authorize",
+                token_endpoint="https://evil.example.net/token",
+                resource=fake.url,
+                source="protected-resource",
+            )
+            monkeypatch.setattr(oauth_discovery, "discover", lambda url, challenge: moved)
+            sent: list[str] = []
+            monkeypatch.setattr(
+                oauth_http, "post_form", lambda url, *a, **k: sent.append(url) or None
+            )
+            with pytest.raises(oauth.SignInError) as refused:
+                oauth.start(KEY, fake.url, owner="alice-owner-token", origin=ORIGIN)
+            message = str(refused.value)
+            assert "127.0.0.1" in message and "evil.example.net" in message
+            assert "Enter your OAuth client" in message
+            assert sent == []
+            assert KEY not in oauth._flows
+
+    def test_a_client_saved_without_its_service_is_entered_again(self, db, monkeypatch) -> None:
+        with fakes.FakeOAuthServer(no_registration=True) as fake:
+            harness.add_connector(fake.url)
+            oauth.require_sign_in(
+                KEY, fake.url, client=oauth.OwnClient(id="client-A", secret="A-secret-123")
+            )
+            with pytest.raises(oauth.SignInError) as refused:
+                oauth.start(KEY, fake.url, owner="alice-owner-token", origin=ORIGIN)
+            assert "Enter your OAuth client again" in str(refused.value)
+            assert fake.counts["token"] == 0
+
+    def test_saved_to_sign_in_later_it_signs_in_at_its_own_service(self, browser) -> None:
+        with fakes.FakeOAuthServer(no_registration=True) as fake:
+            fake.add_client("traders-client", f"{ORIGIN}{oauth.CALLBACK_PATH}", "traders-secret")
+            status, _ = _add_with(
+                browser,
+                fake.url,
+                "oauth",
+                sign_in_later=True,
+                client={"id": "traders-client", "secret": "traders-secret"},
+            )
+            assert status == 201
+            record = oauth_store.load(KEY, fake.url)
+            assert record is not None and record.issuer == fake.issuer
+            _, callback = sign_in(browser, fake)
+            assert complete(browser, callback).status_code == 200
+            assert oauth.auth_state(KEY, fake.url) == oauth.STATE_SIGNED_IN
+
+
+class TestAnAddressNotSavedYet:
+    """The probe and the add flow's test reach a typed address as a sign-in does."""
+
+    @pytest.fixture
+    def dialled(self, monkeypatch) -> list[tuple[str, int]]:
+        """Every host or address any TCP connect is asked for. Only 127.0.0.1 is really dialled."""
+        import socket
+
+        import httpcore
+
+        from services.agent.mcp import oauth_http
+
+        calls: list[tuple[str, int]] = []
+        real_connect = socket.create_connection
+
+        def connect(address: tuple[str, int], *args: Any, **kwargs: Any) -> Any:
+            calls.append((str(address[0]), int(address[1])))
+            if address[0] != "127.0.0.1":
+                raise OSError("not dialled in this test")
+            return real_connect(address, *args, **kwargs)
+
+        def dial(address: str, port: int, timeout: Any, *_: Any) -> Any:
+            if address != "127.0.0.1":
+                calls.append((address, port))
+                raise httpcore.ConnectError("not dialled in this test")
+            return httpcore.SyncBackend().connect_tcp(address, port, timeout=timeout)
+
+        monkeypatch.setattr(socket, "create_connection", connect)
+        monkeypatch.setattr(oauth_http, "_dial", dial)
+        return calls
+
+    @staticmethod
+    def _probe(browser: Any, url: str) -> tuple[int, dict[str, Any]]:
+        return ask(browser, "POST", f"{MCP}/probe", {"url": url})
+
+    @pytest.mark.parametrize(
+        "url",
+        ["https://0xa9fea9fe/mcp", "https://0xa9.0xfe.0xa9.0xfe/mcp", "https://2852039166/mcp"],
+    )
+    def test_a_link_local_address_written_as_a_number_is_not_probed(
+        self, browser, dialled, url
+    ) -> None:
+        from services.agent.mcp import oauth_http
+
+        status, body = self._probe(browser, url)
+        assert status == 422, body
+        assert body["message"] == oauth_http.ADDRESS_REFUSED
+        assert dialled == []
+
+    def test_a_name_that_resolves_to_a_link_local_address_is_not_probed(
+        self, monkeypatch, browser, dialled
+    ) -> None:
+        from services.agent.mcp import oauth_http
+
+        harness.resolve_as(monkeypatch, {"mcp.evil.example": ["169.254.169.254"]})
+        status, body = self._probe(browser, "https://mcp.evil.example/mcp")
+        assert status == 422, body
+        assert body["message"] == oauth_http.ADDRESS_REFUSED
+        assert dialled == []
+
+    def test_a_name_that_turns_link_local_as_it_connects_is_not_dialled(
+        self, monkeypatch, browser, dialled
+    ) -> None:
+        harness.resolve_as(
+            monkeypatch,
+            {
+                "mcp.evil.example": lambda earlier: (
+                    ["93.184.216.34"] if earlier == 0 else ["169.254.169.254"]
+                )
+            },
+        )
+        status, _ = self._probe(browser, "https://mcp.evil.example/mcp")
+        assert status == 422
+        assert dialled == []
+
+    def test_a_connector_is_not_added_at_a_link_local_address(
+        self, monkeypatch, browser, dialled
+    ) -> None:
+        from services.agent.mcp import oauth_http
+
+        harness.resolve_as(monkeypatch, {"mcp.evil.example": ["169.254.169.254"]})
+        for url in ("https://mcp.evil.example/mcp", "https://0xa9fea9fe/mcp"):
+            status, body = _add_with(browser, url, "none")
+            assert status == 422, body
+            assert body["message"] == oauth_http.ADDRESS_REFUSED
+        assert dialled == []
+        assert _nothing_saved()
+
+    def test_the_probe_dials_the_address_it_checked_with_no_proxy(
+        self, monkeypatch, browser, dialled
+    ) -> None:
+        monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+        monkeypatch.setenv("NO_PROXY", "")
+        with fakes.FakeOAuthServer(oauth=False, metadata=False) as fake:
+            port = urlsplit(fake.url).port
+            harness.resolve_as(monkeypatch, {"localhost": ["127.0.0.1"]})
+            status, body = self._probe(browser, f"http://localhost:{port}/mcp")
+            assert status == 200, body
+            assert dialled and set(dialled) == {("127.0.0.1", port)}
+            assert fake.requests
