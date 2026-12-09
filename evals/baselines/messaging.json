@@ -1,0 +1,38 @@
+{
+ "suite": "messaging",
+ "recorded": "2026-12-09",
+ "machine": "windows-88a1605f1a",
+ "python": "3.14.0",
+ "commit": "50b880738",
+ "reason": "First Agent area baseline on the reference machine (Windows 11, Python 3.14), after settle was reworked to wait for each turn's drive, which cut the ci run from 377 s to 131 s. Recorded while other eval workers shared the machine, so the time figures may sit high.",
+ "cases": {
+  "telegram-every-command-and-button-answers": true,
+  "telegram-quote-stock": true,
+  "telegram-quote-index-on-its-exchange": false,
+  "telegram-chart-stock": true,
+  "telegram-chart-index-on-its-exchange": false,
+  "telegram-chart-named-arguments": false,
+  "telegram-chart-bad-days-readable": false,
+  "telegram-chart-history-error-readable": false,
+  "telegram-stopped-order-alert-silent": true,
+  "telegram-stopped-bot-report-silent": true,
+  "telegram-stopped-notify-api-silent": true,
+  "telegram-stopped-flow-alert-silent": true,
+  "telegram-stopped-agent-reply-silent": false,
+  "telegram-stopped-command-unanswered": true,
+  "telegram-senders-check-the-switch": true,
+  "whatsapp-stopped-order-alert-silent": true,
+  "whatsapp-stopped-bot-report-silent": true,
+  "whatsapp-stopped-notify-api-silent": true,
+  "whatsapp-stopped-flow-alert-silent": true,
+  "whatsapp-stopped-agent-reply-silent": true,
+  "whatsapp-sends-only-from-the-bot-thread": true,
+  "whatsapp-restart-keeps-pairing": true,
+  "mcp-registering-twice-leaves-one-client": false
+ },
+ "measurements": {
+  "telegram-senders-check-the-switch.senders": 2.0,
+  "telegram-senders-check-the-switch.senders_without_switch": 2.0,
+  "whatsapp-sends-only-from-the-bot-thread.send_sites_outside_sender": 0.0
+ }
+}
