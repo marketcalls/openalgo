@@ -68,6 +68,8 @@ class FakeOAuthServer:
     - ``oauth``: the MCP endpoint wants a bearer token (default True).
     - ``metadata``: serve the well-known documents (default: ``oauth``).
     - ``api_key``: the MCP endpoint wants ``X-Api-Key`` with this value.
+    - ``key_challenge``: the scheme its refusal of a missing key names
+      (default ``ApiKey``), or empty to send no ``WWW-Authenticate``.
     - ``challenge``: the 401 names the resource metadata (default True).
     - ``refuse_status``: the status of a refusal at the MCP endpoint (401).
     - ``expires_in``: access token lifetime in seconds, or None for none.
@@ -93,6 +95,7 @@ class FakeOAuthServer:
         self.oauth: bool = knobs.pop("oauth", True)
         self.metadata: bool = knobs.pop("metadata", self.oauth)
         self.api_key: str | None = knobs.pop("api_key", None)
+        self.key_challenge: str = knobs.pop("key_challenge", "ApiKey")
         self.challenge: bool = knobs.pop("challenge", True)
         self.refuse_status: int = knobs.pop("refuse_status", 401)
         self.expires_in: int | None = knobs.pop("expires_in", 3600)
@@ -291,12 +294,12 @@ class FakeOAuthServer:
         return _reply(
             self.refuse_status,
             {"error": "unauthorized"},
-            {"WWW-Authenticate": challenge},
+            {"WWW-Authenticate": challenge} if challenge else {},
         )
 
     def _mcp(self, headers: Any, body: bytes) -> Reply:
         if self.api_key is not None and headers.get("X-Api-Key") != self.api_key:
-            return self._unauthorized("Bearer" if self.metadata else "ApiKey")
+            return self._unauthorized("Bearer" if self.metadata else self.key_challenge)
         if self.oauth:
             value = headers.get("Authorization") or ""
             token = value[7:] if value.startswith("Bearer ") else ""

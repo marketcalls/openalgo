@@ -31,14 +31,17 @@ fix, live in [docs/releases](releases/).
 - **Adding a connector takes two steps and saves nothing that does not work.**
   You enter the address, OpenAlgo looks at it, and you choose how it signs in:
   OAuth (automatic registration, or your own OAuth client), a key in a
-  header, or no sign-in. OpenAlgo tests it with exactly those settings
-  and saves it switched on only when it answers; a connector that signs in is
-  saved once the sign-in finishes, and a sign-in that was refused, failed or
-  ran out can be started again at once. Sign in when needed saves it now and
-  asks for the sign-in the first time the agent needs it. The new connector's
-  page opens on its Permissions tab. A pasted configuration fills in the form
-  only when it is for the same address, its path and query matched exactly as
-  written, so a key for one workspace is never sent to another.
+  header, or no sign-in. A server that turns that first look away because no
+  key was sent, with HTTP 401 or 403, goes on to the form for its key; a 403
+  is taken as an OAuth sign-in only when it offers one. OpenAlgo tests it with
+  exactly those settings and saves it switched on only when it answers; a
+  connector that signs in is saved once the sign-in finishes, and a sign-in
+  that was refused, failed or ran out can be started again at once. Sign in
+  when needed saves it now and asks for the sign-in the first time the agent
+  needs it. The new connector's page opens on its Permissions tab. A pasted
+  configuration fills in the form only when it is for the same address, its
+  path and query matched exactly as written, so a key for one workspace is
+  never sent to another.
 - **One last check before a sign-in counts.** After you sign in at the
   service, OpenAlgo shows which OpenAlgo account, connector and sign-in
   provider it is about to link, and links them only when you press Connect.
