@@ -1,0 +1,337 @@
+{
+  "suite": "design",
+  "gate": {
+    "hard": false,
+    "reason": "Every page follows DESIGN.md in both themes at six widths, and the key pages show each data state as designed. Not hard: a design gap costs a trader time and trust, not money or an account. A rule broken on main today is a known failure below, held by its ratchet and by new-gaps until it is fixed."
+  },
+  "known_failures": [
+    {
+      "id": "layout.scroll",
+      "reason": "Broken on main on 2026-12-09 on 33 pages (168 violations), against [layout.scroll] in DESIGN.md Spacing and layout > Grid and breakpoints. Worst: /sip-backtester: Card (src/components/ui/card.tsx) in SipBacktester (src/pages/SipBacktester.tsx), page is 444px wide in a 360px window; this box ends at 444px; /sandbox: Button (src/components/ui/button.tsx) in Sandbox (src/pages/Sandbox.tsx), page is 380px wide in a 360px window; this box ends at 380px; /python/:strategyId/edit: EditPythonStrategy (src/pages/python-strategy/EditPythonStrategy.tsx), page is 571px wide in a 360px window; this box ends at 571px. Fix by 2027-03-31.",
+      "issue": "#1507"
+    },
+    {
+      "id": "layout.overflow",
+      "reason": "Broken on main on 2026-12-09 on 29 pages (296 violations), against [layout.overflow] in DESIGN.md Spacing and layout > Grid and breakpoints. Worst: /optionchain: TableHead (src/components/ui/table.tsx) in OptionChain (src/pages/OptionChain.tsx), \"OI\" runs 5px out of its box; /admin/diagnostics: CardContent (src/components/ui/card.tsx) in Diagnostics (src/pages/admin/Diagnostics.tsx), \"2026-12-07T09:16:02+05:30\" is clipped by div[data-slot=card-content]:nth-of-type(2) >...; /flow/editor/:id: FlowEditorContent (src/pages/flow/FlowEditor.tsx) in FlowEditor (src/pages/flow/FlowEditor.tsx), \"Symbol\" is clipped by div:nth-of-type(3) > div:nth-of-type(2) > div. Fix by 2027-03-31.",
+      "issue": "#1275"
+    },
+    {
+      "id": "layout.overlap",
+      "reason": "Broken on main on 2026-12-09 on 11 pages (1368 violations), against [layout.overlap] in DESIGN.md Spacing and layout > Grid and breakpoints. Worst: /optionchain: TableCell (src/components/ui/table.tsx) in OptionChain (src/pages/OptionChain.tsx), \"5.93L\" overlaps \"67.6L\"; /ivchart: CardContent (src/components/ui/card.tsx) in IVChart (src/pages/IVChart.tsx), \"NIFTY08DEC2624800CEDelta\" overlaps \"NIFTY08DEC2624800CETheta\"; /gocharting: Label (src/components/ui/label.tsx) in GoCharting (src/pages/GoCharting.tsx), \"Exchange\" overlaps \"SBIN\". Fix by 2027-03-31.",
+      "issue": "#427, #2327"
+    },
+    {
+      "id": "contrast.text",
+      "reason": "Broken on main on 2026-12-09 on 71 pages (1344 violations), against [contrast.text] in DESIGN.md Tokens > Values and contrast. Worst: /python/:strategyId/edit: PythonEditor (src/components/ui/python-editor.tsx) in EditPythonStrategy (src/pages/python-strategy/EditPythonStrategy.tsx), \"1\" 2.68:1, needs 4.5:1; /optionchain: TableCell (src/components/ui/table.tsx) in OptionChain (src/pages/OptionChain.tsx), \"13.80\" 4.35:1, needs 4.5:1; /gex: CardContent (src/components/ui/card.tsx) in GEXDashboard (src/pages/GEXDashboard.tsx), \"2,524.95\" 3.92:1, needs 4.5:1. Fix by 2027-03-31.",
+      "issue": "#2432"
+    },
+    {
+      "id": "contrast.non-text",
+      "reason": "Broken on main on 2026-12-09 on 101 pages (971 violations), against [contrast.non-text] in DESIGN.md Tokens > Values and contrast. Worst: /strategy/:strategyId/edit: Input (src/components/ui/input.tsx) in StrategyEdit (src/pages/strategy/Edit.tsx), edge 1.57:1, needs 3:1; /holdings: Button (src/components/ui/button.tsx) in Holdings (src/pages/Holdings.tsx), edge 1.47:1, needs 3:1; /optionchain: SelectTrigger (src/components/ui/select.tsx) in OptionChain (src/pages/OptionChain.tsx), edge 1.47:1, needs 3:1. Fix by 2027-03-31.",
+      "issue": "#2432"
+    },
+    {
+      "id": "focus.visible",
+      "reason": "Broken on main on 2026-12-09 on 112 pages (1381 violations), against [focus.visible] in DESIGN.md Accessibility. Worst: /sandbox/calculator: Input (src/components/ui/input.tsx) in SandboxCalculator (src/pages/SandboxCalculator.tsx), focus indicator 2.59:1, needs 3:1; /agent/c/:conversationId: Button (src/components/ui/button.tsx) in AgentIndex (src/pages/agent/AgentIndex.tsx), focus indicator 1.87:1, needs 3:1; /flow/editor/:id: FlowEditorContent (src/pages/flow/FlowEditor.tsx) in FlowEditor (src/pages/flow/FlowEditor.tsx), keyboard focus changes nothing visible. Fix by 2027-03-31.",
+      "issue": "none filed: the DESIGN.md rule merged in #2697"
+    },
+    {
+      "id": "target.min",
+      "reason": "Broken on main on 2026-12-09 on 6 pages (20 violations), against [target.min] in DESIGN.md Accessibility. Worst: /search: TableCell (src/components/ui/table.tsx) in Search (src/pages/Search.tsx), 16 x 16px with a neighbour too close; /strategybuilder: ManualLegBuilder (src/components/strategy-builder/ManualLegBuilder.tsx) in StrategyBuilder (src/pages/StrategyBuilder.tsx), 22 x 34px with a neighbour too close; /strikeprofile: Segmented (src/pages/StrikeProfile.tsx) in StrikeProfile (src/pages/StrikeProfile.tsx), 24 x 20px with a neighbour too close. Fix by 2027-03-31.",
+      "issue": "none filed: the DESIGN.md rule merged in #2697"
+    },
+    {
+      "id": "target.touch",
+      "reason": "Broken on main on 2026-12-09 on 107 pages (450 violations), against [target.touch] in DESIGN.md Components > Button. Worst: /scalping: Button (src/components/ui/button.tsx) in Scalping (src/pages/Scalping.tsx), 117 x 36px, needs 44 x 44; /broker: Button (src/components/ui/button.tsx) in BrokerSelect (src/pages/BrokerSelect.tsx), 278 x 36px, needs 44 x 44; /chartink: Button (src/components/ui/button.tsx) in ChartinkIndex (src/pages/chartink/ChartinkIndex.tsx), 151 x 36px, needs 44 x 44. Fix by 2027-03-31.",
+      "issue": "none filed: the DESIGN.md rule merged in #2697"
+    },
+    {
+      "id": "number.tabular",
+      "reason": "Broken on main on 2026-12-09 on 35 pages (1868 violations), against [number.tabular] in DESIGN.md Numbers. Worst: /health: TableCell (src/components/ui/table.tsx) in HealthMonitor (src/pages/HealthMonitor.tsx), \"41810\" without tabular figures; /gex: CardContent (src/components/ui/card.tsx) in GEXDashboard (src/pages/GEXDashboard.tsx), \"24,450\" without tabular figures; /orderbook: CardTitle (src/components/ui/card.tsx) in OrderBook (src/pages/OrderBook.tsx), \"0\" without tabular figures. Fix by 2027-03-31.",
+      "issue": "none filed: the DESIGN.md rule merged in #2697"
+    },
+    {
+      "id": "pnl.sign",
+      "reason": "Broken on main on 2026-12-09 on 27 pages (826 violations), against [pnl.sign] in DESIGN.md Numbers. Worst: /optionchain: TableCell (src/components/ui/table.tsx) in OptionChain (src/pages/OptionChain.tsx), \"793.30\": a loss without its - sign, no loss token to colour it with; /gex: CardContent (src/components/ui/card.tsx) in GEXDashboard (src/pages/GEXDashboard.tsx), \"71,515\": a loss without its - sign, no loss token to colour it with; /orderbook: CardTitle (src/components/ui/card.tsx) in OrderBook (src/pages/OrderBook.tsx), \"0\": a zero is coloured, no profit token to colour it with. Fix by 2027-03-31.",
+      "issue": "#1908"
+    },
+    {
+      "id": "state.designed",
+      "reason": "Broken on main on 2026-12-09 on 6 pages (68 violations), against [state.designed] in DESIGN.md States. Worst: /orderbook: CardTitle (src/components/ui/card.tsx) in OrderBook (src/pages/OrderBook.tsx), error: shows \"0\" for a value it does not have; /dashboard: Dashboard (src/pages/Dashboard.tsx), empty: no empty state saying what is empty; /optionchain: OptionChain (src/pages/OptionChain.tsx), empty: no empty state saying what is empty. Fix by 2027-03-31.",
+      "issue": "#891"
+    },
+    {
+      "id": "motion.reduced",
+      "reason": "Broken on main on 2026-12-09 on 58 pages (103 violations), against [motion.reduced] in DESIGN.md Motion. Worst: /agent/config/:section?: Skeleton (src/components/ui/skeleton.tsx) in AgentConfig (src/pages/agent/AgentConfig.tsx), pulse keeps moving while the page loads; /flow/editor/:id: InsertableEdge (src/components/flow/edges/InsertableEdge.tsx) in FlowEditor (src/pages/flow/FlowEditor.tsx), dashdraw keeps moving; *: NotFound (src/pages/NotFound.tsx), float keeps moving. Fix by 2027-03-31.",
+      "issue": "none filed: the DESIGN.md rule merged in #2697"
+    },
+    {
+      "id": "a11y.axe",
+      "reason": "Broken on main on 2026-12-09 on 9 pages (16 violations), against [a11y.axe] in DESIGN.md Accessibility. Worst: /optionchain: element .w-24, button[data-slot=\"popover-trigger\"], button[aria-controls=\"radix-_r_1o_\"], button-name (critical) on 4 elements: Buttons must have discernible text; /tools: element .bg-fuchsia-500 > .text-white.font-bold, a[href$=\"portfolio\"] > .bg-card.text-card-foreground.rounded-xl > .\\@container\\/card-header.auto-rows-min.grid-rows-\\[auto_auto\\] > .justify...; /agent: element .ms-1\\.5, color-contrast (serious) on 1 elements: Elements must meet minimum color contrast ratio thresholds. Fix by 2027-03-31.",
+      "issue": "#888, #1005"
+    },
+    {
+      "id": "optionchain.mirror",
+      "reason": "Broken on main on 2026-12-09 on 1 pages (2 violations), against [optionchain.mirror] in issue #2532. Worst: /optionchain: TableRow (src/components/ui/table.tsx) in OptionChain (src/pages/OptionChain.tsx), calls outward [oi volume bid qty bid ltp ask ask qty spread] but puts outward [spread ask qty ask lt.... Fix by 2027-03-31.",
+      "issue": "#2532"
+    },
+    {
+      "id": "colour.token",
+      "reason": "Broken on main on 2026-12-09 on 103 pages (3604 violations), against [colour.token] in DESIGN.md Tokens > Values and contrast. Worst: /python/:strategyId/edit: PythonEditor (src/components/ui/python-editor.tsx) in EditPythonStrategy (src/pages/python-strategy/EditPythonStrategy.tsx), background rgb(40, 44, 52); /strikeprofile: CardContent (src/components/ui/card.tsx) in StrikeProfile (src/pages/StrikeProfile.tsx), text rgb(59, 130, 246); /dashboard: Dashboard (src/pages/Dashboard.tsx), background oklch(0.723 0.219 149.579). Fix by 2027-06-30.",
+      "issue": "none filed: the DESIGN.md rule merged in #2697"
+    },
+    {
+      "id": "radius.scale",
+      "reason": "Broken on main on 2026-12-09 on 111 pages (2428 violations), against [radius.scale] in DESIGN.md Tokens > Radius. Worst: /dashboard: Dashboard (src/pages/Dashboard.tsx), radius 10px; /orderbook: Card (src/components/ui/card.tsx) in OrderBook (src/pages/OrderBook.tsx), radius 14px; /strategybuilder: TemplateGrid (src/components/strategy-builder/TemplateGrid.tsx) in StrategyBuilder (src/pages/StrategyBuilder.tsx), radius 14px. Fix by 2027-06-30.",
+      "issue": "none filed: the DESIGN.md rule merged in #2697"
+    },
+    {
+      "id": "shadow.scale",
+      "reason": "Broken on main on 2026-12-09 on 6 pages (34 violations), against [shadow.scale] in DESIGN.md Tokens > Elevation. Worst: /strikeprofile: CardContent (src/components/ui/card.tsx) in StrikeProfile (src/pages/StrikeProfile.tsx), 0 0 10 0; /: Home (src/pages/Home.tsx), 0 0 8 0; /:broker/auth: Card (src/components/ui/card.tsx) in BrokerTOTP (src/pages/BrokerTOTP.tsx), 0 20 25 -5; 0 8 10 -6. Fix by 2027-06-30.",
+      "issue": "none filed: the DESIGN.md rule merged in #2697"
+    },
+    {
+      "id": "layer.scale",
+      "reason": "Broken on main on 2026-12-09 on 19 pages (78 violations), against [layer.scale] in DESIGN.md Tokens > Layers. Worst: /strikeprofile: CardContent (src/components/ui/card.tsx) in StrikeProfile (src/pages/StrikeProfile.tsx), z-index 1; /flow/editor/:id: FlowEditorContent (src/pages/flow/FlowEditor.tsx) in FlowEditor (src/pages/flow/FlowEditor.tsx), z-index 4; /historify/charts/:symbol: OpenAlgoChart (src/components/chart/OpenAlgoChart.tsx) in HistorifyCharts (src/pages/HistorifyCharts.tsx), z-index 1. Fix by 2027-06-30.",
+      "issue": "none filed: the DESIGN.md rule merged in #2697"
+    },
+    {
+      "id": "type.min",
+      "reason": "Broken on main on 2026-12-09 on 97 pages (1202 violations), against [type.min] in DESIGN.md Typography > Scale. Worst: /dashboard: MobileBottomNav (src/components/layout/MobileBottomNav.tsx), 10px; /flow/editor/:id: FlowEditorContent (src/pages/flow/FlowEditor.tsx) in FlowEditor (src/pages/flow/FlowEditor.tsx), 9px; /gammadensity: CardContent (src/components/ui/card.tsx) in GammaDensity (src/pages/GammaDensity.tsx), 11px. Fix by 2027-06-30.",
+      "issue": "none filed: the DESIGN.md rule merged in #2697"
+    },
+    {
+      "id": "type.scale",
+      "reason": "Broken on main on 2026-12-09 on 104 pages (1760 violations), against [type.scale] in DESIGN.md Typography > Scale. Worst: /python/:strategyId/edit: PythonEditor (src/components/ui/python-editor.tsx) in EditPythonStrategy (src/pages/python-strategy/EditPythonStrategy.tsx), 13px; /dashboard: MobileBottomNav (src/components/layout/MobileBottomNav.tsx), 10px; /flow/editor/:id: FlowEditorContent (src/pages/flow/FlowEditor.tsx) in FlowEditor (src/pages/flow/FlowEditor.tsx), 9px. Fix by 2027-06-30.",
+      "issue": "none filed: the DESIGN.md rule merged in #2697"
+    },
+    {
+      "id": "type.sizes-per-view",
+      "reason": "Broken on main on 2026-12-09 on 36 pages (140 violations), against [type.sizes-per-view] in DESIGN.md Typography > Scale. Worst: /dashboard: Dashboard (src/pages/Dashboard.tsx), 6 sizes: 12, 14, 16, 18, 24, 30px; /holdings: Holdings (src/pages/Holdings.tsx), 6 sizes: 12, 14, 16, 18, 24, 30px; /orderbook: OrderBook (src/pages/OrderBook.tsx), 6 sizes: 12, 14, 16, 18, 24, 30px. Fix by 2027-06-30.",
+      "issue": "none filed: the DESIGN.md rule merged in #2697"
+    },
+    {
+      "id": "type.weight",
+      "reason": "Broken on main on 2026-12-09 on 95 pages (656 violations), against [type.weight] in DESIGN.md Typography > Scale. Worst: /optionchain: TableCell (src/components/ui/table.tsx) in OptionChain (src/pages/OptionChain.tsx), weight 700; /python/guide: CardContent (src/components/ui/card.tsx) in PythonStrategyGuide (src/pages/python-strategy/PythonStrategyGuide.tsx), weight 700; /: Home (src/pages/Home.tsx), weight 700. Fix by 2027-06-30.",
+      "issue": "none filed: the DESIGN.md rule merged in #2697"
+    },
+    {
+      "id": "type.leading",
+      "reason": "Broken on main on 2026-12-09 on 74 pages (408 violations), against [type.leading] in DESIGN.md Typography > Scale. Worst: /python/guide: CardContent (src/components/ui/card.tsx) in PythonStrategyGuide (src/pages/python-strategy/PythonStrategyGuide.tsx), wrapped text at line height 1.33; /: Home (src/pages/Home.tsx), wrapped text at line height 1.00; /optionchain: OptionChain (src/pages/OptionChain.tsx), wrapped text at line height 1.33. Fix by 2027-06-30.",
+      "issue": "none filed: the DESIGN.md rule merged in #2697"
+    },
+    {
+      "id": "type.measure",
+      "reason": "Broken on main on 2026-12-09 on 36 pages (244 violations), against [type.measure] in DESIGN.md Typography > Scale. Worst: /python/guide: CardContent (src/components/ui/card.tsx) in PythonStrategyGuide (src/pages/python-strategy/PythonStrategyGuide.tsx), line about 113 characters; /download: ListBlock (src/pages/Download.tsx) in Download (src/pages/Download.tsx), line about 112 characters; /sandbox/calculator: SegmentCards (src/pages/SandboxCalculator.tsx) in SandboxCalculator (src/pages/SandboxCalculator.tsx), line about 171 characters. Fix by 2027-06-30.",
+      "issue": "none filed: the DESIGN.md rule merged in #2697"
+    },
+    {
+      "id": "number.align",
+      "reason": "Broken on main on 2026-12-09 on 18 pages (1456 violations), against [number.align] in DESIGN.md Numbers. Worst: /optionchain: TableCell (src/components/ui/table.tsx) in OptionChain (src/pages/OptionChain.tsx), \"5.93L\" is not right-aligned in its column; /strikeprofile: CardContent (src/components/ui/card.tsx) in StrikeProfile (src/pages/StrikeProfile.tsx), \"44.6\" is not right-aligned in its column; /logs/traffic: Badge (src/components/ui/badge.tsx) in TrafficDashboard (src/pages/monitoring/TrafficDashboard.tsx), \"200\" is not right-aligned in its column. Fix by 2027-03-31.",
+      "issue": "none filed: the DESIGN.md rule merged in #2697"
+    },
+    {
+      "id": "space.scale",
+      "reason": "Broken on main on 2026-12-09 on 109 pages (4100 violations), against [space.scale] in DESIGN.md Spacing and layout > The 4px scale. Worst: /strikeprofile: CardContent (src/components/ui/card.tsx) in StrikeProfile (src/pages/StrikeProfile.tsx), margin-top -1px, margin-bottom -1px; /sector-rotation: Card (src/components/ui/card.tsx) in SectorRotation (src/pages/SectorRotation.tsx), padding-top 10px, padding-bottom 10px; /optionchain: TableCell (src/components/ui/table.tsx) in OptionChain (src/pages/OptionChain.tsx), padding-top 6px, padding-bottom 6px. Fix by 2027-06-30.",
+      "issue": "none filed: the DESIGN.md rule merged in #2697"
+    },
+    {
+      "id": "icon.size",
+      "reason": "Broken on main on 2026-12-09 on 103 pages (712 violations), against [icon.size] in DESIGN.md Components > Icons. Worst: /logs/security: SortIcon (src/pages/monitoring/SecurityDashboard.tsx) in SecurityDashboard (src/pages/monitoring/SecurityDashboard.tsx), 12px icon; /python/:strategyId/logs: ScrollArea (src/components/ui/scroll-area.tsx) in PythonStrategyLogs (src/pages/python-strategy/PythonStrategyLogs.tsx), 12px icon; /python/new: CardContent (src/components/ui/card.tsx) in NewPythonStrategy (src/pages/python-strategy/NewPythonStrategy.tsx), 32px icon. Fix by 2027-06-30.",
+      "issue": "none filed: the DESIGN.md rule merged in #2697"
+    },
+    {
+      "id": "layout.align",
+      "reason": "Broken on main on 2026-12-09 on 22 pages (44 violations), against [layout.align] in DESIGN.md Spacing and layout > Grid and breakpoints. Worst: /action-center: TableHead (src/components/ui/table.tsx) in ActionCenterPage (src/pages/ActionCenter.tsx), table text starts 9px from the card header's; /admin/diagnostics: TableHead (src/components/ui/table.tsx) in Diagnostics (src/pages/admin/Diagnostics.tsx), table text starts 8px from the card header's; /admin/freeze: TableHead (src/components/ui/table.tsx) in FreezeQtyPage (src/pages/admin/FreezeQty.tsx), table text starts 9px from the card header's. Fix by 2027-03-31.",
+      "issue": "#874"
+    },
+    {
+      "id": "density.rows",
+      "reason": "Broken on main on 2026-12-09 on 4 pages (8 violations), against [density.rows] in DESIGN.md Spacing and layout > Density on trading screens. Worst: /holdings: TableRow (src/components/ui/table.tsx) in Holdings (src/pages/Holdings.tsx), 11 of 19 rows visible at 1440 x 900, needs 12; /optionchain: TableRow (src/components/ui/table.tsx) in OptionChain (src/pages/OptionChain.tsx), 13 of 31 rows visible at 1440 x 900, needs 15; /orderbook: TableRow (src/components/ui/table.tsx) in OrderBook (src/pages/OrderBook.tsx), 9 of 20 rows visible at 1440 x 900, needs 12. Fix by 2027-03-31.",
+      "issue": "none filed: the DESIGN.md rule merged in #2697"
+    },
+    {
+      "id": "component.signature",
+      "reason": "Broken on main on 2026-12-09 on 83 pages (1190 violations), against [component.signature] in DESIGN.md Components. Worst: /orderbook: CardTitle (src/components/ui/card.tsx) in OrderBook (src/pages/OrderBook.tsx), card-title: font 24/600 (usually 16/600); colour oklch(0.627 0.194 149.214) (usually oklch(0.985 0 0)); /optionchain: TableHead (src/components/ui/table.tsx) in OptionChain (src/pages/OptionChain.tsx), table-head: font 14/700 (usually 14/500); colour oklch(0.723 0.219 149.579) (usually oklch(0.985 0 0)); /playground: Button (src/components/ui/button.tsx) in Playground (src/pages/Playground.tsx), button ghost icon icon: colour oklch(0.708 0 0) (usually oklch(0.985 0 0)). Fix by 2027-06-30.",
+      "issue": "#1480"
+    },
+    {
+      "id": "action.primary",
+      "reason": "Broken on main on 2026-12-09 on 9 pages (34 violations), against [action.primary] in DESIGN.md Components > Button. Worst: /analyzer: Button (src/components/ui/button.tsx) in Analyzer (src/pages/Analyzer.tsx), 5 primary buttons in main > div > div[data-slot=card]:nth-of-type(4): \"View\", \"View\", \"View\", \"View\", \"View\"; /logs/sandbox: Button (src/components/ui/button.tsx) in Analyzer (src/pages/Analyzer.tsx), 5 primary buttons in main > div > div[data-slot=card]:nth-of-type(4): \"View\", \"View\", \"View\", \"View\", \"View\"; /scalping: Button (src/components/ui/button.tsx) in Scalping (src/pages/Scalping.tsx), 4 primary buttons in main > div > div[data-slot=card]:nth-of-type(6): \"↑ Buy Call\", \"↓ Sell Call\", \"→ Buy Put\".... Fix by 2027-06-30.",
+      "issue": "none filed: the DESIGN.md rule merged in #2697"
+    },
+    {
+      "id": "motion.duration",
+      "reason": "Broken on main on 2026-12-09 on 8 pages (82 violations), against [motion.duration] in DESIGN.md Motion. Worst: /trading: Tip (src/components/trading/Tip.tsx) in Trading (src/pages/Trading.tsx), transition background-color 90ms, transition color 90ms, transition border-color 90ms; /python/:strategyId/logs: Toaster (src/components/ui/sonner.tsx), transition transform 400ms, transition opacity 400ms, transition height 400ms; /websocket/order: StatusOrb (src/pages/WebSocketOrder.tsx) in WebSocketOrder (src/pages/WebSocketOrder.tsx), transition all 500ms. Fix by 2027-06-30.",
+      "issue": "none filed: the DESIGN.md rule merged in #2697"
+    }
+  ],
+  "ratchet": [
+    {
+      "measurement": "contrast.*.gaps",
+      "target": 0,
+      "by": "2027-03-31",
+      "reason": "Accessibility first: a trader who cannot read, reach or focus a control cannot trade."
+    },
+    {
+      "measurement": "focus.visible.gaps",
+      "target": 0,
+      "by": "2027-03-31",
+      "reason": "Accessibility first: a trader who cannot read, reach or focus a control cannot trade."
+    },
+    {
+      "measurement": "target.*.gaps",
+      "target": 0,
+      "by": "2027-03-31",
+      "reason": "Accessibility first: a trader who cannot read, reach or focus a control cannot trade."
+    },
+    {
+      "measurement": "a11y.axe.gaps",
+      "target": 0,
+      "by": "2027-03-31",
+      "reason": "Accessibility first: a trader who cannot read, reach or focus a control cannot trade."
+    },
+    {
+      "measurement": "motion.reduced.gaps",
+      "target": 0,
+      "by": "2027-03-31",
+      "reason": "Accessibility first: a trader who cannot read, reach or focus a control cannot trade."
+    },
+    {
+      "measurement": "number.*.gaps",
+      "target": 0,
+      "by": "2027-03-31",
+      "reason": "Trading data next: numbers that jitter, P&L told by colour alone and failed reads shown as zero mislead a trader."
+    },
+    {
+      "measurement": "pnl.sign.gaps",
+      "target": 0,
+      "by": "2027-03-31",
+      "reason": "Trading data next: numbers that jitter, P&L told by colour alone and failed reads shown as zero mislead a trader."
+    },
+    {
+      "measurement": "state.designed.gaps",
+      "target": 0,
+      "by": "2027-03-31",
+      "reason": "Trading data next: numbers that jitter, P&L told by colour alone and failed reads shown as zero mislead a trader."
+    },
+    {
+      "measurement": "density.rows.gaps",
+      "target": 0,
+      "by": "2027-03-31",
+      "reason": "Trading data next: numbers that jitter, P&L told by colour alone and failed reads shown as zero mislead a trader."
+    },
+    {
+      "measurement": "optionchain.mirror.gaps",
+      "target": 0,
+      "by": "2027-03-31",
+      "reason": "Trading data next: numbers that jitter, P&L told by colour alone and failed reads shown as zero mislead a trader."
+    },
+    {
+      "measurement": "layout.*.gaps",
+      "target": 0,
+      "by": "2027-03-31",
+      "reason": "Layout breaks hide data at some width; they go with the accessibility rules."
+    },
+    {
+      "measurement": "colour.token.gaps",
+      "target": 0,
+      "by": "2027-06-30",
+      "reason": "The rest of DESIGN.md: tokens, type, spacing, icons and shared components, so a fix lands once for every page."
+    },
+    {
+      "measurement": "radius.scale.gaps",
+      "target": 0,
+      "by": "2027-06-30",
+      "reason": "The rest of DESIGN.md: tokens, type, spacing, icons and shared components, so a fix lands once for every page."
+    },
+    {
+      "measurement": "shadow.scale.gaps",
+      "target": 0,
+      "by": "2027-06-30",
+      "reason": "The rest of DESIGN.md: tokens, type, spacing, icons and shared components, so a fix lands once for every page."
+    },
+    {
+      "measurement": "layer.scale.gaps",
+      "target": 0,
+      "by": "2027-06-30",
+      "reason": "The rest of DESIGN.md: tokens, type, spacing, icons and shared components, so a fix lands once for every page."
+    },
+    {
+      "measurement": "type.*.gaps",
+      "target": 0,
+      "by": "2027-06-30",
+      "reason": "The rest of DESIGN.md: tokens, type, spacing, icons and shared components, so a fix lands once for every page."
+    },
+    {
+      "measurement": "space.scale.gaps",
+      "target": 0,
+      "by": "2027-06-30",
+      "reason": "The rest of DESIGN.md: tokens, type, spacing, icons and shared components, so a fix lands once for every page."
+    },
+    {
+      "measurement": "icon.size.gaps",
+      "target": 0,
+      "by": "2027-06-30",
+      "reason": "The rest of DESIGN.md: tokens, type, spacing, icons and shared components, so a fix lands once for every page."
+    },
+    {
+      "measurement": "component.signature.gaps",
+      "target": 0,
+      "by": "2027-06-30",
+      "reason": "The rest of DESIGN.md: tokens, type, spacing, icons and shared components, so a fix lands once for every page."
+    },
+    {
+      "measurement": "action.primary.gaps",
+      "target": 0,
+      "by": "2027-06-30",
+      "reason": "The rest of DESIGN.md: tokens, type, spacing, icons and shared components, so a fix lands once for every page."
+    },
+    {
+      "measurement": "motion.duration.gaps",
+      "target": 0,
+      "by": "2027-06-30",
+      "reason": "The rest of DESIGN.md: tokens, type, spacing, icons and shared components, so a fix lands once for every page."
+    },
+    {
+      "measurement": "new-gaps.open_gaps",
+      "target": 0,
+      "by": "2027-06-30",
+      "reason": "The gaps main has on 2026-12-09 (evals/design/gaps.json): a component breaking a rule on a page. The count only falls as gaps close."
+    },
+    {
+      "measurement": "static-audit.*",
+      "target": 0,
+      "by": "2027-06-30",
+      "reason": "The source counts behind docs/design/ui-audit.md: arbitrary values, raw palette classes, off-scale sizes and pages without a designed state. They only fall."
+    },
+    {
+      "measurement": "suite.coverage.unmocked_endpoints",
+      "target": 0,
+      "reason": "A page that reads an endpoint with no fixture is measured half empty; add the fixture rather than let the count grow."
+    }
+  ],
+  "budget": [
+    {
+      "measurement": "suite.coverage.measured",
+      "min": 260,
+      "reason": "Pages covered only go up: every route renders and is measured in both themes (264 renders, 260 measured, the other 4 are redirects). A route that stops rendering, or a fixture that breaks one, drops this."
+    },
+    {
+      "measurement": "visual-regression.*.pixel_diff",
+      "max": 0.05,
+      "profiles": [
+        "ci"
+      ],
+      "reason": "Share of 4px blocks that differ from the approved baseline. Generous in CI, where Chromium and font smoothing differ from the machine that approved it; a moved or recoloured panel still changes far more."
+    },
+    {
+      "measurement": "visual-regression.*.pixel_diff",
+      "max": 0.005,
+      "profiles": [
+        "local"
+      ],
+      "reason": "On the machine that approved the baselines a page renders the same blocks; any real change to a key page shows above this."
+    }
+  ]
+}

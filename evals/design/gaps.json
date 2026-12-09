@@ -1,0 +1,6912 @@
+{
+ "recorded": "2026-12-09",
+ "reason": "The gaps main has on 2026-12-09 (fe64a4dfb), recorded from a full run under --profile ci; a Linux run of the same build found the same list",
+ "gaps": {
+  "a11y.axe": {
+   "/agent": [
+    "axe color-contrast"
+   ],
+   "/dashboard": [
+    "axe color-contrast"
+   ],
+   "/holdings": [
+    "axe color-contrast"
+   ],
+   "/optionchain": [
+    "axe button-name",
+    "axe color-contrast"
+   ],
+   "/orderbook": [
+    "axe color-contrast"
+   ],
+   "/positions": [
+    "axe color-contrast"
+   ],
+   "/tools": [
+    "axe color-contrast"
+   ],
+   "/tradebook": [
+    "axe color-contrast"
+   ],
+   "/trading": [
+    "axe color-contrast"
+   ]
+  },
+  "action.primary": {
+   "/action-center": [
+    "Button"
+   ],
+   "/analyzer": [
+    "Button"
+   ],
+   "/apikey": [
+    "Button"
+   ],
+   "/download": [
+    "Button"
+   ],
+   "/historify": [
+    "Button"
+   ],
+   "/logs/latency": [
+    "Button"
+   ],
+   "/logs/sandbox": [
+    "Button"
+   ],
+   "/scalping": [
+    "Button"
+   ],
+   "/strategybuilder/portfolio": [
+    "Button"
+   ]
+  },
+  "colour.token": {
+   "/": [
+    "CardContent",
+    "Footer",
+    "Home"
+   ],
+   "/action-center": [
+    "Badge",
+    "Button",
+    "CardContent",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/admin": [
+    "CardHeader",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/admin/device-sign-in": [
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/admin/diagnostics": [
+    "Badge",
+    "Card",
+    "CardContent",
+    "Footer",
+    "KV",
+    "MobileBottomNav",
+    "Navbar",
+    "WebServerDetails"
+   ],
+   "/admin/freeze": [
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/admin/holidays": [
+    "Badge",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/admin/remote-mcp": [
+    "Badge",
+    "Button",
+    "CardContent",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/admin/timings": [
+    "Badge",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/agent": [
+    "Navbar"
+   ],
+   "/agent/c/:conversationId": [
+    "CheckBacks",
+    "Navbar",
+    "StatusIcon",
+    "ToolRun",
+    "Watches"
+   ],
+   "/agent/config/:section?": [
+    "Badge",
+    "Navbar",
+    "StatusLine",
+    "TableCell"
+   ],
+   "/alerts": [
+    "Badge",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/analyzer": [
+    "Badge",
+    "CardContent",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/apikey": [
+    "Alert",
+    "Button",
+    "CardContent",
+    "CardTitle",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/arbitrage": [
+    "Footer",
+    "MobileBottomNav",
+    "Navbar",
+    "TableCell"
+   ],
+   "/broker": [
+    "CardContent"
+   ],
+   "/chart/test": [
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/chartink": [
+    "Badge",
+    "Card",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/chartink/:strategyId": [
+    "Button",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/chartink/:strategyId/configure": [
+    "Button",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/chartink/new": [
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/dashboard": [
+    "Badge",
+    "CardContent",
+    "Dashboard",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/devices": [
+    "Button",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/discord": [
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/error": [
+    "Alert",
+    "AlertDescription",
+    "AlertTitle",
+    "Button"
+   ],
+   "/faq": [
+    "Footer"
+   ],
+   "/flow": [
+    "Card",
+    "CardHeader",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar",
+    "StatusIcon"
+   ],
+   "/flow/editor/:id": [
+    "FlowEditorContent",
+    "NodeItem"
+   ],
+   "/flow/shortcuts": [
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/gammadensity": [
+    "CardContent",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/gex": [
+    "CardContent",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/gocharting": [
+    "Alert",
+    "Footer",
+    "JsonEditor",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/health": [
+    "CardContent",
+    "Footer",
+    "HealthMonitor",
+    "MobileBottomNav",
+    "Navbar",
+    "StatusIcon"
+   ],
+   "/historify": [
+    "Badge"
+   ],
+   "/historify/charts": [
+    "HistorifyChartPane",
+    "Navbar"
+   ],
+   "/historify/charts/:symbol": [
+    "Navbar"
+   ],
+   "/holdings": [
+    "Button",
+    "CardTitle",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar",
+    "TableCell"
+   ],
+   "/ivchart": [
+    "CardContent",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/ivsmile": [
+    "CardContent",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/logs": [
+    "CardHeader",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/logs/latency": [
+    "Badge",
+    "CardContent",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar",
+    "Progress",
+    "SpeedBand",
+    "TableCell"
+   ],
+   "/logs/live": [
+    "Badge",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/logs/sandbox": [
+    "Badge",
+    "CardContent",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/logs/security": [
+    "Badge",
+    "Button",
+    "CardContent",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/logs/traffic": [
+    "Badge",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/master-contract": [
+    "CardContent",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar",
+    "Progress"
+   ],
+   "/maxpain": [
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/oiprofile": [
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/oirange": [
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/oitracker": [
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/optionchain": [
+    "CardContent",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar",
+    "TableCell",
+    "TableHead",
+    "TableRow",
+    "ViewModeToggle"
+   ],
+   "/orderbook": [
+    "Badge",
+    "Button",
+    "CardTitle",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar",
+    "TableCell"
+   ],
+   "/platforms": [
+    "CardHeader",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/playground": [
+    "Badge",
+    "Playground"
+   ],
+   "/pnl-tracker": [
+    "CardContent",
+    "CardHeader",
+    "CardTitle",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/portfolio-analyzer": [
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/portfolio-backtester": [
+    "CardContent",
+    "ChargeControls",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/portfolio-backtester/results": [
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/positions": [
+    "Badge",
+    "Button",
+    "CardTitle",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar",
+    "TableCell"
+   ],
+   "/profile": [
+    "Footer",
+    "MobileBottomNav",
+    "Navbar",
+    "Progress"
+   ],
+   "/python": [
+    "Badge",
+    "Button",
+    "Card",
+    "CardContent",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/python/:strategyId/edit": [
+    "Badge",
+    "Button",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar",
+    "PythonEditor"
+   ],
+   "/python/:strategyId/logs": [
+    "Badge",
+    "Button",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar",
+    "Toaster"
+   ],
+   "/python/:strategyId/schedule": [
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/python/guide": [
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/python/new": [
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/rate-limited": [
+    "Alert",
+    "AlertDescription",
+    "AlertTitle",
+    "RateLimited"
+   ],
+   "/sandbox": [
+    "Button",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/sandbox/calculator": [
+    "CardContent",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/sandbox/commissions": [
+    "Footer",
+    "MobileBottomNav",
+    "Navbar",
+    "TableRow"
+   ],
+   "/sandbox/mypnl": [
+    "CardContent",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar",
+    "TableCell"
+   ],
+   "/scalping": [
+    "Badge",
+    "Button",
+    "CardContent",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar",
+    "Scalping"
+   ],
+   "/search": [
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/search/token": [
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/sector-rotation": [
+    "Card",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/sip-backtester": [
+    "ChargeControls",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/sip-backtester/results": [
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/slack": [
+    "Badge",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/straddle": [
+    "CardContent",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/straddlepnl": [
+    "CardContent",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/strategy": [
+    "Button",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar",
+    "TableCell",
+    "TableRow"
+   ],
+   "/strategy/:strategyId": [
+    "Button",
+    "CardContent",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar",
+    "TableCell",
+    "TrailCell"
+   ],
+   "/strategy/:strategyId/edit": [
+    "Card",
+    "CardContent",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/strategy/new": [
+    "Card",
+    "CardContent",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/strategybuilder": [
+    "Button",
+    "FieldLabel",
+    "Footer",
+    "ManualLegBuilder",
+    "MetricCell",
+    "MobileBottomNav",
+    "Navbar",
+    "SelectItem",
+    "StrategyBuilder",
+    "SymbolHeader",
+    "TemplateGrid"
+   ],
+   "/strategybuilder/portfolio": [
+    "Button",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar",
+    "TabsContent",
+    "TabsTrigger"
+   ],
+   "/strikeprofile": [
+    "CardContent",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/telegram": [
+    "Badge",
+    "Button",
+    "CardHeader",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/telegram/analytics": [
+    "Badge",
+    "CardContent",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/telegram/config": [
+    "CardContent",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/telegram/users": [
+    "Badge",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/tools": [
+    "CardHeader",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/tradebook": [
+    "Badge",
+    "CardTitle",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/trading": [
+    "Button",
+    "CameraIcon",
+    "ChromeIcon",
+    "DialogTrigger",
+    "DockShell",
+    "DrawingRail",
+    "DropdownMenuTrigger",
+    "IndicatorIcon",
+    "Input",
+    "PopoverTrigger",
+    "RightRail",
+    "Tip",
+    "TradingWorkspace"
+   ],
+   "/tradingview": [
+    "Footer",
+    "JsonEditor",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/volsurface": [
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ],
+   "/websocket/order": [
+    "Badge",
+    "Button",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar",
+    "StatCard",
+    "WebSocketOrder"
+   ],
+   "/websocket/test": [
+    "Badge",
+    "Button",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar",
+    "StatCard",
+    "WebSocketTest"
+   ],
+   "/websocket/test/20": [
+    "Badge",
+    "Button",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar",
+    "StatCard",
+    "WebSocketTest"
+   ],
+   "/websocket/test/30": [
+    "Badge",
+    "Button",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar",
+    "StatCard",
+    "WebSocketTest"
+   ],
+   "/websocket/test/50": [
+    "Badge",
+    "Button",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar",
+    "StatCard",
+    "WebSocketTest"
+   ],
+   "/whatsapp": [
+    "Button",
+    "CardContent",
+    "Footer",
+    "MobileBottomNav",
+    "Navbar"
+   ]
+  },
+  "component.signature": {
+   "/": [
+    "Button"
+   ],
+   "/:broker/auth": [
+    "Card",
+    "CardTitle"
+   ],
+   "/action-center": [
+    "Button",
+    "TableCell"
+   ],
+   "/admin/diagnostics": [
+    "Card",
+    "TableCell"
+   ],
+   "/admin/freeze": [
+    "Button",
+    "Input",
+    "TableCell"
+   ],
+   "/admin/holidays": [
+    "Button",
+    "TableCell"
+   ],
+   "/admin/remote-mcp": [
+    "TableCell"
+   ],
+   "/agent": [
+    "Button",
+    "Input"
+   ],
+   "/agent/c/:conversationId": [
+    "Button",
+    "Input"
+   ],
+   "/agent/config/:section?": [
+    "Badge",
+    "Button"
+   ],
+   "/alerts": [
+    "CardTitle"
+   ],
+   "/analyzer": [
+    "CardTitle",
+    "TableCell"
+   ],
+   "/apikey": [
+    "Button"
+   ],
+   "/arbitrage": [
+    "Badge",
+    "TableCell"
+   ],
+   "/broker": [
+    "CardTitle",
+    "Input"
+   ],
+   "/broker/:broker/totp": [
+    "Card",
+    "CardTitle"
+   ],
+   "/chartink": [
+    "Badge",
+    "Button",
+    "CardTitle"
+   ],
+   "/chartink/:strategyId": [
+    "Button",
+    "TableCell"
+   ],
+   "/chartink/:strategyId/configure": [
+    "Button",
+    "SelectTrigger",
+    "TableCell"
+   ],
+   "/dashboard": [
+    "Card"
+   ],
+   "/discord": [
+    "CardTitle"
+   ],
+   "/download": [
+    "CardTitle",
+    "TableCell"
+   ],
+   "/faq": [
+    "Button",
+    "CardTitle"
+   ],
+   "/flow": [
+    "Card"
+   ],
+   "/flow/editor/:id": [
+    "Button",
+    "Input",
+    "TabsList",
+    "TabsTrigger"
+   ],
+   "/flow/shortcuts": [
+    "Button"
+   ],
+   "/gex": [
+    "Badge"
+   ],
+   "/gocharting": [
+    "Button",
+    "Card",
+    "CardTitle"
+   ],
+   "/health": [
+    "Card",
+    "CardTitle",
+    "TableCell"
+   ],
+   "/historify": [
+    "Badge",
+    "Button",
+    "TableCell",
+    "TableHead",
+    "TabsList",
+    "TabsTrigger"
+   ],
+   "/historify/charts": [
+    "Button"
+   ],
+   "/historify/charts/:symbol": [
+    "Badge",
+    "Button"
+   ],
+   "/holdings": [
+    "Button",
+    "CardTitle",
+    "TableCell"
+   ],
+   "/ivchart": [
+    "CardTitle"
+   ],
+   "/ivsmile": [
+    "Badge"
+   ],
+   "/login": [
+    "Button",
+    "Card",
+    "CardTitle",
+    "Input"
+   ],
+   "/logs/latency": [
+    "TableCell"
+   ],
+   "/logs/live": [
+    "CardTitle",
+    "Input"
+   ],
+   "/logs/sandbox": [
+    "CardTitle",
+    "TableCell"
+   ],
+   "/logs/security": [
+    "Button"
+   ],
+   "/maxpain": [
+    "Badge"
+   ],
+   "/oiprofile": [
+    "Badge"
+   ],
+   "/oirange": [
+    "Badge"
+   ],
+   "/oitracker": [
+    "Badge"
+   ],
+   "/optionchain": [
+    "Button",
+    "TableCell",
+    "TableHead"
+   ],
+   "/orderbook": [
+    "Button",
+    "CardTitle",
+    "TableCell",
+    "TabsList",
+    "TabsTrigger"
+   ],
+   "/playground": [
+    "Badge",
+    "Button",
+    "Input"
+   ],
+   "/pnl-tracker": [
+    "CardTitle"
+   ],
+   "/portfolio-backtester": [
+    "CardTitle",
+    "Input"
+   ],
+   "/positions": [
+    "Button",
+    "CardTitle",
+    "TableCell"
+   ],
+   "/python": [
+    "CardDescription",
+    "CardTitle"
+   ],
+   "/python/:strategyId/edit": [
+    "CardTitle"
+   ],
+   "/python/:strategyId/logs": [
+    "CardTitle"
+   ],
+   "/python/guide": [
+    "Badge"
+   ],
+   "/python/new": [
+    "CardTitle"
+   ],
+   "/reset-password": [
+    "CardTitle",
+    "Input"
+   ],
+   "/sandbox/calculator": [
+    "CardTitle"
+   ],
+   "/sandbox/commissions": [
+    "TableCell"
+   ],
+   "/sandbox/mypnl": [
+    "Card",
+    "TableCell"
+   ],
+   "/scalping": [
+    "Button",
+    "CardTitle"
+   ],
+   "/search": [
+    "Button",
+    "TableCell",
+    "TableHead"
+   ],
+   "/sector-rotation": [
+    "Button",
+    "Card"
+   ],
+   "/sip-backtester": [
+    "CardTitle",
+    "Input"
+   ],
+   "/slack": [
+    "CardTitle"
+   ],
+   "/straddle": [
+    "CardTitle"
+   ],
+   "/straddlepnl": [
+    "CardTitle"
+   ],
+   "/strategy": [
+    "TableCell"
+   ],
+   "/strategy/:strategyId": [
+    "Badge",
+    "Button",
+    "TableCell",
+    "TabsList"
+   ],
+   "/strategy/:strategyId/edit": [
+    "Card"
+   ],
+   "/strategy/new": [
+    "Card"
+   ],
+   "/strategybuilder": [
+    "Button",
+    "Input",
+    "SelectTrigger"
+   ],
+   "/strategybuilder/portfolio": [
+    "Button"
+   ],
+   "/strikeprofile": [
+    "Button"
+   ],
+   "/telegram/config": [
+    "Button",
+    "Input"
+   ],
+   "/telegram/users": [
+    "Button",
+    "Input"
+   ],
+   "/tradebook": [
+    "CardTitle",
+    "TableCell"
+   ],
+   "/trading": [
+    "Badge",
+    "Button",
+    "Input"
+   ],
+   "/tradingview": [
+    "Card",
+    "CardTitle"
+   ],
+   "/websocket/order": [
+    "Badge",
+    "Button"
+   ],
+   "/websocket/test": [
+    "Badge",
+    "Button",
+    "Input",
+    "SelectTrigger"
+   ],
+   "/websocket/test/20": [
+    "Badge",
+    "Button",
+    "Input",
+    "SelectTrigger"
+   ],
+   "/websocket/test/30": [
+    "Badge",
+    "Button",
+    "Input",
+    "SelectTrigger"
+   ],
+   "/websocket/test/50": [
+    "Badge",
+    "Button",
+    "Input",
+    "SelectTrigger"
+   ]
+  },
+  "contrast.non-text": {
+   "*": [
+    "Button"
+   ],
+   "/": [
+    "Button"
+   ],
+   "/:broker/auth": [
+    "Input"
+   ],
+   "/action-center": [
+    "Button"
+   ],
+   "/admin/device-sign-in": [
+    "Button"
+   ],
+   "/admin/diagnostics": [
+    "Button",
+    "CardContent",
+    "Input"
+   ],
+   "/admin/freeze": [
+    "Button",
+    "Input"
+   ],
+   "/admin/holidays": [
+    "Button",
+    "SelectTrigger"
+   ],
+   "/admin/remote-mcp": [
+    "Button",
+    "Input",
+    "SelectTrigger"
+   ],
+   "/admin/timings": [
+    "Input"
+   ],
+   "/agent": [
+    "Button",
+    "Composer",
+    "Input"
+   ],
+   "/agent/c/:conversationId": [
+    "Button",
+    "Composer",
+    "Input"
+   ],
+   "/agent/config/:section?": [
+    "Button",
+    "Input",
+    "SelectTrigger",
+    "TableCell"
+   ],
+   "/alerts": [
+    "Button"
+   ],
+   "/analyzer": [
+    "Input"
+   ],
+   "/apikey": [
+    "Button"
+   ],
+   "/arbitrage": [
+    "Button",
+    "Input",
+    "SelectTrigger"
+   ],
+   "/broker": [
+    "Button",
+    "Input"
+   ],
+   "/broker/:broker/totp": [
+    "Input"
+   ],
+   "/broker/config": [
+    "CardContent"
+   ],
+   "/broker/samco/auth": [
+    "Button"
+   ],
+   "/chart/test": [
+    "Input",
+    "SelectTrigger"
+   ],
+   "/chartink": [
+    "Button"
+   ],
+   "/chartink/:strategyId": [
+    "Button"
+   ],
+   "/chartink/:strategyId/configure": [
+    "Button",
+    "Input",
+    "Select",
+    "SelectTrigger"
+   ],
+   "/chartink/new": [
+    "Button",
+    "Input",
+    "Select",
+    "SelectTrigger"
+   ],
+   "/devices": [
+    "Button"
+   ],
+   "/discord": [
+    "Input"
+   ],
+   "/download": [
+    "Button"
+   ],
+   "/error": [
+    "Button"
+   ],
+   "/faq": [
+    "Button"
+   ],
+   "/flow": [
+    "Button"
+   ],
+   "/flow/editor/:id": [
+    "Button",
+    "Input"
+   ],
+   "/gammadensity": [
+    "Button",
+    "SelectTrigger"
+   ],
+   "/gex": [
+    "Button",
+    "SelectTrigger"
+   ],
+   "/gocharting": [
+    "Button",
+    "Input",
+    "SelectTrigger"
+   ],
+   "/health": [
+    "Button"
+   ],
+   "/historify": [
+    "Button",
+    "Input",
+    "SelectTrigger"
+   ],
+   "/historify/charts": [
+    "Button"
+   ],
+   "/historify/charts/:symbol": [
+    "Button"
+   ],
+   "/holdings": [
+    "Button"
+   ],
+   "/ivchart": [
+    "Button",
+    "SelectTrigger"
+   ],
+   "/ivsmile": [
+    "Button",
+    "SelectTrigger"
+   ],
+   "/login": [
+    "Button",
+    "Input"
+   ],
+   "/logs/latency": [
+    "Button"
+   ],
+   "/logs/live": [
+    "Button",
+    "Input"
+   ],
+   "/logs/sandbox": [
+    "Input"
+   ],
+   "/logs/security": [
+    "Button",
+    "Input",
+    "SelectTrigger"
+   ],
+   "/logs/traffic": [
+    "Button",
+    "SelectTrigger"
+   ],
+   "/master-contract": [
+    "Button"
+   ],
+   "/maxpain": [
+    "Button",
+    "SelectTrigger"
+   ],
+   "/oiprofile": [
+    "Button",
+    "SelectTrigger"
+   ],
+   "/oirange": [
+    "Button",
+    "Input",
+    "SelectTrigger"
+   ],
+   "/oitracker": [
+    "Button",
+    "SelectTrigger"
+   ],
+   "/optionchain": [
+    "SelectTrigger"
+   ],
+   "/orderbook": [
+    "Button"
+   ],
+   "/platforms": [
+    "Button"
+   ],
+   "/playground": [
+    "Input"
+   ],
+   "/portfolio-analyzer": [
+    "Input",
+    "SelectTrigger"
+   ],
+   "/portfolio-backtester": [
+    "Button",
+    "Input",
+    "SelectTrigger"
+   ],
+   "/positions": [
+    "Button"
+   ],
+   "/profile": [
+    "Input"
+   ],
+   "/python": [
+    "Button"
+   ],
+   "/python/:strategyId/edit": [
+    "Button"
+   ],
+   "/python/:strategyId/logs": [
+    "Button"
+   ],
+   "/python/:strategyId/schedule": [
+    "Button",
+    "CardContent",
+    "Input"
+   ],
+   "/python/guide": [
+    "Button"
+   ],
+   "/python/new": [
+    "Button",
+    "CardContent",
+    "Input"
+   ],
+   "/rate-limited": [
+    "Button"
+   ],
+   "/reset-password": [
+    "Input"
+   ],
+   "/sandbox": [
+    "Button",
+    "Input",
+    "SelectTrigger"
+   ],
+   "/sandbox/calculator": [
+    "Button",
+    "Input"
+   ],
+   "/sandbox/commissions": [
+    "Button",
+    "Input"
+   ],
+   "/sandbox/mypnl": [
+    "Button"
+   ],
+   "/scalping": [
+    "Button",
+    "Input",
+    "SelectTrigger"
+   ],
+   "/search": [
+    "Button",
+    "SelectTrigger"
+   ],
+   "/search/token": [
+    "Input"
+   ],
+   "/sector-rotation": [
+    "Button",
+    "Input",
+    "SectorRotation",
+    "SelectTrigger"
+   ],
+   "/setup": [
+    "Input"
+   ],
+   "/sip-backtester": [
+    "Input",
+    "SelectTrigger"
+   ],
+   "/slack": [
+    "Button",
+    "Input"
+   ],
+   "/straddle": [
+    "Button",
+    "SelectTrigger"
+   ],
+   "/straddlepnl": [
+    "Button",
+    "Input",
+    "SelectTrigger"
+   ],
+   "/strategy": [
+    "Button"
+   ],
+   "/strategy/:strategyId": [
+    "Button"
+   ],
+   "/strategy/:strategyId/edit": [
+    "Button",
+    "CardContent",
+    "Input"
+   ],
+   "/strategy/new": [
+    "Button",
+    "CardContent",
+    "Input"
+   ],
+   "/strategybuilder": [
+    "Input",
+    "ManualLegBuilder",
+    "SelectTrigger"
+   ],
+   "/strikeprofile": [
+    "Button",
+    "SelectTrigger"
+   ],
+   "/telegram": [
+    "Button",
+    "CardContent"
+   ],
+   "/telegram/config": [
+    "Button",
+    "Input"
+   ],
+   "/telegram/users": [
+    "Input"
+   ],
+   "/tradebook": [
+    "Button"
+   ],
+   "/trading": [
+    "Input"
+   ],
+   "/tradingview": [
+    "Input",
+    "SelectTrigger"
+   ],
+   "/volsurface": [
+    "Button",
+    "SelectTrigger"
+   ],
+   "/websocket/test": [
+    "Button",
+    "Input",
+    "SelectTrigger"
+   ],
+   "/websocket/test/20": [
+    "Button",
+    "Input",
+    "SelectTrigger"
+   ],
+   "/websocket/test/30": [
+    "Button",
+    "Input",
+    "SelectTrigger"
+   ],
+   "/websocket/test/50": [
+    "Button",
+    "Input",
+    "SelectTrigger"
+   ],
+   "/whatsapp": [
+    "CardContent",
+    "Input"
+   ]
+  },
+  "contrast.text": {
+   "/action-center": [
+    "Badge",
+    "Button",
+    "CardContent"
+   ],
+   "/admin/diagnostics": [
+    "CardContent"
+   ],
+   "/admin/holidays": [
+    "Badge"
+   ],
+   "/admin/timings": [
+    "Badge"
+   ],
+   "/agent": [
+    "DropdownMenuTrigger"
+   ],
+   "/agent/c/:conversationId": [
+    "ChatRow",
+    "DropdownMenuTrigger"
+   ],
+   "/agent/config/:section?": [
+    "ProviderIcon",
+    "SectionList",
+    "TableCell"
+   ],
+   "/alerts": [
+    "Badge"
+   ],
+   "/analyzer": [
+    "Badge",
+    "CardContent"
+   ],
+   "/apikey": [
+    "Button",
+    "CardContent"
+   ],
+   "/chartink": [
+    "Badge",
+    "CardContent"
+   ],
+   "/chartink/:strategyId": [
+    "CardContent"
+   ],
+   "/dashboard": [
+    "Badge",
+    "CardContent",
+    "Dashboard"
+   ],
+   "/devices": [
+    "EndedDevice"
+   ],
+   "/error": [
+    "AlertDescription"
+   ],
+   "/flow/editor/:id": [
+    "FlowEditorContent"
+   ],
+   "/flow/shortcuts": [
+    "KeyBadge"
+   ],
+   "/gammadensity": [
+    "CardContent"
+   ],
+   "/gex": [
+    "CardContent"
+   ],
+   "/gocharting": [
+    "JsonEditor"
+   ],
+   "/health": [
+    "CardContent",
+    "HealthMonitor"
+   ],
+   "/historify": [
+    "Badge"
+   ],
+   "/holdings": [
+    "Button",
+    "TableCell"
+   ],
+   "/ivchart": [
+    "CardContent"
+   ],
+   "/ivsmile": [
+    "CardContent"
+   ],
+   "/logs/latency": [
+    "Badge",
+    "CardContent"
+   ],
+   "/logs/live": [
+    "Badge",
+    "CardContent"
+   ],
+   "/logs/sandbox": [
+    "Badge",
+    "CardContent"
+   ],
+   "/logs/security": [
+    "Button",
+    "CardContent"
+   ],
+   "/master-contract": [
+    "CardContent"
+   ],
+   "/optionchain": [
+    "CardContent",
+    "TableCell",
+    "TableHead"
+   ],
+   "/orderbook": [
+    "Badge",
+    "TableCell"
+   ],
+   "/playground": [
+    "Badge"
+   ],
+   "/pnl-tracker": [
+    "CardContent"
+   ],
+   "/portfolio-backtester": [
+    "CardContent"
+   ],
+   "/positions": [
+    "Badge",
+    "TableCell"
+   ],
+   "/profile": [
+    "CardContent"
+   ],
+   "/python": [
+    "Badge",
+    "Button",
+    "CardContent"
+   ],
+   "/python/:strategyId/edit": [
+    "Badge",
+    "PythonEditor"
+   ],
+   "/python/:strategyId/logs": [
+    "Badge"
+   ],
+   "/python/guide": [
+    "CardContent"
+   ],
+   "/rate-limited": [
+    "RateLimited"
+   ],
+   "/sandbox/calculator": [
+    "CardContent"
+   ],
+   "/sandbox/mypnl": [
+    "CardContent",
+    "TableCell"
+   ],
+   "/scalping": [
+    "Button",
+    "CardContent"
+   ],
+   "/search": [
+    "CardContent"
+   ],
+   "/sector-rotation": [
+    "Card"
+   ],
+   "/setup": [
+    "RequirementItem"
+   ],
+   "/slack": [
+    "Badge"
+   ],
+   "/straddle": [
+    "CardContent"
+   ],
+   "/straddlepnl": [
+    "CardContent"
+   ],
+   "/strategy": [
+    "TableCell"
+   ],
+   "/strategy/:strategyId": [
+    "TableCell",
+    "TrailCell"
+   ],
+   "/strategy/:strategyId/edit": [
+    "CardContent"
+   ],
+   "/strategy/new": [
+    "CardContent"
+   ],
+   "/strategybuilder": [
+    "Button",
+    "FieldLabel",
+    "ManualLegBuilder",
+    "MetricCell",
+    "SelectItem",
+    "TemplateGrid"
+   ],
+   "/strategybuilder/portfolio": [
+    "StrategyPortfolio",
+    "TabsContent"
+   ],
+   "/strikeprofile": [
+    "CardContent"
+   ],
+   "/telegram": [
+    "Badge",
+    "CardContent"
+   ],
+   "/telegram/analytics": [
+    "Badge"
+   ],
+   "/telegram/config": [
+    "CardContent"
+   ],
+   "/telegram/users": [
+    "Badge"
+   ],
+   "/tools": [
+    "CardHeader"
+   ],
+   "/tradebook": [
+    "Badge"
+   ],
+   "/trading": [
+    "Badge",
+    "ChartToolbar",
+    "TimeframeMenu"
+   ],
+   "/tradingview": [
+    "JsonEditor"
+   ],
+   "/websocket/order": [
+    "Badge",
+    "StatCard",
+    "WebSocketOrder"
+   ],
+   "/websocket/test": [
+    "Badge",
+    "Input",
+    "StatCard",
+    "WebSocketTest"
+   ],
+   "/websocket/test/20": [
+    "Badge",
+    "Input",
+    "StatCard",
+    "WebSocketTest"
+   ],
+   "/websocket/test/30": [
+    "Badge",
+    "Input",
+    "StatCard",
+    "WebSocketTest"
+   ],
+   "/websocket/test/50": [
+    "Badge",
+    "Input",
+    "StatCard",
+    "WebSocketTest"
+   ]
+  },
+  "density.rows": {
+   "/holdings": [
+    "TableRow"
+   ],
+   "/optionchain": [
+    "TableRow"
+   ],
+   "/orderbook": [
+    "TableRow"
+   ],
+   "/positions": [
+    "TableRow"
+   ]
+  },
+  "focus.visible": {
+   "*": [
+    "Button"
+   ],
+   "/": [
+    "Button",
+    "Footer",
+    "Home"
+   ],
+   "/:broker/auth": [
+    "BrokerAuthSignOut",
+    "Button",
+    "CardContent",
+    "Input"
+   ],
+   "/action-center": [
+    "ActionCenterPage",
+    "Button",
+    "Footer",
+    "Navbar",
+    "TabsTrigger"
+   ],
+   "/admin": [
+    "AdminIndex",
+    "Button",
+    "Footer",
+    "Navbar"
+   ],
+   "/admin/device-sign-in": [
+    "Button",
+    "CardContent",
+    "DeviceSignIn",
+    "Footer",
+    "Navbar"
+   ],
+   "/admin/diagnostics": [
+    "Button",
+    "CardContent",
+    "Diagnostics",
+    "Footer",
+    "Input",
+    "Navbar"
+   ],
+   "/admin/freeze": [
+    "Button",
+    "Footer",
+    "FreezeQtyPage",
+    "Input",
+    "Navbar"
+   ],
+   "/admin/holidays": [
+    "Button",
+    "Footer",
+    "HolidaysPage",
+    "Navbar",
+    "SelectTrigger"
+   ],
+   "/admin/remote-mcp": [
+    "Button",
+    "CardContent",
+    "Footer",
+    "Input",
+    "Navbar",
+    "RemoteMcp",
+    "SelectTrigger"
+   ],
+   "/admin/timings": [
+    "Button",
+    "Input",
+    "MarketTimingsPage",
+    "Navbar"
+   ],
+   "/agent": [
+    "AgentChat",
+    "Button",
+    "ChatRow",
+    "Composer",
+    "DropdownMenuTrigger",
+    "Input",
+    "Navbar",
+    "SectionHeader"
+   ],
+   "/agent/c/:conversationId": [
+    "AgentChat",
+    "Button",
+    "ChatRow",
+    "DropdownMenuTrigger",
+    "Input",
+    "Navbar",
+    "SectionHeader",
+    "ToolRun"
+   ],
+   "/agent/config/:section?": [
+    "Button",
+    "Navbar",
+    "SelectTrigger",
+    "TableCell"
+   ],
+   "/alerts": [
+    "Button",
+    "CardContent",
+    "CardHeader",
+    "Navbar"
+   ],
+   "/analyzer": [
+    "Button",
+    "Input",
+    "Navbar"
+   ],
+   "/apikey": [
+    "Button",
+    "Footer",
+    "Navbar"
+   ],
+   "/arbitrage": [
+    "Button",
+    "CardContent",
+    "Footer",
+    "Input",
+    "Navbar",
+    "SelectTrigger"
+   ],
+   "/broker": [
+    "BrokerAuthSignOut",
+    "Button",
+    "CardContent",
+    "Input"
+   ],
+   "/broker/:broker/totp": [
+    "BrokerAuthSignOut",
+    "Button",
+    "CardContent",
+    "Input"
+   ],
+   "/broker/config": [
+    "BrokerConfig",
+    "CardContent"
+   ],
+   "/broker/samco/auth": [
+    "Button"
+   ],
+   "/chart/test": [
+    "Button",
+    "ChartTest",
+    "Footer",
+    "Input",
+    "Navbar",
+    "SelectTrigger"
+   ],
+   "/chartink": [
+    "Button",
+    "Footer",
+    "Navbar"
+   ],
+   "/chartink/:strategyId": [
+    "Button",
+    "Footer",
+    "Navbar"
+   ],
+   "/chartink/:strategyId/configure": [
+    "Button",
+    "Footer",
+    "Input",
+    "Navbar",
+    "SelectTrigger",
+    "TabsContent",
+    "TabsTrigger"
+   ],
+   "/chartink/new": [
+    "Button",
+    "Input",
+    "Navbar",
+    "SelectTrigger"
+   ],
+   "/dashboard": [
+    "Button",
+    "Dashboard",
+    "Footer",
+    "Navbar"
+   ],
+   "/devices": [
+    "AdminLink",
+    "Button",
+    "Footer",
+    "Navbar"
+   ],
+   "/discord": [
+    "Button",
+    "Footer",
+    "Input",
+    "Navbar",
+    "WebhookChannelSetup"
+   ],
+   "/download": [
+    "Button",
+    "CardContent",
+    "ExternalTextLink",
+    "TabsContent",
+    "TabsTrigger"
+   ],
+   "/error": [
+    "Button"
+   ],
+   "/faq": [
+    "Button",
+    "CardContent",
+    "Faq",
+    "Footer"
+   ],
+   "/flow": [
+    "Button",
+    "Card",
+    "Footer",
+    "Navbar"
+   ],
+   "/flow/editor/:id": [
+    "Button",
+    "DropdownMenuTrigger",
+    "FlowEditorContent",
+    "Input",
+    "NodeItem",
+    "TabsContent",
+    "TabsTrigger"
+   ],
+   "/flow/shortcuts": [
+    "Button",
+    "Footer",
+    "Navbar"
+   ],
+   "/gammadensity": [
+    "Button",
+    "Footer",
+    "Navbar",
+    "SelectTrigger"
+   ],
+   "/gex": [
+    "Button",
+    "CardContent",
+    "Footer",
+    "Navbar",
+    "SelectTrigger"
+   ],
+   "/gocharting": [
+    "Button",
+    "Footer",
+    "Input",
+    "JsonEditor",
+    "Navbar",
+    "SelectTrigger"
+   ],
+   "/health": [
+    "Button",
+    "CardContent",
+    "Footer",
+    "Navbar"
+   ],
+   "/historify": [
+    "Button",
+    "Historify",
+    "Input",
+    "SelectTrigger",
+    "TabsContent",
+    "TabsTrigger"
+   ],
+   "/historify/charts": [
+    "Button",
+    "Navbar"
+   ],
+   "/historify/charts/:symbol": [
+    "Button",
+    "Navbar",
+    "TimeframeMenu"
+   ],
+   "/holdings": [
+    "Button",
+    "Navbar"
+   ],
+   "/ivchart": [
+    "Button",
+    "CardContent",
+    "Footer",
+    "Navbar",
+    "SelectTrigger",
+    "TabsTrigger"
+   ],
+   "/ivsmile": [
+    "Button",
+    "CardContent",
+    "Footer",
+    "Navbar",
+    "SelectTrigger"
+   ],
+   "/login": [
+    "Button",
+    "CardContent",
+    "Input"
+   ],
+   "/logs": [
+    "Button",
+    "Footer",
+    "LogsIndex",
+    "Navbar"
+   ],
+   "/logs/latency": [
+    "Button",
+    "Footer",
+    "LatencyDashboard",
+    "Navbar"
+   ],
+   "/logs/live": [
+    "Button",
+    "Input",
+    "LogsPage",
+    "Navbar"
+   ],
+   "/logs/sandbox": [
+    "Button",
+    "Input",
+    "Navbar"
+   ],
+   "/logs/security": [
+    "Button",
+    "CardContent",
+    "Input",
+    "Navbar",
+    "SecurityDashboard",
+    "SelectTrigger",
+    "TableCell",
+    "TabsContent",
+    "TabsTrigger"
+   ],
+   "/logs/traffic": [
+    "Button",
+    "Footer",
+    "Navbar",
+    "SelectTrigger",
+    "TabsContent",
+    "TabsTrigger",
+    "TrafficDashboard"
+   ],
+   "/master-contract": [
+    "Button",
+    "Footer",
+    "Navbar"
+   ],
+   "/maxpain": [
+    "Button",
+    "CardContent",
+    "Footer",
+    "Navbar",
+    "SelectTrigger"
+   ],
+   "/oiprofile": [
+    "Button",
+    "CardContent",
+    "Footer",
+    "Navbar",
+    "SelectTrigger"
+   ],
+   "/oirange": [
+    "Button",
+    "CardContent",
+    "Footer",
+    "Input",
+    "Navbar",
+    "OIRange",
+    "SelectTrigger"
+   ],
+   "/oitracker": [
+    "Button",
+    "CardContent",
+    "Footer",
+    "Navbar",
+    "SelectTrigger"
+   ],
+   "/optionchain": [
+    "Button",
+    "Navbar",
+    "SelectTrigger",
+    "TableCell"
+   ],
+   "/orderbook": [
+    "Button",
+    "ChartSymbolLink",
+    "Navbar",
+    "TabsContent",
+    "TabsTrigger"
+   ],
+   "/platforms": [
+    "Button",
+    "Footer",
+    "Navbar",
+    "Platforms"
+   ],
+   "/playground": [
+    "Button",
+    "Input",
+    "Playground"
+   ],
+   "/pnl-tracker": [
+    "Button",
+    "CardContent",
+    "Footer",
+    "Navbar"
+   ],
+   "/portfolio-analyzer": [
+    "Button",
+    "Footer",
+    "Input",
+    "Navbar",
+    "SelectTrigger"
+   ],
+   "/portfolio-backtester": [
+    "Button",
+    "Input",
+    "Navbar",
+    "SelectTrigger"
+   ],
+   "/portfolio-backtester/results": [
+    "Button",
+    "Footer",
+    "Navbar"
+   ],
+   "/positions": [
+    "Button",
+    "ChartSymbolLink",
+    "Navbar"
+   ],
+   "/profile": [
+    "Button",
+    "Footer",
+    "Input",
+    "Navbar",
+    "ProfilePage",
+    "TabsContent",
+    "TabsTrigger"
+   ],
+   "/python": [
+    "Button",
+    "Navbar",
+    "TooltipTrigger"
+   ],
+   "/python/:strategyId/edit": [
+    "Button",
+    "Footer",
+    "Navbar",
+    "PythonEditor"
+   ],
+   "/python/:strategyId/logs": [
+    "Button",
+    "Footer",
+    "Navbar",
+    "PythonStrategyLogs",
+    "ScrollArea"
+   ],
+   "/python/:strategyId/schedule": [
+    "Button",
+    "Input",
+    "Navbar"
+   ],
+   "/python/guide": [
+    "Button",
+    "CardContent",
+    "Footer",
+    "Navbar",
+    "PythonStrategyGuide"
+   ],
+   "/python/new": [
+    "Button",
+    "Input",
+    "Navbar"
+   ],
+   "/rate-limited": [
+    "Button"
+   ],
+   "/reset-password": [
+    "Button",
+    "CardContent"
+   ],
+   "/sandbox": [
+    "Button",
+    "Input",
+    "Navbar",
+    "SelectTrigger"
+   ],
+   "/sandbox/calculator": [
+    "Button",
+    "Footer",
+    "Input",
+    "Navbar",
+    "TabsContent",
+    "TabsTrigger"
+   ],
+   "/sandbox/commissions": [
+    "Button",
+    "CardContent",
+    "Footer",
+    "Input",
+    "Navbar",
+    "TabsContent",
+    "TabsTrigger"
+   ],
+   "/sandbox/mypnl": [
+    "Button",
+    "Footer",
+    "Navbar",
+    "TabsContent",
+    "TabsTrigger"
+   ],
+   "/scalping": [
+    "Button",
+    "CardContent",
+    "Input",
+    "Navbar",
+    "Scalping",
+    "SelectTrigger"
+   ],
+   "/search": [
+    "Button",
+    "Footer",
+    "Navbar",
+    "SelectTrigger",
+    "TableCell",
+    "TableHead"
+   ],
+   "/search/token": [
+    "Button",
+    "Footer",
+    "Input",
+    "Navbar"
+   ],
+   "/sector-rotation": [
+    "Button",
+    "Card",
+    "Input",
+    "Navbar",
+    "SectorRotation",
+    "SelectTrigger",
+    "TooltipTrigger"
+   ],
+   "/setup": [
+    "Input"
+   ],
+   "/sip-backtester": [
+    "Button",
+    "Input",
+    "Navbar",
+    "SelectTrigger"
+   ],
+   "/sip-backtester/results": [
+    "Button",
+    "Footer",
+    "Navbar"
+   ],
+   "/slack": [
+    "Button",
+    "Footer",
+    "Input",
+    "Navbar",
+    "WebhookChannelSetup"
+   ],
+   "/straddle": [
+    "Button",
+    "CardContent",
+    "Footer",
+    "Navbar",
+    "SelectTrigger"
+   ],
+   "/straddlepnl": [
+    "Button",
+    "CardContent",
+    "Footer",
+    "Input",
+    "Navbar",
+    "SelectTrigger"
+   ],
+   "/strategy": [
+    "Button",
+    "Footer",
+    "Navbar",
+    "TableCell"
+   ],
+   "/strategy/:strategyId": [
+    "Button",
+    "Footer",
+    "Navbar",
+    "TabsContent",
+    "TabsTrigger"
+   ],
+   "/strategy/:strategyId/edit": [
+    "Button",
+    "CardContent",
+    "Input",
+    "Navbar"
+   ],
+   "/strategy/new": [
+    "Button",
+    "CardContent",
+    "Input",
+    "Navbar"
+   ],
+   "/strategybuilder": [
+    "Button",
+    "Input",
+    "ManualLegBuilder",
+    "Navbar",
+    "SelectTrigger",
+    "TemplateGrid"
+   ],
+   "/strategybuilder/portfolio": [
+    "Button",
+    "Footer",
+    "Navbar",
+    "TabsContent",
+    "TabsTrigger"
+   ],
+   "/strikeprofile": [
+    "Button",
+    "Navbar",
+    "Segmented",
+    "SelectTrigger"
+   ],
+   "/telegram": [
+    "Button",
+    "CardContent",
+    "Footer",
+    "Navbar",
+    "TelegramIndex"
+   ],
+   "/telegram/analytics": [
+    "Button",
+    "Footer",
+    "Navbar",
+    "TelegramAnalytics"
+   ],
+   "/telegram/config": [
+    "Button",
+    "CardContent",
+    "Footer",
+    "Input",
+    "Navbar",
+    "TelegramConfig"
+   ],
+   "/telegram/users": [
+    "Button",
+    "Footer",
+    "Input",
+    "Navbar",
+    "TelegramUsers"
+   ],
+   "/tools": [
+    "Button",
+    "Footer",
+    "Navbar",
+    "Tools"
+   ],
+   "/tradebook": [
+    "Button",
+    "ChartSymbolLink",
+    "Footer",
+    "Navbar"
+   ],
+   "/trading": [
+    "Button",
+    "DialogTrigger",
+    "DropdownMenuTrigger",
+    "Input",
+    "PopoverTrigger",
+    "TimeframeMenu",
+    "Tip"
+   ],
+   "/tradingview": [
+    "Button",
+    "Footer",
+    "Input",
+    "JsonEditor",
+    "Navbar",
+    "SelectTrigger",
+    "TabsTrigger"
+   ],
+   "/volsurface": [
+    "Button",
+    "Footer",
+    "Navbar",
+    "SelectTrigger",
+    "VolSurface"
+   ],
+   "/websocket/order": [
+    "Button",
+    "Footer",
+    "Navbar",
+    "WebSocketOrder"
+   ],
+   "/websocket/test": [
+    "Button",
+    "Footer",
+    "Input",
+    "Navbar",
+    "SelectTrigger",
+    "WebSocketTest"
+   ],
+   "/websocket/test/20": [
+    "Button",
+    "Footer",
+    "Input",
+    "Navbar",
+    "SelectTrigger",
+    "WebSocketTest"
+   ],
+   "/websocket/test/30": [
+    "Button",
+    "Footer",
+    "Input",
+    "Navbar",
+    "SelectTrigger",
+    "WebSocketTest"
+   ],
+   "/websocket/test/50": [
+    "Button",
+    "Footer",
+    "Input",
+    "Navbar",
+    "SelectTrigger",
+    "WebSocketTest"
+   ],
+   "/whatsapp": [
+    "Button",
+    "CardContent",
+    "Footer",
+    "Input",
+    "Navbar"
+   ]
+  },
+  "icon.size": {
+   "/": [
+    "Home"
+   ],
+   "/:broker/auth": [
+    "CardContent",
+    "CardHeader"
+   ],
+   "/action-center": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/admin": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/admin/device-sign-in": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/admin/diagnostics": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/admin/freeze": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/admin/holidays": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/admin/remote-mcp": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/admin/timings": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/agent": [
+    "DropdownMenuTrigger",
+    "Mascot",
+    "Search",
+    "SectionHeader"
+   ],
+   "/agent/c/:conversationId": [
+    "CheckBackRow",
+    "DropdownMenuTrigger",
+    "Mascot",
+    "Search",
+    "SectionHeader",
+    "StatusIcon",
+    "ToolRun",
+    "ToolStep"
+   ],
+   "/agent/config/:section?": [
+    "DropdownMenuTrigger"
+   ],
+   "/alerts": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/analyzer": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/apikey": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/arbitrage": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/broker": [
+    "BrokerAuthSignOut"
+   ],
+   "/broker/:broker/totp": [
+    "CardContent",
+    "CardHeader"
+   ],
+   "/chart/test": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/chartink": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/chartink/:strategyId": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/chartink/:strategyId/configure": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/chartink/new": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/dashboard": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/devices": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/discord": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/faq": [
+    "CardHeader"
+   ],
+   "/flow": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/flow/editor/:id": [
+    "FlowEditorContent",
+    "NodeItem"
+   ],
+   "/flow/shortcuts": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/gammadensity": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/gex": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/gocharting": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/health": [
+    "Badge",
+    "CardContent",
+    "DropdownMenuTrigger"
+   ],
+   "/historify": [
+    "Badge"
+   ],
+   "/historify/charts": [
+    "ChromeIcon",
+    "DropdownMenuTrigger",
+    "HistorifyChartPane"
+   ],
+   "/historify/charts/:symbol": [
+    "ChromeIcon",
+    "DropdownMenuTrigger"
+   ],
+   "/holdings": [
+    "Badge",
+    "CardContent",
+    "DropdownMenuTrigger",
+    "EmptyState"
+   ],
+   "/ivchart": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/ivsmile": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/logs": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/logs/latency": [
+    "Badge",
+    "CardContent",
+    "DropdownMenuTrigger"
+   ],
+   "/logs/live": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/logs/sandbox": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/logs/security": [
+    "Badge",
+    "DropdownMenuTrigger",
+    "SortIcon",
+    "TableCell"
+   ],
+   "/logs/traffic": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/master-contract": [
+    "Badge",
+    "DropdownMenuTrigger",
+    "MasterContract"
+   ],
+   "/maxpain": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/oiprofile": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/oirange": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/oitracker": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/optionchain": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/orderbook": [
+    "Badge",
+    "CardContent",
+    "ChartSymbolLink",
+    "DropdownMenuTrigger",
+    "EmptyState",
+    "TableHead"
+   ],
+   "/platforms": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/playground": [
+    "Playground",
+    "Search"
+   ],
+   "/pnl-tracker": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/portfolio-analyzer": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/portfolio-backtester": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/portfolio-backtester/results": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/positions": [
+    "Badge",
+    "CardContent",
+    "ChartSymbolLink",
+    "DropdownMenuTrigger",
+    "EmptyState",
+    "TableHead"
+   ],
+   "/profile": [
+    "Badge",
+    "CardContent",
+    "DropdownMenuTrigger"
+   ],
+   "/python": [
+    "Badge",
+    "CardContent",
+    "DropdownMenuTrigger"
+   ],
+   "/python/:strategyId/edit": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/python/:strategyId/logs": [
+    "Badge",
+    "DropdownMenuTrigger",
+    "ScrollArea",
+    "Toaster"
+   ],
+   "/python/:strategyId/schedule": [
+    "Badge",
+    "CardContent",
+    "DropdownMenuTrigger"
+   ],
+   "/python/guide": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/python/new": [
+    "Badge",
+    "CardContent",
+    "DropdownMenuTrigger"
+   ],
+   "/sandbox": [
+    "Badge",
+    "DropdownMenuTrigger",
+    "Sandbox"
+   ],
+   "/sandbox/calculator": [
+    "Badge",
+    "DropdownMenuTrigger",
+    "SandboxCalculator"
+   ],
+   "/sandbox/commissions": [
+    "Badge",
+    "DropdownMenuTrigger",
+    "SandboxCommissions"
+   ],
+   "/sandbox/mypnl": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/scalping": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/search": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/search/token": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/sector-rotation": [
+    "Badge",
+    "Button",
+    "DropdownMenuTrigger",
+    "TooltipTrigger"
+   ],
+   "/sip-backtester": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/sip-backtester/results": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/slack": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/straddle": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/straddlepnl": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/strategy": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/strategy/:strategyId": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/strategy/:strategyId/edit": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/strategy/new": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/strategybuilder": [
+    "Badge",
+    "DropdownMenuTrigger",
+    "ManualLegBuilder",
+    "Search",
+    "StrategyBuilder",
+    "TemplateGrid"
+   ],
+   "/strategybuilder/portfolio": [
+    "Badge",
+    "DropdownMenuTrigger",
+    "StrategyPortfolio"
+   ],
+   "/strikeprofile": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/telegram": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/telegram/analytics": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/telegram/config": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/telegram/users": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/tools": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/tradebook": [
+    "Badge",
+    "CardContent",
+    "ChartSymbolLink",
+    "DropdownMenuTrigger",
+    "TableHead"
+   ],
+   "/trading": [
+    "ChromeIcon"
+   ],
+   "/tradingview": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/volsurface": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ],
+   "/websocket/order": [
+    "Badge",
+    "DropdownMenuTrigger",
+    "StatCard"
+   ],
+   "/websocket/test": [
+    "Badge",
+    "DropdownMenuTrigger",
+    "StatCard"
+   ],
+   "/websocket/test/20": [
+    "Badge",
+    "DropdownMenuTrigger",
+    "StatCard"
+   ],
+   "/websocket/test/30": [
+    "Badge",
+    "DropdownMenuTrigger",
+    "StatCard"
+   ],
+   "/websocket/test/50": [
+    "Badge",
+    "DropdownMenuTrigger",
+    "StatCard"
+   ],
+   "/whatsapp": [
+    "Badge",
+    "DropdownMenuTrigger"
+   ]
+  },
+  "layer.scale": {
+   "/flow/editor/:id": [
+    "FlowEditorContent"
+   ],
+   "/gammadensity": [
+    "<svg#js-plotly-tester>"
+   ],
+   "/gex": [
+    "<svg#js-plotly-tester>"
+   ],
+   "/gocharting": [
+    "JsonEditor"
+   ],
+   "/health": [
+    "CardContent"
+   ],
+   "/historify/charts/:symbol": [
+    "OpenAlgoChart"
+   ],
+   "/ivchart": [
+    "CardContent"
+   ],
+   "/ivsmile": [
+    "<svg#js-plotly-tester>"
+   ],
+   "/maxpain": [
+    "<svg#js-plotly-tester>"
+   ],
+   "/oiprofile": [
+    "<svg#js-plotly-tester>"
+   ],
+   "/oirange": [
+    "<svg#js-plotly-tester>"
+   ],
+   "/oitracker": [
+    "<svg#js-plotly-tester>"
+   ],
+   "/pnl-tracker": [
+    "CardContent"
+   ],
+   "/python/:strategyId/edit": [
+    "PythonEditor"
+   ],
+   "/straddle": [
+    "CardContent"
+   ],
+   "/straddlepnl": [
+    "CardContent"
+   ],
+   "/strikeprofile": [
+    "CardContent"
+   ],
+   "/trading": [
+    "ChartBottomBar"
+   ],
+   "/tradingview": [
+    "JsonEditor"
+   ]
+  },
+  "layout.align": {
+   "/action-center": [
+    "TableHead"
+   ],
+   "/admin/diagnostics": [
+    "TableHead"
+   ],
+   "/admin/freeze": [
+    "TableHead"
+   ],
+   "/admin/holidays": [
+    "TableHead"
+   ],
+   "/admin/remote-mcp": [
+    "TableHead"
+   ],
+   "/admin/timings": [
+    "TableHead"
+   ],
+   "/arbitrage": [
+    "TableHead"
+   ],
+   "/chartink/:strategyId": [
+    "TableHead"
+   ],
+   "/chartink/:strategyId/configure": [
+    "TableHead"
+   ],
+   "/download": [
+    "TableHead"
+   ],
+   "/health": [
+    "TableHead"
+   ],
+   "/historify": [
+    "TableHead"
+   ],
+   "/logs/latency": [
+    "TableHead"
+   ],
+   "/logs/security": [
+    "TableHead"
+   ],
+   "/logs/traffic": [
+    "TableHead"
+   ],
+   "/sandbox/commissions": [
+    "TableHead"
+   ],
+   "/sandbox/mypnl": [
+    "TableHead"
+   ],
+   "/strategy": [
+    "TableHead"
+   ],
+   "/strategy/:strategyId": [
+    "TableHead"
+   ],
+   "/telegram": [
+    "TableHead"
+   ],
+   "/telegram/analytics": [
+    "TableHead"
+   ],
+   "/telegram/users": [
+    "TableHead"
+   ]
+  },
+  "layout.overflow": {
+   "/admin/diagnostics": [
+    "CardContent"
+   ],
+   "/admin/remote-mcp": [
+    "CardContent",
+    "ClientCard"
+   ],
+   "/agent/c/:conversationId": [
+    "ToolStep"
+   ],
+   "/agent/config/:section?": [
+    "Label"
+   ],
+   "/apikey": [
+    "CardContent"
+   ],
+   "/dashboard": [
+    "CardContent"
+   ],
+   "/flow": [
+    "CardDescription"
+   ],
+   "/flow/editor/:id": [
+    "Button",
+    "FlowEditorContent"
+   ],
+   "/health": [
+    "TableCell"
+   ],
+   "/historify": [
+    "Button"
+   ],
+   "/ivchart": [
+    "TabsTrigger"
+   ],
+   "/logs/live": [
+    "CardContent"
+   ],
+   "/optionchain": [
+    "TableHead"
+   ],
+   "/playground": [
+    "Button"
+   ],
+   "/portfolio-backtester": [
+    "SelectItem"
+   ],
+   "/python": [
+    "CardDescription",
+    "CardTitle"
+   ],
+   "/python/guide": [
+    "AlertTitle",
+    "CardContent"
+   ],
+   "/sandbox": [
+    "SelectValue"
+   ],
+   "/sandbox/mypnl": [
+    "CardContent"
+   ],
+   "/scalping": [
+    "SelectValue"
+   ],
+   "/search": [
+    "SelectItem"
+   ],
+   "/sip-backtester": [
+    "SelectItem"
+   ],
+   "/strategy/:strategyId": [
+    "CardContent"
+   ],
+   "/strategy/:strategyId/edit": [
+    "CardContent"
+   ],
+   "/strategy/new": [
+    "CardContent"
+   ],
+   "/strategybuilder": [
+    "TemplateGrid"
+   ],
+   "/strategybuilder/portfolio": [
+    "TabsContent"
+   ],
+   "/tradingview": [
+    "JsonEditor"
+   ],
+   "/volsurface": [
+    "SelectValue"
+   ]
+  },
+  "layout.overlap": {
+   "/agent": [
+    "Button",
+    "DropdownMenuTrigger"
+   ],
+   "/agent/c/:conversationId": [
+    "Button",
+    "DropdownMenuTrigger"
+   ],
+   "/flow/editor/:id": [
+    "FlowEditorContent"
+   ],
+   "/gocharting": [
+    "CardContent",
+    "Label",
+    "SelectTrigger"
+   ],
+   "/ivchart": [
+    "CardContent"
+   ],
+   "/login": [
+    "Input"
+   ],
+   "/logs/live": [
+    "CardContent"
+   ],
+   "/optionchain": [
+    "TableCell",
+    "TableHead"
+   ],
+   "/strategybuilder/portfolio": [
+    "TabsContent"
+   ],
+   "/telegram/config": [
+    "Input"
+   ],
+   "/tradingview": [
+    "CardContent",
+    "Label",
+    "SelectTrigger"
+   ]
+  },
+  "layout.scroll": {
+   "/action-center": [
+    "ActionCenterPage",
+    "TabsList"
+   ],
+   "/admin/diagnostics": [
+    "Diagnostics"
+   ],
+   "/admin/freeze": [
+    "FreezeQtyPage"
+   ],
+   "/broker": [
+    "BrokerAuthSignOut",
+    "Button"
+   ],
+   "/flow": [
+    "FlowIndex"
+   ],
+   "/health": [
+    "HealthMonitor"
+   ],
+   "/logs/latency": [
+    "LatencyDashboard"
+   ],
+   "/logs/live": [
+    "LogsPage"
+   ],
+   "/logs/security": [
+    "TabsList"
+   ],
+   "/logs/traffic": [
+    "TrafficDashboard"
+   ],
+   "/master-contract": [
+    "MasterContract"
+   ],
+   "/maxpain": [
+    "Button",
+    "SelectTrigger"
+   ],
+   "/oitracker": [
+    "Button",
+    "SelectTrigger"
+   ],
+   "/pnl-tracker": [
+    "PnLTracker"
+   ],
+   "/portfolio-analyzer": [
+    "PortfolioAnalyzer"
+   ],
+   "/portfolio-backtester": [
+    "Card",
+    "ChargeControls"
+   ],
+   "/python": [
+    "PythonStrategyIndex"
+   ],
+   "/python/:strategyId/edit": [
+    "EditPythonStrategy"
+   ],
+   "/python/:strategyId/logs": [
+    "PythonStrategyLogs"
+   ],
+   "/python/guide": [
+    "CardContent",
+    "CardDescription",
+    "CardTitle"
+   ],
+   "/python/new": [
+    "Button"
+   ],
+   "/sandbox": [
+    "Button"
+   ],
+   "/sandbox/calculator": [
+    "TabsList"
+   ],
+   "/sandbox/mypnl": [
+    "TabsList"
+   ],
+   "/search": [
+    "CardContent"
+   ],
+   "/sip-backtester": [
+    "Card",
+    "CardContent"
+   ],
+   "/telegram": [
+    "TelegramIndex"
+   ],
+   "/volsurface": [
+    "Button"
+   ],
+   "/websocket/order": [
+    "WebSocketOrder"
+   ],
+   "/websocket/test": [
+    "WebSocketTest"
+   ],
+   "/websocket/test/20": [
+    "WebSocketTest"
+   ],
+   "/websocket/test/30": [
+    "WebSocketTest"
+   ],
+   "/websocket/test/50": [
+    "WebSocketTest"
+   ]
+  },
+  "motion.duration": {
+   "/optionchain": [
+    "CardContent"
+   ],
+   "/python/:strategyId/logs": [
+    "Toaster"
+   ],
+   "/trading": [
+    "Tip"
+   ],
+   "/websocket/order": [
+    "StatusOrb"
+   ],
+   "/websocket/test": [
+    "StatusOrb"
+   ],
+   "/websocket/test/20": [
+    "StatusOrb"
+   ],
+   "/websocket/test/30": [
+    "StatusOrb"
+   ],
+   "/websocket/test/50": [
+    "StatusOrb"
+   ]
+  },
+  "motion.reduced": {
+   "*": [
+    "NotFound"
+   ],
+   "/action-center": [
+    "ActionCenterPage",
+    "Badge"
+   ],
+   "/admin": [
+    "AdminIndex"
+   ],
+   "/admin/device-sign-in": [
+    "DeviceSignIn"
+   ],
+   "/admin/diagnostics": [
+    "Diagnostics"
+   ],
+   "/admin/freeze": [
+    "FreezeQtyPage"
+   ],
+   "/admin/holidays": [
+    "HolidaysPage"
+   ],
+   "/admin/remote-mcp": [
+    "RemoteMcp"
+   ],
+   "/admin/timings": [
+    "MarketTimingsPage"
+   ],
+   "/agent/config/:section?": [
+    "Skeleton"
+   ],
+   "/alerts": [
+    "AlertsIndex"
+   ],
+   "/analyzer": [
+    "Analyzer"
+   ],
+   "/apikey": [
+    "ApiKey"
+   ],
+   "/broker": [
+    "BrokerSelect"
+   ],
+   "/broker/config": [
+    "BrokerConfig"
+   ],
+   "/chartink": [
+    "Skeleton"
+   ],
+   "/chartink/:strategyId": [
+    "Skeleton"
+   ],
+   "/chartink/:strategyId/configure": [
+    "Skeleton"
+   ],
+   "/dashboard": [
+    "Dashboard"
+   ],
+   "/discord": [
+    "WebhookChannelSetup"
+   ],
+   "/error": [
+    "ServerError"
+   ],
+   "/flow": [
+    "FlowIndex"
+   ],
+   "/flow/editor/:id": [
+    "FlowEditorContent",
+    "InsertableEdge"
+   ],
+   "/gocharting": [
+    "CardContent"
+   ],
+   "/health": [
+    "HealthMonitor"
+   ],
+   "/historify/charts": [
+    "Button"
+   ],
+   "/historify/charts/:symbol": [
+    "Button"
+   ],
+   "/holdings": [
+    "CardContent"
+   ],
+   "/login": [
+    "Login"
+   ],
+   "/logs/latency": [
+    "LatencyDashboard"
+   ],
+   "/logs/live": [
+    "LogsPage"
+   ],
+   "/logs/sandbox": [
+    "Analyzer"
+   ],
+   "/logs/security": [
+    "SecurityDashboard"
+   ],
+   "/logs/traffic": [
+    "TrafficDashboard"
+   ],
+   "/master-contract": [
+    "Skeleton"
+   ],
+   "/optionchain": [
+    "OptionChain"
+   ],
+   "/orderbook": [
+    "CardContent"
+   ],
+   "/pnl-tracker": [
+    "Button",
+    "Card"
+   ],
+   "/positions": [
+    "CardContent"
+   ],
+   "/profile": [
+    "ProfilePage"
+   ],
+   "/python": [
+    "Skeleton"
+   ],
+   "/python/:strategyId/edit": [
+    "Skeleton"
+   ],
+   "/python/:strategyId/logs": [
+    "Badge",
+    "Skeleton"
+   ],
+   "/python/:strategyId/schedule": [
+    "Skeleton"
+   ],
+   "/rate-limited": [
+    "Button",
+    "RateLimited"
+   ],
+   "/sandbox": [
+    "Sandbox"
+   ],
+   "/sandbox/calculator": [
+    "SandboxCalculator"
+   ],
+   "/sandbox/commissions": [
+    "SandboxCommissions"
+   ],
+   "/sandbox/mypnl": [
+    "SandboxPnL"
+   ],
+   "/search": [
+    "Search"
+   ],
+   "/slack": [
+    "WebhookChannelSetup"
+   ],
+   "/strategybuilder": [
+    "ManualLegBuilder"
+   ],
+   "/telegram": [
+    "TelegramIndex"
+   ],
+   "/telegram/analytics": [
+    "TelegramAnalytics"
+   ],
+   "/telegram/config": [
+    "TelegramConfig"
+   ],
+   "/telegram/users": [
+    "TelegramUsers"
+   ],
+   "/tradebook": [
+    "CardContent"
+   ],
+   "/tradingview": [
+    "CardContent"
+   ]
+  },
+  "number.align": {
+   "/admin/freeze": [
+    "TableCell",
+    "TableHead"
+   ],
+   "/arbitrage": [
+    "TableCell",
+    "TableHead"
+   ],
+   "/gex": [
+    "CardContent"
+   ],
+   "/ivsmile": [
+    "CardContent"
+   ],
+   "/logs/latency": [
+    "TableCell",
+    "TableHead"
+   ],
+   "/logs/security": [
+    "Badge",
+    "TableHead"
+   ],
+   "/logs/traffic": [
+    "Badge",
+    "TableCell",
+    "TableHead"
+   ],
+   "/optionchain": [
+    "TableCell",
+    "TableHead"
+   ],
+   "/orderbook": [
+    "TableCell",
+    "TableHead"
+   ],
+   "/positions": [
+    "TableHead"
+   ],
+   "/python/guide": [
+    "CardContent"
+   ],
+   "/sandbox/commissions": [
+    "TableCell",
+    "TableHead"
+   ],
+   "/search": [
+    "TableCell",
+    "TableHead"
+   ],
+   "/sector-rotation": [
+    "Card"
+   ],
+   "/strategy/:strategyId": [
+    "TableCell",
+    "TableHead"
+   ],
+   "/strikeprofile": [
+    "CardContent"
+   ],
+   "/telegram": [
+    "TableCell",
+    "TableHead"
+   ],
+   "/tradebook": [
+    "TableCell",
+    "TableHead"
+   ]
+  },
+  "number.tabular": {
+   "*": [
+    "NotFound"
+   ],
+   "/action-center": [
+    "CardContent",
+    "TableCell"
+   ],
+   "/admin/freeze": [
+    "CardContent",
+    "TableCell"
+   ],
+   "/admin/holidays": [
+    "CardContent"
+   ],
+   "/admin/remote-mcp": [
+    "CardContent"
+   ],
+   "/analyzer": [
+    "CardContent"
+   ],
+   "/arbitrage": [
+    "TableCell"
+   ],
+   "/chartink/:strategyId": [
+    "TableCell"
+   ],
+   "/chartink/:strategyId/configure": [
+    "TableCell"
+   ],
+   "/dashboard": [
+    "CardContent"
+   ],
+   "/error": [
+    "ServerError"
+   ],
+   "/gex": [
+    "CardContent"
+   ],
+   "/health": [
+    "CardContent",
+    "TableCell"
+   ],
+   "/holdings": [
+    "CardTitle",
+    "TableCell"
+   ],
+   "/ivsmile": [
+    "CardContent"
+   ],
+   "/logs/latency": [
+    "CardContent",
+    "TableCell"
+   ],
+   "/logs/sandbox": [
+    "CardContent"
+   ],
+   "/logs/security": [
+    "Badge",
+    "CardContent"
+   ],
+   "/logs/traffic": [
+    "Badge",
+    "CardContent",
+    "TableCell"
+   ],
+   "/optionchain": [
+    "CardContent",
+    "TableCell"
+   ],
+   "/orderbook": [
+    "CardTitle",
+    "TableCell"
+   ],
+   "/pnl-tracker": [
+    "CardContent"
+   ],
+   "/positions": [
+    "CardTitle",
+    "TableCell"
+   ],
+   "/python": [
+    "CardContent"
+   ],
+   "/python/guide": [
+    "CardContent"
+   ],
+   "/rate-limited": [
+    "RateLimited"
+   ],
+   "/sandbox/commissions": [
+    "TableCell"
+   ],
+   "/sandbox/mypnl": [
+    "CardContent",
+    "TableCell"
+   ],
+   "/search": [
+    "CardContent",
+    "TableCell"
+   ],
+   "/strategy": [
+    "TableCell"
+   ],
+   "/strategy/:strategyId": [
+    "CardContent",
+    "TableCell"
+   ],
+   "/telegram": [
+    "CardContent",
+    "TableCell"
+   ],
+   "/telegram/analytics": [
+    "CardContent"
+   ],
+   "/telegram/users": [
+    "CardContent"
+   ],
+   "/tradebook": [
+    "CardTitle",
+    "TableCell"
+   ]
+  },
+  "optionchain.mirror": {
+   "/optionchain": [
+    "TableRow"
+   ]
+  },
+  "pnl.sign": {
+   "/action-center": [
+    "CardContent"
+   ],
+   "/admin/remote-mcp": [
+    "CardContent"
+   ],
+   "/dashboard": [
+    "CardContent"
+   ],
+   "/error": [
+    "ServerError"
+   ],
+   "/gammadensity": [
+    "CardContent"
+   ],
+   "/gex": [
+    "CardContent"
+   ],
+   "/health": [
+    "CardContent"
+   ],
+   "/holdings": [
+    "CardTitle",
+    "TableCell"
+   ],
+   "/ivchart": [
+    "CardContent"
+   ],
+   "/ivsmile": [
+    "CardContent"
+   ],
+   "/logs/latency": [
+    "CardContent"
+   ],
+   "/logs/security": [
+    "CardContent"
+   ],
+   "/logs/traffic": [
+    "CardContent"
+   ],
+   "/optionchain": [
+    "CardContent",
+    "TableCell"
+   ],
+   "/orderbook": [
+    "CardTitle"
+   ],
+   "/pnl-tracker": [
+    "CardContent"
+   ],
+   "/positions": [
+    "CardTitle",
+    "TableCell"
+   ],
+   "/python": [
+    "CardContent"
+   ],
+   "/sandbox/calculator": [
+    "CardContent"
+   ],
+   "/sandbox/mypnl": [
+    "CardContent",
+    "TableCell"
+   ],
+   "/scalping": [
+    "CardContent"
+   ],
+   "/straddle": [
+    "CardContent"
+   ],
+   "/strategy": [
+    "TableCell"
+   ],
+   "/strategy/:strategyId": [
+    "CardContent",
+    "TableCell"
+   ],
+   "/strategybuilder": [
+    "MetricCell",
+    "TemplateGrid"
+   ],
+   "/strategybuilder/portfolio": [
+    "TabsContent"
+   ],
+   "/tradebook": [
+    "CardTitle"
+   ]
+  },
+  "radius.scale": {
+   "/": [
+    "Card",
+    "CardContent"
+   ],
+   "/:broker/auth": [
+    "Card"
+   ],
+   "/action-center": [
+    "Alert",
+    "Card",
+    "MobileBottomNav",
+    "TabsList"
+   ],
+   "/admin": [
+    "Card",
+    "CardHeader",
+    "MobileBottomNav"
+   ],
+   "/admin/device-sign-in": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/admin/diagnostics": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/admin/freeze": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/admin/holidays": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/admin/remote-mcp": [
+    "Card",
+    "CardContent",
+    "MobileBottomNav"
+   ],
+   "/admin/timings": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/agent": [
+    "AgentChat",
+    "ChatRow",
+    "Composer",
+    "SectionHeader"
+   ],
+   "/agent/c/:conversationId": [
+    "AgentChat",
+    "ChatRow",
+    "CheckBacks",
+    "Composer",
+    "Message",
+    "SectionHeader",
+    "ToolStep",
+    "Watches"
+   ],
+   "/agent/config/:section?": [
+    "ProviderCatalogPanel",
+    "ProviderIcon",
+    "RegisteredModelsTable",
+    "SectionList",
+    "SettingsGroup"
+   ],
+   "/alerts": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/analyzer": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/apikey": [
+    "Alert",
+    "Card",
+    "CardContent",
+    "CardTitle",
+    "MobileBottomNav"
+   ],
+   "/arbitrage": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/broker": [
+    "Card"
+   ],
+   "/broker/:broker/totp": [
+    "Card"
+   ],
+   "/broker/config": [
+    "Card"
+   ],
+   "/broker/samco/auth": [
+    "Card"
+   ],
+   "/chart/test": [
+    "MobileBottomNav"
+   ],
+   "/chartink": [
+    "Alert",
+    "Card",
+    "CardContent",
+    "MobileBottomNav"
+   ],
+   "/chartink/:strategyId": [
+    "Alert",
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/chartink/:strategyId/configure": [
+    "Card",
+    "MobileBottomNav",
+    "TabsList"
+   ],
+   "/chartink/new": [
+    "Card",
+    "CardContent",
+    "MobileBottomNav"
+   ],
+   "/dashboard": [
+    "Card",
+    "Dashboard",
+    "MobileBottomNav"
+   ],
+   "/devices": [
+    "ActiveDevice",
+    "Alert",
+    "Card",
+    "EndedDevice",
+    "MobileBottomNav"
+   ],
+   "/discord": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/download": [
+    "Card",
+    "TabsList"
+   ],
+   "/error": [
+    "Alert"
+   ],
+   "/faq": [
+    "Card"
+   ],
+   "/flow": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/flow/editor/:id": [
+    "FlowEditorContent",
+    "NodeItem",
+    "TabsList"
+   ],
+   "/flow/shortcuts": [
+    "FlowKeyboardShortcuts",
+    "MobileBottomNav"
+   ],
+   "/gammadensity": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/gex": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/gocharting": [
+    "Alert",
+    "Card",
+    "CardContent",
+    "MobileBottomNav"
+   ],
+   "/health": [
+    "Card",
+    "CardContent",
+    "HealthMonitor",
+    "MobileBottomNav"
+   ],
+   "/historify": [
+    "Card",
+    "CardContent",
+    "Historify",
+    "TabsList"
+   ],
+   "/historify/charts": [
+    "HistorifyChartPane"
+   ],
+   "/historify/charts/:symbol": [
+    "HistorifyChartPane"
+   ],
+   "/holdings": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/ivchart": [
+    "Card",
+    "CardContent",
+    "MobileBottomNav",
+    "TabsList"
+   ],
+   "/ivsmile": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/login": [
+    "Alert",
+    "Card"
+   ],
+   "/logs": [
+    "Card",
+    "CardHeader",
+    "MobileBottomNav"
+   ],
+   "/logs/latency": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/logs/live": [
+    "Card",
+    "CardContent",
+    "MobileBottomNav"
+   ],
+   "/logs/sandbox": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/logs/security": [
+    "Card",
+    "CardContent",
+    "MobileBottomNav",
+    "TabsList"
+   ],
+   "/logs/traffic": [
+    "Card",
+    "MobileBottomNav",
+    "TabsList"
+   ],
+   "/master-contract": [
+    "Alert",
+    "Card",
+    "CardContent",
+    "MobileBottomNav"
+   ],
+   "/maxpain": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/oiprofile": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/oirange": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/oitracker": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/optionchain": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/orderbook": [
+    "Card",
+    "MobileBottomNav",
+    "TabsList"
+   ],
+   "/platforms": [
+    "Alert",
+    "Card",
+    "CardHeader",
+    "MobileBottomNav"
+   ],
+   "/playground": [
+    "Playground"
+   ],
+   "/pnl-tracker": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/portfolio-analyzer": [
+    "MobileBottomNav"
+   ],
+   "/portfolio-backtester": [
+    "Card",
+    "ChargeControls",
+    "MobileBottomNav"
+   ],
+   "/portfolio-backtester/results": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/positions": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/profile": [
+    "Card",
+    "CardContent",
+    "MobileBottomNav",
+    "TabsList"
+   ],
+   "/python": [
+    "Alert",
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/python/:strategyId/edit": [
+    "Alert",
+    "Card",
+    "CardContent",
+    "MobileBottomNav"
+   ],
+   "/python/:strategyId/logs": [
+    "Card",
+    "MobileBottomNav",
+    "ScrollArea",
+    "Toaster"
+   ],
+   "/python/:strategyId/schedule": [
+    "Card",
+    "CardContent",
+    "MobileBottomNav"
+   ],
+   "/python/guide": [
+    "Alert",
+    "Card",
+    "CardContent",
+    "MobileBottomNav"
+   ],
+   "/python/new": [
+    "Alert",
+    "Card",
+    "CardContent",
+    "MobileBottomNav"
+   ],
+   "/rate-limited": [
+    "Alert"
+   ],
+   "/reset-password": [
+    "Card"
+   ],
+   "/sandbox": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/sandbox/calculator": [
+    "Card",
+    "MobileBottomNav",
+    "TabsList"
+   ],
+   "/sandbox/commissions": [
+    "Card",
+    "MobileBottomNav",
+    "TabsList"
+   ],
+   "/sandbox/mypnl": [
+    "Card",
+    "MobileBottomNav",
+    "TabsList"
+   ],
+   "/scalping": [
+    "Card",
+    "MobileBottomNav",
+    "TabsList"
+   ],
+   "/search": [
+    "Card",
+    "CardContent",
+    "MobileBottomNav"
+   ],
+   "/search/token": [
+    "Alert",
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/sector-rotation": [
+    "Card",
+    "MobileBottomNav",
+    "RotationMap"
+   ],
+   "/setup": [
+    "Alert",
+    "Card",
+    "CardContent"
+   ],
+   "/sip-backtester": [
+    "Card",
+    "ChargeControls",
+    "MobileBottomNav"
+   ],
+   "/sip-backtester/results": [
+    "MobileBottomNav"
+   ],
+   "/slack": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/straddle": [
+    "Card",
+    "CardContent",
+    "MobileBottomNav"
+   ],
+   "/straddlepnl": [
+    "Card",
+    "CardContent",
+    "MobileBottomNav"
+   ],
+   "/strategy": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/strategy/:strategyId": [
+    "Card",
+    "MobileBottomNav",
+    "TabsList"
+   ],
+   "/strategy/:strategyId/edit": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/strategy/new": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/strategybuilder": [
+    "ManualLegBuilder",
+    "MobileBottomNav",
+    "StrategyBuilder",
+    "SymbolHeader",
+    "TemplateGrid"
+   ],
+   "/strategybuilder/portfolio": [
+    "MobileBottomNav",
+    "TabsContent",
+    "TabsList"
+   ],
+   "/strikeprofile": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/telegram": [
+    "Card",
+    "CardContent",
+    "CardHeader",
+    "MobileBottomNav"
+   ],
+   "/telegram/analytics": [
+    "Card",
+    "CardContent",
+    "MobileBottomNav"
+   ],
+   "/telegram/config": [
+    "Card",
+    "CardContent",
+    "MobileBottomNav"
+   ],
+   "/telegram/users": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/tools": [
+    "Card",
+    "CardHeader",
+    "MobileBottomNav"
+   ],
+   "/tradebook": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/trading": [
+    "ChartPane"
+   ],
+   "/tradingview": [
+    "Card",
+    "CardContent",
+    "MobileBottomNav",
+    "TabsList"
+   ],
+   "/volsurface": [
+    "Card",
+    "MobileBottomNav"
+   ],
+   "/websocket/order": [
+    "MobileBottomNav",
+    "StatCard",
+    "WebSocketOrder"
+   ],
+   "/websocket/test": [
+    "MobileBottomNav",
+    "StatCard",
+    "WebSocketTest"
+   ],
+   "/websocket/test/20": [
+    "MobileBottomNav",
+    "StatCard",
+    "WebSocketTest"
+   ],
+   "/websocket/test/30": [
+    "MobileBottomNav",
+    "StatCard",
+    "WebSocketTest"
+   ],
+   "/websocket/test/50": [
+    "MobileBottomNav",
+    "StatCard",
+    "WebSocketTest"
+   ],
+   "/whatsapp": [
+    "Card",
+    "MobileBottomNav"
+   ]
+  },
+  "shadow.scale": {
+   "/": [
+    "Home"
+   ],
+   "/:broker/auth": [
+    "Card"
+   ],
+   "/broker/:broker/totp": [
+    "Card"
+   ],
+   "/flow/editor/:id": [
+    "FlowEditorContent"
+   ],
+   "/login": [
+    "Card"
+   ],
+   "/strikeprofile": [
+    "CardContent"
+   ]
+  },
+  "space.scale": {
+   "*": [
+    "Button"
+   ],
+   "/": [
+    "Button",
+    "CardContent",
+    "Home"
+   ],
+   "/:broker/auth": [
+    "Button"
+   ],
+   "/action-center": [
+    "AlertDescription",
+    "AlertTitle",
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar",
+    "TabsList",
+    "TabsTrigger"
+   ],
+   "/admin": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/admin/device-sign-in": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/admin/diagnostics": [
+    "Button",
+    "DropdownMenuTrigger",
+    "KV",
+    "Navbar"
+   ],
+   "/admin/freeze": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Input",
+    "Navbar"
+   ],
+   "/admin/holidays": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/admin/remote-mcp": [
+    "Button",
+    "CardContent",
+    "DropdownMenuTrigger",
+    "Input",
+    "Navbar"
+   ],
+   "/admin/timings": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/agent": [
+    "AgentChat",
+    "Button",
+    "ChatRow",
+    "Composer",
+    "ConversationSidebar",
+    "DropdownMenuTrigger",
+    "Navbar",
+    "SearchBox",
+    "SectionHeader"
+   ],
+   "/agent/c/:conversationId": [
+    "AgentChat",
+    "Button",
+    "ChatRow",
+    "CheckBackRow",
+    "Composer",
+    "ConversationSidebar",
+    "DropdownMenuTrigger",
+    "Message",
+    "Navbar",
+    "SearchBox",
+    "SectionHeader",
+    "ToolRun",
+    "WatchRow"
+   ],
+   "/agent/config/:section?": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Label",
+    "Navbar",
+    "SelectTrigger",
+    "TableCell"
+   ],
+   "/alerts": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/analyzer": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/apikey": [
+    "AlertDescription",
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/arbitrage": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Label",
+    "Navbar",
+    "TableCell"
+   ],
+   "/broker": [
+    "Button",
+    "CardContent",
+    "Input"
+   ],
+   "/broker/:broker/totp": [
+    "Button"
+   ],
+   "/chart/test": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/chartink": [
+    "AlertDescription",
+    "AlertTitle",
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/chartink/:strategyId": [
+    "AlertDescription",
+    "AlertTitle",
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/chartink/:strategyId/configure": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar",
+    "Select",
+    "TabsList",
+    "TabsTrigger"
+   ],
+   "/chartink/new": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar",
+    "Select"
+   ],
+   "/dashboard": [
+    "Button",
+    "Dashboard",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/devices": [
+    "ActiveDevice",
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/discord": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/download": [
+    "Button",
+    "CardContent",
+    "CardHeader",
+    "ListBlock",
+    "TabsList"
+   ],
+   "/error": [
+    "AlertDescription",
+    "AlertTitle",
+    "Button"
+   ],
+   "/faq": [
+    "Button"
+   ],
+   "/flow": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/flow/editor/:id": [
+    "Button",
+    "FlowEditorContent",
+    "NodeItem",
+    "Tabs",
+    "TabsList",
+    "TabsTrigger"
+   ],
+   "/flow/shortcuts": [
+    "Button",
+    "DropdownMenuTrigger",
+    "KeyBadge",
+    "Navbar"
+   ],
+   "/gammadensity": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/gex": [
+    "Button",
+    "CardContent",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/gocharting": [
+    "AlertDescription",
+    "Button",
+    "DropdownMenuTrigger",
+    "JsonEditor",
+    "Navbar"
+   ],
+   "/health": [
+    "Button",
+    "CardContent",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/historify": [
+    "Button",
+    "Historify",
+    "TabsList",
+    "TabsTrigger"
+   ],
+   "/historify/charts": [
+    "Button",
+    "DropdownMenuTrigger",
+    "HistorifyChartPane",
+    "Navbar",
+    "TimeframeMenu"
+   ],
+   "/historify/charts/:symbol": [
+    "Button",
+    "DropdownMenuTrigger",
+    "HistorifyChartPane",
+    "Navbar",
+    "TimeframeMenu"
+   ],
+   "/holdings": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/ivchart": [
+    "Button",
+    "CardContent",
+    "DropdownMenuTrigger",
+    "Navbar",
+    "TabsList",
+    "TabsTrigger"
+   ],
+   "/ivsmile": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/login": [
+    "AlertDescription",
+    "AlertTitle"
+   ],
+   "/logs": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/logs/latency": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/logs/live": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/logs/sandbox": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/logs/security": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar",
+    "TabsList",
+    "TabsTrigger"
+   ],
+   "/logs/traffic": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar",
+    "TabsList",
+    "TabsTrigger"
+   ],
+   "/master-contract": [
+    "AlertDescription",
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/maxpain": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/oiprofile": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/oirange": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/oitracker": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/optionchain": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar",
+    "TableCell"
+   ],
+   "/orderbook": [
+    "Button",
+    "ChartSymbolLink",
+    "DropdownMenuTrigger",
+    "Navbar",
+    "TabsList",
+    "TabsTrigger"
+   ],
+   "/platforms": [
+    "AlertDescription",
+    "AlertTitle",
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/playground": [
+    "Button",
+    "Playground"
+   ],
+   "/pnl-tracker": [
+    "Button",
+    "CardContent",
+    "CardHeader",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/portfolio-analyzer": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/portfolio-backtester": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/portfolio-backtester/results": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/positions": [
+    "Button",
+    "ChartSymbolLink",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/profile": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar",
+    "TabsList"
+   ],
+   "/python": [
+    "AlertDescription",
+    "Button",
+    "CardContent",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/python/:strategyId/edit": [
+    "AlertDescription",
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar",
+    "PythonEditor"
+   ],
+   "/python/:strategyId/logs": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar",
+    "Toaster"
+   ],
+   "/python/:strategyId/schedule": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/python/guide": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/python/new": [
+    "AlertDescription",
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/rate-limited": [
+    "AlertDescription",
+    "AlertTitle"
+   ],
+   "/sandbox": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/sandbox/calculator": [
+    "Button",
+    "CardContent",
+    "DropdownMenuTrigger",
+    "Heading",
+    "Navbar",
+    "Row",
+    "TabsList",
+    "TabsTrigger"
+   ],
+   "/sandbox/commissions": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar",
+    "TabsList"
+   ],
+   "/sandbox/mypnl": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar",
+    "TabsList"
+   ],
+   "/scalping": [
+    "Button",
+    "CardContent",
+    "DropdownMenuTrigger",
+    "Navbar",
+    "TabsList",
+    "TabsTrigger"
+   ],
+   "/search": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/search/token": [
+    "AlertDescription",
+    "AlertTitle",
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/sector-rotation": [
+    "Button",
+    "Card",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/setup": [
+    "AlertDescription"
+   ],
+   "/sip-backtester": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/sip-backtester/results": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/slack": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/straddle": [
+    "Button",
+    "CardContent",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/straddlepnl": [
+    "Button",
+    "CardContent",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/strategy": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/strategy/:strategyId": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar",
+    "TabsList",
+    "TabsTrigger"
+   ],
+   "/strategy/:strategyId/edit": [
+    "Button",
+    "CardContent",
+    "DropdownMenuTrigger",
+    "Input",
+    "Label",
+    "Navbar"
+   ],
+   "/strategy/new": [
+    "Button",
+    "CardContent",
+    "DropdownMenuTrigger",
+    "Input",
+    "Label",
+    "Navbar"
+   ],
+   "/strategybuilder": [
+    "Button",
+    "DropdownMenuTrigger",
+    "FieldLabel",
+    "ManualLegBuilder",
+    "Navbar",
+    "StrategyBuilder",
+    "SymbolHeader",
+    "TemplateGrid"
+   ],
+   "/strategybuilder/portfolio": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar",
+    "TabsContent",
+    "TabsList",
+    "TabsTrigger"
+   ],
+   "/strikeprofile": [
+    "Button",
+    "CardContent",
+    "DropdownMenuTrigger",
+    "Navbar",
+    "Segmented"
+   ],
+   "/telegram": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/telegram/analytics": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/telegram/config": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/telegram/users": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Input",
+    "Navbar"
+   ],
+   "/tools": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/tradebook": [
+    "Button",
+    "ChartSymbolLink",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ],
+   "/trading": [
+    "ChartToolbar",
+    "DialogTrigger",
+    "DockShell",
+    "DrawingRail",
+    "DropdownMenuTrigger",
+    "PopoverTrigger",
+    "RightRail",
+    "TimeframeMenu",
+    "Tip"
+   ],
+   "/tradingview": [
+    "Button",
+    "DropdownMenuTrigger",
+    "JsonEditor",
+    "Navbar",
+    "TabsList",
+    "TabsTrigger"
+   ],
+   "/volsurface": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar",
+    "VolSurface"
+   ],
+   "/websocket/order": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar",
+    "StatCard"
+   ],
+   "/websocket/test": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar",
+    "StatCard"
+   ],
+   "/websocket/test/20": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar",
+    "StatCard"
+   ],
+   "/websocket/test/30": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar",
+    "StatCard"
+   ],
+   "/websocket/test/50": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar",
+    "StatCard"
+   ],
+   "/whatsapp": [
+    "Button",
+    "DropdownMenuTrigger",
+    "Navbar"
+   ]
+  },
+  "state.designed": {
+   "/dashboard": [
+    "CardContent",
+    "Dashboard"
+   ],
+   "/holdings": [
+    "Holdings"
+   ],
+   "/optionchain": [
+    "OptionChain"
+   ],
+   "/orderbook": [
+    "CardTitle",
+    "OrderBook"
+   ],
+   "/positions": [
+    "CardTitle",
+    "Positions"
+   ],
+   "/tradebook": [
+    "CardTitle",
+    "TradeBook"
+   ]
+  },
+  "target.min": {
+   "/agent/config/:section?": [
+    "SectionList"
+   ],
+   "/historify": [
+    "Button"
+   ],
+   "/search": [
+    "TableCell"
+   ],
+   "/strategybuilder": [
+    "ManualLegBuilder"
+   ],
+   "/strikeprofile": [
+    "Segmented"
+   ],
+   "/tradebook": [
+    "ChartSymbolLink"
+   ]
+  },
+  "target.touch": {
+   "*": [
+    "Button"
+   ],
+   "/": [
+    "Button"
+   ],
+   "/:broker/auth": [
+    "Button"
+   ],
+   "/action-center": [
+    "Button"
+   ],
+   "/admin": [
+    "Button"
+   ],
+   "/admin/device-sign-in": [
+    "Button"
+   ],
+   "/admin/diagnostics": [
+    "Button"
+   ],
+   "/admin/freeze": [
+    "Button"
+   ],
+   "/admin/holidays": [
+    "Button"
+   ],
+   "/admin/remote-mcp": [
+    "Button"
+   ],
+   "/admin/timings": [
+    "Button"
+   ],
+   "/agent": [
+    "Button"
+   ],
+   "/agent/c/:conversationId": [
+    "Button"
+   ],
+   "/agent/config/:section?": [
+    "Button"
+   ],
+   "/alerts": [
+    "Button"
+   ],
+   "/analyzer": [
+    "Button"
+   ],
+   "/apikey": [
+    "Button"
+   ],
+   "/arbitrage": [
+    "Button"
+   ],
+   "/broker": [
+    "Button"
+   ],
+   "/broker/:broker/totp": [
+    "Button"
+   ],
+   "/broker/samco/auth": [
+    "Button"
+   ],
+   "/chart/test": [
+    "Button"
+   ],
+   "/chartink": [
+    "Button"
+   ],
+   "/chartink/:strategyId": [
+    "Button"
+   ],
+   "/chartink/:strategyId/configure": [
+    "Button"
+   ],
+   "/chartink/new": [
+    "Button"
+   ],
+   "/dashboard": [
+    "Button"
+   ],
+   "/devices": [
+    "Button"
+   ],
+   "/discord": [
+    "Button"
+   ],
+   "/download": [
+    "Button"
+   ],
+   "/faq": [
+    "Button"
+   ],
+   "/flow": [
+    "Button"
+   ],
+   "/flow/shortcuts": [
+    "Button"
+   ],
+   "/gammadensity": [
+    "Button"
+   ],
+   "/gex": [
+    "Button"
+   ],
+   "/gocharting": [
+    "Button"
+   ],
+   "/health": [
+    "Button"
+   ],
+   "/historify": [
+    "Button"
+   ],
+   "/historify/charts": [
+    "Button"
+   ],
+   "/historify/charts/:symbol": [
+    "Button"
+   ],
+   "/holdings": [
+    "Button"
+   ],
+   "/ivchart": [
+    "Button"
+   ],
+   "/ivsmile": [
+    "Button"
+   ],
+   "/login": [
+    "Button"
+   ],
+   "/logs": [
+    "Button"
+   ],
+   "/logs/latency": [
+    "Button"
+   ],
+   "/logs/live": [
+    "Button"
+   ],
+   "/logs/sandbox": [
+    "Button"
+   ],
+   "/logs/security": [
+    "Button"
+   ],
+   "/logs/traffic": [
+    "Button"
+   ],
+   "/master-contract": [
+    "Button"
+   ],
+   "/maxpain": [
+    "Button"
+   ],
+   "/oiprofile": [
+    "Button"
+   ],
+   "/oirange": [
+    "Button"
+   ],
+   "/oitracker": [
+    "Button"
+   ],
+   "/optionchain": [
+    "Button"
+   ],
+   "/orderbook": [
+    "Button"
+   ],
+   "/platforms": [
+    "Button"
+   ],
+   "/playground": [
+    "Button"
+   ],
+   "/pnl-tracker": [
+    "Button"
+   ],
+   "/portfolio-analyzer": [
+    "Button"
+   ],
+   "/portfolio-backtester": [
+    "Button"
+   ],
+   "/portfolio-backtester/results": [
+    "Button"
+   ],
+   "/positions": [
+    "Button"
+   ],
+   "/profile": [
+    "Button"
+   ],
+   "/python": [
+    "Button"
+   ],
+   "/python/:strategyId/edit": [
+    "Button"
+   ],
+   "/python/:strategyId/logs": [
+    "Button"
+   ],
+   "/python/:strategyId/schedule": [
+    "Button"
+   ],
+   "/python/guide": [
+    "Button"
+   ],
+   "/python/new": [
+    "Button"
+   ],
+   "/reset-password": [
+    "Button"
+   ],
+   "/sandbox": [
+    "Button"
+   ],
+   "/sandbox/calculator": [
+    "Button"
+   ],
+   "/sandbox/commissions": [
+    "Button"
+   ],
+   "/sandbox/mypnl": [
+    "Button"
+   ],
+   "/scalping": [
+    "Button"
+   ],
+   "/search": [
+    "Button"
+   ],
+   "/search/token": [
+    "Button"
+   ],
+   "/sector-rotation": [
+    "Button"
+   ],
+   "/sip-backtester": [
+    "Button"
+   ],
+   "/sip-backtester/results": [
+    "Button"
+   ],
+   "/slack": [
+    "Button"
+   ],
+   "/straddle": [
+    "Button"
+   ],
+   "/straddlepnl": [
+    "Button"
+   ],
+   "/strategy": [
+    "Button"
+   ],
+   "/strategy/:strategyId": [
+    "Button"
+   ],
+   "/strategy/:strategyId/edit": [
+    "Button"
+   ],
+   "/strategy/new": [
+    "Button"
+   ],
+   "/strategybuilder": [
+    "Button"
+   ],
+   "/strategybuilder/portfolio": [
+    "Button"
+   ],
+   "/strikeprofile": [
+    "Button"
+   ],
+   "/telegram": [
+    "Button"
+   ],
+   "/telegram/analytics": [
+    "Button"
+   ],
+   "/telegram/config": [
+    "Button"
+   ],
+   "/telegram/users": [
+    "Button"
+   ],
+   "/tools": [
+    "Button"
+   ],
+   "/tradebook": [
+    "Button"
+   ],
+   "/trading": [
+    "Button"
+   ],
+   "/tradingview": [
+    "Button"
+   ],
+   "/volsurface": [
+    "Button"
+   ],
+   "/websocket/order": [
+    "Button"
+   ],
+   "/websocket/test": [
+    "Button"
+   ],
+   "/websocket/test/20": [
+    "Button"
+   ],
+   "/websocket/test/30": [
+    "Button"
+   ],
+   "/websocket/test/50": [
+    "Button"
+   ],
+   "/whatsapp": [
+    "Button"
+   ]
+  },
+  "type.leading": {
+   "*": [
+    "NotFound"
+   ],
+   "/": [
+    "Home"
+   ],
+   "/action-center": [
+    "ActionCenterPage"
+   ],
+   "/admin/device-sign-in": [
+    "CardContent"
+   ],
+   "/admin/diagnostics": [
+    "CardContent"
+   ],
+   "/admin/freeze": [
+    "FreezeQtyPage"
+   ],
+   "/admin/holidays": [
+    "CardTitle",
+    "HolidaysPage"
+   ],
+   "/admin/remote-mcp": [
+    "CardContent",
+    "ClientCard"
+   ],
+   "/agent/c/:conversationId": [
+    "CheckBackRow",
+    "WatchRow"
+   ],
+   "/agent/config/:section?": [
+    "ProviderCatalogPanel",
+    "SectionList"
+   ],
+   "/alerts": [
+    "CardContent",
+    "CardTitle"
+   ],
+   "/analyzer": [
+    "Analyzer"
+   ],
+   "/apikey": [
+    "CardContent"
+   ],
+   "/arbitrage": [
+    "Label"
+   ],
+   "/broker": [
+    "CardContent"
+   ],
+   "/chartink/:strategyId": [
+    "CardTitle",
+    "ViewChartinkStrategy"
+   ],
+   "/chartink/new": [
+    "CardContent",
+    "Label"
+   ],
+   "/discord": [
+    "CardContent"
+   ],
+   "/download": [
+    "CardTitle",
+    "Code"
+   ],
+   "/error": [
+    "ServerError"
+   ],
+   "/faq": [
+    "Faq"
+   ],
+   "/flow": [
+    "FlowIndex"
+   ],
+   "/flow/shortcuts": [
+    "FlowKeyboardShortcuts",
+    "KeyBadge"
+   ],
+   "/gammadensity": [
+    "GammaDensity"
+   ],
+   "/gex": [
+    "GEXDashboard"
+   ],
+   "/gocharting": [
+    "GoCharting"
+   ],
+   "/health": [
+    "CardContent",
+    "HealthMonitor"
+   ],
+   "/historify": [
+    "CardContent",
+    "Historify"
+   ],
+   "/historify/charts": [
+    "HistorifyChartPane"
+   ],
+   "/ivsmile": [
+    "IVSmile"
+   ],
+   "/logs/latency": [
+    "CardContent",
+    "CardTitle",
+    "LatencyDashboard"
+   ],
+   "/logs/live": [
+    "LogsPage"
+   ],
+   "/logs/sandbox": [
+    "Analyzer"
+   ],
+   "/logs/security": [
+    "CardContent",
+    "CardTitle",
+    "Label"
+   ],
+   "/logs/traffic": [
+    "TrafficDashboard"
+   ],
+   "/master-contract": [
+    "MasterContract"
+   ],
+   "/oiprofile": [
+    "OIProfile"
+   ],
+   "/oirange": [
+    "OIRange"
+   ],
+   "/optionchain": [
+    "OptionChain"
+   ],
+   "/pnl-tracker": [
+    "PnLTracker"
+   ],
+   "/portfolio-backtester": [
+    "CardContent",
+    "ChargeControls"
+   ],
+   "/positions": [
+    "CardTitle"
+   ],
+   "/profile": [
+    "CardContent"
+   ],
+   "/python": [
+    "AlertDescription"
+   ],
+   "/python/:strategyId/edit": [
+    "CardTitle"
+   ],
+   "/python/:strategyId/schedule": [
+    "CardContent",
+    "Label"
+   ],
+   "/python/guide": [
+    "AlertTitle",
+    "CardContent",
+    "CardTitle"
+   ],
+   "/python/new": [
+    "CardContent"
+   ],
+   "/rate-limited": [
+    "RateLimited"
+   ],
+   "/sandbox": [
+    "CardContent",
+    "CardTitle",
+    "Sandbox"
+   ],
+   "/sandbox/calculator": [
+    "CardContent",
+    "CardHeader",
+    "SandboxCalculator"
+   ],
+   "/sandbox/commissions": [
+    "CardTitle",
+    "SandboxCommissions"
+   ],
+   "/sandbox/mypnl": [
+    "CardTitle"
+   ],
+   "/scalping": [
+    "CardContent",
+    "Scalping"
+   ],
+   "/search/token": [
+    "AlertDescription",
+    "CardContent",
+    "Label",
+    "Token"
+   ],
+   "/sector-rotation": [
+    "SectorRotation"
+   ],
+   "/sip-backtester": [
+    "CardContent",
+    "CardTitle",
+    "ChargeControls"
+   ],
+   "/slack": [
+    "CardContent"
+   ],
+   "/straddle": [
+    "CardContent"
+   ],
+   "/straddlepnl": [
+    "CardContent"
+   ],
+   "/strategy/:strategyId": [
+    "CardContent",
+    "StrategyDetail"
+   ],
+   "/strategy/:strategyId/edit": [
+    "CardContent",
+    "Label",
+    "StrategyWizard"
+   ],
+   "/strategy/new": [
+    "CardContent",
+    "Label"
+   ],
+   "/strategybuilder": [
+    "TemplateGrid"
+   ],
+   "/strategybuilder/portfolio": [
+    "StrategyPortfolio",
+    "TabsContent"
+   ],
+   "/telegram": [
+    "CardTitle",
+    "TelegramIndex"
+   ],
+   "/telegram/config": [
+    "CardContent"
+   ],
+   "/tradingview": [
+    "TradingView"
+   ],
+   "/websocket/order": [
+    "WebSocketOrder"
+   ],
+   "/websocket/test": [
+    "WebSocketTest"
+   ],
+   "/websocket/test/20": [
+    "WebSocketTest"
+   ],
+   "/websocket/test/30": [
+    "WebSocketTest"
+   ],
+   "/websocket/test/50": [
+    "WebSocketTest"
+   ],
+   "/whatsapp": [
+    "CardTitle"
+   ]
+  },
+  "type.measure": {
+   "/": [
+    "Home"
+   ],
+   "/admin": [
+    "CardContent"
+   ],
+   "/admin/device-sign-in": [
+    "CardContent",
+    "DeviceSignIn",
+    "Status"
+   ],
+   "/admin/diagnostics": [
+    "Diagnostics"
+   ],
+   "/admin/remote-mcp": [
+    "CardContent"
+   ],
+   "/agent/c/:conversationId": [
+    "Prose"
+   ],
+   "/agent/config/:section?": [
+    "RegisteredModelsTable"
+   ],
+   "/alerts": [
+    "AlertsIndex"
+   ],
+   "/apikey": [
+    "CardContent"
+   ],
+   "/arbitrage": [
+    "Arbitrage"
+   ],
+   "/broker/config": [
+    "BrokerConfig"
+   ],
+   "/chart/test": [
+    "ChartTest"
+   ],
+   "/chartink/new": [
+    "CardContent"
+   ],
+   "/devices": [
+    "ActiveDevice",
+    "ConnectedDevices"
+   ],
+   "/discord": [
+    "CardContent",
+    "WebhookChannelSetup"
+   ],
+   "/download": [
+    "Download",
+    "ListBlock"
+   ],
+   "/gammadensity": [
+    "GammaDensity"
+   ],
+   "/portfolio-analyzer": [
+    "PortfolioAnalyzer"
+   ],
+   "/portfolio-backtester": [
+    "ChargeControls",
+    "PortfolioBacktester"
+   ],
+   "/python/:strategyId/schedule": [
+    "CardContent"
+   ],
+   "/python/guide": [
+    "CardContent",
+    "PythonStrategyGuide"
+   ],
+   "/python/new": [
+    "CardContent"
+   ],
+   "/sandbox/calculator": [
+    "SegmentCards"
+   ],
+   "/sandbox/commissions": [
+    "CardContent",
+    "SandboxCommissions"
+   ],
+   "/sip-backtester": [
+    "SipBacktester"
+   ],
+   "/slack": [
+    "CardContent",
+    "WebhookChannelSetup"
+   ],
+   "/strategy": [
+    "StrategyList"
+   ],
+   "/strategy/:strategyId/edit": [
+    "StrategyWizard"
+   ],
+   "/strikeprofile": [
+    "StrikeProfile"
+   ],
+   "/telegram/config": [
+    "CardContent"
+   ],
+   "/websocket/order": [
+    "WebSocketOrder"
+   ],
+   "/websocket/test": [
+    "WebSocketTest"
+   ],
+   "/websocket/test/20": [
+    "WebSocketTest"
+   ],
+   "/websocket/test/30": [
+    "WebSocketTest"
+   ],
+   "/websocket/test/50": [
+    "WebSocketTest"
+   ],
+   "/whatsapp": [
+    "WhatsAppIndex"
+   ]
+  },
+  "type.min": {
+   "/action-center": [
+    "MobileBottomNav"
+   ],
+   "/admin": [
+    "MobileBottomNav"
+   ],
+   "/admin/device-sign-in": [
+    "MobileBottomNav"
+   ],
+   "/admin/diagnostics": [
+    "MobileBottomNav"
+   ],
+   "/admin/freeze": [
+    "MobileBottomNav"
+   ],
+   "/admin/holidays": [
+    "MobileBottomNav"
+   ],
+   "/admin/remote-mcp": [
+    "MobileBottomNav"
+   ],
+   "/admin/timings": [
+    "MobileBottomNav"
+   ],
+   "/agent": [
+    "Button",
+    "ChatRow",
+    "Composer"
+   ],
+   "/agent/c/:conversationId": [
+    "Button",
+    "ChatRow",
+    "Composer"
+   ],
+   "/agent/config/:section?": [
+    "TableCell"
+   ],
+   "/alerts": [
+    "MobileBottomNav"
+   ],
+   "/analyzer": [
+    "MobileBottomNav"
+   ],
+   "/apikey": [
+    "MobileBottomNav"
+   ],
+   "/arbitrage": [
+    "MobileBottomNav"
+   ],
+   "/chart/test": [
+    "MobileBottomNav"
+   ],
+   "/chartink": [
+    "MobileBottomNav"
+   ],
+   "/chartink/:strategyId": [
+    "MobileBottomNav"
+   ],
+   "/chartink/:strategyId/configure": [
+    "MobileBottomNav"
+   ],
+   "/chartink/new": [
+    "MobileBottomNav"
+   ],
+   "/dashboard": [
+    "MobileBottomNav"
+   ],
+   "/devices": [
+    "MobileBottomNav"
+   ],
+   "/discord": [
+    "MobileBottomNav"
+   ],
+   "/flow": [
+    "MobileBottomNav"
+   ],
+   "/flow/editor/:id": [
+    "FlowEditorContent",
+    "NodeItem",
+    "NodePalette",
+    "TabsTrigger"
+   ],
+   "/flow/shortcuts": [
+    "MobileBottomNav"
+   ],
+   "/gammadensity": [
+    "CardContent",
+    "MobileBottomNav"
+   ],
+   "/gex": [
+    "MobileBottomNav"
+   ],
+   "/gocharting": [
+    "MobileBottomNav"
+   ],
+   "/health": [
+    "MobileBottomNav"
+   ],
+   "/historify": [
+    "CardContent"
+   ],
+   "/historify/charts/:symbol": [
+    "Badge"
+   ],
+   "/holdings": [
+    "MobileBottomNav"
+   ],
+   "/ivchart": [
+    "MobileBottomNav"
+   ],
+   "/ivsmile": [
+    "MobileBottomNav"
+   ],
+   "/logs": [
+    "MobileBottomNav"
+   ],
+   "/logs/latency": [
+    "MobileBottomNav"
+   ],
+   "/logs/live": [
+    "MobileBottomNav"
+   ],
+   "/logs/sandbox": [
+    "MobileBottomNav"
+   ],
+   "/logs/security": [
+    "MobileBottomNav"
+   ],
+   "/logs/traffic": [
+    "MobileBottomNav"
+   ],
+   "/master-contract": [
+    "MobileBottomNav"
+   ],
+   "/maxpain": [
+    "MobileBottomNav"
+   ],
+   "/oiprofile": [
+    "MobileBottomNav"
+   ],
+   "/oirange": [
+    "MobileBottomNav"
+   ],
+   "/oitracker": [
+    "MobileBottomNav"
+   ],
+   "/optionchain": [
+    "MobileBottomNav"
+   ],
+   "/orderbook": [
+    "MobileBottomNav"
+   ],
+   "/platforms": [
+    "MobileBottomNav"
+   ],
+   "/playground": [
+    "Badge",
+    "Playground"
+   ],
+   "/pnl-tracker": [
+    "MobileBottomNav"
+   ],
+   "/portfolio-analyzer": [
+    "MobileBottomNav"
+   ],
+   "/portfolio-backtester": [
+    "ChargeControls",
+    "Label",
+    "MobileBottomNav"
+   ],
+   "/portfolio-backtester/results": [
+    "MobileBottomNav"
+   ],
+   "/positions": [
+    "MobileBottomNav"
+   ],
+   "/profile": [
+    "MobileBottomNav"
+   ],
+   "/python": [
+    "CardContent",
+    "MobileBottomNav"
+   ],
+   "/python/:strategyId/edit": [
+    "MobileBottomNav"
+   ],
+   "/python/:strategyId/logs": [
+    "MobileBottomNav"
+   ],
+   "/python/:strategyId/schedule": [
+    "MobileBottomNav"
+   ],
+   "/python/guide": [
+    "MobileBottomNav"
+   ],
+   "/python/new": [
+    "MobileBottomNav"
+   ],
+   "/sandbox": [
+    "MobileBottomNav"
+   ],
+   "/sandbox/calculator": [
+    "MobileBottomNav"
+   ],
+   "/sandbox/commissions": [
+    "MobileBottomNav"
+   ],
+   "/sandbox/mypnl": [
+    "MobileBottomNav"
+   ],
+   "/scalping": [
+    "CardContent",
+    "MobileBottomNav",
+    "RangeBar"
+   ],
+   "/search": [
+    "MobileBottomNav"
+   ],
+   "/search/token": [
+    "MobileBottomNav"
+   ],
+   "/sector-rotation": [
+    "MobileBottomNav"
+   ],
+   "/sip-backtester": [
+    "ChargeControls",
+    "Label",
+    "MobileBottomNav"
+   ],
+   "/sip-backtester/results": [
+    "MobileBottomNav"
+   ],
+   "/slack": [
+    "MobileBottomNav"
+   ],
+   "/straddle": [
+    "MobileBottomNav"
+   ],
+   "/straddlepnl": [
+    "MobileBottomNav"
+   ],
+   "/strategy": [
+    "MobileBottomNav"
+   ],
+   "/strategy/:strategyId": [
+    "Badge",
+    "MobileBottomNav",
+    "TableCell",
+    "TrailCell"
+   ],
+   "/strategy/:strategyId/edit": [
+    "CardContent",
+    "MobileBottomNav"
+   ],
+   "/strategy/new": [
+    "CardContent",
+    "MobileBottomNav"
+   ],
+   "/strategybuilder": [
+    "Button",
+    "FieldLabel",
+    "ManualLegBuilder",
+    "MetricCell",
+    "MobileBottomNav",
+    "SelectItem",
+    "StrategyBuilder",
+    "SymbolHeader",
+    "TemplateGrid"
+   ],
+   "/strategybuilder/portfolio": [
+    "MobileBottomNav",
+    "StrategyPortfolio",
+    "TabsContent",
+    "TabsTrigger"
+   ],
+   "/strikeprofile": [
+    "MobileBottomNav"
+   ],
+   "/telegram": [
+    "MobileBottomNav"
+   ],
+   "/telegram/analytics": [
+    "MobileBottomNav"
+   ],
+   "/telegram/config": [
+    "MobileBottomNav"
+   ],
+   "/telegram/users": [
+    "MobileBottomNav"
+   ],
+   "/tools": [
+    "MobileBottomNav"
+   ],
+   "/tradebook": [
+    "MobileBottomNav"
+   ],
+   "/trading": [
+    "Badge",
+    "ChartToolbar",
+    "DockShell"
+   ],
+   "/tradingview": [
+    "MobileBottomNav"
+   ],
+   "/volsurface": [
+    "MobileBottomNav"
+   ],
+   "/websocket/order": [
+    "Badge",
+    "MobileBottomNav",
+    "StatCard"
+   ],
+   "/websocket/test": [
+    "Badge",
+    "MobileBottomNav",
+    "StatCard"
+   ],
+   "/websocket/test/20": [
+    "Badge",
+    "MobileBottomNav",
+    "StatCard"
+   ],
+   "/websocket/test/30": [
+    "Badge",
+    "MobileBottomNav",
+    "StatCard"
+   ],
+   "/websocket/test/50": [
+    "Badge",
+    "MobileBottomNav",
+    "StatCard"
+   ],
+   "/whatsapp": [
+    "MobileBottomNav"
+   ]
+  },
+  "type.scale": {
+   "*": [
+    "NotFound"
+   ],
+   "/": [
+    "CardContent",
+    "Home"
+   ],
+   "/action-center": [
+    "MobileBottomNav"
+   ],
+   "/admin": [
+    "MobileBottomNav"
+   ],
+   "/admin/device-sign-in": [
+    "MobileBottomNav"
+   ],
+   "/admin/diagnostics": [
+    "MobileBottomNav"
+   ],
+   "/admin/freeze": [
+    "MobileBottomNav"
+   ],
+   "/admin/holidays": [
+    "MobileBottomNav"
+   ],
+   "/admin/remote-mcp": [
+    "MobileBottomNav"
+   ],
+   "/admin/timings": [
+    "MobileBottomNav"
+   ],
+   "/agent": [
+    "Button",
+    "ChatRow",
+    "Composer",
+    "DropdownMenuTrigger"
+   ],
+   "/agent/c/:conversationId": [
+    "Button",
+    "ChatRow",
+    "Composer",
+    "DropdownMenuTrigger",
+    "ToolRun",
+    "ToolStep"
+   ],
+   "/agent/config/:section?": [
+    "StatusLine",
+    "TableCell"
+   ],
+   "/alerts": [
+    "MobileBottomNav"
+   ],
+   "/analyzer": [
+    "MobileBottomNav"
+   ],
+   "/apikey": [
+    "MobileBottomNav"
+   ],
+   "/arbitrage": [
+    "MobileBottomNav"
+   ],
+   "/chart/test": [
+    "MobileBottomNav"
+   ],
+   "/chartink": [
+    "MobileBottomNav"
+   ],
+   "/chartink/:strategyId": [
+    "MobileBottomNav"
+   ],
+   "/chartink/:strategyId/configure": [
+    "MobileBottomNav"
+   ],
+   "/chartink/new": [
+    "MobileBottomNav"
+   ],
+   "/dashboard": [
+    "Dashboard",
+    "MobileBottomNav"
+   ],
+   "/devices": [
+    "MobileBottomNav"
+   ],
+   "/discord": [
+    "MobileBottomNav"
+   ],
+   "/error": [
+    "ServerError"
+   ],
+   "/faq": [
+    "Faq"
+   ],
+   "/flow": [
+    "MobileBottomNav"
+   ],
+   "/flow/editor/:id": [
+    "FlowEditorContent",
+    "NodeItem",
+    "NodePalette",
+    "TabsTrigger"
+   ],
+   "/flow/shortcuts": [
+    "MobileBottomNav"
+   ],
+   "/gammadensity": [
+    "CardContent",
+    "MobileBottomNav"
+   ],
+   "/gex": [
+    "MobileBottomNav"
+   ],
+   "/gocharting": [
+    "MobileBottomNav"
+   ],
+   "/health": [
+    "MobileBottomNav"
+   ],
+   "/historify": [
+    "CardContent"
+   ],
+   "/historify/charts/:symbol": [
+    "Badge"
+   ],
+   "/holdings": [
+    "MobileBottomNav"
+   ],
+   "/ivchart": [
+    "CardTitle",
+    "MobileBottomNav"
+   ],
+   "/ivsmile": [
+    "MobileBottomNav"
+   ],
+   "/login": [
+    "Login"
+   ],
+   "/logs": [
+    "MobileBottomNav"
+   ],
+   "/logs/latency": [
+    "MobileBottomNav"
+   ],
+   "/logs/live": [
+    "MobileBottomNav"
+   ],
+   "/logs/sandbox": [
+    "MobileBottomNav"
+   ],
+   "/logs/security": [
+    "MobileBottomNav"
+   ],
+   "/logs/traffic": [
+    "MobileBottomNav"
+   ],
+   "/master-contract": [
+    "MobileBottomNav"
+   ],
+   "/maxpain": [
+    "MobileBottomNav"
+   ],
+   "/oiprofile": [
+    "MobileBottomNav"
+   ],
+   "/oirange": [
+    "MobileBottomNav"
+   ],
+   "/oitracker": [
+    "MobileBottomNav"
+   ],
+   "/optionchain": [
+    "CardContent",
+    "MobileBottomNav"
+   ],
+   "/orderbook": [
+    "MobileBottomNav"
+   ],
+   "/platforms": [
+    "MobileBottomNav"
+   ],
+   "/playground": [
+    "Badge",
+    "Playground"
+   ],
+   "/pnl-tracker": [
+    "MobileBottomNav"
+   ],
+   "/portfolio-analyzer": [
+    "MobileBottomNav"
+   ],
+   "/portfolio-backtester": [
+    "ChargeControls",
+    "Label",
+    "MobileBottomNav"
+   ],
+   "/portfolio-backtester/results": [
+    "MobileBottomNav"
+   ],
+   "/positions": [
+    "MobileBottomNav"
+   ],
+   "/profile": [
+    "MobileBottomNav"
+   ],
+   "/python": [
+    "CardContent",
+    "MobileBottomNav"
+   ],
+   "/python/:strategyId/edit": [
+    "MobileBottomNav",
+    "PythonEditor"
+   ],
+   "/python/:strategyId/logs": [
+    "MobileBottomNav"
+   ],
+   "/python/:strategyId/schedule": [
+    "MobileBottomNav"
+   ],
+   "/python/guide": [
+    "MobileBottomNav"
+   ],
+   "/python/new": [
+    "MobileBottomNav"
+   ],
+   "/rate-limited": [
+    "RateLimited"
+   ],
+   "/sandbox": [
+    "MobileBottomNav"
+   ],
+   "/sandbox/calculator": [
+    "CardContent",
+    "MobileBottomNav"
+   ],
+   "/sandbox/commissions": [
+    "MobileBottomNav"
+   ],
+   "/sandbox/mypnl": [
+    "MobileBottomNav"
+   ],
+   "/scalping": [
+    "CardContent",
+    "MobileBottomNav",
+    "RangeBar"
+   ],
+   "/search": [
+    "MobileBottomNav"
+   ],
+   "/search/token": [
+    "MobileBottomNav",
+    "Token"
+   ],
+   "/sector-rotation": [
+    "MobileBottomNav"
+   ],
+   "/setup": [
+    "Setup"
+   ],
+   "/sip-backtester": [
+    "ChargeControls",
+    "Label",
+    "MobileBottomNav"
+   ],
+   "/sip-backtester/results": [
+    "MobileBottomNav"
+   ],
+   "/slack": [
+    "MobileBottomNav"
+   ],
+   "/straddle": [
+    "CardTitle",
+    "MobileBottomNav"
+   ],
+   "/straddlepnl": [
+    "CardTitle",
+    "MobileBottomNav"
+   ],
+   "/strategy": [
+    "MobileBottomNav"
+   ],
+   "/strategy/:strategyId": [
+    "Badge",
+    "MobileBottomNav",
+    "TableCell",
+    "TrailCell"
+   ],
+   "/strategy/:strategyId/edit": [
+    "CardContent",
+    "MobileBottomNav"
+   ],
+   "/strategy/new": [
+    "CardContent",
+    "MobileBottomNav"
+   ],
+   "/strategybuilder": [
+    "Button",
+    "FieldLabel",
+    "ManualLegBuilder",
+    "MetricCell",
+    "MobileBottomNav",
+    "SelectItem",
+    "StrategyBuilder",
+    "SymbolHeader",
+    "TemplateGrid"
+   ],
+   "/strategybuilder/portfolio": [
+    "MobileBottomNav",
+    "StrategyPortfolio",
+    "TabsContent",
+    "TabsTrigger"
+   ],
+   "/strikeprofile": [
+    "MobileBottomNav"
+   ],
+   "/telegram": [
+    "MobileBottomNav"
+   ],
+   "/telegram/analytics": [
+    "MobileBottomNav"
+   ],
+   "/telegram/config": [
+    "MobileBottomNav"
+   ],
+   "/telegram/users": [
+    "MobileBottomNav"
+   ],
+   "/tools": [
+    "MobileBottomNav"
+   ],
+   "/tradebook": [
+    "MobileBottomNav"
+   ],
+   "/trading": [
+    "Badge",
+    "Button",
+    "ChartToolbar",
+    "DialogTrigger",
+    "DockShell",
+    "PopoverTrigger",
+    "Tip"
+   ],
+   "/tradingview": [
+    "MobileBottomNav"
+   ],
+   "/volsurface": [
+    "MobileBottomNav"
+   ],
+   "/websocket/order": [
+    "Badge",
+    "MobileBottomNav",
+    "StatCard",
+    "WebSocketOrder"
+   ],
+   "/websocket/test": [
+    "Badge",
+    "MobileBottomNav",
+    "StatCard",
+    "WebSocketTest"
+   ],
+   "/websocket/test/20": [
+    "Badge",
+    "MobileBottomNav",
+    "StatCard",
+    "WebSocketTest"
+   ],
+   "/websocket/test/30": [
+    "Badge",
+    "MobileBottomNav",
+    "StatCard",
+    "WebSocketTest"
+   ],
+   "/websocket/test/50": [
+    "Badge",
+    "MobileBottomNav",
+    "StatCard",
+    "WebSocketTest"
+   ],
+   "/whatsapp": [
+    "MobileBottomNav"
+   ]
+  },
+  "type.sizes-per-view": {
+   "/": [
+    "Home"
+   ],
+   "/admin/remote-mcp": [
+    "RemoteMcp"
+   ],
+   "/alerts": [
+    "AlertsIndex"
+   ],
+   "/analyzer": [
+    "Analyzer"
+   ],
+   "/chartink": [
+    "ChartinkIndex"
+   ],
+   "/dashboard": [
+    "Dashboard"
+   ],
+   "/devices": [
+    "ConnectedDevices"
+   ],
+   "/download": [
+    "Download"
+   ],
+   "/faq": [
+    "Faq"
+   ],
+   "/flow/shortcuts": [
+    "FlowKeyboardShortcuts"
+   ],
+   "/gammadensity": [
+    "GammaDensity"
+   ],
+   "/health": [
+    "HealthMonitor"
+   ],
+   "/holdings": [
+    "Holdings"
+   ],
+   "/logs/live": [
+    "LogsPage"
+   ],
+   "/logs/sandbox": [
+    "Analyzer"
+   ],
+   "/logs/security": [
+    "SecurityDashboard"
+   ],
+   "/orderbook": [
+    "OrderBook"
+   ],
+   "/pnl-tracker": [
+    "PnLTracker"
+   ],
+   "/portfolio-backtester": [
+    "PortfolioBacktester"
+   ],
+   "/positions": [
+    "Positions"
+   ],
+   "/python": [
+    "PythonStrategyIndex"
+   ],
+   "/python/:strategyId/edit": [
+    "EditPythonStrategy"
+   ],
+   "/python/new": [
+    "NewPythonStrategy"
+   ],
+   "/sandbox/calculator": [
+    "SandboxCalculator"
+   ],
+   "/sandbox/mypnl": [
+    "SandboxPnL"
+   ],
+   "/scalping": [
+    "Scalping"
+   ],
+   "/search/token": [
+    "Token"
+   ],
+   "/sip-backtester": [
+    "SipBacktester"
+   ],
+   "/strategybuilder": [
+    "StrategyBuilder"
+   ],
+   "/strategybuilder/portfolio": [
+    "StrategyPortfolio"
+   ],
+   "/tradebook": [
+    "TradeBook"
+   ],
+   "/websocket/order": [
+    "WebSocketOrder"
+   ],
+   "/websocket/test": [
+    "WebSocketTest"
+   ],
+   "/websocket/test/20": [
+    "WebSocketTest"
+   ],
+   "/websocket/test/30": [
+    "WebSocketTest"
+   ],
+   "/websocket/test/50": [
+    "WebSocketTest"
+   ]
+  },
+  "type.weight": {
+   "*": [
+    "NotFound"
+   ],
+   "/": [
+    "CardContent",
+    "Home"
+   ],
+   "/action-center": [
+    "ActionCenterPage",
+    "CardContent"
+   ],
+   "/admin": [
+    "AdminIndex",
+    "CardContent"
+   ],
+   "/admin/device-sign-in": [
+    "DeviceSignIn"
+   ],
+   "/admin/diagnostics": [
+    "CardContent",
+    "Diagnostics"
+   ],
+   "/admin/freeze": [
+    "CardContent",
+    "FreezeQtyPage"
+   ],
+   "/admin/holidays": [
+    "CardContent",
+    "HolidaysPage"
+   ],
+   "/admin/remote-mcp": [
+    "CardContent",
+    "RemoteMcp"
+   ],
+   "/admin/timings": [
+    "MarketTimingsPage"
+   ],
+   "/alerts": [
+    "AlertsIndex"
+   ],
+   "/analyzer": [
+    "Analyzer",
+    "CardContent"
+   ],
+   "/apikey": [
+    "AlertDescription",
+    "CardContent"
+   ],
+   "/arbitrage": [
+    "Arbitrage"
+   ],
+   "/broker": [
+    "BrokerSelect"
+   ],
+   "/broker/config": [
+    "BrokerConfig"
+   ],
+   "/chart/test": [
+    "ChartTest"
+   ],
+   "/chartink": [
+    "CardContent",
+    "ChartinkIndex"
+   ],
+   "/chartink/:strategyId": [
+    "AlertDescription",
+    "ViewChartinkStrategy"
+   ],
+   "/chartink/:strategyId/configure": [
+    "ConfigureChartinkSymbols"
+   ],
+   "/chartink/new": [
+    "NewChartinkStrategy"
+   ],
+   "/dashboard": [
+    "CardContent",
+    "Dashboard"
+   ],
+   "/devices": [
+    "ConnectedDevices"
+   ],
+   "/discord": [
+    "WebhookChannelSetup"
+   ],
+   "/download": [
+    "Download"
+   ],
+   "/error": [
+    "AlertDescription",
+    "ServerError"
+   ],
+   "/faq": [
+    "Faq"
+   ],
+   "/flow": [
+    "FlowIndex"
+   ],
+   "/flow/shortcuts": [
+    "FlowKeyboardShortcuts"
+   ],
+   "/gammadensity": [
+    "CardContent",
+    "GammaDensity"
+   ],
+   "/gex": [
+    "GEXDashboard"
+   ],
+   "/gocharting": [
+    "AlertDescription",
+    "GoCharting"
+   ],
+   "/health": [
+    "CardContent",
+    "HealthMonitor"
+   ],
+   "/holdings": [
+    "Holdings",
+    "TableCell"
+   ],
+   "/ivsmile": [
+    "IVSmile"
+   ],
+   "/login": [
+    "Login"
+   ],
+   "/logs": [
+    "LogsIndex"
+   ],
+   "/logs/latency": [
+    "CardContent",
+    "LatencyDashboard",
+    "SpeedBand"
+   ],
+   "/logs/live": [
+    "LogsPage"
+   ],
+   "/logs/sandbox": [
+    "Analyzer",
+    "CardContent"
+   ],
+   "/logs/security": [
+    "CardContent",
+    "SecurityDashboard"
+   ],
+   "/logs/traffic": [
+    "CardContent",
+    "TrafficDashboard"
+   ],
+   "/master-contract": [
+    "AlertDescription",
+    "MasterContract"
+   ],
+   "/maxpain": [
+    "MaxPain"
+   ],
+   "/oiprofile": [
+    "OIProfile"
+   ],
+   "/oirange": [
+    "OIRange"
+   ],
+   "/oitracker": [
+    "OITracker"
+   ],
+   "/optionchain": [
+    "CardContent",
+    "OptionChain",
+    "TableCell",
+    "TableHead"
+   ],
+   "/orderbook": [
+    "OrderBook"
+   ],
+   "/platforms": [
+    "AlertTitle",
+    "Platforms"
+   ],
+   "/pnl-tracker": [
+    "CardContent",
+    "PnLTracker"
+   ],
+   "/portfolio-analyzer": [
+    "PortfolioAnalyzer"
+   ],
+   "/portfolio-backtester": [
+    "PortfolioBacktester"
+   ],
+   "/positions": [
+    "Positions",
+    "TableCell"
+   ],
+   "/profile": [
+    "ProfilePage"
+   ],
+   "/python": [
+    "CardContent",
+    "PythonStrategyIndex"
+   ],
+   "/python/:strategyId/edit": [
+    "EditPythonStrategy"
+   ],
+   "/python/:strategyId/logs": [
+    "PythonStrategyLogs"
+   ],
+   "/python/:strategyId/schedule": [
+    "SchedulePythonStrategy"
+   ],
+   "/python/guide": [
+    "CardContent",
+    "PythonStrategyGuide"
+   ],
+   "/python/new": [
+    "NewPythonStrategy"
+   ],
+   "/rate-limited": [
+    "AlertDescription",
+    "RateLimited"
+   ],
+   "/sandbox": [
+    "Sandbox"
+   ],
+   "/sandbox/calculator": [
+    "CardContent",
+    "SandboxCalculator"
+   ],
+   "/sandbox/commissions": [
+    "SandboxCommissions"
+   ],
+   "/sandbox/mypnl": [
+    "CardContent",
+    "SandboxPnL",
+    "TableCell"
+   ],
+   "/scalping": [
+    "Scalping"
+   ],
+   "/search": [
+    "CardContent"
+   ],
+   "/search/token": [
+    "AlertDescription",
+    "Token"
+   ],
+   "/sector-rotation": [
+    "SectorRotation"
+   ],
+   "/setup": [
+    "AlertDescription",
+    "Setup"
+   ],
+   "/sip-backtester": [
+    "SipBacktester"
+   ],
+   "/sip-backtester/results": [
+    "SipBacktesterResults"
+   ],
+   "/slack": [
+    "WebhookChannelSetup"
+   ],
+   "/strategy": [
+    "StrategyList"
+   ],
+   "/strategy/:strategyId": [
+    "Button",
+    "StrategyDetail"
+   ],
+   "/strategy/:strategyId/edit": [
+    "StrategyWizard"
+   ],
+   "/strategy/new": [
+    "StrategyWizard"
+   ],
+   "/strategybuilder": [
+    "Button",
+    "FieldLabel",
+    "ManualLegBuilder",
+    "StrategyBuilder"
+   ],
+   "/strategybuilder/portfolio": [
+    "StrategyPortfolio",
+    "TabsContent"
+   ],
+   "/strikeprofile": [
+    "CardContent",
+    "StrikeProfile"
+   ],
+   "/telegram": [
+    "CardContent",
+    "TelegramIndex"
+   ],
+   "/telegram/analytics": [
+    "CardContent",
+    "TelegramAnalytics"
+   ],
+   "/telegram/config": [
+    "CardContent",
+    "TelegramConfig"
+   ],
+   "/telegram/users": [
+    "CardContent",
+    "TelegramUsers"
+   ],
+   "/tools": [
+    "CardHeader",
+    "Tools"
+   ],
+   "/tradebook": [
+    "TradeBook"
+   ],
+   "/tradingview": [
+    "TradingView"
+   ],
+   "/volsurface": [
+    "VolSurface"
+   ],
+   "/websocket/order": [
+    "StatCard",
+    "WebSocketOrder"
+   ],
+   "/websocket/test": [
+    "StatCard",
+    "WebSocketTest"
+   ],
+   "/websocket/test/20": [
+    "StatCard",
+    "WebSocketTest"
+   ],
+   "/websocket/test/30": [
+    "StatCard",
+    "WebSocketTest"
+   ],
+   "/websocket/test/50": [
+    "StatCard",
+    "WebSocketTest"
+   ],
+   "/whatsapp": [
+    "WhatsAppIndex"
+   ]
+  }
+ }
+}
