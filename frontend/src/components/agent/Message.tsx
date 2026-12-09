@@ -22,7 +22,9 @@
  *   `<img>` tags. An image URL is an exfiltration channel: a model steered by
  *   injected content embeds a secret in a URL and the browser fetches it to
  *   the attacker's host without anybody clicking anything. This module feeds
- *   tool output back into the context, so it is exposed to exactly that.
+ *   tool output back into the context, so it is exposed to exactly that. The
+ *   images and videos a connector made are shown by `MediaItems` instead, from
+ *   this server only, and never from an address in the model's text.
  *
  * Streaming, and why the fence matters
  * ------------------------------------
@@ -62,6 +64,7 @@ import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import type { AgentEngineRequest } from '@/lib/agent/engineRequests'
 import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
+import { turnMedia } from '@/lib/agent/media'
 import { openingParts } from '@/lib/agent/openings'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import type { AgentVizItem } from '@/lib/agent/viz'
@@ -73,6 +76,7 @@ import { CodeArtifact } from './CodeArtifact'
 import { CompactionDivider, EngineCompactionNote } from './CompactionNote'
 import { EngineRequestCard } from './EngineRequestCard'
 import { McpActionRequest } from './McpActionRequest'
+import { MediaItems } from './MediaItems'
 import { MessageActions } from './MessageActions'
 import { MessageEditor } from './MessageEditor'
 import { QuestionCard } from './QuestionCard'
@@ -521,6 +525,7 @@ export const Message = memo(function Message({
     () => splitTurn(split?.closed ?? '', message.viz, message.engineRequests),
     [split?.closed, message.viz, message.engineRequests]
   )
+  const media = useMemo(() => turnMedia(message.tools), [message.tools])
 
   if (message.role === 'compaction') {
     return (
@@ -635,6 +640,7 @@ export const Message = memo(function Message({
       {split?.hasOpenFence && (
         <CodeArtifact code={split.openCode} language={split.openLanguage} streaming />
       )}
+      <MediaItems items={media} />
       {presence && (
         <TurnPresence
           look={{ color: mascotColor, faceColor: mascotFace, shape: mascotShape }}
