@@ -19,6 +19,7 @@ const fixtures: FixtureSet = {
       empty: { status: 'success', data: [] },
     },
     'GET /api/strategy/*/details': { loaded: { status: 'success', data: { id: 1 } } },
+    'GET /api/broker/capabilities': { boot: true, loaded: { status: 'success', data: {} } },
   },
   errorBody: { status: 'error', message: 'did not answer' },
 }
@@ -92,6 +93,9 @@ describe('the fake backend', () => {
       kind: 'hold',
     })
     expect(reply(fixtures, request('GET', `${APP}/auth/session-status`), held).kind).toBe('json')
+    expect(reply(fixtures, request('GET', `${APP}/api/broker/capabilities`), held).kind).toBe(
+      'json'
+    )
     expect(reply(fixtures, request('GET', `${APP}/api/unknown`), held).kind).toBe('json')
   })
 

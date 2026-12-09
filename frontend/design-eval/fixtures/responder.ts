@@ -8,6 +8,8 @@ export interface FixtureEntry {
   loaded: unknown
   empty?: unknown
   status?: number
+  /** A read the app waits for before it renders any page, so it is never held. */
+  boot?: boolean
 }
 
 /** Endpoint fixtures keyed `METHOD /path`; a `*` stands for one path segment. */
@@ -85,7 +87,7 @@ export function reply(fixtures: FixtureSet, request: RequestFacts, plan: RenderP
     }
   }
   const key = fixtureKey(fixtures.endpoints, request.method, url.pathname)
-  if (key && plan.holdData) return { kind: 'hold' }
+  if (key && plan.holdData && !fixtures.endpoints[key].boot) return { kind: 'hold' }
   if (key && plan.dataKeys.includes(key)) {
     if (plan.state === 'loading') return { kind: 'hold' }
     if (plan.state === 'error') return { kind: 'json', status: 500, body: fixtures.errorBody, key }

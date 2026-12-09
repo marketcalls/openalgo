@@ -1,5 +1,6 @@
 {
   "GET /api/broker/capabilities": {
+    "boot": true,
     "loaded": {
       "status": "success",
       "data": {
@@ -23,6 +24,7 @@
     }
   },
   "GET /auth/analyzer-mode": {
+    "boot": true,
     "loaded": {
       "status": "success",
       "data": {
