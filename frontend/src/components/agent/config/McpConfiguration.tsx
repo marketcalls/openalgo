@@ -5,6 +5,7 @@ import {
   type McpAuthMethod,
   type McpConnector,
   type McpConnectorPatch,
+  type McpSavedHeader,
   mcpErrorMessage,
   mcpQueryKeys,
   patchMcpConnector,
@@ -276,7 +277,20 @@ function ConnectsSection({ connector, signIn }: { connector: McpConnector; signI
           {method === 'auto' ? 'Set up' : 'Use this'}
         </Button>
       )
-    if (method === 'oauth') return <BrowserSignIn connector={connector} signIn={signIn} />
+    if (method === 'oauth')
+      return (
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => setDraft({ ...draftFor('oauth', connector), client: 'own' })}
+          >
+            Replace client
+          </Button>
+          <BrowserSignIn connector={connector} signIn={signIn} />
+        </div>
+      )
     if (method === 'auto')
       return (
         <AutoConnectControls
@@ -388,17 +402,38 @@ function formOf(connector: McpConnector): DetailsForm {
   }
 }
 
-function sameForm(form: DetailsForm, connector: McpConnector): boolean {
-  const saved = formOf(connector)
-  const names = (rows: HeaderDraft[]) => rows.map((row) => row.name.trim()).join('\n')
+function untouchedHeaders(rows: HeaderDraft[], saved: McpSavedHeader[]): boolean {
+  const names = rows.map((row) => row.name.trim()).join('\n')
   return (
-    form.title === saved.title &&
-    form.useFor === saved.useFor &&
-    form.description === saved.description &&
-    form.url === saved.url &&
-    names(form.headers) === names(saved.headers) &&
-    form.headers.every((row) => !row.value.trim())
+    names === saved.map((header) => header.name).join('\n') &&
+    rows.every((row) => !row.value.trim())
   )
+}
+
+function sameForm(form: DetailsForm, connector: McpConnector): boolean {
+  return (
+    form.title === connector.title &&
+    form.useFor === connector.use_for &&
+    form.description === connector.description &&
+    form.url === connector.url &&
+    untouchedHeaders(form.headers, connector.headers)
+  )
+}
+
+function savedDetails({ title, use_for, description, url, headers }: McpConnector): string {
+  return JSON.stringify([title, use_for, description, url, headers])
+}
+
+/** The form once the saved connector changed: what the trader edited stays, the rest follows. */
+function rebased(form: DetailsForm, was: McpConnector, now: McpConnector): DetailsForm {
+  const saved = formOf(now)
+  return {
+    title: form.title === was.title ? saved.title : form.title,
+    useFor: form.useFor === was.use_for ? saved.useFor : form.useFor,
+    description: form.description === was.description ? saved.description : form.description,
+    url: form.url === was.url ? saved.url : form.url,
+    headers: untouchedHeaders(form.headers, was.headers) ? saved.headers : form.headers,
+  }
 }
 
 /** Name, when to use it, what it offers and its address. A change switches it off until tested. */
@@ -406,6 +441,13 @@ function DetailsRows({ connector }: { connector: McpConnector }) {
   const queryClient = useQueryClient()
   const ids = { title: useId(), useFor: useId(), description: useId(), url: useId() }
   const [form, setForm] = useState<DetailsForm>(() => formOf(connector))
+  // Adjusted while rendering, as React advises for state that follows a prop:
+  // a change of how it connects saves new headers, which a later save must send.
+  const [followed, setFollowed] = useState(connector)
+  if (savedDetails(followed) !== savedDetails(connector)) {
+    setFollowed(connector)
+    setForm(rebased(form, followed, connector))
+  }
   const [problem, setProblem] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const dirty = !sameForm(form, connector)

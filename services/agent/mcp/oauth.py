@@ -101,6 +101,7 @@ __all__ = [
     "pending",
     "reconnect_client",
     "renewed_token_refused",
+    "replace_client",
     "require_sign_in",
     "reset",
     "reuses_client_document",
@@ -1153,31 +1154,87 @@ def sign_out(key: str, url: str) -> None:
         StoreUnavailable: Nothing was changed.
         LockBusy: The sign-in is being saved and did not finish in time.
     """
+    _end_sign_in(key, url, lambda held: _kept_for_next_sign_in(url, held))
+    logger.info("MCP connector %s signed out", key)
+
+
+def replace_client(
+    key: str,
+    url: str,
+    client: OwnClient | None,
+    *,
+    client_document: bool = False,
+    issuer: str | None,
+    token_endpoint: str | None,
+) -> None:
+    """Sign connector ``key`` out, and sign in with ``client`` from now on.
+
+    Security invariant: the tokens held are revoked with the client that got
+    them, at the service that issued them. ``client`` is sent nowhere here,
+    and a sign-in later sends it only to ``issuer``.
+
+    Args:
+        key: The connector key.
+        url: Its saved address.
+        client: The trader's new OAuth client, or None for OpenAlgo to
+            register itself at the next sign-in.
+        client_document: Without ``client``, sign in as OpenAlgo's published
+            client instead of registering.
+        issuer: The authorization server ``client`` was created at, as
+            discovery named it now.
+        token_endpoint: That server's token endpoint.
+
+    Raises:
+        StoreUnavailable: Nothing was changed.
+        LockBusy: The sign-in is being saved and did not finish in time.
+    """
+    after = Record(url, NEEDS_SIGN_IN)
+    if client is not None:
+        after = replace(
+            after,
+            client_id=client.id,
+            client_secret=client.secret,
+            own_client=True,
+            issuer=issuer,
+            token_endpoint=token_endpoint,
+        )
+    elif client_document:
+        after = replace(after, metadata_document=True)
+    _end_sign_in(key, url, lambda _held: after)
+    logger.info("MCP connector %s has a new OAuth client", key)
+
+
+def _kept_for_next_sign_in(url: str, held: Record | None) -> Record:
+    """A sign-in still to make, keeping the trader's own client or OpenAlgo's published one."""
+    kept = Record(url, NEEDS_SIGN_IN)
+    if held is not None and held.own_client:
+        return replace(
+            kept,
+            client_id=held.client_id,
+            client_secret=held.client_secret,
+            own_client=True,
+            grant=held.grant,
+            issuer=held.issuer,
+            token_endpoint=held.token_endpoint,
+        )
+    if held is not None and held.metadata_document:
+        return replace(kept, metadata_document=True)
+    return kept
+
+
+def _end_sign_in(key: str, url: str, after: Callable[[Record | None], Record]) -> None:
+    """Save ``after(held)`` over the sign-in held, then revoke the tokens it held."""
     with _write_locks.hold(key, timeout=LOCK_WAIT_S):
         with _lock:
             _cancel_key_locked(key)
-        record = oauth_store.load(key, url)
-        kept = Record(url, NEEDS_SIGN_IN)
-        if record is not None and record.own_client:
-            kept = replace(
-                kept,
-                client_id=record.client_id,
-                client_secret=record.client_secret,
-                own_client=True,
-                grant=record.grant,
-                issuer=record.issuer,
-                token_endpoint=record.token_endpoint,
-            )
-        elif record is not None and record.metadata_document:
-            kept = replace(kept, metadata_document=True)
-        oauth_store.put(key, kept, fresh=True)
-    logger.info("MCP connector %s signed out", key)
-    if record is not None and record.tokens is not None:
+        held = oauth_store.load(key, url)
+        oauth_store.put(key, after(held), fresh=True)
+    if held is not None and held.tokens is not None:
         _revoke(
-            record.revocation_endpoint,
-            record.tokens.refresh or record.tokens.access,
-            _record_client(record),
-            record.url,
+            held.revocation_endpoint,
+            held.tokens.refresh or held.tokens.access,
+            _record_client(held),
+            held.url,
         )
 
 

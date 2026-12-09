@@ -75,6 +75,8 @@ class FakeOAuthServer:
     - ``rotate_refresh``: a refresh answers with a new refresh token.
     - ``no_registration``: advertise no registration endpoint.
     - ``client_id_metadata_document``: advertise CIMD support.
+    - ``authorization_server``: the issuer its resource metadata names, for a
+      server whose sign-in moved to another service (default: its own).
     - ``register_refusal``: ``(status, description or None, retry_after or None)``.
     - ``register_confidential``: registration issues a client secret.
     - ``token_auth_methods``: the advertised list, or None to leave it out.
@@ -104,6 +106,7 @@ class FakeOAuthServer:
         self.rotate_refresh: bool = knobs.pop("rotate_refresh", True)
         self.no_registration: bool = knobs.pop("no_registration", False)
         self.client_id_metadata_document: bool = knobs.pop("client_id_metadata_document", False)
+        self.authorization_server: str | None = knobs.pop("authorization_server", None)
         self.register_refusal: tuple[int, str | None, str | None] | None = knobs.pop(
             "register_refusal", None
         )
@@ -274,7 +277,7 @@ class FakeOAuthServer:
     def _protected_resource(self) -> dict[str, Any]:
         return {
             "resource": self.url,
-            "authorization_servers": [self.issuer],
+            "authorization_servers": [self.authorization_server or self.issuer],
             "scopes_supported": ["mcp:tools"],
         }
 

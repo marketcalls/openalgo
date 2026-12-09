@@ -29,7 +29,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
 
-from services.agent.mcp import adding, oauth, oauth_discovery, oauth_store, registry, store
+from services.agent.mcp import adding, oauth, oauth_discovery, registry, store
 from services.agent.mcp import client as mcp_client
 from services.agent.mcp import modules as mcp_modules
 from services.agent.mcp import permissions as perms
@@ -797,11 +797,13 @@ def change_auth(key: str, body: Mapping[str, Any]) -> dict[str, Any]:
             ``headers`` maps a header to a new value or ``true`` to keep the
             saved one, as an edit does; with ``none`` they are the extra
             headers the server needs. ``client`` is the trader's own OAuth
-            client; ``auto`` needs one with its secret.
+            client, which ``auto`` needs with its secret; ``oauth`` without
+            one or ``client_id_metadata_document`` registers.
 
     Returns:
-        Its payload. ``oauth`` leaves it needing a sign-in; ``auto``,
-        ``header`` and ``none`` keep its switch as it was.
+        Its payload. ``oauth`` leaves it needing a sign-in, and on a
+        connector that signs in already it signs out first and replaces the
+        client; ``auto``, ``header`` and ``none`` keep its switch as it was.
 
     Raises:
         StoreError: The connector is missing (404) or not one the trader
@@ -905,12 +907,6 @@ def _switch_to_oauth(connector: Connector, body: Mapping[str, Any]) -> dict[str,
         raise StoreError("Choose one OAuth client.")
     if document and public_origin() is None:
         raise StoreError(NEEDS_PUBLIC_ADDRESS, 409)
-    if row.auth_method == store.AUTH_AUTO:
-        _forget_sign_in(connector)
-        try:
-            oauth_store.delete(connector.key)
-        except StoreUnavailable:
-            raise StoreError("OpenAlgo could not change the sign-in just now.", 503) from None
     plain = _plain_headers(row)
     store.update_custom(
         connector.key,
@@ -922,15 +918,25 @@ def _switch_to_oauth(connector: Connector, body: Mapping[str, Any]) -> dict[str,
         auth_method=store.AUTH_OAUTH,
     )
     try:
-        oauth.forget(connector.key)
-        oauth.require_sign_in(
-            connector.key,
-            row.url,
-            client=client,
-            client_document=document,
-            issuer=meta.issuer,
-            token_endpoint=meta.token_endpoint,
-        )
+        if _signs_in(connector):
+            oauth.replace_client(
+                connector.key,
+                row.url,
+                client,
+                client_document=document,
+                issuer=meta.issuer,
+                token_endpoint=meta.token_endpoint,
+            )
+        else:
+            oauth.forget(connector.key)
+            oauth.require_sign_in(
+                connector.key,
+                row.url,
+                client=client,
+                client_document=document,
+                issuer=meta.issuer,
+                token_endpoint=meta.token_endpoint,
+            )
     except (StoreUnavailable, TimeoutError):
         raise StoreError("OpenAlgo could not save the sign-in just now. Try again.", 503) from None
     return _fresh(connector.key)
