@@ -35,7 +35,7 @@ from evals.common.agent_live import (
 )
 from evals.common.agent_suite import reset
 from evals.common.context import SuiteContext
-from evals.common.results import CaseResult, Measurement, SuiteResult
+from evals.common.results import CaseResult, Measurement, SuiteResult, Total
 from evals.tool_choice.score import problems, score
 
 SUITE = "tool-choice"
@@ -118,9 +118,12 @@ def run(
         label = world.live.label if world.live else ""
     if not key_kept:
         result.error = "a case overwrote the live model's key, so the cases after it ran without it"
-    calls = [m.value for case in result.cases for m in case.measurements if m.name == "tool_calls"]
-    if calls:
-        result.metrics.append(Measurement("calls_mean", round(sum(calls) / len(calls), 2), "calls"))
+    result.totals.extend(
+        [
+            Total("tool_calls_in_all", of="tool_calls", combine="sum", unit="calls"),
+            Total("tool_calls_median", of="tool_calls", combine="median", unit="calls"),
+        ]
+    )
     result.notes.append(f"model {label}")
     result.seconds = round(time.perf_counter() - started, 2)
     return result
