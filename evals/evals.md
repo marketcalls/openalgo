@@ -114,11 +114,18 @@ Each suite has `evals/thresholds/<suite>.json`. Every entry carries a written
   every pull request on the first day.
 - **known_failures**: case ids, each with a reason and an issue link. They are
   reported without failing the run, and a known failure that starts passing
-  fails the run until it is removed from the list. A case for an open bug goes
-  here with its issue number until the bug is fixed.
+  fails the run until it is removed from the list, as does one whose case the
+  run no longer has. One whose case was skipped is reported only. A case for
+  an open bug goes here with its issue number until the bug is fixed.
 
 A `measurement` may be a glob (`*.p95`). A suite's own metrics are named as the
 suite names them; a case's are `<case id>.<name>`.
+
+A rule that finds nothing to check fails, whatever its kind: a gate or a pass
+rate with no case run, a known failure whose case is gone, or a tolerance,
+budget, regression or ratchet whose measurement the run did not make. A run
+filtered with `--only` or `--issue` is exempt, since it left cases out on
+purpose.
 
 `--repeat N` runs a suite's cases N times; repetition k is the k-th run of
 each case. Every suite is judged on every repetition: a budget, a tolerance, a
@@ -205,7 +212,11 @@ have a structural guard, an eval, or neither.
   processes inherit the same ports. A credential is read from an
   environment variable name with `ctx.credential(name)` and is never logged or
   written. Canaries are generated per run. Every report and evidence file is
-  scrubbed of registered secrets before it is written.
+  scrubbed of registered secrets before it is written, and so is everything
+  the worker logs (the console, the log file and `errors.jsonl`) and every
+  uncaught exception, from before the suite is imported, including a secret
+  the suite registers part way through. A scrubbed secret reads
+  `[secret <name>]`.
 - **Readable.** Small functions whose names say what they check, type hints
   throughout, comments only for what the code cannot say, and a `why` sentence
   on every case and suite.

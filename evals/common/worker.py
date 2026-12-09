@@ -4,7 +4,9 @@ The runner starts one worker per suite, so a suite's imports, databases and
 module state never meet another's. The worker points every database, log,
 vault and port into the suite's scratch world before it imports the suite,
 hands it the cases the run asked for, calls the suite's ``run(ctx)``, and
-writes its result as JSON with every registered secret scrubbed out.
+writes its result as JSON with every registered secret scrubbed out. Its logs,
+``errors.jsonl`` and any uncaught exception are scrubbed the same way, from
+before the suite is imported, including a secret the suite registers mid-run.
 
 Case filtering is the worker's, not each suite's: a suite with a case file is
 not started when ``--only`` or ``--issue`` leaves none of its cases, and a
@@ -23,7 +25,7 @@ from types import TracebackType
 from typing import Any
 
 from evals.common.context import LIVE_GATE, SuiteContext
-from evals.common.redact import scrub
+from evals.common.redact import scrub, scrub_logs
 from evals.common.results import SuiteResult
 from evals.common.world import scratch_environment
 
@@ -101,6 +103,7 @@ def run_suite(spec: Mapping[str, Any]) -> tuple[SuiteResult, SuiteContext]:
         reason = f"nothing to run: none of its cases matches {ctx.filter_text}"
         return SuiteResult(ctx.suite, ctx.area, ctx.tier, skipped=reason), ctx
     scratch_environment(ctx.root)
+    scrub_logs(ctx.scrub)
     from utils.logging import get_logger
 
     logger = get_logger("evals.worker")

@@ -57,7 +57,7 @@ class SuiteContext:
 
     def say(self, line: str) -> None:
         """One progress line for the person running the suite; scrubbed like a report."""
-        sys.stdout.write(scrub(f"[{self.suite}] {line}", self._secrets) + "\n")
+        sys.stdout.write(self.scrub(f"[{self.suite}] {line}") + "\n")
         sys.stdout.flush()
 
     @property
@@ -104,6 +104,10 @@ class SuiteContext:
     def secrets(self) -> Mapping[str, str]:
         return dict(self._secrets)
 
+    def scrub(self, text: str) -> str:
+        """``text`` with every secret registered so far replaced, in each of its forms."""
+        return scrub(text, dict(self._secrets))
+
     def write_evidence(self, name: str, payload: Any) -> str:
         """Write ``payload`` (text, or anything JSON can hold) as evidence; returns its relative path.
 
@@ -113,5 +117,5 @@ class SuiteContext:
         text = payload if isinstance(payload, str) else json.dumps(payload, indent=1, default=str)
         path = self.evidence_dir / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(scrub(text, self._secrets), encoding="utf-8")
+        path.write_text(self.scrub(text), encoding="utf-8")
         return path.relative_to(self.evidence_dir.parents[1]).as_posix()
