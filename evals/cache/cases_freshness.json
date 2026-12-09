@@ -158,7 +158,7 @@
       765
     ],
     "bug_class": "stale-cache-after-change",
-    "why": "No invalidation may be lost when the websocket proxy restarts: the next re-login must still reach it."
+    "why": "After the websocket proxy restarts, the publisher Flask already holds must reach the new proxy: every one of the next eleven invalidations (a re-login, a logout) arrives within a second."
   },
   {
     "id": "invalidation.logout",
