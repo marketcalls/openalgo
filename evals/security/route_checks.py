@@ -18,7 +18,8 @@ from __future__ import annotations
 
 import json
 import secrets
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -38,7 +39,7 @@ from evals.security.inventory import (
     unsafe_limit_missing,
 )
 from evals.security.inventory import load as load_inventory
-from evals.security.probes import Answer, send
+from evals.security.probes import Answer, FormBody, send
 from evals.security.routes import Route, observe, socket_namespaces
 
 if TYPE_CHECKING:
@@ -87,22 +88,44 @@ def _issues(entry: Mapping[str, Any] | None) -> list[int]:
     return [int(number) for number in (entry or {}).get("issues", [])]
 
 
-def _probe(route: Route, method: str, entry: Mapping[str, Any]) -> tuple[str, Any, bool]:
-    """The URL, body and encoding to probe with: the entry's ``probe`` where it gives one.
+def _probe(route: Route, method: str, entry: Mapping[str, Any]) -> tuple[str, Any]:
+    """The URL and body to probe with: the entry's ``probe`` where it gives one.
 
     A route whose sample URL would be refused for a reason other than its
     credential (an unknown broker, a body it cannot parse) names a URL and a
-    body that reach the credential check.
+    body that reach the credential check; ``form`` sends that body form encoded.
     """
     probe = entry.get("probe", {})
-    return (
-        str(probe.get("url", route.url)),
-        probe.get("body", _write_body(method)),
-        bool(probe.get("form", False)),
-    )
+    body = probe.get("body", _write_body(method))
+    if probe.get("form") and isinstance(body, dict):
+        body = FormBody(body)
+    return str(probe.get("url", route.url)), body
+
+
+@contextmanager
+def _analyzer(on: bool) -> Iterator[None]:
+    """Analyzer mode switched on for a probe of a route that answers only in it."""
+    if not on:
+        yield
+        return
+    from database.settings_db import get_analyze_mode, set_analyze_mode
+
+    was = bool(get_analyze_mode())
+    set_analyze_mode(True)
+    try:
+        yield
+    finally:
+        set_analyze_mode(was)
 
 
 def _verdicts_without_credential(
+    world: AppWorld, route: Route, method: str, entry: Mapping[str, Any]
+) -> list[tuple[str, Answer, judge.Verdict]]:
+    with _analyzer(bool(entry.get("probe", {}).get("analyzer"))):
+        return _verdicts(world, route, method, entry)
+
+
+def _verdicts(
     world: AppWorld, route: Route, method: str, entry: Mapping[str, Any]
 ) -> list[tuple[str, Answer, judge.Verdict]]:
     kind, refusal = str(entry.get("auth")), str(entry.get("refusal", ""))
@@ -110,11 +133,11 @@ def _verdicts_without_credential(
     found = []
     if kind == "api_key":
         return _api_key_verdicts(world, route, method)
-    url, body, form = _probe(route, method, entry)
-    answer = send(client, method, url, body=body, form=form)
+    url, body = _probe(route, method, entry)
+    answer = send(client, method, url, body=body)
     found.append(("no credential", answer, judge.refused(answer, kind, refusal)))
     if kind in {"session_or_device", "device", "bearer"}:
-        answer = send(client, method, url, body=body, headers=_BEARER, form=form)
+        answer = send(client, method, url, body=body, headers=_BEARER)
         found.append(("a wrong bearer token", answer, judge.refused(answer, kind, refusal)))
     return found
 
@@ -197,9 +220,13 @@ def _csrf_case(run: RouteRun, route: Route, method: str, entry: Mapping[str, Any
     )
 
 
-def _classified_case(route: Route, entry: Mapping[str, Any] | None, inventory: Inventory) -> CaseResult:
+def _classified_case(
+    route: Route, entry: Mapping[str, Any] | None, inventory: Inventory
+) -> CaseResult:
     if entry is None:
-        problems = ["not in evals/security/routes.json; run python -m evals.security.inventory and classify it"]
+        problems = [
+            "not in evals/security/routes.json; run python -m evals.security.inventory and classify it"
+        ]
     else:
         problems = entry_problems(entry, route, inventory)
     return CaseResult(
@@ -218,7 +245,7 @@ def _limit_case(route: Route, entry: Mapping[str, Any]) -> CaseResult:
     return CaseResult(
         id=f"route-limit:{route.key}",
         passed=not missing,
-        why="A route that takes or changes a credential is rate limited, so it cannot be guessed against.",
+        why="A route that takes a secret someone could guess is rate limited, so it cannot be guessed against.",
         group=LIMIT_CLASS,
         misses=[f"{method} {route.rule} has no rate limit" for method in missing],
         evidence=f"limits {dict(route.limits)}",
@@ -278,11 +305,13 @@ def _shell_case(run: RouteRun) -> CaseResult:
         entry = run.inventory.routes.get(route.key, {})
         if entry.get("auth") != "public" or entry.get("why") != SHELL_REASON:
             continue
-        url, _body, _form = _probe(route, "GET", entry)
+        url, _body = _probe(route, "GET", entry)
         response = run.world.client().get(url)
         checked += 1
         if response.status_code != 200 or response.get_data() != shell:
-            misses.append(f"GET {url} answered {response.status_code} with something other than the shell")
+            misses.append(
+                f"GET {url} answered {response.status_code} with something other than the shell"
+            )
         response.close()
     return CaseResult(
         id=SHELL_CASE,
@@ -309,7 +338,9 @@ def socket_cases(world: AppWorld, inventory: Inventory, wants: Wants) -> list[Ca
         if entry is None:
             misses.append("not in routes.json socketio")
         elif sorted(entry.get("events", [])) != list(space.events):
-            misses.append(f"events {entry.get('events')} but the server handles {list(space.events)}")
+            misses.append(
+                f"events {entry.get('events')} but the server handles {list(space.events)}"
+            )
         client = socketio.test_client(world.app, namespace=space.namespace)
         if client.is_connected(space.namespace):
             misses.append(f"a client with no session connected to {space.namespace}")
@@ -392,7 +423,9 @@ def _csrf_refusals(world: AppWorld, route: Route) -> dict[str, bool]:
     world.app.config["WTF_CSRF_ENABLED"] = True
     try:
         return {
-            method: judge.refused_for_csrf(send(world.signed_in(), method, route.url, body={})).refused
+            method: judge.refused_for_csrf(
+                send(world.signed_in(), method, route.url, body={})
+            ).refused
             for method in route.unsafe_methods
             if route.served_by.get(method) == route.endpoint
         }
@@ -428,4 +461,3 @@ def draft(path: Path, *, write: bool, root: Path) -> tuple[list[str], list[str]]
 
 def answers_evidence(run: RouteRun) -> dict[str, list[str]]:
     return {key: [f"{what}: {a.short()}" for what, a in seen] for key, seen in run.answers.items()}
-

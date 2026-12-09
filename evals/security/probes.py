@@ -83,6 +83,10 @@ def _answer(response: Any) -> Answer:
     )
 
 
+class FormBody(dict[str, Any]):
+    """A write's body to send form encoded, as an OAuth client does, rather than as JSON."""
+
+
 def send(
     client: FlaskClient,
     method: str,
@@ -91,11 +95,10 @@ def send(
     body: Any = None,
     headers: Mapping[str, str] | None = None,
     seconds: float = PROBE_SECONDS,
-    form: bool = False,
 ) -> Answer:
     """``method url`` through the test client; a JSON ``body`` for a write, a query for a read.
 
-    ``form`` sends a write's body form encoded, as an OAuth client does.
+    A :class:`FormBody` is sent form encoded.
     """
     box: dict[str, Answer] = {}
     options: dict[str, Any] = {
@@ -107,8 +110,8 @@ def send(
     if body is not None:
         if method == "GET":
             options["query_string"] = body
-        elif form:
-            options["data"] = body
+        elif isinstance(body, FormBody):
+            options["data"] = dict(body)
         else:
             options["json"] = body
 

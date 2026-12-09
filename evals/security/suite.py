@@ -59,7 +59,9 @@ def _run(ctx: SuiteContext, sources: Sequence[CaseSource]) -> SuiteResult:
     for source in sources:
         begun = time.monotonic()
         found = source(ctx, world)
-        ctx.say(f"{source.__module__.rpartition('.')[2]}: {len(found)} cases in {time.monotonic() - begun:.1f}s")
+        ctx.say(
+            f"{source.__module__.rpartition('.')[2]}: {len(found)} cases in {time.monotonic() - begun:.1f}s"
+        )
         cases.extend(found)
     if ctx.wants(NETWORK_CASE):
         cases.append(_network_case(world.guard))
@@ -87,15 +89,24 @@ def _group_counts(cases: Sequence[CaseResult]) -> list[Measurement]:
 
 
 def security_sources() -> list[CaseSource]:
-    from evals.security import identity, injection, redirects, route_checks, secrets_checks, ssrf
+    from evals.security import (
+        client_ip,
+        identity,
+        injection,
+        redirects,
+        route_checks,
+        secrets_checks,
+        ssrf,
+    )
 
     return [
         route_checks.cases,
-        identity.cases,
         redirects.cases,
+        client_ip.cases,
         ssrf.cases,
         secrets_checks.cases,
         injection.cases,
+        identity.cases,
     ]
 
 

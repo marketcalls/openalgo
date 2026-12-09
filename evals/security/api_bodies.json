@@ -1,3 +1,107 @@
 {
-  "_about": "A body per '<METHOD> <endpoint>' for an /api/v1 endpoint whose schema the generic rules in api_bodies.py cannot fill. The apikey is added by the suite."
+  "_about": "A body per '<METHOD> <endpoint>' for an /api/v1 endpoint whose schema the generic rules in api_bodies.py cannot fill. The apikey is added by the suite.",
+  "POST api_v1.chart_chart_preferences_resource": {
+    "preferences": {
+      "theme": "dark"
+    }
+  },
+  "GET api_v1.chart_chart_preferences_resource": {},
+  "POST api_v1.depth_depth": {
+    "symbol": "SBIN",
+    "exchange": "NSE"
+  },
+  "GET api_v1.instruments_instruments": {
+    "exchange": "NSE"
+  },
+  "POST api_v1.place_gtt_order_place_gtt_order": {
+    "strategy": "evals",
+    "trigger_type": "SINGLE",
+    "exchange": "NSE",
+    "symbol": "SBIN",
+    "action": "BUY",
+    "product": "CNC",
+    "quantity": 1,
+    "pricetype": "LIMIT",
+    "price": 800,
+    "triggerprice_sl": 790
+  },
+  "POST api_v1.modify_gtt_order_modify_gtt_order": {
+    "strategy": "evals",
+    "trigger_id": "1",
+    "trigger_type": "SINGLE",
+    "exchange": "NSE",
+    "symbol": "SBIN",
+    "action": "BUY",
+    "product": "CNC",
+    "quantity": 1,
+    "pricetype": "LIMIT",
+    "price": 800,
+    "triggerprice_sl": 790
+  },
+  "POST api_v1.optionchain_option_chain": {
+    "underlying": "NIFTY",
+    "exchange": "NSE_INDEX",
+    "expiry_date": "30DEC26"
+  },
+  "POST api_v1.optionsorder_options_order": {
+    "strategy": "evals",
+    "underlying": "NIFTY",
+    "exchange": "NSE_INDEX",
+    "expiry_date": "30DEC26",
+    "offset": "ATM",
+    "option_type": "CE",
+    "action": "BUY",
+    "quantity": 75,
+    "pricetype": "MARKET",
+    "product": "MIS"
+  },
+  "POST api_v1.optionsymbol_option_symbol": {
+    "underlying": "NIFTY",
+    "exchange": "NSE_INDEX",
+    "expiry_date": "30DEC26",
+    "offset": "ATM",
+    "option_type": "CE"
+  },
+  "POST api_v1.syntheticfuture_synthetic_future": {
+    "underlying": "NIFTY",
+    "exchange": "NSE_INDEX",
+    "expiry_date": "30DEC26"
+  },
+  "POST api_v1.sectorrotation_sector_rotation": {
+    "benchmark": "NIFTY",
+    "timeframe": "daily",
+    "source": "db"
+  },
+  "POST api_v1.strategy_strategy_close_all": {
+    "strategy_id": 1
+  },
+  "POST api_v1.strategy_strategy_close_leg": {
+    "strategy_id": 1,
+    "leg_id": "1"
+  },
+  "POST api_v1.strategy_strategy_events": {
+    "strategy_id": 1
+  },
+  "POST api_v1.strategy_strategy_orders": {
+    "strategy_id": 1
+  },
+  "POST api_v1.strategy_strategy_runs": {
+    "strategy_id": 1
+  },
+  "POST api_v1.strategy_strategy_start": {
+    "strategy_id": 1,
+    "mode": "sandbox"
+  },
+  "POST api_v1.strategy_strategy_status": {
+    "strategy_id": 1
+  },
+  "POST api_v1.strategy_strategy_stop": {
+    "strategy_id": 1
+  },
+  "GET api_v1.ticker_ticker": {
+    "exchange": "NSE",
+    "interval": "D",
+    "from": "2026-11-01",
+    "to": "2026-12-01"
+  }
 }

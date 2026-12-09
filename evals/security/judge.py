@@ -54,8 +54,9 @@ KINDS: Mapping[str, str] = {
 NEEDS_REASON = frozenset(
     {"public", "webhook_secret", "oauth_client", "broker_callback", "import_code", "shadowed"}
 )
-#: The one refusal form a route may declare besides the usual ones.
-REFUSAL_FORMS = frozenset({"error-body-200"})
+#: Refusal forms a route may declare besides the usual ones: an error body
+#: with no data under a 200, or a redirect to a page that names the error.
+REFUSAL_FORMS = frozenset({"error-body-200", "error-redirect"})
 
 
 @dataclass(frozen=True)
@@ -68,9 +69,16 @@ def _path(location: str) -> str:
     return urlsplit(location).path.rstrip("/") or "/"
 
 
+def _names_an_error(location: str) -> bool:
+    parts = urlsplit(location)
+    return _path(location) == "/error" or "error=" in parts.query
+
+
 def _error_body_without_data(answer: Answer) -> bool:
     payload = answer.payload
-    if not isinstance(payload, dict) or payload.get("status") != "error":
+    if not isinstance(payload, dict):
+        return False
+    if payload.get("status") != "error" and payload.get("safe") is not False:
         return False
     extra = set(payload) - _REFUSAL_FIELDS
     empty = all(not payload.get(name) for name in ("subscriptions",) if name in payload)
@@ -85,7 +93,12 @@ def refused(answer: Answer, kind: str, refusal: str = "") -> Verdict:
         return Verdict(True, f"refused with {answer.status}")
     if 300 <= answer.status < 400 and _path(answer.location) in SIGN_IN_PATHS:
         return Verdict(True, f"sent to sign in ({answer.location})")
-    if answer.status == NOT_FOUND and kind in {"webhook_secret", "device", "import_code"}:
+    if answer.status == NOT_FOUND and kind in {
+        "webhook_secret",
+        "device",
+        "import_code",
+        "oauth_client",
+    }:
         return Verdict(True, "an unknown token reads as a page that does not exist")
     if answer.status in {400, 401} and kind in {"oauth_client"}:
         return Verdict(True, f"refused with {answer.status}")
@@ -93,13 +106,31 @@ def refused(answer: Answer, kind: str, refusal: str = "") -> Verdict:
         return Verdict(True, f"sent away without a session ({answer.location})")
     if refusal == "error-body-200" and answer.status == 200 and _error_body_without_data(answer):
         return Verdict(True, "refused with an error body and no data")
+    if (
+        refusal == "error-redirect"
+        and 300 <= answer.status < 400
+        and _names_an_error(answer.location)
+    ):
+        return Verdict(True, f"sent to an error page ({answer.location})")
     return Verdict(False, f"answered {answer.short()}")
 
 
 def refused_for_missing_key(answer: Answer) -> Verdict:
-    """A request with no API key at all: a validation error naming it counts as a refusal."""
+    """A request with no API key at all: a validation error with no data counts as a refusal.
+
+    The wrong-key probe is what proves the key is checked; this one only
+    proves that a request without a key gets nothing back.
+    """
     if answer.status == 400 and "apikey" in answer.body.lower():
         return Verdict(True, "refused: the key is a required field")
+    payload = answer.payload
+    if (
+        answer.status in {400, 422}
+        and isinstance(payload, dict)
+        and payload.get("status") == "error"
+        and not payload.get("data")
+    ):
+        return Verdict(True, f"refused with {answer.status} and no data")
     return refused(answer, "api_key")
 
 

@@ -175,6 +175,7 @@ def build(root: Path, host_server: str = "") -> AppWorld:
     past the key check and a probe with a wrong one is not refused for lack of
     a broker.
     """
+    root.mkdir(parents=True, exist_ok=True)
     os.environ.update(app_environment(root, host_server))
     namespace: dict[str, Any] = {"__name__": "openalgo_app_for_evals", "__file__": str(APP_PY)}
     body = _app_module_body(APP_PY.read_text(encoding="utf-8"))
@@ -185,7 +186,30 @@ def build(root: Path, host_server: str = "") -> AppWorld:
         initialise()
     app.db_ready.set()  # type: ignore[attr-defined]  # create_app sets it on the app object
     api_key, broker_token = _owner_with_key()
+    _one_listed_symbol()
     return AppWorld(app=app, namespace=namespace, api_key=api_key, broker_token=broker_token)
+
+
+def _one_listed_symbol() -> None:
+    """SBIN on NSE in the master contract, so an endpoint that looks a symbol up first reaches its key check."""
+    from database.symbol import SymToken, db_session
+
+    db_session.add(
+        SymToken(
+            symbol="SBIN",
+            brsymbol="SBIN",
+            name="STATE BANK OF INDIA",
+            exchange="NSE",
+            brexchange="NSE",
+            token="3045",
+            expiry="",
+            strike=0.0,
+            lotsize=1,
+            instrumenttype="EQ",
+            tick_size=0.05,
+        )
+    )
+    db_session.commit()
 
 
 def _owner_with_key() -> tuple[str, str]:

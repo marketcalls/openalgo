@@ -1,0 +1,9 @@
+{
+  "scan_folders": ["restx_api", "mcp"],
+  "reads": {
+    "restx_api/telegram_bot.py SendNotification.post username": "The recipient of a notification among the users linked to this server's Telegram bot; the API key is the caller, and nothing of the named account changes.",
+    "restx_api/whatsapp_bot.py WhatsAppNotify.post username": "The recipient of a notification among the users linked to this server's WhatsApp bot, or its paired owner; the API key is the caller, and nothing of the named account changes."
+  },
+  "sweep_last": ["auth.logout", "auth.change_password", "auth.change_password_api", "devices.sign_out_all"],
+  "sweep_skip_tables": []
+}

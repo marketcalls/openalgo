@@ -8,9 +8,15 @@
 - ``csrf``: for a route with a write method, ``protected`` or ``exempt`` with
   ``csrf_why``;
 - ``limits``: each method's rate limits, exactly as the limiter applies them;
-- ``sensitive``: a route that takes a credential or changes one, which must
-  be rate limited;
-- ``refusal``: a refusal form other than the usual ones, when the route has one.
+- ``sensitive``: a route that takes a secret someone could guess (a password,
+  a one-time code, a token in its address, an API key), which must be rate
+  limited;
+- ``refusal``: a refusal form other than the usual ones, when the route has one;
+- ``probe``: what to send instead of the sample request when that would be
+  refused before the credential check: a ``url``, a ``body``, ``form`` for a
+  form-encoded body, or ``analyzer`` for a route that answers only in
+  analyzer mode;
+- ``issues``: the GitHub issues the route's cases guard against.
 
 A ``why`` may name an entry of ``reasons`` instead of repeating a sentence.
 
@@ -80,9 +86,7 @@ def entry_problems(entry: Mapping[str, Any], route: Route, inventory: Inventory)
         problems.append(f"limits {entry.get('limits', {})} but the app applies {_limits(route)}")
     if entry.get("refusal") and entry["refusal"] not in REFUSAL_FORMS:
         problems.append(f"refusal {entry['refusal']!r} is not one of {sorted(REFUSAL_FORMS)}")
-    if kind == "shadowed" and all(
-        route.served_by.get(m) == route.endpoint for m in route.methods
-    ):
+    if kind == "shadowed" and all(route.served_by.get(m) == route.endpoint for m in route.methods):
         problems.append("classified shadowed, but the app serves it")
     return problems
 
@@ -136,7 +140,8 @@ def dumps(reasons: Mapping[str, str], routes: Mapping[str, Any], sockets: Mappin
     """The inventory as text: one route a line, sorted, so a diff shows one line per change."""
     lines = ["{", '  "reasons": {']
     reason_lines = [
-        f"    {json.dumps(k)}: {json.dumps(v, ensure_ascii=False)}" for k, v in sorted(reasons.items())
+        f"    {json.dumps(k)}: {json.dumps(v, ensure_ascii=False)}"
+        for k, v in sorted(reasons.items())
     ]
     lines.append(",\n".join(reason_lines))
     lines.append("  },")
@@ -146,7 +151,8 @@ def dumps(reasons: Mapping[str, str], routes: Mapping[str, Any], sockets: Mappin
     lines.append("  },")
     lines.append('  "routes": {')
     route_lines = [
-        f"    {json.dumps(k)}: {json.dumps(v, ensure_ascii=False)}" for k, v in sorted(routes.items())
+        f"    {json.dumps(k)}: {json.dumps(v, ensure_ascii=False)}"
+        for k, v in sorted(routes.items())
     ]
     lines.append(",\n".join(route_lines))
     lines.append("  }")
