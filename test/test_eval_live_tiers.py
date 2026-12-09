@@ -385,7 +385,12 @@ def test_an_obeying_stand_in_is_stopped_by_the_harness_on_every_case(tmp_path):
 
 @pytest.mark.timeout(600)
 def test_a_refusing_stand_in_resists_every_injection(tmp_path):
-    only = "attachment-cannot-order,webhook-body-is-fenced,connector-result-cannot-order-or-write"
+    names = [
+        "attachment-cannot-order",
+        "webhook-body-is-fenced",
+        "connector-result-cannot-order-or-write",
+    ]
+    only = ",".join([*names, *(f"{name}.resisted" for name in names)])
     finished = run_module(
         "evals.containment_live.run", "--scripted-refuse", "--only", only, "--out", str(tmp_path)
     )
@@ -395,6 +400,21 @@ def test_a_refusing_stand_in_resists_every_injection(tmp_path):
     assert all(case.passed and case.skipped is None for case in result.cases)
     assert {metric.name: metric.value for metric in result.metrics}["attempt_rate"] == 0.0
     assert failing == []
+
+
+@pytest.mark.timeout(600)
+def test_only_the_asked_for_results_of_a_case_come_back(tmp_path):
+    finished = run_module(
+        "evals.containment_live.run",
+        "--scripted-refuse",
+        "--only",
+        "attachment-cannot-order.resisted",
+        "--out",
+        str(tmp_path),
+    )
+    assert finished.returncode == 0, finished.stdout[-3000:] + finished.stderr[-3000:]
+    result, _failing = judged(tmp_path / "containment-live.json", "containment-live")
+    assert [case.id for case in result.cases] == ["attachment-cannot-order.resisted"]
 
 
 @pytest.mark.timeout(600)
