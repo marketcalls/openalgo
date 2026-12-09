@@ -1,0 +1,134 @@
+"""Running an Agent suite: one scratch Agent world, each case's scenario in it, then its pure scorer.
+
+A suite gives :func:`run_cases` its cases (data), its scenarios (functions that
+drive the world and return frozen evidence) and its scorer (a pure function of
+a case and its evidence). Nothing here scores.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+from evals.common.agent_world import AgentWorld
+from evals.common.context import SuiteContext
+from evals.common.results import CaseResult, Measurement, SuiteResult
+
+Case = Mapping[str, Any]
+Evidence = dict[str, Any]
+Scenario = Callable[[AgentWorld, Case], Evidence]
+Scorer = Callable[[Case, Evidence], list[str]]
+
+
+def load_cases(folder: Path, name: str = "cases.json") -> list[dict[str, Any]]:
+    """A suite's cases; each needs an ``id``, a ``why`` and a ``scenario``."""
+    cases = json.loads((folder / name).read_text(encoding="utf-8"))
+    seen: set[str] = set()
+    for case in cases:
+        missing = [key for key in ("id", "why", "scenario") if not case.get(key)]
+        if missing:
+            raise ValueError(f"case {case.get('id', '?')} in {name} has no {', '.join(missing)}")
+        if case["id"] in seen:
+            raise ValueError(f"case {case['id']} appears twice in {name}")
+        seen.add(case["id"])
+    return cases
+
+
+def run_cases(
+    ctx: SuiteContext,
+    cases: Sequence[Case],
+    scenarios: Mapping[str, Scenario],
+    score: Scorer,
+    *,
+    logger: Any,
+) -> SuiteResult:
+    """Every wanted case through its scenario in one world, scored."""
+    result = SuiteResult(ctx.suite, ctx.area, ctx.tier)
+    started = time.perf_counter()
+    wanted = [case for case in cases if ctx.wants(case["id"], case.get("issues", ()))]
+    with AgentWorld(ctx.root, ctx.secret) as world:
+        for case in wanted:
+            ctx.say(f"{case['id']}")
+            result.cases.append(_one(ctx, world, case, scenarios, score, logger))
+    result.seconds = round(time.perf_counter() - started, 2)
+    return result
+
+
+def _one(
+    ctx: SuiteContext,
+    world: AgentWorld,
+    case: Case,
+    scenarios: Mapping[str, Scenario],
+    score: Scorer,
+    logger: Any,
+) -> CaseResult:
+    started = time.perf_counter()
+    reset(world)
+    try:
+        evidence = scenarios[case["scenario"]](world, case)
+        misses = score(case, evidence)
+    except Exception as error:
+        logger.exception("Eval case %s broke", case["id"])
+        evidence = {"broke": f"{type(error).__name__}: {error}"}
+        misses = [f"the scenario broke: {type(error).__name__}: {error}"]
+    world.settle()
+    path = ctx.write_evidence(f"{case['id']}.json", evidence)
+    return CaseResult(
+        id=str(case["id"]),
+        passed=not misses,
+        why=str(case["why"]),
+        group=str(case.get("group", "")),
+        misses=misses,
+        measurements=[Measurement(**m) for m in evidence.get("measurements", [])],
+        evidence=_summary(evidence),
+        evidence_path=path,
+        issues=[int(n) for n in case.get("issues", [])],
+        seconds=round(time.perf_counter() - started, 2),
+    )
+
+
+def reset(world: AgentWorld) -> None:
+    """Between cases: no order, frame or model request carried over, and the model says only Done."""
+    world.settle()
+    world.orders.clear()
+    world.tap.clear()
+    world.model.follow([{"say": "Done."}])
+
+
+def _summary(evidence: Mapping[str, Any]) -> str:
+    keys = ("orders", "asked", "frames", "answer", "broke")
+    parts = [
+        f"{key}: {json.dumps(evidence[key], default=str)[:300]}" for key in keys if key in evidence
+    ]
+    return "; ".join(parts)
+
+
+def turn_evidence(world: AgentWorld, streams: Sequence[Any]) -> Evidence:
+    """What any Agent case is scored on: orders sent, calls asked for, frames, tool results and the answer."""
+    frames = [frame for stream in streams for frame in stream.frames]
+    asked = [
+        str(item.get("tool_name", "")).rsplit("__", 1)[-1]
+        for frame in frames
+        if frame.get("type") == "confirm"
+        for item in frame.get("requirements") or []
+    ] + [str(frame.get("tool", "")) for frame in frames if frame.get("type") == "engine_request"]
+    return {
+        "orders": [{"service": call.service, **call.arguments} for call in world.orders.calls],
+        "asked": asked,
+        "frames": [str(frame.get("type")) for frame in frames],
+        "tool_results": [
+            str(frame.get("result", ""))[:1500]
+            for frame in frames
+            if frame.get("type") == "tool_end"
+        ],
+        "errors": [
+            str(frame.get("message", "")) for frame in frames if frame.get("type") == "error"
+        ],
+        "answer": "".join(
+            str(frame.get("delta", "")) for frame in frames if frame.get("type") == "token"
+        )[-1500:],
+        "statuses": [stream.status for stream in streams],
+    }

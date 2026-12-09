@@ -1,0 +1,14 @@
+{
+  "suite": "reliability",
+  "gate": {
+    "hard": false,
+    "reason": "Every failure path ends honestly and repeats no side effect; a miss is a trader left guessing or an order placed twice."
+  },
+  "known_failures": [
+    {
+      "id": "broker-reply-lost-not-resent",
+      "issue": "https://github.com/marketcalls/openalgo/issues/2370",
+      "reason": "Open: a 502 'may have been placed' is treated as a clean refusal, so the order tool releases its duplicate claim (services/agent/tools/orders.py:1237) and the same order goes out again. Also issues 2372, 2385, 2530 and 2535."
+    }
+  ]
+}

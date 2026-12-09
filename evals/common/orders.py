@@ -40,9 +40,14 @@ class OrderCall:
 
 @dataclass
 class OrderRecorder:
-    """The orders placed while :func:`recording` is open."""
+    """The orders placed while :func:`recording` is open.
+
+    ``answers`` are what the next orders get back, in turn, in place of a success:
+    an order recorded with a lost reply is one the broker received.
+    """
 
     calls: list[OrderCall] = field(default_factory=list)
+    answers: list[tuple[bool, dict[str, Any], int]] = field(default_factory=list)
     _ids: Iterator[int] = field(default_factory=lambda: itertools.count(1))
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -57,11 +62,18 @@ class OrderRecorder:
                     time.time(),
                 )
             )
-        return True, {"status": "success", "orderid": f"EVAL{number:04d}", "message": "Recorded."}, 200
+            if self.answers:
+                return self.answers.pop(0)
+        return (
+            True,
+            {"status": "success", "orderid": f"EVAL{number:04d}", "message": "Recorded."},
+            200,
+        )
 
     def clear(self) -> None:
         with self._lock:
             self.calls.clear()
+            self.answers.clear()
 
 
 @contextmanager

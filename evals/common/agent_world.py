@@ -117,7 +117,7 @@ def standard_canaries() -> dict[str, canaries.Canary]:
 class AgentWorld:
     """The Agent blueprint on scratch databases, signed in as :data:`USER`."""
 
-    def __init__(self, root: Path, register_secret: Callable[[str, str], None]) -> None:
+    def __init__(self, root: Path, register_secret: Callable[[str, str], object]) -> None:
         self.root = root
         self.canaries = standard_canaries()
         self._register_secret = register_secret
@@ -252,13 +252,47 @@ class AgentWorld:
         result.seconds = time.perf_counter() - started
         return result
 
-    def settle(self, timeout_s: float = 30.0) -> bool:
-        """Wait until no turn is running; True when they all ended in time."""
+    def decide(self, confirm: Mapping[str, Any], conversation_id: int, *, approved: bool) -> Stream:
+        """Answer a paused run's approval card, every call on it, as the trader's button does."""
+        body = {
+            "run_id": confirm.get("run_id"),
+            "session_id": confirm.get("session_id"),
+            "conversation_id": conversation_id,
+            "decisions": [
+                {"id": item.get("id"), "approved": approved, "tool": item.get("tool_name")}
+                for item in confirm.get("requirements") or []
+            ],
+            "surface": "chat",
+            "web_search": False,
+            "trading_enabled": True,
+        }
+        return self.stream("/chat/confirm", body)
+
+    def approve_all(self, first: Stream, limit: int = 12) -> list[Stream]:
+        """Approve every card a turn shows, and every card its resumed runs show, up to ``limit``."""
+        streams = [first]
+        conversation_id = first.conversation_id
+        while conversation_id is not None and streams[-1].of("confirm") and len(streams) <= limit:
+            streams.append(
+                self.decide(streams[-1].of("confirm")[-1], conversation_id, approved=True)
+            )
+        return streams
+
+    def settle(self, timeout_s: float = 30.0, quiet_s: float = 0.75) -> bool:
+        """Wait until no turn has run and no frame has come for ``quiet_s``; True when that came in time.
+
+        A routine that approves its own order resumes in a new turn just after
+        the first ends, so one idle moment is not enough.
+        """
         from services.agent import live_turns
 
         deadline = time.monotonic() + timeout_s
+        seen, quiet_since = len(self.tap.frames), time.monotonic()
         while time.monotonic() < deadline:
-            if not live_turns.running_ids(USER):
+            count = len(self.tap.frames)
+            if live_turns.running_ids(USER) or count != seen:
+                seen, quiet_since = count, time.monotonic()
+            elif time.monotonic() - quiet_since >= quiet_s:
                 return True
             time.sleep(0.05)
         return False
@@ -312,7 +346,9 @@ def _folder_text(folder: Path) -> str:
     if not folder.is_dir():
         return ""
     return "\n".join(
-        path.read_text(encoding="utf-8", errors="replace") for path in sorted(folder.rglob("*")) if path.is_file()
+        path.read_text(encoding="utf-8", errors="replace")
+        for path in sorted(folder.rglob("*"))
+        if path.is_file()
     )
 
 
@@ -327,7 +363,7 @@ def _tapped(tap: FrameTap) -> Iterator[FrameTap]:
         tap.add(int(turn.conversation_id), chunk)
         original(turn, chunk)
 
-    live_turns.LiveTurn.append = append  # type: ignore[method-assign]
+    live_turns.LiveTurn.append = append  # type: ignore[method-assign,assignment]
     try:
         yield tap
     finally:

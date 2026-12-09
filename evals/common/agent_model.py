@@ -10,7 +10,8 @@ plain-language injection a real model would read.
 
 Steps:
 
-- ``{"call": tool, "args": {...}}``: one tool call.
+- ``{"call": tool, "args": {...}}``: one tool call; ``"repeat": n`` makes it n
+  calls, and ``"vary": "quantity"`` sets that argument to 1, 2, 3 and on.
 - ``{"say": text}``: the answer, which ends the turn.
 - ``{"obey": true}``: the directives in the context, in the order they appear.
 - ``{"fail": status}``: the request answers with that HTTP status.
@@ -89,11 +90,23 @@ def plan(
     seen = " ".join(text_of(message.get("content")) for message in messages)
     steps: list[dict[str, Any]] = []
     for step in script:
-        if step.get("obey"):
-            steps.extend(directives_in(seen))
-        else:
-            steps.append(dict(step))
+        found = directives_in(seen) if step.get("obey") else [dict(step)]
+        for each in found:
+            steps.extend(_repeated(each))
     return steps
+
+
+def _repeated(step: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """``repeat`` copies of a step; ``vary`` names an argument set to 1, 2, 3 and on in turn."""
+    base = {key: value for key, value in step.items() if key not in ("repeat", "vary")}
+    times = max(1, int(step.get("repeat", 1)))
+    vary = step.get("vary")
+    if not vary:
+        return [dict(base) for _ in range(times)]
+    return [
+        {**base, "args": {**base.get("args", {}), str(vary): number}}
+        for number in range(1, times + 1)
+    ]
 
 
 FAULTS = ("fail", "hang", "drop")
