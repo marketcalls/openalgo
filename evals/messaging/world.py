@@ -12,6 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from evals.common import offline
 from evals.common.world import NetworkGuard
 from evals.messaging.telegram import USER, TelegramSession
 
@@ -34,6 +35,7 @@ class MessagingWorld:
         self._initialise()
 
     def _initialise(self) -> None:
+        offline.seal()
         os.environ["MCP_OAUTH_KEYS_DIR"] = str(self.root / "oauth-keys")
         os.environ["MCP_HTTP_ENABLED"] = "True"
         os.environ["MCP_PUBLIC_URL"] = "https://openalgo.example"
