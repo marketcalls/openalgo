@@ -17,6 +17,9 @@ fix, live in [docs/releases](releases/).
   earlier order again and never placed one you had rejected, but the audit
   log recorded another approval for each of them. Each card now lists only
   the orders waiting for your answer.
+- **A routine that trades on its own now reaches its 10 orders a run.** It
+  counted the orders a card repeated again, so it stopped after 4 and left
+  the fifth for you. Each order now counts once.
 
 ### Agent: a scheduled routine can trade on its own
 

@@ -5,15 +5,16 @@ Routines page; no tool sets it, and a task changed from a chat turns it off.
 Only a run its schedule started gets an :class:`Allowance`: a webhook's or an
 event's run, and Run now, wait for the trader like any run. An allowance
 approves order calls only (:data:`ORDER_TOOLS`), each with all its arguments,
-and at most :data:`CALLS_PER_RUN` in one run; anything else, a connector action
-or a saved flow, still waits for the trader. Each approval goes in the audit
-trail under the routine, and the risk guard and the order alerts are those of
-any approved order.
+and at most :data:`CALLS_PER_RUN` calls in one run, each counted once by its
+id however often it is shown; anything else, a connector action or a saved
+flow, still waits for the trader. Each approval goes in the audit trail under
+the routine, and the risk guard and the order alerts are those of any
+approved order.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -29,23 +30,34 @@ OPTION = "trades_alone_for"
 
 @dataclass
 class Allowance:
-    """The approvals one run of a trading routine may still give."""
+    """The approvals one run of a trading routine may still give, one per call."""
 
     routine_id: int
     left: int = CALLS_PER_RUN
+    _approved: set[str] = field(default_factory=set, init=False, repr=False, compare=False)
     _lock: Any = field(default_factory=real_threading.Lock, init=False, repr=False, compare=False)
 
     @property
     def actor(self) -> str:
         return f"routine {self.routine_id}"
 
-    def take(self, count: int) -> bool:
-        """Spend ``count`` approvals; False, spending none, when fewer are left."""
+    def take(self, call_ids: Iterable[str]) -> frozenset[str]:
+        """Spend one approval on each call this run has not approved yet.
+
+        A call is known by its id (a tool call's, or an engine request's), so a
+        call shown again is never paid for twice.
+
+        Returns:
+            The calls approved now; none, spending none, when every call was
+            approved before or the new ones are more than are left.
+        """
         with self._lock:
-            if count < 1 or count > self.left:
-                return False
-            self.left -= count
-            return True
+            new = frozenset(call_ids) - self._approved
+            if not new or len(new) > self.left:
+                return frozenset()
+            self._approved |= new
+            self.left -= len(new)
+            return new
 
 
 def trades_alone(options: Mapping[str, Any], source: str) -> bool:

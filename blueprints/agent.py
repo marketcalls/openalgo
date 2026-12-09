@@ -4885,7 +4885,7 @@ def _allowed_by_routine(chunk: str, allowance: routine_trading.Allowance, userna
         isinstance(frame, dict)
         and frame.get("type") == "engine_request"
         and routine_trading.engine_order(frame)
-        and allowance.take(1)
+        and allowance.take([str(frame["request_id"])])
     ):
         return chunk
     try:
@@ -4905,13 +4905,17 @@ def _allowed_by_routine(chunk: str, allowance: routine_trading.Allowance, userna
 def _approved_alone(
     recorder: _TurnRecorder, unattended: _Unattended | None
 ) -> tuple[tuple[str, str], ...] | None:
-    """The calls a trading routine's run paused on and approves itself, if it may."""
+    """The calls a trading routine's run paused on and approves itself, if it may.
+
+    Only the calls the run has not approved yet are approved, and paid for.
+    """
     if unattended is None or unattended.allowance is None or recorder.confirm is None:
         return None
     calls = routine_trading.order_calls(recorder.confirm)
-    if calls is None or not unattended.allowance.take(len(calls)):
+    if calls is None:
         return None
-    return calls
+    taken = unattended.allowance.take(call_id for call_id, _tool in calls)
+    return tuple((call_id, tool) for call_id, tool in calls if call_id in taken) or None
 
 
 def _resume_alone(

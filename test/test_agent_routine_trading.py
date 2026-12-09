@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import test_agent_approval_cards as card_tests
 import test_agent_bots as bot_tests
 import test_agent_check_backs as check_back_tests
 from agent_engines_harness import agent_app, scratch_agent_db, signed_in
@@ -43,6 +44,8 @@ wait_until = check_back_tests.wait_until
 DAILY = {"kind": "daily", "at": "09:20"}
 ROUTINE = 7
 ORDER_ARGS = {"symbol": "SBIN", "exchange": "NSE", "action": "BUY", "quantity": 1}
+STREAM_RUN = agent_routes.agent_stream.stream_run
+STREAM_CONTINUE = agent_routes.agent_stream.stream_continue
 
 
 def data(frame: dict[str, Any]) -> str:
@@ -150,12 +153,22 @@ class TestCalls:
 
     def test_a_run_approves_at_most_its_allowance(self) -> None:
         allowance = routine_trading.Allowance(ROUTINE)
+        first = {f"call-{index}" for index in range(routine_trading.CALLS_PER_RUN - 1)}
 
-        assert allowance.take(routine_trading.CALLS_PER_RUN - 1)
-        assert not allowance.take(2)
-        assert allowance.take(1)
-        assert not allowance.take(1)
+        assert allowance.take(first) == first
+        assert allowance.take(["call-a", "call-b"]) == frozenset()
+        assert allowance.take(["call-a"]) == {"call-a"}
+        assert allowance.take(["call-b"]) == frozenset()
+        assert allowance.left == 0
         assert allowance.actor == f"routine {ROUTINE}"
+
+    def test_the_same_call_is_never_charged_twice(self) -> None:
+        allowance = routine_trading.Allowance(ROUTINE)
+
+        assert allowance.take(["call-a"]) == {"call-a"}
+        assert allowance.take(["call-a", "call-b"]) == {"call-b"}
+        assert allowance.take(["call-b", "call-a", "call-b"]) == frozenset()
+        assert allowance.left == routine_trading.CALLS_PER_RUN - 2
 
     def test_two_takes_racing_for_the_last_approval_get_it_once(self) -> None:
         entries = itertools.count()
@@ -173,8 +186,8 @@ class TestCalls:
 
         allowance = routine_trading.Allowance(ROUTINE, Left(1))
         taken: list[bool] = []
-        first = threading.Thread(target=lambda: taken.append(allowance.take(1)))
-        second = threading.Thread(target=lambda: taken.append(allowance.take(1)))
+        first = threading.Thread(target=lambda: taken.append(bool(allowance.take(["call-a"]))))
+        second = threading.Thread(target=lambda: taken.append(bool(allowance.take(["call-b"]))))
 
         first.start()
         assert first_checking.wait(10)
@@ -436,14 +449,14 @@ def inbox() -> list[dict[str, Any]]:
     return listed.rows
 
 
-def run(options: dict[str, Any], origin: str = routines.ORIGIN) -> int:
+def run(options: dict[str, Any], origin: str = routines.ORIGIN, seconds: float = 10) -> int:
     chat = conversation()
     outcome = agent_routes.start_unattended_turn(
         USER, chat, "[Routine] Open, the run for Tue 8 Dec 09:20. Task: Buy SBIN", options, origin
     )
     assert outcome == TurnStart(started=True)
-    assert wait_until(lambda: bool(inbox()))
-    assert wait_until(lambda: not live_turns.busy(chat, USER))
+    assert wait_until(lambda: bool(inbox()), seconds)
+    assert wait_until(lambda: not live_turns.busy(chat, USER), seconds)
     return chat
 
 
@@ -505,3 +518,51 @@ class TestTurns:
         assert len(turns.resumed) == routine_trading.CALLS_PER_RUN
         assert len(turns.decided) == routine_trading.CALLS_PER_RUN
         assert [line["kind"] for line in inbox()] == ["approval"]
+
+    def test_a_call_shown_again_on_a_later_card_is_never_charged_twice(self, turns: Any) -> None:
+        asked = [f"call-{index}" for index in range(routine_trading.CALLS_PER_RUN + 2)]
+        turns.scripts.extend(
+            paused(*(requirement(call) for call in asked[: shown + 1]))
+            for shown in range(len(asked))
+        )
+
+        run(ALONE)
+
+        approved = asked[: routine_trading.CALLS_PER_RUN]
+        assert turns.resumed == [{call: True} for call in approved]
+        assert [row["args"]["tool_call_id"] for row in turns.decided] == approved
+        assert [line["kind"] for line in inbox()] == ["approval"]
+
+
+def on_agno(monkeypatch: pytest.MonkeyPatch, orders: card_tests.Orders) -> None:
+    """Every turn runs ``orders``' agno agent through the server's own stream, as an API model does."""
+    monkeypatch.setattr(
+        agent_routes.builder, "build_agent", lambda _asked, **_kwargs: orders.agent()
+    )
+    monkeypatch.setattr(agent_routes.agent_stream, "stream_run", STREAM_RUN)
+    monkeypatch.setattr(agent_routes.agent_stream, "stream_continue", STREAM_CONTINUE)
+
+
+def waiting_calls(chat: int) -> list[str]:
+    """The calls on the card the chat's last answer waits on."""
+    *_earlier, answer = agent_db.list_messages(chat)
+    (card,) = [notice for notice in answer["notices"] if notice.get("type") == "confirm"]
+    return [asked["tool_call_id"] for asked in card["requirements"]]
+
+
+class TestTurnsOnAgno:
+    def test_a_routine_asking_for_twelve_orders_places_ten_and_the_last_two_wait(
+        self, turns: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        asked = [f"order-{number}" for number in range(1, 13)]
+        orders = card_tests.Orders([[call] for call in asked[:10]] + [asked[10:]], tmp_path)
+        on_agno(monkeypatch, orders)
+
+        chat = run(ALONE, seconds=90)
+
+        assert orders.placed == asked[:10]
+        assert [(row["args"]["tool_call_id"], row["actor"]) for row in turns.decided] == [
+            (call, f"routine {ROUTINE}") for call in asked[:10]
+        ]
+        assert [line["kind"] for line in inbox()] == ["approval"]
+        assert waiting_calls(chat) == asked[10:]

@@ -3420,7 +3420,9 @@ A bot does a task on a schedule, each run in a new chat of its own
   started then approves its own order calls (`place_order`,
   `place_smart_order`, `modify_order`, `cancel_order`, `cancel_all_orders`,
   `close_position`, `close_all_positions`), each with all its arguments, at
-  most 10 in one run, and its opening says so. A paused API run is resumed by
+  most 10 in one run, and its opening says so. Each call is counted once, by
+  its tool call id (an engine request by its request id), so a call a card
+  shows again is never paid for twice. A paused API run is resumed by
   the server through the confirm route's own core once its stream slot is
   free, and an engine's order request is allowed before its frame is passed
   on, marked `answered_by` `routine` so the run, which nobody follows, is not
