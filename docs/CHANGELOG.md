@@ -34,6 +34,24 @@ fix, live in [docs/releases](releases/).
   Action Center for your approval, and Strategy Module runs still send their
   orders without it.
 
+### API Key: Regenerate and the order mode change only your own account
+
+- **The account comes from your sign-in, never from the request.** Regenerate
+  and the Auto and Semi-Auto buttons on the API Key page took the account from
+  the request, so a signed-in browser could name any account: replace its key,
+  make a key for a name with no account, or switch it out of Semi-Auto so its
+  orders skipped the Action Center. OpenAlgo has one account per install, so
+  what this exposed was key rows stored under other names.
+- **A request naming another account is refused and changes nothing.** One
+  naming your own account, as an API Key page opened before the upgrade sends,
+  still works.
+- **A request that is not a JSON object, or an order mode other than exactly
+  `auto` or `semi_auto`, is refused with the reason** instead of failing as a
+  server error.
+- **For scripts that call these pages:** `POST /apikey` takes `{}` and
+  `POST /apikey/mode` takes `{"mode": "auto"}` or `{"mode": "semi_auto"}`,
+  both from a signed-in session with its CSRF token. `user_id` is not needed.
+
 ### Agent: a scheduled routine can trade on its own
 
 - **Turn on "May trade on its own"** for a scheduled routine on its bot's
