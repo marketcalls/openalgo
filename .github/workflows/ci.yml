@@ -222,6 +222,8 @@ jobs:
             test/test_agent_routine_trading.py \
             test/test_agent_routine_trading_engine.py \
             test/test_agent_approval_cards.py \
+            test/test_apikey_session_identity.py \
+            test/test_identity_from_request_guard.py \
             -v --timeout=60
 
   # The web server launcher, booted for real. install/openalgo-gunicorn.sh is
