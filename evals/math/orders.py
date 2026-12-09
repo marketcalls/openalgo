@@ -20,7 +20,7 @@ from evals.common.context import SuiteContext
 from evals.common.results import SuiteResult
 from evals.common.world import prepare
 from evals.math import reference
-from evals.math.cases import REPO, Check, Spec, load, run_suite, swapped
+from evals.math.cases import REPO, Check, Spec, contract, load, run_suite, seed_symbols, swapped
 
 UNITS = "unit-scale-confusion"
 NUMERIC = "numeric-edge-unguarded"
@@ -109,28 +109,16 @@ def protected_price_property(ticks: Sequence[float]) -> Callable[[Check], None]:
     return body
 
 
-def _seed_contracts() -> None:
-    from database.symbol import Base, SymToken, db_session, engine
-
-    Base.metadata.create_all(engine)
-    if SymToken.query.filter_by(symbol=OPTION_SYMBOL, exchange="NFO").first() is None:
-        db_session.add(
-            SymToken(
-                symbol=OPTION_SYMBOL,
-                brsymbol=OPTION_SYMBOL,
-                name="NIFTY",
-                exchange="NFO",
-                brexchange="NFO",
-                token="eval-nifty-ce",
-                expiry="30-DEC-26",
-                strike=24000.0,
-                lotsize=NIFTY_LOT,
-                instrumenttype="CE",
-                tick_size=0.05,
-            )
-        )
-        db_session.commit()
-    db_session.remove()
+NIFTY_CE = contract(
+    OPTION_SYMBOL,
+    "NFO",
+    "NIFTY",
+    expiry="30-DEC-26",
+    strike=24000.0,
+    lotsize=NIFTY_LOT,
+    instrumenttype="CE",
+    tick_size=0.05,
+)
 
 
 def _options_order_service() -> ModuleType:
@@ -199,7 +187,7 @@ def check_split_order_whole_lots(check: Check) -> None:
     """A two-lot split order with a split size of 100 units sends whole lots, or none."""
     import services.split_order_service as split
 
-    _seed_contracts()
+    seed_symbols(NIFTY_CE)
     recorder = OrderRecorder()
     data = {
         "symbol": OPTION_SYMBOL,
@@ -223,7 +211,7 @@ def check_split_order_whole_lots(check: Check) -> None:
 def check_options_order_split_whole_lots(check: Check) -> None:
     options = _options_order_service()
 
-    _seed_contracts()
+    seed_symbols(NIFTY_CE)
     recorder = OrderRecorder()
     data = {
         "underlying": "NIFTY",
@@ -251,7 +239,7 @@ def check_options_order_split_whole_lots(check: Check) -> None:
 def check_multiorder_leg_split_whole_lots(check: Check) -> None:
     import services.options_multiorder_service as multi
 
-    _seed_contracts()
+    seed_symbols(NIFTY_CE)
     recorder = OrderRecorder()
     leg = {
         "offset": "ATM",
@@ -288,7 +276,7 @@ def check_flow_options_lots_to_units(check: Check) -> None:
     import services.flow_executor_service as flow
     from services.flow_openalgo_client import FlowOpenAlgoClient
 
-    _seed_contracts()
+    seed_symbols(NIFTY_CE)
     recorder = OrderRecorder()
 
     def place_options_order(

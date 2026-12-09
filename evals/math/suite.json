@@ -15,6 +15,14 @@
       "entry": "evals.math.options:run",
       "timeout_s": 300,
       "why": "Server Black-76 IV and Greeks, put-call parity and every option analytic match a 60-digit reference on a fixed chain."
+    },
+    {
+      "name": "math-pnl",
+      "area": "math",
+      "tier": "hermetic",
+      "entry": "evals.math.pnl:run",
+      "timeout_s": 600,
+      "why": "Every P&L surface reports the reference total for the same fills, and average price, charges and margin are right."
     }
   ]
 }

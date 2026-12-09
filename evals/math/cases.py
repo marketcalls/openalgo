@@ -96,6 +96,10 @@ class Check:
             return False
         return True
 
+    def count(self, name: str, value: int, unit: str) -> None:
+        """A count a ratchet holds at or under its baseline; it has no expected value of its own."""
+        self.measurements.append(Measurement(name, float(value), unit))
+
     def same(self, what: str, value: object, expected: object) -> bool:
         if value != expected:
             self.misses.append(f"{what} {value!r}, expected {expected!r}")
@@ -150,6 +154,31 @@ def run_suite(ctx: SuiteContext, specs: Iterable[Spec]) -> SuiteResult:
     if duplicates:
         raise ValueError(f"case ids used twice: {duplicates}")
     return SuiteResult(ctx.suite, ctx.area, ctx.tier, cases=cases)
+
+
+def contract(symbol: str, exchange: str, name: str, **fields: Any) -> dict[str, Any]:
+    """A symbol master row; ``fields`` give lotsize, tick_size, expiry and the rest."""
+    return {
+        "symbol": symbol,
+        "brsymbol": symbol,
+        "name": name,
+        "exchange": exchange,
+        "brexchange": exchange,
+        "token": symbol,
+        **fields,
+    }
+
+
+def seed_symbols(*rows: Mapping[str, Any]) -> None:
+    """Add each row to the scratch symbol master once."""
+    from database.symbol import Base, SymToken, db_session, engine
+
+    Base.metadata.create_all(engine)
+    for row in rows:
+        if SymToken.query.filter_by(symbol=row["symbol"], exchange=row["exchange"]).first() is None:
+            db_session.add(SymToken(**row))
+    db_session.commit()
+    db_session.remove()
 
 
 @contextmanager

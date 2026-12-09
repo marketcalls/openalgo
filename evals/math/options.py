@@ -16,7 +16,7 @@ from evals.common.context import SuiteContext
 from evals.common.results import SuiteResult
 from evals.common.world import prepare
 from evals.math import chain, reference, vectors
-from evals.math.cases import Check, Spec, load, run_suite, swapped
+from evals.math.cases import Check, Spec, contract, load, run_suite, seed_symbols, swapped
 
 BLACK76 = "option-pricing-input-wrong"
 NUMERIC = "numeric-edge-unguarded"
@@ -401,37 +401,19 @@ def check_forward_checked_against_underlying(check: Check) -> None:
     )
 
 
-def _seed_mcx_futures() -> None:
-    from database.symbol import Base, SymToken, db_session, engine
-
-    Base.metadata.create_all(engine)
-    for symbol, expiry in (
-        ("CRUDEOIL17JAN30FUT", "17-JAN-30"),
-        ("CRUDEOIL19FEB30FUT", "19-FEB-30"),
-    ):
-        db_session.add(
-            SymToken(
-                symbol=symbol,
-                brsymbol=symbol,
-                name="CRUDEOIL",
-                exchange="MCX",
-                brexchange="MCX",
-                token=symbol,
-                expiry=expiry,
-                lotsize=100,
-                instrumenttype="FUT",
-                tick_size=1.0,
-            )
-        )
-    db_session.commit()
-    db_session.remove()
+MCX_FUTURES = tuple(
+    contract(
+        symbol, "MCX", "CRUDEOIL", expiry=expiry, lotsize=100, instrumenttype="FUT", tick_size=1.0
+    )
+    for symbol, expiry in (("CRUDEOIL17JAN30FUT", "17-JAN-30"), ("CRUDEOIL19FEB30FUT", "19-FEB-30"))
+)
 
 
 def check_option_underlying_contract_month(check: Check) -> None:
     """An MCX option on the February contract is priced against the February future, not the soonest one."""
     from services import option_symbol_service
 
-    _seed_mcx_futures()
+    seed_symbols(*MCX_FUTURES)
     resolve_underlying_quote: Callable[..., Any] = option_symbol_service.resolve_underlying_quote
     takes_expiry = "expiry" in inspect.signature(resolve_underlying_quote).parameters
     if takes_expiry:
