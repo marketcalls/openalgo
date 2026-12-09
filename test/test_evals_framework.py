@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import importlib
 import json
 import os
 import socket
@@ -491,11 +492,9 @@ class TestOffline:
         monkeypatch.delitem(sys.modules, "wars", raising=False)
         offline.without_native_network_clients()
         with pytest.raises(ImportError):
-            import wars  # noqa: F401
-        with fake_wars.served_by(fake_wars.WhatsAppServer()):
-            import wars
-
-            assert wars.WhatsApp is fake_wars.ServedWhatsApp
+            importlib.import_module("wars")
+        with fake_wars.served_by(fake_wars.WhatsAppServer()) as served:
+            assert importlib.import_module("wars").WhatsApp is served
         assert sys.modules["wars"] is None
 
     def test_a_broker_call_is_answered_503_and_loopback_reaches_the_apps_transport(
