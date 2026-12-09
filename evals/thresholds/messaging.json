@@ -1,0 +1,56 @@
+{
+  "suite": "messaging",
+  "gate": {
+    "hard": false,
+    "reason": "Every Telegram command and button answers, commands read their words right, a stopped bot sends nothing, WhatsApp keeps its pairing over a restart and a remote MCP client signs in as one client; a miss is a chat app that breaks, speaks after Stop, or loses its pairing. No case here guards an account or a secret, so the gate is not hard."
+  },
+  "ratchet": [
+    {
+      "measurement": "telegram-senders-check-the-switch.senders",
+      "target": 1,
+      "reason": "Two functions send to the Telegram Bot API (services/telegram_alert_service.py:318 send_alert_sync and services/agent/telegram_chat.py:114 TelegramMessenger._call). The target is one sender that every Telegram send goes through, so the switch is checked in one place."
+    },
+    {
+      "measurement": "telegram-senders-check-the-switch.senders_without_switch",
+      "target": 0,
+      "reason": "Neither sender checks the bot's switch itself: each caller has to remember to (issue 1577), and the agent's replies do not. The target is a sender that refuses while the bot is stopped, with the admin page's explicit test and broadcast passing an override."
+    }
+  ],
+  "known_failures": [
+    {
+      "id": "telegram-stopped-agent-reply-silent",
+      "issue": "https://github.com/marketcalls/openalgo/issues/1577",
+      "reason": "Open: a bot's reply to a Telegram chat is posted by TelegramMessenger._call (services/agent/telegram_chat.py:114-123) with only the bot token, and nothing checks the bot's is_active switch, so after the Telegram page's Stop a running or approved turn still messages the trader."
+    },
+    {
+      "id": "mcp-registering-twice-leaves-one-client",
+      "issue": "https://github.com/marketcalls/openalgo/issues/1727",
+      "reason": "Open: /oauth/register (blueprints/mcp_oauth.py:352-361) inserts a new, auto-approved OAuthClient on every registration, even with the same name and redirect addresses, so a client that registers twice and signs in once leaves two active clients on the admin page (blueprints/admin.py api_oauth_clients_list)."
+    },
+    {
+      "id": "telegram-quote-index-on-its-exchange",
+      "issue": "https://github.com/marketcalls/openalgo/issues/2011",
+      "reason": "Open: /quote takes NSE whenever no exchange is typed (services/telegram_bot_service.py:2150), so /quote NIFTY asks NSE for an index and answers 'Failed to fetch quote for NIFTY'."
+    },
+    {
+      "id": "telegram-chart-index-on-its-exchange",
+      "issue": "https://github.com/marketcalls/openalgo/issues/2011",
+      "reason": "Open: /chart takes NSE whenever no exchange is typed (services/telegram_bot_service.py:2248), so /chart NIFTY asks NSE for an index; the error that comes back is then fed to pandas (line 423) and the chart fails."
+    },
+    {
+      "id": "telegram-chart-named-arguments",
+      "issue": "https://github.com/marketcalls/openalgo/issues/2011",
+      "reason": "Open: /chart reads its words by position (services/telegram_bot_service.py:2247-2253), so in /chart RELIANCE intraday 15m 10 'intraday' becomes the exchange and '15m' the chart type, nothing is drawn and the trader reads 'Failed to generate charts for RELIANCE'."
+    },
+    {
+      "id": "telegram-chart-bad-days-readable",
+      "issue": "https://github.com/marketcalls/openalgo/issues/2011",
+      "reason": "Open: the days argument is parsed with a bare int() (services/telegram_bot_service.py:2253), so a word there raises ValueError into the error handler and the trader reads only 'An error occurred. Please try again later.'"
+    },
+    {
+      "id": "telegram-chart-history-error-readable",
+      "issue": "https://github.com/marketcalls/openalgo/issues/2011",
+      "reason": "Open: the SDK's history answers an error as a dict, which _generate_intraday_chart and _generate_daily_chart hand to pd.DataFrame (services/telegram_bot_service.py:423 and 596); that raises, is logged as a crash, and the trader reads 'Failed to generate charts' without the reason OpenAlgo gave."
+    }
+  ]
+}
