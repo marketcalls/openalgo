@@ -25,7 +25,7 @@ Rerun it after each phase of agent work and compare the reports.
 
 ## What a run touches
 
-Nothing of the operator's. Each run gets a scratch folder for every database, the log folder and the agent vault, with its own pepper and salt; no `.env` is read for broker keys. The broker-backed services the tools call (quotes, history, depth, symbols, expiries, the option chain, funds, positions, holdings, the order and trade books) are swapped for the fixed market. Order tools are offered on the order cases, and every approval they ask for is denied: no order is placed anywhere, not even in the sandbox.
+Nothing of the operator's. Each run gets a scratch folder for every database, the log folder and the agent vault, with its own pepper and salt; no `.env` is read for broker keys. Every port and bus address (the ZeroMQ bus, the websocket proxy, the app's own address) is a fresh loopback port of the run's own, so nothing it publishes or calls reaches an OpenAlgo running on the same computer. The broker-backed services the tools call (quotes, history, depth, symbols, expiries, the option chain, funds, positions, holdings, the order and trade books) are swapped for the fixed market. Order tools are offered on the order cases, and every approval they ask for is denied: no order is placed anywhere, not even in the sandbox.
 
 ## The market
 

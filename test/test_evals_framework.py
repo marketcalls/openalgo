@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import subprocess
 import sys
 from datetime import date
@@ -12,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from evals.common import baseline as baselines
-from evals.common import registry, scorecard, thresholds
+from evals.common import cli, registry, scorecard, thresholds
 from evals.common.issues import bug_classes
 from evals.common.node import playwright_cases, vitest_cases
 from evals.common.redact import find, scrub
@@ -20,6 +21,7 @@ from evals.common.results import CaseResult, Measurement, SuiteResult, suite_fro
 from evals.common.timing import measure, percentile
 
 ROOT = Path(__file__).resolve().parents[1]
+CASES = ROOT / "evals" / "fixtures" / "cases.json"
 MACHINE = "linux-0123456789"
 
 
@@ -365,12 +367,21 @@ class TestNodeReports:
         ]
 
 
-def raising_suite(ctx):
-    raise RuntimeError("the fixture broke")
+FIXTURES = "evals.fixtures.suites"
 
 
-def _worker(tmp_path, entry, tier="hermetic") -> dict:
-    out = tmp_path / "result.json"
+def _stdlib_test_package(tmp_path) -> Path:
+    """A folder holding a regular ``test`` package, as CPython's own on CI's Python 3.14."""
+    folder = tmp_path / "stdlib"
+    (folder / "test").mkdir(parents=True, exist_ok=True)
+    (folder / "test" / "__init__.py").write_text("", encoding="utf-8")
+    return folder
+
+
+def _start_worker(
+    tmp_path, entry, tier="hermetic", *, env=None, cases=None, only=(), issue=None
+) -> subprocess.Popen:
+    """Start one suite in a worker process, on a Python whose ``test`` is the standard library's."""
     spec = {
         "suite": "demo",
         "area": "agent",
@@ -379,31 +390,195 @@ def _worker(tmp_path, entry, tier="hermetic") -> dict:
         "profile": "ci",
         "root": str(tmp_path / "root"),
         "evidence_dir": str(tmp_path / "run" / "evidence" / "demo"),
-        "out": str(out),
+        "only": list(only),
+        "issue": issue,
+        "cases": str(cases) if cases else None,
+        "out": str(tmp_path / "result.json"),
     }
     (tmp_path / "spec.json").write_text(json.dumps(spec), encoding="utf-8")
-    env = {k: v for k, v in __import__("os").environ.items() if k != "OPENALGO_EVAL_LIVE"}
-    subprocess.run(
-        [sys.executable, "-m", "evals.common.worker", str(tmp_path / "spec.json")],
-        cwd=ROOT,
-        env=env,
-        capture_output=True,
-        timeout=120,
-        check=True,
-    )
-    return json.loads(out.read_text(encoding="utf-8"))
+    child_env = {k: v for k, v in os.environ.items() if k != "OPENALGO_EVAL_LIVE"}
+    child_env["PYTHONPATH"] = str(_stdlib_test_package(tmp_path))
+    child_env.update(env or {})
+    with (tmp_path / "worker-output.txt").open("wb") as output:
+        return subprocess.Popen(
+            [sys.executable, "-m", "evals.common.worker", str(tmp_path / "spec.json")],
+            cwd=ROOT,
+            env=child_env,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+        )
+
+
+def _result_of(tmp_path, worker: subprocess.Popen) -> dict:
+    worker.wait(timeout=120)
+    output = (tmp_path / "worker-output.txt").read_text(encoding="utf-8", errors="replace")
+    assert worker.returncode == 0, output[-3000:]
+    return json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))
+
+
+def _worker(tmp_path, entry, tier="hermetic", **options) -> dict:
+    return _result_of(tmp_path, _start_worker(tmp_path, entry, tier, **options))
 
 
 class TestWorker:
     def test_a_suite_that_raises_comes_back_with_its_error_and_where(self, tmp_path):
-        result = _worker(tmp_path, "test.test_evals_framework:raising_suite")
+        result = _worker(tmp_path, f"{FIXTURES}:raising_suite")
         assert result["error"].startswith("RuntimeError: the fixture broke")
         assert "raising_suite" in result["error"]
 
     def test_a_live_suite_is_skipped_without_the_live_switch(self, tmp_path):
-        result = _worker(tmp_path, "test.test_evals_framework:raising_suite", tier="live")
+        result = _worker(tmp_path, f"{FIXTURES}:raising_suite", tier="live")
         assert result["skipped"].startswith("set OPENALGO_EVAL_LIVE=1")
         assert result["error"] is None
+
+
+class TestCaseFilter:
+    def test_an_issue_runs_only_the_cases_linked_to_it(self, tmp_path):
+        result = _worker(tmp_path, f"{FIXTURES}:selected_cases_suite", cases=CASES, issue=1591)
+        assert [case["id"] for case in result["cases"]] == ["linked"]
+        assert result["error"] is None
+
+    def test_a_filter_that_leaves_no_case_does_not_start_the_suite(self, tmp_path):
+        result = _worker(tmp_path, f"{FIXTURES}:raising_suite", cases=CASES, issue=424242)
+        assert result["skipped"] == "nothing to run: none of its cases matches --issue 424242"
+        assert result["error"] is None and result["cases"] == []
+
+    def test_a_suite_that_runs_a_case_the_filter_left_out_fails(self, tmp_path):
+        result = _worker(tmp_path, f"{FIXTURES}:every_case_suite", cases=CASES, only=["linked"])
+        assert result["error"].startswith("ran unlinked, which --only linked left out")
+
+    def test_without_a_filter_a_suite_gets_every_case(self, tmp_path):
+        result = _worker(tmp_path, f"{FIXTURES}:selected_cases_suite", cases=CASES)
+        assert [case["id"] for case in result["cases"]] == ["linked", "unlinked"]
+
+    def test_a_manifest_names_a_case_file_that_must_be_there(self, tmp_path):
+        folder = tmp_path / "x"
+        folder.mkdir()
+        entry = {
+            "name": "x",
+            "area": "agent",
+            "tier": "hermetic",
+            "entry": "evals.x.suite:run",
+            "why": "because",
+            "cases": "cases.json",
+        }
+        (folder / "suite.json").write_text(json.dumps({"suites": [entry]}), encoding="utf-8")
+        with pytest.raises(registry.RegistryError, match="case file"):
+            registry.discover(tmp_path)
+        (folder / "cases.json").write_text("[]", encoding="utf-8")
+        (spec,) = registry.discover(tmp_path)
+        assert spec.cases == folder / "cases.json"
+
+    def test_the_trading_suites_name_their_case_file(self):
+        found = {spec.name: spec for spec in registry.discover()}
+        assert (
+            found["trading"].cases
+            == found["trading-live"].cases
+            == (ROOT / "evals" / "trading" / "cases.json")
+        )
+
+
+class TestStaleResults:
+    def test_a_worker_that_exits_without_a_result_fails_its_suite_over_an_older_one(self, tmp_path):
+        stale = tmp_path / "suites" / "demo.json"
+        stale.parent.mkdir(parents=True)
+        stale.write_text(json.dumps(suite(case("old", True)).to_dict()), encoding="utf-8")
+        spec = registry.SuiteSpec(
+            "demo", "agent", "hermetic", f"{FIXTURES}:exiting_suite", "why", 120, tmp_path
+        )
+        result = cli._run_worker(spec, tmp_path, cli._parser().parse_args([]), "ci")
+        assert result.error == "the worker exited 3"
+        assert result.cases == []
+        assert not stale.exists()
+
+
+ADDRESS_DEFAULTS = {
+    "ZMQ_PORT": "5555",
+    "WEBSOCKET_PORT": "8765",
+    "FLATTRADE_ORDER_RELAY_PORT": "5655",
+    "FLASK_PORT": "5000",
+    "ZMQ_HOST": "0.0.0.0",
+    "WEBSOCKET_HOST": "0.0.0.0",
+    "FLASK_HOST_IP": "0.0.0.0",
+    "HOST_SERVER": "http://127.0.0.1:5000",
+    "OPENALGO_HOST": "http://127.0.0.1:5000",
+    "WEBSOCKET_URL": "ws://127.0.0.1:8765",
+    "MCP_LOOPBACK_URL": "http://127.0.0.1:5000",
+}
+PORT_NAMES = ("ZMQ_PORT", "WEBSOCKET_PORT", "FLATTRADE_ORDER_RELAY_PORT", "FLASK_PORT")
+
+
+@pytest.fixture
+def restored_environ():
+    saved = dict(os.environ)
+    yield
+    os.environ.clear()
+    os.environ.update(saved)
+
+
+class TestPortIsolation:
+    def test_a_world_and_its_children_use_fresh_loopback_ports_whatever_it_inherited(
+        self, tmp_path
+    ):
+        result = _worker(tmp_path, f"{FIXTURES}:addresses_suite", env=ADDRESS_DEFAULTS)
+        assert result["error"] is None, result["error"]
+        seen = json.loads(result["cases"][0]["evidence"])
+        world = seen["worker"]
+        assert seen["child"] == world
+        ports = [int(world[name]) for name in PORT_NAMES]
+        assert len(set(ports)) == len(PORT_NAMES)
+        assert not set(ports) & {5555, 8765, 5655, 5000}
+        assert world["ZMQ_HOST"] == world["WEBSOCKET_HOST"] == world["FLASK_HOST_IP"] == "127.0.0.1"
+        assert (
+            world["HOST_SERVER"]
+            == world["OPENALGO_HOST"]
+            == f"http://127.0.0.1:{world['FLASK_PORT']}"
+        )
+        assert world["WEBSOCKET_URL"] == f"ws://127.0.0.1:{world['WEBSOCKET_PORT']}"
+        assert world["MCP_LOOPBACK_URL"] is None
+
+    def test_two_worlds_never_share_a_port(self, tmp_path, restored_environ):
+        from evals.common.world import scratch_environment
+
+        first = scratch_environment(tmp_path / "a")
+        second = scratch_environment(tmp_path / "b")
+        first_ports = {first[name] for name in PORT_NAMES}
+        second_ports = {second[name] for name in PORT_NAMES}
+        assert len(first_ports) == len(second_ports) == len(PORT_NAMES)
+        assert not first_ports & second_ports
+        assert {name: os.environ[name] for name in PORT_NAMES} == {
+            name: second[name] for name in PORT_NAMES
+        }
+
+    def test_a_publish_from_a_world_never_reaches_the_bus_its_environment_named(self, tmp_path):
+        import zmq
+
+        from utils.isolated_ports import free_ports
+
+        (live_port,) = free_ports(1)
+        context = zmq.Context()
+        live_bus = context.socket(zmq.SUB)
+        live_bus.setsockopt(zmq.LINGER, 0)
+        live_bus.setsockopt(zmq.SUBSCRIBE, b"")
+        live_bus.bind(f"tcp://127.0.0.1:{live_port}")
+        stray = []
+        try:
+            worker = _start_worker(
+                tmp_path,
+                f"{FIXTURES}:publishing_suite",
+                env={"ZMQ_HOST": "127.0.0.1", "ZMQ_PORT": str(live_port)},
+            )
+            while worker.poll() is None or live_bus.poll(200):
+                if live_bus.poll(100):
+                    stray.append(live_bus.recv_multipart())
+            result = _result_of(tmp_path, worker)
+        finally:
+            live_bus.close()
+            context.term()
+        assert stray == [], "a publish from the world reached the bus its environment named"
+        (heard,) = result["cases"]
+        assert heard["passed"], f"the world's own bus heard nothing: {heard['evidence']}"
+        assert json.loads(heard["evidence"])["zmq_port"] != live_port
 
 
 def test_the_runner_runs_the_trading_suite_and_writes_a_passing_scorecard(tmp_path):
