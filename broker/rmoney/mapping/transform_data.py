@@ -3,6 +3,7 @@
 
 from database.token_db import get_br_symbol, get_token
 from utils.logging import get_logger
+from utils.order_fields import OrderField, map_or_refuse
 
 logger = get_logger(__name__)
 
@@ -62,9 +63,7 @@ def map_exchange(exchange):
         "BFO": "BSEFO",
         "CDS": "NSECD",
     }
-    if exchange not in exchange_mapping:
-        raise ValueError(f"Unsupported exchange: {exchange}")
-    return exchange_mapping[exchange]
+    return map_or_refuse(exchange_mapping, exchange, OrderField.EXCHANGE)
 
 
 def map_exchange_numeric(exchange):
@@ -90,9 +89,7 @@ def map_exchange_numeric(exchange):
         "BFO": 12,     # BSEFO
         "MCX": 51,     # MCXFO
     }
-    if exchange not in exchange_numeric_mapping:
-        raise ValueError(f"Unsupported exchange: {exchange}")
-    return exchange_numeric_mapping[exchange]
+    return map_or_refuse(exchange_numeric_mapping, exchange, OrderField.EXCHANGE)
 
 
 def map_order_type(pricetype):
@@ -105,7 +102,7 @@ def map_order_type(pricetype):
         "SL": "STOPLIMIT",
         "SL-M": "STOPMARKET",
     }
-    return order_type_mapping.get(pricetype, "MARKET")  # Default to MARKET if not found
+    return map_or_refuse(order_type_mapping, pricetype, OrderField.PRICE_TYPE)
 
 
 def map_product_type(product):
@@ -117,7 +114,7 @@ def map_product_type(product):
         "NRML": "NRML",
         "MIS": "MIS",
     }
-    return product_type_mapping.get(product, "MIS")  # Default to INTRADAY if not found
+    return map_or_refuse(product_type_mapping, product, OrderField.PRODUCT)
 
 
 def reverse_map_product_type(exchange, product):

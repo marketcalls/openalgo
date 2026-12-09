@@ -27,6 +27,7 @@ from broker.ibulls.api.data import BrokerData
 from database.token_db import get_symbol_info
 from utils.logging import get_logger
 from utils.mpp_slab import get_instrument_type_from_symbol, get_mpp_percentage
+from utils.order_fields import OrderField, map_or_refuse
 
 logger = get_logger(__name__)
 
@@ -209,9 +210,8 @@ def map_exchange(exchange):
         "NFO": "NSEFO",
         "BFO": "BSEFO",
         "CDS": "NSECD",
-        "EXCHANGE": "EXCHANGE",
     }
-    return exchange_mapping.get(exchange, "EXCHANGE")
+    return map_or_refuse(exchange_mapping, exchange, OrderField.EXCHANGE)
 
 
 def map_order_type(pricetype):
@@ -224,7 +224,7 @@ def map_order_type(pricetype):
         "SL": "STOPLIMIT",
         "SL-M": "STOPMARKET",
     }
-    return order_type_mapping.get(pricetype, "MARKET")  # Default to MARKET if not found
+    return map_or_refuse(order_type_mapping, pricetype, OrderField.PRICE_TYPE)
 
 
 def map_product_type(product):
@@ -236,7 +236,7 @@ def map_product_type(product):
         "NRML": "NRML",
         "MIS": "MIS",
     }
-    return product_type_mapping.get(product, "MIS")  # Default to INTRADAY if not found
+    return map_or_refuse(product_type_mapping, product, OrderField.PRODUCT)
 
 
 def reverse_map_product_type(exchange, product):
