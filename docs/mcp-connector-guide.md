@@ -340,7 +340,9 @@ Rules:
   (section 9) that the manifest does not name fails validation, and so does a
   manifest tool the recording lacks.
 - **Annotations are not used for trust.** OpenAlgo ignores `readOnlyHint` and
-  similar hints from your server. The manifest, after review, is the only source.
+  similar hints from your server when it decides what a tool may do. The
+  manifest, after review, is the only source. Before review, the hint only sorts
+  a custom connector's tools on the Permissions tab (section 13).
 - **Tool names are plain.** A name is a letter followed by up to 63 letters,
   digits, `_`, `.` or `-`. OpenAlgo never offers or calls a tool whose name has
   any other shape, from a module or from a custom connector.
@@ -584,7 +586,11 @@ paste it, or just your server URL, into **Agent > Connectors > Add connector**.
 A connector added that way:
 
 - fills in the title, URL, header name and description from your manifest;
-- groups its tools by your `read` and `write` marks on the Permissions tab;
+- sorts its tools on the Permissions tab by your server's `readOnlyHint`, not
+  by your manifest: a tool annotated `readOnlyHint: true` is listed under
+  Read-only tools and every other tool under Write/delete tools, and a setting
+  made for a group applies to every tool listed in it, so annotate each tool
+  that only reads;
 - starts, like any new connector, with every tool on Allow, and the trader can
   set the default or any single tool to Ask first or Blocked;
 - sends a tool set to Ask first only after the trader approves a card showing
@@ -593,8 +599,8 @@ A connector added that way:
   released, no tool it marks `hidden` on the same host;
 - shows no logo of yours.
 
-Your logo and your manifest's `read` trust apply only once the module is merged
-and released.
+Your logo, your manifest's `read` trust and its `read` and `write` grouping
+apply only once the module is merged and released.
 
 ---
 
