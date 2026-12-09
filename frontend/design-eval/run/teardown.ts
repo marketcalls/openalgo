@@ -1,28 +1,27 @@
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { FullConfig } from '@playwright/test'
 import { runAudit } from '../static/audit.ts'
-import { aggregate } from './aggregate.ts'
-import { indexComponents } from './components.ts'
+import { AUDIT_FILE, mergeRenders } from './merge.ts'
 import { FRONTEND, OUT_DIR } from './render.ts'
-import type { RenderResult } from './result.ts'
 
-export default function teardown(): void {
-  const folder = join(OUT_DIR, 'renders')
-  if (!existsSync(folder)) return
-  const renders = readdirSync(folder)
-    .filter((name) => name.endsWith('.json'))
-    .sort()
-    .map((name) => JSON.parse(readFileSync(join(folder, name), 'utf-8')) as RenderResult)
-  const { results, flat } = aggregate(renders, runAudit(), indexComponents(FRONTEND))
-  writeFileSync(join(OUT_DIR, 'results.json'), `${JSON.stringify(results, null, 2)}\n`)
-  writeFileSync(
-    join(OUT_DIR, 'violations.jsonl'),
-    flat.map((item) => JSON.stringify(item)).join('\n')
-  )
-  const counts = Object.entries(results.rules)
-    .filter(([, tally]) => tally.count > 0)
-    .map(([rule, tally]) => `${rule}=${tally.count}`)
-  process.stdout.write(
-    `design-eval: ${results.renders.measured}/${results.renders.planned} renders measured; ${counts.join(' ')}\n`
-  )
+/**
+ * Merges the run's renders into its results. A shard of a sharded run only
+ * keeps its renders, the first shard also the static audit, and
+ * `npm run design:merge` folds all shards together afterwards.
+ */
+export default function teardown(config: FullConfig): void {
+  const shard = config.shard
+  if (shard && shard.total > 1) {
+    if (shard.current === 1) {
+      mkdirSync(OUT_DIR, { recursive: true })
+      writeFileSync(join(OUT_DIR, AUDIT_FILE), JSON.stringify(runAudit()))
+    }
+    process.stdout.write(
+      `design-eval: shard ${shard.current} of ${shard.total} rendered; merge the shards with npm run design:merge\n`
+    )
+    return
+  }
+  const summary = mergeRenders(OUT_DIR, runAudit(), FRONTEND)
+  if (summary) process.stdout.write(`${summary}\n`)
 }

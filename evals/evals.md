@@ -469,15 +469,38 @@ a new break of its own rule, so two more checks hold the line:
 uv run python -m evals --area design --profile ci     # what CI runs
 cd frontend && npm run design:test                    # the rules' unit tests
 DESIGN_EVAL_ONLY=positions npm run design:eval        # a few pages, from frontend/
+npm run design:eval -- --shard=1/4                    # one shard, as CI runs it
+npm run design:merge -- <run folder>                  # fold the shards' renders together
 ```
 
-CI runs it in the `design-eval` job on ubuntu-24.04 with Chromium and
-`fonts-dejavu-core`, and uploads the report. A full run takes about seven
-minutes on a 4-core machine. If the gaps list or the baseline ever has to be
-recorded again, record it from the CI report's `evidence/design/` folder, so
-it matches the machine that judges pull requests. The judged review never
-runs in CI. The `design-loop` skill (`.claude/skills/design-loop/SKILL.md`) is the
-fix loop that uses it.
+### When CI runs it
+
+Rendering every page takes minutes, so CI runs the suite only when a change
+can move what it measures: anything under `frontend/`, `evals/design/` or
+`evals/common/` (the framework it runs on), `evals/thresholds/design.json`,
+`evals/baselines/design.json`, `DESIGN.md`, or `.github/workflows/ci.yml`.
+`design-eval-changes` decides, by diffing against the pull request's base
+(or, on a push to main, the previous head). A backend-only change cannot
+alter a rendered page, so it skips the suite.
+
+When it runs, four `design-eval-shard` jobs on ubuntu-24.04 each build the
+frontend and render a quarter of the pages with Playwright's `--shard`. The
+first shard also saves the static audit. The `design-eval` job then merges
+the shards' renders with `npm run design:merge` (Node alone, no install),
+scores them with `python -m evals --area design --profile ci --option
+run_dir=<folder>`, and uploads the report. `design-eval` is the required
+check: it always reports, passes at once when nothing relevant changed, and
+fails when the suite fails or any shard did not finish.
+
+Expected wall time when it runs is about 6 to 7 minutes: about 2.5 minutes
+of setup and 2.5 minutes of rendering per shard (66 renders each at three
+workers), then a minute to merge and score. One job doing all 264 renders
+would take about 12 to 13 minutes. The judged review never runs in CI.
+
+If the gaps list or the baseline ever has to be recorded again, record it
+from the CI report's `evidence/design/` folder, so it matches the machine
+that judges pull requests. The `design-loop` skill
+(`.claude/skills/design-loop/SKILL.md`) is the fix loop that uses it.
 
 ## Release checklist
 

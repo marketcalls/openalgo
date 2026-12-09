@@ -414,6 +414,50 @@ class TestBuild:
         assert not suite.build_is_stale(frontend, build)
 
 
+class TestFinishedRun:
+    def context(self, tmp_path, run_dir):
+        from evals.common.context import SuiteContext
+
+        (tmp_path / "ev").mkdir()
+        return SuiteContext(
+            "design",
+            "design",
+            "hermetic",
+            "ci",
+            tmp_path,
+            tmp_path / "ev",
+            cases=(CASE["layout.scroll"],),
+            options={"run_dir": str(run_dir)},
+        )
+
+    def test_a_merged_run_is_scored_without_rendering_again(self, tmp_path, monkeypatch):
+        def no_browser(*args, **kwargs):
+            raise AssertionError("a finished run must not start the browser")
+
+        monkeypatch.setattr(suite, "run_npx", no_browser)
+        merged = tmp_path / "merged"
+        (merged / "shots").mkdir(parents=True)
+        (merged / "results.json").write_text(json.dumps(results()), encoding="utf-8")
+        (merged / "violations.jsonl").write_text(json.dumps(violation()), encoding="utf-8")
+        (merged / "shots" / "positions--light--loaded--390.jpg").write_bytes(b"jpg")
+
+        result = suite.run(self.context(tmp_path, merged))
+
+        assert result.error is None
+        (case,) = result.cases
+        assert case.id == "layout.scroll" and not case.passed
+        assert (tmp_path / "ev" / "shots" / "positions--light--loaded--390.jpg").exists()
+        assert result.notes == [f"scored the browser run in {merged}"]
+
+    def test_a_run_whose_shards_were_not_merged_is_an_error(self, tmp_path):
+        (tmp_path / "shards" / "renders").mkdir(parents=True)
+
+        result = suite.run(self.context(tmp_path, tmp_path / "shards"))
+
+        assert result.error is not None
+        assert "npm run design:merge" in result.error
+
+
 @pytest.mark.skipif(
     os.environ.get("OPENALGO_EVAL_DESIGN_E2E") != "1" or shutil.which("npx") is None,
     reason="renders every page in Chromium for about ten minutes; set OPENALGO_EVAL_DESIGN_E2E=1",

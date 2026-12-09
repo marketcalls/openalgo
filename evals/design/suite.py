@@ -4,6 +4,10 @@ The browser half lives in ``frontend/design-eval``: a build server on a free
 loopback port, a fake backend inside the browser that refuses every other
 origin, and a Playwright run that writes ``results.json``. This module starts
 it with ``npx --no-install`` and turns the results into cases.
+
+CI splits the browser run across shards and merges their renders with
+``npm run design:merge``; ``--option run_dir=<folder>`` then scores that
+merged run here instead of rendering again.
 """
 
 from __future__ import annotations
@@ -104,37 +108,30 @@ def _build(ctx: SuiteContext) -> str | None:
     return None
 
 
-def run(ctx: SuiteContext) -> SuiteResult:
-    started = time.monotonic()
-    if not ctx.cases:
-        return SuiteResult(ctx.suite, ctx.area, ctx.tier, skipped="no case selected")
+def _error(ctx: SuiteContext, message: str) -> SuiteResult:
+    return SuiteResult(ctx.suite, ctx.area, ctx.tier, error=message)
+
+
+def _browser_run(ctx: SuiteContext, scope: str) -> tuple[Path, list[str]] | SuiteResult:
+    """Builds the frontend and renders every page; the run folder and any notes, or the error."""
     try:
         failure = _build(ctx)
     except NodeUnavailable as exc:
-        return SuiteResult(ctx.suite, ctx.area, ctx.tier, error=str(exc))
+        return _error(ctx, str(exc))
     if failure:
-        return SuiteResult(ctx.suite, ctx.area, ctx.tier, error=failure)
-
+        return _error(ctx, failure)
     fonts = font_folder()
     if fonts is None:
-        return SuiteResult(
-            ctx.suite,
-            ctx.area,
-            ctx.tier,
-            error=(
-                "no DejaVu fonts to lay the pages out in: install fonts-dejavu-core, "
-                "or matplotlib, or set DESIGN_EVAL_FONT_DIR to a folder with "
-                + ", ".join(FONT_FILES)
-            ),
+        return _error(
+            ctx,
+            "no DejaVu fonts to lay the pages out in: install fonts-dejavu-core, "
+            "or matplotlib, or set DESIGN_EVAL_FONT_DIR to a folder with " + ", ".join(FONT_FILES),
         )
     out = ctx.root / "design-run"
-    scope = ctx.option("scope", "all") or "all"
-    known = load_gaps()
-    shots = ctx.evidence_dir / "shots"
     env = {
         **os.environ,
         "DESIGN_EVAL_OUT": str(out),
-        "DESIGN_EVAL_SHOTS_DIR": str(shots),
+        "DESIGN_EVAL_SHOTS_DIR": str(ctx.evidence_dir / "shots"),
         "DESIGN_EVAL_SCOPE": scope,
         "DESIGN_EVAL_SHOTS": ctx.option("shots", "key") or "key",
         "DESIGN_EVAL_FONT_DIR": str(fonts),
@@ -151,10 +148,40 @@ def run(ctx: SuiteContext) -> SuiteResult:
     )
     if not finished.report.exists():
         tail = finished.log.read_text(encoding="utf-8", errors="replace")[-1500:]
-        return SuiteResult(
-            ctx.suite, ctx.area, ctx.tier, error=f"the browser run wrote no results:\n{tail}"
+        return _error(ctx, f"the browser run wrote no results:\n{tail}")
+    notes = []
+    if finished.returncode != 0:
+        notes.append(f"playwright exited {finished.returncode}: see playwright.log")
+    return out, notes
+
+
+def _finished_run(ctx: SuiteContext, folder: Path) -> tuple[Path, list[str]] | SuiteResult:
+    """A browser run made elsewhere, such as CI's shards merged with ``npm run design:merge``."""
+    if not (folder / "results.json").exists():
+        return _error(
+            ctx,
+            f"no results.json in {folder}: merge the shards' renders with npm run design:merge first",
         )
-    results = json.loads(finished.report.read_text(encoding="utf-8"))
+    shots = folder / "shots"
+    if shots.is_dir():
+        shutil.copytree(shots, ctx.evidence_dir / "shots", dirs_exist_ok=True)
+    ctx.say(f"scoring the finished browser run in {folder}")
+    return folder, [f"scored the browser run in {folder}"]
+
+
+def run(ctx: SuiteContext) -> SuiteResult:
+    """Renders and scores every page; with the ``run_dir`` option, scores a run already made."""
+    started = time.monotonic()
+    if not ctx.cases:
+        return SuiteResult(ctx.suite, ctx.area, ctx.tier, skipped="no case selected")
+    scope = ctx.option("scope", "all") or "all"
+    run_dir = ctx.option("run_dir")
+    browser = _finished_run(ctx, Path(run_dir)) if run_dir else _browser_run(ctx, scope)
+    if isinstance(browser, SuiteResult):
+        return browser
+    out, notes = browser
+    known = load_gaps()
+    results = json.loads((out / "results.json").read_text(encoding="utf-8"))
     results_path = ctx.write_evidence("results.json", results)
     violations = out / "violations.jsonl"
     if violations.exists():
@@ -171,9 +198,6 @@ def run(ctx: SuiteContext) -> SuiteResult:
     cases = score(run_seen, ctx.cases)
     for case in cases:
         case.evidence_path = results_path
-    notes = []
-    if finished.returncode != 0:
-        notes.append(f"playwright exited {finished.returncode}: see playwright.log")
     return SuiteResult(
         suite=ctx.suite,
         area=ctx.area,

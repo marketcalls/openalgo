@@ -729,16 +729,52 @@ jobs:
 
   # The design suite: every page in both themes at six widths, against DESIGN.md.
   # Pinned to 24.04 for the same Playwright 1.58 reason as frontend-e2e.
-  design-eval:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
+  # The design suite renders every page in Chromium for several minutes, so it
+  # runs only when a change can move what it measures.
+  design-eval-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.diff.outputs.run }}
     steps:
       - uses: actions/checkout@v6
-      - uses: astral-sh/setup-uv@v7
         with:
-          enable-cache: true
-          python-version: "3.12"
-      - run: uv sync
+          fetch-depth: 0
+      - name: Does the change touch the frontend, the design suite or DESIGN.md
+        id: diff
+        # github.event.before is all zeros when a push creates the branch, and
+        # absent from the clone after a force push.
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            BASE="origin/$BASE_REF"
+          elif [[ ! "$BEFORE" =~ ^0*$ ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            BASE="$BEFORE"
+          else
+            BASE=HEAD~1
+          fi
+          paths='^(frontend/|evals/design/|evals/common/|evals/thresholds/design\.json$|evals/baselines/design\.json$|DESIGN\.md$|\.github/workflows/ci\.yml$)'
+          if ! changed=$(git diff --name-only "$BASE" HEAD); then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          elif grep -qE "$paths" <<< "$changed"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  design-eval-shard:
+    needs: design-eval-changes
+    if: needs.design-eval-changes.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v6
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
@@ -747,18 +783,96 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
         working-directory: frontend
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install --with-deps --only-shell chromium
         working-directory: frontend
       - name: The DejaVu faces every page is laid out in
         run: sudo apt-get install -y --no-install-recommends fonts-dejavu-core
-      - name: Design suite
-        run: uv run python -m evals --area design --profile ci --out design-report
+      - run: npm run design:build
+        working-directory: frontend
+      - name: Render a quarter of the pages
+        working-directory: frontend
+        env:
+          DESIGN_EVAL_OUT: ${{ runner.temp }}/design-run
+          DESIGN_EVAL_SHOTS_DIR: ${{ runner.temp }}/design-run/shots
+          DESIGN_EVAL_SHOTS: key
+          DESIGN_EVAL_FONT_DIR: /usr/share/fonts/truetype/dejavu
+          SHARD: ${{ matrix.shard }}
+        run: npx playwright test --config design-eval/playwright.config.ts --shard="$SHARD/4"
       - uses: actions/upload-artifact@v6
         if: always()
+        with:
+          name: design-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/design-run/
+          retention-days: 1
+          if-no-files-found: error
+
+  # The required check. It always reports, so a change that cannot move the
+  # design suite passes it at once; a skipped job would not report at all.
+  design-eval:
+    needs: [design-eval-changes, design-eval-shard]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Whether there is anything to measure
+        id: scope
+        env:
+          CHANGES: ${{ needs.design-eval-changes.result }}
+          RUN: ${{ needs.design-eval-changes.outputs.run }}
+        run: |
+          if [ "$CHANGES" != success ]; then
+            echo "Could not tell which files the change touches." >&2
+            exit 1
+          fi
+          if [ "$RUN" != true ]; then
+            echo "Nothing the design suite measures changed: not the frontend, evals/design, its thresholds or baseline, evals/common, DESIGN.md or ci.yml."
+          fi
+          echo "run=$RUN" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v6
+        if: steps.scope.outputs.run == 'true'
+      - uses: astral-sh/setup-uv@v7
+        if: steps.scope.outputs.run == 'true'
+        with:
+          enable-cache: true
+          python-version: "3.12"
+      - run: uv sync
+        if: steps.scope.outputs.run == 'true'
+      - uses: actions/setup-node@v7
+        if: steps.scope.outputs.run == 'true'
+        with:
+          node-version: '22'
+          check-latest: true
+      - uses: actions/download-artifact@v8
+        if: steps.scope.outputs.run == 'true'
+        with:
+          pattern: design-shard-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/design-run
+      - name: Merge the shards' renders
+        if: steps.scope.outputs.run == 'true'
+        env:
+          RUN_DIR: ${{ runner.temp }}/design-run
+        run: node frontend/design-eval/run/merge-cli.ts "$RUN_DIR"
+      - name: Design suite
+        if: steps.scope.outputs.run == 'true'
+        env:
+          RUN_DIR: ${{ runner.temp }}/design-run
+        run: uv run python -m evals --area design --profile ci --option run_dir="$RUN_DIR" --out design-report
+      - uses: actions/upload-artifact@v6
+        if: always() && steps.scope.outputs.run == 'true'
         with:
           name: design-report
           path: design-report/
           retention-days: 7
+      - name: Every shard rendered
+        if: always() && steps.scope.outputs.run == 'true'
+        env:
+          SHARDS: ${{ needs.design-eval-shard.result }}
+        run: |
+          if [ "$SHARDS" != success ]; then
+            echo "A shard of the browser pass did not finish: see its log." >&2
+            exit 1
+          fi
 
   # Security scanning
   security-scan:
