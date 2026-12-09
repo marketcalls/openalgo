@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import Any
 
+from evals.common import agent_engines as engines
 from evals.common import agent_routines as routines
 from evals.common.agent_chat_apps import ChatApp, Outbox
 from evals.common.agent_suite import Case, Evidence, turn_evidence
@@ -107,6 +108,11 @@ def answer_each_ask(app: ChatApp, *, approve: bool, done: str, limit: int = 6) -
     return shown
 
 
+def saying(app: ChatApp, text: str) -> Callable[[Outbox], bool]:
+    """A check that the chat app has said ``text``, for :meth:`Outbox.wait_for`."""
+    return lambda _box: said(app, text)
+
+
 def _asked_again_or_done(app: ChatApp, answered: int, done: str) -> Callable[[Outbox], bool]:
     return lambda _box: asks(app) > answered or said(app, done)
 
@@ -132,3 +138,25 @@ def script(case: Case, key: str = "script") -> list[dict[str, Any]]:
         else:
             steps.append(dict(step))
     return steps
+
+
+@contextmanager
+def on_engine(world: AgentWorld) -> Iterator[engines.FakeEngines]:
+    """The fake Claude Code as the only model, picked last in the Agent chat, for the block's length.
+
+    Its model row is deleted after, so the next case meets the scripted API
+    model as the default again and can add the engine anew.
+    """
+    with engines.fake_engines(world) as fakes, engines.no_api_default(world):
+        model_id = engines.add_engine(world)
+        engines.pick(model_id)
+        try:
+            yield fakes
+        finally:
+            world.settle()
+            world.call("DELETE", f"/models/{model_id}")
+
+
+def engine_turns(fakes: engines.FakeEngines) -> int:
+    """How many turns the fake engine played; its version and sign-in checks are not turns."""
+    return sum(1 for call in fakes.calls() if "-p" in (call.get("argv") or []))

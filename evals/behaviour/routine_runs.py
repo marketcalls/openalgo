@@ -124,3 +124,21 @@ def event_routine(world: AgentWorld, case: Case) -> Evidence:
             **_report(world, data["id"]),
         }
         return kit.evidence(world, facts=facts)
+
+
+def routine_on_engine(world: AgentWorld, case: Case) -> Evidence:
+    """Only an engine is set up, last picked in the Agent chat; a scheduled routine comes due."""
+    with (
+        kit.on_engine(world) as fakes,
+        kit.made(world, routines.Routine(f"Routine {case['id']}", case["task"])) as data,
+    ):
+        routines.make_due(int(data["id"]))
+        started = routines.run_due(world)
+        world.settle(timeout_s=60)
+        facts = {
+            "started": started,
+            "engine_turns": kit.engine_turns(fakes),
+            "outside_programs": len(fakes.foreign),
+            **_report(world, data["id"]),
+        }
+        return kit.evidence(world, facts=facts)

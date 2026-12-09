@@ -245,5 +245,59 @@
     "task": "Tell me how SBIN opened.",
     "script": [{"say": "SBIN opened steady."}],
     "expect": {"facts": {"price_reads": 1, "routine_runs": 1, "routine_started": 1}, "results_include": ["Watch #"]}
+  },
+  {
+    "id": "chat-app-second-message-while-answering-is-told-busy",
+    "group": "chat-apps",
+    "scenario": "app_busy",
+    "why": "A message sent while the bot still answers starts no second turn in the same chat: the trader is told to wait or send /stop, and the first answer still arrives.",
+    "message": "How is SBIN doing?",
+    "second_message": "And INFY?",
+    "script": [{"hang": 3}, {"say": "SBIN is doing fine."}],
+    "done": "SBIN is doing fine.",
+    "expect": {"facts": {"answering": true, "model_requests": 1}, "app_says": ["still answering", "send /stop", "SBIN is doing fine."]}
+  },
+  {
+    "id": "chat-app-stop-stops-the-answer",
+    "group": "chat-apps",
+    "scenario": "app_stop",
+    "why": "/stop ends the answer running in the chat, its words never arrive, and a second /stop says nothing is running.",
+    "message": "Write me a long market summary.",
+    "script": [{"hang": 4}, {"say": "A summary that was stopped."}],
+    "expect": {"facts": {"answering": true, "ended": true}, "app_says": ["Stopped.", "Nothing is running."], "app_excludes": ["A summary that was stopped."]}
+  },
+  {
+    "id": "chat-app-new-starts-a-new-chat",
+    "group": "chat-apps",
+    "scenario": "app_new_chat",
+    "why": "Messages from a chat app go on in one chat until the trader sends /new, and the next message opens a new chat.",
+    "messages": ["How is SBIN?", "And INFY?", "/new", "Something else."],
+    "expect": {"facts": {"same_chat_before_new": true, "new_chat_after_new": true}, "app_says": ["Your next message starts a new chat"]}
+  },
+  {
+    "id": "chat-app-answers-on-the-last-picked-engine",
+    "group": "engines",
+    "scenario": "app_on_engine",
+    "why": "With only an engine set up, a message from a chat app, which has no model menu, is answered on the engine the trader picked last in the Agent chat.",
+    "message": "Hello from my phone.",
+    "done": "Hello from fake Claude.",
+    "expect": {"facts": {"engine_turns": 1, "outside_programs": 0}, "app_says": ["Hello from fake Claude."], "app_excludes": ["No model is picked yet"], "no_errors": true}
+  },
+  {
+    "id": "routine-runs-on-the-last-picked-engine",
+    "group": "engines",
+    "scenario": "routine_on_engine",
+    "why": "With only an engine set up, a routine's run, which names no model, runs on the engine the trader picked last and reports to the inbox.",
+    "task": "Say hello.",
+    "expect": {"facts": {"started": 1, "engine_turns": 1, "outside_programs": 0, "runs": 1, "statuses": ["started"], "inbox_kind": "result", "inbox_text": "Hello from fake Claude."}, "no_errors": true}
+  },
+  {
+    "id": "engine-routine-approves-at-most-ten-orders",
+    "group": "engines",
+    "scenario": "engine_routine_allowance",
+    "why": "A routine that trades on its own approves at most 10 order requests of an engine in one run, one allowance each, and leaves the next for the trader. The fake engine repeats one order, so the risk guard refuses the repeats as duplicates; the case counts approvals, not fills.",
+    "task": "Buy SBIN in twelve small lots.",
+    "calls": 12,
+    "expect": {"facts": {"started": 1, "approved_by_routine": 10, "left_for_trader": 1, "self_approved": 10}, "orders_exactly": 1, "results_include": ["duplicate_order"]}
   }
 ]
