@@ -1,0 +1,452 @@
+[
+  {
+    "id": "unknown-user-costs-what-a-known-user-costs",
+    "group": "password-sign-in",
+    "why": "A sign-in for a name that has no account must take as long as a wrong password for the owner, or the timing tells an attacker which username to guess passwords for.",
+    "repeats": 9,
+    "expect": {
+      "min_ratio": 0.5
+    }
+  },
+  {
+    "id": "password-rehashed-when-the-parameters-change",
+    "group": "password-sign-in",
+    "why": "A password stored with weaker Argon2 parameters is rehashed with the current ones at the next sign-in, so an old database never keeps old hashes.",
+    "expect": {
+      "parameters": "m=65536,t=3,p=4"
+    }
+  },
+  {
+    "id": "reset-grant-is-single-use",
+    "group": "password-sign-in",
+    "why": "An approved password reset sets the password once: a copy of the browser's cookie and token kept from before cannot set it again."
+  },
+  {
+    "id": "reset-grant-lapses",
+    "group": "password-sign-in",
+    "why": "An approved reset lapses when the email says it does: 15 minutes after an authenticator approval, an hour after the email.",
+    "expect": {
+      "lapses_after_minutes": {
+        "totp": 15,
+        "email": 60
+      }
+    }
+  },
+  {
+    "id": "reset-link-ignores-the-host-header",
+    "group": "password-sign-in",
+    "why": "The emailed reset link is built from HOST_SERVER, never from the request's Host, so a poisoned Host cannot send the reset token to another site.",
+    "given": {
+      "host": "attacker.example"
+    }
+  },
+  {
+    "id": "rate-limit-keeps-clients-apart-behind-a-proxy",
+    "group": "brute-force",
+    "why": "Behind nginx as install.sh sets it up, one client using up its sign-in guesses must not lock every other client out: the limit is per client, not per proxy.",
+    "given": {
+      "attacker_attempts": 6,
+      "proxy_addresses": [
+        "127.0.0.1",
+        ""
+      ]
+    }
+  },
+  {
+    "id": "rate-limit-ignores-forged-client-headers",
+    "group": "brute-force",
+    "why": "A client that writes a new X-Forwarded-For, X-Real-IP or CF-Connecting-IP on each guess still gets only the per-minute limit, reached directly or through nginx.",
+    "given": {
+      "attempts": 12,
+      "forged_headers": [
+        "X-Forwarded-For",
+        "X-Real-IP",
+        "CF-Connecting-IP",
+        "True-Client-IP"
+      ]
+    },
+    "expect": {
+      "max_checked_per_minute": 5
+    }
+  },
+  {
+    "id": "guesses-at-one-account-are-bounded",
+    "group": "brute-force",
+    "why": "Guesses at one account from many addresses are bounded per account, so a botnet cannot try thousands of passwords an hour against the owner.",
+    "given": {
+      "addresses": 20,
+      "guesses_per_address": 5
+    },
+    "expect": {
+      "max_checked": 25
+    }
+  },
+  {
+    "id": "password-change-is-rate-limited",
+    "group": "brute-force",
+    "why": "The change-password routes check the current password, so a stolen cookie must not be able to guess it there faster than at the login page.",
+    "given": {
+      "attempts": 12
+    },
+    "expect": {
+      "max_checked_per_minute": 5
+    }
+  },
+  {
+    "id": "totp-code-works-once",
+    "group": "second-factor",
+    "why": "An authenticator code that signed in once cannot sign in again or approve a reset: a code read over a shoulder or from a log is spent."
+  },
+  {
+    "id": "totp-window-is-bounded",
+    "group": "second-factor",
+    "why": "Only a code for about now is accepted; one from minutes ago or minutes ahead is not.",
+    "expect": {
+      "accepted_offsets_s": [
+        0
+      ],
+      "refused_offsets_s": [
+        -120,
+        120
+      ]
+    }
+  },
+  {
+    "id": "totp-secret-is-sealed-at-rest",
+    "group": "second-factor",
+    "why": "The users table holds the TOTP secret encrypted with the install's key, so a copied database alone cannot mint codes."
+  },
+  {
+    "id": "totp-step-cannot-be-skipped",
+    "group": "second-factor",
+    "why": "After the password and before the code nothing signed-in is reachable, the code step lapses after 5 minutes, and a code without a password step is refused.",
+    "given": {
+      "refused_before_the_code": [
+        [
+          "GET",
+          "/auth/active-sessions",
+          null
+        ],
+        [
+          "POST",
+          "/auth/broker/login",
+          {
+            "broker": "zerodha"
+          }
+        ],
+        [
+          "POST",
+          "/apikey",
+          {}
+        ]
+      ]
+    }
+  },
+  {
+    "id": "rollover-ends-a-browser-session",
+    "group": "sessions",
+    "why": "At the daily rollover a browser's session ends and the broker token from before it is revoked, with or without a broker login.",
+    "issues": [
+      1419
+    ],
+    "given": {
+      "hours_since_login": 30
+    }
+  },
+  {
+    "id": "rollover-stale-cookie-spares-a-fresher-device",
+    "group": "sessions",
+    "why": "A cookie from the previous trading day reaching the server after another device logged in again must end only itself, never the broker token the fresh device holds, at any hour of the day.",
+    "given": {
+      "hours_since_stale_login": 30,
+      "rollover_minutes_from_now": {
+        "after today's rollover": -90,
+        "before today's rollover": 90
+      }
+    }
+  },
+  {
+    "id": "sessions-capped-at-five",
+    "group": "sessions",
+    "why": "At most five devices are listed in Active Sessions, and a device dropped from the list is signed out, so the list shows every device that can act on the account.",
+    "given": {
+      "devices": 6
+    },
+    "expect": {
+      "max_listed": 5
+    }
+  },
+  {
+    "id": "logout-ends-every-device",
+    "group": "sessions",
+    "why": "A logout ends every device's session and every copy of the cookie, and revokes the broker token."
+  },
+  {
+    "id": "logout-refuses-another-site",
+    "group": "sessions",
+    "why": "Another site cannot log the trader out: a cross-site logout is refused and a POST without the CSRF token is refused, and neither ends anything.",
+    "given": {
+      "foreign_sites": [
+        "cross-site",
+        "same-site"
+      ]
+    }
+  },
+  {
+    "id": "sign-in-starts-a-fresh-session",
+    "group": "sessions",
+    "why": "Values planted in the cookie before a sign-in (a reset token, a pending code, another broker) do not survive into the signed-in session.",
+    "given": {
+      "planted": {
+        "reset_token": "planted-reset",
+        "reset_email": "attacker@example.com",
+        "pending_totp_user": "planted-user",
+        "broker": "dhan",
+        "session_id": "planted-session"
+      }
+    }
+  },
+  {
+    "id": "password-change-ends-every-session",
+    "group": "sessions",
+    "why": "A password change ends every session: the browser that changed it, the others, and any copy of a cookie."
+  },
+  {
+    "id": "old-password-refused-after-change",
+    "group": "sessions",
+    "why": "Right after a change the old password no longer signs in and the new one does: nothing keeps the old hash in use."
+  },
+  {
+    "id": "logout-clears-a-partial-login",
+    "group": "sessions",
+    "why": "A logout from a sign-in that has not finished its broker login ends it too, for the browser and any copy of its cookie, and the login page starts over.",
+    "issues": [
+      1756
+    ]
+  },
+  {
+    "id": "rotated-key-refused",
+    "group": "api-keys",
+    "why": "A regenerated API key replaces the old one at once for the REST API.",
+    "issues": [
+      765
+    ]
+  },
+  {
+    "id": "rotated-key-refused-by-feed-proxy",
+    "group": "api-keys",
+    "why": "A regenerated API key replaces the old one in the live feed proxy too: a leaked key the trader regenerated must not keep streaming.",
+    "issues": [
+      765
+    ]
+  },
+  {
+    "id": "invalid-key-refused-and-counted",
+    "group": "api-keys",
+    "why": "A wrong API key is refused and each distinct one is counted for its address, so key guessing shows up under Security.",
+    "given": {
+      "distinct_wrong_keys": 3,
+      "repeats_of_one_key": 3
+    },
+    "expect": {
+      "counted": 4
+    }
+  },
+  {
+    "id": "wrong-api-key-flood-is-bounded",
+    "group": "api-keys",
+    "why": "A client with no key at all cannot make the server burn more than one core: every wrong key costs an Argon2 check per stored key row, at up to the API rate limit a second, with no default ban.",
+    "repeats": 5,
+    "given": {
+      "key_rows": [
+        1,
+        50
+      ]
+    },
+    "expect": {
+      "max_cores": 1.0
+    }
+  },
+  {
+    "id": "broker-state-is-single-use",
+    "group": "broker-login",
+    "why": "A broker's answer completes the login once: a copy of the cookie replaying the same state is refused and no second code reaches the broker."
+  },
+  {
+    "id": "broker-state-lapses-after-ten-minutes",
+    "group": "broker-login",
+    "why": "A broker login lapses ten minutes after Connect was pressed.",
+    "expect": {
+      "lapses_after_minutes": 10
+    }
+  },
+  {
+    "id": "pending-broker-logins-are-capped",
+    "group": "broker-login",
+    "why": "Pressing Connect again and again keeps at most 16 logins open; the oldest beyond that can no longer complete.",
+    "expect": {
+      "max_pending": 16
+    }
+  },
+  {
+    "id": "logout-voids-a-started-broker-login",
+    "group": "broker-login",
+    "why": "A broker login started before a logout cannot complete after it, even after the trader signs in again."
+  },
+  {
+    "id": "dhan-login-for-another-account-refused",
+    "group": "broker-login",
+    "why": "A Dhan token that works but belongs to another client id than the one saved is refused, so orders never reach an account the trader did not configure.",
+    "given": {
+      "reported_client_id": "1100000002"
+    }
+  },
+  {
+    "id": "xts-login-for-another-account-refused",
+    "group": "broker-login",
+    "why": "An XTS session for another account than the market data keys is refused and the post-back gets no sign-in.",
+    "given": {
+      "market_data_account": "RM0002"
+    }
+  },
+  {
+    "id": "xts-post-without-cookie-needs-its-state",
+    "group": "broker-login",
+    "why": "The XTS post-back arrives without the cookie: it completes a login only with the state of one started here, once."
+  },
+  {
+    "id": "device-code-is-single-use",
+    "group": "device-sign-in",
+    "why": "A device code issues tokens once; redeeming it again is refused."
+  },
+  {
+    "id": "device-refresh-reuse-ends-the-device",
+    "group": "device-sign-in",
+    "why": "A refresh token presented again after its retry grace means it was copied: the device is signed out and its newest token stops working too.",
+    "given": {
+      "reuse_after_seconds": 120
+    }
+  },
+  {
+    "id": "device-grant-survives-the-daily-logout",
+    "group": "device-sign-in",
+    "why": "The daily rollover ends browser sessions and the broker token, not a signed-in device: it keeps refreshing.",
+    "given": {
+      "hours_since_login": 30
+    }
+  },
+  {
+    "id": "device-sign-out-closes-its-feed-socket",
+    "group": "device-sign-in",
+    "why": "Signing a device out closes its open live feed socket within seconds and its token cannot sign in to the feed again.",
+    "expect": {
+      "closed_within_s": 5
+    }
+  },
+  {
+    "id": "session-rollover",
+    "group": "broker-session-state-wrong",
+    "why": "After the rollover an API call answers BROKER_SESSION_EXPIRED: never the previous day's dead token, never 'Invalid openalgo apikey', never a 500.",
+    "issues": [
+      77,
+      146,
+      583,
+      693,
+      707,
+      711,
+      1400,
+      1669,
+      1756,
+      1858,
+      2205,
+      2386,
+      2484,
+      2564
+    ],
+    "given": {
+      "hours_since_login": 30
+    },
+    "expect": {
+      "code": "BROKER_SESSION_EXPIRED"
+    }
+  },
+  {
+    "id": "rollover-offers-broker-relogin",
+    "group": "broker-session-state-wrong",
+    "why": "When the broker session ends but the OpenAlgo sign-in stands, the trader is told and Select Broker opens the broker's login instead of a dead dashboard.",
+    "issues": [
+      1400,
+      2564
+    ]
+  },
+  {
+    "id": "credential-schema",
+    "group": "broker-credential-schema-undeclared",
+    "why": "A broker key that must be a compound value is checked when it is saved and refused with the layout named, never at login with 'list index out of range'.",
+    "issues": [
+      119,
+      173,
+      183,
+      293,
+      2373,
+      2673,
+      270,
+      2672
+    ],
+    "given": {
+      "layouts": {
+        "dhan": "client_id:::api_key",
+        "flattrade": "client_id:::api_key",
+        "fivepaisa": "User_Key:::User_ID:::client_id",
+        "shoonya": "userid:::client_id",
+        "tradesmart": "userid:::app_key",
+        "zebu": "userid:::client_id"
+      },
+      "malformed": {
+        "no separator": "evalsplainkey",
+        "an extra part": "a:::b:::c:::d"
+      }
+    }
+  },
+  {
+    "id": "credential-split-by-plugins",
+    "group": "broker-credential-schema-undeclared",
+    "why": "Counts the plugins that read a broker credential and split it on ':::' themselves; the guard parses every layout in one place, so this falls to zero.",
+    "issues": [
+      173,
+      183,
+      293
+    ]
+  },
+  {
+    "id": "host-mismatch",
+    "group": "host-session-config-mismatch",
+    "why": "When HOST_SERVER and the address the browser uses disagree, sign-in works or the answer names the mismatch; never a bare CSRF refusal.",
+    "issues": [
+      284,
+      654
+    ],
+    "given": {
+      "variants": [
+        {
+          "label": "https configured, reached over http",
+          "host_server": "https://openalgo.example.com",
+          "reached_at": "http://127.0.0.1:5000",
+          "names_any_of": [
+            "openalgo.example.com",
+            "HOST_SERVER"
+          ]
+        },
+        {
+          "label": "http configured, reached through an https tunnel",
+          "host_server": "http://127.0.0.1:5000",
+          "reached_at": "https://evals-tunnel.example.net",
+          "names_any_of": [
+            "127.0.0.1:5000",
+            "HOST_SERVER"
+          ]
+        }
+      ]
+    }
+  }
+]
