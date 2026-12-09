@@ -412,7 +412,7 @@ or risk monitor when an accessor already owns the process-wide instance.
 
 | Files | Responsibility |
 |---|---|
-| `order_router_service.py` | Decides whether an eligible API-key order queues in semi-auto mode. |
+| `order_router_service.py` | Reads the order mode for every API-key order path: queues an eligible order in semi-auto mode, refuses the blocked actions there, and refuses everything when the mode cannot be read. |
 | `action_center_service.py` | Parses pending orders and calculates Action Center views/statistics. |
 | `pending_order_execution_service.py` | Dispatches approved pending orders. |
 | `sandbox_service.py` | Simulated orders, books, funds, P&L symbols, and square-off controls. |
@@ -426,7 +426,9 @@ parse_pending_order(pending_order)
 calculate_action_center_stats(orders_list)
 get_action_center_data(user_id, status_filter=None)
 
-should_route_to_pending(api_key, api_type=None)
+hold_for_approval(api_key, order_data, api_type)
+refuse_unless_auto(api_key, api_type, semi_auto_message, publish_refusal, unreadable_message=...)
+order_mode_for_api_key(api_key)
 queue_order(api_key, order_data, api_type)
 execute_approved_order(pending_order_id)
 
@@ -467,6 +469,13 @@ Feature code normally calls the public order facade and lets it select the
 sandbox or Action Center path. Direct sandbox calls are appropriate for sandbox
 administration and analyzer-only features, not as a replacement for the normal
 order facade.
+
+A new API-key order path reads the order mode through `hold_for_approval` (an
+order the Action Center can execute after approval) or `refuse_unless_auto` (an
+action Semi-Auto mode blocks), never through `database.auth_db.get_order_mode`
+directly. `get_order_mode` returns an `OrderMode`, and `UNKNOWN` when the read
+failed or the stored value is neither mode; both helpers refuse `UNKNOWN` with
+503 and send nothing, and a test fails if another module reads the mode.
 
 ### Flow automation
 
