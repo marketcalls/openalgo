@@ -1131,9 +1131,11 @@ surface the tools outside a core are reached by name
 
 - *Listed whole.* `bridge_tools.ALWAYS_LOADED` (quotes, `show_instrument`,
   `search_symbols`, history, one indicator, positions, holdings, funds, the
-  order book, `place_order`, `read_sdk_guide`), `NAMED_BY_PROMPT` (every tool
+  order book, `place_order`, `read_sdk_guide`, the memory tools, and
+  `routine_manage`, `watch_price` and `check_back`), `NAMED_BY_PROMPT` (every tool
   the chat prompt names: `render_ui`, the indicator, scan, stream and plot
-  tools, the MCP and skill tools, web search, fetch and research; a test fails when the
+  tools, the MCP and skill tools, web search, fetch and research, and the three
+  tools that act later; a test fails when the
   prompt names one that is not listed) and every tool that asks the trader
   before it runs. A gated tool is never behind the directory, so `call_tool`
   never needs an approval. A tool behind the directory costs a model request
@@ -3430,6 +3432,20 @@ A bot does a task on a schedule, each run in a new chat of its own
   makes, changes, pauses, resumes, lists and deletes the routines of the bot
   the chat runs as, at the trader's request in a chat. It makes scheduled and
   event routines, never a webhook routine.
+- **Finding it**: a chat whose bot may use routines, price watches or
+  check-backs is taught them in a pinned section, LATER, AGAIN, OR WHEN A PRICE
+  IS REACHED (`services/agent/later_prompt.py`, added by
+  `builder.tool_prompt_sections` on the chat surface), which names only the
+  tools the bot may use. It states the schedule limits from
+  `routine_schedule.MIN_EVERY` and `MAX_EVERY`, reads "every N minutes" as a
+  schedule rather than a candle interval unless the trader asks for candles,
+  and has a request below the minimum answered with the limit and an offer of
+  the shortest schedule, made only once the trader agrees. `routine_manage`,
+  `watch_price` and `check_back` are listed whole for API models and engines,
+  and engines are offered the three toolkits through the bridge. The tool's
+  schema is set whole (`tools/routines.SCHEMA`), with the kinds, the interval
+  limits and the events from `routine_schedule` and `routine_triggers`: agno
+  derives `dict[str, Any]` as an object whose every value must be empty.
 - **The page**: a Routines row in the bot panel's details, with how many are
   on, opens the list: each routine's trigger in words, its next time, its last
   run with what brought it and a link to its chat, a switch, Run now (Test run

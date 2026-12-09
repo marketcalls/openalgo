@@ -25,9 +25,9 @@ from services.agent.tools import ToolContext
 PROMPT_CEILINGS = {"chat": 26_000, "chart": 19_000, "voice": 27_000}
 ENGINE_PROMPT_CEILING = 17_000
 ENGINE_PROMPT_WITHOUT_TOOLS_CEILING = 14_500
-TOOL_CEILINGS = {"chat": 65_000, "chart": 93_000, "voice": 82_500}
-CLAUDE_CODE_TOOLS_CEILING = 22_000
-CODEX_TOOLS_CEILING = 60_500
+TOOL_CEILINGS = {"chat": 68_000, "chart": 93_000, "voice": 82_500}
+CLAUDE_CODE_TOOLS_CEILING = 25_500
+CODEX_TOOLS_CEILING = 64_500
 
 
 @pytest.fixture

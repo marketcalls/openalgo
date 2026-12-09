@@ -302,6 +302,19 @@ def test_a_deferring_session_sends_the_core_tools_whole_and_the_rest_by_name(bri
         assert not any("_meta" in tool for tool in session.listing)
 
 
+def test_an_engine_turn_is_sent_the_tools_that_act_later_whole(bridge, switches):
+    from services.agent.engines.bridge_tools import ALWAYS_LOAD_META
+
+    later = {"routine_manage", "watch_price", "check_back"}
+    context = _context(user_id="trader", bot_id=None)
+    with bridge.open_session(context, defer_tools=True) as session:
+        marks = {tool["name"]: tool.get("_meta") for tool in session.listing}
+
+    assert later <= set(marks)
+    assert {name: marks[name] for name in later} == dict.fromkeys(later)
+    assert marks["watch_order"] == {ALWAYS_LOAD_META: False}
+
+
 def test_every_memory_tool_is_sent_whole_so_a_save_needs_no_lookup():
     from services.agent.engines.bridge_tools import ALWAYS_LOADED
     from services.agent.tools.memory import MemoryToolkit
@@ -319,7 +332,10 @@ def test_no_order_tool_is_listed_even_when_the_session_asked_for_trading(bridge,
     assert "place_order" in _agno_functions(context)
     with bridge.open_session(context) as session:
         assert not set(session.tool_names) & set(MUTATING_TOOLS)
-        assert all("order" not in name or name.startswith("get_") for name in session.tool_names)
+        assert all(
+            "order" not in name or name.startswith(("get_", "watch_"))
+            for name in session.tool_names
+        )
 
 
 def test_the_connectors_are_listed_without_the_action_that_asks_the_trader(

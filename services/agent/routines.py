@@ -27,6 +27,7 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 TOOLKIT = "routines"
+TOOL = "routine_manage"
 ORIGIN = "routine"
 NAME_CHARS = 80
 TASK_CHARS = 2000

@@ -1049,7 +1049,9 @@ window, which on these models is always.
 **How.** `bridge_tools.ALWAYS_LOADED` names the tools most trading questions
 call first: quotes, `show_instrument`, `search_symbols`, history, one
 indicator, positions, holdings, funds, the order book and `place_order`, and
-`read_sdk_guide`, which a request for a script reads first. With
+`read_sdk_guide`, which a request for a script reads first. It also names the
+memory tools and the tools that act later (`routine_manage`, `watch_price`,
+`check_back`), which a smaller model never looks up on its own. With
 `defer_tools`, the bridge's `tools/list` marks every other toolkit tool with
 `_meta: {"anthropic/alwaysLoad": false}`; extra tools, such as the Test's
 report tool, are always whole. Claude Code 2.1.337 honours the mark only on a

@@ -408,6 +408,33 @@ class TestTool:
         assert words == "Every morning read the SBIN news\nI hold SBIN"
         assert "ZZZPAGEWORD" not in words
 
+    def test_the_schema_a_model_reads_takes_the_schedules_the_tool_makes(self) -> None:
+        jsonschema = pytest.importorskip("jsonschema")
+        from services.agent.engines import bridge_tools
+
+        prepared = bridge_tools.prepare(tool().functions[routines.TOOL])
+        schema = prepared.to_dict()["parameters"]
+        quotes = {
+            "kind": "interval",
+            "at": "09:15",
+            "until": "15:30",
+            "every_minutes": schedules.MIN_EVERY,
+            "days": "12345",
+            "trading_days": True,
+        }
+        call = {"action": "create", "name": "RELIANCE quote", "task": "Send it", "schedule": quotes}
+
+        jsonschema.validate(call, schema)
+        jsonschema.validate({"action": "create", "event": {"on": "order_rejected"}}, schema)
+        every = schema["properties"]["schedule"]["properties"]["every_minutes"]
+        assert (every["minimum"], every["maximum"]) == (schedules.MIN_EVERY, schedules.MAX_EVERY)
+        with pytest.raises(jsonschema.ValidationError):
+            short = {**quotes, "every_minutes": schedules.MIN_EVERY - 1}
+            jsonschema.validate({**call, "schedule": short}, schema)
+
+        reply = tool().routine_manage(**call)
+        assert "Every 5 minutes from 09:15 to 15:30 IST, weekdays, on trading days" in reply
+
     def test_a_bad_schedule_makes_nothing_and_says_why(self) -> None:
         reply = tool().routine_manage(
             "create", name="x", task="y", schedule={"kind": "daily", "at": "noon"}

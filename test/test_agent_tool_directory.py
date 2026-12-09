@@ -21,6 +21,8 @@ from services.agent.tools import ToolContext
 
 pytest.importorskip("agno")
 
+LATER_TOOLS = ("routine_manage", "watch_price", "check_back")
+
 
 @pytest.fixture
 def store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
@@ -73,6 +75,14 @@ class TestListing:
         index = directed[tool_directory.DESCRIBE_TOOL].description or ""
         assert all(f"- {name}: " in index for name in behind)
         assert size(directed) < size(every) * 0.75
+
+    def test_the_tools_that_act_later_are_listed_whole(self):
+        directed = offered()
+        index = directed[tool_directory.DESCRIBE_TOOL].description or ""
+
+        for name in LATER_TOOLS:
+            assert name in directed, name
+            assert f"- {name}: " not in index, name
 
     def test_a_question_to_the_trader_is_listed_whole_so_the_turn_ends_with_it(self):
         from services.agent.tools.ask import ASK_TOOL

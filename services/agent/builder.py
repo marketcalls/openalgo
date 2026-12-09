@@ -1022,6 +1022,7 @@ def tool_prompt_sections(
         build_session_state(context),
         approvals=approvals,
         connectors=context.connectors,
+        toolkits=context.toolkits,
     )
 
 
@@ -1031,12 +1032,22 @@ def _tool_sections(
     *,
     approvals: bool = True,
     connectors: Collection[str] | None = None,
+    toolkits: Collection[str] | None = None,
 ) -> list[prompts.PromptSection]:
-    """The MCP section, then the web sources section, each only when its tools are offered.
+    """The acting-later, MCP and web sources sections, each only when its tools are offered.
 
     A section that cannot be built costs its own text, never the run.
     """
     sections: list[prompts.PromptSection] = []
+    if surface == agent_tools.SURFACE_CHAT:
+        try:
+            from services.agent.later_prompt import later_section
+
+            later = later_section(toolkits)
+            if later is not None:
+                sections.append(later)
+        except Exception:
+            logger.exception("The acting-later section could not be built; continuing without it")
     try:
         section = _mcp_section(surface, state, approvals=approvals, connectors=connectors)
         if section is not None:
@@ -1160,7 +1171,8 @@ def tool_factory(context: ToolContext) -> Callable[..., list[Any]]:
 
 
 #: The toolkits an engine is offered through the bridge: reads, drawing, the
-#: connectors and, only for a turn that can ask the trader, the order tools.
+#: connectors, the bot's memory, acting later and, only for a turn that can ask
+#: the trader, the order tools.
 ENGINE_TOOLKITS: frozenset[str] = frozenset(
     {
         "orders",
@@ -1175,6 +1187,9 @@ ENGINE_TOOLKITS: frozenset[str] = frozenset(
         "websearch",
         "mcp",
         "memory",
+        "check_back",
+        "routines",
+        "watch",
     }
 )
 
@@ -1295,7 +1310,9 @@ def build_agent(
     except Exception:
         logger.exception("The agent skills section could not be built; continuing without it")
 
-    tool_sections = _tool_sections(context.surface, state, connectors=context.connectors)
+    tool_sections = _tool_sections(
+        context.surface, state, connectors=context.connectors, toolkits=context.toolkits
+    )
 
     system_prompt = prompts.build_system_prompt(
         surface=context.surface,

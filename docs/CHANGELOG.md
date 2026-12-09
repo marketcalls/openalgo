@@ -8,6 +8,33 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: "every 5 minutes" makes a routine, on every model
+
+- **Asking for something later or again now reaches the right tool.** Asking
+  a bot to "get the RELIANCE quote every 1 minute" fetched one quote and a
+  day of one-minute candles: the model read "every 1 minute" as a candle
+  interval and never looked for the routine tool. Every chat is now told, in
+  a few lines that are always kept, that it can make a routine (once, daily,
+  or every 5 to 720 minutes between two times, on chosen days or only on
+  trading days, or on an order or position event), watch a price, or come
+  back to the chat at a time. A request to do something every few minutes is
+  read as a schedule unless you ask for candles.
+- **A schedule shorter than 5 minutes is explained, not swapped.** A routine
+  runs at most every 5 minutes. Asked for less, the bot says so and offers
+  every 5 minutes, and makes the routine only once you agree.
+- **Claude Code, Codex and other engines can make routines too.** An engine
+  chat was not offered the routine, price watch and check-back tools at all.
+  It now is, and they are sent whole, as they are to API models, so no lookup
+  stands between the request and the tool.
+- **The routine tool describes a schedule as one.** The model was told a
+  routine's schedule and event were objects whose every value had to be
+  empty, so a careful model could not see where the time, the interval or
+  the days went. They now list their fields, with the same limits the routine
+  checks.
+- **Not changed:** what a routine, a watch or a check-back does, and the limits
+  themselves. A routine's own run still makes no routines, watches or
+  check-backs.
+
 ### Zerodha: modifying an order to MARKET or SL-M is no longer refused
 
 - **A modify that makes an order MARKET or SL-M now reaches Kite.** Kite
