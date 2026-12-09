@@ -112,7 +112,8 @@ interface RouteReport {
   }
 }
 
-function main(): void {
+/** Every source-level count the static audit reads from frontend/src, per file, per route and in total. */
+export function runAudit() {
   const files = listSources(src)
     .map(srcPath)
     .filter((file) => !GENERATED.has(file))
@@ -239,12 +240,21 @@ function main(): void {
     routesReport: routeReports,
     filesReport: fileReports,
   }
-  const out = join(here, '..', 'reports')
-  if (!existsSync(out)) mkdirSync(out, { recursive: true })
-  writeFileSync(join(out, 'static-audit.json'), `${JSON.stringify(report, null, 2)}\n`)
-  process.stdout.write(
-    `${JSON.stringify({ files: report.files, routes: report.routes, totals: report.totals }, null, 2)}\n`
-  )
+  return report
 }
 
-main()
+export type StaticAudit = ReturnType<typeof runAudit>
+
+/** Writes static-audit.json into a folder, the suite's reports folder unless another is named. */
+export function writeAudit(out: string = join(here, '..', 'reports')): StaticAudit {
+  const report = runAudit()
+  if (!existsSync(out)) mkdirSync(out, { recursive: true })
+  writeFileSync(join(out, 'static-audit.json'), `${JSON.stringify(report, null, 2)}\n`)
+  return report
+}
+
+if (import.meta.main) {
+  const report = writeAudit(process.argv[2])
+  const { files, routes, totals } = report
+  process.stdout.write(`${JSON.stringify({ files, routes, totals }, null, 2)}\n`)
+}

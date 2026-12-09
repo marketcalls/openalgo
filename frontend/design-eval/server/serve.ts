@@ -78,7 +78,11 @@ export function startBuildServer(root: string = BUILD_ROOT): Promise<BuildServer
       resolveServer({
         origin: `http://127.0.0.1:${port}`,
         port,
-        close: () => new Promise((done) => server.close(() => done())),
+        close: () =>
+          new Promise((done) => {
+            server.close(() => done())
+            server.closeAllConnections()
+          }),
       })
     })
   })

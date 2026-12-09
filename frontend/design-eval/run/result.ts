@@ -1,0 +1,46 @@
+import type { RenderSamples } from '../measure/signature.ts'
+import type { Box } from '../measure/snapshot.ts'
+import type { Rule } from '../measure/standard.ts'
+import type { RenderSpec } from './plan.ts'
+
+/** One violation in one render, with every width it showed at. */
+export interface RenderViolation {
+  rule: Rule
+  sel: string
+  detail: string
+  box: Box
+  widths: number[]
+}
+
+export interface AxeFinding {
+  id: string
+  impact: string | null
+  help: string
+  nodes: number
+  targets: string[]
+}
+
+export interface VisualCheck {
+  baseline: string
+  status: 'compared' | 'written' | 'missing'
+  ratio?: number
+}
+
+/** What one render found: written per render by the spec, read by the aggregate step. */
+export interface RenderResult {
+  spec: RenderSpec
+  finalPath: string
+  redirected: boolean
+  boundary: boolean
+  measured: boolean
+  errors: string[]
+  unmocked: string[]
+  blocked: string[]
+  widths: { width: number; elements: number; truncatedAt?: number }[]
+  violations: RenderViolation[]
+  signatures: RenderSamples[]
+  axe: AxeFinding[]
+  visual?: VisualCheck
+  shots: string[]
+  ms: number
+}

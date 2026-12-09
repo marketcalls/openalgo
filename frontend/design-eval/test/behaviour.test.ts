@@ -99,9 +99,15 @@ describe('state.designed', () => {
   it('wants an indicator while loading and no zero in its place', () => {
     const blank = page([{ tag: 'main', text: 'Positions' }, { text: '₹0.00' }])
     expect(stateDesigned(input(blank), 'loading').map((item) => item.detail)).toEqual([
-      'loading: no skeleton or loading indicator',
+      'loading: no skeleton in the shape of the page',
       'loading: shows "₹0.00" for a value it does not have',
     ])
+    const spinner = page([
+      { tag: 'svg', s: { animationName: 'spin', animationIterationCount: 'infinite' } },
+    ])
+    expect(stateDesigned(input(spinner), 'loading')[0].detail).toBe(
+      'loading: a spinner where a skeleton of the page belongs'
+    )
     const skeleton = page([{ slot: 'skeleton', box: box(0, 0, 200, 20) }])
     expect(stateDesigned(input(skeleton), 'loading')).toHaveLength(0)
   })
