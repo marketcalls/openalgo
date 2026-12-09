@@ -387,9 +387,26 @@ serves it on a free loopback port and renders every route through Playwright
 OpenAlgo, no broker. Pages are laid out in pinned DejaVu faces, so a count
 means the same on Windows and on the Linux CI runner. Each element is charged
 to the React components that rendered it and their source files, read from
-the fiber React keeps on every DOM node. The rules themselves are pure
+the fiber React keeps on every DOM node; DOM a library builds outside React
+is charged to the component that hosts it. The rules themselves are pure
 functions in `frontend/design-eval/measure/` with their own unit tests
 (`npm run design:test`).
+
+Before a page is read, running animations are finished or held at their
+first frame, so a spinner is measured the same way on every run. Reduced
+motion is read twice: once with every data read held, so skeletons and
+spinners stay up, and once loaded. Chart internals are not measured: Plotly's
+and the openalgo-charts widget's (`.oac-widget`), which set their own text
+in the system UI font, so their layout differs by OS and a frontend change
+cannot fix it.
+
+Two runs of main on Windows gave the same gaps list. The same pass on Ubuntu
+24.04 (WSL, Chromium 1228, the same build) found 3558 gaps to Windows' 3557,
+none from the OS: one page read before its lazy chunk arrived from the slower
+WSL disk, and a toast still up during one focus walk (toasts are now left
+out of it). Raw violation counts still differ slightly by OS (for example
+`target.touch` 450 on Windows, 470 on Linux, from wrapped button labels),
+which is why the ratchets count gaps.
 
 ### Cases
 
@@ -455,8 +472,11 @@ DESIGN_EVAL_ONLY=positions npm run design:eval        # a few pages, from fronte
 ```
 
 CI runs it in the `design-eval` job on ubuntu-24.04 with Chromium and
-`fonts-dejavu-core`, and uploads the report. The judged review never runs in
-CI. The `design-loop` skill (`.claude/skills/design-loop/SKILL.md`) is the
+`fonts-dejavu-core`, and uploads the report. A full run takes about seven
+minutes on a 4-core machine. If the gaps list or the baseline ever has to be
+recorded again, record it from the CI report's `evidence/design/` folder, so
+it matches the machine that judges pull requests. The judged review never
+runs in CI. The `design-loop` skill (`.claude/skills/design-loop/SKILL.md`) is the
 fix loop that uses it.
 
 ## Release checklist

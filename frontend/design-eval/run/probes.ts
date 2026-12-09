@@ -23,6 +23,10 @@ export interface PageFocusLook {
 }
 
 export interface FocusRead {
+  /**
+   * The marker its unfocused look was recorded under. Null when there is none,
+   * and for a toast, which comes and goes on its own timer.
+   */
   id: string | null
   tag: string
   sel: string
@@ -122,7 +126,7 @@ export function readFocus(): FocusRead | null {
     parts.unshift(`${node.tagName.toLowerCase()}${id}${slot ? `[data-slot=${slot}]` : ''}`)
   }
   return {
-    id: el.getAttribute('data-design-eval-focus'),
+    id: el.closest('[data-sonner-toaster]') ? null : el.getAttribute('data-design-eval-focus'),
     tag: el.tagName.toLowerCase(),
     sel: parts.join(' > '),
     owners: (
