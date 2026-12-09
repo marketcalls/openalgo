@@ -98,7 +98,7 @@ class TestThresholds:
         assert failing(outcomes) == []
         known = [o for o in outcomes if o.kind == "known_failure"]
         assert [(o.subject, o.counted) for o in known] == [("b", False)]
-        assert failing(evaluate(suite(case("a", passed=False)), rule)) == [
+        assert failing(evaluate(suite(case("a", passed=False), case("b", passed=False)), rule)) == [
             "case a",
             "every case passes",
         ]
@@ -138,6 +138,40 @@ class TestThresholds:
         rule = rules(budget=[{"measurement": "p95", "max": 40, **REASON}])
         assert failing(evaluate(suite(), rule)) == ["p95"]
         assert failing(evaluate(suite(notes=["only: a"]), rule)) == []
+
+    @pytest.mark.parametrize(
+        ("raw", "subject"),
+        [
+            ({"gate": REASON}, "every case passes"),
+            ({"pass_rate": {"min": 0.5, **REASON}}, "cases passed"),
+            ({"known_failures": [{"id": "gone", "issue": "#12", **REASON}]}, "gone"),
+            ({"tolerance": [{"measurement": "x.rsi", "abs": 0.1, **REASON}]}, "x.rsi"),
+            ({"budget": [{"measurement": "p95", "max": 40, **REASON}]}, "p95"),
+            (
+                {
+                    "regression": [
+                        {"measurement": "p95", "max_percent": 10, "direction": "lower", **REASON}
+                    ]
+                },
+                "p95",
+            ),
+            ({"ratchet": [{"measurement": "violations", "target": 0, **REASON}]}, "violations"),
+        ],
+        ids=["gate", "pass_rate", "known_failure", "tolerance", "budget", "regression", "ratchet"],
+    )
+    def test_a_rule_that_finds_nothing_it_checks_fails_unless_cases_were_filtered(
+        self, raw, subject
+    ):
+        rule, before = rules(**raw), base(p95=10.0, violations=3.0)
+        assert failing(evaluate(suite(), rule, before)) == [subject]
+        assert failing(evaluate(suite(notes=["only: a"]), rule, before)) == []
+
+    def test_a_known_failure_whose_case_was_skipped_is_reported_without_failing(self):
+        rule = rules(known_failures=[{"id": "b", "issue": "#12", **REASON}])
+        skipped = CaseResult("b", False, skipped="needs a browser")
+        outcomes = evaluate(suite(case("a"), skipped), rule)
+        assert failing(outcomes) == []
+        assert [(o.subject, o.note) for o in outcomes] == [("b", "skipped: needs a browser")]
 
     def test_a_regression_applies_locally_on_the_baselines_own_machine_only(self):
         rule = rules(

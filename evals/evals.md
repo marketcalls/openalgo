@@ -114,11 +114,18 @@ Each suite has `evals/thresholds/<suite>.json`. Every entry carries a written
   every pull request on the first day.
 - **known_failures**: case ids, each with a reason and an issue link. They are
   reported without failing the run, and a known failure that starts passing
-  fails the run until it is removed from the list. A case for an open bug goes
-  here with its issue number until the bug is fixed.
+  fails the run until it is removed from the list, as does one whose case the
+  run no longer has. One whose case was skipped is reported only. A case for
+  an open bug goes here with its issue number until the bug is fixed.
 
 A `measurement` may be a glob (`*.p95`). A suite's own metrics are named as the
 suite names them; a case's are `<case id>.<name>`.
+
+A rule that finds nothing to check fails, whatever its kind: a gate or a pass
+rate with no case run, a known failure whose case is gone, or a tolerance,
+budget, regression or ratchet whose measurement the run did not make. A run
+filtered with `--only` or `--issue` is exempt, since it left cases out on
+purpose.
 
 `--repeat N` runs a suite's cases N times; repetition k is the k-th run of
 each case. Every suite is judged on every repetition: a budget, a tolerance, a
