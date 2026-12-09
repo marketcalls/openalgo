@@ -198,3 +198,29 @@ def test_script_inputs_are_unwrapped_from_the_tagged_default(tmp_path, monkeypat
     unknown, err = validate_config({"script_file": script, "script_inputs": {"nope": 1}})
     assert unknown is None
     assert "no setting called" in (err or "")
+
+
+def test_runtime_paths_are_anchored_to_the_repository():
+    """The files the page and the runner share must not depend on the process's
+    working directory.
+
+    They were relative, so a server started from another directory used a second
+    strategies folder: a saved configuration looked lost, and the runner started
+    by the page could not find its own script.
+    """
+    from pathlib import Path
+
+    from services import nifty_options_config, nifty_options_service, nifty_options_state
+
+    root = Path(__file__).resolve().parents[1]
+    expected = {
+        nifty_options_config.CONFIG_FILE: root / "strategies" / "nifty_options_config.json",
+        nifty_options_config.SCRIPTS_DIR: root / "strategies" / "openscript",
+        nifty_options_state.STATE_FILE: root / "strategies" / "nifty_options_state.json",
+        nifty_options_state.COMMAND_FILE: root / "strategies" / "nifty_options_commands.json",
+        nifty_options_service.LOGS_DIR: root / "log" / "strategies",
+        nifty_options_service.RUNNER_SCRIPT: root / "openscript_host" / "nifty_options_runner.py",
+    }
+    for actual, want in expected.items():
+        assert actual.is_absolute(), f"{actual} is relative and follows the working directory"
+        assert actual == want

@@ -21,8 +21,14 @@ import pytz
 
 IST = pytz.timezone("Asia/Kolkata")
 
-CONFIG_FILE = Path("strategies") / "nifty_options_config.json"
-SCRIPTS_DIR = Path("strategies") / "openscript"
+# Anchored to the repository, not to the process's working directory. A server
+# started from anywhere else used to read and write a different strategies
+# folder, so a saved strategy appeared to have vanished and a runner started by
+# the page could not find its script.
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+CONFIG_FILE = PROJECT_ROOT / "strategies" / "nifty_options_config.json"
+SCRIPTS_DIR = PROJECT_ROOT / "strategies" / "openscript"
 PROGRAM_SUFFIX = ".program.json"
 
 ALLOWED_INTERVALS = ("1s", "2s", "3s", "5s", "10s", "15s", "1m", "3m", "5m", "15m")

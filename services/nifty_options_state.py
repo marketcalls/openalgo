@@ -14,8 +14,14 @@ import pytz
 
 IST = pytz.timezone("Asia/Kolkata")
 
-STATE_FILE = Path("strategies") / "nifty_options_state.json"
-COMMAND_FILE = Path("strategies") / "nifty_options_commands.json"
+# Anchored to the repository for the same reason as the config paths: the state
+# and command files are written and read by the page and by the runner
+# subprocess, and both must agree on one location whatever the working
+# directory is.
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+STATE_FILE = PROJECT_ROOT / "strategies" / "nifty_options_state.json"
+COMMAND_FILE = PROJECT_ROOT / "strategies" / "nifty_options_commands.json"
 
 CMD_CLOSE = "close"
 CMD_SQUAREOFF = "squareoff"

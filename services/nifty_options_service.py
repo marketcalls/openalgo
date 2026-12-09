@@ -43,8 +43,12 @@ from utils.shutdown import register_shutdown_hook
 
 logger = get_logger(__name__)
 IST = pytz.timezone("Asia/Kolkata")
-LOGS_DIR = Path("log") / "strategies"
-RUNNER_SCRIPT = Path("openscript_host") / "nifty_options_runner.py"
+# Anchored to the repository: the runner is started by absolute path and writes
+# its log beside the deployed copy, never beside wherever the server was
+# started from.
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+LOGS_DIR = PROJECT_ROOT / "log" / "strategies"
+RUNNER_SCRIPT = PROJECT_ROOT / "openscript_host" / "nifty_options_runner.py"
 LOG_PREFIX = "nifty_two_options"
 
 PROCESS_LOCK = threading.RLock()
