@@ -28,6 +28,19 @@ import dotenv
 dotenv.load_dotenv = lambda *args, **kwargs: False
 dotenv.main.load_dotenv = dotenv.load_dotenv
 
+# Every port and bus address on a fresh loopback port of this session's own.
+#
+# A running OpenAlgo's websocket proxy binds the ZeroMQ bus on ZMQ_PORT and
+# every publisher connects to it. A test that stores or revokes a broker login
+# publishes CACHE_INVALIDATE_* for its user, and on the default port that
+# reaches a developer's running app and drops the cached session of any user
+# with the same name. HOST_SERVER and FLASK_PORT name the running app itself.
+# Set before the first app import, since most of these are read at import, and
+# inherited by every child process a test starts.
+from utils.isolated_ports import isolate  # noqa: E402
+
+isolate()
+
 # Bind ``openalgo`` to the installed SDK before pytest sets up the repository
 # root. The root carries an ``__init__.py``, so pytest imports it as a package
 # named ``openalgo`` during setup and puts its parent directory first on

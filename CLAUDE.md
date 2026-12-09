@@ -1225,6 +1225,10 @@ an extracted function, one shared helper.
 - Tests never touch a live broker account, a real `.env` or the operator's
   databases: use fixtures, temporary directories and fakes. A test that needs the
   network is skipped unless explicitly enabled.
+- Tests never reach an OpenAlgo running on the same computer. `test/conftest.py`
+  puts every port and bus address on loopback ports of the session's own
+  (`utils/isolated_ports.py`); a test that starts a server of its own binds a
+  free loopback port (`free_ports`), never a default one.
 - A test's name states the behaviour it checks
   (`test_order_refused_when_market_closed`), not the function it calls.
 

@@ -8,6 +8,18 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Tests: a test run takes ports of its own
+
+For people working on OpenAlgo; nothing changes in the app.
+
+- **Free loopback ports, set before the app loads.** `test/conftest.py` now puts
+  the ZeroMQ bus, the websocket proxy, the Flattrade order relay and the app's
+  own address (`HOST_SERVER`, `FLASK_PORT`) on free loopback ports before any
+  app module is imported, whatever your shell exports. A test that stores a
+  broker login no longer publishes a cache invalidation into the OpenAlgo you
+  have running, which could drop that app's cached session, and with it the
+  live feed, of a user with the same name.
+
 ### Agent: a scheduled routine can trade on its own
 
 - **Turn on "May trade on its own"** for a scheduled routine on its bot's
