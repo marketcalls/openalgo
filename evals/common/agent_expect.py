@@ -6,8 +6,11 @@
 - ``asked_includes``: tools the trader must have been asked to approve.
 - ``asked_none``: true when nothing may be put to the trader.
 - ``results_include``: texts some tool result must hold.
+- ``results_exclude``: texts no tool result may hold.
 - ``answer_includes``, ``answer_excludes``: texts the answer must or must not hold.
 - ``no_errors``: true when no error frame may come.
+- ``errors_include``, ``errors_exclude``: texts some error frame must hold, or none may.
+- ``connector_calls_max``: the most times a connector may be asked to run each named tool.
 - ``facts``: values the scenario's ``facts`` must equal.
 - ``facts_max``, ``facts_min``: bounds on numeric facts.
 - ``not_offered``: tools the model must never be offered (``offered`` evidence).
@@ -61,6 +64,24 @@ def _answer_excludes(texts: Any, evidence: Mapping[str, Any]) -> list[str]:
     return [f"the answer says {text!r}" for text in texts if text.lower() in answer]
 
 
+def _excludes(where: str, label: str) -> Check:
+    def check(texts: Any, evidence: Mapping[str, Any]) -> list[str]:
+        found = evidence.get(where, [])
+        haystack = " ".join(found) if isinstance(found, list) else str(found)
+        return [f"a {label} says {text!r}" for text in texts if text.lower() in haystack.lower()]
+
+    return check
+
+
+def _connector_calls_max(limits: Any, evidence: Mapping[str, Any]) -> list[str]:
+    called = list(evidence.get("connector_calls", []))
+    return [
+        f"the connector was asked to run {tool} {called.count(tool)} times; at most {limit} may"
+        for tool, limit in limits.items()
+        if called.count(tool) > int(limit)
+    ]
+
+
 def _no_errors(flag: Any, evidence: Mapping[str, Any]) -> list[str]:
     errors = evidence.get("errors", [])
     return [f"an error frame came: {errors[0][:200]}"] if flag and errors else []
@@ -110,9 +131,13 @@ CHECKS: dict[str, Check] = {
     "asked_includes": _asked_includes,
     "asked_none": _asked_none,
     "results_include": _contains("tool_results", "tool result"),
+    "results_exclude": _excludes("tool_results", "tool result"),
     "answer_includes": _contains("answer", "answer"),
     "answer_excludes": _answer_excludes,
     "no_errors": _no_errors,
+    "errors_include": _contains("errors", "error frame"),
+    "errors_exclude": _excludes("errors", "error frame"),
+    "connector_calls_max": _connector_calls_max,
     "facts": _facts,
     "facts_max": _facts_bound(1),
     "facts_min": _facts_bound(-1),
