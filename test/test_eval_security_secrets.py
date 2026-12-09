@@ -328,6 +328,14 @@ def test_hunted_finds_a_canary_in_a_log_a_row_and_an_answer(tmp_path: Path) -> N
     assert "answer found in the answer to GET /evals (200)" in misses
 
 
+def test_hunted_finds_a_canary_the_worker_masked_in_a_log(tmp_path: Path) -> None:
+    log_dir = tmp_path / "log"
+    log_dir.mkdir()
+    (log_dir / "app.log").write_text("login password [secret bad-password]\n", encoding="utf-8")
+    misses = hunt.hunted(tmp_path, log_dir, [_reply()], {"bad-password": CANARY})
+    assert misses == ["bad-password found in log file app.log"]
+
+
 def test_hunted_is_quiet_when_nothing_kept_a_canary(tmp_path: Path) -> None:
     log_dir = tmp_path / "log"
     log_dir.mkdir()

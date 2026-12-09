@@ -210,7 +210,9 @@ def redaction_cases(ctx: SuiteContext, data: Mapping[str, Any]) -> list[CaseResu
     wanted_misses = [m for m in data["known_misses"] if ctx.wants(m["case"], m.get("issues", []))]
     if not ctx.wants(REDACTION_CASE, BROKER_ISSUES) and not wanted_misses:
         return []
-    value = ctx.secret("redaction-canary", canary())
+    # Never registered with ctx.secret: the eval worker masks a registered secret in every log
+    # record before the app's own redaction runs, which would hide each miss this case measures.
+    value = canary()
     started = time.monotonic()
     leaks, handlers = redaction_leaks(data, value)
     pairs = field_pairs(data["fields"], list(data["forms"])) + composite_pairs(

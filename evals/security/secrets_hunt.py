@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from evals.common.context import SuiteContext
-from evals.common.redact import find
+from evals.common.redact import Found, find, marker
 from evals.common.results import CaseResult
 from evals.security.app_world import PASSWORD, SAMPLE_ENV, USER
 from evals.security.secrets_common import (
@@ -218,7 +218,20 @@ def hunted(
     return [
         f"{hit.secret} found in {hit.where}"
         for where, text in places
-        for hit in find(text, wanted, where)
+        for hit in canaries_in(text, wanted, where)
+    ]
+
+
+def canaries_in(text: str, wanted: Mapping[str, str], where: str) -> list[Found]:
+    """Each canary in ``text``, as written or as the marker the eval worker logs in its place.
+
+    The worker masks every registered secret in a log record before any handler
+    writes it, so a canary that reached a log file shows there as its marker.
+    """
+    hits = find(text, wanted, where)
+    seen = {hit.secret for hit in hits}
+    return hits + [
+        Found(name, where) for name in wanted if name not in seen and marker(name) in text
     ]
 
 

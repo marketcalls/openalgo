@@ -446,6 +446,13 @@ broker call through the shared HTTP client is answered 503 by a stand-in, and
 the WhatsApp client, whose network code is native and out of the guard's
 sight, cannot be imported, so `nothing-left-the-machine` holds.
 
+The eval worker masks every registered secret, and anything shaped like a
+Bearer token, in each log record before a handler sees it. So the redaction
+cases log a canary that is never registered, and the app's own filter is what
+they judge; the hunt counts a canary's mask (`[secret <name>]`) in a log file
+as the canary itself. A plain `Authorization: Bearer <token>` line is masked
+by the worker whatever the app does, so its redaction is not judged here.
+
 ## Area: login
 
 Intended targets:
