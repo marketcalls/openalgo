@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from evals.common.context import SuiteContext
-from evals.common.results import CaseResult, Measurement, SuiteResult
+from evals.common.results import CaseResult, Measurement, SuiteResult, Total
 from evals.common.world import NetworkGuard, prepare
 from evals.security.app_world import AppWorld
 
@@ -75,23 +75,28 @@ def _run(ctx: SuiteContext, sources: Sequence[CaseSource]) -> SuiteResult:
         ctx.suite,
         ctx.area,
         ctx.tier,
-        cases=cases,
-        metrics=_group_counts(cases),
+        cases=_marked_by_class(cases),
+        totals=_class_totals(cases),
         seconds=round(time.monotonic() - started, 2),
     )
 
 
-def _group_counts(cases: Sequence[CaseResult]) -> list[Measurement]:
-    """How many cases of each bug class failed, as ``failing.<class>``."""
+def _failing_name(group: str) -> str:
+    return f"failing.{group}"
+
+
+def _marked_by_class(cases: list[CaseResult]) -> list[CaseResult]:
+    """Each failing case measured 1 under ``failing.<its bug class>``, for the class totals."""
+    for case in cases:
+        if case.group and not case.passed and case.skipped is None:
+            case.measurements.append(Measurement(_failing_name(case.group), 1.0, "cases"))
+    return cases
+
+
+def _class_totals(cases: Sequence[CaseResult]) -> list[Total]:
+    """How many cases of each bug class failed, as ``failing.<class>``; a class with none reports nothing."""
     groups = sorted({case.group for case in cases if case.group})
-    return [
-        Measurement(
-            f"failing.{group}",
-            float(sum(1 for c in cases if c.group == group and not c.passed and c.skipped is None)),
-            "cases",
-        )
-        for group in groups
-    ]
+    return [Total(_failing_name(g), _failing_name(g), "sum", "cases") for g in groups]
 
 
 def security_sources() -> list[CaseSource]:
