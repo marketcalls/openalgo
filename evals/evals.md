@@ -185,8 +185,12 @@ have a structural guard, an eval, or neither.
   data, not code.
 - **Secure.** An eval never reaches the network or the operator's data. Each
   suite runs in a scratch world (`evals/common/world.py`): its databases, logs
-  and vault in a temporary folder, a pepper of its own, `.env` unread, and the
-  network closed to everything but loopback. A credential is read from an
+  and vault in a temporary folder, a pepper of its own, `.env` unread, every
+  port and bus address (the ZeroMQ bus, the websocket proxy, the app's own
+  address) on a fresh loopback port of its own, and the network closed to
+  everything but loopback. A run therefore publishes nothing onto, and calls
+  nothing of, an OpenAlgo running on the same computer, and its child
+  processes inherit the same ports. A credential is read from an
   environment variable name with `ctx.credential(name)` and is never logged or
   written. Canaries are generated per run. Every report and evidence file is
   scrubbed of registered secrets before it is written.
@@ -203,7 +207,7 @@ have a structural guard, an eval, or neither.
 |---|---|
 | `results.py` | `CaseResult`, `SuiteResult` and `Measurement`: verdicts, measurements with units, evidence, artifacts and issues |
 | `context.py` | `SuiteContext`: the scratch folder, the case filter, options, credentials by name, evidence files |
-| `world.py` | `prepare(root)`: the scratch world and the closed network |
+| `world.py` | `prepare(root)`: the scratch world, its own loopback ports and the closed network |
 | `app.py` | `blueprint_app`, `signed_in_client` and `served`: a Flask test client, or real HTTP on a free port |
 | `market.py` | the fixed market: seeded candles, quotes, an account and option chains, with the answer key |
 | `scripted.py` | a scripted OpenAI-compatible model on loopback |

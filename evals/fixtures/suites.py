@@ -7,9 +7,81 @@ own ``test`` package ``test.<module>`` names the standard library's.
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
+import time
+
 from evals.common.context import SuiteContext
-from evals.common.results import SuiteResult
+from evals.common.results import CaseResult, SuiteResult
+from utils.isolated_ports import CLEARED, DEFAULT_PORTS, HOST_VARIABLES
+
+ADDRESS_VARIABLES: tuple[str, ...] = (
+    *DEFAULT_PORTS,
+    *HOST_VARIABLES,
+    "HOST_SERVER",
+    "OPENALGO_HOST",
+    "WEBSOCKET_URL",
+    *CLEARED,
+)
+_HEARD_WITHIN_S = 5.0
+_PRINT_ADDRESSES = (
+    "import json, os, sys; print(json.dumps({n: os.environ.get(n) for n in sys.argv[1:]}))"
+)
+
+
+def _result(ctx: SuiteContext, cases: list[CaseResult]) -> SuiteResult:
+    return SuiteResult(ctx.suite, ctx.area, ctx.tier, cases=cases)
 
 
 def raising_suite(ctx: SuiteContext) -> SuiteResult:
     raise RuntimeError("the fixture broke")
+
+
+def addresses_suite(ctx: SuiteContext) -> SuiteResult:
+    """Reports every port and bus address its world set, as it and a child process it starts see them."""
+    child = subprocess.run(
+        [sys.executable, "-c", _PRINT_ADDRESSES, *ADDRESS_VARIABLES],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    seen = {
+        "worker": {name: os.environ.get(name) for name in ADDRESS_VARIABLES},
+        "child": json.loads(child.stdout),
+    }
+    return _result(ctx, [CaseResult("addresses", True, evidence=json.dumps(seen))])
+
+
+def publishing_suite(ctx: SuiteContext) -> SuiteResult:
+    """Publishes cache invalidations from its world, as storing a broker login does.
+
+    It keeps publishing until a subscriber on the world's own bus hears one,
+    so a test that hears nothing elsewhere knows the publishes went out.
+    """
+    import zmq
+
+    from database.cache_invalidation import publish_auth_cache_invalidation
+
+    port = int(os.environ["ZMQ_PORT"])
+    context = zmq.Context()
+    own_bus = context.socket(zmq.SUB)
+    own_bus.setsockopt(zmq.LINGER, 0)
+    own_bus.setsockopt(zmq.SUBSCRIBE, b"CACHE_INVALIDATE")
+    heard, deadline = False, time.monotonic() + _HEARD_WITHIN_S
+    try:
+        own_bus.bind(f"tcp://127.0.0.1:{port}")
+        bound = True
+    except zmq.ZMQError:
+        bound = False
+    try:
+        while not heard and time.monotonic() < deadline:
+            publish_auth_cache_invalidation("eval-fixture-user")
+            heard = own_bus.poll(100) != 0
+    finally:
+        own_bus.close()
+        context.term()
+    evidence = json.dumps({"zmq_port": port, "bound": bound})
+    return _result(ctx, [CaseResult("heard-on-its-own-bus", heard, evidence=evidence)])

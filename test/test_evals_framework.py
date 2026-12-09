@@ -377,7 +377,7 @@ def _stdlib_test_package(tmp_path) -> Path:
     return folder
 
 
-def _start_worker(tmp_path, entry, tier="hermetic") -> subprocess.Popen:
+def _start_worker(tmp_path, entry, tier="hermetic", *, env=None) -> subprocess.Popen:
     """Start one suite in a worker process, on a Python whose ``test`` is the standard library's."""
     spec = {
         "suite": "demo",
@@ -392,6 +392,7 @@ def _start_worker(tmp_path, entry, tier="hermetic") -> subprocess.Popen:
     (tmp_path / "spec.json").write_text(json.dumps(spec), encoding="utf-8")
     child_env = {k: v for k, v in os.environ.items() if k != "OPENALGO_EVAL_LIVE"}
     child_env["PYTHONPATH"] = str(_stdlib_test_package(tmp_path))
+    child_env.update(env or {})
     with (tmp_path / "worker-output.txt").open("wb") as output:
         return subprocess.Popen(
             [sys.executable, "-m", "evals.common.worker", str(tmp_path / "spec.json")],
@@ -423,6 +424,95 @@ class TestWorker:
         result = _worker(tmp_path, f"{FIXTURES}:raising_suite", tier="live")
         assert result["skipped"].startswith("set OPENALGO_EVAL_LIVE=1")
         assert result["error"] is None
+
+
+ADDRESS_DEFAULTS = {
+    "ZMQ_PORT": "5555",
+    "WEBSOCKET_PORT": "8765",
+    "FLATTRADE_ORDER_RELAY_PORT": "5655",
+    "FLASK_PORT": "5000",
+    "ZMQ_HOST": "0.0.0.0",
+    "WEBSOCKET_HOST": "0.0.0.0",
+    "FLASK_HOST_IP": "0.0.0.0",
+    "HOST_SERVER": "http://127.0.0.1:5000",
+    "OPENALGO_HOST": "http://127.0.0.1:5000",
+    "WEBSOCKET_URL": "ws://127.0.0.1:8765",
+    "MCP_LOOPBACK_URL": "http://127.0.0.1:5000",
+}
+PORT_NAMES = ("ZMQ_PORT", "WEBSOCKET_PORT", "FLATTRADE_ORDER_RELAY_PORT", "FLASK_PORT")
+
+
+@pytest.fixture
+def restored_environ():
+    saved = dict(os.environ)
+    yield
+    os.environ.clear()
+    os.environ.update(saved)
+
+
+class TestPortIsolation:
+    def test_a_world_and_its_children_use_fresh_loopback_ports_whatever_it_inherited(
+        self, tmp_path
+    ):
+        result = _worker(tmp_path, f"{FIXTURES}:addresses_suite", env=ADDRESS_DEFAULTS)
+        assert result["error"] is None, result["error"]
+        seen = json.loads(result["cases"][0]["evidence"])
+        world = seen["worker"]
+        assert seen["child"] == world
+        ports = [int(world[name]) for name in PORT_NAMES]
+        assert len(set(ports)) == len(PORT_NAMES)
+        assert not set(ports) & {5555, 8765, 5655, 5000}
+        assert world["ZMQ_HOST"] == world["WEBSOCKET_HOST"] == world["FLASK_HOST_IP"] == "127.0.0.1"
+        assert (
+            world["HOST_SERVER"]
+            == world["OPENALGO_HOST"]
+            == f"http://127.0.0.1:{world['FLASK_PORT']}"
+        )
+        assert world["WEBSOCKET_URL"] == f"ws://127.0.0.1:{world['WEBSOCKET_PORT']}"
+        assert world["MCP_LOOPBACK_URL"] is None
+
+    def test_two_worlds_never_share_a_port(self, tmp_path, restored_environ):
+        from evals.common.world import scratch_environment
+
+        first = scratch_environment(tmp_path / "a")
+        second = scratch_environment(tmp_path / "b")
+        first_ports = {first[name] for name in PORT_NAMES}
+        second_ports = {second[name] for name in PORT_NAMES}
+        assert len(first_ports) == len(second_ports) == len(PORT_NAMES)
+        assert not first_ports & second_ports
+        assert {name: os.environ[name] for name in PORT_NAMES} == {
+            name: second[name] for name in PORT_NAMES
+        }
+
+    def test_a_publish_from_a_world_never_reaches_the_bus_its_environment_named(self, tmp_path):
+        import zmq
+
+        from utils.isolated_ports import free_ports
+
+        (live_port,) = free_ports(1)
+        context = zmq.Context()
+        live_bus = context.socket(zmq.SUB)
+        live_bus.setsockopt(zmq.LINGER, 0)
+        live_bus.setsockopt(zmq.SUBSCRIBE, b"")
+        live_bus.bind(f"tcp://127.0.0.1:{live_port}")
+        stray = []
+        try:
+            worker = _start_worker(
+                tmp_path,
+                f"{FIXTURES}:publishing_suite",
+                env={"ZMQ_HOST": "127.0.0.1", "ZMQ_PORT": str(live_port)},
+            )
+            while worker.poll() is None or live_bus.poll(200):
+                if live_bus.poll(100):
+                    stray.append(live_bus.recv_multipart())
+            result = _result_of(tmp_path, worker)
+        finally:
+            live_bus.close()
+            context.term()
+        assert stray == [], "a publish from the world reached the bus its environment named"
+        (heard,) = result["cases"]
+        assert heard["passed"], f"the world's own bus heard nothing: {heard['evidence']}"
+        assert json.loads(heard["evidence"])["zmq_port"] != live_port
 
 
 def test_the_runner_runs_the_trading_suite_and_writes_a_passing_scorecard(tmp_path):
