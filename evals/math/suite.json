@@ -1,0 +1,20 @@
+{
+  "suites": [
+    {
+      "name": "math-orders",
+      "area": "math",
+      "tier": "hermetic",
+      "entry": "evals.math.orders:run",
+      "timeout_s": 300,
+      "why": "The arithmetic that sizes or prices an order is right: tick rounding, the market price protection band, and lots to units."
+    },
+    {
+      "name": "math-options",
+      "area": "math",
+      "tier": "hermetic",
+      "entry": "evals.math.options:run",
+      "timeout_s": 300,
+      "why": "Server Black-76 IV and Greeks, put-call parity and every option analytic match a 60-digit reference on a fixed chain."
+    }
+  ]
+}

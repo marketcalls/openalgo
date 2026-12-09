@@ -947,6 +947,336 @@
     "maxLoss": -1770.000000000001,
     "probabilityOfProfit": 0.2765268315682465
    }
+  },
+  {
+   "id": "batman_strategy",
+   "legs": [
+    {
+     "side": "BUY",
+     "optionType": "CE",
+     "strikeOffset": 10,
+     "strike": 24500.0,
+     "lots": 1,
+     "premium": 42.55
+    },
+    {
+     "side": "SELL",
+     "optionType": "CE",
+     "strikeOffset": 15,
+     "strike": 24750.0,
+     "lots": 2,
+     "premium": 15.5
+    },
+    {
+     "side": "BUY",
+     "optionType": "PE",
+     "strikeOffset": -10,
+     "strike": 23500.0,
+     "lots": 1,
+     "premium": 40.05
+    },
+    {
+     "side": "SELL",
+     "optionType": "PE",
+     "strikeOffset": -15,
+     "strike": 23250.0,
+     "lots": 2,
+     "premium": 13.45
+    }
+   ],
+   "expected": {
+    "breakevens": [
+     23024.7,
+     23475.3,
+     24524.7,
+     24975.3
+    ],
+    "maxProfit": 16897.5,
+    "maxLoss": "-inf",
+    "probabilityOfProfit": 0.2421078874997919
+   }
+  },
+  {
+   "id": "double_fly",
+   "legs": [
+    {
+     "side": "SELL",
+     "optionType": "CE",
+     "strikeOffset": -8,
+     "strike": 23600.0,
+     "lots": 1,
+     "premium": 458.5
+    },
+    {
+     "side": "BUY",
+     "optionType": "CE",
+     "strikeOffset": -4,
+     "strike": 23800.0,
+     "lots": 1,
+     "premium": 313.9
+    },
+    {
+     "side": "SELL",
+     "optionType": "CE",
+     "strikeOffset": 8,
+     "strike": 24400.0,
+     "lots": 1,
+     "premium": 60.9
+    },
+    {
+     "side": "BUY",
+     "optionType": "CE",
+     "strikeOffset": 12,
+     "strike": 24600.0,
+     "lots": 1,
+     "premium": 29.0
+    },
+    {
+     "side": "BUY",
+     "optionType": "PE",
+     "strikeOffset": -12,
+     "strike": 23400.0,
+     "lots": 1,
+     "premium": 26.55
+    },
+    {
+     "side": "SELL",
+     "optionType": "PE",
+     "strikeOffset": -8,
+     "strike": 23600.0,
+     "lots": 1,
+     "premium": 58.5
+    },
+    {
+     "side": "BUY",
+     "optionType": "PE",
+     "strikeOffset": 4,
+     "strike": 24200.0,
+     "lots": 1,
+     "premium": 315.45
+    },
+    {
+     "side": "SELL",
+     "optionType": "PE",
+     "strikeOffset": 8,
+     "strike": 24400.0,
+     "lots": 1,
+     "premium": 460.9
+    }
+   ],
+   "expected": {
+    "breakevens": [
+     23446.1,
+     23753.9,
+     24246.1,
+     24553.9
+    ],
+    "maxProfit": 11542.5,
+    "maxLoss": -3457.500000000001,
+    "probabilityOfProfit": 0.3550906554269581
+   }
+  },
+  {
+   "id": "short_iron_condor",
+   "legs": [
+    {
+     "side": "SELL",
+     "optionType": "PE",
+     "strikeOffset": -4,
+     "strike": 23800.0,
+     "lots": 1,
+     "premium": 113.9
+    },
+    {
+     "side": "BUY",
+     "optionType": "PE",
+     "strikeOffset": -2,
+     "strike": 23900.0,
+     "lots": 1,
+     "premium": 152.45
+    },
+    {
+     "side": "BUY",
+     "optionType": "CE",
+     "strikeOffset": 2,
+     "strike": 24100.0,
+     "lots": 1,
+     "premium": 153.3
+    },
+    {
+     "side": "SELL",
+     "optionType": "CE",
+     "strikeOffset": 4,
+     "strike": 24200.0,
+     "lots": 1,
+     "premium": 115.45
+    }
+   ],
+   "expected": {
+    "breakevens": [
+     23823.6,
+     24176.4
+    ],
+    "maxProfit": 1770.000000000001,
+    "maxLoss": -5730.0,
+    "probabilityOfProfit": 0.7234731684317535
+   }
+  },
+  {
+   "id": "double_condor",
+   "legs": [
+    {
+     "side": "BUY",
+     "optionType": "PE",
+     "strikeOffset": -5,
+     "strike": 23750.0,
+     "lots": 1,
+     "premium": 97.45
+    },
+    {
+     "side": "SELL",
+     "optionType": "PE",
+     "strikeOffset": -4,
+     "strike": 23800.0,
+     "lots": 1,
+     "premium": 113.9
+    },
+    {
+     "side": "SELL",
+     "optionType": "PE",
+     "strikeOffset": -2,
+     "strike": 23900.0,
+     "lots": 1,
+     "premium": 152.45
+    },
+    {
+     "side": "BUY",
+     "optionType": "PE",
+     "strikeOffset": -1,
+     "strike": 23950.0,
+     "lots": 1,
+     "premium": 174.7
+    },
+    {
+     "side": "BUY",
+     "optionType": "CE",
+     "strikeOffset": 1,
+     "strike": 24050.0,
+     "lots": 1,
+     "premium": 175.1
+    },
+    {
+     "side": "SELL",
+     "optionType": "CE",
+     "strikeOffset": 2,
+     "strike": 24100.0,
+     "lots": 1,
+     "premium": 153.3
+    },
+    {
+     "side": "SELL",
+     "optionType": "CE",
+     "strikeOffset": 4,
+     "strike": 24200.0,
+     "lots": 1,
+     "premium": 115.45
+    },
+    {
+     "side": "BUY",
+     "optionType": "CE",
+     "strikeOffset": 5,
+     "strike": 24250.0,
+     "lots": 1,
+     "premium": 99.3
+    }
+   ],
+   "expected": {
+    "breakevens": [
+     23761.45,
+     23938.55,
+     24061.45,
+     24238.55
+    ],
+    "maxProfit": 2891.2500000000014,
+    "maxLoss": -858.75,
+    "probabilityOfProfit": 0.26960726752566416
+   }
+  },
+  {
+   "id": "call_butterfly",
+   "legs": [
+    {
+     "side": "BUY",
+     "optionType": "CE",
+     "strikeOffset": -2,
+     "strike": 23900.0,
+     "lots": 1,
+     "premium": 252.45
+    },
+    {
+     "side": "SELL",
+     "optionType": "CE",
+     "strikeOffset": 0,
+     "strike": 24000.0,
+     "lots": 2,
+     "premium": 198.9
+    },
+    {
+     "side": "BUY",
+     "optionType": "CE",
+     "strikeOffset": 2,
+     "strike": 24100.0,
+     "lots": 1,
+     "premium": 153.3
+    }
+   ],
+   "expected": {
+    "breakevens": [
+     23907.95,
+     24092.05
+    ],
+    "maxProfit": 6903.75,
+    "maxLoss": -596.25,
+    "probabilityOfProfit": 0.1464796486962554
+   }
+  },
+  {
+   "id": "put_butterfly",
+   "legs": [
+    {
+     "side": "BUY",
+     "optionType": "PE",
+     "strikeOffset": 2,
+     "strike": 24100.0,
+     "lots": 1,
+     "premium": 253.3
+    },
+    {
+     "side": "SELL",
+     "optionType": "PE",
+     "strikeOffset": 0,
+     "strike": 24000.0,
+     "lots": 2,
+     "premium": 198.9
+    },
+    {
+     "side": "BUY",
+     "optionType": "PE",
+     "strikeOffset": -2,
+     "strike": 23900.0,
+     "lots": 1,
+     "premium": 152.45
+    }
+   ],
+   "expected": {
+    "breakevens": [
+     23907.95,
+     24092.05
+    ],
+    "maxProfit": 6903.75,
+    "maxLoss": -596.2500000000009,
+    "probabilityOfProfit": 0.1464796486962554
+   }
   }
  ]
 }

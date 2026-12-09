@@ -85,7 +85,45 @@ TEMPLATES: dict[str, tuple[tuple[str, str, int, int], ...]] = {
         ("SELL", "CE", 2, 1),
         ("BUY", "CE", 4, 1),
     ),
+    "batman_strategy": (
+        ("BUY", "CE", 10, 1),
+        ("SELL", "CE", 15, 2),
+        ("BUY", "PE", -10, 1),
+        ("SELL", "PE", -15, 2),
+    ),
+    "double_fly": (
+        ("SELL", "CE", -8, 1),
+        ("BUY", "CE", -4, 1),
+        ("SELL", "CE", 8, 1),
+        ("BUY", "CE", 12, 1),
+        ("BUY", "PE", -12, 1),
+        ("SELL", "PE", -8, 1),
+        ("BUY", "PE", 4, 1),
+        ("SELL", "PE", 8, 1),
+    ),
+    "short_iron_condor": (
+        ("SELL", "PE", -4, 1),
+        ("BUY", "PE", -2, 1),
+        ("BUY", "CE", 2, 1),
+        ("SELL", "CE", 4, 1),
+    ),
+    "double_condor": (
+        ("BUY", "PE", -5, 1),
+        ("SELL", "PE", -4, 1),
+        ("SELL", "PE", -2, 1),
+        ("BUY", "PE", -1, 1),
+        ("BUY", "CE", 1, 1),
+        ("SELL", "CE", 2, 1),
+        ("SELL", "CE", 4, 1),
+        ("BUY", "CE", 5, 1),
+    ),
+    "call_butterfly": (("BUY", "CE", -2, 1), ("SELL", "CE", 0, 2), ("BUY", "CE", 2, 1)),
+    "put_butterfly": (("BUY", "PE", 2, 1), ("SELL", "PE", 0, 2), ("BUY", "PE", -2, 1)),
 }
+
+#: Templates whose legs span two expiries: their value at the near expiry depends
+#: on a far leg's model price, so they have no first-principles expiry payoff.
+MULTI_EXPIRY: tuple[str, ...] = ("call_calendar", "put_calendar", "diagonal_calendar")
 
 
 @dataclass(frozen=True)
@@ -97,7 +135,11 @@ class Leg:
     premium: float
 
     def value_at(self, spot: float) -> float:
-        intrinsic = max(spot - self.strike, 0.0) if self.option_type == "CE" else max(self.strike - spot, 0.0)
+        intrinsic = (
+            max(spot - self.strike, 0.0)
+            if self.option_type == "CE"
+            else max(self.strike - spot, 0.0)
+        )
         sign = 1.0 if self.side == "BUY" else -1.0
         return sign * self.lots * LOT * (intrinsic - self.premium)
 

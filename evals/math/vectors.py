@@ -9,9 +9,10 @@ run, so a table edited by hand or a reference that changed fails at once.
 from __future__ import annotations
 
 import json
+import random
 from typing import Any
 
-from evals.math import reference
+from evals.math import chain, fills, indicators_data, orders_data, portfolio_data, reference
 from evals.math.cases import DATA
 from evals.math.strategies import template_table
 
@@ -35,9 +36,9 @@ BLACK76_INPUTS: tuple[tuple[str, str, float, float, int, float, float, str], ...
     ("rate-negative-put", "p", 24000.0, 23800.0, 60 * 1440, -0.5, 0.15, "rate"),
     ("iv-low-bound", "c", 24000.0, 24000.0, 30 * 1440, 0.0, 0.01, "bounds"),
     ("iv-high-bound", "c", 24000.0, 25200.0, 7 * 1440, 0.0, 2.5, "bounds"),
-    ("iv-above-frontend-bracket", "c", 24000.0, 26400.0, 2 * 1440, 0.0, 6.0, "bounds"),
+    ("iv-above-500-percent", "c", 24000.0, 26400.0, 2 * 1440, 0.0, 6.0, "bounds"),
     ("expiry-day-30-minutes", "c", 24000.0, 24000.0, 30, 0.0, 0.15, "expiry-day"),
-    ("expiry-day-10-minutes", "p", 24000.0, 24050.0, 10, 0.0, 0.15, "expiry-day"),
+    ("expiry-day-10-minutes", "p", 24000.0, 24020.0, 10, 0.0, 0.15, "expiry-day"),
     ("haug-black76", "c", 19.0, 19.0, int(0.75 * MINUTES_PER_YEAR), 10.0, 0.28, "core"),
 )
 
@@ -88,6 +89,43 @@ def black76_table() -> list[dict[str, Any]]:
     return rows
 
 
+PARITY_SEED = 1913
+PARITY_POINTS = 60
+
+
+def parity_table() -> list[dict[str, Any]]:
+    """Call and put priced on one forward, strike, time, rate and volatility, drawn from a seeded grid."""
+    rng = random.Random(PARITY_SEED)
+    rows = []
+    for index in range(PARITY_POINTS):
+        forward = rng.choice((95.0, 1800.0, 24000.0, 52000.0))
+        strike = round(forward * rng.uniform(0.85, 1.15) / 5) * 5 or 5.0
+        minutes = rng.choice((90, 1440, 7 * 1440, 30 * 1440, 90 * 1440, 365 * 1440))
+        rate_pct = rng.choice((0.0, 0.0, 6.5, -0.5))
+        sigma = round(rng.uniform(0.08, 0.9), 4)
+        years = minutes / MINUTES_PER_YEAR
+        call = reference.black76(
+            reference.Option("c", forward, strike, years, rate_pct / 100, sigma)
+        )
+        put = reference.black76(
+            reference.Option("p", forward, strike, years, rate_pct / 100, sigma)
+        )
+        rows.append(
+            {
+                "id": f"parity-{index:02d}",
+                "forward": forward,
+                "strike": float(strike),
+                "minutes": minutes,
+                "rate_pct": rate_pct,
+                "sigma": sigma,
+                "call": call["price"],
+                "put": put["price"],
+                "discount": float(reference.dec(years * -rate_pct / 100).exp()),
+            }
+        )
+    return rows
+
+
 def norm_cdf_table() -> list[dict[str, float]]:
     return [{"x": x, "cdf": reference.norm_cdf(x)} for x in NORM_CDF_POINTS]
 
@@ -104,6 +142,16 @@ def tables() -> dict[str, Any]:
             "points": norm_cdf_table(),
         },
         "strategy_templates": template_table(),
+        "parity": {
+            "about": "Call and put on the same terms by the Black-76 reference; C - P equals the discount times (F - K). Written by python -m evals.math.vectors.",
+            "minutes_per_year": MINUTES_PER_YEAR,
+            "points": parity_table(),
+        },
+        "option_chain": chain.table(),
+        "fill_sequences": fills.table(),
+        "indicators": indicators_data.table(),
+        "portfolio": portfolio_data.table(),
+        "orders": orders_data.table(),
     }
 
 

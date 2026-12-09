@@ -21,9 +21,7 @@ from datetime import date
 from decimal import Decimal, localcontext
 
 PRECISION = 60
-_PI = Decimal(
-    "3.14159265358979323846264338327950288419716939937510582097494459230781640628620899"
-)
+_PI = Decimal("3.14159265358979323846264338327950288419716939937510582097494459230781640628620899")
 _SERIES_LIMIT = Decimal(7)
 _FRACTION_TERMS = 400
 
@@ -100,7 +98,9 @@ class Option:
         return self.flag.lower() in ("c", "ce", "call")
 
 
-def _d1_d2(forward: Decimal, strike: Decimal, years: Decimal, sigma: Decimal) -> tuple[Decimal, Decimal]:
+def _d1_d2(
+    forward: Decimal, strike: Decimal, years: Decimal, sigma: Decimal
+) -> tuple[Decimal, Decimal]:
     spread = sigma * years.sqrt()
     d1 = ((forward / strike).ln() + sigma * sigma * years / 2) / spread
     return d1, d1 - spread
@@ -139,32 +139,6 @@ def black76(option: Option) -> dict[str, float]:
     with localcontext() as ctx:
         ctx.prec = PRECISION
         return {name: float(value) for name, value in _black76_dec(option).items()}
-
-
-def black_scholes(
-    flag: str, spot: float, strike: float, years: float, rate: float, sigma: float, carry: float = 0.0
-) -> dict[str, float]:
-    """Black-Scholes-Merton on a spot paying a continuous yield ``carry``, in the same units."""
-    with localcontext() as ctx:
-        ctx.prec = PRECISION
-        s, k, t = dec(spot), dec(strike), dec(years)
-        r, q, v = dec(rate), dec(carry), dec(sigma)
-        spread = v * t.sqrt()
-        d1 = ((s / k).ln() + (r - q + v * v / 2) * t) / spread
-        d2 = d1 - spread
-        grow, discount = (-q * t).exp(), (-r * t).exp()
-        if flag.lower() in ("c", "ce", "call"):
-            price = s * grow * norm_cdf_dec(d1) - k * discount * norm_cdf_dec(d2)
-            delta = grow * norm_cdf_dec(d1)
-        else:
-            price = k * discount * norm_cdf_dec(-d2) - s * grow * norm_cdf_dec(-d1)
-            delta = -grow * norm_cdf_dec(-d1)
-        return {
-            "price": float(price),
-            "delta": float(delta),
-            "gamma": float(grow * _pdf(d1) / (s * spread)),
-            "vega": float(s * grow * _pdf(d1) * t.sqrt() / 100),
-        }
 
 
 def nearest_tick(price: float, tick: float) -> tuple[Decimal, ...]:
@@ -242,16 +216,13 @@ def sma(values: Sequence[float], length: int) -> list[float | None]:
 
 
 def ema(values: Sequence[float], length: int) -> list[float | None]:
-    """Exponential average with alpha 2/(n+1), seeded with the simple average of the first n."""
+    """Exponential average with alpha 2/(n+1), seeded with the first value, as TradingView's ``ta.ema`` is."""
     alpha = 2.0 / (length + 1)
-    out: list[float | None] = [None] * len(values)
-    if len(values) < length:
-        return out
-    level = math.fsum(values[:length]) / length
-    out[length - 1] = level
-    for i in range(length, len(values)):
-        level = alpha * values[i] + (1 - alpha) * level
-        out[i] = level
+    out: list[float | None] = []
+    level: float | None = None
+    for value in values:
+        level = value if level is None else alpha * value + (1 - alpha) * level
+        out.append(level)
     return out
 
 
@@ -313,6 +284,25 @@ def vwap(
     return out
 
 
+def session_vwap(
+    high: Sequence[float],
+    low: Sequence[float],
+    close: Sequence[float],
+    volume: Sequence[float],
+    sessions: Sequence[str],
+) -> list[float]:
+    """:func:`vwap` restarted at the first bar of every session label."""
+    out: list[float] = []
+    start = 0
+    for index in range(1, len(sessions) + 1):
+        if index == len(sessions) or sessions[index] != sessions[start]:
+            out += vwap(
+                high[start:index], low[start:index], close[start:index], volume[start:index]
+            )
+            start = index
+    return out
+
+
 def supertrend(
     high: Sequence[float],
     low: Sequence[float],
@@ -362,3 +352,106 @@ def wma(values: Sequence[float], length: int) -> list[float | None]:
         / total
         for i in range(len(values))
     ]
+
+
+def max_pain(
+    strikes: Sequence[float], ce_oi: Sequence[float], pe_oi: Sequence[float]
+) -> dict[str, object]:
+    """The strike where option writers lose least at expiry, with the pain at every strike.
+
+    Pain at a settlement price ``s`` is what every in-the-money contract pays:
+    calls ``(s - K) * call OI`` for each strike below ``s``, puts
+    ``(K - s) * put OI`` for each strike above. A tie goes to the lower strike.
+    """
+    pains = []
+    for settle in strikes:
+        call_pain = math.fsum(
+            (settle - k) * oi for k, oi in zip(strikes, ce_oi, strict=True) if k < settle
+        )
+        put_pain = math.fsum(
+            (k - settle) * oi for k, oi in zip(strikes, pe_oi, strict=True) if k > settle
+        )
+        pains.append(call_pain + put_pain)
+    least = min(pains)
+    return {"strike": strikes[pains.index(least)], "pains": pains}
+
+
+def put_call_ratio(put_total: float, call_total: float) -> float | None:
+    """Put total over call total; undefined, not zero, when there is nothing on the call side."""
+    if call_total <= 0:
+        return None
+    return put_total / call_total
+
+
+@dataclass(frozen=True)
+class Fill:
+    """One execution: BUY or SELL, a positive quantity in units, at a price per unit."""
+
+    side: str
+    quantity: float
+    price: float
+
+    @property
+    def signed(self) -> float:
+        return self.quantity if self.side == "BUY" else -self.quantity
+
+
+def cash_flow_pnl(fills: Sequence[Fill], mark: float, multiplier: float = 1.0) -> float:
+    """Total P&L of a fill sequence marked at ``mark``: cash received less cash paid, plus the open quantity's value.
+
+    It needs no cost basis convention: average cost, FIFO and any other rule
+    split the same total differently between realized and unrealized, so every
+    surface that shows a total for these fills must show this number.
+    """
+    cash = math.fsum(-fill.signed * fill.price for fill in fills)
+    open_quantity = math.fsum(fill.signed for fill in fills)
+    return (cash + open_quantity * mark) * multiplier
+
+
+def average_cost(fills: Sequence[Fill]) -> tuple[float, float, float]:
+    """Open quantity, average price and realized P&L by weighted average cost.
+
+    A fill that crosses zero realizes the closed part and opens the rest at its
+    own price.
+    """
+    quantity = average = realized = 0.0
+    for fill in fills:
+        signed = fill.signed
+        if quantity == 0 or (quantity > 0) == (signed > 0):
+            total = abs(quantity) + abs(signed)
+            average = (average * abs(quantity) + fill.price * abs(signed)) / total
+            quantity += signed
+            continue
+        closing = min(abs(signed), abs(quantity))
+        realized += closing * (fill.price - average) * (1.0 if quantity > 0 else -1.0)
+        quantity += signed
+        if abs(quantity) < 1e-9:
+            quantity, average = 0.0, 0.0
+        elif abs(signed) > closing:
+            average = fill.price
+    return quantity, average, realized
+
+
+def drawdown_from_start(returns: Sequence[float]) -> list[float]:
+    """The fall below the running peak at each step, the curve starting at 1.0 before the first return."""
+    equity, peak, out = 1.0, 1.0, []
+    for change in returns:
+        equity *= 1.0 + change
+        peak = max(peak, equity)
+        out.append(equity / peak - 1.0)
+    return out
+
+
+def annual_volatility(returns: Sequence[float], periods: int = 252) -> float:
+    return sample_std(returns) * math.sqrt(periods)
+
+
+def sharpe(returns: Sequence[float], periods: int = 252) -> float:
+    """Mean over sample standard deviation, scaled by the square root of periods per year, at a zero rate."""
+    return mean(returns) / sample_std(returns) * math.sqrt(periods)
+
+
+def cagr(returns: Sequence[float], periods: int = 252) -> float:
+    """Compound growth per year, counting ``periods`` returns to the year."""
+    growth = math.prod(1.0 + change for change in returns)
+    return growth ** (periods / len(returns)) - 1.0
