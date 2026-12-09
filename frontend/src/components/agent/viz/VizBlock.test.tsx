@@ -13,7 +13,9 @@
  * contract, and a copy drifts.
  */
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
+import type { ReactNode } from 'react'
 import { MemoryRouter } from 'react-router'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import type { AgentVizItem } from '@/lib/agent/viz'
@@ -54,6 +56,14 @@ vi.mock('@/hooks/useMarketStatus', () => ({
   }),
 }))
 
+function Routed({ children }: { children: ReactNode }) {
+  return (
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>{children}</MemoryRouter>
+    </QueryClientProvider>
+  )
+}
+
 function item(kind: string, spec: Record<string, unknown> = {}): AgentVizItem {
   return { kind, spec, title: 'A chart', source: 'history_service', at: 0 }
 }
@@ -73,9 +83,9 @@ describe('VizBlock', () => {
     }
   })
 
-  it("asks for a connector's sign-in and links to its page, sending nothing", () => {
+  it("asks for a connector's sign-in, offering it here and on its page", () => {
     render(
-      <MemoryRouter>
+      <Routed>
         <VizBlock
           item={item('connector_sign_in', {
             key: 'acme',
@@ -84,13 +94,14 @@ describe('VizBlock', () => {
             page: '/agent/config/connectors/custom/acme',
           })}
         />
-      </MemoryRouter>
+      </Routed>
     )
 
     expect(
       screen.getByText(/Acme research needs you to sign in before the agent can use it/)
     ).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Sign in to Acme research' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled()
+    expect(screen.getByRole('link', { name: "Open the connector's page" })).toHaveAttribute(
       'href',
       '/agent/config/connectors/custom/acme'
     )
@@ -98,7 +109,7 @@ describe('VizBlock', () => {
 
   it('says a sign-in expired, and offers Reconnect', () => {
     render(
-      <MemoryRouter>
+      <Routed>
         <VizBlock
           item={item('connector_sign_in', {
             title: 'Acme research',
@@ -106,7 +117,7 @@ describe('VizBlock', () => {
             page: '/agent/config/connectors/custom/acme',
           })}
         />
-      </MemoryRouter>
+      </Routed>
     )
 
     expect(screen.getByText(/OpenAlgo lost access to Acme research/)).toBeInTheDocument()
@@ -121,9 +132,9 @@ describe('VizBlock', () => {
       42,
     ]) {
       const { container } = render(
-        <MemoryRouter>
+        <Routed>
           <VizBlock item={item('connector_sign_in', { title: 'Acme', page })} />
-        </MemoryRouter>
+        </Routed>
       )
       expect(container).toBeEmptyDOMElement()
     }

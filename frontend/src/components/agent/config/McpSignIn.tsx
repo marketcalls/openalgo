@@ -30,7 +30,10 @@ function endedSentence(flow: McpSignInStatus, title: string): string | null {
  * One connector's OAuth sign-in. Kept by the row, not its details, so a sign-in
  * finished while the details are closed still runs the test.
  */
-export function useMcpSignIn(connector: McpConnector, onSignedIn: () => void) {
+/** What a sign-in needs to know of its connector. */
+export type SignInTarget = Pick<McpConnector, 'key' | 'title'>
+
+export function useMcpSignIn(connector: SignInTarget, onSignedIn: () => void) {
   const queryClient = useQueryClient()
   const { key, title } = connector
   const [flow, setFlow] = useState<McpSignInStatus | null>(null)
@@ -169,7 +172,7 @@ export function McpSignInProgress({
   connector,
   signIn,
 }: {
-  connector: McpConnector
+  connector: SignInTarget
   signIn: SignIn
 }) {
   const { flow, error } = signIn
