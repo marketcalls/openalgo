@@ -990,7 +990,8 @@ class AgMcpServer(Base):
     for the tools the trader set one by one; a tool not in it takes
     ``default_permission``, and a null default is ``allow``. Null
     ``tool_permissions`` is a row from before per-tool permissions, read from
-    the legacy ``trusted_tools`` until the migration converts it.
+    the legacy ``trusted_tools`` until the migration converts it: its ticked
+    tools allowed and, for a custom row, the default ``ask``.
     ``server_info`` is what a custom connector's server said about itself in
     its last passing test, already cleaned for display. ``auth_method`` is how
     a custom connector proves who it is (``oauth``, ``header`` or ``none``);

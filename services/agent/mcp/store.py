@@ -240,12 +240,24 @@ def _own_permissions(model: agent_db.AgMcpServer) -> dict[str, str]:
     """The row's per-tool settings; a row saved before them reads its trusted tools."""
     if model.tool_permissions is not None:
         return perms.own_settings(model.tool_permissions)
-    tested = [tool.get("name") for tool in _tools(model.last_test_tools)]
-    return perms.from_trusted(_strings(model.trusted_tools), [str(name) for name in tested])
+    return perms.from_trusted(_strings(model.trusted_tools))
+
+
+def _legacy_default(source: str | None) -> str | None:
+    """The default a row saved before per-tool permissions gets, or None for :data:`perms.DEFAULT`."""
+    return perms.LEGACY_CUSTOM_DEFAULT if source == SOURCE_CUSTOM else None
+
+
+def _default_of(model: agent_db.AgMcpServer) -> str:
+    stored = model.default_permission
+    if stored in perms.STATES:
+        return str(stored)
+    if model.tool_permissions is None:
+        return _legacy_default(model.source) or perms.DEFAULT
+    return perms.DEFAULT
 
 
 def _snapshot(model: agent_db.AgMcpServer) -> ConnectorRow:
-    default = model.default_permission
     return ConnectorRow(
         key=model.key,
         source=model.source,
@@ -257,7 +269,7 @@ def _snapshot(model: agent_db.AgMcpServer) -> ConnectorRow:
         enabled=bool(model.enabled),
         header_names=_strings(model.header_names),
         tool_permissions=tuple(sorted(_own_permissions(model).items())),
-        default_permission=default if default in perms.STATES else perms.DEFAULT,
+        default_permission=_default_of(model),
         auth_method=model.auth_method if model.auth_method in AUTH_METHODS else None,
         config_rev=int(model.config_rev or 0),
         tested_rev=model.tested_rev,
@@ -947,6 +959,7 @@ def update_custom(
         raise
 
     if checked_url != (model.url or ""):
+        model.default_permission = _default_of(model)
         model.trusted_tools = []
         model.last_test_tools = []
         model.tool_permissions = {}
@@ -1051,8 +1064,9 @@ def set_permissions(
         elif state in perms.STATES:
             settings[tool] = state
     values: dict[str, Any] = {"tool_permissions": dict(sorted(settings.items()))}
-    if set_default:
-        values["default_permission"] = None if default in (None, perms.DEFAULT) else default
+    if not set_default:
+        default = _default_of(model)
+    values["default_permission"] = None if default in (None, perms.DEFAULT) else default
     connector_key = model.key
     if not _compare_and_set(
         connector_key, int(model.config_rev or 0), values, action="set the permissions of"
@@ -1357,10 +1371,11 @@ def legacy_permission_keys(engine: Any) -> list[str]:
 def convert_legacy_permissions(engine: Any) -> tuple[str, ...]:
     """Write the per-tool permissions of every row saved before they existed.
 
-    A row the trader ticked tools on keeps that choice: the ticked tools are
-    allowed and the other tools its last test listed ask first. A row with
-    nothing ticked gets no setting of its own, so every tool takes the
-    default. Running it again changes nothing.
+    Each keeps what it did: the tools ticked as trusted are allowed, and a
+    custom connector's default becomes Ask first, so every other tool, and
+    any tool its server adds later, still waits for the trader, ticks or not.
+    A reviewed module's row keeps the Allow default; its write tools ask
+    whatever is set. Running it again changes nothing.
 
     Returns:
         The keys converted.
@@ -1373,17 +1388,18 @@ def convert_legacy_permissions(engine: Any) -> tuple[str, ...]:
     converted: list[str] = []
     with engine.begin() as connection:
         rows = connection.execute(
-            select(table.c.key, table.c.trusted_tools, table.c.last_test_tools).where(
+            select(table.c.key, table.c.source, table.c.trusted_tools).where(
                 table.c.tool_permissions.is_(None)
             )
         ).all()
         for row in rows:
-            tested = [str(tool.get("name")) for tool in _tools(row.last_test_tools)]
-            settings = perms.from_trusted(_strings(row.trusted_tools), tested)
             connection.execute(
                 update(table)
                 .where(table.c.key == row.key, table.c.tool_permissions.is_(None))
-                .values(tool_permissions=settings)
+                .values(
+                    tool_permissions=perms.from_trusted(_strings(row.trusted_tools)),
+                    default_permission=_legacy_default(row.source),
+                )
             )
             converted.append(row.key)
     return tuple(converted)

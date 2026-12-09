@@ -23,11 +23,11 @@ fix, live in [docs/releases](releases/).
   exiting an order or moving money, and any tool a reviewed connector marks as
   changing something, can never be set to Allow. A tool that reads as a
   trading or money action has no setting at all: it is never offered to the
-  agent and is listed under Not available. On a connector where you ticked
-  tools as trusted, those tools are set to Allow and the others it listed to
-  Ask first. On one where you ticked none, every tool follows the default,
-  which is Allow: set it to Ask first on the Permissions tab to keep every
-  call waiting for you.
+  agent and is listed under Not available. A custom connector you added
+  before this release keeps what it did: the tools you ticked as trusted are
+  set to Allow, and its default is Ask first, so every other tool, and any
+  tool its server adds later, still waits for you. A connector you add from
+  now on starts with the default on Allow.
 - **Adding a connector takes two steps and saves nothing that does not work.**
   You enter the address, OpenAlgo looks at it, and you choose how it signs in:
   OAuth (automatic registration, or your own OAuth client), a key in a

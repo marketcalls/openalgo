@@ -985,6 +985,48 @@ class TestPermissions:
         ]
         assert not known_connector("acme").spec.could_offer("place_order")
 
+    @pytest.mark.parametrize("ticked", [[], ["search_notes"]])
+    def test_a_connector_saved_before_permissions_keeps_what_it_did(self, client, acme, ticked):
+        create_acme(client)
+        check_connector(client)
+        with agent_db.engine.begin() as connection:
+            connection.exec_driver_sql(
+                "UPDATE ag_mcp_server SET tool_permissions = NULL, default_permission = NULL, "
+                "trusted_tools = ? WHERE key = 'acme'",
+                (json.dumps(ticked),),
+            )
+        registry.invalidate()
+        kept = {"search_notes": "allow" if ticked else "ask", "save_note": "ask"}
+
+        before = listing(client)["acme"]
+        assert before["default_permission"] == "ask"
+        assert {tool["name"]: tool["permission"] for tool in before["tools"]} == kept
+
+        assert "acme" in store.convert_legacy_permissions(agent_db.engine)
+        registry.invalidate()
+        after = listing(client)["acme"]
+        assert after["default_permission"] == "ask"
+        assert {tool["name"]: tool["permission"] for tool in after["tools"]} == kept
+        spec = known_connector("acme").spec
+        assert spec.chosen_permission("a_tool_the_server_adds_later") == "ask"
+        assert store.convert_legacy_permissions(agent_db.engine) == ()
+
+    def test_a_setting_changed_before_the_conversion_keeps_the_legacy_default(self, client, acme):
+        create_acme(client)
+        check_connector(client)
+        with agent_db.engine.begin() as connection:
+            connection.exec_driver_sql(
+                "UPDATE ag_mcp_server SET tool_permissions = NULL, default_permission = NULL, "
+                "trusted_tools = '[]' WHERE key = 'acme'"
+            )
+        registry.invalidate()
+        status, body = ask(
+            client, "PATCH", f"{MCP}/servers/acme", {"permissions": {"search_notes": "allow"}}
+        )
+        assert status == 200 and body["data"]["default_permission"] == "ask"
+        tools = {tool["name"]: tool["permission"] for tool in body["data"]["tools"]}
+        assert tools == {"search_notes": "allow", "save_note": "ask"}
+
     def test_a_new_address_drops_the_settings(self, client, acme):
         create_acme(client)
         check_connector(client)

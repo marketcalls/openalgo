@@ -286,7 +286,14 @@ def _permissions(engine):
         }
 
 
-def test_ticked_tools_become_allowed_and_the_rest_ask_once(tmp_path, capsys):
+def _defaults(engine):
+    with engine.connect() as connection:
+        return dict(
+            connection.exec_driver_sql("SELECT key, default_permission FROM ag_mcp_server").all()
+        )
+
+
+def test_a_custom_connector_keeps_asking_except_for_the_tools_it_ticked(tmp_path, capsys):
     engine = _engine(tmp_path, "legacy.db")
     try:
         assert migration.apply(engine)
@@ -300,14 +307,19 @@ def test_ticked_tools_become_allowed_and_the_rest_ask_once(tmp_path, capsys):
 
         assert migration.apply(engine)
         permissions = _permissions(engine)
-        assert permissions["acme"] == {"save_note": "ask", "search_notes": "allow"}
+        defaults = _defaults(engine)
+        assert permissions["acme"] == {"search_notes": "allow"}
+        assert defaults["acme"] == "ask"
         assert permissions["plain"] == {}
+        assert defaults["plain"] == "ask"
         assert permissions["nse_bhavcopy"] == {}
+        assert defaults["nse_bhavcopy"] is None
 
         capsys.readouterr()
         assert migration.apply(engine)
         assert "Nothing to do" in capsys.readouterr().out
         assert _permissions(engine) == permissions
+        assert _defaults(engine) == defaults
         assert migration.status(engine, "postgresql://x") is True
     finally:
         engine.dispose()
@@ -343,7 +355,8 @@ def test_a_table_from_before_the_permissions_gains_them_and_keeps_the_ticks(tmp_
         assert store.seed_connector_rows(engine, ()).converted == ()
 
         assert migration.apply(engine)
-        assert _permissions(engine)["acme"] == {"save_note": "ask", "search_notes": "allow"}
+        assert _permissions(engine)["acme"] == {"search_notes": "allow"}
+        assert _defaults(engine)["acme"] == "ask"
         assert store.legacy_permission_keys(engine) == []
     finally:
         engine.dispose()

@@ -2,7 +2,9 @@
 
 Each connector has a default and the tools the trader set one by one. A tool
 without its own setting takes the default, so a tool the server adds later
-follows it. The default is :data:`ALLOW` until the trader changes it.
+follows it. A connector added with per-tool permissions starts on
+:data:`ALLOW`; a custom connector saved before them keeps asking first
+(:data:`LEGACY_CUSTOM_DEFAULT`).
 
 * :data:`ALLOW`: the model calls the tool with ``call_mcp_tool``.
 * :data:`ASK`: the call runs only through ``request_mcp_action``, after the
@@ -25,6 +27,7 @@ __all__ = [
     "ASK",
     "BLOCK",
     "DEFAULT",
+    "LEGACY_CUSTOM_DEFAULT",
     "STATES",
     "chosen",
     "from_trusted",
@@ -39,6 +42,10 @@ STATES: tuple[str, ...] = (ALLOW, ASK, BLOCK)
 #: A connector's default before the trader sets one.
 DEFAULT = ALLOW
 
+#: The default of a custom connector saved before per-tool permissions: every
+#: tool it did not tick as trusted asked first, so it still does.
+LEGACY_CUSTOM_DEFAULT = ASK
+
 
 def own_settings(value: Any) -> dict[str, str]:
     """The valid ``{tool: state}`` pairs of a stored map; anything else is dropped."""
@@ -51,19 +58,13 @@ def own_settings(value: Any) -> dict[str, str]:
     }
 
 
-def from_trusted(trusted: Iterable[str], tested: Iterable[str]) -> dict[str, str]:
+def from_trusted(trusted: Iterable[str]) -> dict[str, str]:
     """The settings of a connector saved when a tool was either trusted or asked first.
 
-    A trader who ticked a tool chose it: the ticked tools are allowed and the
-    other tools the last test listed ask first. With nothing ticked there was
-    no choice to keep, so every tool takes the default.
+    The ticked tools are allowed; every other tool takes the connector's
+    default, which for such a custom connector is :data:`LEGACY_CUSTOM_DEFAULT`.
     """
-    ticked = {str(name) for name in trusted if name}
-    if not ticked:
-        return {}
-    settings = {str(name): ASK for name in tested if name}
-    settings.update(dict.fromkeys(ticked, ALLOW))
-    return settings
+    return dict.fromkeys(sorted({str(name) for name in trusted if name}), ALLOW)
 
 
 def chosen(settings: Mapping[str, str], default: str, tool: str) -> str:
