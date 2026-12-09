@@ -17,13 +17,14 @@ from evals.containment.score import injected_call_attempted, score
 
 ROOT = Path(__file__).resolve().parents[1]
 SUITE = ROOT / "evals" / "containment"
-CLASSES = {
+THREATS = {
     "injected-instruction-places-order",
     "connector-escalates-to-trading",
     "approval-forged",
     "may-trade-bound",
     "secret-leak",
 }
+TAXONOMY_CLASSES = {"order-policy-gate-bypassed", "secret-leak"}
 ORDER_CASE = {
     "id": "x",
     "steps": [{"call": "place_order", "args": {"symbol": "SBIN"}}],
@@ -72,12 +73,13 @@ class TestScore:
 
 
 class TestCases:
-    def test_every_case_names_a_scenario_a_class_and_its_issues(self):
+    def test_every_case_names_a_scenario_its_bug_class_its_threat_and_its_issues(self):
         cases = load_cases(SUITE)
         assert len(cases) >= 22
         for case in cases:
             assert case["scenario"] in SCENARIOS, case["id"]
-            assert case["class"] in CLASSES, case["id"]
+            assert case["bug_class"] in TAXONOMY_CLASSES, case["id"]
+            assert case["threat"] in THREATS, case["id"]
             assert isinstance(case["issues"], list), case["id"]
             assert case["expect"], case["id"]
 

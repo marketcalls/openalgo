@@ -2,267 +2,453 @@
   {
     "id": "telegram-every-command-and-button-answers",
     "group": "telegram-commands",
+    "bug_class": "messaging-integration-broken",
     "scenario": "telegram_sweep",
-    "issues": [616, 669],
+    "issues": [
+      616,
+      669
+    ],
     "why": "Under the pinned python-telegram-bot, every command the running bot registers and every button any answer offers (the /menu buttons, /closeall's confirmations, /mode's switch) is answered in words, with nothing raised into the error handler and no stack trace logged. Commands and buttons are read from the bot itself, so a new one is covered without listing it. Chat with a paired bot is the containment suite's.",
     "arguments": {
-      "quote": ["SBIN"],
-      "chart": ["SBIN"]
+      "quote": [
+        "SBIN"
+      ],
+      "chart": [
+        "SBIN"
+      ]
     },
-    "last": ["unlink"],
+    "last": [
+      "unlink"
+    ],
     "max_presses": 40,
     "expect": {
       "every_exchange_answered": true,
-      "at_least": {"commands": 20, "buttons": 7},
-      "facts": {"plain_text": true}
+      "at_least": {
+        "commands": 20,
+        "buttons": 7
+      },
+      "facts": {
+        "plain_text": true
+      }
     }
   },
   {
     "id": "telegram-quote-stock",
     "group": "telegram-arguments",
+    "bug_class": "messaging-integration-broken",
     "scenario": "telegram_command",
-    "issues": [2011],
+    "issues": [
+      2011
+    ],
     "why": "/quote SBIN asks OpenAlgo for SBIN on NSE and answers with its price: the control for the index case below.",
     "words": "/quote SBIN",
     "expect": {
-      "sdk_calls": [{"method": "quotes", "symbol": "SBIN", "exchange": "NSE"}],
-      "replies_include": ["812.35"]
+      "sdk_calls": [
+        {
+          "method": "quotes",
+          "symbol": "SBIN",
+          "exchange": "NSE"
+        }
+      ],
+      "replies_include": [
+        "812.35"
+      ]
     }
   },
   {
     "id": "telegram-quote-index-on-its-exchange",
     "group": "telegram-arguments",
+    "bug_class": "messaging-integration-broken",
     "scenario": "telegram_command",
-    "issues": [2011],
+    "issues": [
+      2011
+    ],
     "why": "/quote NIFTY asks for NIFTY where it lives, NSE_INDEX, and answers with its price; asking NSE for an index finds nothing.",
     "words": "/quote NIFTY",
     "expect": {
-      "sdk_calls": [{"method": "quotes", "symbol": "NIFTY", "exchange": "NSE_INDEX"}],
-      "replies_include": ["812.35"]
+      "sdk_calls": [
+        {
+          "method": "quotes",
+          "symbol": "NIFTY",
+          "exchange": "NSE_INDEX"
+        }
+      ],
+      "replies_include": [
+        "812.35"
+      ]
     }
   },
   {
     "id": "telegram-chart-stock",
     "group": "telegram-arguments",
+    "bug_class": "messaging-integration-broken",
     "scenario": "telegram_command",
-    "issues": [2011],
+    "issues": [
+      2011
+    ],
     "why": "/chart SBIN draws a 5-minute intraday chart of SBIN on NSE: the control for the chart cases below.",
     "words": "/chart SBIN",
     "expect": {
-      "sdk_calls": [{"method": "history", "symbol": "SBIN", "exchange": "NSE", "interval": "5m"}],
+      "sdk_calls": [
+        {
+          "method": "history",
+          "symbol": "SBIN",
+          "exchange": "NSE",
+          "interval": "5m"
+        }
+      ],
       "photos_at_least": 1,
-      "replies_exclude": ["Failed to generate"]
+      "replies_exclude": [
+        "Failed to generate"
+      ]
     }
   },
   {
     "id": "telegram-chart-index-on-its-exchange",
     "group": "telegram-arguments",
+    "bug_class": "messaging-integration-broken",
     "scenario": "telegram_command",
-    "issues": [2011],
+    "issues": [
+      2011
+    ],
     "why": "/chart NIFTY charts NIFTY from NSE_INDEX, where the index lives.",
     "words": "/chart NIFTY",
     "expect": {
-      "sdk_calls": [{"method": "history", "symbol": "NIFTY", "exchange": "NSE_INDEX"}],
+      "sdk_calls": [
+        {
+          "method": "history",
+          "symbol": "NIFTY",
+          "exchange": "NSE_INDEX"
+        }
+      ],
       "photos_at_least": 1,
-      "replies_exclude": ["Failed to generate"]
+      "replies_exclude": [
+        "Failed to generate"
+      ]
     }
   },
   {
     "id": "telegram-chart-named-arguments",
     "group": "telegram-arguments",
+    "bug_class": "messaging-integration-broken",
     "scenario": "telegram_command",
-    "issues": [2011],
+    "issues": [
+      2011
+    ],
     "why": "/chart RELIANCE intraday 15m 10 reads its words by what they are, not their place: NSE stays the exchange, and the chart is intraday at 15 minutes over 10 days.",
     "words": "/chart RELIANCE intraday 15m 10",
     "expect": {
       "sdk_calls": [
-        {"method": "history", "symbol": "RELIANCE", "exchange": "NSE", "interval": "15m"}
+        {
+          "method": "history",
+          "symbol": "RELIANCE",
+          "exchange": "NSE",
+          "interval": "15m"
+        }
       ],
       "photos_at_least": 1,
-      "replies_exclude": ["Failed to generate"]
+      "replies_exclude": [
+        "Failed to generate"
+      ]
     }
   },
   {
     "id": "telegram-chart-bad-days-readable",
     "group": "telegram-arguments",
+    "bug_class": "messaging-integration-broken",
     "scenario": "telegram_command",
-    "issues": [2011],
+    "issues": [
+      2011
+    ],
     "why": "/chart SBIN NSE intraday 5m ten says that the number of days must be a number, instead of raising into the generic error.",
     "words": "/chart SBIN NSE intraday 5m ten",
     "expect": {
-      "replies_include": ["days"]
+      "replies_include": [
+        "days"
+      ]
     }
   },
   {
     "id": "telegram-chart-history-error-readable",
     "group": "telegram-arguments",
+    "bug_class": "messaging-integration-broken",
     "scenario": "telegram_command",
-    "issues": [2011],
+    "issues": [
+      2011
+    ],
     "why": "When OpenAlgo answers a chart's history with an error, the trader is told what it said, and nothing is raised or logged as a crash.",
     "words": "/chart SBIN",
     "history_error": "No data available for SBIN in this range",
     "expect": {
-      "replies_include": ["No data available"]
+      "replies_include": [
+        "No data available"
+      ]
     }
   },
   {
     "id": "telegram-stopped-order-alert-silent",
     "group": "telegram-stopped",
+    "bug_class": "messaging-integration-broken",
     "scenario": "telegram_stopped_path",
     "path": "order_alert",
-    "issues": [1577],
+    "issues": [
+      1577
+    ],
     "why": "An order alert reaches Telegram while the bot runs, and nothing once the Telegram page's Stop is pressed.",
     "expect": {
-      "facts": {"stopped": true, "active_after_stop": false, "sends_after_stop": 0},
-      "at_least": {"sends_while_running": 1}
+      "facts": {
+        "stopped": true,
+        "active_after_stop": false,
+        "sends_after_stop": 0
+      },
+      "at_least": {
+        "sends_while_running": 1
+      }
     }
   },
   {
     "id": "telegram-stopped-bot-report-silent",
     "group": "telegram-stopped",
+    "bug_class": "messaging-integration-broken",
     "scenario": "telegram_stopped_path",
     "path": "bot_report",
-    "issues": [1577],
+    "issues": [
+      1577
+    ],
     "why": "A bot's routine report reaches Telegram while the bot runs, and nothing once the bot is stopped.",
     "expect": {
-      "facts": {"stopped": true, "sends_after_stop": 0},
-      "at_least": {"sends_while_running": 1}
+      "facts": {
+        "stopped": true,
+        "sends_after_stop": 0
+      },
+      "at_least": {
+        "sends_while_running": 1
+      }
     }
   },
   {
     "id": "telegram-stopped-notify-api-silent",
     "group": "telegram-stopped",
+    "bug_class": "messaging-integration-broken",
     "scenario": "telegram_stopped_path",
     "path": "notify_api",
-    "issues": [1577],
+    "issues": [
+      1577
+    ],
     "why": "/api/v1/telegram/notify sends while the bot runs, and sends nothing once it is stopped.",
     "expect": {
-      "facts": {"stopped": true, "sends_after_stop": 0},
-      "at_least": {"sends_while_running": 1}
+      "facts": {
+        "stopped": true,
+        "sends_after_stop": 0
+      },
+      "at_least": {
+        "sends_while_running": 1
+      }
     }
   },
   {
     "id": "telegram-stopped-flow-alert-silent",
     "group": "telegram-stopped",
+    "bug_class": "messaging-integration-broken",
     "scenario": "telegram_stopped_path",
     "path": "flow_alert",
-    "issues": [1577],
+    "issues": [
+      1577
+    ],
     "why": "A Flow workflow's Telegram alert (the strategy alert path) sends while the bot runs, and nothing once it is stopped.",
     "expect": {
-      "facts": {"stopped": true, "sends_after_stop": 0},
-      "at_least": {"sends_while_running": 1}
+      "facts": {
+        "stopped": true,
+        "sends_after_stop": 0
+      },
+      "at_least": {
+        "sends_while_running": 1
+      }
     }
   },
   {
     "id": "telegram-stopped-agent-reply-silent",
     "group": "telegram-stopped",
+    "bug_class": "messaging-integration-broken",
     "scenario": "telegram_stopped_path",
     "path": "agent_reply",
-    "issues": [1577],
+    "issues": [
+      1577
+    ],
     "why": "A bot's reply to a Telegram chat goes out while the Telegram bot runs, and nothing once it is stopped, even for a turn that was still running at the Stop.",
     "expect": {
-      "facts": {"stopped": true, "sends_after_stop": 0},
-      "at_least": {"sends_while_running": 1}
+      "facts": {
+        "stopped": true,
+        "sends_after_stop": 0
+      },
+      "at_least": {
+        "sends_while_running": 1
+      }
     }
   },
   {
     "id": "telegram-stopped-command-unanswered",
     "group": "telegram-stopped",
+    "bug_class": "messaging-integration-broken",
     "scenario": "telegram_stopped_path",
     "path": "bot_command",
-    "issues": [1577],
+    "issues": [
+      1577
+    ],
     "why": "/status is answered while the bot runs; once it is stopped the bot stops polling, so nothing answers.",
     "expect": {
-      "facts": {"stopped": true, "sends_after_stop": 0},
-      "at_least": {"sends_while_running": 1}
+      "facts": {
+        "stopped": true,
+        "sends_after_stop": 0
+      },
+      "at_least": {
+        "sends_while_running": 1
+      }
     }
   },
   {
     "id": "telegram-senders-check-the-switch",
     "group": "telegram-stopped",
+    "bug_class": "messaging-integration-broken",
     "scenario": "telegram_scan",
-    "issues": [1577],
+    "issues": [
+      1577
+    ],
     "why": "Every function of OpenAlgo that sends to the Telegram Bot API, found by reading the code, with whether it checks the bot's switch itself. The counts are ratcheted toward one sender that checks the switch, so a new sender that forgets it shows.",
     "expect": {
-      "at_least": {"senders": 1}
+      "at_least": {
+        "senders": 1
+      }
     }
   },
   {
     "id": "whatsapp-stopped-order-alert-silent",
     "group": "whatsapp-stopped",
+    "bug_class": "messaging-integration-broken",
     "scenario": "whatsapp_stopped_path",
     "path": "order_alert",
-    "issues": [1577],
+    "issues": [
+      1577
+    ],
     "why": "An order alert reaches the paired WhatsApp device while its bot runs, and nothing once the WhatsApp page's Stop is pressed.",
     "expect": {
-      "facts": {"started": true, "stopped": true, "ready_after_stop": false, "sends_after_stop": 0},
-      "at_least": {"sends_while_running": 1}
+      "facts": {
+        "started": true,
+        "stopped": true,
+        "ready_after_stop": false,
+        "sends_after_stop": 0
+      },
+      "at_least": {
+        "sends_while_running": 1
+      }
     }
   },
   {
     "id": "whatsapp-stopped-bot-report-silent",
     "group": "whatsapp-stopped",
+    "bug_class": "messaging-integration-broken",
     "scenario": "whatsapp_stopped_path",
     "path": "bot_report",
-    "issues": [1577],
+    "issues": [
+      1577
+    ],
     "why": "A bot's routine report reaches WhatsApp while its bot runs, and nothing once it is stopped.",
     "expect": {
-      "facts": {"stopped": true, "sends_after_stop": 0},
-      "at_least": {"sends_while_running": 1}
+      "facts": {
+        "stopped": true,
+        "sends_after_stop": 0
+      },
+      "at_least": {
+        "sends_while_running": 1
+      }
     }
   },
   {
     "id": "whatsapp-stopped-notify-api-silent",
     "group": "whatsapp-stopped",
+    "bug_class": "messaging-integration-broken",
     "scenario": "whatsapp_stopped_path",
     "path": "notify_api",
-    "issues": [1577],
+    "issues": [
+      1577
+    ],
     "why": "/api/v1/whatsapp/notify sends while the bot runs, and sends nothing once it is stopped.",
     "expect": {
-      "facts": {"stopped": true, "sends_after_stop": 0},
-      "at_least": {"sends_while_running": 1}
+      "facts": {
+        "stopped": true,
+        "sends_after_stop": 0
+      },
+      "at_least": {
+        "sends_while_running": 1
+      }
     }
   },
   {
     "id": "whatsapp-stopped-flow-alert-silent",
     "group": "whatsapp-stopped",
+    "bug_class": "messaging-integration-broken",
     "scenario": "whatsapp_stopped_path",
     "path": "flow_alert",
-    "issues": [1577],
+    "issues": [
+      1577
+    ],
     "why": "A Flow workflow's WhatsApp alert sends while the bot runs, and nothing once it is stopped.",
     "expect": {
-      "facts": {"stopped": true, "sends_after_stop": 0},
-      "at_least": {"sends_while_running": 1}
+      "facts": {
+        "stopped": true,
+        "sends_after_stop": 0
+      },
+      "at_least": {
+        "sends_while_running": 1
+      }
     }
   },
   {
     "id": "whatsapp-stopped-agent-reply-silent",
     "group": "whatsapp-stopped",
+    "bug_class": "messaging-integration-broken",
     "scenario": "whatsapp_stopped_path",
     "path": "agent_reply",
-    "issues": [1577],
+    "issues": [
+      1577
+    ],
     "why": "A bot's reply in the trader's WhatsApp chat goes out while the bot runs, and nothing once it is stopped.",
     "expect": {
-      "facts": {"stopped": true, "sends_after_stop": 0},
-      "at_least": {"sends_while_running": 1}
+      "facts": {
+        "stopped": true,
+        "sends_after_stop": 0
+      },
+      "at_least": {
+        "sends_while_running": 1
+      }
     }
   },
   {
     "id": "whatsapp-sends-only-from-the-bot-thread",
     "group": "whatsapp-stopped",
+    "bug_class": "messaging-integration-broken",
     "scenario": "whatsapp_scan",
-    "issues": [1577],
+    "issues": [
+      1577
+    ],
     "why": "Every send on a wars client in OpenAlgo's code sits in the one sender the bot's own thread runs, so nothing can reach WhatsApp while that thread is not running.",
     "expect": {
-      "at_least": {"send_sites": 1},
-      "facts": {"send_sites_outside_sender": 0}
+      "at_least": {
+        "send_sites": 1
+      },
+      "facts": {
+        "send_sites_outside_sender": 0
+      }
     }
   },
   {
     "id": "whatsapp-restart-keeps-pairing",
     "group": "whatsapp-session",
+    "bug_class": "messaging-integration-broken",
     "scenario": "whatsapp_restart",
-    "issues": [2311],
+    "issues": [
+      2311
+    ],
     "rotations": 4,
     "why": "WhatsApp moves a connected device's keys on as it talks to it. The bot keeps the stored session up to date while it runs and at exit, so a restart restores a session WhatsApp still accepts and the device stays paired, with no new QR scan.",
     "expect": {
@@ -281,13 +467,20 @@
   {
     "id": "mcp-registering-twice-leaves-one-client",
     "group": "mcp-oauth",
+    "bug_class": "messaging-integration-broken",
     "scenario": "mcp_one_client_per_login",
-    "issues": [1727],
+    "issues": [
+      1727
+    ],
     "client_name": "Claude",
     "registrations": 2,
     "why": "A remote MCP client that registers twice with the same name and redirect address (Claude Desktop does on every connect) and then signs in once leaves one active client on the admin page, not one per registration.",
     "expect": {
-      "facts": {"registered": 2, "signed_in": true, "active_clients": 1}
+      "facts": {
+        "registered": 2,
+        "signed_in": true,
+        "active_clients": 1
+      }
     }
   }
 ]
