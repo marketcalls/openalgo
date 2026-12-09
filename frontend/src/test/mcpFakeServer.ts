@@ -224,6 +224,11 @@ export class FakeMcpServer {
   update(key: string, body: McpConnectorEdit): McpConnector {
     const row = this.find(key)
     if (row.source !== 'custom') throw serverRefusal(409, 'That connector is part of OpenAlgo.')
+    for (const [name, value] of Object.entries(body.headers)) {
+      const saved = row.headers.some((header) => header.name.toLowerCase() === name.toLowerCase())
+      if (value === true && !saved)
+        throw serverRefusal(400, `The ${name} header has no saved value to keep. Enter one.`)
+    }
     row.title = body.title
     row.url = body.url
     row.description = body.description
