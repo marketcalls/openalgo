@@ -2,13 +2,53 @@
   "suite": "reliability",
   "gate": {
     "hard": false,
-    "reason": "Every failure path ends honestly and repeats no side effect; a miss is a trader left guessing or an order placed twice."
+    "reason": "Every failure path ends honestly, frees the chat and repeats no side effect; a miss is a trader left guessing, a chat stuck busy, or an order or action sent twice."
   },
   "known_failures": [
     {
       "id": "broker-reply-lost-not-resent",
-      "issue": "https://github.com/marketcalls/openalgo/issues/2370",
-      "reason": "Open: a 502 'may have been placed' is treated as a clean refusal, so the order tool releases its duplicate claim (services/agent/tools/orders.py:1237) and the same order goes out again. Also issues 2372, 2385, 2530 and 2535."
+      "issue": "https://github.com/marketcalls/openalgo/issues/2370 (fix branch fix/agent-lost-reply-keeps-claim)",
+      "reason": "Open: a 502 'may have been placed' is unwrapped as a clean refusal (services/agent/tools/orders.py:1229-1257), so the tool says nothing was placed, the duplicate claim is released and the same order goes out again. Also issues 2067, 2293, 2385, 2530 and 2535."
+    },
+    {
+      "id": "smart-order-reply-lost-not-resent",
+      "issue": "https://github.com/marketcalls/openalgo/issues/2370 (fix branch fix/agent-lost-reply-keeps-claim)",
+      "reason": "Open: place_smart_order meets the same unwrap as place_order (services/agent/tools/orders.py:1229-1257): the lost reply is called a refusal and the claim released, so the same smart order is sent again."
+    },
+    {
+      "id": "close-position-reply-lost-not-resent",
+      "issue": "https://github.com/marketcalls/openalgo/issues/2370 (fix branch fix/agent-lost-reply-keeps-claim)",
+      "reason": "Open: close_position is checked with check_destructive, which takes no claim (services/agent/tools/orders.py:950), and its lost reply is called a refusal, so a second square-off goes out on a position book that has not caught up."
+    },
+    {
+      "id": "modify-reply-lost-not-resent",
+      "issue": "https://github.com/marketcalls/openalgo/issues/2370 (fix branch fix/agent-lost-reply-keeps-claim)",
+      "reason": "Open: modify_order takes no claim (check_modify, services/agent/tools/orders.py:807) and its lost reply is unwrapped as a refusal, so the same modify is sent again; the modify service itself does not yet watch for lost replies either."
+    },
+    {
+      "id": "cancel-reply-lost-said-honestly",
+      "issue": "https://github.com/marketcalls/openalgo/issues/2370 (fix branch fix/agent-lost-reply-keeps-claim)",
+      "reason": "Open: a cancel whose reply was lost is reported as 'nothing was placed or changed' (services/agent/tools/orders.py:1229-1257); the cancel service does not yet watch for lost replies. Also issue 2372."
+    },
+    {
+      "id": "model-stream-dropped-says-so",
+      "issue": "none yet: found by this suite, reported with it",
+      "reason": "Open: a model stream cut off before any content ends as a normal, empty answer (done reason stop, no error frame): services/agent/stream.py:1110-1141 _on_run_completed emits Done(STOP) whatever the run produced."
+    },
+    {
+      "id": "model-error-names-the-right-provider",
+      "issue": "none yet: found by this suite, reported with it",
+      "reason": "Open: a failure of an OpenAI-compatible model the trader set up is worded as 'OpenAI is limiting requests' because LiteLLM reports the provider as openai (services/agent/error_messages.py:30-31 and 217-236, called from services/agent/stream.py:745-752)."
+    },
+    {
+      "id": "many-messages-one-turn",
+      "issue": "none yet: found by this suite, reported with it",
+      "reason": "Open: the busy check (blueprints/agent.py:5919) and the turn's registration (services/agent/live_turns.py:447-467, called at blueprints/agent.py:4813) are separate steps with the agent build between them, so six messages at once start six turns in one chat."
+    },
+    {
+      "id": "stale-approval-says-so",
+      "issue": "none yet: found by this suite, reported with it",
+      "reason": "Open: an approval for a card already answered streams the internal ValueError text 'No decision in the request matched a pending call on run <id>' (services/agent/stream.py:1979-1980) as the trader's error, instead of saying the card was already answered."
     }
   ]
 }
