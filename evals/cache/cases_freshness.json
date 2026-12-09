@@ -1,5 +1,34 @@
 [
   {
+    "id": "guard.auth-caches-invalidated",
+    "run": "evals.cache.guards:guarded_invalidation",
+    "bug_class": "stale-cache-after-change",
+    "issues": [
+      431,
+      765,
+      851
+    ],
+    "why": "Every cache of auth, mode or permission data in the inventory has an invalidation path; one without it serves a revoked session or an old mode until its TTL."
+  },
+  {
+    "id": "guard.fills-through-a-generation",
+    "run": "evals.cache.guards:fill_structure",
+    "bug_class": "stale-cache-after-change",
+    "why": "A cache that something invalidates must fill through its generation (get_or_load, fill), or a load in flight puts the old value back after the invalidation.",
+    "accepted": {
+      "database/flow_db.py:_workflow_webhook_cache": "A hit is checked against the workflow's stored token before use, so an id filled from before a rotation is dropped on the next read."
+    }
+  },
+  {
+    "id": "guard.stale-fill-probed",
+    "run": "evals.cache.guards:probe_coverage",
+    "bug_class": "stale-cache-after-change",
+    "why": "Every auth, mode or permission cache filled by a plain store has a staged stale-fill probe, so a new one fails until it is proven.",
+    "accepted": {
+      "database/flow_db.py:_workflow_webhook_cache": "A hit is checked against the workflow's stored token before use, so an id filled from before a rotation is dropped on the next read."
+    }
+  },
+  {
     "id": "stale-fill.auth-token",
     "run": "evals.cache.stale_fill:probe",
     "probe": "auth-token",
@@ -220,5 +249,86 @@
     ],
     "bug_class": "stale-cache-after-change",
     "why": "Lists the events that publish nothing over ZeroMQ; only those whose change no other process holds may stay silent."
+  },
+  {
+    "id": "rollover.ttl-outlives-rollover",
+    "run": "evals.cache.rollover:ttl_outlives_rollover",
+    "rollover": "03:00",
+    "scenarios": [
+      {
+        "imported": "2026-12-08 09:00",
+        "filled": "2026-12-09 02:00",
+        "read": "2026-12-09 03:01"
+      },
+      {
+        "imported": "2026-12-09 02:58",
+        "filled": "2026-12-09 02:58",
+        "read": "2026-12-09 03:01"
+      }
+    ],
+    "issues": [
+      1858
+    ],
+    "bug_class": "stale-cache-after-change",
+    "why": "The auth cache TTL is a duration fixed at import, not the next rollover, so a token cached before 03:00 can be served after it."
+  },
+  {
+    "id": "rollover.api-after-rollover",
+    "run": "evals.cache.rollover:api_after_rollover",
+    "issued_hours_ago": 25,
+    "issues": [
+      1858,
+      431
+    ],
+    "bug_class": "stale-cache-after-change",
+    "why": "After the 03:00 rollover an API call must not be handed yesterday's broker token, from the cache or the database: it is dead at the broker."
+  },
+  {
+    "id": "second-device.symbol-cache-kept",
+    "run": "evals.cache.rollover:second_device",
+    "symbols": [
+      {
+        "symbol": "SBIN",
+        "brsymbol": "SBIN",
+        "name": "STATE BANK OF INDIA",
+        "exchange": "NSE",
+        "brexchange": "NSE",
+        "token": "3045",
+        "expiry": "",
+        "strike": 0.0,
+        "lotsize": 1,
+        "instrumenttype": "EQ",
+        "tick_size": 0.05
+      },
+      {
+        "symbol": "INFY",
+        "brsymbol": "INFY",
+        "name": "INFOSYS",
+        "exchange": "NSE",
+        "brexchange": "NSE",
+        "token": "1594",
+        "expiry": "",
+        "strike": 0.0,
+        "lotsize": 1,
+        "instrumenttype": "EQ",
+        "tick_size": 0.05
+      }
+    ],
+    "issues": [
+      2533
+    ],
+    "bug_class": "stale-cache-after-change",
+    "why": "A second device resuming the broker session clears Flask's caches but neither tears down the shared feed nor rebuilds the symbol cache in market hours."
+  },
+  {
+    "id": "revoked.single-event",
+    "run": "evals.cache.rollover:revoked_single_event",
+    "calls": 10,
+    "max_statements": 10,
+    "issues": [
+      2086
+    ],
+    "bug_class": "stale-cache-after-change",
+    "why": "A revoked session is answered from its cached verdict: repeated API lookups stay one statement each and never hand out a token."
   }
 ]

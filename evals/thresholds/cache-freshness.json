@@ -1,0 +1,80 @@
+{
+  "suite": "cache-freshness",
+  "gate": {
+    "hard": true,
+    "reason": "A stale broker token, mode, API key or password decides where an order goes and who may place it: every stale fill, missed invalidation and token past its session is a money or account risk."
+  },
+  "budget": [
+    {
+      "measurement": "revoked.single-event.statements",
+      "max": 10,
+      "reason": "Ten lookups of a revoked session run one revocation check each and no more (#2086); a second statement per lookup means the cached verdict stopped being used."
+    },
+    {
+      "measurement": "invalidation.delivered-after-proxy-restart.delivered",
+      "min": 11,
+      "reason": "Every one of eleven invalidations reaches a restarted proxy within a second (#1374)."
+    }
+  ],
+  "ratchet": [
+    {
+      "measurement": "guard.fills-through-a-generation.unguarded_fills",
+      "target": 0,
+      "by": "2027-03-31",
+      "reason": "Caches of data OpenAlgo owns that fill with a plain store after a load: each can put back a value an invalidation dropped. Two today (agent settings, openscript instrument facts); none may be added."
+    },
+    {
+      "measurement": "invalidation.publishes.silent_events",
+      "target": 4,
+      "by": "2027-03-31",
+      "reason": "Account events that publish no ZeroMQ invalidation. Four may stay silent because no other process holds what they change (analyzer mode, order mode, password, second device); API key rotation must not."
+    }
+  ],
+  "known_failures": [
+    {
+      "id": "stale-fill.password",
+      "reason": "The password change routes (blueprints/auth.py change_password and change_password_api) commit the new hash but never invalidate user_db.username_cache: the old password keeps logging in for up to 30 s.",
+      "issue": "no issue yet; reported with the cache suite on 2026-12-09"
+    },
+    {
+      "id": "invalidation.password-change",
+      "reason": "Same cause as stale-fill.password: after a password change the old password still logs in, and the first login with the new one is refused because it meets the cached old hash.",
+      "issue": "no issue yet; reported with the cache suite on 2026-12-09"
+    },
+    {
+      "id": "stale-fill.agent-settings",
+      "reason": "services/agent/settings.py _load_all stores the loaded snapshot with a plain store and no generation, so a settings read in flight undoes a writer's invalidate_cache for up to 30 s (a lowered monthly spend limit, among others).",
+      "issue": "no issue yet; reported with the cache suite on 2026-12-09"
+    },
+    {
+      "id": "guard.fills-through-a-generation",
+      "reason": "Two caches of owned data fill without a generation: services/agent/settings.py _settings_cache (see stale-fill.agent-settings) and services/openscript_instrument_service.py _cache. The ratchet on unguarded_fills keeps the count from growing.",
+      "issue": "no issue yet; reported with the cache suite on 2026-12-09"
+    },
+    {
+      "id": "invalidation.delivered-from-first-publish",
+      "reason": "The first invalidation a fresh publisher sends is lost: SharedZmqPublisher connects and publishes at once, before the proxy's SUB has subscribed (the ZeroMQ slow joiner), so a re-login or logout right after Flask starts never reaches the proxy.",
+      "issue": "#1374"
+    },
+    {
+      "id": "invalidation.api-key-rotation",
+      "reason": "database/auth_db.py upsert_api_key clears only Flask's caches and publishes nothing: the websocket proxy keeps accepting the old key for up to 10 h (verified_api_key_cache) and refuses the new one for 5 min (invalid_api_key_cache).",
+      "issue": "#765 (same class); no issue of its own yet"
+    },
+    {
+      "id": "invalidation.publishes",
+      "reason": "API key rotation publishes nothing over ZeroMQ (see invalidation.api-key-rotation).",
+      "issue": "#765 (same class); no issue of its own yet"
+    },
+    {
+      "id": "rollover.ttl-outlives-rollover",
+      "reason": "auth_cache and feed_token_cache take a TTL computed once at import (database/auth_db.py get_session_based_cache_ttl), a duration rather than the next rollover, so an entry filled before 03:00 is served after it.",
+      "issue": "#1858"
+    },
+    {
+      "id": "rollover.api-after-rollover",
+      "reason": "Nothing on the API path checks the rollover: get_auth_token_broker hands out a token token_still_current already knows is from before 03:00, from the cache and from the database alike; only a browser request (app.py check_session_expiry, which skips /api/) revokes it.",
+      "issue": "#1858"
+    }
+  ]
+}

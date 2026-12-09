@@ -392,14 +392,32 @@ def _deliveries(proxy: StandIn, user: str, count: int) -> list[bool]:
 
 
 def delivered(ctx: SuiteContext, case: Mapping[str, Any]) -> Verdict:
-    """Every invalidation reaches the proxy within a second: the first after start, and after the proxy restarts."""
+    """Every invalidation reaches the proxy within a second: from a fresh publisher, and across a proxy restart.
+
+    With ``restart``, one invalidation is published while the proxy is down
+    (a re-login during its restart); it must still arrive once the proxy is
+    back. The bus is then connected before the counted ones, so they measure
+    delivery itself.
+    """
+    from database.cache_invalidation import publish_all_cache_invalidation
+
     verdict = Verdict()
     proxy = standin(ctx)
     user = "evals-delivery"
     count = int(case.get("count", 11))
     if case.get("restart"):
-        _deliveries(proxy, user, 2)
-        proxy.restart()
+        connect_bus(proxy)
+        proxy.stop()
+        publish_all_cache_invalidation(user)
+        proxy.start()
+        kept = any(topic.endswith(f"_{user}") for topic in proxy.heard_within(1.5))
+        verdict.measure("while_down_delivered", int(kept), "messages")
+        verdict.expect(
+            kept,
+            "an invalidation published while the proxy restarted never reached it; "
+            "the proxy keeps the session it changed",
+        )
+        connect_bus(proxy)
     else:
         _reset_publisher()
     outcome = _deliveries(proxy, user, count)
