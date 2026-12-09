@@ -18,6 +18,11 @@ from utils.constants import (
 from utils.event_bus import bus
 from utils.httpx_client import UNANSWERED_ORDER_MESSAGE, watch_for_unanswered_writes
 from utils.logging import get_logger
+from utils.order_fields import (
+    UnsupportedOrderField,
+    refused_order_reply,
+    watch_for_refused_order_fields,
+)
 
 # Initialize logger
 logger = get_logger(__name__)
@@ -93,6 +98,7 @@ def place_single_order(
     auth_token: str,
     order_num: int,
     total_orders: int,
+    broker: str | None = None,
 ) -> dict[str, Any]:
     """
     Place a single order (no per-order event emission - summary event emitted at end)
@@ -103,14 +109,19 @@ def place_single_order(
         auth_token: Authentication token
         order_num: Order number in the sequence
         total_orders: Total number of orders
+        broker: Name of the broker, for the sentence a refused order carries
 
     Returns:
         Order result dictionary
     """
     unanswered: list[str] = []
+    refused: list[UnsupportedOrderField] = []
     try:
         # Place the order using place_order_api
-        with watch_for_unanswered_writes() as unanswered:
+        with (
+            watch_for_unanswered_writes() as unanswered,
+            watch_for_refused_order_fields() as refused,
+        ):
             res, response_data, order_id = broker_module.place_order_api(order_data, auth_token)
 
         if res.status == 200:
@@ -129,6 +140,8 @@ def place_single_order(
             )
             if unanswered:
                 message = UNANSWERED_ORDER_MESSAGE
+            elif refused:
+                message = refused_order_reply(refused[0], broker)["message"]
             return {
                 "order_num": order_num,
                 "quantity": int(order_data["quantity"]),
@@ -136,6 +149,14 @@ def place_single_order(
                 "message": message,
             }
 
+    except UnsupportedOrderField as e:
+        logger.warning(f"Split order {order_num} not sent: {e}")
+        return {
+            "order_num": order_num,
+            "quantity": int(order_data["quantity"]),
+            "status": "error",
+            "message": refused_order_reply(e, broker)["message"],
+        }
     except BrokerBusyError as e:
         # Refused before it was sent: the broker's request queue was longer
         # than a caller may wait under the gthread worker. Never raised under
@@ -388,7 +409,9 @@ def split_order_with_auth(
             time.sleep(order_delay)  # Rate limit delay between orders
         order_data = copy.deepcopy(split_data)
         order_data["quantity"] = str(split_size)
-        result = place_single_order(order_data, broker_module, auth_token, i + 1, total_orders)
+        result = place_single_order(
+            order_data, broker_module, auth_token, i + 1, total_orders, broker=broker
+        )
         results.append(result)
 
     # Place remaining quantity order if any
@@ -398,7 +421,7 @@ def split_order_with_auth(
         order_data = copy.deepcopy(split_data)
         order_data["quantity"] = str(remaining_qty)
         result = place_single_order(
-            order_data, broker_module, auth_token, total_orders, total_orders
+            order_data, broker_module, auth_token, total_orders, total_orders, broker=broker
         )
         results.append(result)
 

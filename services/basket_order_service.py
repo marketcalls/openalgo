@@ -18,6 +18,11 @@ from utils.constants import (
 from utils.event_bus import bus
 from utils.httpx_client import UNANSWERED_ORDER_MESSAGE, watch_for_unanswered_writes
 from utils.logging import get_logger
+from utils.order_fields import (
+    UnsupportedOrderField,
+    refused_order_reply,
+    watch_for_refused_order_fields,
+)
 
 # Initialize logger
 logger = get_logger(__name__)
@@ -121,6 +126,7 @@ def place_single_order(
     auth_token: str,
     total_orders: int,
     order_index: int,
+    broker: str | None = None,
 ) -> dict[str, Any]:
     """
     Place a single order (no per-order event emission - summary event emitted at end)
@@ -131,14 +137,19 @@ def place_single_order(
         auth_token: Authentication token
         total_orders: Total number of orders in the basket
         order_index: Index of the current order
+        broker: Name of the broker, for the sentence a refused leg carries
 
     Returns:
         Order result dictionary
     """
     unanswered: list[str] = []
+    refused: list[UnsupportedOrderField] = []
     try:
         # Place the order
-        with watch_for_unanswered_writes() as unanswered:
+        with (
+            watch_for_unanswered_writes() as unanswered,
+            watch_for_refused_order_fields() as refused,
+        ):
             res, response_data, order_id = broker_module.place_order_api(order_data, auth_token)
 
         if res.status == 200:
@@ -160,8 +171,17 @@ def place_single_order(
             )
             if unanswered:
                 message = UNANSWERED_ORDER_MESSAGE
+            elif refused:
+                message = refused_order_reply(refused[0], broker)["message"]
             return {"symbol": order_data["symbol"], "status": "error", "message": message}
 
+    except UnsupportedOrderField as e:
+        logger.warning(f"Basket leg {order_data.get('symbol', 'Unknown')} not sent: {e}")
+        return {
+            "symbol": order_data.get("symbol", "Unknown"),
+            "status": "error",
+            "message": refused_order_reply(e, broker)["message"],
+        }
     except BrokerBusyError as e:
         # Refused before it was sent: the broker's request queue was longer
         # than a caller may wait under the gthread worker. Never raised under
@@ -369,7 +389,13 @@ def process_basket_order_with_auth(
         with ThreadPoolExecutor(max_workers=len(batch)) as executor:
             future_to_order = {
                 executor.submit(
-                    place_single_order, order_data, broker_module, auth_token, total_orders, batch_start + idx
+                    place_single_order,
+                    order_data,
+                    broker_module,
+                    auth_token,
+                    total_orders,
+                    batch_start + idx,
+                    broker=broker,
                 ): order_data
                 for idx, order_data in enumerate(batch)
             }

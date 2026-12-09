@@ -8,6 +8,12 @@ from events import AnalyzerErrorEvent, GTTModifiedEvent, GTTModifyFailedEvent
 from utils.broker_backpressure import BrokerBusyError
 from utils.event_bus import bus
 from utils.logging import get_logger
+from utils.order_fields import (
+    UNSUPPORTED_ORDER_FIELD_STATUS,
+    UnsupportedOrderField,
+    refused_order_reply,
+    watch_for_refused_order_fields,
+)
 
 logger = get_logger(__name__)
 
@@ -36,6 +42,25 @@ def import_broker_gtt_module(broker_name: str) -> Any | None:
     except ImportError as error:
         logger.error(f"Error importing GTT module for broker '{broker_name}': {error}")
         return None
+
+
+def _refuse_unsupported_field(
+    refusal: UnsupportedOrderField,
+    broker: str,
+    order_data: dict[str, Any],
+    order_request_data: dict[str, Any],
+    api_key: str,
+) -> tuple[bool, dict[str, Any], int]:
+    """Answer a GTT modification the broker plugin refused before sending it."""
+    logger.warning(f"GTT modify not sent, {refusal.field} {refusal.value!r} not supported by {broker}")
+    error_response = refused_order_reply(refusal, broker)
+    bus.publish(GTTModifyFailedEvent(
+        mode="live", api_type=API_TYPE,
+        symbol=order_data.get("symbol", ""), trigger_id=order_data.get("trigger_id", ""),
+        error_message=error_response["message"],
+        request_data=order_request_data, response_data=error_response, api_key=api_key,
+    ))
+    return False, error_response, UNSUPPORTED_ORDER_FIELD_STATUS
 
 
 def modify_gtt_order_with_auth(
@@ -84,8 +109,12 @@ def modify_gtt_order_with_auth(
         ))
         return False, error_response, 501
 
+    refused: list[UnsupportedOrderField] = []
     try:
-        response_message, status_code = broker_module.modify_gtt_order(order_data, auth_token)
+        with watch_for_refused_order_fields() as refused:
+            response_message, status_code = broker_module.modify_gtt_order(order_data, auth_token)
+    except UnsupportedOrderField as e:
+        return _refuse_unsupported_field(e, broker, order_data, order_request_data, api_key)
     except BrokerBusyError as e:
         # Refused before it was sent: the broker's request queue was longer
         # than a caller may wait under the gthread worker. Never raised under
@@ -131,6 +160,10 @@ def modify_gtt_order_with_auth(
         ))
         return True, success_response, 200
 
+    if refused:
+        return _refuse_unsupported_field(
+            refused[0], broker, order_data, order_request_data, api_key
+        )
     message = (
         response_message.get("message", "Failed to modify GTT")
         if isinstance(response_message, dict)

@@ -17,6 +17,12 @@ from utils.constants import (
 from utils.event_bus import bus
 from utils.httpx_client import UNANSWERED_ORDER_MESSAGE, watch_for_unanswered_writes
 from utils.logging import get_logger
+from utils.order_fields import (
+    UNSUPPORTED_ORDER_FIELD_STATUS,
+    UnsupportedOrderField,
+    refused_order_reply,
+    watch_for_refused_order_fields,
+)
 
 # Initialize logger
 logger = get_logger(__name__)
@@ -116,6 +122,31 @@ def validate_order_data(data: dict[str, Any]) -> tuple[bool, dict[str, Any] | No
         return True, order_data, None
     except Exception as err:
         return False, None, str(err)
+
+
+def _refuse_unsupported_field(
+    refusal: UnsupportedOrderField,
+    broker: str,
+    order_data: dict[str, Any],
+    order_request_data: dict[str, Any],
+    api_key: str,
+) -> tuple[bool, dict[str, Any], int]:
+    """Answer an order the broker plugin refused before sending it."""
+    logger.warning(f"Order not sent, {refusal.field} {refusal.value!r} not supported by {broker}")
+    error_response = refused_order_reply(refusal, broker)
+    bus.publish(
+        OrderFailedEvent(
+            mode="live",
+            api_type="placeorder",
+            request_data=order_request_data,
+            response_data=error_response,
+            api_key=api_key,
+            symbol=order_data.get("symbol", ""),
+            exchange=order_data.get("exchange", ""),
+            error_message=error_response["message"],
+        )
+    )
+    return False, error_response, UNSUPPORTED_ORDER_FIELD_STATUS
 
 
 def place_order_with_auth(
@@ -219,9 +250,15 @@ def place_order_with_auth(
         return False, error_response, 404
 
     unanswered: list[str] = []
+    refused: list[UnsupportedOrderField] = []
     try:
-        with watch_for_unanswered_writes() as unanswered:
+        with (
+            watch_for_unanswered_writes() as unanswered,
+            watch_for_refused_order_fields() as refused,
+        ):
             res, response_data, order_id = broker_module.place_order_api(order_data, auth_token)
+    except UnsupportedOrderField as e:
+        return _refuse_unsupported_field(e, broker, order_data, order_request_data, api_key)
     except BrokerBusyError as e:
         # Refused before it was sent: the broker's request queue was longer
         # than a caller may wait under the gthread worker. Never raised under
@@ -287,6 +324,10 @@ def place_order_with_auth(
 
         return True, order_response_data, 200
     else:
+        if refused and not unanswered:
+            return _refuse_unsupported_field(
+                refused[0], broker, order_data, order_request_data, api_key
+            )
         message = (
             response_data.get("message", "Failed to place order")
             if isinstance(response_data, dict)

@@ -8,6 +8,12 @@ from events import AnalyzerErrorEvent, OrderModifiedEvent, OrderModifyFailedEven
 from utils.broker_backpressure import BrokerBusyError
 from utils.event_bus import bus
 from utils.logging import get_logger
+from utils.order_fields import (
+    UNSUPPORTED_ORDER_FIELD_STATUS,
+    UnsupportedOrderField,
+    refused_order_reply,
+    watch_for_refused_order_fields,
+)
 
 # Initialize logger
 logger = get_logger(__name__)
@@ -60,6 +66,26 @@ def import_broker_module(broker_name: str) -> Any | None:
     except ImportError as error:
         logger.error(f"Error importing broker module '{module_path}': {error}")
         return None
+
+
+def _refuse_unsupported_field(
+    refusal: UnsupportedOrderField,
+    broker: str,
+    order_data: dict[str, Any],
+    order_request_data: dict[str, Any],
+    api_key: str,
+) -> tuple[bool, dict[str, Any], int]:
+    """Answer a modification the broker plugin refused before sending it."""
+    logger.warning(f"Modify not sent, {refusal.field} {refusal.value!r} not supported by {broker}")
+    error_response = refused_order_reply(refusal, broker)
+    bus.publish(OrderModifyFailedEvent(
+        mode="live", api_type=API_TYPE,
+        symbol=order_data.get("symbol", ""), orderid=order_data.get("orderid", ""),
+        error_message=error_response["message"],
+        request_data=order_request_data, response_data=error_response,
+        api_key=api_key,
+    ))
+    return False, error_response, UNSUPPORTED_ORDER_FIELD_STATUS
 
 
 def modify_order_with_auth(
@@ -135,9 +161,14 @@ def modify_order_with_auth(
         ))
         return False, error_response, 404
 
+    refused: list[UnsupportedOrderField] = []
     try:
-        # Use the dynamically imported module's function to modify the order
-        response_message, status_code = broker_module.modify_order(order_data, auth_token)
+        with watch_for_refused_order_fields() as refused:
+            response_message, status_code = broker_module.modify_order(order_data, auth_token)
+    except UnsupportedOrderField as e:
+        return _refuse_unsupported_field(
+            e, broker, order_data, order_request_data, original_data.get("apikey", "")
+        )
     except BrokerBusyError as e:
         # Refused before it was sent: the broker's request queue was longer
         # than a caller may wait under the gthread worker. Never raised under
@@ -183,6 +214,10 @@ def modify_order_with_auth(
         ))
         return True, response_data, 200
     else:
+        if refused:
+            return _refuse_unsupported_field(
+                refused[0], broker, order_data, order_request_data, original_data.get("apikey", "")
+            )
         message = (
             response_message.get("message", "Failed to modify order")
             if isinstance(response_message, dict)

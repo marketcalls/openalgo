@@ -8,6 +8,12 @@ from events import AnalyzerErrorEvent, GTTFailedEvent, GTTPlacedEvent
 from utils.broker_backpressure import BrokerBusyError
 from utils.event_bus import bus
 from utils.logging import get_logger
+from utils.order_fields import (
+    UNSUPPORTED_ORDER_FIELD_STATUS,
+    UnsupportedOrderField,
+    refused_order_reply,
+    watch_for_refused_order_fields,
+)
 
 logger = get_logger(__name__)
 
@@ -77,6 +83,26 @@ def _fetch_last_price_for_sandbox(symbol: str, exchange: str, api_key: str) -> f
     return 0.0
 
 
+def _refuse_unsupported_field(
+    refusal: UnsupportedOrderField,
+    broker: str,
+    order_data: dict[str, Any],
+    order_request_data: dict[str, Any],
+    api_key: str,
+) -> tuple[bool, dict[str, Any], int]:
+    """Answer a GTT the broker plugin refused before sending it."""
+    logger.warning(f"GTT not sent, {refusal.field} {refusal.value!r} not supported by {broker}")
+    error_response = refused_order_reply(refusal, broker)
+    bus.publish(GTTFailedEvent(
+        mode="live", api_type=API_TYPE,
+        symbol=order_data.get("symbol", ""), exchange=order_data.get("exchange", ""),
+        trigger_type=order_data.get("trigger_type", ""),
+        error_message=error_response["message"],
+        request_data=order_request_data, response_data=error_response, api_key=api_key,
+    ))
+    return False, error_response, UNSUPPORTED_ORDER_FIELD_STATUS
+
+
 def place_gtt_order_with_auth(
     order_data: dict[str, Any],
     auth_token: str,
@@ -133,8 +159,12 @@ def place_gtt_order_with_auth(
         ))
         return False, error_response, 501
 
+    refused: list[UnsupportedOrderField] = []
     try:
-        res, response_data, trigger_id = broker_module.place_gtt_order(order_data, auth_token)
+        with watch_for_refused_order_fields() as refused:
+            res, response_data, trigger_id = broker_module.place_gtt_order(order_data, auth_token)
+    except UnsupportedOrderField as e:
+        return _refuse_unsupported_field(e, broker, order_data, order_request_data, api_key)
     except BrokerBusyError as e:
         # Refused before it was sent: the broker's request queue was longer
         # than a caller may wait under the gthread worker. Never raised under
@@ -188,6 +218,10 @@ def place_gtt_order_with_auth(
         ))
         return True, success_response, 200
 
+    if refused:
+        return _refuse_unsupported_field(
+            refused[0], broker, order_data, order_request_data, api_key
+        )
     message = (
         response_data.get("message", "Failed to place GTT")
         if isinstance(response_data, dict)

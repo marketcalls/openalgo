@@ -8,6 +8,24 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Orders: an order type your broker does not recognise is refused, never sent as a market order
+
+- **A stop-loss is never turned into a market order.** When a broker plugin
+  did not recognise an order's type, about 25 of them sent it as a MARKET
+  order with the trigger price dropped, so the stop-loss filled at once. Now
+  the order is refused before anything reaches your broker, with the reason,
+  for example: "Zerodha does not support the order type SL-M for this order,
+  so nothing was sent. Use MARKET, LIMIT or SL." (#2389, #689)
+- **The same holds for the product, the side, the exchange and the
+  validity.** A product the plugin does not know is no longer sent as intraday
+  or delivery, a side it does not know is no longer sent as a sell, and an
+  exchange or validity it does not know is no longer swapped for a default.
+- **Every order route answers the same way.** Place, smart, modify, options
+  and GTT orders answer with HTTP 400 and the reason. In a basket, the refused
+  order fails and the others go ahead as before.
+- **Paytm Money: carry-forward (NRML) orders are refused** with a reason
+  instead of being sent without a product. Place them in the Paytm Money app.
+
 ### Agent: a scheduled routine can trade on its own
 
 - **Turn on "May trade on its own"** for a scheduled routine on its bot's
