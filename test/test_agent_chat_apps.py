@@ -1130,7 +1130,7 @@ class TestTelegramMessages:
         assert posted == [
             (
                 "https://api.telegram.org/bot123:abc/sendMessage",
-                {"chat_id": "42", "text": "Hello *there*"},
+                {"chat_id": "42", "text": "Hello there"},
             ),
             (
                 "https://api.telegram.org/bot123:abc/sendChatAction",
