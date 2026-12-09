@@ -8,6 +8,7 @@ from decimal import Decimal
 from database.token_db import get_br_symbol, get_symbol_info
 from utils.logging import get_logger
 from utils.mpp_slab import get_instrument_type_from_symbol
+from utils.order_fields import OrderField, map_or_refuse
 
 logger = get_logger(__name__)
 
@@ -173,7 +174,7 @@ def transform_data(data, token):
         "dq": str(data.get("disclosed_quantity", "0")),
         "es": reverse_map_exchange(data["exchange"]),
         "mp": "0",
-        "pc": data.get("product", "MIS"),
+        "pc": map_product_type(data.get("product", "MIS")),
         "pf": "N",
         "pr": _fmt_price(data.get("price", 0)),
         "pt": order_type,
@@ -181,7 +182,7 @@ def transform_data(data, token):
         "rt": "DAY",
         "tp": _fmt_price(data.get("trigger_price", 0)),
         "ts": symbol,
-        "tt": "B" if action == "BUY" else ("S" if action == "SELL" else "None"),
+        "tt": map_action(action),
     }
 
     transformed["ig"] = _order_tag(data)
@@ -201,14 +202,14 @@ def transform_modify_order_data(data, token):
         "mp": "0",
         "dd": "NA",
         "vd": "DAY",
-        "pc": data.get("product", "MIS"),
+        "pc": map_product_type(data.get("product", "MIS")),
         "pr": _fmt_price(data.get("price", 0)),
         "pt": map_order_type(data["pricetype"]),
         "qt": str(data["quantity"]),
         "tp": _fmt_price(data.get("trigger_price", 0)),
         "ts": symbol,
         "no": str(data["orderid"]),
-        "tt": "B" if data["action"] == "BUY" else ("S" if data["action"] == "SELL" else "None"),
+        "tt": map_action(data["action"].upper()),
     }
 
     # A modify must carry the same conversion as the placement, or an SL-M
@@ -223,7 +224,7 @@ def map_order_type(pricetype):
     Maps the new pricetype to the existing order type.
     """
     order_type_mapping = {"MARKET": "MKT", "LIMIT": "L", "SL": "SL", "SL-M": "SL-M"}
-    return order_type_mapping.get(pricetype, "MARKET")  # Default to MARKET if not found
+    return map_or_refuse(order_type_mapping, pricetype, OrderField.PRICE_TYPE)
 
 
 def map_product_type(product):
@@ -235,7 +236,12 @@ def map_product_type(product):
         "NRML": "NRML",
         "MIS": "MIS",
     }
-    return product_type_mapping.get(product)  # Default to DELIVERY if not found
+    return map_or_refuse(product_type_mapping, product, OrderField.PRODUCT)
+
+
+def map_action(action):
+    """Map OpenAlgo BUY/SELL to Kotak's B/S, or refuse the order."""
+    return map_or_refuse({"BUY": "B", "SELL": "S"}, action, OrderField.ACTION)
 
 
 def map_variety(pricetype):
@@ -243,7 +249,7 @@ def map_variety(pricetype):
     Maps the pricetype to the existing order variety.
     """
     variety_mapping = {"MARKET": "NORMAL", "LIMIT": "NORMAL", "SL": "STOPLOSS", "SL-M": "STOPLOSS"}
-    return variety_mapping.get(pricetype, "NORMAL")  # Default to DELIVERY if not found
+    return map_or_refuse(variety_mapping, pricetype, OrderField.PRICE_TYPE)
 
 
 def map_exchange(brexchange):

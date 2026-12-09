@@ -3,6 +3,7 @@
 
 from broker.zerodha.mapping.mcx_contract_size import to_kite_quantity
 from database.token_db import get_br_symbol
+from utils.order_fields import OrderField, map_or_refuse
 
 
 def _kite_qty(value, symbol, exchange, default="0", field="Quantity"):
@@ -29,12 +30,12 @@ def transform_data(data, tag="openalgo"):
         "tradingsymbol": symbol,
         "exchange": data["exchange"],
         "transaction_type": data["action"].upper(),
-        "order_type": data["pricetype"],
+        "order_type": map_order_type(data["pricetype"]),
         # MCX only: OpenAlgo counts units like every other broker, Kite counts
         # contracts, so one lot of crude leaves here as 1 rather than 100.
         # See mapping/mcx_contract_size.py.
         "quantity": _kite_qty(data["quantity"], data["symbol"], data["exchange"]),
-        "product": data["product"],
+        "product": map_product_type(data["product"]),
         "price": data.get("price", "0"),
         "trigger_price": data.get("trigger_price", "0"),
         "disclosed_quantity": _kite_qty(
@@ -73,7 +74,7 @@ def map_order_type(pricetype):
     Maps the new pricetype to the existing order type.
     """
     order_type_mapping = {"MARKET": "MARKET", "LIMIT": "LIMIT", "SL": "SL", "SL-M": "SL-M"}
-    return order_type_mapping.get(pricetype, "MARKET")  # Default to MARKET if not found
+    return map_or_refuse(order_type_mapping, pricetype, OrderField.PRICE_TYPE)
 
 
 def map_product_type(product):
@@ -85,7 +86,7 @@ def map_product_type(product):
         "NRML": "NRML",
         "MIS": "MIS",
     }
-    return product_type_mapping.get(product, "MIS")  # Default to INTRADAY if not found
+    return map_or_refuse(product_type_mapping, product, OrderField.PRODUCT)
 
 
 def reverse_map_product_type(exchange, product):

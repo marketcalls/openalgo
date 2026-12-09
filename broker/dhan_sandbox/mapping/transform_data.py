@@ -1,6 +1,8 @@
 # Mapping OpenAlgo API Request https://openalgo.in/docs
 # Mapping Upstox Broking Parameters https://dhanhq.co/docs/v2/orders/
 
+from utils.order_fields import OrderField, map_or_refuse
+
 
 def transform_data(data, token):
     """
@@ -118,7 +120,7 @@ def map_order_type(pricetype):
         "SL": "STOP_LOSS",
         "SL-M": "STOP_LOSS_MARKET",
     }
-    return order_type_mapping.get(pricetype, "MARKET")  # Default to MARKET if not found
+    return map_or_refuse(order_type_mapping, pricetype, OrderField.PRICE_TYPE)
 
 
 def map_exchange_type(exchange):
@@ -164,7 +166,7 @@ def map_product_type(product):
         "NRML": "MARGIN",
         "MIS": "INTRADAY",
     }
-    return product_type_mapping.get(product, "INTRADAY")  # Default to INTRADAY if not found
+    return map_or_refuse(product_type_mapping, product, OrderField.PRODUCT)
 
 
 def reverse_map_product_type(product):

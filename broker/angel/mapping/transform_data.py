@@ -2,6 +2,7 @@
 # Mapping Angel Broking Parameters https://smartapi.angelbroking.com/docs/Orders
 
 from database.token_db import get_br_symbol
+from utils.order_fields import OrderField, map_or_refuse
 
 
 def transform_data(data, token):
@@ -63,7 +64,7 @@ def map_order_type(pricetype):
         "SL": "STOPLOSS_LIMIT",
         "SL-M": "STOPLOSS_MARKET",
     }
-    return order_type_mapping.get(pricetype, "MARKET")  # Default to MARKET if not found
+    return map_or_refuse(order_type_mapping, pricetype, OrderField.PRICE_TYPE)
 
 
 def map_product_type(product):
@@ -75,7 +76,7 @@ def map_product_type(product):
         "NRML": "CARRYFORWARD",
         "MIS": "INTRADAY",
     }
-    return product_type_mapping.get(product, "INTRADAY")  # Default to DELIVERY if not found
+    return map_or_refuse(product_type_mapping, product, OrderField.PRODUCT)
 
 
 def map_variety(pricetype):
@@ -83,7 +84,7 @@ def map_variety(pricetype):
     Maps the pricetype to the existing order variety.
     """
     variety_mapping = {"MARKET": "NORMAL", "LIMIT": "NORMAL", "SL": "STOPLOSS", "SL-M": "STOPLOSS"}
-    return variety_mapping.get(pricetype, "NORMAL")  # Default to DELIVERY if not found
+    return map_or_refuse(variety_mapping, pricetype, OrderField.PRICE_TYPE)
 
 
 def reverse_map_product_type(product):

@@ -10,6 +10,7 @@
 #              upper-circuit price.)
 
 from database.token_db import get_br_symbol
+from utils.order_fields import OrderField, map_or_refuse
 
 # --- Order / price type -------------------------------------------------
 # OpenAlgo pricetype -> Arrow `order` value.
@@ -39,12 +40,12 @@ _REVERSE_PRODUCT_MAP = {
 
 def map_order_type(pricetype):
     """Map OpenAlgo pricetype to Arrow order type. Defaults to MKT."""
-    return _ORDER_TYPE_MAP.get(pricetype, "MKT")
+    return map_or_refuse(_ORDER_TYPE_MAP, pricetype, OrderField.PRICE_TYPE)
 
 
 def map_product_type(product):
     """Map OpenAlgo product to Arrow product code. Defaults to I (intraday)."""
-    return _PRODUCT_MAP.get(product, "I")
+    return map_or_refuse(_PRODUCT_MAP, product, OrderField.PRODUCT)
 
 
 def reverse_map_product_type(exchange, product):
@@ -54,7 +55,7 @@ def reverse_map_product_type(exchange, product):
 
 def map_transaction_type(action):
     """Map OpenAlgo BUY/SELL to Arrow B/S."""
-    return "B" if str(action).upper() == "BUY" else "S"
+    return map_or_refuse({"BUY": "B", "SELL": "S"}, str(action).upper(), OrderField.ACTION)
 
 
 def transform_data(data):

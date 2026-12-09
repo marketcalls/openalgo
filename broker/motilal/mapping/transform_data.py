@@ -4,6 +4,7 @@
 from database.token_db import get_symbol_info
 from utils.logging import get_logger
 from utils.mpp_slab import calculate_protected_price, get_instrument_type_from_symbol
+from utils.order_fields import OrderField, map_or_refuse
 
 logger = get_logger(__name__)
 
@@ -213,7 +214,7 @@ def map_order_type(pricetype):
         "SL": "STOPLOSS",
         "SL-M": "STOPLOSS",
     }
-    return order_type_mapping.get(pricetype, "MARKET")  # Default to MARKET if not found
+    return map_or_refuse(order_type_mapping, pricetype, OrderField.PRICE_TYPE)
 
 
 # ---------------------------------------------------------------------------
@@ -277,7 +278,7 @@ def map_product_type(product, exchange=None):
             "MIS": "VALUEPLUS",  # margin intraday square off
             "NRML": "NORMAL",  # carry forward
         }
-        return cash_mapping.get(product, "VALUEPLUS")
+        return map_or_refuse(cash_mapping, product, OrderField.PRODUCT)
 
     if exchange in _FO_EXCHANGES:
         # Derivatives: everything is placed as NORMAL (see COLLAPSE note above).
@@ -286,7 +287,7 @@ def map_product_type(product, exchange=None):
             "MIS": "NORMAL",
             "CNC": "NORMAL",
         }
-        return fo_mapping.get(product, "NORMAL")
+        return map_or_refuse(fo_mapping, product, OrderField.PRODUCT)
 
     # No / unknown exchange context: map on product semantics alone. This is the
     # exact inverse of the no-exchange branch of reverse_map_product_type().
@@ -295,7 +296,7 @@ def map_product_type(product, exchange=None):
         "MIS": "VALUEPLUS",
         "NRML": "NORMAL",
     }
-    return default_mapping.get(product, "VALUEPLUS")
+    return map_or_refuse(default_mapping, product, OrderField.PRODUCT)
 
 
 def reverse_map_product_type(product, exchange=None):
