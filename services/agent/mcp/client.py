@@ -86,12 +86,13 @@ import json
 import re
 import time
 from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field, replace
 from typing import Any
 
 import httpx
 
-from services.agent.mcp import tool_names
+from services.agent.mcp import oauth_http, tool_names
 from services.agent.mcp.registry import (
     Connector,
     McpServerSpec,
@@ -483,6 +484,12 @@ class _Call:
     bearer: str = field(default="", repr=False)
 
 
+def _shared_client_context() -> AbstractContextManager[httpx.Client]:
+    from utils.httpx_client import get_httpx_client
+
+    return nullcontext(get_httpx_client())
+
+
 def _shared_post(
     url: str,
     headers: Mapping[str, str],
@@ -491,7 +498,40 @@ def _shared_post(
     *,
     budget_s: float | None = None,
 ) -> _Reply:
-    """Send one POST on the shared client, from the world that owns it.
+    """Send one POST on the shared client. See :func:`_post_on_hub`."""
+    return _post_on_hub(_shared_client_context, url, headers, body, timeout, budget_s=budget_s)
+
+
+def _checked_post(
+    url: str,
+    headers: Mapping[str, str],
+    body: bytes,
+    timeout: httpx.Timeout,
+    *,
+    budget_s: float | None = None,
+) -> _Reply:
+    """Send one POST to an address not saved yet. See :func:`_post_on_hub`.
+
+    Security invariant: an address the trader only typed is reached as a
+    sign-in reaches it (:mod:`oauth_http`): no proxy, no redirect, resolved
+    once and dialled by the checked address, never a link-local, multicast or
+    reserved one.
+    """
+    return _post_on_hub(
+        lambda: oauth_http.connector_client(url), url, headers, body, timeout, budget_s=budget_s
+    )
+
+
+def _post_on_hub(
+    client: Callable[[], AbstractContextManager[httpx.Client]],
+    url: str,
+    headers: Mapping[str, str],
+    body: bytes,
+    timeout: httpx.Timeout,
+    *,
+    budget_s: float | None = None,
+) -> _Reply:
+    """Send one POST from the world that owns the network.
 
     The reply is read as it arrives and abandoned once ``budget_s`` has run
     out: httpx's read timeout covers each chunk, not the whole reply, so a
@@ -499,6 +539,7 @@ def _shared_post(
     would otherwise hold the call, and the agent's thread, as long as it liked.
 
     Args:
+        client: Opens the client to send on, closed after unless shared.
         url: The server endpoint.
         headers: Request headers.
         body: The JSON-RPC message, already encoded as UTF-8.
@@ -525,19 +566,20 @@ def _shared_post(
     started: dict[str, bool] = {}
 
     def send() -> _Reply:
-        from utils.httpx_client import get_httpx_client
-
         started["sent"] = True
         chunks: list[bytes] = []
         size = 0
-        with get_httpx_client().stream(
-            "POST",
-            url,
-            content=body,
-            headers=dict(headers),
-            timeout=timeout,
-            follow_redirects=False,
-        ) as response:
+        with (
+            client() as sender,
+            sender.stream(
+                "POST",
+                url,
+                content=body,
+                headers=dict(headers),
+                timeout=timeout,
+                follow_redirects=False,
+            ) as response,
+        ):
             for chunk in response.iter_bytes():
                 size += len(chunk)
                 if size > MAX_RESPONSE_BYTES:
@@ -1711,6 +1753,7 @@ def trial_client(spec: McpServerSpec, headers: Mapping[str, str] | None = None) 
         spec,
         headers=(lambda: values) if values else None,
         sign_in=_oauth_sign_in(spec) if spec.oauth else None,
+        post=_checked_post,
     )
 
 

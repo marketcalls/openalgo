@@ -34,7 +34,7 @@ import ipaddress
 import os
 import posixpath
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -95,7 +95,6 @@ __all__ = [
     "seed_connector_rows",
     "set_enabled",
     "save_custom",
-    "set_auth_method",
     "set_module_header",
     "set_permissions",
     "update_custom",
@@ -185,10 +184,15 @@ class ConnectorRow:
 
     @property
     def signs_in(self) -> bool:
-        """Whether the connector may sign in with OAuth once its server asks."""
+        """Whether the connector may sign in with OAuth once its server asks.
+
+        Security invariant: never while one of its own headers carries a key,
+        so a bearer token is never sent beside a key the trader saved.
+        """
+        keyed = any(is_credential_header(name) for name in self.header_names)
         if self.auth_method is not None:
-            return self.auth_method == AUTH_OAUTH
-        return not any(is_credential_header(name) for name in self.header_names)
+            return self.auth_method == AUTH_OAUTH and not keyed
+        return not keyed
 
     @property
     def test_current(self) -> bool:
@@ -211,11 +215,13 @@ class SeedReport:
             or server is gone.
         converted: Keys of rows whose per-tool permissions were written from
             their trusted tools (:func:`convert_legacy_permissions`).
+        unconverted: True when that conversion could not run.
     """
 
     added: tuple[str, ...] = ()
     removed: tuple[str, ...] = ()
     converted: tuple[str, ...] = ()
+    unconverted: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -539,6 +545,27 @@ def _check_header_value(name: str, value: Any) -> str:
     return value
 
 
+#: Why a connector that signs in with OAuth takes no header that carries a key.
+KEY_WITH_OAUTH = (
+    "This connector signs in with OAuth, so it sends no key of its own. To use an API key "
+    "instead, switch to API key on its Configuration tab."
+)
+
+
+def _refuse_key_with_oauth(method: str | None, names: Iterable[str]) -> None:
+    if method == AUTH_OAUTH and any(is_credential_header(name) for name in names):
+        raise StoreError(KEY_WITH_OAUTH, 409)
+
+
+def check_headers(raw: Any, *, saved: Sequence[str] = ()) -> dict[str, str | None]:
+    """Validate a header map as an edit takes it. A value of None means "keep the saved one".
+
+    Raises:
+        StoreError: The map, a name or a value is refused.
+    """
+    return _check_headers(raw, saved=saved)
+
+
 def _check_headers(raw: Any, *, saved: Sequence[str] = ()) -> dict[str, str | None]:
     """Validate a header map. A value of None means "keep the saved one".
 
@@ -784,6 +811,7 @@ def check_custom(
     method = _check_auth_method(auth_method)
     if method == AUTH_HEADER and not checked_headers:
         raise StoreError("Enter the header that carries the key, and its value.")
+    _refuse_key_with_oauth(method, checked_headers)
     if _model(checked_key) is not None:
         raise StoreError(f"A connector called {checked_key} already exists.", 409)
     custom = (
@@ -907,8 +935,13 @@ def update_custom(
     description: Any = "",
     use_for: Any = "",
     headers: Any = None,
+    auth_method: str | None = None,
 ) -> ConnectorRow:
     """Edit a custom connector. It is switched off and has to pass a test again.
+
+    A new address forgets its sign-in, and so does a header that carries a key
+    on a connector saved before the sign-in method was chosen. A connector
+    that signs in with OAuth takes no such header.
 
     Args:
         key: The connector key, which never changes.
@@ -918,10 +951,11 @@ def update_custom(
         use_for: The new note on when the agent should use it.
         headers: Header name to a new value, or ``True`` to keep the saved
             one. A saved header left out is deleted with its value.
+        auth_method: A new sign-in method, saved with the edit; None keeps it.
 
     Raises:
-        StoreError: The row is missing (404), not custom (409), or a field is
-            refused.
+        StoreError: The row is missing (404), not custom (409), a field is
+            refused, or a header carries a key while it signs in with OAuth.
     """
     model = _require_custom(str(key), "edited")
     checked_url = check_url(url)
@@ -930,8 +964,10 @@ def update_custom(
     clean_use_for = _line(use_for, "note on when to use it", MAX_USE_FOR_CHARS)
     saved = _strings(model.header_names)
     checked_headers = _check_headers(headers, saved=saved)
-    if checked_url != (model.url or "") or any(
-        is_credential_header(name) for name in checked_headers
+    method = _check_auth_method(auth_method) if auth_method is not None else model.auth_method
+    _refuse_key_with_oauth(method, checked_headers)
+    if checked_url != (model.url or "") or (
+        method is None and any(is_credential_header(name) for name in checked_headers)
     ):
         _forget_sign_in(model.key)
 
@@ -970,6 +1006,7 @@ def update_custom(
     model.description = clean_description
     model.use_for = clean_use_for
     model.header_names = names
+    model.auth_method = method
     _switch_off(model)
     _clear_test(model)
     _commit("edit", model.key)
@@ -1072,22 +1109,6 @@ def set_permissions(
     ):
         raise StoreError("This connector was changed meanwhile. Try again.", 409)
     return _snapshot(_require(connector_key))
-
-
-def set_auth_method(key: str, method: str) -> ConnectorRow:
-    """Record how a custom connector proves who it is. Nothing else changes.
-
-    Raises:
-        StoreError: The row is missing (404), not custom (409), or the method
-            is not one of :data:`AUTH_METHODS`.
-    """
-    model = _require_custom(str(key), "changed")
-    checked = _check_auth_method(method)
-    model.auth_method = checked
-    flag_modified(model, "auth_method")
-    _commit("set the sign-in method of", model.key)
-    _changed()
-    return _snapshot(_require(model.key))
 
 
 def set_module_header(key: str, value: str | None) -> ConnectorRow:
@@ -1329,6 +1350,7 @@ def seed_connector_rows(
             )
         removed.append(key)
 
+    unconverted = False
     try:
         converted = convert_legacy_permissions(engine)
     except SQLAlchemyError as exc:
@@ -1338,6 +1360,7 @@ def seed_connector_rows(
             type(exc).__name__,
         )
         converted = ()
+        unconverted = True
 
     if added:
         logger.info("Added MCP connector rows: %s", ", ".join(added))
@@ -1350,7 +1373,9 @@ def seed_connector_rows(
             _changed()
         except Exception:
             logger.exception("Could not refresh the MCP connector registry after seeding")
-    return SeedReport(added=tuple(added), removed=tuple(removed), converted=converted)
+    return SeedReport(
+        added=tuple(added), removed=tuple(removed), converted=converted, unconverted=unconverted
+    )
 
 
 def legacy_permission_keys(engine: Any) -> list[str]:

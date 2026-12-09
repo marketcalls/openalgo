@@ -742,26 +742,26 @@ def change_auth(key: str, body: Mapping[str, Any]) -> dict[str, Any]:
     if method == store.AUTH_OAUTH:
         return _switch_to_oauth(connector, body)
     raw_headers = body.get("headers") or {}
-    if method == store.AUTH_HEADER and not raw_headers:
+    checked = store.check_headers(raw_headers, saved=row.header_names)
+    if method == store.AUTH_HEADER and not checked:
         raise StoreError("Enter the header that carries the key, and its value.")
     saved = store.header_values(connector.key, row.header_names)
     values = {
-        str(name): saved.get(str(name), "") if value is True else str(value or "")
-        for name, value in dict(raw_headers or {}).items()
+        name: saved.get(name, "") if value is None else value for name, value in checked.items()
     }
     check = adding.trial(connector.key, connector.title, row.url, headers=values)
     if not check.ok:
         raise StoreError(check.message or adding.NOT_MCP, 422)
+    _forget_sign_in(connector)
     store.update_custom(
         connector.key,
         title=row.title,
         url=row.url,
         description=row.description,
         use_for=row.use_for,
-        headers=raw_headers or {},
+        headers=raw_headers,
+        auth_method=method,
     )
-    store.set_auth_method(connector.key, method)
-    _forget_sign_in(connector)
     registry.invalidate()
     record_check(_require(connector.key), check)
     store.set_enabled(connector.key, row.enabled)
@@ -771,8 +771,8 @@ def change_auth(key: str, body: Mapping[str, Any]) -> dict[str, Any]:
 def _switch_to_oauth(connector: Connector, body: Mapping[str, Any]) -> dict[str, Any]:
     row = connector.row
     assert row is not None
-    found = adding.probe(row.url)
-    if found["detected"] != store.AUTH_OAUTH:
+    found, meta = adding.look(row.url)
+    if found["detected"] != store.AUTH_OAUTH or meta is None:
         raise StoreError(
             f"{connector.title} did not ask for a sign-in OpenAlgo can start. Keep its key or "
             "choose No sign-in.",
@@ -787,11 +787,17 @@ def _switch_to_oauth(connector: Connector, body: Mapping[str, Any]) -> dict[str,
         description=row.description,
         use_for=row.use_for,
         headers=plain,
+        auth_method=store.AUTH_OAUTH,
     )
-    store.set_auth_method(connector.key, store.AUTH_OAUTH)
     try:
         oauth.forget(connector.key)
-        oauth.require_sign_in(connector.key, row.url, client=client)
+        oauth.require_sign_in(
+            connector.key,
+            row.url,
+            client=client,
+            issuer=meta.issuer,
+            token_endpoint=meta.token_endpoint,
+        )
     except (StoreUnavailable, TimeoutError):
         raise StoreError("OpenAlgo could not save the sign-in just now. Try again.", 503) from None
     return _fresh(connector.key)

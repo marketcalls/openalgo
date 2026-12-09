@@ -360,3 +360,28 @@ def test_a_table_from_before_the_permissions_gains_them_and_keeps_the_ticks(tmp_
         assert store.legacy_permission_keys(engine) == []
     finally:
         engine.dispose()
+
+
+def test_a_conversion_that_cannot_run_fails_the_migration(tmp_path, capsys):
+    from sqlalchemy.exc import OperationalError
+
+    engine = _engine(tmp_path, "unconverted.db")
+    try:
+        assert migration.apply(engine)
+        _legacy_row(engine, "acme", ["search_notes"], ["search_notes", "save_note"])
+        capsys.readouterr()
+
+        def locked(engine):
+            raise OperationalError("UPDATE ag_mcp_server", {}, Exception("database is locked"))
+
+        with patch.object(store, "convert_legacy_permissions", locked):
+            assert store.seed_connector_rows(engine, ()).unconverted is True
+            assert migration.apply(engine) is False
+        out = capsys.readouterr().out
+        assert "[FAIL] Could not write the per-tool permissions" in out
+        assert "Nothing to do" not in out
+
+        assert migration.apply(engine) is True
+        assert _defaults(engine)["acme"] == "ask"
+    finally:
+        engine.dispose()

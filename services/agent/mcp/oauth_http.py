@@ -1,4 +1,4 @@
-"""The HTTP requests of an MCP sign-in: metadata, registration, tokens.
+"""The HTTP requests of an MCP sign-in, and of a connector address not saved yet.
 
 Every request runs in the world that owns the network
 (``utils.real_threading.run_on_hub``), never follows a redirect, and reads at
@@ -9,10 +9,11 @@ Security invariants
 -------------------
 
 * Every request names the connector it signs in to. Its own host is the
-  trader's choice and may be any address; every other host is resolved once,
-  checked, and dialled by the address that was checked, so a name cannot
-  resolve to one address for the check and another for the connection. TLS
-  still verifies the name.
+  trader's choice and may be any address but a link-local, multicast or
+  reserved one; every other host is checked as below. Every host is resolved
+  once, checked, and dialled by the address that was checked, so a name
+  cannot resolve to one address for the check and another for the
+  connection. TLS still verifies the name.
 * A connector whose host resolves only to public addresses reaches public
   addresses only. A connector on this computer may reach this computer, and
   one on a private network may reach private addresses. Link-local,
@@ -43,16 +44,24 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 __all__ = [
+    "ADDRESS_REFUSED",
     "MAX_BODY_BYTES",
     "AddressRefused",
     "Answer",
     "NoAnswer",
     "NotSent",
+    "connector_client",
     "get_json",
     "may_reach",
     "post_form",
     "post_json",
+    "refuses_connector",
 ]
+
+ADDRESS_REFUSED = (
+    "OpenAlgo does not connect to this address: it is a link-local, multicast or reserved "
+    "network address, such as a cloud metadata service."
+)
 
 MAX_BODY_BYTES = 65_536
 DISCOVERY_TIMEOUT_S = 5.0
@@ -178,6 +187,22 @@ def _dial(
     )
 
 
+def _own_host_refused(addresses: Iterable[IPAddress]) -> bool:
+    return any(_kind(address) == _FORBIDDEN for address in addresses)
+
+
+def refuses_connector(url: str) -> bool:
+    """Whether a connector's address resolves now to an address OpenAlgo never dials.
+
+    For the trader's message only: the request checks the addresses again as it
+    connects. False when the name does not resolve.
+    """
+    target = _endpoint(url)
+    if target is None:
+        return False
+    return _own_host_refused(_resolve(target[1], target[2]))
+
+
 class _CheckedBackend(httpcore.NetworkBackend):
     """Resolves the host once, checks every address, and dials those addresses by number."""
 
@@ -187,7 +212,7 @@ class _CheckedBackend(httpcore.NetworkBackend):
 
     def _addresses(self, host: str, port: int) -> list[IPAddress]:
         addresses = _resolve(host, port)
-        if self._own_host and addresses:
+        if self._own_host and addresses and not _own_host_refused(addresses):
             return addresses
         connector = _resolve(*self._connector) if self._connector is not None else []
         if not may_reach(addresses, connector):
@@ -251,6 +276,11 @@ def _client(url: str, connector_url: str) -> httpx.Client:
         connector=(connector[1], connector[2]) if connector is not None else None,
     )
     return httpx.Client(transport=_CheckedTransport(backend), trust_env=False)
+
+
+def connector_client(url: str) -> httpx.Client:
+    """A client for one request to a connector's own address, under the rules above."""
+    return _client(url, url)
 
 
 @dataclass(frozen=True)

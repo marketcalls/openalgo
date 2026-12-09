@@ -7,7 +7,10 @@ in the trader's browser, would otherwise connect their account to the
 trader's OpenAlgo.
 
 Every page is rendered with autoescaping and carries no code, token, state
-or text from the server. The only script is OpenAlgo's own, from
+or text from the server. The check page's referrer policy is
+:data:`CHECK_REFERRER_POLICY`: Flask-WTF refuses a form posted over https
+without a same-origin ``Referer`` (``WTF_CSRF_SSL_STRICT``), and its address
+holds only the sign-in's id. The only script is OpenAlgo's own, from
 :data:`TOLD_SCRIPT_PATH`, which tells OpenAlgo's other tabs that the sign-in
 finished.
 """
@@ -17,6 +20,7 @@ from __future__ import annotations
 from flask import render_template_string
 
 __all__ = [
+    "CHECK_REFERRER_POLICY",
     "TOLD_CHANNEL",
     "TOLD_SCRIPT",
     "TOLD_SCRIPT_PATH",
@@ -26,6 +30,8 @@ __all__ = [
 ]
 
 TOLD_SCRIPT_PATH = "/agent/mcp/oauth/told.js"
+
+CHECK_REFERRER_POLICY = "same-origin"
 
 #: The ``BroadcastChannel`` the connectors page listens on.
 TOLD_CHANNEL = "openalgo-mcp-sign-in"
@@ -57,7 +63,7 @@ _CHECK = """<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="referrer" content="no-referrer">
+<meta name="referrer" content="same-origin">
 <title>One last check</title>
 <style>{{ style }}</style>
 </head>

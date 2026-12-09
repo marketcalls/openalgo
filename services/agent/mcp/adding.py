@@ -38,7 +38,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from services.agent.mcp import client as mcp_client
-from services.agent.mcp import oauth, oauth_store, registry, store
+from services.agent.mcp import oauth, oauth_http, oauth_store, registry, store
 from services.agent.mcp.oauth_store import StoreUnavailable
 from services.agent.mcp.registry import CUSTOM_CALL_DEADLINE_S, McpServerSpec
 from services.agent.mcp.store import StoreError
@@ -75,6 +75,7 @@ class _Pending:
 
 _lock = real_threading.Lock()
 _pending: dict[str, _Pending] = {}
+_finishing: set[str] = set()
 
 
 def _host(url: str) -> str:
@@ -103,6 +104,10 @@ def _spec(
 def _check(
     key: str, title: str, url: str, *, oauth_on: bool, headers: Mapping[str, str]
 ) -> mcp_client.ServerCheck:
+    if oauth_http.refuses_connector(url):
+        return mcp_client.ServerCheck(
+            key=key, title=title, ok=False, latency_ms=0, message=oauth_http.ADDRESS_REFUSED
+        )
     spec = _spec(key, title, url, oauth_on=oauth_on, headers=tuple(headers))
     try:
         return mcp_client.trial_client(spec, headers).check()
@@ -117,11 +122,17 @@ def trial(key: str, title: str, url: str, *, headers: Mapping[str, str]) -> mcp_
 
 
 def probe(url: Any) -> dict[str, Any]:
-    """Look at an address without saving anything.
+    """Look at an address without saving anything. See :func:`look`."""
+    return look(url)[0]
+
+
+def look(url: Any) -> tuple[dict[str, Any], oauth.AuthMetadata | None]:
+    """Look at an address without saving anything, and keep the sign-in found.
 
     Returns:
-        ``{url, host, detected, registration, client_id_metadata_document,
-        name, server_info}``. ``detected`` is ``oauth`` when the server asked
+        ``({url, host, detected, registration, client_id_metadata_document,
+        name, server_info}, metadata)``; the metadata is None unless the
+        server asked for a sign-in it describes. ``detected`` is ``oauth`` when the server asked
         for a sign-in it describes, ``header`` when it refused without one, and
         ``none`` when it answered. ``name`` is the server's own title or name,
         else its host.
@@ -135,6 +146,7 @@ def probe(url: Any) -> dict[str, Any]:
     detected = store.AUTH_NONE
     registration = False
     metadata_document = False
+    meta = None
     if not check.ok:
         if not oauth.needs_sign_in_after(check.status, check.challenge):
             raise StoreError(check.message or NOT_MCP, 422)
@@ -150,7 +162,7 @@ def probe(url: Any) -> dict[str, Any]:
             registration = bool(meta.registration_endpoint)
             metadata_document = bool(meta.client_id_metadata_document)
     info = dict(check.server_info)
-    return {
+    found = {
         "url": checked,
         "host": host,
         "detected": detected,
@@ -159,6 +171,7 @@ def probe(url: Any) -> dict[str, Any]:
         "name": info.get("title") or info.get("name") or host,
         "server_info": info,
     }
+    return found, meta
 
 
 def _draft(body: Mapping[str, Any], method: str) -> store.CustomDraft:
@@ -224,8 +237,8 @@ def add(body: Mapping[str, Any]) -> store.ConnectorRow:
     draft = _draft(body, method)
     _clean_slate(draft.key)
     if later:
-        found = probe(draft.url)
-        if found["detected"] != store.AUTH_OAUTH:
+        found, meta = look(draft.url)
+        if found["detected"] != store.AUTH_OAUTH or meta is None:
             raise StoreError(
                 "This server did not ask for a sign-in OpenAlgo can start, so it cannot be "
                 "saved to sign in later. Choose another sign-in method.",
@@ -236,7 +249,13 @@ def add(body: Mapping[str, Any]) -> store.ConnectorRow:
         client = oauth.own_client(body.get("client"))
         store.save_custom(draft, enabled=True)
         try:
-            oauth.require_sign_in(draft.key, draft.url, client=client)
+            oauth.require_sign_in(
+                draft.key,
+                draft.url,
+                client=client,
+                issuer=meta.issuer,
+                token_endpoint=meta.token_endpoint,
+            )
         except (StoreUnavailable, TimeoutError):
             store.delete_custom(draft.key)
             raise StoreError(
@@ -289,13 +308,22 @@ def _clean_slate(key: str) -> None:
     """Drop a sign-in left under a key no connector holds, such as one a restart cut short."""
     _forget_expired()
     with _lock:
+        if key in _finishing:
+            raise StoreError(
+                "A connector with that name is being saved. Try again in a moment.", 409
+            )
         if _waiting_locked(key):
             raise StoreError(
                 "A sign-in for a connector with that name is waiting. Finish or cancel it first.",
                 409,
             )
-    if store.get_row(key) is None:
-        oauth_store.delete(key)
+        _finishing.add(key)
+    try:
+        if store.get_row(key) is None:
+            oauth_store.delete(key)
+    finally:
+        with _lock:
+            _finishing.discard(key)
 
 
 def start_sign_in(body: Mapping[str, Any], *, owner: str, origin: str) -> dict[str, Any]:
@@ -332,11 +360,23 @@ def start_sign_in(body: Mapping[str, Any], *, owner: str, origin: str) -> dict[s
 
 
 def _take(flow_id: str, owner: str) -> _Pending:
+    """Take a waiting sign-in to finish or cancel it; release its key with :func:`_release`."""
+    _forget_expired()
     with _lock:
         pending = _pending.get(str(flow_id))
         if pending is None or pending.owner != owner:
             raise StoreError("That sign-in is no longer waiting in this browser. Start again.", 404)
+        if pending.draft.key in _finishing:
+            raise StoreError(
+                "A connector with that name is being saved. Try again in a moment.", 409
+            )
+        _finishing.add(pending.draft.key)
         return _pending.pop(str(flow_id))
+
+
+def _release(pending: _Pending) -> None:
+    with _lock:
+        _finishing.discard(pending.draft.key)
 
 
 def finish_sign_in(flow_id: str, *, owner: str) -> store.ConnectorRow:
@@ -347,6 +387,13 @@ def finish_sign_in(flow_id: str, *, owner: str) -> store.ConnectorRow:
             with it; nothing is saved and the sign-in is forgotten.
     """
     pending = _take(flow_id, owner)
+    try:
+        return _finish(pending)
+    finally:
+        _release(pending)
+
+
+def _finish(pending: _Pending) -> store.ConnectorRow:
     draft = pending.draft
     try:
         state = oauth.auth_state(draft.key, draft.url)
@@ -370,7 +417,10 @@ def cancel_sign_in(flow_id: str, *, owner: str) -> None:
     """Stop a new connector's sign-in and forget it. Nothing was saved."""
     pending = _take(flow_id, owner)
     try:
-        oauth.cancel(pending.draft.key, str(flow_id), owner)
-    except oauth.SignInError:
-        pass
-    _forget(pending)
+        try:
+            oauth.cancel(pending.draft.key, str(flow_id), owner)
+        except oauth.SignInError:
+            pass
+        _forget(pending)
+    finally:
+        _release(pending)
