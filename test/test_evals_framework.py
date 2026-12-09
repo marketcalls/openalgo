@@ -713,6 +713,22 @@ class TestWorker:
         calls = suite_from_dict(result).measured()["tool_calls"]
         assert [metric.value for metric in calls] == [8.0, 6.0]
 
+    def test_a_hermetic_suite_is_imported_with_the_network_already_closed(self, tmp_path):
+        result = _worker(tmp_path, "evals.fixtures.network_suite:run")
+        assert result["error"] is None
+        guarded = "_guarded_connect.<locals>.connect"
+        assert result["notes"] == [f"at import: {guarded}", f"at run: {guarded}"]
+
+    def test_a_live_suite_keeps_the_network_it_was_asked_for(self, tmp_path):
+        result = _worker(
+            tmp_path,
+            "evals.fixtures.network_suite:run",
+            tier="live",
+            env={"OPENALGO_EVAL_LIVE": "1"},
+        )
+        assert result["error"] is None
+        assert not any("_guarded_connect" in note for note in result["notes"])
+
 
 class TestSecretsInLogs:
     def test_a_secret_registered_mid_run_and_raised_reaches_no_log_stderr_or_result(self, tmp_path):
