@@ -21,6 +21,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from agent_connector_fakes import connector
 from agent_engines_harness import wait_until
 
 from services.agent.tools import TOOLKITS, ToolContext, agno_available
@@ -325,12 +326,9 @@ def test_no_order_tool_is_listed_even_when_the_session_asked_for_trading(bridge,
 def test_the_connectors_are_listed_without_the_action_that_asks_the_trader(
     bridge, switches, monkeypatch
 ):
-    connector = SimpleNamespace(
-        spec=SimpleNamespace(key="acme", title="Acme", use_for="data", description="data"),
-        asks_approval=True,
-    )
+    acme = connector("acme", asks_approval=True)
     monkeypatch.setattr(
-        "services.agent.tools.mcp.connectors_for_surface", lambda s, _allowed=None: (connector,)
+        "services.agent.tools.mcp.connectors_for_surface", lambda s, _allowed=None: (acme,)
     )
     switches["mcp"] = True
     with bridge.open_session(_context()) as session:
@@ -342,22 +340,9 @@ def test_the_connectors_are_listed_without_the_action_that_asks_the_trader(
 
 
 def _write_connector(monkeypatch, switches) -> None:
-    connector = SimpleNamespace(
-        spec=SimpleNamespace(
-            key="acme",
-            title="Acme",
-            use_for="data",
-            description="data",
-            caveats="",
-            provider="",
-            oauth=False,
-        ),
-        asks_approval=True,
-    )
+    acme = connector("acme", asks_approval=True)
     for where in ("services.agent.tools.mcp", "services.agent.mcp.prompt"):
-        monkeypatch.setattr(
-            f"{where}.connectors_for_surface", lambda s, _allowed=None: (connector,)
-        )
+        monkeypatch.setattr(f"{where}.connectors_for_surface", lambda s, _allowed=None: (acme,))
     switches["mcp"] = True
 
 
