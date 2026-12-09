@@ -38,7 +38,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from services.agent.mcp import client as mcp_client
-from services.agent.mcp import oauth, oauth_http, oauth_store, registry, store
+from services.agent.mcp import oauth, oauth_store, registry, store
 from services.agent.mcp.oauth_store import StoreUnavailable
 from services.agent.mcp.registry import CUSTOM_CALL_DEADLINE_S, McpServerSpec
 from services.agent.mcp.store import StoreError
@@ -104,10 +104,9 @@ def _spec(
 def _check(
     key: str, title: str, url: str, *, oauth_on: bool, headers: Mapping[str, str]
 ) -> mcp_client.ServerCheck:
-    if oauth_http.refuses_connector(url):
-        return mcp_client.ServerCheck(
-            key=key, title=title, ok=False, latency_ms=0, message=oauth_http.ADDRESS_REFUSED
-        )
+    refusal = store.address_refusal(url)
+    if refusal is not None:
+        return mcp_client.ServerCheck(key=key, title=title, ok=False, latency_ms=0, message=refusal)
     spec = _spec(key, title, url, oauth_on=oauth_on, headers=tuple(headers))
     try:
         return mcp_client.trial_client(spec, headers).check()
@@ -140,7 +139,7 @@ def look(url: Any) -> tuple[dict[str, Any], oauth.AuthMetadata | None]:
     Raises:
         StoreError: The address is refused, or did not answer as MCP.
     """
-    checked = store.check_url(url)
+    checked = store.check_address(url)
     host = _host(checked)
     check = _check("probe", host or "server", checked, oauth_on=False, headers={})
     detected = store.AUTH_NONE

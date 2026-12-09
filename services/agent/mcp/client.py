@@ -109,6 +109,7 @@ logger = get_logger(__name__)
 
 __all__ = [
     "PROTOCOL_VERSION",
+    "McpAddressRefused",
     "McpBusy",
     "McpCircuitOpen",
     "McpClient",
@@ -335,6 +336,12 @@ class McpSignInNeeded(McpBusy):
         self.expired = expired
 
 
+class McpAddressRefused(McpBusy):
+    """The connector's address is one OpenAlgo never dials. Nothing was sent."""
+
+    code = "address_refused"
+
+
 class McpConnectorChanged(McpBusy):
     """The connector was edited, switched off or deleted after this turn's tools were built.
 
@@ -408,6 +415,10 @@ class _InFlightTimeout(TimeoutError):
 
 class _ReplyTooLarge(Exception):
     """Internal: the reply passed :data:`MAX_RESPONSE_BYTES` while it arrived."""
+
+
+class _RefusedAddress(Exception):
+    """Internal: the address resolves to one OpenAlgo never dials, so nothing was sent."""
 
 
 class _Retryable(Exception):
@@ -490,6 +501,20 @@ def _shared_client_context() -> AbstractContextManager[httpx.Client]:
     return nullcontext(get_httpx_client())
 
 
+#: Seconds a saved connector address's check is reused before it is resolved again.
+ADDRESS_CHECK_TTL_S = 60.0
+
+_address_checks: LockedTTLCache = LockedTTLCache(maxsize=256, ttl=ADDRESS_CHECK_TTL_S)
+
+
+def _refused_address(url: str) -> bool:
+    refused = _address_checks.get(url)
+    if refused is None:
+        refused = oauth_http.refuses_connector(url)
+        _address_checks[url] = refused
+    return bool(refused)
+
+
 def _shared_post(
     url: str,
     headers: Mapping[str, str],
@@ -498,7 +523,22 @@ def _shared_post(
     *,
     budget_s: float | None = None,
 ) -> _Reply:
-    """Send one POST on the shared client. See :func:`_post_on_hub`."""
+    """Send one POST on the shared client. See :func:`_post_on_hub`.
+
+    Security invariant: an address that resolves to a link-local, multicast or
+    reserved address, or is written as one, is never sent to.
+
+    Known open risk: the pooled client resolves the name again as it connects,
+    and the check's answer is reused for :data:`ADDRESS_CHECK_TTL_S`, so a name
+    that turns link-local after the check (DNS rebinding) can still be dialled
+    here. Addresses not saved yet go through :func:`_checked_post`, which dials
+    the address it checked.
+
+    Raises:
+        _RefusedAddress: Nothing was sent.
+    """
+    if _refused_address(url):
+        raise _RefusedAddress
     return _post_on_hub(_shared_client_context, url, headers, body, timeout, budget_s=budget_s)
 
 
@@ -1412,12 +1452,17 @@ class McpClient:
             McpTimedOut: The hub wait ran out with the request in flight. Not
                 retried, because that request may still be running on the hub.
             McpBusy: This platform's web server could not take the request.
+            McpAddressRefused: The address is one OpenAlgo never dials.
             McpUnreachable: A 429, which is not retried.
             McpProtocolError: A redirect, which is never followed, or a reply too
                 large to use.
         """
         try:
             reply = self._post(self.spec.url, headers, body, timeout, budget_s=budget_s)
+        except _RefusedAddress:
+            raise McpAddressRefused(
+                oauth_http.ADDRESS_REFUSED, server=self.spec.key, detail="address refused"
+            ) from None
         except _ReplyTooLarge:
             raise self._protocol_error(
                 "sent a reply too large to use", detail=f"over {MAX_RESPONSE_BYTES} bytes"
@@ -1796,6 +1841,7 @@ def reset_clients() -> None:
     """Drop every client, and with it every session, breaker and cache. For tests."""
     with _clients_lock:
         _clients.clear()
+    _address_checks.clear()
 
 
 def check_servers(keys: list[str] | tuple[str, ...] | None = None) -> list[dict[str, Any]]:

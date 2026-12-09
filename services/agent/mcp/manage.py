@@ -381,6 +381,8 @@ def _asks_for_sign_in(connector: Connector, check: mcp_client.ServerCheck) -> bo
 def _test(connector: Connector) -> dict[str, Any]:
     """Test one connector now, record the outcome on its row, and describe it."""
     missing = _missing_key(connector)
+    if missing is None and connector.source == SOURCE_CUSTOM:
+        missing = store.address_refusal(connector.spec.url)
     if missing is not None:
         check = mcp_client.ServerCheck(
             key=connector.key, title=connector.title, ok=False, latency_ms=0, message=missing
@@ -656,6 +658,7 @@ def start_sign_in(key: str, *, owner: str, browser_origin: str | None) -> dict[s
         oauth.SignInError: The server cannot be signed in to.
     """
     connector = _signing_in(key)
+    store.check_address(connector.spec.url)
     origin = sign_in_origin(browser_origin)
     return oauth.start(
         connector.key, connector.spec.url, owner=owner, origin=origin, title=connector.title
@@ -739,6 +742,7 @@ def change_auth(key: str, body: Mapping[str, Any]) -> dict[str, Any]:
     method = body.get("auth_method")
     if method not in store.AUTH_METHODS:
         raise StoreError("Choose how OpenAlgo signs in: oauth, header or none.")
+    store.check_address(row.url)
     if method == store.AUTH_OAUTH:
         return _switch_to_oauth(connector, body)
     raw_headers = body.get("headers") or {}
