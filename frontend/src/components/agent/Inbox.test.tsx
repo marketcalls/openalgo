@@ -1,5 +1,6 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import type { BotListing, InboxLine } from '@/api/agent'
 import type { UseInboxResult } from '@/lib/agent/inbox'
@@ -68,6 +69,31 @@ describe('InboxList', () => {
     expect(within(failed).getByText('Could not start')).toBeInTheDocument()
     expect(within(failed).getByText('OpenAlgo')).toBeInTheDocument()
     expect(within(failed).queryByRole('button', { name: /OpenAlgo,/ })).toBeNull()
+  })
+
+  it('links a line to the connector page it names, and to nothing else', async () => {
+    const onLeave = vi.fn()
+    const state = inbox([
+      line(1, {
+        kind: 'approval',
+        text: 'Acme research needs you to sign in.',
+        link: '/agent/config/connectors/custom/acme',
+      }),
+      line(2, { link: 'https://evil.example/agent/config/connectors/custom/acme' }),
+      line(3, { link: '/agent/config/connectors/custom/../../logout' }),
+    ])
+    render(
+      <MemoryRouter>
+        <InboxList inbox={state} bots={BOTS} onOpenChat={vi.fn()} onLeave={onLeave} />
+      </MemoryRouter>
+    )
+
+    const links = screen.getAllByRole('link', { name: "Open the connector's page" })
+    expect(links).toHaveLength(1)
+    expect(links[0]).toHaveAttribute('href', '/agent/config/connectors/custom/acme')
+    await userEvent.click(links[0] as HTMLElement)
+    expect(state.markRead).toHaveBeenCalledWith({ id: 1 })
+    expect(onLeave).toHaveBeenCalled()
   })
 
   it('marks every line read, and clears one', async () => {

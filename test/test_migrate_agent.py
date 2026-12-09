@@ -275,6 +275,27 @@ def test_a_chat_from_before_noticing_gains_an_unread_mark_and_keeps_its_place(tm
         engine.dispose()
 
 
+def test_an_inbox_from_before_links_gains_them_and_keeps_its_lines(tmp_path):
+    engine = _engine(tmp_path, "inbox.db")
+    try:
+        assert migration.apply(engine)
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO ag_inbox (user_id, kind, origin, subject, text, created_at) "
+                "VALUES ('trader', 'result', 'watch', 'NIFTY', 'Done', '2026-12-01 00:00:00')"
+            )
+            connection.exec_driver_sql("ALTER TABLE ag_inbox DROP COLUMN link")
+
+        assert migration.apply(engine)
+
+        with engine.connect() as connection:
+            kept = connection.exec_driver_sql("SELECT subject, link FROM ag_inbox").all()
+        assert kept == [("NIFTY", None)]
+        assert migration.schema_drift(engine) == ([], [], [])
+    finally:
+        engine.dispose()
+
+
 def test_a_store_from_before_bot_history_gains_it_and_keeps_its_bots(tmp_path):
     engine = _engine(tmp_path, "history.db")
     try:

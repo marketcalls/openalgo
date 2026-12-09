@@ -9,7 +9,13 @@
  * | Call                | Route                                        | Body                | Answer                          |
  * | ------------------- | -------------------------------------------- | ------------------- | ------------------------------- |
  * | getMcpConnectors    | GET    /agent/api/mcp                        |                     | McpConnectorsListing, flat      |
- * | createMcpConnector  | POST   /agent/api/mcp/servers                | McpConnectorCreate  | `{data: McpConnector}`          |
+ * | probeMcpServer      | POST   /agent/api/mcp/probe                  | `{url}`             | `{data: McpProbe}`; 422 when it is not an MCP server; saves nothing |
+ * | addMcpConnector     | POST   /agent/api/mcp/servers                | McpConnectorAdd     | `{data: McpConnector}`, tested and on; 422 with nothing saved |
+ * | startNewMcpSignIn   | POST   /agent/api/mcp/sign-ins               | McpConnectorAdd     | `{data: {key, sign_in: McpSignInStatus}}`; nothing saved yet |
+ * | finishNewMcpSignIn  | POST   /agent/api/mcp/sign-ins/<flow_id>     |                     | `{data: McpConnector}`, tested and on; 409 or 422 with nothing saved |
+ * | cancelNewMcpSignIn  | DELETE /agent/api/mcp/sign-ins/<flow_id>     |                     | `{}`                            |
+ * | changeMcpSignIn     | PUT    /agent/api/mcp/servers/<key>/auth     | McpSignInChange     | `{data: McpConnector}`; 422 with nothing changed |
+ * | createMcpConnector  | POST   /agent/api/mcp/servers                | McpConnectorCreate  | `{data: McpConnector}`, saved off |
  * | updateMcpConnector  | PUT    /agent/api/mcp/servers/<key>          | McpConnectorEdit    | `{data: McpConnector}`; 409 for builtin and module rows |
  * | patchMcpConnector   | PATCH  /agent/api/mcp/servers/<key>          | McpConnectorPatch   | `{data: McpConnector}`          |
  * | deleteMcpConnector  | DELETE /agent/api/mcp/servers/<key>          |                     | `{}`; 409 for builtin and module rows |
@@ -19,6 +25,7 @@
  * | cancelMcpSignIn     | DELETE /agent/api/mcp/servers/<key>/sign-in/<flow_id> |           | `{data: McpSignInStatus}`; 404 for another session's sign-in |
  * | signOutMcpConnector | POST   /agent/api/mcp/servers/<key>/sign-out |                     | `{data: McpConnector}`          |
  * | connectorLogoPath   | GET    /agent/api/mcp/connectors/<slug>/logo |                     | PNG or WebP, nosniff            |
+ * | connectorIconPath   | GET    /agent/api/mcp/servers/<key>/icon     |                     | the icon a custom server sent, sandboxed |
  *
  * The global switch is `mcp_enabled` on the agent settings, written through
  * `updateSettings` in `./agent`.
@@ -31,11 +38,16 @@
  *   display-safe fingerprint.
  * - In an edit, a header value of `true` keeps the saved value; a saved header
  *   left out of the map is deleted with its value.
- * - Trust comes from the server: a builtin or module tool's `access` is the
- *   reviewed manifest's, and a custom tool is trusted only when its name is in
- *   `trusted_tools`. A server's own `readOnlyHint` is a suggestion the page
- *   shows and never applies.
- * - A logo is fetched only from OpenAlgo's own logo route, for a module slug.
+ * - Permissions come from the server: each tool's `permission` is what a call
+ *   meets now. A `locked` tool (a reviewed write tool, or one named for an
+ *   action) is refused `allow`. A server's own `readOnlyHint` and
+ *   `destructiveHint` only sort and label the list; they never set a
+ *   permission. A trading action is never in `tools`, only in
+ *   `unavailable_tools`.
+ * - A logo is fetched only from OpenAlgo's own logo route, for a module slug,
+ *   and a custom server's icon only from OpenAlgo's icon route.
+ * - A custom server's own name, description and website are plain text; its
+ *   website is a link only when it is https.
  * - An OAuth sign-in's tokens, code and verifier stay on the server. The page
  *   sees a row's sign-in state and, while a sign-in waits, the server's
  *   sign-in page address; the sign-in returns to the session that started it.
@@ -53,14 +65,53 @@ export type McpConnectorStatus = 'available' | 'unavailable'
 /** A reviewed tool's access: `read` runs without asking, `write` always asks. */
 export type McpToolAccess = 'read' | 'write'
 
+/** What a call to a tool meets: runs, waits for the trader, or is never offered. */
+export type McpPermission = 'allow' | 'ask' | 'block'
+
+export const MCP_PERMISSIONS: readonly McpPermission[] = ['allow', 'ask', 'block']
+
 export interface McpConnectorTool {
   name: string
-  /** Builtin and module tools: the reviewed access. Custom tools: null, trust is `trusted_tools`. */
+  /** The manifest's or the server's display title, else "". */
+  title: string
+  /** Builtin and module tools: the reviewed access. Custom tools: null. */
   access: McpToolAccess | null
   description: string
-  /** The server's own `readOnlyHint` from the last test. A suggestion only; null when it said nothing. */
+  /** The server's own `readOnlyHint` from the last test. A label only; null when it said nothing. */
   read_only_hint: boolean | null
+  /** The server's own `destructiveHint`: true labels the tool as one that deletes or overwrites. */
+  destructive_hint: boolean | null
+  /** Which list it is shown in. Never sets a permission. */
+  group: 'read' | 'write'
+  /** What a call meets now: its own setting, else the default, never `allow` while locked. */
+  permission: McpPermission
+  /** The trader's own setting for it; null when it takes the default. */
+  own_permission: McpPermission | null
+  /** Why it may not be set to `allow`, or null. */
+  locked: string | null
 }
+
+/** A tool the server lists that reads as an order or money action: never offered or called. */
+export interface McpUnavailableTool {
+  name: string
+  title: string
+}
+
+/** What a custom server said about itself at its last passing test. Plain text, never markup. */
+export interface McpServerInfo {
+  name: string
+  title: string
+  version: string
+  description: string
+  /** https only; null otherwise. */
+  website_url: string | null
+  website_host: string | null
+  /** An icon is served at `connectorIconPath(key)`. */
+  has_icon: boolean
+}
+
+/** How a custom connector proves who it is. */
+export type McpAuthMethod = 'oauth' | 'header' | 'none'
 
 /** One header a connector sends. Never carries the value. */
 export interface McpSavedHeader {
@@ -85,12 +136,18 @@ export type McpConnectorAuth =
       help: string
     }
 
-/** `none` until the server asks for a sign-in, then `needs_sign_in` or `signed_in`. */
-export type McpConnectorOAuthState = 'none' | 'needs_sign_in' | 'signed_in'
+/**
+ * `none` until the server asks for a sign-in, then `needs_sign_in` or
+ * `signed_in`; `expired` once a sign-in OpenAlgo held stopped working, until
+ * the trader signs in again, signs out or removes the connector.
+ */
+export type McpConnectorOAuthState = 'none' | 'needs_sign_in' | 'signed_in' | 'expired'
 
 /** A custom connector's OAuth sign-in. Never a token. */
 export interface McpConnectorOAuth {
   state: McpConnectorOAuthState
+  /** ISO 8601: when the sign-in stopped working, for `expired`; else null. */
+  ended_at: string | null
 }
 
 export interface McpConnector {
@@ -103,13 +160,15 @@ export interface McpConnector {
   /** When the model should use it. Custom rows carry what the trader typed. */
   use_for: string
   url: string
+  /** The host name of `url`. */
+  host: string
   enabled: boolean
   status: McpConnectorStatus
   /** The sentence shown while unavailable, or null. */
   status_message: string | null
   /** Module rows: the vendor's legal name. Builtin rows: the data owner, such as NSE. */
   vendor: string | null
-  /** Module rows: the module's slug, which names its logo route. */
+  /** Builtin and module rows: the module's slug, which names its page and its logo route. */
   module_slug: string | null
   /** Module rows: the module ships a logo that passed validation. */
   has_logo: boolean
@@ -122,10 +181,12 @@ export interface McpConnector {
   auth: McpConnectorAuth
   /** Custom rows: every header sent. Module rows with header auth: the one header. */
   headers: McpSavedHeader[]
-  /** Builtin and module rows: the pinned or manifest tools. Custom rows: the tools the last passing test listed. */
+  /** Builtin and module rows: the manifest tools. Custom rows: the tools the last test listed, trading actions left out. */
   tools: McpConnectorTool[]
-  /** Custom rows: tools that run without approval. Empty until the trader ticks one. */
-  trusted_tools: string[]
+  /** Tools the last test listed that read as a trading or money action. */
+  unavailable_tools: McpUnavailableTool[]
+  /** The permission of a tool with none of its own; null means `allow`. */
+  default_permission: McpPermission | null
   /** Null before the first test. */
   last_test_ok: boolean | null
   /** ISO 8601, or null before the first test. */
@@ -139,6 +200,38 @@ export interface McpConnector {
    * signs in, such as `Authorization` or `X-Api-Key`.
    */
   oauth: McpConnectorOAuth | null
+  /** Custom rows: how it signs in. Null for builtin and module rows. */
+  auth_method: McpAuthMethod | null
+  /** Custom rows: what its server said about itself. Null for builtin and module rows. */
+  server_info: McpServerInfo | null
+}
+
+export interface McpModuleHighlight {
+  title: string
+  text: string
+}
+
+/** A bundled connector module, for its card and page. Plain text only. */
+export interface McpModule {
+  slug: string
+  /** The connector's name; the vendor's when the manifest gives none. */
+  name: string
+  vendor: string
+  summary: string
+  description: string
+  highlights: McpModuleHighlight[]
+  category: string | null
+  /** https only. */
+  homepage: string | null
+  version: string
+  terms_url: string | null
+  privacy_url: string | null
+  data_disclaimer: string | null
+  has_logo: boolean
+  logo_notice: string | null
+  /** Its servers' keys, in manifest order. */
+  keys: string[]
+  hosts: string[]
 }
 
 export interface McpConnectorsListing {
@@ -146,8 +239,53 @@ export interface McpConnectorsListing {
   enabled: boolean
   /** Builtin rows first, then module rows, then custom rows. */
   servers: McpConnector[]
+  modules: McpModule[]
   /** The most custom connectors the server keeps. */
   max_custom: number
+}
+
+/** What an address offers, before anything is saved. */
+export interface McpProbe {
+  url: string
+  host: string
+  /** `oauth` when it asked for a sign-in it describes, `header` when it refused without one. */
+  detected: McpAuthMethod
+  /** OpenAlgo can register itself with its sign-in server. */
+  registration: boolean
+  /** Its sign-in server takes a client ID metadata document. */
+  client_id_metadata_document: boolean
+  /** The server's own name, else its host. */
+  name: string
+  server_info: McpServerInfo
+}
+
+/** The trader's own OAuth client, created at the service. */
+export interface McpOwnClient {
+  id: string
+  secret?: string
+}
+
+/** A new custom connector, tested before it is saved. */
+export interface McpConnectorAdd {
+  url: string
+  title: string
+  description?: string
+  use_for?: string
+  /** Header name to value. With `header`, one of them carries the key. */
+  headers: Record<string, string>
+  auth_method: McpAuthMethod
+  /** `oauth` only: save it now and sign in when the agent first needs it. */
+  sign_in_later?: boolean
+  /** `oauth` only: the trader's own client in place of OpenAlgo registering itself. */
+  client?: McpOwnClient
+}
+
+/** A new way for a custom connector to sign in, kept only once it works. */
+export interface McpSignInChange {
+  auth_method: McpAuthMethod
+  /** `header`: header name to a new value, or `true` to keep the saved one. */
+  headers?: Record<string, string | true>
+  client?: McpOwnClient
 }
 
 /** A new custom connector. It is saved off and untested. */
@@ -171,12 +309,12 @@ export interface McpConnectorEdit {
   headers: Record<string, string | true>
 }
 
-/** Builtin rows take `enabled` only. */
 export interface McpConnectorPatch {
   /** Switching a custom row on is refused unless `test_current`; switching a module row on runs its test first. */
   enabled?: boolean
-  /** Custom rows: the complete trusted list. */
-  trusted_tools?: string[]
+  /** Tool name to a permission, or null to put it back on the default. Tools left out keep theirs. */
+  permissions?: Record<string, McpPermission | null>
+  default_permission?: McpPermission
   /** Module rows with header auth: the trader's value, which runs the test; null removes it and switches the row off. */
   header_value?: string | null
 }
@@ -234,6 +372,22 @@ export function connectorLogoPath(slug: string | null | undefined): string | nul
   return slug && MODULE_SLUG.test(slug) ? `${MCP_BASE}/connectors/${slug}/logo` : null
 }
 
+/** The icon route for a custom connector key, or null for anything that is not one. */
+export function connectorIconPath(key: string | null | undefined): string | null {
+  return key && MCP_KEY_PATTERN.test(key) ? `${MCP_BASE}/servers/${key}/icon` : null
+}
+
+export type ConnectorPageKind = 'module' | 'custom'
+
+/** A connector's page in Agent settings: its module's page, or its own for a custom one. */
+export function connectorPagePath(
+  connector: Pick<McpConnector, 'source' | 'key' | 'module_slug'>
+): string {
+  if (connector.source !== 'custom' && connector.module_slug)
+    return `/agent/config/connectors/module/${connector.module_slug}`
+  return `/agent/config/connectors/custom/${connector.key}`
+}
+
 type Raw = Record<string, unknown>
 
 function record(value: unknown): Raw {
@@ -254,18 +408,87 @@ function strings(value: unknown): string[] {
     : []
 }
 
+function permissionOrNull(value: unknown): McpPermission | null {
+  return value === 'allow' || value === 'ask' || value === 'block' ? value : null
+}
+
+function booleanOrNull(value: unknown): boolean | null {
+  return typeof value === 'boolean' ? value : null
+}
+
+function groupOf(raw: Raw, access: McpToolAccess | null, readOnly: boolean | null) {
+  if (raw.group === 'read' || raw.group === 'write') return raw.group
+  const reads = access ? access === 'read' : readOnly === true
+  return reads ? 'read' : 'write'
+}
+
 function normalizeTool(value: unknown): McpConnectorTool | null {
-  if (typeof value === 'string')
-    return value ? { name: value, access: null, description: '', read_only_hint: null } : null
-  const raw = record(value)
+  const raw: Raw = typeof value === 'string' ? { name: value } : record(value)
   const name = text(raw.name)
   if (!name) return null
+  const access = raw.access === 'read' || raw.access === 'write' ? raw.access : null
+  const readOnly = booleanOrNull(raw.read_only_hint)
   return {
     name,
-    access: raw.access === 'read' || raw.access === 'write' ? raw.access : null,
+    title: text(raw.title),
+    access,
     description: text(raw.description),
-    read_only_hint: typeof raw.read_only_hint === 'boolean' ? raw.read_only_hint : null,
+    read_only_hint: readOnly,
+    destructive_hint: booleanOrNull(raw.destructive_hint),
+    group: groupOf(raw, access, readOnly),
+    permission: permissionOrNull(raw.permission) ?? 'ask',
+    own_permission: permissionOrNull(raw.own_permission),
+    locked: textOrNull(raw.locked),
   }
+}
+
+function normalizeUnavailable(value: unknown): McpUnavailableTool[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((entry) => {
+    const raw = record(entry)
+    const name = text(raw.name)
+    return name ? [{ name, title: text(raw.title) }] : []
+  })
+}
+
+/** An https address with no user name or password in it, else null. */
+export function httpsLink(value: string | null | undefined): string | null {
+  if (!value) return null
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' && !url.username && !url.password ? url.href : null
+  } catch {
+    return null
+  }
+}
+
+const NO_SERVER_INFO: McpServerInfo = {
+  name: '',
+  title: '',
+  version: '',
+  description: '',
+  website_url: null,
+  website_host: null,
+  has_icon: false,
+}
+
+function normalizeServerInfo(value: unknown): McpServerInfo | null {
+  if (!value || typeof value !== 'object') return null
+  const raw = record(value)
+  const website = httpsLink(textOrNull(raw.website_url))
+  return {
+    name: text(raw.name),
+    title: text(raw.title),
+    version: text(raw.version),
+    description: text(raw.description),
+    website_url: website,
+    website_host: website ? (textOrNull(raw.website_host) ?? new URL(website).hostname) : null,
+    has_icon: raw.has_icon === true,
+  }
+}
+
+function normalizeAuthMethod(value: unknown): McpAuthMethod | null {
+  return value === 'oauth' || value === 'header' || value === 'none' ? value : null
 }
 
 function normalizeTools(value: unknown): McpConnectorTool[] {
@@ -305,12 +528,13 @@ function normalizeSource(raw: Raw): McpConnectorSource {
   return raw.source === 'module' ? 'module' : 'custom'
 }
 
-const OAUTH_STATES: ReadonlySet<string> = new Set(['none', 'needs_sign_in', 'signed_in'])
+const OAUTH_STATES: ReadonlySet<string> = new Set(['none', 'needs_sign_in', 'signed_in', 'expired'])
 
 function normalizeOAuth(value: unknown): McpConnectorOAuth | null {
-  const state = record(value).state
+  const raw = record(value)
+  const state = raw.state
   return typeof state === 'string' && OAUTH_STATES.has(state)
-    ? { state: state as McpConnectorOAuthState }
+    ? { state: state as McpConnectorOAuthState, ended_at: textOrNull(raw.ended_at) }
     : null
 }
 
@@ -326,11 +550,12 @@ export function normalizeConnector(value: unknown): McpConnector | null {
     description: text(raw.description),
     use_for: text(raw.use_for),
     url: text(raw.url),
+    host: text(raw.host) || hostOf(text(raw.url)),
     enabled: raw.enabled === true,
     status: raw.status === 'unavailable' || raw.unavailable === true ? 'unavailable' : 'available',
     status_message: textOrNull(raw.status_message),
     vendor: textOrNull(raw.vendor ?? raw.provider),
-    module_slug: source === 'module' ? textOrNull(raw.module_slug) : null,
+    module_slug: source === 'custom' ? null : textOrNull(raw.module_slug),
     has_logo: source === 'module' && raw.has_logo === true,
     logo_notice: textOrNull(raw.logo_notice),
     data_disclaimer: textOrNull(raw.data_disclaimer),
@@ -339,12 +564,56 @@ export function normalizeConnector(value: unknown): McpConnector | null {
     auth: normalizeAuth(raw.auth),
     headers: normalizeHeaders(raw),
     tools: normalizeTools(Array.isArray(raw.tools) ? raw.tools : raw.last_test_tools),
-    trusted_tools: strings(raw.trusted_tools),
+    unavailable_tools: normalizeUnavailable(raw.unavailable_tools),
+    default_permission: permissionOrNull(raw.default_permission),
     last_test_ok: typeof raw.last_test_ok === 'boolean' ? raw.last_test_ok : null,
     last_tested_at: textOrNull(raw.last_tested_at),
     last_test_message: textOrNull(raw.last_test_message),
     test_current: raw.test_current === true,
     oauth: normalizeOAuth(raw.oauth),
+    auth_method: source === 'custom' ? normalizeAuthMethod(raw.auth_method) : null,
+    server_info: source === 'custom' ? normalizeServerInfo(raw.server_info) : null,
+  }
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname
+  } catch {
+    return ''
+  }
+}
+
+function normalizeHighlights(value: unknown): McpModuleHighlight[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((entry) => {
+    const item = record(entry)
+    const title = text(item.title)
+    return title ? [{ title, text: text(item.text) }] : []
+  })
+}
+
+function normalizeModule(value: unknown): McpModule | null {
+  const raw = record(value)
+  const slug = text(raw.slug)
+  if (!MODULE_SLUG.test(slug)) return null
+  return {
+    slug,
+    name: text(raw.name) || text(raw.vendor) || slug,
+    vendor: text(raw.vendor),
+    summary: text(raw.summary),
+    description: text(raw.description),
+    highlights: normalizeHighlights(raw.highlights),
+    category: textOrNull(raw.category),
+    homepage: httpsLink(textOrNull(raw.homepage)),
+    version: text(raw.version),
+    terms_url: httpsLink(textOrNull(raw.terms_url)),
+    privacy_url: httpsLink(textOrNull(raw.privacy_url)),
+    data_disclaimer: textOrNull(raw.data_disclaimer),
+    has_logo: raw.has_logo === true,
+    logo_notice: textOrNull(raw.logo_notice),
+    keys: strings(raw.keys),
+    hosts: strings(raw.hosts),
   }
 }
 
@@ -364,9 +633,13 @@ export async function getMcpConnectors(): Promise<McpConnectorsListing> {
     )
     .map(({ connector }) => connector)
   const maxCustom = listing.max_custom
+  const modules = (Array.isArray(listing.modules) ? listing.modules : [])
+    .map(normalizeModule)
+    .filter((module): module is McpModule => module !== null)
   return {
     enabled: listing.enabled === true,
     servers,
+    modules,
     max_custom:
       typeof maxCustom === 'number' && Number.isInteger(maxCustom) && maxCustom >= 0
         ? maxCustom
@@ -380,6 +653,68 @@ function connectorFrom(body: unknown): McpConnector | null {
 
 export async function createMcpConnector(body: McpConnectorCreate): Promise<McpConnector | null> {
   const response = await webClient.post(`${MCP_BASE}/servers`, body)
+  return connectorFrom(response.data)
+}
+
+function normalizeProbe(value: unknown): McpProbe {
+  const raw = record(record(value).data)
+  return {
+    url: text(raw.url),
+    host: text(raw.host),
+    detected: normalizeAuthMethod(raw.detected) ?? 'none',
+    registration: raw.registration === true,
+    client_id_metadata_document: raw.client_id_metadata_document === true,
+    name: text(raw.name) || text(raw.host),
+    server_info: normalizeServerInfo(raw.server_info) ?? NO_SERVER_INFO,
+  }
+}
+
+/** What an address offers. Saves nothing. */
+export async function probeMcpServer(url: string): Promise<McpProbe> {
+  const response = await webClient.post(`${MCP_BASE}/probe`, { url })
+  return normalizeProbe(response.data)
+}
+
+/** Add a connector that signs in with a key, not at all, or later: tested first, then saved on. */
+export async function addMcpConnector(body: McpConnectorAdd): Promise<McpConnector | null> {
+  const response = await webClient.post(`${MCP_BASE}/servers`, body)
+  return connectorFrom(response.data)
+}
+
+export interface McpNewSignIn {
+  /** The key the connector will be saved under. */
+  key: string
+  sign_in: McpSignInStatus
+}
+
+function newSignInUrl(flowId: string): string {
+  return `${MCP_BASE}/sign-ins/${encodeURIComponent(flowId)}`
+}
+
+/** Sign a new OAuth connector in before it is saved. Open `sign_in.authorization_url` in a new tab. */
+export async function startNewMcpSignIn(body: McpConnectorAdd): Promise<McpNewSignIn> {
+  const response = await webClient.post(`${MCP_BASE}/sign-ins`, body)
+  const data = record(record(response.data).data)
+  return { key: text(data.key), sign_in: normalizeSignIn({ data: data.sign_in }) }
+}
+
+/** Save a new connector once its sign-in finished and it answered. */
+export async function finishNewMcpSignIn(flowId: string): Promise<McpConnector | null> {
+  const response = await webClient.post(newSignInUrl(flowId))
+  return connectorFrom(response.data)
+}
+
+/** Stop a new connector's sign-in. Nothing was saved. */
+export async function cancelNewMcpSignIn(flowId: string): Promise<void> {
+  await webClient.delete(newSignInUrl(flowId))
+}
+
+/** Change how a custom connector signs in, once the new way works. */
+export async function changeMcpSignIn(
+  key: string,
+  body: McpSignInChange
+): Promise<McpConnector | null> {
+  const response = await webClient.put(`${serverUrl(key)}/auth`, body)
   return connectorFrom(response.data)
 }
 
@@ -510,8 +845,12 @@ export function mcpErrorMessage(error: unknown, fallback: string): string {
   return typeof message === 'string' && message.trim() ? message : fallback
 }
 
+/** The `BroadcastChannel` a finished sign-in's page posts on, so a waiting page checks at once. */
+export const MCP_SIGN_IN_CHANNEL = 'openalgo-mcp-sign-in'
+
 export const mcpQueryKeys = {
   list: () => agentQueryKeys.mcp(),
   signIn: (key: string, flowId: string) =>
     [...agentQueryKeys.all, 'mcp-sign-in', key, flowId] as const,
+  probe: (url: string) => [...agentQueryKeys.all, 'mcp-probe', url] as const,
 }

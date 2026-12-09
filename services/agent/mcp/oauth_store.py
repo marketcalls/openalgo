@@ -7,7 +7,7 @@ connector deletes them:
   issuer, client id, endpoints, expiry), as JSON.
 * ``mcp:<key>:oauth:access`` and ``mcp:<key>:oauth:refresh``: the tokens.
 * ``mcp:<key>:oauth:client_secret``: a secret the server issued when it
-  registered OpenAlgo, never one the trader typed.
+  registered OpenAlgo, or the secret of the trader's own OAuth client.
 * ``mcp:<key>:oauth:spent``: the SHA-256 of a refresh token already sent.
 
 Security invariants
@@ -37,6 +37,7 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 __all__ = [
+    "ENDED_REASONS",
     "NEEDS_SIGN_IN",
     "SIGNED_IN",
     "Record",
@@ -55,6 +56,11 @@ SIGNED_IN = "signed-in"
 NEEDS_SIGN_IN = "needs-sign-in"
 _STATES = frozenset({SIGNED_IN, NEEDS_SIGN_IN})
 _TOKEN_AUTH = frozenset({"client_secret_basic", "client_secret_post"})
+
+#: Why a sign-in stopped working: the server refused to renew it, it could not
+#: be renewed (no refresh token, or one already spent), or the server refused
+#: a token it had just issued.
+ENDED_REASONS = frozenset({"renewal_refused", "no_renewal", "token_refused"})
 _MAX_TEXT = 4096
 
 
@@ -79,9 +85,15 @@ class Record:
     Attributes:
         url: The connector address it belongs to.
         state: :data:`SIGNED_IN` or :data:`NEEDS_SIGN_IN`.
-        client_secret: Only a secret the server issued at registration.
+        client_secret: A secret the server issued at registration, or the
+            secret of the trader's own client.
         token_auth: ``client_secret_basic`` or ``client_secret_post``; None
             for a public client.
+        own_client: The client is one the trader created at the service, so
+            a new sign-in uses it again instead of registering.
+        ended_at: Epoch seconds when a sign-in OpenAlgo held stopped working;
+            None otherwise. Not a secret.
+        ended_reason: Why, as a short code (:data:`ENDED_REASONS`).
     """
 
     url: str
@@ -94,6 +106,9 @@ class Record:
     token_endpoint: str | None = None
     revocation_endpoint: str | None = None
     tokens: Tokens | None = None
+    own_client: bool = False
+    ended_at: float | None = None
+    ended_reason: str | None = None
 
 
 def row_prefix(key: str) -> str:
@@ -198,6 +213,9 @@ def load(key: str, url: str) -> Record | None:
         token_endpoint=_text(meta.get("token_endpoint")),
         revocation_endpoint=_text(meta.get("revocation_endpoint")),
         tokens=tokens,
+        own_client=meta.get("own_client") is True,
+        ended_at=_number(meta.get("ended_at")),
+        ended_reason=reason if (reason := meta.get("ended_reason")) in ENDED_REASONS else None,
     )
 
 
@@ -258,6 +276,9 @@ def put(key: str, record: Record, *, fresh: bool = False) -> None:
         "revocation_endpoint": record.revocation_endpoint,
         "expires_at": tokens.expires_at if tokens else None,
         "scope": tokens.scope if tokens else None,
+        "own_client": True if record.own_client else None,
+        "ended_at": record.ended_at,
+        "ended_reason": record.ended_reason,
     }
     session = agent_db.db_session
     try:

@@ -277,7 +277,7 @@ def test_never_presents_a_refresh_token_it_already_sent(endpoint) -> None:
     with pytest.raises(oauth.SignInNeeded):
         token_now().result()
     assert endpoint.idle()
-    assert oauth.auth_state(KEY, RESOURCE) == oauth.STATE_NEEDS_SIGN_IN
+    assert oauth.auth_state(KEY, RESOURCE) == oauth.STATE_EXPIRED
 
 
 def test_does_not_present_a_spent_refresh_token_after_a_restart(endpoint) -> None:
@@ -290,7 +290,7 @@ def test_does_not_present_a_spent_refresh_token_after_a_restart(endpoint) -> Non
     with pytest.raises(oauth.SignInNeeded):
         token_now().result()
     assert endpoint.idle()
-    assert oauth.auth_state(KEY, RESOURCE) == oauth.STATE_NEEDS_SIGN_IN
+    assert oauth.auth_state(KEY, RESOURCE) == oauth.STATE_EXPIRED
 
 
 def test_presents_the_refresh_token_again_when_nothing_reached_the_server(db, outcomes) -> None:
@@ -368,7 +368,7 @@ def test_an_answer_that_may_have_spent_the_token_never_lets_it_be_sent_again(
     request.reply(status, body)
     with pytest.raises(oauth.SignInNeeded):
         first.result()
-    assert oauth.auth_state(KEY, RESOURCE) == oauth.STATE_NEEDS_SIGN_IN
+    assert oauth.auth_state(KEY, RESOURCE) == oauth.STATE_EXPIRED
     assert oauth_store.is_spent(KEY, "old-refresh")
     oauth.reset()
     with pytest.raises(oauth.SignInNeeded):
@@ -453,4 +453,4 @@ def test_a_refusal_of_the_token_a_renewal_just_issued_ends_the_sign_in(endpoint)
     assert revocation.path == "/revoke"
     revocation.reply(200, {})
     assert again.result() == "ended"
-    assert oauth.auth_state(KEY, RESOURCE) == oauth.STATE_NEEDS_SIGN_IN
+    assert oauth.auth_state(KEY, RESOURCE) == oauth.STATE_EXPIRED

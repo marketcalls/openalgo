@@ -5,9 +5,11 @@ Serves the pre-built React app for migrated routes.
 
 import mimetypes
 import os
+import re
 from pathlib import Path
 
 from flask import Blueprint, abort, request, send_file, send_from_directory
+from flask.typing import ResponseReturnValue
 
 react_bp = Blueprint("react", __name__)
 
@@ -26,6 +28,7 @@ react_bp = Blueprint("react", __name__)
 # emits brotli gets it served without a code change. Missing variants always
 # fall back to the raw asset.
 _PRECOMPRESSED_ENCODINGS = ((".br", "br"), (".gz", "gzip"))
+_CONNECTOR_NAME = re.compile(r"\A[a-z][a-z0-9_]{1,31}\Z")
 
 
 def _accepts_encoding(header: str, encoding: str) -> bool:
@@ -465,6 +468,15 @@ def react_agent_config():
     strict_slashes=False,
 )
 def react_agent_config_section(section: str):
+    return serve_react_app()
+
+
+# One connector's page: a bundled module by its slug, or one the trader added
+# by its key. Registered for the same Error404Tracker reason as /agent above.
+@react_bp.route("/agent/config/connectors/<any(module, custom):kind>/<name>", strict_slashes=False)
+def react_agent_connector(kind: str, name: str) -> ResponseReturnValue:
+    if not _CONNECTOR_NAME.match(name):
+        abort(404)
     return serve_react_app()
 
 
