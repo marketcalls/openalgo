@@ -21,13 +21,16 @@ from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import urlencode, urlparse
 
-from flask import Blueprint, jsonify, redirect, render_template_string, request, session
+from flask import Blueprint, Response, jsonify, redirect, render_template_string, request, session
+from sqlalchemy.exc import SQLAlchemyError
 
 from database.oauth_db import (
     OAuthClient,
     db_session,
+    forget_unused_twins,
     get_client,
     hash_secret,
+    mark_client_used,
     verify_secret,
 )
 from database.user_db import User, find_user_by_exact_username
@@ -35,7 +38,9 @@ from limiter import limiter
 from utils.logging import get_logger
 from utils.oauth_codes import consume as consume_code
 from utils.oauth_codes import discard as discard_code
+from utils.oauth_codes import is_live_for as code_is_live_for
 from utils.oauth_codes import issue as issue_code
+from utils.oauth_codes import outstanding_for as outstanding_code_for
 from utils.oauth_keys import ensure_signing_key, public_jwks
 from utils.oauth_tokens import (
     issue_access_token,
@@ -514,7 +519,7 @@ _CONSENT_TEMPLATE = """\
       color: #111827;
     }
     .scope-desc { font-size: 12.5px; color: #4b5563; margin-top: 2px; line-height: 1.45; }
-    .row { display: flex; gap: 12px; margin-top: 24px; }
+    .row { display: flex; flex-direction: row-reverse; gap: 12px; margin-top: 24px; }
     button { flex: 1; padding: 12px; border-radius: 8px; border: 0;
              font-size: 14px; font-weight: 600; cursor: pointer;
              font-family: inherit; }
@@ -590,9 +595,15 @@ _CONSENT_TEMPLATE = """\
              placeholder="123456" autofocus required>
       {% endif %}
 
+      <!--
+        Approve comes first in the markup: Return in the code field, or a
+        password manager that fills the code and submits, clicks the form's
+        first submit button (HTML implicit submission). The row is reversed
+        so Deny still shows on the left.
+      -->
       <div class="row">
-        <button type="submit" name="decision" value="deny" class="deny">Deny</button>
         <button type="submit" name="decision" value="approve" class="approve">Approve</button>
+        <button type="submit" name="decision" value="deny" class="deny" formnovalidate>Deny</button>
       </div>
     </form>
 
@@ -746,8 +757,7 @@ def authorize_endpoint():
         write_requested and user.is_totp_required_for("mcp")
     )
 
-    # ---- GET = render consent screen ----
-    if request.method == "GET":
+    def consent_page(error: str | None = None) -> Response:
         return _render_consent(
             client_id=client_id,
             client_name=client.client_name,
@@ -758,41 +768,31 @@ def authorize_endpoint():
             code_challenge_method=code_challenge_method,
             scopes=requested_scopes,
             requires_fresh_totp=requires_fresh_totp,
-            error=None,
+            error=error,
         )
 
-    # ---- POST = decision ----
-    # The consent form has exactly two submit buttons:
-    #   <button name="decision" value="deny">  and  value="approve">.
-    # Anything else — missing field, value="" from a bot, mistyped — is
-    # treated as a hostile/malformed POST. The previous code only
-    # branched on decision == "deny" and silently approved the rest.
+    if request.method == "GET":
+        return consent_page()
+
+    # Only an explicit Approve grants. A form sent without a choice (a script
+    # or an AutoFill that submits it) grants nothing and shows the page again.
     decision = request.form.get("decision")
     if decision == "deny":
+        logger.info(f"[OAuth /authorize] DENY client_id={client.client_id} user={user.username}")
         return _redirect_with_error(
             redirect_uri, "access_denied", "User denied the request.", state
         )
     if decision != "approve":
-        return _redirect_with_error(
-            redirect_uri, "invalid_request", "Invalid decision.", state
+        logger.info(
+            f"[OAuth /authorize] no choice sent client_id={client.client_id} "
+            f"user={user.username}; consent shown again"
         )
+        return consent_page("Nothing was chosen, so nothing was granted. Choose Approve or Deny.")
 
-    # Approve path: enforce fresh TOTP if required for this scope set.
     if requires_fresh_totp:
         totp_code = (request.form.get("totp_code") or "").strip()
         if not totp_code or not user.verify_totp(totp_code):
-            return _render_consent(
-                client_id=client_id,
-                client_name=client.client_name,
-                redirect_uri=redirect_uri,
-                scope=scope,
-                state=state or "",
-                code_challenge=code_challenge,
-                code_challenge_method=code_challenge_method,
-                scopes=requested_scopes,
-                requires_fresh_totp=True,
-                error="Invalid TOTP code. Please try again.",
-            )
+            return consent_page("Invalid TOTP code. Please try again.")
         # Successful TOTP refreshes the session marker so a follow-up
         # OAuth dance with another client doesn't re-prompt unnecessarily.
         from datetime import datetime as _dt
@@ -910,6 +910,29 @@ def token_endpoint():
     return _grant_refresh(client)
 
 
+def _forget_unused_twins(client: OAuthClient) -> None:
+    """Remove the registrations ``client``'s app made before it and never used.
+
+    Claude registers a new client on every fresh connection
+    (https://claude.com/docs/connectors/building/authentication), and one
+    connection has been seen to register twice and sign in with the second
+    only. The tokens already issued to ``client`` stand whatever happens here.
+    """
+    try:
+        forgotten = forget_unused_twins(client, keep=outstanding_code_for)
+    except SQLAlchemyError:
+        db_session.rollback()
+        logger.exception(
+            f"[OAuth /token] could not remove unused registrations before client_id={client.client_id}"
+        )
+        return
+    if forgotten:
+        logger.info(
+            f"[OAuth /token] removed {len(forgotten)} unused registration(s) of "
+            f"'{client.client_name}' made before client_id={client.client_id}: {', '.join(forgotten)}"
+        )
+
+
 def _grant_authorization_code(client: OAuthClient):
     """Validate the code + PKCE verifier and issue tokens."""
     code = (request.form.get("code") or "").strip()
@@ -922,6 +945,13 @@ def _grant_authorization_code(client: OAuthClient):
             "code, redirect_uri, code_verifier are all required.",
             400,
         )
+
+    # Security invariant: the client is marked used while its code is still
+    # unredeemed. forget_unused_twins spares a client that holds a live code
+    # and never deletes one marked used, so no exchange loses its client.
+    client_id = str(client.client_id)
+    if code_is_live_for(code, client_id) and not mark_client_used(client_id):
+        return _oauth_error("invalid_client", "unknown or revoked client", 401)
 
     entry = consume_code(code)
     if entry is None:
@@ -943,10 +973,7 @@ def _grant_authorization_code(client: OAuthClient):
         scope=entry.scope,
     )
     refresh = issue_initial_refresh_token(client_id=client.client_id, scope=entry.scope)
-
-    # Touch last_used on the client for observability.
-    client.last_used_at = datetime.utcnow()
-    db_session.commit()
+    _forget_unused_twins(client)
 
     logger.info(
         f"[OAuth /token] code-grant ok client_id={client.client_id} "

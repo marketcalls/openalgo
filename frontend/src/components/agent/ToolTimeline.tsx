@@ -13,7 +13,8 @@
  *
  * Nothing here is trusted as markup. Every value is rendered as text, so a tool
  * result carrying HTML or a prompt-injection payload is displayed rather than
- * interpreted.
+ * interpreted. The media a connector's answer carried shows under its result,
+ * loaded from this server (`MediaItems`).
  */
 
 import { Check, ChevronRight, Circle, Loader2, X } from 'lucide-react'
@@ -29,6 +30,7 @@ import {
 } from '@/components/ui/table'
 import { describeRun, groupToolSteps, toolStepLabel, toolStepName } from '@/lib/agent/toolStepLabel'
 import { cn } from '@/lib/utils'
+import { MediaItems } from './MediaItems'
 
 /** Rows beyond this are not drawn: a step shows a result, it is not a report. */
 const MAX_TABLE_ROWS = 25
@@ -216,6 +218,12 @@ function StepDetails({ tool, label, live }: StepProps & { label: string }) {
         <div className="mb-1 text-[11px] font-medium">Result</div>
         <StepResult tool={tool} live={live} />
       </div>
+      {tool.media && tool.media.length > 0 && (
+        <div>
+          <div className="mb-1 text-[11px] font-medium">Media</div>
+          <MediaItems items={tool.media} compact />
+        </div>
+      )}
     </div>
   )
 }
@@ -226,8 +234,9 @@ interface StepProps {
 }
 
 /**
- * The stream copies each call object on every flush but keeps its `args` and
- * `result`, so these fields are what tell a changed step from a re-sent one.
+ * The stream copies each call object on every flush but keeps its `args`,
+ * `result` and `media`, so these fields are what tell a changed step from a
+ * re-sent one.
  */
 function sameStep(a: StepProps, b: StepProps): boolean {
   return (
@@ -237,7 +246,8 @@ function sameStep(a: StepProps, b: StepProps): boolean {
     a.tool.ok === b.tool.ok &&
     a.tool.duration === b.tool.duration &&
     a.tool.args === b.tool.args &&
-    a.tool.result === b.tool.result
+    a.tool.result === b.tool.result &&
+    a.tool.media === b.tool.media
   )
 }
 

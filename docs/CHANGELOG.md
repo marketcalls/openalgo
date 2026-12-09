@@ -8,6 +8,63 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Remote MCP: connecting Claude leaves one client, not two
+
+- **The registration Claude abandons is removed when it signs in.** Claude
+  registers a new OAuth client every time it connects, and it can register
+  twice for one connection and sign in with the second registration only. The
+  first stayed on Admin, Remote MCP as an approved client that was never used,
+  so each connection showed two "Claude" clients. When an app now finishes
+  signing in, OpenAlgo removes the registrations it made before with the same
+  name, redirect URIs and scopes that never signed in, and writes the removed
+  client IDs to the log.
+- **Not changed:** a client that has signed in or is part-way through
+  signing in, a client that holds a token, a revoked client, a registration
+  made after the one that signed in, one still holding an unredeemed
+  authorization code and every other app's clients are never removed. The
+  tokens of the app that signed in are not affected, even if the removal
+  fails.
+
+### Remote MCP: the 2FA code on the consent screen no longer denies the connection
+
+- **Return in the code field now approves.** When Remote MCP asks for the
+  authenticator code (2FA is on for Remote MCP and the client asks for
+  `write:orders`), the consent form sent Deny whenever it went without a click
+  on Approve: browsers send a form's first button when Return is pressed in a
+  field, or when a password manager fills the code and sends the form, and
+  Deny was first. Claude then showed "You started connecting to OpenAlgo but
+  didn't finish". Approve is now the form's first button; the two buttons keep
+  their places on the screen.
+- **Deny works without a code.** The code field no longer stops Deny.
+- **A form sent with no choice grants nothing and shows the consent screen
+  again**, instead of ending the connection with an error. A Deny is now
+  written to the log, like an Approve.
+- **Not changed:** only Approve with a valid code grants access. A wrong or
+  missing code grants nothing, and the consent screen without 2FA is the same.
+
+### Agent: images and videos from connectors show in the chat
+
+- **A connector's image or video now shows in the chat instead of a bare
+  link.** When a connector such as fal makes a picture or a clip, the image
+  appears under the answer as a preview you can click to open full size, and a
+  video plays in place. Each has a Download link, and the same media shows in
+  the step of the call that made it, also when Claude Code or Codex runs
+  several calls at once. It is still there after a reload.
+- **Telegram and WhatsApp get the media too.** After the answer, Telegram sends
+  the photo or video, and WhatsApp the image, and a video as a file, each with
+  a short caption. Up to four per answer; the rest are in OpenAlgo.
+- **Kept on your OpenAlgo, shown only to you.** OpenAlgo fetches each item once
+  and keeps a copy in `db/attachments/agent_media/`, so your browser never
+  contacts the connector's host. Only the signed-in owner of the chat can open
+  it, and deleting the chat deletes its media.
+- **Safe by design.** Only media in the connector's own answer is shown, never
+  an address the model writes, and markdown images in the model's text still
+  show nothing. The fetch goes to public https addresses only, checks every
+  redirect, sends no cookie or key, and keeps a file only when its type and
+  its bytes say it is an image or video. An image over 20 MB or a video over
+  100 MB shows as too large; `AGENT_MEDIA_MAX_IMAGE_MB` and
+  `AGENT_MEDIA_MAX_VIDEO_MB` in `.env` change those limits.
+
 ### Zerodha: modifying an order to MARKET or SL-M is no longer refused
 
 - **A modify that makes an order MARKET or SL-M now reaches Kite.** Kite

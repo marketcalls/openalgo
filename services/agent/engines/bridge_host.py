@@ -191,25 +191,55 @@ class BridgeHooks:
 
 
 class _SharedSink(list[Any]):
-    """The viz sink of a session whose calls run on several workers at once."""
+    """The viz sink of a session whose calls run on several workers at once.
+
+    Each entry is kept with the worker thread that queued it. A worker runs one
+    call at a time and every rendering tool queues on the thread it runs on, so
+    :meth:`take_own` takes exactly the frames of the call that worker just ran.
+    """
 
     def __init__(self) -> None:
         super().__init__()
         self._sink_lock = real_threading.Lock()
+        self._owners: list[int] = []
 
     def append(self, item: Any) -> None:
         with self._sink_lock:
             super().append(item)
+            self._owners.append(real_threading.get_ident())
 
     def pop(self, index: Any = -1) -> Any:
         with self._sink_lock:
+            self._owners.pop(index)
             return super().pop(index)
 
-    def take(self) -> list[Frame]:
+    def clear(self) -> None:
         with self._sink_lock:
-            frames = [entry.frame for entry in self]
-            self.clear()
-        return frames
+            super().clear()
+            self._owners.clear()
+
+    def take_own(self) -> list[Frame]:
+        """The frames the calling worker queued, oldest first; the others stay."""
+        me = real_threading.get_ident()
+        with self._sink_lock:
+            entries = list(zip(self, self._owners, strict=True))
+            own = [entry.frame for entry, owner in entries if owner == me]
+            self[:] = [entry for entry, owner in entries if owner != me]
+            self._owners[:] = [owner for owner in self._owners if owner != me]
+        return own
+
+
+def _arguments_key(arguments: object) -> str:
+    return json.dumps(arguments or {}, sort_keys=True, separators=(",", ":"), default=str)
+
+
+@dataclass(frozen=True, eq=False)
+class _CallFrames:
+    """The frames one finished call produced, waiting for the engine to report its result."""
+
+    tool: str
+    arguments: str
+    frames: tuple[Frame, ...]
 
 
 @dataclass(eq=False)
@@ -257,7 +287,7 @@ class BridgeSession:
         self._calls = 0
         self._closed = False
         self._connections: set[_Conn] = set()
-        self._frames: deque[Frame] = deque()
+        self._frames: deque[_CallFrames] = deque()
         self._in_flight = 0
         self._waiting: deque[_Job] = deque()
         self._turn: tuple[str, str] | None = None
@@ -303,12 +333,24 @@ class BridgeSession:
         tool = qualified[len(prefix) :]
         return tool if tool in self.tool_names else None
 
-    def take_frames(self) -> list[Frame]:
-        """The viz and ui frames finished calls produced, oldest first. Never blocks."""
+    def take_frames(self, tool: str, arguments: object) -> list[Frame]:
+        """The viz, ui and media frames of one finished call. Never blocks.
+
+        The engine names a call by its own id, which the bridge never sees, so
+        the call is found by what both sides see: the oldest finished call of
+        ``tool`` with these ``arguments``. Every other call's frames stay until
+        its own result is taken.
+        """
+        key = _arguments_key(arguments)
         with _lock:
-            frames = list(self._frames)
-            self._frames.clear()
-        return frames
+            found = next(
+                (call for call in self._frames if call.tool == tool and call.arguments == key),
+                None,
+            )
+            if found is None:
+                return []
+            self._frames.remove(found)
+        return list(found.frames)
 
     def attach(self, run_id: str, engine_kind: str) -> None:
         """Name the turn this session serves, so its gated calls can ask the trader
@@ -374,12 +416,14 @@ class BridgeSession:
         if self.closed:
             return ToolOutcome(CLOSED_TEXT.format(name=call.tool), is_error=True)
         _call_hook(self._hooks.on_call_start, call)
-        outcome = self._tools.run(call.tool, dict(call.arguments))
-        if not outcome.is_error:
-            frames = self._sink.take()
-            if frames:
-                with _lock:
-                    self._frames.extend(frames)
+        try:
+            outcome = self._tools.run(call.tool, dict(call.arguments))
+        finally:
+            frames = self._sink.take_own()
+        if frames and not outcome.is_error:
+            finished = _CallFrames(call.tool, _arguments_key(call.arguments), tuple(frames))
+            with _lock:
+                self._frames.append(finished)
         _call_hook(self._hooks.on_call_end, call, outcome)
         return outcome
 

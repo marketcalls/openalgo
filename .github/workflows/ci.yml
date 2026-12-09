@@ -113,6 +113,8 @@ jobs:
             test/test_migrate_muhurat_2026.py \
             test/test_migrate_market_holidays.py \
             test/test_broker_keys.py \
+            test/test_mcp_oauth_duplicate_clients.py \
+            test/test_mcp_oauth_totp_consent.py \
             test/test_broker_callback_logging.py \
             test/test_dhan_sandbox_reconnect.py \
             test/test_flow_scheduler_resilience.py \
@@ -157,6 +159,7 @@ jobs:
             test/test_agent_mcp.py \
             test/test_agent_mcp_query.py \
             test/test_agent_mcp_connectors.py \
+            test/test_agent_inline_media.py \
             test/test_agent_mcp_tool_names.py \
             test/test_agent_connector_modules.py \
             test/test_migrate_agent_mcp_connectors.py \
@@ -452,6 +455,8 @@ jobs:
           test/test_gthread_memory_streaming.py
           test/test_gthread_memory_flow.py
           test/test_broker_keys.py
+          test/test_mcp_oauth_duplicate_clients.py
+          test/test_mcp_oauth_totp_consent.py
           test/test_gthread_agent_engines.py
           test/test_gthread_agent_engine_pins.py
           test/test_gthread_agent_mcp_store.py
@@ -487,6 +492,7 @@ jobs:
           test/test_chatgpt_sign_in_tool.py
           test/test_migrate_chatgpt_plan_sign_in.py
           test/test_agent_mcp_connectors.py
+          test/test_agent_inline_media.py
           test/test_agent_mcp_query.py
           test/test_agent_mcp_tool_names.py
           test/test_agent_connector_modules.py

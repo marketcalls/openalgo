@@ -1122,7 +1122,7 @@ an area it covers.
 - `tolerance`: how far a measured value may sit from its reference.
 - `budget`: a ceiling or floor on a measurement.
 - `regression`: the most a measurement may move against the committed baseline.
-- `ratchet`: a count that may only fall, toward its target; raising one takes `--raise-ratchet` and a reason.
+- `ratchet`: a count that may only fall, toward its target; raising one takes `--raise-ratchet` and a reason, and an update that would let go of a ratchet or regression measurement takes `--drop-baseline <name>`.
 - `known_failures`: reported without failing; one that starts passing fails the run until it is removed from the list.
 
 CI runs the hermetic suites with `--profile ci` (budgets only, generous enough

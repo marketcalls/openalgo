@@ -24,6 +24,12 @@ suite total is judged for each repetition on its own, a pass rate counts each
 case once per repetition, and a known failure still fails while any repetition
 does. An outcome for one repetition of several names it, as in
 ``tool_calls max (repetition 1 of 2)``.
+
+A rule that finds nothing to check fails, whatever its kind: a gate or a pass
+rate with no case run, a known failure whose case is gone, a measurement the
+run did not make, or a regression or ratchet measurement the baseline holds
+and the run no longer makes. A run that ``--only`` or ``--issue`` filtered
+is exempt, since it left those cases out on purpose.
 """
 
 from __future__ import annotations
@@ -258,12 +264,26 @@ def _counted_cases(result: SuiteResult) -> list[CaseResult]:
     return [case for case in result.cases if case.skipped is None]
 
 
+def _filtered(result: SuiteResult) -> bool:
+    """Whether ``--only`` or ``--issue`` left cases out of the run."""
+    return any(note.startswith("only:") for note in result.notes)
+
+
+def _found_nothing(kind: str, subject: str, reason: str, result: SuiteResult, what: str) -> Outcome:
+    """A rule with nothing to check: it fails, unless the run's cases were filtered."""
+    partial = _filtered(result)
+    note = f"{what} (cases were filtered)" if partial else what
+    return Outcome(kind, subject, partial, reason, note=note, counted=not partial)
+
+
 def check_gate(result: SuiteResult, thresholds: Thresholds) -> list[Outcome]:
     """Every case passes, a known failure aside; one outcome per failing case and one summary."""
     if thresholds.gate is None:
         return []
     reason = str(thresholds.gate["reason"])
     cases = _counted_cases(result)
+    if not cases:
+        return [_found_nothing("gate", "every case passes", reason, result, "no case ran")]
     failing = [
         (name, case)
         for name, case in each_repetition(result.case_repetitions())
@@ -290,16 +310,26 @@ def check_gate(result: SuiteResult, thresholds: Thresholds) -> list[Outcome]:
 
 
 def check_known_failures(result: SuiteResult, thresholds: Thresholds) -> list[Outcome]:
-    """A known failure still failing in any repetition is reported; one passing in every one must leave the list."""
+    """A known failure still failing in any repetition is reported; one passing in every one must leave the list.
+
+    One whose case the run did not produce at all fails: the case is gone, so
+    the entry is stale. One whose case was skipped is reported without failing.
+    """
     repetitions = result.case_repetitions()
     outcomes = []
     for known in thresholds.known_failures:
-        ran = [case for case in repetitions.get(known.id, []) if case.skipped is None]
-        if not ran:
+        runs = repetitions.get(known.id, [])
+        ran = [case for case in runs if case.skipped is None]
+        if not runs:
             outcomes.append(
-                Outcome(
-                    "known_failure", known.id, True, known.reason, note="not run", counted=False
+                _found_nothing(
+                    "known_failure", known.id, known.reason, result, "no case with this id ran"
                 )
+            )
+        elif not ran:
+            note = f"skipped: {runs[0].skipped}"
+            outcomes.append(
+                Outcome("known_failure", known.id, True, known.reason, note=note, counted=False)
             )
         elif all(case.passed for case in ran):
             note = f"now passes: remove it from known_failures ({known.issue})"
@@ -317,14 +347,17 @@ def check_pass_rate(result: SuiteResult, thresholds: Thresholds) -> list[Outcome
     if thresholds.pass_rate is None:
         return []
     cases = _counted_cases(result)
-    rate = sum(1 for case in cases if case.passed) / len(cases) if cases else 0.0
+    reason = str(thresholds.pass_rate["reason"])
+    if not cases:
+        return [_found_nothing("pass_rate", "cases passed", reason, result, "no case ran")]
+    rate = sum(1 for case in cases if case.passed) / len(cases)
     floor = float(thresholds.pass_rate["min"])
     return [
         Outcome(
             "pass_rate",
             "cases passed",
             rate >= floor,
-            str(thresholds.pass_rate["reason"]),
+            reason,
             value=round(rate, 4),
             limit=floor,
             margin=round(rate - floor, 4),
@@ -369,15 +402,34 @@ def check_tolerance(result: SuiteResult, thresholds: Thresholds) -> list[Outcome
 
 def _unmeasured(kind: str, entry: Mapping[str, Any], result: SuiteResult) -> Outcome:
     """A threshold whose measurement the run did not produce; it fails unless cases were filtered."""
-    partial = any(note.startswith("only:") for note in result.notes)
-    return Outcome(
-        kind,
-        str(entry["measurement"]),
-        partial,
-        str(entry["reason"]),
-        note="not measured (cases were filtered)" if partial else "not measured",
-        counted=not partial,
+    return _found_nothing(
+        kind, str(entry["measurement"]), str(entry["reason"]), result, "not measured"
     )
+
+
+def _not_measured(
+    kind: str,
+    entry: Mapping[str, Any],
+    result: SuiteResult,
+    values: Mapping[str, Sequence[Measurement]],
+    baseline: Baseline | None,
+) -> list[Outcome]:
+    """What the rule should have checked and the run did not measure.
+
+    Each measurement under the rule that the baseline holds and the run no
+    longer makes fails on its own, so a kept measurement cannot hide a lost
+    one; a rule that matches nothing at all fails once.
+    """
+    pattern, reason = str(entry["measurement"]), str(entry["reason"])
+    held: Mapping[str, float] = {} if baseline is None else baseline.measurements
+    lost = [
+        _found_nothing(kind, name, reason, result, f"in the baseline at {old:g}, not measured")
+        for name, old in sorted(held.items())
+        if name not in values and fnmatch.fnmatchcase(name, pattern)
+    ]
+    if lost or matching(pattern, values):
+        return lost
+    return [_unmeasured(kind, entry, result)]
 
 
 def check_budget(result: SuiteResult, thresholds: Thresholds, profile: str) -> list[Outcome]:
@@ -464,15 +516,17 @@ def check_regression(
     values = result.measured()
     outcomes = []
     for entry in thresholds.regression:
+        outcomes.extend(_not_measured("regression", entry, result, values, baseline))
         for each in matching_repetitions(str(entry["measurement"]), values):
             before = baseline.measurements.get(each.name)
-            outcomes.append(_moved(entry, each.subject(), each.metric, before))
+            outcomes.append(moved(entry, each.subject(), each.metric, before))
     return outcomes
 
 
-def _moved(
+def moved(
     entry: Mapping[str, Any], name: str, metric: Measurement, before: float | None
 ) -> Outcome:
+    """How far one measurement moved from its baseline value, judged by a regression entry."""
     reason = str(entry["reason"])
     if before is None:
         return Outcome("regression", name, True, reason, note="not in the baseline", counted=False)
@@ -507,10 +561,8 @@ def check_ratchet(
     values = result.measured()
     outcomes = []
     for entry in thresholds.ratchet:
-        matched = matching_repetitions(str(entry["measurement"]), values)
-        if not matched:
-            outcomes.append(_unmeasured("ratchet", entry, result))
-        for each in matched:
+        outcomes.extend(_not_measured("ratchet", entry, result, values, baseline))
+        for each in matching_repetitions(str(entry["measurement"]), values):
             before = None if baseline is None else baseline.measurements.get(each.name)
             outcomes.append(_ratcheted(entry, each.subject(), each.metric, before, today))
     return outcomes
