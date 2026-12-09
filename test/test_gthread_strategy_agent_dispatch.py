@@ -251,3 +251,48 @@ def test_under_eventlet_the_agent_thread_places_through_the_hub():
         """
     )
     assert "OK" in result.stdout, result.stderr[-4000:]
+
+
+def test_under_eventlet_a_write_lost_on_the_hub_is_reported_as_unknown():
+    """The lost-write watch is kept per green thread, so it must run on the hub too."""
+    pytest.importorskip(
+        "eventlet",
+        reason="eventlet is installed by the production installer, not by pyproject",
+    )
+    result = _run(
+        """
+        import httpx
+        from utils.httpx_client import _BrokerTransport
+
+
+        def lose_the_reply(self, request):
+            raise httpx.ReadError("the reply was lost", request=request)
+
+
+        httpx.HTTPTransport.handle_request = lose_the_reply
+        client = httpx.Client(transport=_BrokerTransport())
+
+
+        def modify():
+            try:
+                client.post("https://broker.example/orders")
+            except httpx.ReadError:
+                return False, {"status": "error", "message": "Failed to modify order"}, 500
+            return True, {"status": "success"}, 200
+
+
+        def plan():
+            return orders_mod._Plan(verdict=verdict, dispatch=modify, label="modify_order")
+
+
+        out = []
+        agent = rt.Thread(
+            target=lambda: out.append(tk._run_mutation("modify_order", {}, plan)), daemon=True
+        )
+        agent.start()
+        rt.join(agent, timeout=10.0)
+        assert out and out[0]["status"] == "unknown", out
+        print("OK")
+        """
+    )
+    assert "OK" in result.stdout, result.stderr[-4000:]

@@ -55,6 +55,13 @@ becomes two orders, so a broker rejection, a refused dispatch and an unexpected
 exception all come back as data the model reports rather than as a signal to try
 again.
 
+A call that **may have reached the broker** without its outcome being known
+comes back with ``status`` of ``unknown``: its write was sent and the reply was
+lost (:func:`utils.httpx_client.order_may_have_been_placed`, or a write the
+dispatch saw go unanswered), or the dispatch raised or outlived its wait. It
+keeps its claim on the guard, so the identical order sent again inside the
+duplicate window is refused. Only a clean refusal gives the claim back.
+
 Credentials
 -----------
 
@@ -123,6 +130,7 @@ from utils.constants import (
     VALID_PRICE_TYPES,
     VALID_PRODUCT_TYPES,
 )
+from utils.httpx_client import order_may_have_been_placed, watch_for_unanswered_writes
 from utils.logging import get_logger
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -144,6 +152,22 @@ AGENT_DISPATCH_TIMEOUT_SECONDS = 120.0
 _HUB_BUSY_MESSAGE = (
     "The web server is too busy to take this call right now, so nothing was sent "
     "to the broker. Try again in a few seconds."
+)
+
+#: How every result whose outcome is not known ends: the call may have reached
+#: the broker, so sending it again can place or change a second order.
+_DO_NOT_RESEND = (
+    "Whether the broker received it is not known, so do NOT send it again. Tell the operator "
+    "to check the order book and positions before doing anything else."
+)
+
+#: What the model is told when the dispatch raised or outlived its wait.
+_DISPATCH_FAILED_MESSAGE = "The platform failed while sending this to the broker. " + _DO_NOT_RESEND
+
+#: What the model is told when the call was sent and the broker's reply was lost.
+_REPLY_LOST_MESSAGE = (
+    "The connection to the broker dropped after this was sent, so it may have been placed "
+    "or changed. " + _DO_NOT_RESEND
 )
 
 #: The strategy name every order this toolkit sends is tagged with. It appears
@@ -277,6 +301,26 @@ def _ensure_order_services_importable() -> None:
         logger.exception(
             "Could not pre-import restx_api; an order service import may fail on the cycle"
         )
+
+
+def _dispatch_watching_replies(dispatch: Callable[[], Any]) -> tuple[Any, bool]:
+    """Run a dispatch and say whether a write it made was sent and not answered.
+
+    The place and smart order services say so on their result; the modify,
+    cancel and close-all services do not, so the writes are watched here too.
+    It runs inside the call handed to the hub, because the watch is kept per
+    green thread under eventlet.
+
+    Args:
+        dispatch: A plan's dispatch.
+
+    Returns:
+        The dispatch's raw result, and True when one of its writes went
+        unanswered.
+    """
+    with watch_for_unanswered_writes() as unanswered:
+        raw = dispatch()
+    return raw, bool(unanswered)
 
 
 def _decimal(value: Any) -> Decimal | None:
@@ -525,7 +569,10 @@ class OrdersToolkit(OpenAlgoToolkit):
             JSON carrying ``ok``, the broker ``order_ids``, the order as it was
             sent, the risk verdict, and the service response. On a refusal it
             carries ``status`` of ``blocked`` and the reason; on a failure,
-            ``status`` of ``error`` and the broker's own message.
+            ``status`` of ``error`` and the broker's own message; when the
+            broker's reply was lost, ``status`` of ``unknown``: it may have
+            been placed, so do not send it again until the operator has
+            checked the order book.
         """
         args = {
             "symbol": symbol,
@@ -938,7 +985,9 @@ class OrdersToolkit(OpenAlgoToolkit):
 
         Returns:
             JSON carrying ``ok``, the broker ``order_ids``, the quantity that
-            was held, the risk verdict and the service response.
+            was held, the risk verdict and the service response. ``status`` of
+            ``unknown`` means the square-off may have been placed: do not send
+            it again until the operator has checked the order book.
         """
         args = {"symbol": symbol, "exchange": exchange, "product": product}
 
@@ -1128,7 +1177,9 @@ class OrdersToolkit(OpenAlgoToolkit):
 
         guard = self._guard()
         try:
-            raw = real_threading.run_on_hub(plan.dispatch, timeout=AGENT_DISPATCH_TIMEOUT_SECONDS)
+            raw, reply_lost = real_threading.run_on_hub(
+                _dispatch_watching_replies, plan.dispatch, timeout=AGENT_DISPATCH_TIMEOUT_SECONDS
+            )
         except real_threading.HubQueueFull:
             # Refused before it was queued, so it never ran: nothing was sent
             # and the claim goes back, as for a clean refusal.
@@ -1161,39 +1212,14 @@ class OrdersToolkit(OpenAlgoToolkit):
         except Exception as exc:
             # A TimeoutError from run_on_hub lands here too: a call that was
             # still running when the wait ran out may yet reach the broker.
-            # The outcome is unknown: the order may have reached the broker
-            # before this failed. The claim is deliberately NOT released, so the
-            # duplicate window still refuses an identical immediate resend.
             logger.exception("Agent tool %s raised while dispatching", tool)
-            message = (
-                "The platform failed while sending this to the broker. Whether the broker "
-                "received it is not known, so do NOT send it again. Tell the operator to check "
-                "the order book and positions before doing anything else."
-            )
-            self.audit_result(
+            return self._outcome_unknown(
                 tool,
-                ok=False,
-                response={
-                    "status": "unknown",
-                    "message": message,
-                    "exception": f"{type(exc).__name__}: {exc}",
-                    "risk": verdict.as_dict(),
-                },
-                order_ids=[],
-                attempt_id=attempt_id,
-                risk_verdict=str(verdict.code),
-            )
-            return self._emit(
-                tool,
-                {
-                    "ok": False,
-                    "tool": tool,
-                    "status": "unknown",
-                    "message": message,
-                    "risk": verdict.as_dict(),
-                    "retry": False,
-                },
-                **attributes,
+                _DISPATCH_FAILED_MESSAGE,
+                verdict,
+                attempt_id,
+                attributes,
+                exception=f"{type(exc).__name__}: {exc}",
             )
 
         if isinstance(raw, (_NothingToClose, _AlreadyAtTarget)):
@@ -1226,6 +1252,13 @@ class OrdersToolkit(OpenAlgoToolkit):
                 **attributes,
             )
 
+        succeeded, response, _status = self._split_service_result(raw)
+        if order_may_have_been_placed(raw) or (reply_lost and not succeeded):
+            logger.warning("Agent tool %s was sent and the broker's reply was lost", tool)
+            return self._outcome_unknown(
+                tool, _REPLY_LOST_MESSAGE, verdict, attempt_id, attributes, response=response
+            )
+
         try:
             payload = self.unwrap_service_result(raw, label=plan.label)
         except RetryAgentRun:
@@ -1235,8 +1268,7 @@ class OrdersToolkit(OpenAlgoToolkit):
             # for an invalid request invites calling the tool again, which for
             # an order means a second order and a second approval.
             guard.release(verdict)
-            _ok, failure, _status = self._split_service_result(raw)
-            message = _refusal_message(extract_detail(failure))
+            message = _refusal_message(extract_detail(response))
             self.audit_result(
                 tool,
                 ok=False,
@@ -1280,6 +1312,58 @@ class OrdersToolkit(OpenAlgoToolkit):
         if plan.extra:
             result.update(plan.extra)
         return self._emit(tool, result, **attributes)
+
+    def _outcome_unknown(
+        self,
+        tool: str,
+        message: str,
+        verdict: Verdict,
+        attempt_id: int | None,
+        attributes: Mapping[str, Any],
+        **audited: Any,
+    ) -> str:
+        """Report a call that may have reached the broker, keeping its claim.
+
+        The guard's claim is not released, so the duplicate window still
+        refuses the identical order sent again at once.
+
+        Args:
+            tool: The tool's registered name.
+            message: What the model is told.
+            verdict: The guard's allowing verdict.
+            attempt_id: The audit attempt row's id.
+            attributes: Labels for the untrusted-content wrapper.
+            **audited: Further fields for the audit row, such as the exception
+                raised or the service's response.
+
+        Returns:
+            The wrapped JSON result for the model.
+        """
+        self.audit_result(
+            tool,
+            ok=False,
+            response={
+                "status": "unknown",
+                "message": message,
+                **audited,
+                "risk": verdict.as_dict(),
+            },
+            order_ids=[],
+            attempt_id=attempt_id,
+            risk_verdict=str(verdict.code),
+        )
+        return self._emit(
+            tool,
+            {
+                "ok": False,
+                "tool": tool,
+                "status": "unknown",
+                "message": message,
+                "risk": verdict.as_dict(),
+                "retry": False,
+            },
+            **attributes,
+        )
 
     def _emit(self, tool: str, payload: Mapping[str, Any], **attributes: Any) -> str:
         """Serialise a result and wrap it as untrusted content.
