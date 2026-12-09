@@ -205,6 +205,8 @@ have a structural guard, an eval, or neither.
 | `context.py` | `SuiteContext`: the scratch folder, the case filter, options, credentials by name, evidence files |
 | `world.py` | `prepare(root)`: the scratch world and the closed network |
 | `app.py` | `blueprint_app`, `signed_in_client` and `served`: a Flask test client, or real HTTP on a free port |
+| `app_hooks.py` | `lift_create_app`: `create_app`'s own settings and named request hooks on a blueprint app, read from `app.py` |
+| `child.py` | `child_world`: a module's entry point in a child process on the same scratch world, network closed, waited for on its port |
 | `market.py` | the fixed market: seeded candles, quotes, an account and option chains, with the answer key |
 | `scripted.py` | a scripted OpenAI-compatible model on loopback |
 | `timing.py` | percentiles, the warm-up-then-repeat rule, a stopwatch |
