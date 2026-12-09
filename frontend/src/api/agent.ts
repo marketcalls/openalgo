@@ -804,6 +804,26 @@ export interface BotListing {
  * outcome fields are therefore optional: their absence means the call is still
  * open, not that it succeeded.
  */
+/**
+ * One image, video or audio clip a connector's answer carried, kept on this
+ * OpenAlgo server. `url` is a path on this server, never the media's own host,
+ * and reaches a page only through `readMedia` in `lib/agent/media.ts`.
+ */
+export interface AgentMedia {
+  id: string
+  kind: 'image' | 'video' | 'audio'
+  mime: string
+  /** The prompt the call sent, or what made it: the image's alt text. */
+  alt: string
+  /** `too_large` when it went over the size limit and nothing was kept. */
+  state: 'ready' | 'too_large'
+  /** `/agent/api/media/<chat>/<id>`, or empty when too large. */
+  url: string
+  bytes: number
+  /** The limit it went over, when too large. */
+  limit_bytes?: number
+}
+
 export interface ToolCall {
   id: string
   name: string
@@ -814,6 +834,8 @@ export interface ToolCall {
   result?: unknown
   /** Wall clock seconds, or null when the call was not measured. */
   duration?: number | null
+  /** The images and videos the call's answer carried, when it was a connector's. */
+  media?: AgentMedia[]
 }
 
 /**
