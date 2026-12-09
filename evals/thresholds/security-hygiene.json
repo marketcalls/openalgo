@@ -57,11 +57,6 @@
       "reason": "An ecosystem no workflow audits (npm today) ships its advisories unseen."
     },
     {
-      "measurement": "hygiene-persisted-secrets.secret_fields_persisted",
-      "target": 0,
-      "reason": "A secret written to localStorage is readable by any script on the page and outlives sign-out."
-    },
-    {
       "measurement": "hygiene-csrf-switch-warns.silent_insecure_settings",
       "target": 0,
       "reason": "An insecure CSRF setting applied without a warning leaves the operator unaware that forms are open to cross-site posts."

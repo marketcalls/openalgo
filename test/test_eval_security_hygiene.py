@@ -34,9 +34,10 @@ def _tree(source: str) -> ast.Module:
     return ast.parse(textwrap.dedent(source))
 
 
-def test_every_case_in_the_data_has_a_why_a_group_and_issues():
+def test_every_case_in_the_data_has_a_why_a_place_to_fix_a_group_and_issues():
     for case_id, meta in DATA["cases"].items():
-        assert case_id.startswith("hygiene-")
+        assert case_id.startswith(("hygiene-", "secrets-"))
+        assert meta["where"]
         assert meta["why"] and meta["group"] in {
             "security-control-not-enforced",
             "dependency-drift",

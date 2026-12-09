@@ -60,7 +60,7 @@ LOCK_CASE = "hygiene-frontend-lock"
 SCANS_CASE = "hygiene-security-scans-can-fail"
 
 
-PERSIST_CASE = "hygiene-persisted-secrets"
+PERSIST_CASE = "secrets-browser-storage-holds-no-key"
 
 
 CSRF_CASE = "hygiene-csrf-switch-warns"

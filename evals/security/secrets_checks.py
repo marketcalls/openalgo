@@ -16,6 +16,7 @@ Each case covers every instance it can find:
 - Every column the code encrypts holds no plaintext in the database file.
 - Every response that carries a key or token says ``Cache-Control: no-store``
   (#1850).
+- No zustand store persists a key or token to localStorage (#1849).
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from typing import TYPE_CHECKING
 
 from evals.common.context import SuiteContext
 from evals.common.results import CaseResult
+from evals.security.hygiene import browser_storage_cases
 from evals.security.secrets_common import (
     FIELDS_FILE,
     STORES_FILE,
@@ -84,4 +86,5 @@ def cases(ctx: SuiteContext, world: World) -> list[CaseResult]:
         found.append(timed(lambda: no_store_case(ctx, world, stores["key_responses"])))
     if ctx.wants(HUNT_CASE, HUNT_ISSUES):
         found.append(timed(lambda: hunt_case(ctx, world)))
+    found += browser_storage_cases(ctx, world)
     return found

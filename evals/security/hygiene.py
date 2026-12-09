@@ -144,7 +144,7 @@ def cases(ctx: SuiteContext, world: World) -> list[CaseResult]:
     wanted = {
         case_id for case_id in data["cases"] if ctx.wants(case_id, case_issues(data, case_id))
     }
-    wanted -= {PIP_AUDIT_CASE, NPM_AUDIT_CASE}
+    wanted -= {PIP_AUDIT_CASE, NPM_AUDIT_CASE, PERSIST_CASE}
     modes = [HTTPS_CHILD] if wanted & {HEADERS_CASE, COOKIES_CASE} else []
     modes += [CSRF_CHILD] if CSRF_CASE in wanted else []
     run = Run(ctx, world, data, wanted, ChildQueue(ctx.root, modes))
@@ -162,11 +162,18 @@ def cases(ctx: SuiteContext, world: World) -> list[CaseResult]:
     return found
 
 
+def browser_storage_cases(ctx: SuiteContext, world: World) -> list[CaseResult]:
+    """The persisted-secrets case alone: a key in browser storage is a leaked secret, so it runs in the security gate."""
+    data = load_data()
+    if not ctx.wants(PERSIST_CASE, case_issues(data, PERSIST_CASE)):
+        return []
+    return [persist_case(Run(ctx, world, data, {PERSIST_CASE}, ChildQueue(ctx.root, [])))]
+
+
 STATIC_CASES: tuple[tuple[str, Callable[[Run], CaseResult]], ...] = (
     (PINS_CASE, pins_case),
     (LOCK_CASE, lock_case),
     (SCANS_CASE, scans_case),
-    (PERSIST_CASE, persist_case),
     (BINDS_CASE, binds_case),
 )
 
@@ -195,7 +202,7 @@ def _app_cases(run: Run) -> list[CaseResult]:
     return found
 
 
-__all__ = ["cases", "main", "run_child", "run_deps_live"]
+__all__ = ["browser_storage_cases", "cases", "main", "run_child", "run_deps_live"]
 
 
 if __name__ == "__main__":

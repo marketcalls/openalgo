@@ -47,7 +47,7 @@
       "why": "A scanner whose exit code is swallowed (|| true, continue-on-error) never stops a build, so a new vulnerable dependency or finding ships unnoticed; and an ecosystem no workflow audits is never checked at all.",
       "where": "the workflow steps named below under .github/workflows"
     },
-    "hygiene-persisted-secrets": {
+    "secrets-browser-storage-holds-no-key": {
       "group": "secret-leak",
       "issues": [
         1849

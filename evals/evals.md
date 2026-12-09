@@ -346,6 +346,7 @@ React shell with `frontend/dist/index.html`, byte for byte.
 | `secrets-log-redaction-misses-jkey`, `-token-pair`, `-enctoken`, `-broker-names`: the known misses, one case each | secret-leak | 668, 1854, 1853 |
 | `secrets-canaries-stay-out-of-logs-rows-and-responses`: canaries planted through real requests are found in no log file, database row, response or error page | secret-leak | 1851, 1855 |
 | `secrets-env-published-sample-values-replaced`, `secrets-env-older-sample-values-replaced`: start-up refuses every sample secret ever published | config-and-secrets-unvalidated | 1018 |
+| `secrets-browser-storage-holds-no-key`: no zustand store persists an API key, token, password or secret to localStorage | secret-leak | 1849 |
 | `secrets-encrypting-modules-listed`, `secrets-encrypted-columns-hold-no-plaintext`: every Fernet column holds no plain text in the raw database files | secret-leak | |
 | `secrets-key-bearing-responses-listed`, `secrets-key-bearing-responses-no-store`: every answer that carries a key or token sends `Cache-Control: no-store` | secret-leak | 1850 |
 | `injection-sql-built-from-text`, `injection-path-from-request-unchecked`, `injection-template-from-text`, `injection-shell-command`, `injection-code-from-data`: no request value reaches a sink unchecked, each exception listed in `injection_allowed.json` with its reason | injection-sink-unguarded | |
@@ -364,7 +365,6 @@ The `security-hygiene` cases each report counts that the ratchets hold:
 | `hygiene-python-pins` | `unpinned`, `disagreements` | |
 | `hygiene-frontend-lock` | `lock_misses` | |
 | `hygiene-security-scans-can-fail` | `steps_that_cannot_fail`, `ecosystems_never_audited` | |
-| `hygiene-persisted-secrets` | `secret_fields_persisted` | 1849 |
 | `hygiene-csrf-switch-warns` | `silent_insecure_settings` | 1019 |
 | `hygiene-socket-binds` | `wildcard_binds` | 1378 |
 | `hygiene-pip-audit`, `hygiene-npm-audit` (live) | `vulnerabilities`, `packages_affected`; `critical`, `high`, `moderate`, `low`, `info` | |
@@ -389,7 +389,8 @@ depth route that never refuses a wrong key, the Telegram webhook with no
 secret, the missing rate limits, the open redirects of #1852, the client
 address of #1682 and #2015, four SSRF guard gaps, the log redaction misses of
 #668, #1853 and #1854, the older sample pepper of #1018, the missing no-store
-of #1850 and the server errors on text in numeric filters.
+of #1850, the API key kept in localStorage (#1849) and the server errors on text
+in numeric filters.
 
 ### Running
 
@@ -399,6 +400,14 @@ of #1850 and the server errors on text in numeric filters.
     python -m evals.security.inventory            add new routes to routes.json
     python -m evals.security.inventory --check    fail if a route is missing or stale
     OPENALGO_EVAL_LIVE=1 python -m evals --tier live --suite security-deps-live
+
+The hermetic suites take about 110 s together, under `ci` and `local` alike
+(the route checks about 18 s, the redirect sweep about 28 s). Every failure
+names the file, line and function to change (or the guard, filter or setting
+that decides it) and the case's `why` states the rule. In the scratch app a
+broker call through the shared HTTP client is answered 503 by a stand-in, and
+the WhatsApp client, whose network code is native and out of the guard's
+sight, cannot be imported, so `nothing-left-the-machine` holds.
 
 ## Area: login
 

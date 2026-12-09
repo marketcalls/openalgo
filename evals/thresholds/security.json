@@ -129,6 +129,11 @@
       "id": "secrets-key-bearing-responses-no-store",
       "reason": "None of the 18 answers that carry a key or token (the MCP OAuth token and client registration answers, /apikey, the session status, profile and flow webhook answers) sends Cache-Control: no-store, which RFC 6749 section 5.1 requires for tokens.",
       "issue": "1850"
+    },
+    {
+      "id": "secrets-browser-storage-holds-no-key",
+      "reason": "frontend/src/stores/authStore.ts persists the openalgo-auth store whole, with no partialize, so the API key is written to localStorage, where any script on the page can read it and it outlives sign-out.",
+      "issue": "1849"
     }
   ]
 }
