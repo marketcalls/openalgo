@@ -1192,10 +1192,15 @@ def _apply_reported_cost(frames: list[Frame], metrics: Any) -> list[Frame]:
 def _requirement_payloads(event: Any) -> list[dict[str, Any]]:
     """Describe what a paused run is waiting for, in wire-safe dicts.
 
-    Agno gives the same information two ways: `requirements`, each wrapping one
-    `ToolExecution`, and a flat `tools` list. The first is preferred because it
-    carries the requirement id the resume call needs; the second is the
-    fallback.
+    Agno gives the same information two ways: `active_requirements`, each
+    wrapping one `ToolExecution`, and a flat `tools` list. The first is
+    preferred because it carries the requirement id the resume call needs; the
+    second is the fallback.
+
+    The event's plain `requirements` is not used: agno (3.0.5) keeps there
+    every call the run has paused on since it began, the ones approved or
+    rejected on an earlier card included, so a card built from it asks again
+    about orders already decided.
 
     Args:
         event: The `RunPaused` event.
@@ -1208,7 +1213,7 @@ def _requirement_payloads(event: Any) -> list[dict[str, Any]]:
     """
     payloads: list[dict[str, Any]] = []
 
-    for requirement in getattr(event, "requirements", None) or ():
+    for requirement in getattr(event, "active_requirements", None) or ():
         execution = getattr(requirement, "tool_execution", None)
         if execution is None:
             continue

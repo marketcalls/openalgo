@@ -1440,6 +1440,17 @@ empty-arguments rule made them impossible to approve. It is one component, so
 the chat page and the `/trading` panel behave the same; `AgentPanel.test.tsx`
 pins both cases and `test_agent_tool_guard.py` pins the server side.
 
+**A card asks only about the calls still waiting.** Agno's paused event keeps
+in `requirements` every call the run has paused on since it began, the ones
+approved or rejected on an earlier card included, so
+`stream._requirement_payloads` builds the card from its `active_requirements`.
+A card built from the whole list showed orders already placed or rejected
+beside the new one, on the chat page, in the chat apps and to a routine.
+Approving such a card placed nothing twice (a decided call no longer needs
+confirmation, so the resume skips it), but it wrote another approval row for
+each earlier call. `test_agent_approval_cards.py` drives a real agno run card
+by card.
+
 Order of checks: kill switch, trading enabled, analyzer mode if required,
 symbol, exchange, product, quantity, session cap, duplicate window, notional and
 price deviation, affordability against available funds.

@@ -1323,20 +1323,19 @@ class TestTheApprovalCard:
 
     @staticmethod
     def _card(tool_args: dict[str, Any]) -> dict[str, Any]:
-        from types import SimpleNamespace
+        from agno.models.response import ToolExecution
+        from agno.run.agent import RunPausedEvent
+        from agno.run.requirement import RunRequirement
 
         from services.agent import stream
 
-        execution = SimpleNamespace(
+        execution = ToolExecution(
             tool_name="request_mcp_action",
             tool_call_id="call-1",
             tool_args=tool_args,
             requires_confirmation=True,
-            is_paused=True,
         )
-        event = SimpleNamespace(
-            requirements=[SimpleNamespace(id="req-1", tool_execution=execution)]
-        )
+        event = RunPausedEvent(requirements=[RunRequirement(tool_execution=execution, id="req-1")])
         [payload] = stream._requirement_payloads(event)
         return payload
 

@@ -118,17 +118,19 @@ class TestMissingArgumentsBeforeApproval:
         assert missing_arguments("no_such_tool", {}) == []
 
     def test_the_pause_payload_carries_the_missing_list(self):
-        from types import SimpleNamespace
+        from agno.models.response import ToolExecution
+        from agno.run.agent import RunPausedEvent
+        from agno.run.requirement import RunRequirement
 
         from services.agent.stream import _requirement_payloads
 
-        execution = SimpleNamespace(
+        execution = ToolExecution(
             tool_call_id="c1",
             tool_name="place_order",
             tool_args={},
             requires_confirmation=True,
         )
-        event = SimpleNamespace(requirements=[SimpleNamespace(id="r1", tool_execution=execution)])
+        event = RunPausedEvent(requirements=[RunRequirement(tool_execution=execution, id="r1")])
 
         (payload,) = _requirement_payloads(event)
         assert "symbol" in payload["missing"]

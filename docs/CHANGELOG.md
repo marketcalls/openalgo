@@ -8,6 +8,16 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: an approval card lists only the orders still waiting for you
+
+- **A card no longer repeats orders you already answered.** When the agent
+  asked for orders one after another in the same answer, each new approval
+  card, in the chat and in WhatsApp or Telegram, also listed every order you
+  had approved or rejected on an earlier card. Approving it never placed an
+  earlier order again and never placed one you had rejected, but the audit
+  log recorded another approval for each of them. Each card now lists only
+  the orders waiting for your answer.
+
 ### Agent: a scheduled routine can trade on its own
 
 - **Turn on "May trade on its own"** for a scheduled routine on its bot's
