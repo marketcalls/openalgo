@@ -305,6 +305,35 @@ class TestSuiteAdapter:
         assert load_cases([]) == []
         assert len(load_cases(None)) == len(load_cases()) > 0
 
+    def test_a_repeated_case_over_its_call_budget_in_an_earlier_attempt_fails_it(self, tmp_path):
+        from evals.common import thresholds
+        from evals.trading.suite import _result
+
+        def attempt(calls):
+            return {
+                "id": "quote",
+                "passed": True,
+                "misses": [],
+                "tools": ["get_quote"] * calls,
+                "input_tokens": 100,
+                "seconds": 1.0,
+                "answer": "SBIN is at 812.40",
+            }
+
+        report = {
+            "summary": {"tool_calls": 12, "input_tokens": 200, "seconds_median": 1.0},
+            "rows": [attempt(10), attempt(2)],
+            "label": "scripted",
+            "session": "2026-12-09",
+        }
+        result = _result(self.ctx(tmp_path, "live", [{"id": "quote", "issues": []}]), report)
+        outcomes = thresholds.evaluate(
+            result, thresholds.load("trading-live"), None, profile="ci", machine="m"
+        )
+        assert [o.subject for o in thresholds.failed(outcomes)] == [
+            "quote.tool_calls max (attempt 1 of 2)"
+        ]
+
 
 def test_the_runner_runs_no_trading_case_for_an_issue_none_is_linked_to(tmp_path):
     finished = subprocess.run(

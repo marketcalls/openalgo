@@ -71,13 +71,13 @@ def raised_ratchets(
     """The ratchet measurements this run would raise above their baseline value."""
     if before is None:
         return []
-    values = result.measurement_values()
+    values = result.measured()
     raised = []
     for entry in thresholds.ratchet:
-        for name, metric in matching(str(entry["measurement"]), values):
-            old = before.measurements.get(name)
-            if old is not None and metric.value > old:
-                raised.append(RaisedRatchet(name, old, metric.value))
+        for name, runs in matching(str(entry["measurement"]), values):
+            old, highest = before.measurements.get(name), max(metric.value for metric in runs)
+            if old is not None and highest > old:
+                raised.append(RaisedRatchet(name, old, highest))
     return raised
 
 
@@ -97,6 +97,11 @@ def updated(
         raise BaselineRefused(f"{result.suite} did not run to its end, so it sets no baseline")
     if any(note.startswith("only:") for note in result.notes):
         raise BaselineRefused(f"{result.suite} ran some of its cases only (--only)")
+    if repeated := result.repeated():
+        raise BaselineRefused(
+            f"{result.suite} ran {', '.join(repeated[:3])} more than once (--repeat); "
+            "a baseline records one run of each case"
+        )
     raised = raised_ratchets(result, thresholds, before)
     if raised and not raise_ratchet:
         names = ", ".join(
@@ -112,7 +117,7 @@ def updated(
         "reason": reason.strip(),
         "cases": {case.id: case.passed for case in result.cases if case.skipped is None},
         "measurements": {
-            name: metric.value for name, metric in sorted(result.measurement_values().items())
+            name: metric.value for name, (metric,) in sorted(result.measured().items())
         },
     }
     if raised:
