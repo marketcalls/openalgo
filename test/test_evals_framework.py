@@ -18,7 +18,7 @@ from evals.common import case_where, cli, registry, scorecard, thresholds, world
 from evals.common.issues import bug_classes
 from evals.common.node import playwright_cases, vitest_cases
 from evals.common.redact import find, scrub
-from evals.common.results import CaseResult, Measurement, SuiteResult, suite_from_dict
+from evals.common.results import CaseResult, Measurement, SuiteResult, Total, suite_from_dict
 from evals.common.timing import measure, percentile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -201,46 +201,46 @@ class TestThresholds:
 
 
 def calls(*counts: float) -> list[CaseResult]:
-    """Attempts of one case, as ``--repeat`` runs it, each with its own tool call count."""
+    """One case in each repetition of a ``--repeat`` run, each with its own tool call count."""
     return [case("quote", measurements=[Measurement("tool_calls", n, "calls")]) for n in counts]
 
 
-class TestEveryAttempt:
-    def test_a_budget_breached_by_an_earlier_attempt_fails_though_the_last_is_within_it(self):
+class TestEveryRepetition:
+    def test_a_budget_breached_in_an_earlier_repetition_fails_though_the_last_is_within_it(self):
         rule = rules(budget=[{"measurement": "*.tool_calls", "max": 6, **REASON}])
         assert failing(evaluate(suite(*calls(10, 2)), rule)) == [
-            "quote.tool_calls max (attempt 1 of 2)"
+            "quote.tool_calls max (repetition 1 of 2)"
         ]
         assert failing(evaluate(suite(*calls(2, 10)), rule)) == [
-            "quote.tool_calls max (attempt 2 of 2)"
+            "quote.tool_calls max (repetition 2 of 2)"
         ]
         assert failing(evaluate(suite(*calls(2, 3)), rule)) == []
 
-    def test_the_committed_trading_live_budget_holds_each_attempt_to_six_calls(self):
+    def test_the_committed_trading_live_budget_holds_each_repetition_to_six_calls(self):
         rule = thresholds.load("trading-live")
-        assert "quote.tool_calls max (attempt 1 of 2)" in failing(
+        assert "quote.tool_calls max (repetition 1 of 2)" in failing(
             evaluate(suite(*calls(10, 2)), rule, profile="ci")
         )
 
-    def test_a_pass_rate_counts_every_attempt(self):
+    def test_a_pass_rate_counts_every_repetition_of_a_case(self):
         rule = rules(pass_rate={"min": 0.75, **REASON})
         assert failing(evaluate(suite(case("a", False), case("a"), case("b")), rule)) == [
             "cases passed"
         ]
 
-    def test_the_gate_names_each_failing_attempt(self):
+    def test_the_gate_names_each_failing_repetition(self):
         outcomes = evaluate(suite(case("a", False), case("a")), rules(gate=REASON))
-        assert failing(outcomes) == ["case a (attempt 1 of 2)", "every case passes"]
+        assert failing(outcomes) == ["case a (repetition 1 of 2)", "every case passes"]
 
-    def test_a_tolerance_holds_for_every_attempt(self):
+    def test_a_tolerance_holds_in_every_repetition(self):
         rule = rules(tolerance=[{"measurement": "*.rsi", "abs": 0.01, **REASON}])
         far, near = (
             case("x", measurements=[Measurement("rsi", value, "", expected=41.0)])
             for value in (41.5, 41.0)
         )
-        assert failing(evaluate(suite(far, near), rule)) == ["x.rsi (attempt 1 of 2)"]
+        assert failing(evaluate(suite(far, near), rule)) == ["x.rsi (repetition 1 of 2)"]
 
-    def test_a_regression_and_a_ratchet_judge_every_attempt_against_the_baseline(self):
+    def test_a_regression_and_a_ratchet_judge_every_repetition_against_the_baseline(self):
         rule = rules(
             regression=[
                 {"measurement": "*.tool_calls", "max_percent": 10, "direction": "lower", **REASON}
@@ -249,16 +249,41 @@ class TestEveryAttempt:
         )
         outcomes = evaluate(suite(*calls(10, 2)), rule, base(**{"quote.tool_calls": 3.0}))
         assert failing(outcomes) == [
-            "quote.tool_calls (attempt 1 of 2)",
-            "quote.tool_calls (attempt 1 of 2)",
+            "quote.tool_calls (repetition 1 of 2)",
+            "quote.tool_calls (repetition 1 of 2)",
         ]
         assert {o.kind for o in thresholds.failed(outcomes)} == {"regression", "ratchet"}
 
-    def test_a_known_failure_that_failed_in_any_attempt_still_counts_as_failing(self):
+    def test_a_known_failure_that_failed_in_any_repetition_still_counts_as_failing(self):
         rule = rules(gate=REASON, known_failures=[{"id": "b", "issue": "#12", **REASON}])
         outcomes = evaluate(suite(case("b", False), case("b")), rule)
         assert failing(outcomes) == []
         assert failing(evaluate(suite(case("b"), case("b")), rule)) == ["b"]
+
+    def test_a_total_over_the_cases_is_made_for_each_repetition_on_its_own(self):
+        result = SuiteResult(
+            "demo",
+            "agent",
+            "hermetic",
+            [
+                case("a", measurements=[Measurement("calls", c, "calls"), Measurement("s", s, "s")])
+                for c, s in ((5, 1.0), (1, 3.0))
+            ]
+            + [
+                case("b", measurements=[Measurement("calls", c, "calls"), Measurement("s", s, "s")])
+                for c, s in ((3, 2.0), (9, 5.0))
+            ],
+            totals=[Total("calls", "calls", "sum", "calls"), Total("s_median", "s", "median", "s")],
+        )
+        measured = result.measured()
+        assert [m.value for m in measured["calls"]] == [8.0, 10.0]
+        assert [m.value for m in measured["s_median"]] == [1.5, 4.0]
+        rule = rules(budget=[{"measurement": "calls", "max": 9, **REASON}])
+        assert failing(evaluate(result, rule)) == ["calls max (repetition 2 of 2)"]
+        once = SuiteResult("demo", "agent", "hermetic", result.cases[::2], totals=result.totals)
+        assert [m.value for m in once.measured()["calls"]] == [8.0]
+        assert failing(evaluate(once, rule)) == []
+        assert suite_from_dict(json.loads(json.dumps(result.to_dict()))) == result
 
     def test_a_baseline_is_never_set_from_a_run_with_repeated_cases(self):
         with pytest.raises(baselines.BaselineRefused, match="more than once"):
@@ -350,14 +375,14 @@ class TestScorecard:
         text = scorecard.compare(first, second)
         assert "- a: fail to pass" in text and "| p95 | 10 ms | 12 ms | +20.0% |" in text
 
-    def test_compare_keeps_each_attempt_of_a_repeated_case_apart(self):
+    def test_compare_keeps_each_repetition_of_a_repeated_case_apart(self):
         first, second = (
             scorecard.build([self.score(suite(*calls(*counts)), gate=REASON)], self.info())
             for counts in ((10, 2), (2, 2))
         )
         text = scorecard.compare(first, second)
-        assert "| quote.tool_calls (attempt 1 of 2) | 10 calls | 2 calls | -80.0% |" in text
-        assert "| quote.tool_calls (attempt 2 of 2) | 2 calls | 2 calls | +0.0% |" in text
+        assert "| quote.tool_calls (repetition 1 of 2) | 10 calls | 2 calls | -80.0% |" in text
+        assert "| quote.tool_calls (repetition 2 of 2) | 2 calls | 2 calls | +0.0% |" in text
 
     def test_bug_classes_count_a_guard_an_eval_case_and_neither(self):
         records = [
@@ -623,6 +648,21 @@ class TestWorker:
         result = _worker(tmp_path, f"{FIXTURES}:raising_suite", tier="live")
         assert result["skipped"].startswith("set OPENALGO_EVAL_LIVE=1")
         assert result["error"] is None
+
+    def test_a_suite_that_adds_its_repetitions_into_one_metric_comes_back_with_an_error(
+        self, tmp_path
+    ):
+        result = _worker(tmp_path, f"{FIXTURES}:summed_repetitions_suite", cases=CASES)
+        assert result["error"].startswith(
+            "reported tool_calls over every repetition at once; a figure made from the cases "
+            "is a Total"
+        )
+
+    def test_a_suite_total_comes_back_for_each_repetition(self, tmp_path):
+        result = _worker(tmp_path, f"{FIXTURES}:totalled_repetitions_suite", cases=CASES)
+        assert result["error"] is None
+        calls = suite_from_dict(result).measured()["tool_calls"]
+        assert [metric.value for metric in calls] == [8.0, 6.0]
 
 
 class TestCaseFilter:

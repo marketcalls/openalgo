@@ -14,7 +14,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from evals.common.context import SuiteContext
-from evals.common.results import CaseResult, Measurement, SuiteResult
+from evals.common.results import CaseResult, Measurement, SuiteResult, Total
 
 
 def _arguments(ctx: SuiteContext, ids: Sequence[str], *, scripted: bool) -> argparse.Namespace:
@@ -52,7 +52,6 @@ def _case(row: Mapping[str, Any], issues: Sequence[int]) -> CaseResult:
 
 
 def _result(ctx: SuiteContext, report: Mapping[str, Any]) -> SuiteResult:
-    summary = report["summary"]
     path = ctx.write_evidence("report.json", report)
     issues = {str(case["id"]): case.get("issues", []) for case in ctx.cases}
     cases = [_case(row, issues[str(row["id"])]) for row in report["rows"]]
@@ -63,10 +62,10 @@ def _result(ctx: SuiteContext, report: Mapping[str, Any]) -> SuiteResult:
         area=ctx.area,
         tier=ctx.tier,
         cases=cases,
-        metrics=[
-            Measurement("tool_calls", float(summary["tool_calls"]), "calls"),
-            Measurement("input_tokens", float(summary["input_tokens"]), "tokens"),
-            Measurement("seconds_median", float(summary["seconds_median"]), "s"),
+        totals=[
+            Total("tool_calls", "tool_calls", "sum", "calls"),
+            Total("input_tokens", "input_tokens", "sum", "tokens"),
+            Total("seconds_median", "seconds", "median", "s"),
         ],
         notes=[f"model {report['label']}, session {report['session']}"],
     )

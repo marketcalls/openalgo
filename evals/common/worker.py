@@ -81,6 +81,13 @@ def _unasked(result: SuiteResult, ctx: SuiteContext) -> list[str]:
     ]
 
 
+def _metrics_across_repetitions(result: SuiteResult) -> list[str]:
+    """Suite metrics in a run that repeated its cases, so made over every repetition at once."""
+    if any(len(runs) > 1 for runs in result.case_repetitions().values()):
+        return sorted({metric.name for metric in result.metrics})
+    return []
+
+
 def run_suite(spec: Mapping[str, Any]) -> tuple[SuiteResult, SuiteContext]:
     """The suite's result, or one carrying the error that stopped it."""
     ctx = _context(spec)
@@ -112,6 +119,12 @@ def run_suite(spec: Mapping[str, Any]) -> tuple[SuiteResult, SuiteContext]:
         result.error = (
             f"ran {', '.join(unasked)}, which {ctx.filter_text} left out; "
             "run only ctx.cases, or the cases ctx.wants"
+        )
+    across = _metrics_across_repetitions(result)
+    if across:
+        result.error = (
+            f"reported {', '.join(across)} over every repetition at once; a figure made "
+            "from the cases is a Total in SuiteResult.totals, judged for each repetition"
         )
     result.seconds = round(time.monotonic() - started, 2)
     if ctx.only:

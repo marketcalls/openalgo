@@ -120,11 +120,14 @@ Each suite has `evals/thresholds/<suite>.json`. Every entry carries a written
 A `measurement` may be a glob (`*.p95`). A suite's own metrics are named as the
 suite names them; a case's are `<case id>.<name>`.
 
-A case run more than once (`--repeat`) is judged on every attempt, for every
-suite: a budget, a tolerance, a regression or a ratchet fails if any attempt
-breaks it, a pass rate counts attempts, and a known failure still fails while
-any attempt does. An outcome for one attempt of several names it, as in
-`quote.tool_calls max (attempt 1 of 2)`.
+`--repeat N` runs a suite's cases N times; repetition k is the k-th run of
+each case. Every suite is judged on every repetition: a budget, a tolerance, a
+regression or a ratchet fails if any repetition breaks it, a pass rate counts
+each case once per repetition, and a known failure still fails while any
+repetition does. A suite total, such as the tool calls of the whole run, is
+worked out for each repetition and judged on its own, so two clean
+repetitions pass a budget set for one. An outcome for one repetition of
+several names it, as in `tool_calls max (repetition 1 of 2)`.
 
 ## Baselines
 
@@ -214,7 +217,7 @@ have a structural guard, an eval, or neither.
 
 | module | what it gives a suite |
 |---|---|
-| `results.py` | `CaseResult`, `SuiteResult` and `Measurement`: verdicts, measurements with units, evidence, artifacts and issues |
+| `results.py` | `CaseResult`, `SuiteResult`, `Measurement` and `Total`: verdicts, measurements with units, totals over the cases of each repetition, evidence, artifacts and issues |
 | `context.py` | `SuiteContext`: the scratch folder, the cases the run asked for, the case filter, options, credentials by name, evidence files |
 | `world.py` | `prepare(root)`: the scratch world, its own loopback ports and the closed network |
 | `app.py` | `blueprint_app`, `signed_in_client` and `served`: a Flask test client, or real HTTP on a free port |
@@ -240,11 +243,15 @@ needs one, rather than writing another.
    asked for; when the filter leaves none, the suite is not started. A suite
    without a case file filters its own cases with `ctx.wants`. Either way, a
    result that carries a case the run did not ask for fails the suite.
-3. Write `evals/thresholds/<suite>.json`.
-4. Add a pytest file that runs `python -m evals --suite <suite> --profile ci`
+3. Put a figure made from the cases, such as their tool calls in all, in
+   `SuiteResult.totals` as a `Total`, never summed into `metrics`: a total is
+   worked out for each repetition of a `--repeat` run, and a suite that
+   reports `metrics` from a repeated run fails.
+4. Write `evals/thresholds/<suite>.json`.
+5. Add a pytest file that runs `python -m evals --suite <suite> --profile ci`
    and a test of its scorers, and add both to the two CI test lists in
    `.github/workflows/ci.yml`.
-5. Fill in its area's table below.
+6. Fill in its area's table below.
 
 ## Area: agent
 
