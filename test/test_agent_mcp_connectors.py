@@ -21,6 +21,9 @@ What is pinned, and why:
 * **Trust.** A custom tool runs on its own only when ticked; anything else, and
   a module's write tool, goes through ``request_mcp_action``, which needs the
   trader's confirmation and then sends the exact arguments.
+* **Media from the answer only.** An image block, a resource link or an https
+  address in the answer is kept on this server and sent to the chat beside the
+  call; an address the call itself sent is never fetched.
 """
 
 from __future__ import annotations
@@ -1578,6 +1581,134 @@ class TestTheRealTransport:
         answer = unwrap(toolkit().call_mcp_tool("acme", "search_notes", {"query": "SBIN"}))
         assert answer["ok"] is False
         assert_trader_safe(answer["message"])
+
+
+MP4 = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 64
+FAL_IMAGE = "https://v3b.fal.media/files/b/0ab5adce/C4Uw4mvV2SREl1EiIJfrx_xgrbUqpn.png"
+CHAT = 7
+
+
+class TestConnectorMedia:
+    """What a connector's answer carries reaches the chat as a ``media`` frame, kept here."""
+
+    @pytest.fixture
+    def kept(self, monkeypatch, tmp_path):
+        from services.agent import media_store
+
+        root = tmp_path / "agent_media"
+        monkeypatch.setattr(media_store, "MEDIA_ROOT", root)
+        return root
+
+    @pytest.fixture
+    def fetched(self, monkeypatch, kept):
+        """Every address a fetch was asked for; each answers with bytes of its type."""
+        from services.agent import media_store
+
+        asked: list[str] = []
+
+        def download(url, expected, into, *, reach, deadline_s):
+            del reach, deadline_s
+            asked.append(url)
+            into.write_bytes(MP4 if expected.startswith("video/") else PNG)
+            return expected, into.stat().st_size
+
+        monkeypatch.setattr(media_store, "download", download)
+        return asked
+
+    @pytest.fixture
+    def answering(self, client, transport):
+        servers: list[Any] = []
+
+        def start(content: list[dict[str, Any]], structured: Any = None):
+            fake = fakes.FakeMcpServer(
+                {"/mcp": CUSTOM_TOOLS},
+                require_header=(CUSTOM_HEADER, CUSTOM_VALUE),
+                result_content=content,
+                structured=structured,
+            )
+            servers.append(fake)
+            transport.by_host[CUSTOM_HOST] = fake
+            create_acme(client)
+            check_connector(client)
+            ask(client, "PATCH", f"{MCP}/servers/acme", {"trusted_tools": ["search_notes"]})
+            ask(client, "PATCH", f"{MCP}/servers/acme", {"enabled": True})
+            return fake
+
+        yield start
+        for fake in servers:
+            fake.close()
+
+    @staticmethod
+    def call(arguments: dict[str, Any] | None = None, chat: int | None = CHAT):
+        from services.agent import viz_sink
+        from services.agent.tools.mcp import McpToolkit
+
+        sink = viz_sink.new_sink()
+        context = ToolContext(
+            api_key="k", surface="chat", conversation_id=chat, extras={viz_sink.SINK_KEY: sink}
+        )
+        text = McpToolkit(context).call_mcp_tool(
+            "acme", "search_notes", arguments or {"query": "a red candle chart"}
+        )
+        return unwrap(text), viz_sink.drain(sink)
+
+    @staticmethod
+    def items(frames: list[Any]) -> list[dict[str, Any]]:
+        from services.agent.frames import Media
+
+        return [item for frame in frames if isinstance(frame, Media) for item in frame.items]
+
+    def test_an_image_block_is_kept_and_shown_beside_the_call(self, answering, kept):
+        encoded = base64.b64encode(PNG).decode()
+        answering(
+            [
+                {"type": "text", "text": "Made one image."},
+                {"type": "image", "data": encoded, "mimeType": "image/png"},
+            ]
+        )
+        answer, frames = self.call()
+
+        [item] = self.items(frames)
+        assert (item["kind"], item["mime"], item["state"]) == ("image", "image/png", "ready")
+        assert item["url"] == f"/agent/api/media/{CHAT}/{item['id']}"
+        assert item["alt"] == "Image from Acme research"
+        assert (kept / str(CHAT) / f"{item['id']}.png").read_bytes() == PNG
+        assert "The operator sees 1 image" in answer["note"]
+        assert encoded not in json.dumps(answer)
+
+    def test_a_resource_link_is_fetched(self, answering, fetched):
+        clip = "https://v3b.fal.media/files/b/0ab5adce/clip.mp4"
+        answering([{"type": "resource_link", "uri": clip, "name": "clip", "mimeType": "video/mp4"}])
+        _answer, frames = self.call()
+
+        assert fetched == [clip]
+        [item] = self.items(frames)
+        assert (item["kind"], item["mime"]) == ("video", "video/mp4")
+
+    def test_an_address_in_a_json_answer_is_fetched(self, answering, fetched):
+        escaped = json.dumps({"images": [{"url": FAL_IMAGE}]}).replace("/", "\\/")
+        answering([{"type": "text", "text": escaped}])
+        _answer, frames = self.call()
+
+        assert fetched == [FAL_IMAGE]
+        assert [item["kind"] for item in self.items(frames)] == ["image"]
+
+    def test_an_address_the_call_sent_is_never_fetched(self, answering, fetched):
+        sent = "https://v3b.fal.media/files/b/in/source.png"
+        answering(
+            [{"type": "text", "text": json.dumps({"input": f"{sent}?w=2", "image": FAL_IMAGE})}]
+        )
+        self.call({"query": f"restyle {sent}"})
+
+        assert fetched == [FAL_IMAGE]
+
+    def test_without_a_chat_nothing_is_kept_and_nothing_is_claimed(self, answering, fetched, kept):
+        answering([{"type": "text", "text": json.dumps({"url": FAL_IMAGE})}])
+        answer, frames = self.call(chat=None)
+
+        assert (fetched, self.items(frames)) == ([], [])
+        assert "operator sees" not in json.dumps(answer)
+        assert not kept.exists()
 
 
 EVENTLET_DRIP = """
